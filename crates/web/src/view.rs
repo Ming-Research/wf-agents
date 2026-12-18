@@ -730,6 +730,7 @@ pub enum What {
     },
     /// A line says its agents change only the project's tests, and that they only read.
     ReadsOnlyAndTestsOnly,
+    InvalidMessagesTask,
     ValuesEmpty,
     /// The block is a note, and people do not write it.
     NoteNotByPeople {
@@ -770,20 +771,16 @@ pub enum What {
     MissingPlaceholder {
         placeholder: String,
     },
-    /// The cell writes its questions, and does not watch them: the owner's answer would run no cell.
+    /// The cell writes its questions, and no cell of its line watches them: the owner's answer would run no cell.
     AsksWithNoAnswer {
         block: String,
     },
-    /// The cell writes its questions, and watches no words of its own.
+    /// The cell writes its questions, and no cell of its line that watches them can be spoken to by the owner.
     AsksAndCannotBeSpokenTo {
         block: String,
     },
-    /// The cell writes a block of the owner's answers or words that is not its own.
+    /// The cell writes a block of the owner's answers that is not its own.
     NotItsOwn {
-        block: String,
-    },
-    /// The cell writes its own words, which the owner speaks to it in, and asks the owner nothing.
-    SpokenToAndAsksNothing {
         block: String,
     },
     /// The cell hands in a verdict and judges in more than one dialogue, which the verdict's points could go in.
@@ -861,6 +858,10 @@ pub enum What {
     /// A section of the item's card names a part the page shows of every work.
     PartInSection {
         name: String,
+    },
+    /// The item's card names a block the engine writes from the item's conversation.
+    ConversationOnCard {
+        block: String,
     },
     /// The cell watches a datum or group whose every block's every writer runs only where the cell cannot.
     NeverNew {
@@ -1353,6 +1354,7 @@ impl What {
             F::EnginePart { name } => What::EnginePart { name },
             F::NoSuchEntryKind { name } => What::NoSuchEntryKind { name },
             F::ReadsOnlyAndTestsOnly => What::ReadsOnlyAndTestsOnly,
+            F::InvalidMessagesTask => What::InvalidMessagesTask,
             F::ValuesEmpty => What::ValuesEmpty,
             F::NoteNotByPeople { block } => What::NoteNotByPeople { block },
             F::ChangedByWithoutSource { block } => What::ChangedByWithoutSource { block },
@@ -1366,7 +1368,6 @@ impl What {
             F::AsksWithNoAnswer { block } => What::AsksWithNoAnswer { block },
             F::AsksAndCannotBeSpokenTo { block } => What::AsksAndCannotBeSpokenTo { block },
             F::NotItsOwn { block } => What::NotItsOwn { block },
-            F::SpokenToAndAsksNothing { block } => What::SpokenToAndAsksNothing { block },
             F::VerdictOfDialogues { verdict, dialogues } => What::VerdictOfDialogues { verdict, dialogues },
             F::VerdictWithoutDialogue { verdict } => What::VerdictWithoutDialogue { verdict },
             F::EntriesWithoutTree { block } => What::EntriesWithoutTree { block },
@@ -1385,6 +1386,7 @@ impl What {
             F::SectionUntitled => What::SectionUntitled,
             F::EmptySection { title } => What::EmptySection { title },
             F::PartInSection { name } => What::PartInSection { name },
+            F::ConversationOnCard { block } => What::ConversationOnCard { block },
             F::NeverNew {
                 watched,
                 block,
@@ -1496,6 +1498,7 @@ mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         }
     }
@@ -1633,6 +1636,7 @@ mod tests {
             id: id.into(),
             title: title.to_string(),
             line: line.map(str::to_string),
+            messages_only: false,
             agent,
             given: Vec::new(),
             watches: Vec::new(),

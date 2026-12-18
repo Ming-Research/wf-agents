@@ -18,7 +18,6 @@ import type {
   TalkPage,
   VersionPage,
   Wait,
-  WordsAsked,
   WorkPage,
 } from '../works-api';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
@@ -28,7 +27,6 @@ import {
   CONTENTS,
   LET_ON,
   NEW_DRAFT,
-  OWNER_TO_P1,
   P1_REPLIED,
   PAUSED,
   ROOT,
@@ -37,12 +35,10 @@ import {
   architectPage,
   didPartOf,
   letOnItem,
-  longWords,
   manyRuns,
   pagesOf,
 } from './architect.fixtures';
-import { ItemPanel, draftKey } from './ItemWindow';
-import { storedDraft } from './drafts';
+import { ItemPanel } from './ItemWindow';
 import { talkOf } from './talk';
 import type { Step } from '../works-api';
 import { type Recorded, recordPartOf } from '../works/record';
@@ -144,33 +140,6 @@ async function draw(
   return container;
 }
 
-/// Draws the same window again on the root `draw` made, as the console does when what it is given changes: here, the
-/// walk of `m` asked for.
-async function again(item: Item, page: WorkPage, area: { way: 1 | -1; begin: boolean; seq: number }) {
-  const source: Source = { ...SOURCE, ...pagesOf(page) };
-  const r = root;
-  if (r === undefined) throw new Error('nothing was drawn');
-  act(() =>
-    r.render(
-      <SourceContext.Provider value={source}>
-        <ItemTitlesProvider items={null}>
-          <ItemPanel
-            item={item}
-            page={{ page }}
-            act={() => Promise.resolve({ reached: 'P1' })}
-            loadVersion={source.loadVersion}
-            loadTalk={TALK}
-            sayInTalk={() => Promise.resolve({ n: 3 })}
-            onTitle={() => undefined}
-            area={area}
-          />
-        </ItemTitlesProvider>
-      </SourceContext.Provider>,
-    ),
-  );
-  for (let i = 0; i < 4; i += 1) await act(async () => undefined);
-}
-
 /// Draws the same window again on the root `draw` made, with this item and page and what it reads coming from `source`,
 /// as the console does when the engine says the work changed.
 async function redraw(item: Item, page: WorkPage, source: Source) {
@@ -208,25 +177,10 @@ const section = (el: HTMLElement, name: string) =>
     (f) => f.querySelector('.cw-fold-head > span:nth-child(2)')?.textContent === name,
   ) as HTMLElement;
 
-/// What each message of a section says, by who wrote it and what it says.
-const said = (el: HTMLElement) =>
-  [...el.querySelectorAll('.cw-message')].map((m) => [
-    words(m.querySelector('.status-word')),
-    words(m.querySelector('.cw-md')),
-  ]);
-
-/// Types into a box as the browser would, so that React hears it.
-function type(box: HTMLTextAreaElement, text: string) {
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
-    box.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-
 describe("the window of a project's root, whose card names the parts of every work", () => {
   // P1's question on the draft is answered and P2 wrote the policy from it: what is P1's on the card is settled, so its
-  // draft, its question and its words are not drawn; the card names every cell's words that takes the owner's words,
-  // so no Agents stands. The policy and the notes stand in sections the card titles, never under a block's name.
+  // draft and its question are not drawn, and its words are the conversation's. The policy and the notes stand in
+  // sections the card titles, never under a block's name.
   // Fails where an answered question, or a draft the owner has decided on, is shown on the Item tab, or a block's name
   // heads a section.
   it('draws its Item tab in the order its card names: what it did, its talk, then the sections Policy and Notes', async () => {
@@ -244,19 +198,24 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(el.querySelector('.cw-section-frame')).toBeNull();
     expect(el.textContent).not.toContain('Is the work to follow this draft of the policy?');
     expect(el.textContent).not.toContain(P1_REPLIED);
-    // The talk's answers are the architect's.
-    expect([...section(el, WINDOW_SECTIONS.talk).querySelectorAll('.cw-message .status-word')].map(words)).toEqual([
-      'the owner',
-      'the architect of wf-agents',
+    // The talk's answers are the architect's: each heading names the two roles, then who wrote it.
+    expect(
+      [...section(el, WINDOW_SECTIONS.talk).querySelectorAll('.cw-message .status-word')].map((word) => [
+        words(word),
+        words(word.nextElementSibling),
+      ]),
+    ).toEqual([
+      ['owner → architect', 'the owner'],
+      ['architect → owner', 'the architect of wf-agents'],
     ]);
   });
 
   // While P1's question on a new draft waits, the draft stands in a frame inside the section Policy, under the words
-  // its block's file gives it, its new lines lit against the policy in force, with the question on it and the owner's
-  // words to P1, under the title the draft's file gives the box; the question is answered where it stands (principle
-  // asked-where-it-arises). Fails where the draft stands apart from the policy, the question stands in another section,
-  // or the box loses its title or what is typed.
-  it('draws the draft, the question on it and the words to P1 in a frame inside Policy', async () => {
+  // its block's file gives it, its new lines lit against the policy in force, with the question on it; the question is
+  // answered where it stands (principle asked-where-it-arises), and what the owner and P1 say to each other is the
+  // conversation's (decision an-items-conversation-holds-every-message-of-its-participants). Fails where the draft
+  // stands apart from the policy, the question stands in another section, or a box of words stands in the frame.
+  it('draws the draft and the question on it in a frame inside Policy, and no box of words', async () => {
     const { item, page } = architectPage(Date.now(), true);
     const sent: Act[] = [];
     const el = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
@@ -270,7 +229,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(words(card)).toContain('Is the work to follow this draft of the policy?');
     expect(card.closest('.cw-section-frame')).toBe(frame);
     expect(el.querySelectorAll('.cw-choice')).toHaveLength(1);
-    expect(words(frame.querySelector('.cw-box-title'))).toBe('What to change in the draft');
+    expect(frame.querySelector('textarea')).toBeNull();
     // The option picked is sent from where the question stands, to the version that waits.
     await act(async () => (card.querySelector('.cw-option') as HTMLButtonElement).click());
     const send = [...card.querySelectorAll('button')].find((b) => words(b).startsWith('Send'));
@@ -278,48 +237,9 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(sent).toEqual([{ kind: 'answer', question: 'follow', version: 5, option: 1 }]);
   });
 
-  // The owner's words to P1 and its replies stand in the draft's frame, with the box that writes to P1; no Agents
-  // stands to show them again. What is typed in the box is kept under P1's own words, not under the key of the box the
-  // Agents would draw, so that it stands when the window is drawn again (principle typed-words-are-kept; that the box
-  // keeps what is kept for it across a redraw is the test of the panel's box that keeps what is typed for a block).
-  // Sent, the words go to P1, and Discuss on P1's question quotes it into that box. Fails where the words stand twice,
-  // where the box is not P1's, or where what was typed is kept under another key or not at all.
-  it("draws the owner's words to P1 with the box that writes to P1, which keeps what is typed", async () => {
-    const { item, page } = architectPage(Date.now(), true);
-    const sent: Act[] = [];
-    const el = await draw({ ...item, work: page.summary }, page, (what) => sent.push(what));
-    const frame = (at: HTMLElement) => section(at, 'Policy').querySelector('.cw-section-frame') as HTMLElement;
-    expect(said(frame(el))).toEqual([
-      ['the owner', OWNER_TO_P1],
-      ['Draft the policy', P1_REPLIED],
-    ]);
-    expect(section(el, WINDOW_SECTIONS.agents)).toBeUndefined();
-    const box = frame(el).querySelector('textarea') as HTMLTextAreaElement;
-    expect(box.getAttribute('aria-label')).toBe('What to say to Draft the policy');
-    type(box, 'Half a thought');
-    // Kept under P1's own words, and under no other key: not the one the Agents' box for the architect's line keeps.
-    const work = page.summary.number;
-    const draft = storedDraft(localStorage, draftKey(work, 'p1_words'));
-    expect(draft.text).toBe('Half a thought');
-    expect(storedDraft(localStorage, draftKey(work, 'project_architect_spoken_to')).text).toBe('');
-    const holding = Object.keys(localStorage).filter((key) => localStorage.getItem(key)?.includes('Half a thought'));
-    expect(holding).toEqual([draft.record]);
-    expect(el.querySelectorAll('textarea')).toHaveLength(2);
-    // Sent, the words go to P1 itself.
-    type(box, 'The tree can wait.');
-    const send = [...frame(el).querySelectorAll('button')].find((b) => words(b) === 'Send');
-    await act(async () => send?.click());
-    expect(sent).toEqual([{ kind: 'say', to: { kind: 'cell', cell: 'P1' }, words: 'The tree can wait.' }]);
-    // Discuss on P1's question quotes it into P1's box.
-    const discuss = [...frame(el).querySelectorAll('button')].find((b) => words(b) === 'Discuss');
-    await act(async () => discuss?.click());
-    expect(words(frame(el).querySelector('.cw-quoted'))).toContain('Is the work to follow this draft of the policy?');
-  });
-
   // The owner answered "Do not follow" and said nothing of what to change: the draft was not adopted, so it stands in
-  // its frame with P1's words and the box, where P1 asks what to change; the question answered is gone. Fails where the
-  // draft and the box go with the answer, leaving P1's question nowhere.
-  it('keeps the draft, P1\'s words and the box once the owner answered not to follow it', async () => {
+  // its frame; the question answered is gone. Fails where the draft goes with the answer.
+  it('keeps the draft in its frame once the owner answered not to follow it', async () => {
     const { item, page } = architectPage(Date.now(), true);
     const answered = (page.questions ?? []).map((q) => ({ ...q, answer: { option: 2, at: Date.now(), why: null, wrote: null } }));
     const declined = { ...page, questions: answered, summary: { ...page.summary, waits: [] } };
@@ -327,31 +247,6 @@ describe("the window of a project's root, whose card names the parts of every wo
     const frame = section(el, 'Policy').querySelector('.cw-section-frame') as HTMLElement;
     expect(words(frame.querySelector('.cw-md'))).toContain('The flow chart comes next.');
     expect(frame.querySelector('[data-wait="answer-follow"]')).toBeNull();
-    expect(said(frame)).toEqual([
-      ['the owner', OWNER_TO_P1],
-      ['Draft the policy', P1_REPLIED],
-    ]);
-    expect(frame.querySelector('textarea')).not.toBeNull();
-  });
-
-  // The owner wrote to P1 and then followed the draft: P1 replied with no new draft, and P2 wrote the policy from the
-  // one followed. The reply stands under the policy while the owner has not read it, as the blue number counts it, and
-  // the draft's frame is gone. Fails where the reply the count says is unread stands nowhere.
-  it("draws P1's reply under the policy while it is unread, though the policy was written from the draft", async () => {
-    const { item, page } = architectPage(Date.now());
-    const reply = page.blocks.find((b) => b.name === 'p1_words')?.versions.find((v) => v.reply === true);
-    // default: the made-up reply is there.
-    const at = reply?.at ?? 0;
-    const unread = { ...page.summary, followed: true, unreadMessages: [{ kind: 'reply' as const, block: 'p1_words', at, version: 2 }] };
-    const el = await draw({ ...item, work: unread }, { ...page, summary: unread });
-    const policy = section(el, 'Policy');
-    expect(policy.querySelector('.cw-section-frame')).toBeNull();
-    expect(said(policy)).toEqual([
-      ['the owner', OWNER_TO_P1],
-      ['Draft the policy', P1_REPLIED],
-    ]);
-    expect(policy.querySelector('[data-unread]')).not.toBeNull();
-    expect(words(policy.querySelector('.cw-box-title'))).toBe('What to change in the policy');
   });
 
   // What it did is a block for each run that did something, newest first, a run under way that did nothing yet in none:
@@ -478,7 +373,7 @@ describe("the window of a project's root, whose card names the parts of every wo
         },
       ],
     };
-    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), asked]) });
+    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, [...architectDid(page), asked]) });
     const run = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
     expect([...run.querySelectorAll('.cw-did-woke')].map(words)).toEqual([
       `${DID_WORDS.youSaid} #${LET_ON}: Why is #44 paused?`,
@@ -516,7 +411,7 @@ describe("the window of a project's root, whose card names the parts of every wo
         },
       ],
     };
-    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), past]) });
+    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, [...architectDid(page), past]) });
     const run = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
     expect([...run.querySelectorAll('.cw-did li')].map(words)).toEqual([
       `Answered how to split #${LET_ON}`,
@@ -559,7 +454,7 @@ describe("the window of a project's root, whose card names the parts of every wo
       ],
     };
     const titles = { items: [{ ...item, number: 8, title: 'Colour the output' }] } as Items;
-    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), run]) }, undefined, titles);
+    const el = await draw(item, page, () => undefined, { ...SOURCE, ...pagesOf(page, [...architectDid(page), run]) }, undefined, titles);
     const block = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
     expect([...block.querySelectorAll('.cw-did li')].map(words)).toEqual([
       'Said in #1: Done.',
@@ -620,7 +515,7 @@ describe("the window of a project's root, whose card names the parts of every wo
       ],
     };
     const titles = { items: [{ ...item, number: 3, title: 'Count the sentences' }] } as Items;
-    const source = { ...SOURCE, ...pagesOf(page, CONTENTS, [...architectDid(page), run]) };
+    const source = { ...SOURCE, ...pagesOf(page, [...architectDid(page), run]) };
     const el = await draw(item, page, () => undefined, source, undefined, titles);
     const block = section(el, WINDOW_SECTIONS.did).querySelector('[data-did-run="8"]') as HTMLElement;
     expect([...block.querySelectorAll('.cw-did li')].map(words)).toEqual([
@@ -673,7 +568,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     const summary = { ...page.summary, followed: true, news: [{ kind: 'part' as const, part: 'did' }] };
     const all = manyRuns(30, Date.now(), 1250);
     const asked: DidAsked[] = [];
-    const pages = pagesOf({ ...page, summary }, CONTENTS, all);
+    const pages = pagesOf({ ...page, summary }, all);
     const source: Source = {
       ...SOURCE,
       ...pages,
@@ -735,29 +630,6 @@ describe("the window of a project's root, whose card names the parts of every wo
     await redraw({ ...item, work: summary(2020) }, { ...page, summary: summary(2020) }, source);
     expect(words(runs()[1].querySelector('.status-line'))).not.toContain(PART_WORDS.underWay);
     expect(asked).toEqual([{}, { since: second.at, count: 100 }, { since: 2000, count: 100 }]);
-  });
-
-  // The owner folded Policy, then wrote to P1 and followed the draft: P1's reply, which the blue number counts, stands
-  // folded away under the policy, and `m` opens the fold it stands in and brings it into view, as it opens Agents and
-  // the talk (decision m-and-m-walk-the-messages-not-read). Fails where the walk passes a reply in a folded section.
-  it("opens the folded section Policy as m walks to P1's reply there", async () => {
-    const { item, page } = architectPage(Date.now());
-    const reply = page.blocks.find((b) => b.name === 'p1_words')?.versions.find((v) => v.reply === true);
-    // default: the made-up reply is there.
-    const at = reply?.at ?? 0;
-    const summary = {
-      ...page.summary,
-      followed: true,
-      unreadMessages: [{ kind: 'reply' as const, block: 'p1_words', at, version: 2 }],
-    };
-    const el = await draw({ ...item, work: summary }, { ...page, summary });
-    const head = section(el, 'Policy').querySelector('.cw-fold-head') as HTMLButtonElement;
-    await act(async () => head.click());
-    expect(head.getAttribute('aria-expanded')).toBe('false');
-    expect(el.querySelector('[data-unread]')).toBeNull();
-    await again({ ...item, work: summary }, { ...page, summary }, { way: 1, begin: true, seq: 1 });
-    expect(head.getAttribute('aria-expanded')).toBe('true');
-    expect(words(section(el, 'Policy').querySelector('[data-unread] .cw-md'))).toContain(P1_REPLIED);
   });
 
   // Where something in the item is new and nothing waits on the owner, Policy starts folded where none of its data is
@@ -847,7 +719,7 @@ describe("the window of a project's root, whose card names the parts of every wo
       ...SOURCE,
       loadVersion: (_work, block, number) =>
         Promise.resolve({ block, number, content: other[`${block}/${number}`] ?? '' }),
-      ...pagesOf(page, other),
+      ...pagesOf(page),
     };
     const drawn = async (news: { kind: 'section'; block: string; read: null }[]) => {
       // Another work's number: what the window read of a version of the work drawn before stays read, by its number.
@@ -904,75 +776,6 @@ describe("the window of a project's root, whose card names the parts of every wo
   });
 });
 
-describe("P1's words, read a page at a time as the talk is", () => {
-  /// The window of the root with a question of P1 waiting and P1's words `count` messages long, with the reads of P1's
-  /// words and of versions alone it makes, by what each asked; the owner follows it, and has not read the replies `unread`
-  /// by their numbers, the first of which `m` asks for where `walk`.
-  async function drawWords(count: number, unread: number[] = [], walk = false) {
-    const { item, page: asked } = architectPage(Date.now(), true);
-    const { page, contents } = longWords(asked, count, Date.now());
-    const pages = pagesOf(page, contents);
-    const words: WordsAsked[] = [];
-    const versions: string[] = [];
-    const source: Source = {
-      ...SOURCE,
-      ...pages,
-      loadVersion: (work, block, number) => {
-        versions.push(`${block}/${number}`);
-        return SOURCE.loadVersion(work, block, number);
-      },
-      loadWords: (work, block, wanted) => {
-        words.push(wanted ?? {});
-        return pages.loadWords(work, block, wanted);
-      },
-    };
-    // default: a version the long words do not hold is not unread.
-    const at = (n: number) => page.blocks.find((b) => b.name === 'p1_words')?.versions[n - 1]?.at ?? 0;
-    const work = {
-      ...page.summary,
-      followed: true,
-      unreadMessages: unread.map((n) => ({ kind: 'reply' as const, block: 'p1_words', at: at(n), version: n })),
-    };
-    const area = walk ? { way: 1 as const, begin: true, seq: 1 } : undefined;
-    const el = await draw({ ...item, work }, { ...page, summary: work }, () => undefined, source, area);
-    for (let i = 0; i < 4; i += 1) await act(async () => undefined);
-    return { el, asked: words, versions };
-  }
-
-  /// The number each message of P1's words drawn says it is, in the order drawn.
-  const numbers = (el: HTMLElement) =>
-    said(section(el, 'Policy')).map(([, text]) => Number(/Message (\d+)\./.exec(text)?.[1]));
-
-  // The latest eight are drawn as the window opens the item, and a press above the oldest draws the eight before it,
-  // saying how many it reads; no version of the words is read alone, and each page is read once. Fails where the
-  // window reads every message as it opens the item, or reads a message one at a time.
-  it('draws the latest eight of twenty, and draws the eight before at a press', async () => {
-    const { el, asked, versions } = await drawWords(20);
-    expect(numbers(el)).toEqual([13, 14, 15, 16, 17, 18, 19, 20]);
-    const more = [...section(el, 'Policy').querySelectorAll('button')].find(
-      (b) => words(b) === PART_WORDS.earlier(8),
-    ) as HTMLButtonElement;
-    await act(async () => more.click());
-    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
-    expect(numbers(el)).toEqual([5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
-    const left = [...section(el, 'Policy').querySelectorAll('button')].map((b) => words(b));
-    expect(left).toContain(PART_WORDS.earlier(4));
-    expect(asked).toEqual([{ before: 21, count: 8 }, { before: 13, count: 8 }]);
-    expect(versions.filter((v) => v.startsWith('p1_words/'))).toEqual([]);
-  });
-
-  // `m` reaches a reply the owner has not read that is older than the latest page: the pages before are read back to it,
-  // and no further. Fails where the walk stops at what the first page holds, leaving a reply the count says is unread
-  // out of reach.
-  it('reads back to a reply the owner has not read as m walks to it', async () => {
-    const { el, asked } = await drawWords(20, [6], true);
-    expect(numbers(el)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
-    expect(asked).toEqual([{ before: 21, count: 8 }, { before: 13, count: 7 }]);
-    const reply = section(el, 'Policy').querySelector('[data-unread]') as HTMLElement;
-    expect(words(reply.querySelector('.cw-md'))).toContain('Message 6.');
-  });
-});
-
 describe("the window of another item, whose record of changes the engine keeps", () => {
   it('shows each change newest first with who made it and why, the architect’s opening its run; and keeps a card of data alone as it was', async () => {
     const { item: rootItem, page: rootPage } = architectPage(Date.now());
@@ -987,8 +790,8 @@ describe("the window of another item, whose record of changes the engine keeps",
     RECORDS.set(item.work.number, { recorded, steps });
     recordsRead.length = 0;
     const el = await draw(item, page);
-    // A card of data alone draws its sections, then the talk, then Agents, as it always did; the record comes last.
-    expect(heads(el)).toEqual(['notes', WINDOW_SECTIONS.talk, WINDOW_SECTIONS.agents, WINDOW_SECTIONS.changes]);
+    // A card of data alone draws its sections, then the conversation; the record comes last.
+    expect(heads(el)).toEqual(['notes', WINDOW_SECTIONS.talk, WINDOW_SECTIONS.changes]);
     expect(section(el, WINDOW_SECTIONS.did)).toBeUndefined();
     // The record starts folded, read now and then.
     const changes = section(el, WINDOW_SECTIONS.changes);

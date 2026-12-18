@@ -60,13 +60,11 @@ import type {
   StepsPart,
   VersionPage,
   VersionsPart,
-  WordsAsked,
-  WordsPart,
   WorkPage,
 } from '../works-api';
 import type { Source as ConsoleSource } from '../console/source';
 import { earlierRuns, joinParts, staleParts } from './history-parts';
-import { isMessage, latestPartOf, partOf, runPageOf, versionsPartOf, wordsPartOf } from './pages';
+import { latestPartOf, partOf, runPageOf, versionsPartOf } from './pages';
 import { SOURCE_WORDS, workName } from './words';
 
 export interface Source {
@@ -82,11 +80,9 @@ export interface Source {
   loadSteps?(work: number, before: number): Promise<StepsPart>;
   /// The content of the block's version of this number.
   loadVersion(work: number, block: string, number: number): Promise<VersionPage>;
-  /// A page of the block's versions that hold something, those numbered below `before`, or the latest, ten or `count`;
-  /// and a page of a cell's words, as the engine gives them. Absent from a source that gives no pages, whose readers
-  /// say so.
+  /// A page of the block's versions that hold something, those numbered below `before`, or the latest, ten or `count`,
+  /// as the engine gives them. Absent from a source that gives no pages, whose reader says so.
   loadVersions?(work: number, block: string, before?: number, count?: number): Promise<VersionsPart>;
-  loadWords?(work: number, block: string, asked?: WordsAsked): Promise<WordsPart>;
   /// A page of what the work did, as the engine gives it. Absent from a source that gives none, whose reader says so.
   loadDid?(work: number, asked?: DidAsked): Promise<DidPart>;
   /// One run in full, as the engine gives it. Absent from a source that gives no runs, whose reader says so.
@@ -131,7 +127,6 @@ export const INTERFACE: Source = {
   loadSteps: api.loadSteps,
   loadVersion: api.loadVersion,
   loadVersions: api.loadVersions,
-  loadWords: api.loadWords,
   loadDid: api.loadDid,
   loadRun: api.loadRun,
   loadRound: api.loadRound,
@@ -189,16 +184,6 @@ export const fixturesOf = (projects: number | null, states = false): Source => {
     loadSteps: async (work, before) => partOf(await made.loadWork(work), before),
     loadRun: async (work, run) => runPageOf(await made.loadWork(work), run),
     loadVersions: async (work, block, before, count) => versionsPartOf(await versionsOf(work, block), before, count),
-    loadWords: async (work, block, asked) => {
-      const versions = await versionsOf(work, block);
-      const contents = new Map(
-        await Promise.all(
-          versions.filter(isMessage).map(async (v) => [v.number, (await made.loadVersion(work, block, v.number)).content] as const),
-        ),
-      );
-      // default: a version the made-up work holds no content of holds nothing.
-      return wordsPartOf(versions, (n) => contents.get(n) ?? '', asked);
-    },
     loadUsage: async (work, asked) => (await import('./used')).usagePageOf(await made.loadWork(work), Date.now(), asked),
   };
 };

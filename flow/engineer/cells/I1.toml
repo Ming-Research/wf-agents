@@ -36,7 +36,8 @@ watches = [
   "check",
   "mergeable_found",
   "i1_questions",
-  "i1_words",
+  "engineer_owner_messages",
+  "engineer_agent_messages",
 ]
 reads = ["background", "tree", "tree_entries", "test_times", "code", "title", "evidence"]
 outputs = [
@@ -49,13 +50,11 @@ outputs = [
   "testing",
   "plan_doubts",
   "i1_questions",
-  "i1_words",
 ]
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]
 plan = """Look at what changed in the plan since the version you last built from (all of it, if you have built from none), and bring the code up to date with it."""
-i1_words = """The owner has written to you in `i1_words`: deal with that first. Do what it says, and answer in `i1_words` with what you changed for it, or why not."""
 i1_questions = """The owner has answered one of your questions in `i1_questions`, either with an option other than the one you recommended or one you were waiting for: follow the option the owner took."""
 review = """Answer each point in `review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 test_review = """Answer each point in `test_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
@@ -65,8 +64,10 @@ check = """Fix what `check` found and commit. If you judge it is not this change
 mergeable_found = """Fix what `mergeable_found` found and commit."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
-# questions and words are of the kind every agent cell takes them in.
+# questions are shared with every agent.
 [kinds]
+engineer_owner_messages = { new_entries = 3 }
+engineer_agent_messages = { new_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

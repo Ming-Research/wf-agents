@@ -38,6 +38,11 @@ impl Talking {
         let number = WorkNumber(item);
         let mut work = self.store.load(number).expect("the work loads");
         let event = Event::Talked {
+            to: if who == work::talk::Who::Owner {
+                work::talk::Who::Architect
+            } else {
+                work::talk::Who::Owner
+            },
             who,
             after,
             text: text.to_string(),
@@ -71,7 +76,7 @@ fn an_item_question_is_kept_at_its_original_talk_position() {
         "why": "One case remains open."
     });
     let message = serde_json::from_value(json!({
-        "at": at, "n": 1, "who": "Architect", "after": 0, "text": "", "question": &question
+        "at": at, "n": 1, "who": "Architect", "to": "Owner", "after": 0, "text": "", "question": &question
     }))
     .expect("the question record reads");
     work::talk::keep_message(&mut work, message);
@@ -146,7 +151,12 @@ fn a_talk_reads_the_author_of_its_own_moment_and_lists_the_last_author() {
             &mut work,
             Time(n * 10).into(),
             Event::Talked {
-                who: side,
+                to: if side == work::talk::Who::Owner {
+                    work::talk::Who::Architect
+                } else {
+                    work::talk::Who::Owner
+                },
+                who: side.clone(),
                 after: if side == Who::Owner { 0 } else { 1 },
                 text: format!("message {n}"),
             },
@@ -339,7 +349,7 @@ fn a_message_is_kept_with_its_work_at_its_place_and_one_with_no_time_is_refused_
         panic!("one message is kept: {:?}", work.talked);
     };
     assert_eq!(
-        (message.n, message.who, message.after, message.text.as_str()),
+        (message.n, message.who.clone(), message.after, message.text.as_str()),
         (1, Who::Architect, 0, "A question.")
     );
     assert_eq!(work.time_of(message.at), Some(Time(10)));
@@ -361,6 +371,7 @@ fn a_message_is_kept_with_its_work_at_its_place_and_one_with_no_time_is_refused_
     lone.talked.push(work::Talked {
         at: Seq(1),
         n: 1,
+        to: work::talk::Who::Architect,
         who: Who::Owner,
         after: 0,
         text: "No time.".to_string(),

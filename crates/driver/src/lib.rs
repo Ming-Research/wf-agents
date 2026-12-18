@@ -143,6 +143,7 @@ pub mod machine_fault;
 
 pub mod main_line;
 
+pub mod conversation;
 pub mod news;
 
 pub mod nightly;
@@ -263,7 +264,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 16] = [
+    let sources: [(&str, Vec<String>); 17] = [
         (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -278,6 +279,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
         (timed::FORK_RUNS, keys(&timed::FORK_RUNS_WORDS)),
         (EXPECTED_FILES, keys(&EXPECTED_WORDS)),
         (entries::TALKS, keys(&entries::TALKS_WORDS)),
+        (flow::CONVERSATION, keys(&[TEXT, engine::spoken::HEADER])),
         (entries::ARCHITECTS, keys(&entries::ARCHITECTS_WORDS)),
         (entries::HAPPENED, keys(&watched::HAPPENED_WORDS)),
     ];
@@ -302,13 +304,18 @@ pub fn values() -> BTreeMap<String, Vec<String>> {
 }
 
 /// The texts the engine fills for the blocks of a source outside a work only where a cell writes the block (what
-/// [`flow::Has::cell_texts`] holds): the owner's words and the cell's answers of a cell's own words, and each kind of
-/// version of a cell's questions.
+/// [`flow::Has::cell_texts`] holds): each kind of version of a cell's questions.
 pub fn cell_texts() -> BTreeMap<String, Vec<String>> {
-    let words = [engine::spoken::OWNER, engine::spoken::REPLY];
-    let words: Vec<String> = words.iter().map(|key| key.to_string()).collect();
     let questions: Vec<String> = engine::asked::Entry::ALL.iter().map(|e| e.key().to_string()).collect();
-    BTreeMap::from([(flow::WORDS.to_string(), words), (flow::ANSWER.to_string(), questions)])
+    BTreeMap::from([(flow::ANSWER.to_string(), questions)])
+}
+
+/// The texts the engine fills for the blocks of a source outside a work only where the block turns to the cells it
+/// runs (what [`flow::Has::turning_texts`] holds): the headers of the owner's messages to a line while the work is
+/// paused and once the line replied.
+pub fn turning_texts() -> BTreeMap<String, Vec<String>> {
+    let headers = [engine::spoken::PAUSED, engine::spoken::REPLIED].map(str::to_string);
+    BTreeMap::from([(flow::CONVERSATION.to_string(), headers.to_vec())])
 }
 
 /// What is wrong with the flow for the words the engine says to the owner, each in words with the file that says them:
@@ -370,6 +377,11 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.not_a_choice", &waits.refused_why.not_a_choice),
         ("refused_why.no_such_cell", &waits.refused_why.no_such_cell),
         ("refused_why.not_at_its_limit", &waits.refused_why.not_at_its_limit),
+        ("refused_why.not_at_exchange", &waits.refused_why.not_at_exchange),
+        (
+            "refused_why.cannot_release_exchange",
+            &waits.refused_why.cannot_release_exchange,
+        ),
         ("refused_why.no_round_under_way", &waits.refused_why.no_round_under_way),
         ("refused_why.no_such_round", &waits.refused_why.no_such_round),
         ("refused_why.no_such_halt", &waits.refused_why.no_such_halt),
@@ -414,11 +426,18 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.no_such_place", &waits.refused_why.no_such_place),
         ("refused_why.not_followed", &waits.refused_why.not_followed),
         ("refused_why.no_such_message", &waits.refused_why.no_such_message),
+        ("refused_why.same_role", &waits.refused_why.same_role),
         ("refused_why.says_nothing", &waits.refused_why.says_nothing),
         ("refused_why.read_too_far", &waits.refused_why.read_too_far),
         ("refused_why.not_cancelled", &waits.refused_why.not_cancelled),
         ("refused_why.already_stopped", &waits.refused_why.already_stopped),
         ("refused_why.no_one_ended", &waits.refused_why.no_one_ended),
+        ("refused_why.no_one_ending", &waits.refused_why.no_one_ending),
+        (
+            "refused_why.no_one_merge_in_doubt",
+            &waits.refused_why.no_one_merge_in_doubt,
+        ),
+        ("refused_why.no_one_not_ready", &waits.refused_why.no_one_not_ready),
         (
             "refused_why.no_one_none_of_the_line",
             &waits.refused_why.no_one_none_of_the_line,
@@ -512,6 +531,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("paused.batch_owner", &waits.paused.batch_owner),
         ("paused.batch_engine", &waits.paused.batch_engine),
         ("owner.limit", &waits.owner.limit),
+        ("owner.exchange", &waits.owner.exchange),
         ("owner.calls", &waits.owner.calls),
         ("owner.calls_own", &waits.owner.calls_own),
         ("owner.calls_flow", &waits.owner.calls_flow),
@@ -2085,10 +2105,12 @@ impl Driver {
                     }
                 };
                 let moved = work.tick() != before;
+                let passed = versions::passed(&work, &outlines);
                 if moved {
+                    conversation::carry_owner_messages(&mut work, &passed, &installed.outline, &installed.flow)
+                        .map_err(Fault::Store)?;
                     driver.store.save(head.number, &work).map_err(Fault::Store)?;
                 }
-                let passed = versions::passed(&work, &outlines);
                 let number = head.number;
                 // A work whose records the engine cannot hold is held at fault, and the others go on.
                 let mut forks = history::ForkRecovery::of_work(number, &work);
@@ -2817,7 +2839,7 @@ impl Driver {
             };
             let (room, gate) = (self.room(Some(work), true, now), self.gate_of(work));
             let held = works.entry(work).or_insert_with(|| self.works[&work].clone());
-            self.move_for_reopen(held, &event, now);
+            self.move_for_reopen(held, &event, now)?;
             let (number, item, policy) = (work, &held.item, self.policy.as_ref());
             let (tally, on, passed) = (&mut held.tally, &held.on, &held.passed);
             let mut then = |flow: &Compiled, work: &Work| {
@@ -2888,7 +2910,7 @@ impl Driver {
     }
 
     /// A work that reopens moves from the version it ended on to the installed version.
-    fn move_for_reopen(&self, held: &mut Held, event: &Event, now: Time) {
+    fn move_for_reopen(&self, held: &mut Held, event: &Event, now: Time) -> Result<(), Failed> {
         if matches!(event, Event::Reopened { .. })
             && !held.on.installed()
             && let Some(installed) = self.flows.get(&held.head.flow)
@@ -2907,9 +2929,12 @@ impl Driver {
                 installed,
             );
             held.passed.extend(from);
+            conversation::carry_owner_messages(&mut held.work, &held.passed, &installed.outline, &installed.flow)
+                .map_err(Failed::Unsaved)?;
             held.on = installed.on();
             held.wait_names = watched::WaitNames::of(&held.on, &held.passed, &held.work);
         }
+        Ok(())
     }
 
     /// What follows, the changes being kept by now whatever becomes of it: each work whose item depends on an item
@@ -3303,9 +3328,24 @@ impl Driver {
         acted: Option<&Acted>,
         event: Event,
     ) -> Result<Vec<Todo>, Failed> {
+        self.with_following(now, work, acted, event, Vec::new())
+    }
+
+    // A send and the receipt of its issuing call must precede the same walk and save.
+    fn with_following(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        acted: Option<&Acted>,
+        event: Event,
+        following: Vec<Event>,
+    ) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if !self.works.contains_key(&work) {
             return Err(Failed::NoSuchWork(work));
+        }
+        if matches!(event, Event::ReleaseExchange { .. }) && !acted.is_some_and(|a| a.by.is_owner_or_overseer()) {
+            return Err(Failed::refused(&self.works[&work].flow, Refused::CannotReleaseExchange));
         }
         let event = self.with_calls_line(work, event);
         let event = self.with_standing_waits(now, work, event);
@@ -3405,12 +3445,12 @@ impl Driver {
         let was = held.standing;
         let item = held.head.item;
         let mut todos = Vec::new();
-        match step(
+        match step_following(
             self.store.as_mut(),
             held,
             self.policy.as_ref(),
             now,
-            event,
+            (event, following),
             (room, gate),
             acted,
         ) {
@@ -5018,6 +5058,8 @@ impl Driver {
         };
         let standing = self.standing_waits(now, work, run, came.dealt_with.as_deref());
         came.found.extend(standing);
+        came.found
+            .extend(self.unanswered_owner_messages(work, run, came.dealt_with.as_deref(), !came.asks.is_empty()));
         Event::Returned { run, came, spent }
     }
 
@@ -8655,7 +8697,21 @@ fn step_following(
     };
     let grew = held.work.tick() != before;
     if grew {
-        stamp(&mut held.work, before, acted);
+        // A line answers in its return. Its accepted run is the author of the message
+        // in that moment, just as the issuing run and call identify a separate send.
+        let reply = ended.and_then(|run| {
+            let message = held.work.talked.last().filter(|m| m.at >= before)?;
+            let work::talk::Who::Line(line) = &message.who else {
+                return None;
+            };
+            Some(Acted::by(Actor::Line {
+                work: number.0,
+                line: line.clone(),
+                run,
+                call: None,
+            }))
+        });
+        stamp(&mut held.work, before, acted.or(reply.as_ref()));
         keep(store, held, policy)?;
     }
     Ok((effects, grew))

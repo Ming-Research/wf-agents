@@ -225,9 +225,10 @@ pub(super) fn row(
         title: format!("item {item}"),
         project: Some("trial".to_string()),
         messages,
-        last,
+        last: last.clone(),
         last_actor: Some(match last {
             Side::Owner => service::Actor::Owner,
+            Side::Line(_) => unreachable!("this fixture covers the two original parties"),
             Side::Architect => service::Actor::Session("architect".into()),
         }),
         last_at,

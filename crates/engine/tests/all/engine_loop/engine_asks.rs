@@ -51,13 +51,13 @@ fn drafting() -> Compiled {
         effort = "high"
         line = "main"
         task = "Draft the rules the change asks for."
-        watches = ["change", "draft_questions", "draft_words"]
-        outputs = ["proposal", "draft_questions", "draft_words"]
+        watches = ["change", "draft_questions", "main_owner_messages"]
+        outputs = ["proposal", "draft_questions"]
 
         [kinds]
         change = "latest"
         draft_questions = "all"
-        draft_words = "all"
+        main_owner_messages = { new_entries = 3 }
     "#;
     let polish = r#"
         title = "Polish"
@@ -96,7 +96,7 @@ fn drafting() -> Compiled {
             .collect(),
         files,
     };
-    compile(&source, &has(&["answer", "words"]))
+    compile(&source, &has(&["answer", "conversation"]))
         .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 

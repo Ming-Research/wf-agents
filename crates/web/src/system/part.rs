@@ -2617,6 +2617,7 @@ mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at,
         });
     }

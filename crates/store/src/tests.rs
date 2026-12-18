@@ -418,6 +418,7 @@ fn call(work: &mut Work, n: u64) {
         value: None,
         empty: false,
         said_to: None,
+        exchange: None,
         at: Seq(at + 1),
     });
     work.contents

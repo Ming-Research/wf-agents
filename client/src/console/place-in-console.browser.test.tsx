@@ -18,7 +18,7 @@ describe('the place of the item window as the console draws it', () => {
   let container: HTMLDivElement;
   let root: Root;
   const source = repliesSource().source;
-  /// The console shown for item 1, whose first reply is longer than the window.
+  /// The console shown for item 1, whose request and first message to the owner are each longer than the window.
   const show = (active = true) => {
     container.hidden = !active;
     container.style.display = active ? 'flex' : 'none';
@@ -26,6 +26,12 @@ describe('the place of the item window as the console draws it', () => {
   };
   const pane = () => container.querySelector<HTMLElement>('.cw-inner');
   const scrolled = () => pane()?.scrollTop ?? Number.NaN;
+  /// Waits until the window holds the item's request and its conversation both. Where the conversation is drawn first,
+  /// the request comes in above the place scrolled to, and the browser moves the place down with what stood there.
+  const whole = () =>
+    expect.poll(() =>
+      (container.textContent ?? '').includes('Line 120 of a request')
+      && container.querySelector('.cw-message[data-talk]:not(.cw-message-owner)') !== null).toBe(true);
   /// Two frames: what the browser says of a scroll it says in the next frame.
   const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
   /// Waits until the window holds the long reply, scrolls it to `top` and waits until the page has been told of it.
@@ -59,6 +65,7 @@ describe('the place of the item window as the console draws it', () => {
 
   it('comes back to where it was scrolled when the page is read again, as after going back from a page of another site, and when the console was hidden for another view and shown again by going back', async () => {
     show();
+    await whole();
     await scrollTo(600);
     leave();
     expect(kept()).toBe(600);
@@ -76,15 +83,16 @@ describe('the place of the item window as the console draws it', () => {
 
   it('opens at its top an item chosen in the tree, which replaces the address and so holds no place', async () => {
     show();
+    await whole();
     await scrollTo(600);
     leave();
     expect(kept()).toBe(600);
     root.render(<ConsolePage source={source} named={7} />);
     await expect.poll(() => window.location.hash).toBe('#/console/items/7');
     expect((window.history.state as { window?: unknown } | null)?.window).toBeUndefined();
-    // The window is the new item's once its name stands in the head, and drawn once its reply does.
+    // The window is the new item's once its name stands in the head, and drawn once its message to the owner does.
     await expect.poll(() => container.querySelector('.drawer-id')?.textContent).toBe('#7');
-    await expect.poll(() => container.querySelector('.cw-message[data-reply]') !== null).toBe(true);
+    await expect.poll(() => container.querySelector('.cw-message[data-talk]:not(.cw-message-owner)') !== null).toBe(true);
     expect(scrolled()).toBe(0);
   });
 
@@ -99,7 +107,7 @@ describe('the place of the item window as the console draws it', () => {
     leave();
     expect(kept()).toBe(600);
     release();
-    await expect.poll(() => container.querySelector('.cw-message[data-reply]') !== null).toBe(true);
+    await expect.poll(() => container.querySelector('.cw-message[data-talk]:not(.cw-message-owner)') !== null).toBe(true);
     await frames();
     expect(scrolled()).toBe(600);
     expect(kept()).toBe(600);

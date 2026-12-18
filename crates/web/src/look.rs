@@ -142,7 +142,8 @@ impl service::Views for Looking {
         input: &str,
         host: Option<&HostRead>,
     ) -> String {
-        self.look_views(driver, now, (asking.0, asking.1, None), input, host).0
+        self.look_views(driver, now, (asking.0, asking.1, None), input, host, false)
+            .0
     }
 
     fn look_call(
@@ -154,14 +155,22 @@ impl service::Views for Looking {
         input: &str,
         host: Option<&HostRead>,
     ) -> (String, Vec<decide::records::WaitDisposition>) {
-        self.look_views(driver, now, (asking.0, asking.1, Some(halt)), input, host)
+        self.look_views(driver, now, (asking.0, asking.1, Some(halt)), input, host, false)
     }
 
-    // The request of the view `item` alone, as a cell would ask it: the result begins with the moment it was worked
-    // out, and the view keeps its bound and its notes of what is cut.
+    // Keep the view's bounds and cut notices. Leave conversation out of the automatic
+    // view so the service can supply just the messages the architect was sent.
     fn item(&self, driver: &Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String {
         let request = serde_json::json!([{ "item": item.0 }]);
-        service::Views::look(self, driver, now, asking, &request.to_string(), None)
+        self.look_views(
+            driver,
+            now,
+            (asking.0, asking.1, None),
+            &request.to_string(),
+            None,
+            true,
+        )
+        .0
     }
 }
 
@@ -173,6 +182,7 @@ impl Looking {
         (work, project, halt): (WorkNumber, Option<&str>, Option<decide::HaltId>),
         input: &str,
         host: Option<&HostRead>,
+        automatic: bool,
     ) -> (String, Vec<decide::records::WaitDisposition>) {
         let said = Said {
             tool: &self.tool,
@@ -180,6 +190,7 @@ impl Looking {
             now,
             project,
             host,
+            automatic,
             shared: OnceCell::new(),
         };
         let asked = match serde_json::from_str::<Value>(input) {
@@ -646,6 +657,8 @@ pub(crate) struct Said<'a> {
     project: Option<&'a str>,
     /// What the host of that project said, where the loop read it for the request.
     host: Option<&'a HostRead>,
+    /// The service supplies only the addressed messages with an automatic view.
+    automatic: bool,
     shared: OnceCell<AtOnce>,
 }
 
@@ -708,6 +721,7 @@ impl Said<'_> {
     /// Who did a thing a person does, as the record keeps it.
     fn actor(&self, actor: Option<&Actor>) -> String {
         match actor {
+            Some(Actor::Line { line, .. }) => line.clone(),
             Some(Actor::Owner) => self.text("owner", &[]),
             Some(Actor::Session(name)) => self.text("session", &[("name", name)]),
             Some(Actor::Architect { project, .. }) => self.text("architect", &[("project", project)]),
@@ -950,6 +964,20 @@ impl Said<'_> {
                 "waited_precondition",
                 &[("by", &self.makers(by)), ("words", &self.free(words, short))],
             ),
+            Waited::Exchange {
+                sender,
+                recipient,
+                version,
+                runs,
+            } => self.text(
+                "waited_exchange",
+                &[
+                    ("sender", sender),
+                    ("recipient", recipient),
+                    ("version", &version.to_string()),
+                    ("runs", &runs.to_string()),
+                ],
+            ),
             Waited::Limit { runs, by } => self.text("waited_limit", &[("cell", by), ("runs", &runs.to_string())]),
             Waited::Calls { runs } => self.text("waited_calls", &[("runs", &runs.to_string())]),
             Waited::Left { runs, blocks } => self.text(
@@ -1065,6 +1093,7 @@ mod tests {
             now: Time(0),
             project: None,
             host: None,
+            automatic: false,
             shared: Default::default(),
         };
         let reference = "#2/write/approval";
@@ -1102,6 +1131,7 @@ mod tests {
             now: Time(0),
             project: None,
             host: None,
+            automatic: false,
             shared: Default::default(),
         };
         for (actor, words) in [
@@ -1158,6 +1188,7 @@ mod tests {
             now: Time(1_800_000_000_000),
             project: None,
             host: None,
+            automatic: false,
             shared: Default::default(),
         };
         let gathering = Waited::Gathering {
@@ -1185,6 +1216,7 @@ mod tests {
             now: Time(1_800_000_000_000),
             project: None,
             host: None,
+            automatic: false,
             shared: Default::default(),
         };
         let left = Waited::Left {

@@ -442,10 +442,15 @@ impl Of {
                 let read = |path: &str| system::read_within(dir, path);
                 let under = |path: &str| system::files_within(dir, path);
                 let declared = self.declared();
-                let tests = cell.tests_only.then(|| tests_only::paths(&declared.declaration));
-                let your_line = permissions.told(
+                // A session keeps the line's common rules. Only the program launch
+                // and the task for this attempt use the narrower cell authority.
+                let shared = &flow.lines[line];
+                let tests = shared.tests_only.then(|| tests_only::paths(&declared.declaration));
+                let mut common = permissions.clone();
+                common.reads_only = shared.reads_only;
+                let your_line = common.told(
                     &self.beside.your_line,
-                    cell.follows_main,
+                    shared.follows_main,
                     &declared.declaration.protected,
                     tests,
                     declared.declaration.expected(),
@@ -4191,22 +4196,16 @@ fn words(base: &Path) -> Words {
     }
 }
 
-/// What the owner said to a round under way, as its session is given it: in the words of `said` in the message's
-/// file, with what the cell does when its words are new as the part of what is new says it; or, for a round told to
-/// hand in what it has for the owner turning to a cell before its own, in the words of `hurried`.
+/// What a round under way is told, as the message's file words it: of a message to its line, in the words of `said`,
+/// the message as the line is given it, which says what to do with it; or, for a round told to hand in what it has for
+/// the owner turning to a cell before its own, in the words of `hurried`.
 fn said(beside: &Beside, told: &Telling) -> String {
     let message = &beside.message;
-    let part = message.parts.iter().find(|p| p.part == flow::agents::Part::New);
-    let does = match (&told.does, part.and_then(|p| p.does.as_deref())) {
-        (Some(does), Some(text)) => flow::agents::fill(text, &[("do", does.trim())]),
-        _ => String::new(),
-    };
     let number = told.number.to_string();
     let places = [
         ("entry", told.entry.as_str()),
         ("block", told.block.as_str()),
         ("number", number.as_str()),
-        ("do", does.as_str()),
     ];
     let text = if told.hurry { &message.hurried } else { &message.said };
     flow::agents::fill(text, &places)
@@ -4490,23 +4489,23 @@ mod tests {
         assert_eq!(chars_of(&failed), 0);
     }
 
-    // What a round under way is told is in the words of the message's file: the owner's own words to its cell ask for
-    // its answer, and the owner turning to a cell before its own asks it to hand in what it has.
+    // What a round under way is told is in the words of the message's file: a message to its line is given as the line
+    // is given it, with nothing after it that says what to do, and the owner turning to a cell before its own asks it
+    // to hand in what it has.
     #[test]
-    fn a_round_is_told_in_the_words_of_its_telling_which_ask_for_an_answer_or_for_what_it_has() {
+    fn a_round_is_told_a_message_as_its_line_is_given_it_or_to_hand_in_what_it_has() {
         let (_, beside) = engineer();
         let telling = |hurry: bool| Telling {
-            entry: "The owner: Shorter, please.".to_string(),
-            block: "d1_words".into(),
+            entry: "Message 4, from owner to deep_researcher. Reply now.\n\nShorter, please.".to_string(),
+            block: "deep_researcher_owner_messages".into(),
             number: 2,
-            does: None,
-            versions: vec![("d1_words".into(), Seq(5))],
+            versions: vec![("deep_researcher_owner_messages".into(), Seq(5))],
             hurry,
         };
-        let heading = "## `d1_words`, version 2, said while this round is running\n\nThe owner: Shorter, please.";
+        let heading = "## `deep_researcher_owner_messages`, version 2, said while this round is running\n\n\
+                       Message 4, from owner to deep_researcher. Reply now.\n\nShorter, please.";
         let own = said(&beside, &telling(false));
-        assert!(own.starts_with(heading), "{own}");
-        assert!(own.contains("hand in your answer now"), "{own}");
+        assert_eq!(own, heading);
         let hurried = said(&beside, &telling(true));
         assert!(hurried.starts_with(heading), "{hurried}");
         assert!(hurried.contains("hand in what you have now"), "{hurried}");
@@ -4532,10 +4531,11 @@ mod tests {
                 "fork_runs",
                 "test_runs",
                 "tree",
+                "conversation",
                 "words",
             ]),
             acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
-            tools: names(&["fork", "query", "run_tests", "version"]),
+            tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
             ..Default::default()
         };
         let source = flow::read(&root.join("engineer")).expect("the flow is read");
@@ -4643,6 +4643,59 @@ mod tests {
             "refs/heads/main".to_string(),
         );
         (of, flow)
+    }
+
+    // Check the rules used to launch a program, including another attempt and
+    // a return to ordinary work. The shared session still has one prompt and form.
+    #[test]
+    fn only_the_message_task_of_a_writing_line_is_read_only_on_every_attempt() {
+        let repo = crate::git::tests::Repo::new("true");
+        let (of, flow) = of_repo(&repo);
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let agents = Agents::new(
+            settings,
+            Programs::new(programs()),
+            repo.data.clone(),
+            Uuid::nil(),
+            BTreeMap::new(),
+            Arc::new(service::KeptTokens::new()),
+        );
+        for (ordinary, only, testing) in [("D1", "D3", false), ("T4", "T5", true)] {
+            let mut shared = None;
+            for id in [ordinary, only, only, ordinary] {
+                let cell = flow
+                    .cells
+                    .iter()
+                    .find(|c| c.id.as_str() == id)
+                    .expect("a task on the same line");
+                let read = id == only;
+                let rules = agents.inner.permissions(&of, cell, &dir);
+                assert_eq!(rules.reads_only, read, "{id}");
+                assert_eq!(cell.tests_only, !read && testing, "{id}");
+                let claude = claude::permissions::Permissions::from(&rules).arguments();
+                for refused in ["Edit", "Write", "Bash(git commit *)"] {
+                    assert_eq!(claude.iter().any(|a| a == refused), read, "{id} {refused}");
+                }
+                assert_eq!(
+                    codex::start::every(&rules).iter().any(|s| s.contains(":read-only")),
+                    read,
+                    "{id}"
+                );
+                assert_eq!(
+                    codex::start::refusing_command(&rules).contains("git commit"),
+                    read,
+                    "{id}"
+                );
+                tools::tests::check_message_lock(&flow, cell, !read && !testing);
+                let made = |what| {
+                    of.begins_with(&flow, cell, &rules, &dir, what)
+                        .expect("the line begins")
+                };
+                let pair = (made(system::Begun::System), made(system::Begun::Form));
+                assert_eq!(shared.get_or_insert_with(|| pair.clone()), &pair, "{id}");
+            }
+        }
     }
 
     // A round takes the reading of the project's declaration that is current as it begins and keeps it to its end, whatever
@@ -5150,6 +5203,7 @@ mod tests {
                 matters: true,
                 value: None,
                 said_to: None,
+                exchange: None,
                 empty: false,
                 at,
             });
@@ -7899,14 +7953,13 @@ mod tests {
         (agents, round)
     }
 
-    /// What the owner said to the round at this version of the words of `d1_words`, as the engine tells it.
+    /// What the owner said to the round at this version of the line's owner messages, as the engine tells it.
     fn telling_at(at: u64, said: &str) -> Telling {
         Telling {
-            entry: format!("The owner:\n\n{said}"),
-            block: "d1_words".into(),
+            entry: format!("Message {at}, from owner to deep_researcher. Reply now.\n\n{said}"),
+            block: "deep_researcher_owner_messages".into(),
             number: at,
-            does: None,
-            versions: vec![("d1_words".into(), Seq(at))],
+            versions: vec![("deep_researcher_owner_messages".into(), Seq(at))],
             hurry: false,
         }
     }

@@ -31,7 +31,7 @@ fn post(engine: &Engine, path: &str, body: &str) -> (u16, String) {
 /// What the owner says in an item's talk, as having read up to this message: the request names the owner, as the page's
 /// does, and the side of the message follows from it.
 fn owner_says(engine: &Engine, item: u64, after: u64, text: &str) -> (u16, String) {
-    let body = serde_json::json!({ "after": after, "text": text }).to_string();
+    let body = serde_json::json!({ "to": "architect", "after": after, "text": text }).to_string();
     post(engine, &format!("/api/v1/items/{item}/talk"), &body)
 }
 
@@ -101,12 +101,24 @@ fn what_the_owner_says_is_found_read_waited_for_and_answered_through_the_archite
         talk.contains("Message 1, the owner, ") && talk.contains("read up to 0, unanswered:\n  为什么这件还没开始？"),
         "{talk}"
     );
-    assert!(talk.contains("`wf-agents talk-say 3 --after 1 --text TEXT`"), "{talk}");
+    assert!(
+        talk.contains("`wf-agents talk-say 3 --to ROLE --after 1 --text TEXT`"),
+        "{talk}"
+    );
 
     // The answer is words from a file, with a line break at its end.
     let file = place.dir.path().join("answer.txt");
     std::fs::write(&file, "它在等 #3 合并。\n第二行。\n").unwrap();
-    let said = engine.says(&["talk-say", "3", "--after", "1", "--file", file.to_str().unwrap()]);
+    let said = engine.says(&[
+        "talk-say",
+        "3",
+        "--to",
+        "owner",
+        "--after",
+        "1",
+        "--file",
+        file.to_str().unwrap(),
+    ]);
     assert_eq!(said, "Said as message 2 in the talk of item #3.\n");
     let listed = engine.says(&["talks"]);
     assert!(
@@ -136,20 +148,22 @@ fn the_commands_refuse_a_message_that_cannot_be_kept_and_say_why() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     add(&engine, "Greet the user");
-    let words = engine.refuses(&["talk-say", "9", "--after", "0", "--text", "Hello."]);
+    let words = engine.refuses(&["talk-say", "9", "--to", "owner", "--after", "0", "--text", "Hello."]);
     assert!(words.contains("There is no item #9."), "{words}");
-    let words = engine.refuses(&["talk-say", "3", "--after", "0", "--text", "   "]);
+    let words = engine.refuses(&["talk-say", "3", "--to", "owner", "--after", "0", "--text", "   "]);
     assert!(words.contains("A message of the item's talk says nothing."), "{words}");
-    let words = engine.refuses(&["talk-say", "3", "--after", "3", "--text", "Hello."]);
+    let words = engine.refuses(&["talk-say", "3", "--to", "owner", "--after", "3", "--text", "Hello."]);
     assert!(
         words.contains("the talk was read up to message 3, and the talk holds 0."),
         "{words}"
     );
-    let words = engine.refuses(&["talk-say", "3", "--text", "Hello."]);
+    let words = engine.refuses(&["talk-say", "3", "--to", "owner", "--text", "Hello."]);
     assert!(words.contains("--after"), "{words}");
-    let words = engine.refuses(&["talk-say", "3", "--after", "0"]);
+    let words = engine.refuses(&["talk-say", "3", "--to", "owner", "--after", "0"]);
     assert!(words.contains("--text") || words.contains("--file"), "{words}");
-    let words = engine.refuses(&["talk-say", "3", "--after", "0", "--text", "a", "--file", "b"]);
+    let words = engine.refuses(&[
+        "talk-say", "3", "--to", "owner", "--after", "0", "--text", "a", "--file", "b",
+    ]);
     assert!(words.contains("cannot be used with"), "{words}");
     let words = engine.refuses(&["talk", "9"]);
     assert!(words.contains("There is no item #9."), "{words}");
@@ -172,7 +186,7 @@ fn a_talk_outlives_the_engine_and_what_was_answered_stays_answered() {
     add(&engine, "Say goodbye");
     assert_eq!(owner_says(&engine, 3, 0, "First item, first question.").0, 200);
     assert_eq!(owner_says(&engine, 5, 0, "Second item, a question.").0, 200);
-    engine.says(&["talk-say", "5", "--after", "1", "--text", "Answered."]);
+    engine.says(&["talk-say", "5", "--to", "owner", "--after", "1", "--text", "Answered."]);
     drop(engine);
 
     let engine = Engine::start(&place);
@@ -248,6 +262,8 @@ fn the_list_holds_only_followed_items_and_the_architects_message_is_unread_until
     engine.says(&[
         "talk-say",
         "5",
+        "--to",
+        "owner",
         "--after",
         "0",
         "--text",
@@ -261,7 +277,7 @@ fn the_list_holds_only_followed_items_and_the_architects_message_is_unread_until
     assert!(!listed.contains("Item #3 "), "{listed}");
     // The architect answers in the first, which `add` followed: the answer is new there until it is cleared.
     assert_eq!(owner_says(&engine, 3, 0, "A question.").0, 200);
-    engine.says(&["talk-say", "3", "--after", "1", "--text", "An answer."]);
+    engine.says(&["talk-say", "3", "--to", "owner", "--after", "1", "--text", "An answer."]);
     let shown = engine.says(&["show", "3"]);
     assert!(
         shown.contains("\n  message 2 of the architect in the item's talk\n"),

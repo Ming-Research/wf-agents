@@ -198,6 +198,7 @@ pub enum BatchAct {
     /// Says this in the item's talk, as the architect, as having read it up to the message numbered `after`.
     Talk {
         item: Named,
+        to: work::talk::Who,
         after: u64,
         text: String,
         wait: Option<String>,
@@ -318,6 +319,7 @@ pub enum OutOfReach {
     AddRefused(usize),
     /// The act would tell the architect of its own project.
     OwnProject,
+    WaitNotForOwner,
     /// No work of the project of this name keeps what other projects' architects say: it has no root on a flow that
     /// keeps it, or there is no such project.
     NoArchitect(String),
@@ -539,6 +541,7 @@ impl Copies {
 /// observations the acts name, as the store holds them.
 struct OnCopies<'d> {
     driver: &'d Driver,
+    owner_messages: Vec<crate::watched::OwnerMessage>,
     project: String,
     now: Time,
     why: &'d str,
@@ -647,9 +650,9 @@ impl Driver {
         };
         let held = self.works.get(&asking).ok_or(Failed::NoSuchWork(asking))?;
         let records = &held.work.records;
-        if !records.halted.iter().any(|halted| halted.halt == call) {
+        let Some(halt) = records.halted_of(call) else {
             return Err(Failed::refused(&held.flow, Refused::NoSuchHalt(call)));
-        }
+        };
         if closing || records.done.iter().any(|done| done.halt == call) {
             return Err(Failed::refused(&held.flow, Refused::AlreadyDone(call)));
         }
@@ -672,6 +675,7 @@ impl Driver {
         };
         let on = OnCopies {
             driver: self,
+            owner_messages: self.owner_messages_given(asking, halt.run),
             project: project.clone(),
             now,
             why,
@@ -1247,7 +1251,10 @@ impl OnCopies<'_> {
             | BatchAct::Write { item, .. }
             | BatchAct::Remark { item, .. }
             | BatchAct::Talk {
-                item, wait: Some(_), ..
+                item,
+                to: work::talk::Who::Owner,
+                wait: Some(_),
+                ..
             } => *item,
             BatchAct::WithdrawOwnerWait(reference) => Named::Item(reference.item),
             _ => return Vec::new(),
@@ -1283,7 +1290,14 @@ impl OnCopies<'_> {
                     (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. }) if left && question == q => {
                         true
                     }
-                    (BatchAct::Talk { wait: Some(link), .. }, _) if left && link == &reference => true,
+                    (
+                        BatchAct::Talk {
+                            to: work::talk::Who::Owner,
+                            wait: Some(link),
+                            ..
+                        },
+                        _,
+                    ) if left && link == &reference => true,
                     _ => return None,
                 };
                 Some((reference, (item, explained)))
@@ -1478,6 +1492,7 @@ impl OnCopies<'_> {
                         | Ends::ItemAnswer { .. }
                         | Ends::Write { .. }
                         | Ends::Resume
+                        | Ends::ReleaseExchange { .. }
                         | Ends::OwnerPause { .. }
                         | Ends::Outside { .. } => continue,
                     };
@@ -1525,13 +1540,35 @@ impl OnCopies<'_> {
             }
             BatchAct::Talk {
                 item,
+                to,
                 after,
                 text,
-                wait: _,
+                wait,
             } => {
+                if wait.is_some() && to != work::talk::Who::Owner {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::WaitNotForOwner));
+                }
                 let item = self.named(copies, adds, item)?;
                 self.own(copies, item)?;
+                // A wait explanation is not an answer. A page read can include messages
+                // outside the supplied queue. Preserve out-of-range numbers for the
+                // usual refusal by the engine.
+                let after = if to == work::talk::Who::Owner
+                    && self
+                        .held_of(copies, item)
+                        .is_some_and(|held| after <= work::talk::latest(&held.work))
+                {
+                    // Zero is the position before the first message.
+                    self.owner_messages
+                        .iter()
+                        .filter(|l| wait.is_none() && l.item == item && l.number <= after)
+                        .map(|l| l.number)
+                        .fold(0, u64::max)
+                } else {
+                    after
+                };
                 let talked = Event::Talked {
+                    to,
                     who: work::talk::Who::Architect,
                     after,
                     text,
@@ -1979,7 +2016,9 @@ impl OnCopies<'_> {
             }
         };
         let mut trial = held.clone();
-        driver.move_for_reopen(&mut trial, &event, self.now);
+        driver
+            .move_for_reopen(&mut trial, &event, self.now)
+            .map_err(BatchRefused::Failed)?;
         // The block of what the work waits for says first what the batch so far leaves its item to wait for, so that
         // the thing that happens is taken as the work will stand once the batch is kept.
         let mut effects = Vec::new();

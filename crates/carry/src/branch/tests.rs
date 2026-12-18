@@ -137,6 +137,7 @@ async fn the_tree_and_the_head_are_read_in_one_step_each_a_version_only_where_it
             matters: true,
             value: None,
             said_to: None,
+            exchange: None,
             empty: false,
             at: Seq(at),
         });
@@ -274,6 +275,7 @@ async fn a_round_is_given_what_changed_from_the_version_named_of_the_tree_and_th
                 matters: true,
                 value: None,
                 said_to: None,
+                exchange: None,
                 empty: false,
                 at: Seq(at),
             });
@@ -324,6 +326,7 @@ fn head_versions(commits: &[&str], started: bool) -> Work {
             matters: true,
             value: None,
             said_to: None,
+            exchange: None,
             empty: false,
             at,
         });
@@ -731,6 +734,7 @@ async fn a_merge_driver_named_before_a_round_refuses_the_look_at_what_the_head_c
             matters: true,
             value: None,
             said_to: None,
+            exchange: None,
             empty: false,
             at: Seq(at),
         });

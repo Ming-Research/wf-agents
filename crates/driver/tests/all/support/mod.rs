@@ -60,7 +60,9 @@ pub const START: u64 = 1_800_000_000_000;
 /// What a home added for an item a test adds with no place says of itself.
 const HOME_WHY: &str = "the home of an item a test adds with no place";
 
-/// What the engine has: the driver's own sources outside a work, and the act `merge`.
+/// What the engine has: the driver's own sources outside a work, the owner's answers and the item's conversation; the
+/// owner's words to a cell of its own, which the flows of works kept before a line took the owner's messages have, so
+/// that a test can make such a work; and the act `merge`.
 pub fn has() -> Has {
     Has {
         sources: [
@@ -69,6 +71,7 @@ pub fn has() -> Has {
             "main".to_string(),
             flow::ANSWER.to_string(),
             flow::WORDS.to_string(),
+            flow::CONVERSATION.to_string(),
         ]
         .into(),
         acts: ["merge".to_string(), "start".to_string()].into(),
@@ -118,6 +121,13 @@ pub fn compiled(flow: &str, parts: &[(&str, &str)], cells: &[(&str, &str)]) -> C
     };
     compile(&source, &has()).expect("the definition compiles")
 }
+
+/// The owner's messages to each line, as the repository's file beside the flows defines them, which a cell that asks
+/// the owner watches so that the owner can speak to it.
+pub const OWNER_MESSAGES: (&str, &str) = (
+    "../data/of_a_line/owner_messages.toml",
+    include_str!("../../../../../flow/data/of_a_line/owner_messages.toml"),
+);
 
 /// The block the driver writes as the owner starts a work, which runs the first cell of each flow.
 pub const START_BLOCK: (&str, &str) = (
@@ -3045,7 +3055,26 @@ impl H {
                 } if todo.work == work => Some((run, cell.0, number, given)),
                 _ => None,
             })
-            .expect("a round of the work is under way")
+            .unwrap_or_else(|| {
+                // What the walk decides of the work, which says why no round is under way, and the runs that decision
+                // is made from: each start with its cell and causes, and how each run ended where it did.
+                let kept = self.d().work(work);
+                let decision = kept.map(|kept| decide::decide(&kept.flow.flow, &kept.work.records));
+                let runs = kept.map(|kept| {
+                    let r = &kept.work.records;
+                    let started: Vec<_> = (r.started.iter()).map(|s| (s.run, s.at, &s.cell, &s.because)).collect();
+                    let finished: Vec<_> = (r.finished.iter()).map(|f| (f.run, f.at, &f.dealt_with)).collect();
+                    let abandoned: Vec<_> = (r.abandoned.iter()).map(|a| (a.run, a.at)).collect();
+                    let pauses: Vec<_> = (r.pauses.iter()).map(|p| (p.paused, p.at, p.by)).collect();
+                    let rounds: Vec<_> = (r.rounds.iter()).map(|round| (round.run, round.at)).collect();
+                    let returned: Vec<_> = (r.returned.iter()).map(|e| (e.run, e.at, e.ended)).collect();
+                    format!(
+                        "started {started:?}; rounds {rounds:?}; returned {returned:?}; finished {finished:?}; \
+                         abandoned {abandoned:?}; pauses {pauses:?}"
+                    )
+                });
+                panic!("a round of the work is under way: {decision:?}; {runs:?}")
+            })
     }
 
     /// The round of the work under way ends with what came back.
@@ -4030,4 +4059,30 @@ pub fn as_kept_by_time(work: &Work) -> String {
 pub fn pause_of(h: &H, work: WorkNumber) -> Option<(Pauser, Option<u64>)> {
     let kept = h.d().work(work).expect("the work");
     decide::pause(&kept.work.records).map(|pause| (pause.by, pause.batch))
+}
+
+impl H {
+    /// Complete a messages tool call in the same transaction as its message.
+    pub fn send_to_architect(&mut self, work: WorkNumber, call: HaltId, text: String) {
+        self.send_to(work, call, work::talk::Who::Architect, text);
+    }
+
+    /// Complete the call of the tool `conversation` with the line's message to `to`, in the same transaction.
+    pub fn send_to(&mut self, work: WorkNumber, call: HaltId, to: work::talk::Who, text: String) {
+        let now = self.now();
+        let result = "Sent.".to_string();
+        let todos = (self.dm().send_message(now, work, call, to, text, result.clone())).expect("the line sends");
+        self.answered(work, &Event::Brought { halt: call, result });
+        self.given(&todos);
+        self.check();
+    }
+
+    /// The work's round asks for the tool `conversation`, and its line sends this message to `to` through it, as a line
+    /// replies to the owner.
+    pub fn sends(&mut self, work: WorkNumber, to: work::talk::Who, text: &str) {
+        self.returns(work, Came::asks(vec![tool(driver::entries::CONVERSATION)]));
+        let kept = self.d().work(work).expect("the work");
+        let call = kept.work.records.halted.last().expect("a conversation call").halt;
+        self.send_to(work, call, to, text.to_string());
+    }
 }

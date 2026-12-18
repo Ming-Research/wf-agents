@@ -222,6 +222,7 @@ impl Placed {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at,
         });
     }

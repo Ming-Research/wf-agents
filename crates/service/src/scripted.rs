@@ -85,6 +85,7 @@ impl Scripted {
             halts: Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
+            conversation_tool: None,
             views: None,
             acting: None,
         }

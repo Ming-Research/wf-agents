@@ -503,6 +503,10 @@ impl Node {
         };
         for waited in on {
             match waited {
+                Waited::Exchange { wait, .. } => {
+                    self.take(Event::ReleaseExchange { wait })?;
+                    return Ok(true);
+                }
                 Waited::Limit { .. } | Waited::Calls { .. } | Waited::Left { .. } => {
                     self.take(Event::LetGo { cell: at })?;
                     return Ok(true);
@@ -808,13 +812,13 @@ fn outputs_of(flow: &Compiled, cell: &CellSpec) -> (Vec<BlockId>, Vec<BlockId>) 
 }
 
 /// Everything people, the outside or the owner may do before a round, whether or not each may at a state: each write,
-/// each line's session begun anew, a word to each cell that has words of its own, and an answer to a question.
+/// each line's session begun anew, a word to each cell the owner can speak to, and an answer to a question.
 fn things_before(flow: &Compiled, writes: &[Action]) -> Vec<Action> {
     let mut all: Vec<Action> = writes.to_vec();
     all.extend(flow.lines.keys().map(|line| Action::Reopen { line: line.clone() }));
     all.extend(
         (flow.cells.iter())
-            .filter(|cell| spoken::words_of(flow, &cell.id).is_some())
+            .filter(|cell| spoken::spoken_to(flow, &cell.id))
             .map(|cell| Action::Say {
                 cell: cell.id.as_str().to_string(),
             }),

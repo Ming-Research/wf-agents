@@ -4,24 +4,21 @@
 // Mock, field by field:
 // - In the window's item line: the item's `tier`.
 // - In the window's work tab: the work's `tier`, and the `verdicts` of its judges (item 262 only).
-// - In the item tab: the body (`MOCK_SECTIONS`), and the messages written before (who wrote them, to whom, what they
-//   quote, and the replies). Item 262 has a whole made-up content of its own; the others take one of the
-//   bodies below by what their work does, or a short one.
+// - In the item tab: the body (`MOCK_SECTIONS`). Item 262 has a whole made-up content of its own; the others take one
+//   of the bodies below by what their work does, or a short one.
 // Real, from the engine: everything else, such as the item's standing, when it was added and what it waits for; whether
-// the owner follows it and what is new in it, which name what the made-up body draws (`MOCK_SECTIONS`, `MOCK_REPLY`)
-// where the made-up items say so (`fixtures.ts`); the work's state, cells, rounds, cost, start, time bar and returns
-// sent back; what it waits at; and the messages the owner sends, which are written into a block of the work.
+// the owner follows it and what is new in it, which name what the made-up body draws (`MOCK_SECTIONS`) where the
+// made-up items say so (`fixtures.ts`); the work's state, cells, rounds, cost, start, time bar and returns sent back;
+// what it waits at; and the item's conversation.
 
 import type { Item } from '../works-api';
-import { type Body, type Message, type Part, quoteOf } from './window';
-
-const HOUR = 3600000;
+import { type Body, type Part } from './window';
 
 /// The sections of every made-up body, by their titles, in order: the data the made-up card names.
 export const MOCK_SECTIONS = ['Background', 'Problem', 'Plan'] as const;
 
-/// The made-up reply of the builder's cell in the body of a work under way, as the engine names a reply among what is
-/// new: its block and the place of the entry that wrote it.
+/// A made-up reply of the builder's cell of a work under way, as the engine names a reply among the unread messages: its
+/// block and the place of the entry that wrote it.
 export const MOCK_REPLY = { block: 'builder_words', version: 2, at: 7 } as const;
 
 /// The plan of a made-up item the owner follows, which the engine counts an earlier version of as read, and that earlier version:
@@ -71,8 +68,8 @@ Nothing else in the item is counted.
 What was counted before is kept.`;
 
 /// A made-up body, in the parts the console draws: where the item came from, the problem it solves and the plan for
-/// it, and the messages under them.
-type Made = { background: Part[]; problem: Part[]; plan: Part[]; messages: Message[] };
+/// it.
+type Made = { background: Part[]; problem: Part[]; plan: Part[] };
 
 const DIAGRAM = `\`\`\`mermaid
 flowchart LR
@@ -83,7 +80,7 @@ flowchart LR
 \`\`\``;
 
 /// Item 263 of the trial board, in English: where it came from, its problem, the plan its research wrote with the
-/// decision points it left where each belongs, and the messages of its work.
+/// decision points it left where each belongs.
 const ITEM_263_PLAN = `\`\`\`mermaid
 flowchart TD
   B["Hourly beat samples the numbers"] --> L["Line from the number's own last 7 days"]
@@ -147,69 +144,8 @@ const ITEM_263: Partial<Made> = {
   ],
 };
 
-/// The messages of item 263's work, in English.
-const messages263 = (now: number): Message[] => [
-  {
-    who: 'builder',
-    at: now - 7.5 * HOUR,
-    to: ['owner'],
-    quote: null,
-    text:
-      "This work changes flow.json (the text of the architect's cell H1, and one check in engine.checks), so its merge " +
-      "waits for your approval at the check; the pull request will link the flow page's comparison.",
-  },
-  {
-    who: 'builder',
-    at: now - 7.4 * HOUR,
-    to: ['owner'],
-    quote: null,
-    text:
-      "You never answered three points of W275's design: who gets the system's alerts, the line's rule, and when the " +
-      "guard moves over. I follow the design's recommendations, and leave them to you as decision points; please answer " +
-      'before the merge.',
-  },
-  {
-    who: 'architect',
-    at: now - 6 * HOUR,
-    to: ['builder'],
-    quote: null,
-    text:
-      'About your side report from the research (the page shows every fault but flow_anomaly as a cache miss): confirmed in ' +
-      '`Messages.tsx` line 744. #263 fixes it, with no item of its own: when you add the anomaly fault, look its words up by ' +
-      'its kind, and add them to `messages.ts`.',
-  },
-];
-
 /// Item 262 of the demo data, whole, as its agents would write it for the owner: its work went through the deep
-/// research and the plan's review, was sent back by the review, and waits at the implementation; one question of the
-/// plan the owner confirmed, one is still open, and the messages discuss it. All of it is made up.
-const ITEM_262_OPEN: Extract<Part, { kind: 'choice' }> = {
-  kind: 'choice',
-  question:
-    "Is a failed try part of a cell's cost? `work.cost` is defined as what a cell spent to hand in its blocks, and a " +
-    'failed try handed in nothing.',
-  options: [
-    {
-      label: 'Yes: into work.cost, its reason kept as failed',
-      detail:
-        'The cost by cell is whole in one place, and its sum equals what was billed. Cost: the definition changes from ' +
-        '"spent to hand in" to "spent trying", and whoever reads it sees one reason more.',
-    },
-    {
-      label: 'A number of its own, work.failed_cost',
-      detail: 'work.cost keeps its definition. Cost: to see all a work spent, two numbers are added, and the System page gains a chart.',
-    },
-    {
-      label: 'Only the tries that ran past one minute',
-      detail:
-        'Leaves out the tries that failed at once. Cost: a constant to choose and explain; the short tries drop out of the ' +
-        'sum, and part of the gap comes back.',
-    },
-  ],
-  recommended: 0,
-  chosen: null,
-};
-
+/// research and the plan's review, was sent back by the review, and waits at the implementation. All of it is made up.
 const ITEM_262: Partial<Made> = {
   background: [
     {
@@ -282,63 +218,6 @@ const ITEM_262: Partial<Made> = {
   ],
 };
 
-/// The messages of item 262's work, in time order: the owner asks about the open question, the deep research that wrote
-/// the plan answers, and the implementation answers one about what it decided.
-const messages262 = (now: number): Message[] => [
-  {
-    who: 'owner',
-    at: now - 5 * HOUR,
-    to: ['X1'],
-    quote: quoteOf(ITEM_262_OPEN),
-    text: 'Explain why the first is recommended. I do not see what the second one changes.',
-  },
-  {
-    who: 'X1',
-    at: now - 4.6 * HOUR,
-    to: ['owner'],
-    quote: null,
-    text:
-      'The second changes no number there is, it only adds one: `work.cost` still counts the tries that returned, and ' +
-      'the failed ones go into `work.failed_cost`. The cost falls on whoever reads them: to know what a work spent, the ' +
-      'two are added, and the System page needs one chart more.\n\n' +
-      'The first is recommended because the gap is what this item is for. In one number, the sum by cell equals what ' +
-      'was billed ($21.90 in the example above), and the gap is plainly gone.',
-  },
-  {
-    who: 'owner',
-    at: now - 4.2 * HOUR,
-    to: ['X1'],
-    quote: null,
-    text: 'Once the definition changes, will anything written against `work.cost` raise a false alarm?',
-  },
-  {
-    who: 'X1',
-    at: now - 3.9 * HOUR,
-    to: ['owner'],
-    quote: null,
-    text:
-      "No. Only the System page and the architect's numbers read the two, both split by cell, with no threshold on the " +
-      'sum; a `failed` reason adds one row. I looked through the rules: none judges by the sum of `work.cost`.',
-  },
-  {
-    who: 'owner',
-    at: now - 2 * HOUR,
-    to: ['X2'],
-    quote: 'a try still open counts what it has used so far.',
-    text: 'What of the tries left open when the engine restarts? Do they keep growing?',
-  },
-  {
-    who: 'X2',
-    at: now - 1.6 * HOUR,
-    to: ['owner'],
-    quote: null,
-    text:
-      'They do not keep growing: the new engine closes or takes up the open tries in its first round. Between the two ' +
-      'rounds a few seconds to a minute more is counted. I added a test: one try before the restart and one after, and ' +
-      'the sum equals the two.',
-  },
-];
-
 /// The verdicts of item 262's judges, as far as its work has come.
 const VERDICTS_262: [string, string][] = [
   ['Review the plan', 'Settled'],
@@ -350,10 +229,10 @@ const VERDICTS_262: [string, string][] = [
 const is262 = (item: Item) => item.number === 262;
 
 /// The bodies that show the window's parts, by what an item's work does (`richOf`).
-const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
+const RICH: { starts: string; make: () => Partial<Made> }[] = [
   {
     starts: 'Watch for anomalies and settle them',
-    make: (now) => ({ ...ITEM_263, messages: messages263(now) }),
+    make: () => ITEM_263,
   },
   {
     starts: 'New, and waiting for your answer',
@@ -399,27 +278,10 @@ const RICH: { starts: string; make: (now: number) => Partial<Made> }[] = [
   },
   {
     starts: 'Running for 12 minutes',
-    make: (now) => ({
+    make: () => ({
       background: [{ kind: 'text', text: 'Asked for by the owner in the discussion of the console.' }],
       problem: [{ kind: 'text', text: 'Feature. The console shows no prices or time zone.' }],
       plan: [{ kind: 'text', text: "Read prices from the configuration and show times in the owner's zone." }],
-      messages: [
-        {
-          who: 'owner',
-          at: now - 2 * HOUR,
-          to: ['builder'],
-          quote: "show times in the owner's zone",
-          text: "Use the zone set in the configuration, not the machine's.",
-        },
-        {
-          who: 'builder',
-          at: now - 1.5 * HOUR,
-          to: ['owner'],
-          quote: null,
-          text: "Done: times now follow `owner.timezone`, and the machine's zone is used only when it is not set.",
-          reply: { ...MOCK_REPLY },
-        },
-      ],
     }),
   },
 ];
@@ -440,7 +302,8 @@ export function itemMock(item: Item): ItemMock {
 export const workTierMock = (): string => '2 (Sonnet)';
 
 /// Which of the bodies above an item takes: one that waits for the owner, the plans with choices; one running, the one
-/// with messages; one that waits for something else, the one with a plan and nothing to answer; any other, a short one.
+/// about prices and time zones; one that waits for something else, the one with a plan and nothing to answer; any
+/// other, a short one.
 function richOf(item: Item): string | null {
   const now = item.work.now;
   if (
@@ -457,20 +320,18 @@ function richOf(item: Item): string | null {
   return null;
 }
 
-/// The item's body and messages, made up.
+/// The item's body, made up.
 export function bodyMock(item: Item): Body {
-  const now = Date.now();
   const which = richOf(item);
   const rich = is262(item)
-    ? { ...ITEM_262, messages: messages262(now) }
+    ? ITEM_262
     // default: made-up data: an item with no rich body takes the plain made-up sections.
-    : (RICH.find((r) => r.starts === which)?.make(now) ?? {});
+    : (RICH.find((r) => r.starts === which)?.make() ?? {});
   const plain = (text: string): Part[] => [{ kind: 'text', text }];
   const made: Made = {
     background: plain('Made by the architect from a matter it was handling.'),
     problem: plain('What the item fixes or adds, in a few sentences.'),
     plan: plain('How it is to be done, once researched.'),
-    messages: [],
     ...rich,
   };
   const [background, problem, plan] = MOCK_SECTIONS;
@@ -486,6 +347,5 @@ export function bodyMock(item: Item): Body {
         ? { title: plan, parts: [{ kind: 'text', text: PLAN_NOW }], before: PLAN_BEFORE }
         : { title: plan, parts: made.plan },
     ],
-    messages: made.messages,
   };
 }

@@ -17,10 +17,11 @@ The architect is responsible only for the items, at all times: their dependencie
 - rejected: an agent proposed the architect's rules as a flat list, with none weighing more than another; the owner rejected it, because keeping the items is the architect's first duty and all else serves it, and the previous agent had only listed items at the root.
 
 ### decision the-policy-the-owner-follows
-The policy is drafted by its architect; the engine asks the owner whether to follow each draft, and makes it the policy once he answers to.
-- replaced: An architect's flow that drove the project by its policy, making and ordering the items, was on main; the owner changed it, because where a project goes mostly needs his word, and the assistant had answered 27 of the engineers' 35 questions for him.
-- replaced: Keeping what goes first and what can wait in the architect's notebook, a file outside the engine, was on main; the owner changed it, because he is to read and change the architect's policy on the page, where he talks with the architect.
-- rejected: an agent proposed holding the architect's whole work while the owner has not answered whether to follow a draft; the owner rejected it, because only the draft taking effect needs his answer, and a held architect lets on no item and answers no talk until he answers.
+P1 drafts the policy; the engine asks the owner whether to follow each draft and makes it the policy once the owner answers to; K1 turns an answer not to into the change P1 drafts for.
+- replaced: P1's own dialogue with the owner, in which the owner said what to change in a draft, was on main; the owner changed it, because all messages are sent one way.
+- replaced: An architect's flow that drove the project by its policy, making and ordering the items, was on main; the owner changed it, because where a project goes mostly needs the owner's word, and the assistant had answered 27 of the engineers' 35 questions for the owner.
+- replaced: Keeping what goes first and what can wait in the architect's notebook, a file outside the engine, was on main; the owner changed it, because the owner is to read and change the architect's policy on the page, where the owner talks with the architect.
+- rejected: an agent proposed holding the architect's whole work while the owner has not answered whether to follow a draft; the owner rejected it, because only the draft taking effect needs the owner's answer, and a held architect lets on no item and answers no talk until the owner answers.
 
 ### decision the-policy-names-kinds-of-work-and-the-notes-place-items-in-them
 The policy names kinds of work, never an item or a quotation, and changes only with the project's direction; the notes say of each item only its class.
@@ -32,9 +33,10 @@ The architect changes items without the owner's approval and says why with every
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
 
 ### decision what-waits-for-a-person-is-the-owners
-What the engine holds for a person (a limit, a spent budget, a restart) is the owner's to let on, and the architect's, as often as needed, while the owner's switch is on, bar a pause for the owner.
+What the engine holds for a person (a limit, a spent budget, a restart) is the owner's to let on, and the architect's while the owner's switch is on, bar a pause for the owner and a stopped exchange.
 - replaced: The architect telling the owner of what the engine holds for a person and letting none of it on was on main; the owner changed it, because with the owner away the held works stayed stuck.
 - rejected: an agent proposed that the architect let a work on once for the same cause and wait for the owner after that; the owner rejected it, because it is a new engine mechanism, and a long work that makes progress would still stop at the owner.
+- rejected: an agent proposed that, while the switch is on, an architect that took no part in a stopped exchange of messages let it on; the architect rejected it for the owner, because the architect may take part in an exchange itself, and no party to an exchange may let it go on spending.
 
 ### decision the-architect-answers-the-owners-questions-while-his-switch-is-on
 With answers on, the architect gives reasons and answers all but credentials, policy adoption, a hold before a merge and matters the owner reserves, sending outside steps to the overseer.
@@ -50,7 +52,8 @@ The architect's Item tab shows what it did, its talk, its policy with a draft no
 - replaced: A Rounds section of every run was on main; the owner changed it, because the owner reads there what the architect did, one block for each run that did something, and a run that only read did nothing.
 
 ### decision the-architect-gathers-what-happened
-K1 gathers only what happened, for twenty entries or ten minutes, and runs at once on anyone's words, the policy, the switch or a work's wait handed to it while the switch is on.
+K1 gathers what happened for twenty entries or ten minutes; anyone's message, an answer not to follow a draft, the policy, or a wait handed over while the switch is on, runs or joins its round.
+- replaced: Holding messages to the architect for K1's next round was on main; the owner changed it, because every message is to be delivered as early as possible.
 - replaced: Gathering every project event was on main; the owner changed it, because waits that stopped a work needed help at once.
 - replaced: A round of K1 for each thing that happened was on main; the owner changed it, because a round costs about the same for one entry as for twenty.
 - replaced: Gathering the overseer's and other architects' words with what happened was on main; the architect changed it for the owner, because the overseer's relay of the owner's release waited up to ten minutes while every slot stood empty.

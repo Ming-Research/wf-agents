@@ -347,15 +347,16 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
 }
 
 // A tool says in its own file whether the engine keeps its results, so that the engine names no tool: the reads of the
-// engine's own records, `look`, `query` and `version`, say they are not kept; `run_tests` and `fork`, which bring in
-// what the store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out keeps them too.
+// engine's own records, `look`, `conversation`, `query` and `version`, say they are not kept; `run_tests` and `fork`,
+// which bring in what the store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out
+// keeps them too.
 // Fails where the engine keeps or drops a tool's results by its name, where a file that says nothing drops them, or
 // where the views of `look`, worked out from the records at the moment they are asked for, are kept as a copy of them.
 #[test]
 fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
     let read = read_beside();
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
-    assert_eq!(not_kept, ["look", "query", "version"]);
+    assert_eq!(not_kept, ["conversation", "look", "query", "version"]);
     assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
     let dir = copy("results-kept");
     change(&dir, "agents/tools/query.toml", "kept = false\n", "");
@@ -363,7 +364,7 @@ fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_kee
     fs::remove_dir_all(&dir).unwrap();
     assert!(read.tools["query"].kept);
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
-    assert_eq!(not_kept, ["look", "version"]);
+    assert_eq!(not_kept, ["conversation", "look", "version"]);
 }
 
 // A tool says in its own file whether a request of it that its cell had not asked in its row of calls is progress toward
@@ -419,6 +420,8 @@ fn a_compaction_mentions_only_the_tools_this_round_can_ask_for() {
     let read = agents::read(&root).unwrap();
     let query = "`tools.query` runs read-only SQL.";
     let version = "`tools.version` gets text by block and version number.";
+    let conversation = "Read your item's messages with `conversation` and `before` zero. A line sends with `to` and \
+                        `text`.";
     assert_eq!(read.after_compaction(&[]), "");
     assert_eq!(read.after_compaction(&["look".into()]), "");
     assert_eq!(read.after_compaction(&["query".into()]), query);
@@ -428,7 +431,7 @@ fn a_compaction_mentions_only_the_tools_this_round_can_ask_for() {
         let flow: flow::source::FlowFile = toml::from_str(&source).unwrap();
         assert_eq!(
             read.after_compaction(&flow.tools),
-            format!("{query} {version}"),
+            format!("{query} {version} {conversation}"),
             "{name}"
         );
     }

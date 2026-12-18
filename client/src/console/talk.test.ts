@@ -114,3 +114,33 @@ describe("the window's reads of the talk", () => {
     expect(answeredNow(earlier, { owner: 2, architect: 9 }).answered).toBe(false);
   });
 });
+
+it('keeps a forwarded owner request due until its own recipient answers the delivered prefix', () => {
+  const first = { ...talk(1).messages[0], to: 'engineer', answered: false };
+  const forwarded = { owner: 5, architect: 0, byRole: { architect: 5 } };
+  expect(answeredNow(first, forwarded).answered).toBe(false);
+  const answered = { ...forwarded, byRole: { engineer: 1 } };
+  expect(answeredNow(first, answered).answered).toBe(true);
+  expect(answeredNow({ ...first, n: 2 }, answered).answered).toBe(false);
+});
+
+it('holds old words by place and refreshes the answer to a carried owner message with no new message', () => {
+  const old = {
+    ...talk(1).messages[0], n: 0, place: 14, to: 'tester',
+    words: { block: 'test_words', original: 't4_words', cell: 'T4', version: 1, carried: ['tester_owner_messages', 90] as [string, number] },
+  };
+  const page = {
+    ...talk(1), seen: 91, total: 2, messages: [{ ...talk(1).messages[0], place: 81 }], earlier: 1,
+    recipients: ['architect', 'tester'], answered: { byRole: { architect: 1 }, ownerMessages: { tester_owner_messages: 0 } },
+  };
+  const start = took(null, page, 'latest');
+  const earlier = { ...page, before: 81, messages: [old], earlier: 0 };
+  const held = took(start, earlier, 'before');
+  expect(held.messages.map((m) => m.place)).toEqual([14, 81]);
+  expect(answeredNow(old, held.answered).answered).toBe(false);
+  const later = { ...page, seen: 99, answered: { ...page.answered, ownerMessages: { tester_owner_messages: 90 } }, recipients: ['architect'] };
+  const refreshed = took(held, later, 'after');
+  expect(refreshed.messages.map((m) => m.place)).toEqual([14, 81]);
+  expect(answeredNow(old, refreshed.answered).answered).toBe(true);
+  expect(took(refreshed, page, 'after').recipients).toEqual(['architect']);
+});

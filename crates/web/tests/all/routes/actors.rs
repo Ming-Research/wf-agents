@@ -50,7 +50,10 @@ async fn a_request_that_changes_an_item_or_a_work_and_names_nobody_is_refused_wi
         (ENGINE_ACTS, json!({ "kind": "pause" })),
         ("/api/v1/items", new_item),
         ("/api/v1/items/changes", json!({ "why": "A test.", "changes": [] })),
-        ("/api/v1/items/2/talk", json!({ "after": 0, "text": "Hello." })),
+        (
+            "/api/v1/items/2/talk",
+            json!({ "to": "architect", "after": 0, "text": "Hello." }),
+        ),
     ];
     for (path, body) in asked {
         let (status, answer) = post_as(router, path, &body, None).await;
@@ -271,16 +274,16 @@ async fn the_side_of_a_message_in_a_talk_follows_from_who_says_it() {
     let router = &running.router;
     add_let_on(router, "First", 2).await;
     let talk = "/api/v1/items/2/talk";
-    let said = |after: u64, text: &str| json!({ "after": after, "text": text });
+    let said = |to: &str, after: u64, text: &str| json!({ "to": to, "after": after, "text": text });
     assert_eq!(
-        post_as(router, talk, &said(0, "Why is it paused?"), Some("owner")).await,
+        post_as(router, talk, &said("architect", 0, "Why is it paused?"), Some("owner")).await,
         (StatusCode::OK, json!({ "n": 1 }))
     );
     assert_eq!(
         post_as(
             router,
             talk,
-            &said(1, "It waits for the review."),
+            &said("owner", 1, "It waits for the review."),
             Some("session:architect")
         )
         .await,
@@ -303,7 +306,7 @@ async fn a_talk_message_that_names_a_side_is_refused() {
     let (status, _) = post(
         router,
         talk,
-        &json!({ "from": "architect", "after": 0, "text": "A side of my own." }),
+        &json!({ "from": "architect", "to": "architect", "after": 0, "text": "A side of my own." }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -324,4 +327,56 @@ async fn a_request_to_the_observations_needs_no_name() {
     });
     let (status, answer) = post_as(router, "/api/v1/observations", &observation, None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+// The person may name a recipient, never the sender. No part of an invalid send reaches the talk.
+#[tokio::test(start_paused = true)]
+async fn a_talk_requires_one_available_recipient_other_than_the_sender() {
+    let running = running();
+    let router = &running.router;
+    add_let_on(router, "First", 2).await;
+    let talk = "/api/v1/items/2/talk";
+    for body in [
+        json!({"after": 0, "text": "No recipient."}),
+        json!({"after": 0, "text": "Blank.", "to": "  "}),
+        json!({"after": 0, "text": "Several.", "to": ["architect", "engineer"]}),
+        json!({"after": 0, "text": "Myself.", "to": "owner"}),
+        json!({"after": 0, "text": "Elsewhere.", "to": "#9/engineer"}),
+        json!({"after": 0, "text": "As another.", "to": "architect", "from": "engineer"}),
+    ] {
+        let (status, answer) = post_as(router, talk, &body, Some("owner")).await;
+        assert!(status.is_client_error(), "{body} gave {status} {answer}");
+    }
+    assert_eq!(get_json(router, talk).await["messages"], json!([]));
+    let send = json!({"after": 0, "text": "Check.", "to": "architect"});
+    assert_eq!(post_as(router, talk, &send, Some("owner")).await.0, StatusCode::OK);
+    let page = get_json(router, talk).await;
+    assert_eq!(page["latest"], 1);
+    assert_eq!(page["messages"][0]["from"], "owner");
+    assert_eq!(page["messages"][0]["to"], "architect");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_exchange_release_checks_the_actor_and_the_exact_pending_input() {
+    let running = running();
+    let router = &running.router;
+    add_let_on(router, "First", 2).await;
+    let act = json!({"kind":"releaseExchange","sender":"architect","recipient":"build","version":41});
+    for (actor, why) in [
+        (
+            "session:architect",
+            "Only the owner or overseer can let an exchange continue.",
+        ),
+        ("owner", "The work is not waiting for this exchange at that message."),
+        (
+            "session:overseer",
+            "The work is not waiting for this exchange at that message.",
+        ),
+    ] {
+        let (status, answer) = post_as(router, ACTS, &act, Some(actor)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{actor}: {answer}");
+        assert_eq!(answer["error"], why, "{actor}: {answer}");
+    }
+    assert!(steps(router, 2, "releaseExchange").await.is_empty());
+    assert!(steps(router, 2, "letGo").await.is_empty());
 }

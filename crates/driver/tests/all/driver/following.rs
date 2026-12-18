@@ -102,6 +102,11 @@ fn a_follow_a_clear_and_an_unfollow_are_the_same_after_the_driver_opens_again() 
 /// The owner or the architect says this in the work's item's talk, as having read it up to this message.
 fn says(who: Side, after: u64, text: &str) -> Event {
     Event::Talked {
+        to: if who == work::talk::Who::Owner {
+            work::talk::Who::Architect
+        } else {
+            work::talk::Who::Owner
+        },
         who,
         after,
         text: text.to_string(),
@@ -128,7 +133,7 @@ fn the_owners_word_follows_the_item_and_the_architects_answer_is_unread_until_ma
     assert_eq!(news(&h, work), answered, "a restart changed what is new");
     let kept = h.d().work(work).expect("the work is there");
     let talk: Vec<(u64, Side, u64, &str)> = (kept.work.talked.iter())
-        .map(|t| (t.n, t.who, t.after, t.text.as_str()))
+        .map(|t| (t.n, t.who.clone(), t.after, t.text.as_str()))
         .collect();
     assert_eq!(
         talk,

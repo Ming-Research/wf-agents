@@ -18,7 +18,8 @@
 // nothing, the fold turning over its time; the console keeps that choice over its own rule; a lit way turns into the
 // cards it joins along its own curve; the way to a work the engine runs a call for is lit, as to one whose round runs;
 // and the item selected flashes once when asked, as a click on its title in the panel asks, and then draws nothing that
-// stands again while only the lights move.
+// stands again while only the lights move. The messages of an item's conversation that the engine says the owner has not
+// read are counted alike on the console's tab, the project's row and the card, marked in the window and walked by m and M.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -28,16 +29,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { DEFAULT_ACCENT, pickAccent, PRESETS, tones } from '../accent';
+import { Shell } from '../App';
 import { apart, lchOf } from '../colour';
 import { MARKS } from '../marks';
 import { useBarItems } from '../Engine';
-import { MESSAGE_BOX, NO_LEVEL, STATE, WINDOW_SECTIONS, stateSaid } from '../works/words';
+import { MESSAGE_BOX, NO_LEVEL, STATE, stateSaid } from '../works/words';
 import { keyed } from '../testing';
-import type { CellNow, Changed, Items, Now } from '../works-api';
+import type { CellNow, Changed, Items, Now, Region, TalkAsked } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
 import { fixtureSource } from './fixtures';
 import { FIND_SAYS } from './find';
 import { CONSOLE_MARKS } from './help';
+import { talkOf, talkPageOf } from './talk';
 import { ConsolePage, emptyWords } from './index';
 import {
   foldable,
@@ -2540,6 +2543,111 @@ function BarCount() {
   return <span className="bar-count">{items?.items.length ?? 0}</span>;
 }
 
+describe("the console page, over an item's conversation with messages to the owner and to others", () => {
+  // One item's conversation: the owner to the architect, the architect to the owner and to the engineer's line, and that
+  // line to the architect and to the owner. The engine says unread only what was said to the owner, 2 and 5
+  // (`Summary.unreadMessages`, which `driver::news` works out; its test
+  // `the_owners_words_read_only_the_corresponding_senders_messages` holds that the others are not).
+  const ITEM = 2;
+  const SAID: [string, string][] = [
+    ['owner', 'architect'],
+    ['architect', 'owner'],
+    ['architect', 'engineer'],
+    ['engineer', 'architect'],
+    ['engineer', 'owner'],
+  ];
+  const UNREAD = [2, 5];
+  // Each message is taller than the item's window, so the one m or M brings stands at the window's top.
+  const TALL = Array.from({ length: 40 }, (_, k) => `Line ${k + 1} of a message taller than the window.`).join('\n\n');
+
+  it('counts on the console tab, the project and the card, marks in the window, and walks with m and M only the unread messages to the owner', async () => {
+    const made = fixtureSource();
+    // What the bar and the console read the items from, as the page shares one read of them.
+    const feed: PageSource = {
+      ...FIXTURES,
+      loadItems: async (since) => {
+        const read = await made.items.loadItems(since);
+        return {
+          ...read,
+          items: read.items.map((i) => ({
+            ...i,
+            work: {
+              ...i.work,
+              followed: true,
+              news: [],
+              unreadMessages: i.number === ITEM ? UNREAD.map((n): Region => ({ kind: 'talk', n })) : [],
+              ...(i.number === ITEM ? { talked: SAID.length } : {}),
+            },
+          })),
+        };
+      },
+      changes: made.items.changes,
+    };
+    const messages = SAID.map(([from, to], k) => ({
+      n: k + 1,
+      at: Date.now() - (SAID.length - k) * 60_000,
+      from,
+      to,
+      after: k,
+      text: `Message ${k + 1}.\n\n${TALL}`,
+    }));
+    const loadTalk = async (item: number, asked?: TalkAsked) => {
+      const base = await made.loadTalk(item, asked);
+      if (item !== ITEM) return base;
+      return talkPageOf({ ...talkOf(ITEM, base.title, base.project, messages), recipients: ['architect', 'engineer'] }, asked);
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    delete (window as { consoleScene?: SnapScene }).consoleScene;
+    localStorage.clear();
+    window.location.hash = '';
+    const root = createRoot(container);
+    root.render(
+      <SourceContext.Provider value={feed}>
+        <Shell route={{ view: 'console' }}>
+          <div style={{ position: 'fixed', inset: '4rem 0 0 0', display: 'flex' }}>
+            <ConsolePage source={{ ...made, items: feed, loadTalk }} />
+          </div>
+        </Shell>
+      </SourceContext.Provider>,
+    );
+    const text = (selector: string) => container.querySelector(selector)?.textContent ?? null;
+    const key = (k: string) =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+    const marked = () => [...container.querySelectorAll<HTMLElement>('[data-talk][data-unread]')].map((m) => m.dataset.talk);
+    // The message of the conversation that stands at the top of the item's window.
+    const atTop = () => {
+      const top = container.querySelector('.cw-inner')?.getBoundingClientRect().top ?? Number.NaN;
+      return [...container.querySelectorAll<HTMLElement>('[data-talk]')]
+        .find((m) => Math.abs(m.getBoundingClientRect().top - top) < 4)?.dataset.talk ?? null;
+    };
+    try {
+      await expect.poll(() => (window as { consoleScene?: SnapScene }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
+      const scene = (window as unknown as { consoleScene: SnapScene }).consoleScene;
+      const counts = () => [text('.bar-tabs .bar-count.unread'), text('.console-project-counts .bar-count.unread')];
+      await expect.poll(counts).toEqual(['2', '2']);
+      await expect.poll(() => scene.drawnTags(ITEM) ?? []).toContainEqual({ text: '2', fill: themed().unread });
+      await expect.poll(() => scene.drawnMap().unread).toEqual([ITEM]);
+      // m opens the item at the first message to the owner and goes on to the second, past the two to others between;
+      // M goes back past them to the first.
+      key('m');
+      await expect.poll(atTop).toBe('2');
+      expect(marked()).toEqual(['2', '5']);
+      key('m');
+      await expect.poll(atTop).toBe('5');
+      key('M');
+      await expect.poll(atTop).toBe('2');
+      // Brought into view, nothing was read: every count and mark stands.
+      expect([...counts(), marked()]).toEqual(['2', '2', ['2', '5']]);
+    } finally {
+      root.unmount();
+      container.remove();
+      localStorage.clear();
+      window.location.hash = '';
+    }
+  });
+});
+
 describe('the console page, when a work cannot be read', () => {
   it('says so in the panel, and reads it again when the stream opens again', async () => {
     const source = fixtureSource();
@@ -2564,16 +2672,16 @@ describe('the console page, when a work cannot be read', () => {
     );
     await expect.poll(() => (window as { consoleScene?: SnapScene }).consoleScene?.stats.items ?? 0).toBeGreaterThan(0);
     (window as unknown as { consoleScene: SnapScene }).consoleScene.select(12);
-    // Said in Agents, where the box to write in would stand.
+    // Said on the item's tab above the card's sections, which are the work's.
     const said = () =>
-      [...container.querySelectorAll('.drawer-body > .cw-fold')]
-        .find((f) => f.querySelector('.cw-fold-head')?.textContent?.startsWith(WINDOW_SECTIONS.agents))
-        ?.querySelector(':scope > .cw-fold-body > p')?.textContent ?? null;
+      [...container.querySelectorAll('.drawer-body p.failed')]
+        .map((p) => p.textContent)
+        .find((text) => text?.startsWith('The page could not read the work')) ?? null;
     await expect.poll(said).toBe('The page could not read the work: /api/v1/works/12 answered 500');
     fails = false;
     (reopened as (() => void) | null)?.();
-    // The made-up flow has none of the engineer's cells the box offers, so no box is offered.
-    await expect.poll(said).toBe("No cell of this flow takes the owner's words");
+    // Read again, the work's page is drawn, and nothing says it could not be read.
+    await expect.poll(said).toBeNull();
     root.unmount();
     container.remove();
   });

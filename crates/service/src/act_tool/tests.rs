@@ -267,6 +267,38 @@ fn a_pause_resume_go_on_cancel_reopen_and_follow_each_read_into_their_own_act() 
     );
 }
 
+#[test]
+fn an_item_message_without_a_recipient_is_refused() {
+    let input = request(r##"{"talk": "#2", "after": 0, "text": "Please check the application rules."}"##);
+    let reason = refused(&input);
+    assert!(reason.contains("`talk` needs `to`"), "{reason}");
+}
+
+#[test]
+fn an_item_message_addresses_one_role_and_only_the_owner_can_receive_a_wait() {
+    let owner = acts(&request(
+        r##"{"talk":"#2","to":"owner","after":0,"text":"Check the result."}"##,
+    ));
+    let engineer = acts(&request(
+        r##"{"talk":"#2","to":"engineer","after":0,"text":"Check the result."}"##,
+    ));
+    assert_eq!(owner.len(), 1);
+    assert_eq!(engineer.len(), 1);
+    assert_ne!(owner, engineer, "the recipient was lost");
+    let _ = acts(&request(
+        r##"{"talk":"#2","to":"owner","after":0,"text":"Decide.","wait":"#2/decide/3"}"##,
+    ));
+    for to in [r#""""#, r#"" ""#, r#"["owner","engineer"]"#] {
+        let bad = format!(r##"{{"talk":"#2","to":{to},"after":0,"text":"Check."}}"##);
+        let why = refused(&request(&bad));
+        assert!(why.contains("`to`"), "{why}");
+    }
+    let why = refused(&request(
+        r##"{"talk":"#2","to":"engineer","after":0,"text":"Decide.","wait":"#2/decide/3"}"##,
+    ));
+    assert!(why.contains("wait") && why.contains("owner"), "{why}");
+}
+
 // The acts of questions, talks, other projects, observations and pull requests each read into their own act: a remark
 // and an answer, each of a version of a question; a talk after the message read; an item question with two choices;
 // words to another project's
@@ -279,7 +311,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
     let input = request(concat!(
         r##"{"remark": "#2", "question": "scope", "version": 3, "text": "Take the first."}, "##,
         r##"{"answer": "#2", "question": "split", "version": 1, "option": 2}, "##,
-        r##"{"talk": "#2", "after": 4, "text": "Done."}, "##,
+        r##"{"talk": "#2", "to": "owner", "after": 4, "text": "Done."}, "##,
         r##"{"ask_item": "#2", "choice": {"ask": "Which study should we start?", "options": ["##,
         r##"{"does": "Study one case", "follows": "The first question is answered."}, "##,
         r##"{"does": "Study two cases", "follows": "Both cases get an answer."}], "##,
@@ -308,6 +340,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
                 option: 2,
             },
             BatchAct::Talk {
+                to: work::talk::Who::Owner,
                 wait: None,
                 item: item(2),
                 after: 4,
@@ -508,7 +541,7 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
     let tool = &acting.tool;
     let input = request(concat!(
         r##"{"resume": "#2", "cancel": "#2"}, {"title": "Greet"}, {"follow": "#2", "level": "2"}, "##,
-        r##"{"pause": "#2"}, {"talk": "#2", "text": "Hi."}, {"add": "Greet", "flow": "engineer"}, "##,
+        r##"{"pause": "#2"}, {"talk": "#2", "to": "owner", "text": "Hi."}, {"add": "Greet", "flow": "engineer"}, "##,
         r##"{"add": "Greet", "under": ["#1"]}, {"change": "#2", "level": 3}, {"resume": "2"}, "##,
         r##"{"add": "Greet", "as": "#a", "flow": "engineer", "under": ["#1"]}, "##,
         r##"{"add": "Greet", "as": "b", "flow": "engineer", "under": ["#1"]}, "##,

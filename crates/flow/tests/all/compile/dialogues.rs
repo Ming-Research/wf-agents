@@ -16,7 +16,7 @@ fn dir() -> PathBuf {
 }
 
 /// What the engine has for the engineer's flow, as `wf-agents` gives it.
-fn has() -> Has {
+pub(super) fn has() -> Has {
     Has {
         sources: names(&[
             "answer",
@@ -32,10 +32,10 @@ fn has() -> Has {
             "fork_runs",
             "test_runs",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     }
 }
@@ -57,12 +57,12 @@ fn dialogues(compiled: &Compiled, id: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-// A cell's own words and questions are datums the cells write: the engine fills a text for each kind of version of
-// them (`Has::cell_texts`), so each cell's datum of the source that lacks one is refused, at its file's `writes`.
+// A cell's own questions are a datum the cell writes: the engine fills a text for each kind of version of them
+// (`Has::cell_texts`), so each cell's datum of the source that lacks one is refused, at its file's `writes`.
 #[test]
 fn a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write_it_is_refused() {
     let needs = Has {
-        cell_texts: [("words".to_string(), vec!["owner".to_string(), "nonesuch".to_string()])].into(),
+        cell_texts: [("answer".to_string(), vec!["asked".to_string(), "nonesuch".to_string()])].into(),
         ..has()
     };
     let faults = faults_with(&engineer(), &needs);
@@ -78,7 +78,13 @@ fn a_cells_own_datum_that_lacks_a_text_the_engine_fills_for_the_cells_that_write
         .collect();
     assert_eq!(
         blocks,
-        ["d1_words", "i1_words", "q1_words", "q2_words", "r1_words"],
+        [
+            "d1_questions",
+            "i1_questions",
+            "q1_questions",
+            "q2_questions",
+            "r1_questions"
+        ],
         "{faults:#?}"
     );
 }
@@ -181,8 +187,7 @@ fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_
          P2 makes [] judges [(\"tree_review\", {plan})]\n\
          I1 makes [(\"design_review\", {change}), (\"review\", {change}), (\"test_review\", {change}), \
          (\"testing\", [])] judges [(\"plan_doubts\", [\"plan_owner\", \"plan_agent\", \"acceptance\", \"review\", \
-         \"test_review\", \"design_review\", \"testing\", \"check\", \"mergeable_found\", \"i1_questions\", \
-         \"i1_words\"])]\n\
+         \"test_review\", \"design_review\", \"testing\", \"check\", \"mergeable_found\", \"i1_questions\"])]\n\
          T1 makes [] judges [(\"review\", {judged_change})]\n\
          T2 makes [] judges [(\"test_review\", {judged_change})]\n\
          T3 makes [] judges [(\"design_review\", {judged_change})]\n\
@@ -281,8 +286,8 @@ fn a_verdict_whose_judge_judges_in_more_than_one_dialogue_is_refused() {
     let source = edit(
         engineer(),
         "cells/T1.toml",
-        "watches = [\"change\", \"review\"]",
-        "watches = [\"change\", \"review\", \"plan_review\"]",
+        "watches = [\"change\", \"review\",",
+        "watches = [\"change\", \"review\", \"plan_review\",",
     );
     let source = edit(
         source,
@@ -310,8 +315,8 @@ fn a_verdict_whose_judge_holds_no_dialogue_is_refused() {
     let source = edit(
         engineer(),
         "cells/T1.toml",
-        "watches = [\"change\", \"review\"]",
-        "watches = [\"change\"]",
+        "watches = [\"change\", \"review\",",
+        "watches = [\"change\",",
     );
     let source = edit(
         source,

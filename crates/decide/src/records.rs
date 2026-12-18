@@ -89,6 +89,9 @@ pub struct Lists {
     pub answers: List<Answered>,
     /// Each time the owner let a cell go on after it reached its limit.
     pub let_go: List<LetGo>,
+    /// Each release of a limit on agent messages. Independent of ordinary cell limits.
+    #[serde(default, skip_serializing_if = "List::is_empty")]
+    pub exchange_releases: List<ExchangeRelease>,
     /// Each time the work was paused or let on again; the latest says which it is.
     pub pauses: List<Pause>,
     /// Explicit withdrawals of requests made by marked pauses.
@@ -196,6 +199,7 @@ adding! {
     questions: Questioned => push_questions, extend_questions;
     answers: Answered => push_answers, extend_answers;
     let_go: LetGo => push_let_go, extend_let_go;
+    exchange_releases: ExchangeRelease => push_exchange_releases, extend_exchange_releases;
     pauses: Pause => push_pauses, extend_pauses;
     owner_wait_withdrawals: OwnerWaitWithdrawal => push_owner_wait_withdrawals, extend_owner_wait_withdrawals;
     cancels: Seq => push_cancels, extend_cancels;
@@ -263,6 +267,7 @@ impl Records {
         hold(&mut l.questions, place, |e| e.at);
         hold(&mut l.answers, place, |e| e.at);
         hold(&mut l.let_go, place, |e| e.at);
+        hold(&mut l.exchange_releases, place, |e| e.at);
         hold(&mut l.pauses, place, |e| e.at);
         hold(&mut l.owner_wait_withdrawals, place, |e| e.at);
         hold(&mut l.cancels, place, |at| *at);
@@ -297,6 +302,7 @@ impl Records {
             && l.questions.held_from() == 0
             && l.answers.held_from() == 0
             && l.let_go.held_from() == 0
+            && l.exchange_releases.held_from() == 0
             && l.pauses.held_from() == 0
             && l.owner_wait_withdrawals.held_from() == 0
             && l.cancels.held_from() == 0
@@ -398,6 +404,7 @@ impl Records {
             questions: kept(&self.questions, |e| e.at, place),
             answers: kept(&self.answers, |e| e.at, place),
             let_go: kept(&self.let_go, |e| e.at, place),
+            exchange_releases: kept(&self.exchange_releases, |e| e.at, place),
             pauses: kept(&self.pauses, |e| e.at, place),
             owner_wait_withdrawals: kept(&self.owner_wait_withdrawals, |e| e.at, place),
             cancels: kept(&self.cancels, |at| *at, place),
@@ -432,7 +439,6 @@ impl Records {
             .chain(self.answers.tail_from(0).iter().map(|e| e.at))
             .chain(self.let_go.tail_from(0).iter().map(|e| e.at))
             .chain(self.pauses.tail_from(0).iter().map(|e| e.at))
-            .chain(self.owner_wait_withdrawals.tail_from(0).iter().map(|e| e.at))
             .chain(self.follows.tail_from(0).iter().map(|e| e.at))
             .chain(self.clears.tail_from(0).iter().map(|e| e.at))
             .chain(self.read_marks.tail_from(0).iter().map(|e| e.at))
@@ -444,6 +450,8 @@ impl Records {
             .chain(self.releases.tail_from(0).iter().copied())
             .chain(self.gathered.tail_from(0).iter().map(|e| e.at))
             .chain(self.call_progress.tail_from(0).iter().map(|e| e.at))
+            .chain(self.owner_wait_withdrawals.tail_from(0).iter().map(|e| e.at))
+            .chain(self.exchange_releases.tail_from(0).iter().map(|e| e.at))
     }
 
     /// The place the next entry would take: one after the latest of every entry's, every entry counted as read.
@@ -820,6 +828,9 @@ pub struct Written {
     /// said, the cell the words were given to. Records kept before an entry held its cell have none, and read so.
     #[serde(default)]
     pub said_to: Option<CellId>,
+    /// For a watched input of agent messages, the roles on the referenced item message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange: Option<Exchange>,
     pub at: Seq,
 }
 
@@ -872,6 +883,29 @@ pub enum Who {
     Owner,
 }
 
+/// A particular direction of agent messages within this work. The recipient is
+/// a line and the sender can be a line or the project's architect.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Exchange {
+    pub sender: String,
+    pub recipient: String,
+}
+
+/// The first input withheld at one occurrence of the exchange limit.
+/// The work supplies the scope of the version, even after a change of cell.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ExchangeWait {
+    pub pair: Exchange,
+    pub version: Seq,
+}
+
+/// Permission to continue just this exchange, granted at this place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExchangeRelease {
+    pub wait: ExchangeWait,
+    pub at: Seq,
+}
+
 /// The owner let the cell go on after it reached its limit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LetGo {
@@ -896,9 +930,10 @@ pub enum FollowCause {
     Asked { why: Option<String> },
     /// It was followed as the store was brought up to date, for a reply the owner had not read.
     Upgraded,
-    /// The owner said something in the item's talk.
+    /// The owner said something in the item's talk, a message to a line among them.
     Talked,
-    /// The owner said something to one of the work's cells.
+    /// The owner said something to one of the work's cells, in its own words, before a line took the owner's messages:
+    /// read only of the records kept then.
     Said,
 }
 

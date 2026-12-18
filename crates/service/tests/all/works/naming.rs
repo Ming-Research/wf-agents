@@ -114,6 +114,21 @@ impl Rounds for Kept {
 /// the item's talk held in the driver as they were asked.
 type Asked = (WorkNumber, Option<String>, Time, ItemNumber, u64);
 
+/// The owner's message `n` to the architect as a round is given it, whole: its title, the header that says what to do
+/// with a message the architect has not answered, and its words; then the item's view, where the round is given it
+/// there, since an entry and the view of its item share a place in the round even where the view goes with another
+/// entry.
+fn from_owner(n: u64, text: &str, view: Option<String>) -> String {
+    let owner_message = format!(
+        "Message {n}, from owner to architect. Reply now with `talk` in `act`. If it asks for work, do \
+         it, then report the result.\n\n{text}"
+    );
+    match view {
+        Some(view) => format!("{owner_message}\n\n{view}"),
+        None => owner_message,
+    }
+}
+
 /// Views that give an item as a text that says what they were asked and what the driver held, and keep it.
 #[derive(Default)]
 struct Shown {
@@ -194,6 +209,7 @@ fn opened_with(keeper: Compiled) -> Opened {
         halts: Scripted::halts(),
         tests_tool: None,
         fork_tool: None,
+        conversation_tool: None,
         views: Some(views.clone()),
         acting: None,
     };
@@ -219,7 +235,7 @@ fn opened_with(keeper: Compiled) -> Opened {
 /// The owner says this in the work's item's talk, having read it to the message numbered `after`.
 fn says(service: &mut Service, work: WorkNumber, after: u64, text: &str) {
     let act = Act::Talk {
-        who: Who::Owner,
+        to: Who::Architect,
         after,
         text: text.to_string(),
     };
@@ -283,12 +299,24 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     let project = Some("trial".to_string());
     let expected = BTreeMap::from([
         (
+            (BlockId::from(TALKS), talks[0]),
+            from_owner(1, "Is this the right order?", None),
+        ),
+        (
             (BlockId::from(TALKS), talks[1]),
-            shown(&(keeping, project.clone(), handed, item, 2)),
+            from_owner(
+                2,
+                "And the title?",
+                Some(shown(&(keeping, project.clone(), handed, item, 2))),
+            ),
         ),
         (
             (BlockId::from(TALKS), talks[2]),
-            shown(&(keeping, project.clone(), handed, root, 1)),
+            from_owner(
+                1,
+                "What comes first?",
+                Some(shown(&(keeping, project.clone(), handed, root, 1))),
+            ),
         ),
     ]);
     assert_eq!(round.named_items, expected);
@@ -318,7 +346,7 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     let talks = entries(service, keeping);
     let expected = BTreeMap::from([(
         (BlockId::from(TALKS), talks[3]),
-        shown(&(keeping, project, again, item, 3)),
+        from_owner(3, "Keep it short.", Some(shown(&(keeping, project, again, item, 3)))),
     )]);
     assert_eq!(round.named_items, expected);
 
@@ -327,7 +355,7 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     assert!(round.named_items.is_empty(), "{:?}", round.named_items);
 }
 
-// An item's overview only gives recent talk and is sent once. Even when the latest entry is ordinary talk, each answer
+// An item's view is sent once, after its latest entry. Even when the latest entry is an ordinary message, each answer
 // carries its own original question and chosen consequences in the round. A repeated click queues no second answer.
 #[tokio::test(start_paused = true)]
 async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the_item() {
@@ -409,6 +437,7 @@ async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the
                 work: study,
                 event: Event::Talked {
                     who: Who::Architect,
+                    to: Who::Owner,
                     after,
                     text: format!("A later message after {after}."),
                 },
@@ -439,7 +468,14 @@ async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the
         BTreeMap::from([
             (key(0), "Question: Which case comes first?\nThe owner chose: Use both\nWhat follows from this choice: Compare both results before proceeding.".to_string()),
             (key(1), "Question: Which result goes into the report?\nThe owner chose: Use the first\nWhat follows from this choice: It can go ahead now.".to_string()),
-            (key(2), shown(&(keeping, Some("trial".to_string()), handed, item, 15))),
+            (
+                key(2),
+                from_owner(
+                    15,
+                    "One more thing.",
+                    Some(shown(&(keeping, Some("trial".to_string()), handed, item, 15)))
+                )
+            ),
         ])
     );
     let kept = service.driver().work(study).unwrap();
@@ -554,7 +590,10 @@ async fn a_round_given_new_entries_as_a_queue_is_given_the_items_of_the_earliest
     let expected: BTreeMap<(BlockId, Seq), String> = (0..3)
         .map(|n| {
             let given = shown(&(keeping, project.clone(), handed, items[n], 1));
-            ((BlockId::from(TALKS), talks[n]), given)
+            (
+                (BlockId::from(TALKS), talks[n]),
+                from_owner(1, "Is this the right order?", Some(given)),
+            )
         })
         .collect();
     assert_eq!(round.named_items, expected);
@@ -576,7 +615,45 @@ async fn a_round_given_new_entries_as_a_queue_is_given_the_items_of_the_earliest
     let (round, _reply) = opened.rounds.take(keeping);
     let expected = BTreeMap::from([(
         (BlockId::from(TALKS), talks[3]),
-        shown(&(keeping, project, again, root, 1)),
+        from_owner(1, "What comes first?", Some(shown(&(keeping, project, again, root, 1)))),
     )]);
     assert_eq!(round.named_items, expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_architect_gets_the_exact_three_owner_messages_of_one_item_even_when_none_is_on_the_latest_page() {
+    let mut opened = opened_with(keeper_taking("{ new_entries = 3 }"));
+    let service = &mut opened.service;
+    let (root, keeping) = add_to(
+        service,
+        NewItem {
+            title: "Keep the items".to_string(),
+            level: Some("1".to_string()),
+            default_level: "1".to_string(),
+            project: "trial".to_string(),
+            flow: "keeper".to_string(),
+            root: true,
+            ..NewItem::default()
+        },
+    );
+    let (_, work) = add_to(
+        service,
+        NewItem {
+            under: vec![root],
+            ..new_item("Verify the premises", &[])
+        },
+    );
+    for n in 1..=15 {
+        says(service, work, n - 1, &format!("Check premise [{n}]."));
+    }
+    lets_on(service, keeping);
+    let (round, _reply) = opened.rounds.take(keeping);
+    let notices = entries(service, keeping);
+    assert_eq!(round.named_items.len(), 3);
+    for (i, at) in notices.iter().take(3).enumerate() {
+        let given = &round.named_items[&(BlockId::from(TALKS), *at)];
+        assert!(given.contains(&format!("Check premise [{}].", i + 1)), "{given}");
+        assert_eq!(given.matches("Check premise").count(), 1, "{given}");
+    }
+    assert_eq!(opened.views.asked.lock().unwrap().len(), 1);
 }

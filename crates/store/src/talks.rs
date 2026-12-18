@@ -1,12 +1,5 @@
-//! The talk between the owner and the architect in each item: what each said to the other, a message at a time, whether
-//! or not the item's work goes on. It is the owner's and the architect's alone: no cell reads it, no agent is given it,
-//! and the schema hides its table from the agents' queries.
-//!
-//! A message is numbered within its item, counting from one, and says who said it and how far into the item's talk they
-//! had read when they said it (`after`): it answers the other's messages numbered `after` or lower, and each of the
-//! other's messages numbered higher, said between their reading and their saying, stays unanswered. What is
-//! unanswered is worked out of the messages alone, so that no message is taken for answered that its answerer had not
-//! read (principle `nothing-passes-for-normal`).
+//! The messages of an item in order. A role answers only its own messages. The architect's list of
+//! unanswered requests excludes requests to work lines, even when they concern the same item.
 //!
 //! Each message is an entry of the item's work, at a place of its own in the order of what happened to it (crate
 //! `work`, module `talk`): the engine's loop adds it as it adds every entry, and the store keeps it with the work
@@ -26,23 +19,27 @@ pub use work::talk::Who;
 
 use crate::{Fault, ItemNumber, WorkNumber};
 
-/// How the table writes who said a message.
-pub(crate) fn kept(who: Who) -> &'static str {
+/// The two original addresses keep their spelling. A line name never aliases either one.
+pub(crate) fn kept(who: &Who) -> std::borrow::Cow<'_, str> {
     match who {
-        Who::Owner => "Owner",
-        Who::Architect => "Architect",
+        Who::Owner => "Owner".into(),
+        Who::Architect => "Architect".into(),
+        Who::Line(line) => format!("Line:{line}").into(),
     }
 }
 
-/// Who said a message, as the table writes it.
 pub(crate) fn who_of(kept: &str) -> Result<Who, Fault> {
     match kept {
         "Owner" => Ok(Who::Owner),
         "Architect" => Ok(Who::Architect),
-        other => Err(Fault::Value {
-            table: "item_talk",
-            message: format!("{other:?} is neither the owner nor the architect"),
-        }),
+        other => other
+            .strip_prefix("Line:")
+            .filter(|line| !line.is_empty() && line.trim() == *line)
+            .map(|line| Who::Line(line.to_owned()))
+            .ok_or_else(|| Fault::Value {
+                table: "item_talk",
+                message: format!("{other:?} is not an item role"),
+            }),
     }
 }
 
@@ -53,6 +50,7 @@ pub struct Message {
     pub n: u64,
     pub at: Time,
     pub who: Who,
+    pub to: Who,
     pub actor: Option<Actor>,
     /// How far into the talk the one who said it had read: the other's messages up to this number are answered by it.
     pub after: u64,
@@ -121,16 +119,6 @@ pub struct Answered {
     pub architect: u64,
 }
 
-impl Answered {
-    /// How far the messages of this side are answered.
-    pub fn of(&self, who: Who) -> u64 {
-        match who {
-            Who::Owner => self.owner,
-            Who::Architect => self.architect,
-        }
-    }
-}
-
 /// The talks of the installation's items, read through connections of their own to the store's file.
 #[derive(Clone, Debug)]
 pub struct Talks {
@@ -148,18 +136,23 @@ const TALKED_ITEMS: &str = "WITH RECURSIVE talked(item) AS (
 /// The item's latest message: its number, when it was said and who said it.
 const LATEST: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 ORDER BY n DESC LIMIT 1";
 
-/// How far into the item's talk one side's messages had read, the furthest of them, by the index of what each side
-/// read (`item_talk_read`): none where the side said nothing.
-const FURTHEST: &str = "SELECT MAX(after) FROM item_talk WHERE item = ?1 AND who = ?2";
+/// The furthest answer in one direction. The two sides of the architect's summary are
+/// independent of all the other participants.
+const FURTHEST: &str = "SELECT MAX(after) FROM item_talk WHERE item = ?1 AND who = ?2 AND recipient = ?3";
 
-/// The item's messages numbered past this, in the order they were said: what is said after the furthest read of a side.
-const AFTER: &str = "SELECT n, at, who FROM item_talk WHERE item = ?1 AND n > ?2 AND question IS NULL ORDER BY n";
+/// The messages from one role to another past the furthest the other answered: how many, and when the first and the
+/// last were said. A question is answered by the owner's choice, not by a message, and is not counted here.
+const AFTER: &str = "SELECT count(*), min(at), max(at) FROM item_talk
+    WHERE item = ?1 AND who = ?2 AND recipient = ?3 AND n > ?4 AND question IS NULL";
 
-/// The latest messages of the item numbered below this, at most so many, the latest first.
-const PAGE: &str = "SELECT n, at, who, after, text, place, question,
-    (SELECT option FROM item_talk_answers WHERE work = ?4 AND message = item_talk.n
-     AND version = json_extract(item_talk.question, '$.version'))
-    FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
+/// One bounded page. Each lookup of the other role's coverage uses the ordered pair index; a question's answer is the
+/// option the owner chose of its version.
+const PAGE: &str = "SELECT n, at, who, after, text, place, recipient, EXISTS (
+    SELECT 1 FROM item_talk AS reply WHERE reply.item = item_talk.item
+    AND reply.who = item_talk.recipient AND reply.recipient = item_talk.who AND reply.after >= item_talk.n
+), question, (SELECT option FROM item_talk_answers WHERE work = ?4 AND message = item_talk.n
+    AND version = json_extract(item_talk.question, '$.version'))
+FROM item_talk WHERE item = ?1 AND n < ?2 ORDER BY n DESC LIMIT ?3";
 
 const PLACE: &str = "SELECT place FROM item_talk WHERE item = ?1 AND n = ?2";
 
@@ -187,8 +180,8 @@ fn sql(n: u64) -> i64 {
 }
 
 /// How far into the item's talk the messages of this side had read, the furthest of them; none, 0.
-fn furthest(db: &Connection, item: u64, who: Who) -> Result<u64, Fault> {
-    let read: Option<u64> = db.query_row(FURTHEST, params![sql(item), kept(who)], |row| row.get(0))?;
+fn furthest(db: &Connection, item: u64, who: Who, to: Who) -> Result<u64, Fault> {
+    let read: Option<u64> = db.query_row(FURTHEST, params![sql(item), kept(&who), kept(&to)], |row| row.get(0))?;
     // default: where the side has said nothing it has read nothing, so 0; the doc says so.
     Ok(read.unwrap_or(0))
 }
@@ -196,27 +189,26 @@ fn furthest(db: &Connection, item: u64, who: Who) -> Result<u64, Fault> {
 /// How far each side's messages in the item's talk are answered.
 fn answered(db: &Connection, item: u64) -> Result<Answered, Fault> {
     Ok(Answered {
-        owner: furthest(db, item, Who::Architect)?,
-        architect: furthest(db, item, Who::Owner)?,
+        owner: furthest(db, item, Who::Architect, Who::Owner)?,
+        architect: furthest(db, item, Who::Owner, Who::Architect)?,
     })
 }
 
-/// The messages of one side that the other has not answered, out of the messages said after the furthest read of
-/// either side: those of this side numbered past how far they are answered.
-fn unanswered(after: &[(u64, Time, Who)], who: Who, answered: u64) -> Option<Unanswered> {
-    let said: Vec<Time> = (after.iter())
-        .filter(|(n, _, by)| *by == who && *n > answered)
-        .map(|(_, at, _)| *at)
-        .collect();
-    Some(Unanswered {
-        count: said.len() as u64,
-        first: *said.iter().min()?,
-        last: *said.iter().max()?,
-    })
+fn unanswered(db: &Connection, item: u64, who: Who, to: Who, through: u64) -> Result<Option<Unanswered>, Fault> {
+    let result = db.query_row(AFTER, params![sql(item), kept(&who), kept(&to), sql(through)], |row| {
+        let count = row.get::<_, u64>(0)?;
+        if count == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Unanswered {
+            count,
+            first: Time(row.get(1)?),
+            last: Time(row.get(2)?),
+        }))
+    })?;
+    Ok(result)
 }
 
-/// How the item's talk stands, none where it has no message: read from its latest message, how far each side had read
-/// and the messages said after the nearer of the two, so that no message both sides had read is read.
 fn standing_at(db: &Connection, item: u64) -> Result<Option<TalkStanding>, Fault> {
     let latest = db
         .query_row(LATEST, params![sql(item)], |row| {
@@ -227,22 +219,13 @@ fn standing_at(db: &Connection, item: u64) -> Result<Option<TalkStanding>, Fault
         return Ok(None);
     };
     let answered = answered(db, item)?;
-    let mut query = db.prepare(AFTER)?;
-    let rows = query.query_map(params![sql(item), sql(answered.owner.min(answered.architect))], |row| {
-        Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?, row.get::<_, String>(2)?))
-    })?;
-    let mut after = Vec::new();
-    for row in rows {
-        let (n, at, who) = row?;
-        after.push((n, Time(at), who_of(&who)?));
-    }
     Ok(Some(TalkStanding {
         item: ItemNumber(item),
         messages: n,
         last_at: Time(at),
         last_who: who_of(&who)?,
-        owner: unanswered(&after, Who::Owner, answered.owner),
-        architect: unanswered(&after, Who::Architect, answered.architect),
+        owner: unanswered(db, item, Who::Owner, Who::Architect, answered.owner)?,
+        architect: unanswered(db, item, Who::Architect, Who::Owner, answered.architect)?,
     }))
 }
 
@@ -373,13 +356,15 @@ impl Talks {
                 row.get::<_, u64>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, u64>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<u64>>(7)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, bool>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<u64>>(9)?,
             ))
         })?;
         let mut messages = Vec::new();
         for row in kept {
-            let (n, at, who, after, text, place, question, option) = row?;
+            let (n, at, who, after, text, place, to, covered, question, option) = row?;
             let who = who_of(&who)?;
             let question = question
                 .as_deref()
@@ -389,14 +374,11 @@ impl Talks {
                 n,
                 at: Time(at),
                 who,
+                to: who_of(&to)?,
                 actor: actor_at(&mut actor, work, place)?,
                 after,
                 text,
-                answered: if question.is_some() {
-                    option.is_some()
-                } else {
-                    n <= answered.of(who)
-                },
+                answered: if question.is_some() { option.is_some() } else { covered },
                 question,
                 option,
             });
@@ -454,6 +436,13 @@ mod tests {
         assert!(
             plan(FURTHEST).iter().any(|step| step.contains("item_talk_read")),
             "the furthest read of a side is found by the index of what each side read"
+        );
+        assert!(
+            plan(AFTER)
+                .iter()
+                .any(|step| step.contains("item_talk_sent") && step.contains("n>?")),
+            "only the unanswered suffix should be read: {:?}",
+            plan(AFTER)
         );
     }
 

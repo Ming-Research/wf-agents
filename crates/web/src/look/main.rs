@@ -443,6 +443,7 @@ mod tests {
             now: Time(60_000),
             project: Some("p"),
             host: None,
+            automatic: false,
             shared: Default::default(),
         };
         let red = Red {
@@ -563,6 +564,7 @@ mod tests {
             now: Time(60_000),
             project: Some("p"),
             host: None,
+            automatic: false,
             shared: Default::default(),
         };
         let line = Line::Read(Read {
@@ -601,6 +603,7 @@ mod tests {
             now: Time(60_000),
             project: Some("p"),
             host: None,
+            automatic: false,
             shared: Default::default(),
         };
         let head = "a".repeat(40);

@@ -260,6 +260,7 @@ export type What =
   | { kind: 'noSuchEntryKind'; name: string }
   /// A line says its agents change only the project's tests, and that they only read.
   | { kind: 'readsOnlyAndTestsOnly' }
+  | { kind: 'invalidMessagesTask' }
   | { kind: 'valuesEmpty' }
   /// A group of blocks has the name of a block or of a datum of the flow.
   | { kind: 'groupNameTaken'; group: string }
@@ -291,14 +292,12 @@ export type What =
   | { kind: 'definedTwice'; name: string; also: string }
   /// A value of a file beside the flows lacks the name that stands for each cell or each datum.
   | { kind: 'missingPlaceholder'; placeholder: string }
-  /// The cell writes the work's questions, and no answer of the owner's runs it.
+  /// The cell writes the work's questions, and no cell of its line watches them.
   | { kind: 'asksWithNoAnswer'; block: string }
-  /// The cell writes the work's questions, and the owner's words do not run it.
+  /// The cell writes the work's questions, and no cell of its line that watches them takes the owner's messages.
   | { kind: 'asksAndCannotBeSpokenTo'; block: string }
-  /// The cell writes a block of the owner's answers or words that is not its own.
+  /// The cell writes a block of the owner's answers that is not its own.
   | { kind: 'notItsOwn'; block: string }
-  /// The cell writes its own words, which the owner speaks to it in, and asks the owner nothing.
-  | { kind: 'spokenToAndAsksNothing'; block: string }
   /// The cell hands in a verdict and judges in more than one dialogue, which the verdict's points could go in.
   | { kind: 'verdictOfDialogues'; verdict: string; dialogues: string[] }
   /// The agent's cell hands in a verdict and judges in no dialogue its points could go in.
@@ -339,6 +338,8 @@ export type What =
   | { kind: 'emptySection'; title: string }
   /// A section of the item's card names a part the page shows of every work.
   | { kind: 'partInSection'; name: string }
+  /// The item's card names a block the engine writes from the item's conversation.
+  | { kind: 'conversationOnCard'; block: string }
   | { kind: 'engineIsGiven'; block: string }
   /// A `do` is said for the block, and the cell does not watch it.
   | { kind: 'notWatched'; block: string }

@@ -1,10 +1,10 @@
 //! The check of a return of a cell that watches a group: the small flow's `write` watches `brief`, the group of what
-//! people asked for and their notes, and its own words with the owner. A return that names the group as dealt with, by
+//! people asked for and their notes, and its line's owner messages. A return that names the group as dealt with, by
 //! its name, is read as the agents' rounds read it and handed to the engine's loop, which checks it against the
 //! records: it is taken where one of the group's blocks ran the round, and dealing with it consumes each of them that
 //! did, as one.
 
-use decide::{Decision, Outsider, Pauser, RunId, Written};
+use decide::{Decision, Outsider, Pauser, RunId};
 use engine::{Effect, Event, handle};
 use work::{Given, Spent, Time, Work};
 
@@ -17,8 +17,8 @@ fn grouped() -> Compiled {
         .replace("[limits]", "[groups]\nbrief = [\"request\", \"notes\"]\n\n[limits]");
     let write = WRITE
         .replace(
-            r#"watches = ["request", "write_questions", "write_words"]"#,
-            r#"watches = ["brief", "write_questions", "write_words"]"#,
+            r#"watches = ["request", "write_questions", "engineer_owner_messages"]"#,
+            r#"watches = ["brief", "write_questions", "engineer_owner_messages"]"#,
         )
         .replace("[kinds]", "[kinds]\nnotes = \"latest\"");
     compiled(&flow, &write, &[("../data/notes.toml", "from = \"owner\"\n")])
@@ -42,8 +42,8 @@ impl W {
         handle(&self.flow, &mut self.work, Time(0).into(), event).expect("the loop takes it")
     }
 
-    /// A person writes these blocks while the work is paused, the engine writing as the owner speaks to the cell
-    /// those its words write, and the cell `write` is entered for them as it is let on: gives the run.
+    /// A person writes these blocks while the work is paused, and the cell `write` is entered for them as it is let on:
+    /// gives the run.
     fn written(&mut self, blocks: &[&str]) -> RunId {
         let mut effects = self.on(Event::Paused {
             by: Pauser::Person,
@@ -53,20 +53,6 @@ impl W {
             waits_on_owner: false,
         });
         for block in blocks {
-            let declared = &self.flow.blocks[&BlockId::from(*block)];
-            if declared.writers.outside.as_deref() == Some(flow::WORDS) {
-                let at = self.work.tick();
-                self.work.records.push_written(Written {
-                    block: (*block).into(),
-                    by: Outsider::Outside,
-                    matters: true,
-                    value: None,
-                    said_to: None,
-                    empty: false,
-                    at,
-                });
-                continue;
-            }
             effects.extend(self.on(Event::Wrote {
                 block: (*block).into(),
                 by: Outsider::Person,
@@ -76,26 +62,51 @@ impl W {
             }));
         }
         effects.extend(self.on(Event::Resumed));
-        (effects.iter())
-            .find_map(|e| match e {
-                Effect::Round {
-                    run, cell, number: 1, ..
-                } if cell.as_str() == "write" => Some(*run),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("write is not entered for {blocks:?}: {effects:?}"))
+        entered(&effects, blocks)
     }
 
-    /// The run's return names these as dealt with and hands in its choice, and answers the owner where it deals with
-    /// the owner's words: it is read against `write` and the loop takes it. Gives why it was sent back, where it was.
+    /// The cell `write`, entered for what people asked for, asks a question that waits for the owner's answer, and the
+    /// owner speaks to its line meanwhile: a line's messages reach a cell of it that has run, and the cell is entered
+    /// for them alone, none of the group's blocks among what runs it. The first run hands in the choice as `no`, so that
+    /// a return of the later run that hands it in as `yes` writes a version that gives it a meaning. Gives that run.
+    fn spoken(&mut self) -> RunId {
+        let first = self.written(&["request"]);
+        let r = json!({"outcome": {
+            "dealt_with": ["brief"],
+            "outputs": {
+                "ok": {"value": "no", "why": "It asks first."},
+                "write_questions": [{"name": "which", "waits": true, "recommends": 1, "ask": "Which name?",
+                    "options": [{"does": "the first name", "follows": "a warmer greeting"}]}],
+            },
+        }});
+        let came = came(&r, &self.flow, cell(&self.flow), &beside())
+            .expect("it is read")
+            .came;
+        let taken = self.on(Event::Returned {
+            run: first,
+            came,
+            spent: Spent::NOTHING,
+        });
+        assert!(
+            (self.work.records.finished.iter()).any(|f| f.run == first),
+            "the first run finishes: {taken:?}"
+        );
+        let effects = self.on(Event::Talked {
+            who: work::talk::Who::Owner,
+            to: work::talk::Who::Line("engineer".to_string()),
+            after: 0,
+            text: "Greet them by first name.".to_string(),
+        });
+        entered(&effects, &["engineer_owner_messages"])
+    }
+
+    /// The run's return names these as dealt with and hands in its choice: it is read against `write` and the loop
+    /// takes it. Gives why it was sent back, where it was.
     fn returns(&mut self, run: RunId, dealt_with: &[&str]) -> Option<Vec<Unmet>> {
-        let mut r = json!({"outcome": {
+        let r = json!({"outcome": {
             "dealt_with": dealt_with,
             "outputs": {"ok": {"value": "yes", "why": "It says how."}},
         }});
-        if dealt_with.contains(&"write_words") {
-            r["outcome"]["outputs"]["write_words"] = json!("As you said.");
-        }
         let came = came(&r, &self.flow, cell(&self.flow), &beside())
             .expect("it is read")
             .came;
@@ -132,6 +143,18 @@ impl W {
     }
 }
 
+/// The run of `write` entered by these effects, for these blocks.
+fn entered(effects: &[Effect], blocks: &[&str]) -> RunId {
+    (effects.iter())
+        .find_map(|e| match e {
+            Effect::Round {
+                run, cell, number: 1, ..
+            } if cell.as_str() == "write" => Some(*run),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("write is not entered for {blocks:?}: {effects:?}"))
+}
+
 #[test]
 fn a_group_the_cell_watches_stands_for_each_of_its_blocks() {
     let flow = grouped();
@@ -166,15 +189,15 @@ fn a_return_that_names_the_group_once_deals_with_each_of_its_blocks_that_ran_its
 #[test]
 fn a_return_that_names_the_group_where_none_of_its_blocks_ran_its_round_is_taken_for_what_did_run_it() {
     let mut w = W::new();
-    let run = w.written(&["write_words"]);
-    assert_eq!(w.returns(run, &["write_words", "brief"]), None);
-    assert_eq!(w.dealt_with(run), Some(vec!["write_words".into()]));
+    let run = w.spoken();
+    assert_eq!(w.returns(run, &["engineer_owner_messages", "brief"]), None);
+    assert_eq!(w.dealt_with(run), Some(vec!["engineer_owner_messages".into()]));
 }
 
 #[test]
 fn a_return_that_names_only_the_group_where_none_of_its_blocks_ran_its_round_deals_with_nothing() {
     let mut w = W::new();
-    let run = w.written(&["write_words"]);
+    let run = w.spoken();
     assert_eq!(w.returns(run, &["brief"]), Some(vec![Unmet::DealtWithNothing]));
 }
 

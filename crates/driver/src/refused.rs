@@ -124,6 +124,8 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::NotAValue { block: b, value } => fill(&w.not_a_value, &[("block", &block(b)), ("value", value)]),
         Refused::NotAChoice { block: b } => fill(&w.not_a_choice, &[("block", &block(b))]),
         Refused::NoSuchCell(cell) => fill(&w.no_such_cell, &[("cell", &cell.to_string())]),
+        Refused::NotAtExchange => w.not_at_exchange.clone(),
+        Refused::CannotReleaseExchange => w.cannot_release_exchange.clone(),
         Refused::NotAtItsLimit(cell) => fill(&w.not_at_its_limit, &[("cell", &cell.to_string())]),
         Refused::NoRoundUnderWay(run) => fill(&w.no_round_under_way, &[("run", &run.0.to_string())]),
         Refused::NoSuchRound { run, round } => fill(
@@ -177,6 +179,7 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::NoSuchPlace { upto } => fill(&w.no_such_place, &[("place", &upto.to_string())]),
         Refused::NotFollowed => w.not_followed.clone(),
         Refused::NoSuchMessage => w.no_such_message.clone(),
+        Refused::SameRole => w.same_role.clone(),
         Refused::SaysNothing => w.says_nothing.clone(),
         Refused::ReadTooFar { after, latest } => fill(
             &w.read_too_far,
@@ -196,8 +199,11 @@ pub fn no_one_clause(waits: &Waits, why: &NoOne) -> String {
     let w = &waits.refused_why;
     match why {
         NoOne::Ended => w.no_one_ended.clone(),
+        NoOne::Ending => w.no_one_ending.clone(),
+        NoOne::MergeInDoubt => w.no_one_merge_in_doubt.clone(),
         NoOne::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
         NoOne::NoSuchCell(cell) => fill(&w.no_such_cell, &[("cell", &cell.to_string())]),
+        NoOne::NotReady(line) => fill(&w.no_one_not_ready, &[("line", line)]),
         NoOne::NoneOfTheLine(line) => fill(&w.no_one_none_of_the_line, &[("line", line)]),
         NoOne::NotSpokenTo(cell) => fill(&w.no_one_not_spoken_to, &[("cell", &cell.to_string())]),
         NoOne::Skipped(cell) => fill(&w.no_one_skipped, &[("cell", &cell.to_string())]),

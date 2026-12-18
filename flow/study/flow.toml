@@ -17,20 +17,17 @@ card = ["background", "conclusion"]
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
 # return holds them, the same for every line of the flow (`../agents/return/return.toml`).
-tools = ["fork", "query", "run_tests", "version"]
+tools = ["fork", "query", "run_tests", "version", "conversation"]
 
 # The table of earlier ids (principle cell-numbering). Only added to.
 earlier_ids = []
 
-# What every agent cell of the flow reads beside what its own file names, given first: every cell's questions and every
-# cell's words, so that what was asked, answered and said is known to the whole work. `{each}_` names each cell's own
-# datum.
+# Share formal questions and answers. The owner's words reach a cell through its line's owner messages, given to that line alone.
 [every_agent]
-reads = ["{each}_questions", "{each}_words"]
+reads = ["{each}_questions"]
 
 [every_agent.kinds]
 "{each}_questions" = "all"
-"{each}_words" = "all"
 
 # Chosen, not measured. `calls` stands only where too few rows of a cell's runs asking for calls and dealing with
 # nothing, with no request new to their row among them, are history to draw a line from: the line of those rows, of the

@@ -1,0 +1,26 @@
+# Reads are made again. A send keeps its receipt with the message.
+kept = false
+requests = 1
+words = '''
+`conversation`: read this item's conversation, or send one message; one request a return.
+  - `{"before":0}` gives the latest messages and the roles you may address now; the returned `before` gives the page
+    before. Only the project architect may add `"item":n`, to read another item of the project.
+  - A work line sends `{"to":"owner","text":"..."}` to one of those roles; its work and line say who sent it. The
+    project architect sends through `act`. Write to `owner` plainly, in `owner.language`.'''
+after_compaction = "Read your item's messages with `conversation` and `before` zero. A line sends with `to` and `text`."
+
+[texts]
+refused = "Messages refused. {why}"
+invalid = "Ask for a page with before, or send with to and text. Only the architect can name an item when reading."
+unavailable = "The item or the requested role is unavailable to this caller. Check the item's recipients again."
+sent = "Sent message {message} to {to}."
+page = "Conversation of {item}. Available recipients: {roles}.\n{messages}"
+message = "Message {number} from {from} to {to}:\n{text}"
+earlier = "Earlier words of {cell} at {place}, from {from} to {to}:\n{text}"
+more = "To read earlier messages ask with before {before}."
+
+[request]
+type = "object"
+properties = { before = { type = "integer" }, item = { type = "integer" }, to = { type = "string" }, text = { type = "string" } }
+required = []
+additionalProperties = false

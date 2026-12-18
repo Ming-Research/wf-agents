@@ -1,7 +1,7 @@
-//! The talk between the owner and the architect in the work's item, as the loop keeps it (decision
-//! an-items-talk-is-the-owners-and-the-architects-alone): each message is an entry of its own, at a place in the order
-//! of what happened to the work, numbered within the talk; the owner's word follows the item; and nothing of it changes
-//! what the work is to do.
+//! The conversation in the work's item, as the loop keeps it (decision
+//! an-items-conversation-holds-every-message-of-its-participants): each message is an entry of its own, at a place in
+//! the order of what happened to the work, numbered within the talk; the owner's word follows the item; and nothing of
+//! it changes what the work is to do.
 
 use decide::FollowCause;
 use work::talk::Who as Side;
@@ -11,6 +11,11 @@ use super::*;
 /// What the side says, as having read the talk up to this message.
 fn says(who: Side, after: u64, text: &str) -> Event {
     Event::Talked {
+        to: if who == work::talk::Who::Owner {
+            work::talk::Who::Architect
+        } else {
+            work::talk::Who::Owner
+        },
         who,
         after,
         text: text.to_string(),
@@ -30,7 +35,7 @@ fn each_message_is_numbered_in_the_talk_at_a_place_of_its_own_and_changes_nothin
     w.on(says(Side::Architect, 0, "And the title?"));
     assert_eq!(w.decision(), decided, "a message changed what the work does");
     let kept: Vec<(u64, Side, u64, &str)> = (w.work.talked.iter())
-        .map(|t| (t.n, t.who, t.after, t.text.as_str()))
+        .map(|t| (t.n, t.who.clone(), t.after, t.text.as_str()))
         .collect();
     assert_eq!(
         kept,
@@ -223,9 +228,10 @@ fn a_direction_question_replacing_a_mark_cannot_answer_a_later_paused_interval()
     assert!(w.work.item_answers.is_empty());
 }
 
-// Reference: the talk needs no work that goes on (decision an-items-talk-is-the-owners-and-the-architects-alone): a work
-// that has ended takes a message, and the owner's word follows its item as it would one going on. Fails where an ended
-// work refuses a message or keeps no follow for the owner's.
+// Reference: the conversation needs no running work (decision
+// an-items-conversation-holds-every-message-of-its-participants): a work that has ended takes a message, and the
+// owner's word follows its item as it would one going on. Fails where an ended work refuses a message or keeps no
+// follow for the owner's.
 #[test]
 fn a_work_that_has_ended_takes_a_message_and_the_owners_word_follows_its_item() {
     let (mut w, ..) = W::requested();

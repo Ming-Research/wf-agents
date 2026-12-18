@@ -22,6 +22,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(r.questions.iter().map(|e| e.at));
     places.extend(r.answers.iter().map(|e| e.at));
     places.extend(r.let_go.iter().map(|e| e.at));
+    places.extend(r.exchange_releases.iter().map(|e| e.at));
     places.extend(r.pauses.iter().map(|e| e.at));
     places.extend(r.owner_wait_withdrawals.iter().map(|e| e.at));
     places.extend(r.outside_merges.iter().map(|e| e.at));
@@ -129,6 +130,32 @@ fn every_list() -> Work {
         cell: "judge".into(),
         at: place,
     });
+    let pair = decide::Exchange {
+        sender: "architect".into(),
+        recipient: "main".into(),
+    };
+    let input = at(&w);
+    w.records.push_written(Written {
+        at: input,
+        block: "main_agent_messages".into(),
+        by: Outsider::Outside,
+        matters: true,
+        value: None,
+        empty: false,
+        said_to: None,
+        exchange: Some(pair.clone()),
+    });
+    let release = at(&w);
+    w.records.push_exchange_releases(decide::ExchangeRelease {
+        at: release,
+        wait: decide::ExchangeWait { pair, version: input },
+    });
+    w.moments.push(Moment {
+        from: release,
+        at: Time(START),
+        launch: None,
+    });
+    w.acted.insert(release, work::Acted::by(work::Actor::Owner));
     // A marked pause, the withdrawal of its request, and the later letting on.
     for paused in [true, false] {
         let place = at(&w);
@@ -432,6 +459,7 @@ fn every_list() -> Work {
     w.talked.push(work::Talked {
         at: place,
         n: 1,
+        to: work::talk::Who::Architect,
         who: store::Who::Owner,
         after: 0,
         text: "Why?".to_string(),
@@ -523,6 +551,7 @@ fn put(made: &mut Work, part: Work) {
         questions,
         answers,
         let_go,
+        exchange_releases,
         pauses,
         owner_wait_withdrawals,
         cancels,
@@ -552,6 +581,7 @@ fn put(made: &mut Work, part: Work) {
     r.extend_questions(questions);
     r.extend_answers(answers);
     r.extend_let_go(let_go);
+    r.extend_exchange_releases(exchange_releases);
     r.extend_pauses(pauses);
     r.extend_owner_wait_withdrawals(owner_wait_withdrawals);
     r.extend_cancels(cancels);
@@ -655,6 +685,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         r.held.len(),
         r.abandoned.len(),
         r.let_go.len(),
+        r.exchange_releases.len(),
         r.questions.len(),
         r.answers.len(),
         r.owner_wait_withdrawals.len(),

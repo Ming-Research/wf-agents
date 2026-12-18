@@ -7,7 +7,7 @@ use store::Store;
 
 use crate::routes::{
     add_item, edit, get_json, greeted, not_homes, pass, post, post_as, post_text, running, running_compiled,
-    running_scripted, set, trial_flow, trial_has_with_words, trial_script,
+    running_scripted, set, trial_flow, trial_has_with_messages, trial_script,
 };
 
 const ACTS: &str = "/api/v1/works/2/acts";
@@ -201,9 +201,9 @@ async fn a_cell_at_its_limit_is_let_go_on_and_shown_among_the_steps() {
 
 // What the owner says to a cell or a line, and the option the owner takes for a question, are acts of the route as the
 // others are: each is read, handed to the engine with what it names, and refused in words that name it where nothing
-// takes it. The trial flow has no question and no cell with words of its own, so each is refused here, and each refusal
-// says the line, the cell or the question the act named. An answer is an option and nothing else, a reason with it is
-// not an act.
+// takes it. The trial flow has no question and no cell that takes the owner's messages, so each is refused here, and
+// each refusal says the line, the cell or the question the act named. An answer is an option and nothing else, a reason
+// with it is not an act.
 #[tokio::test(start_paused = true)]
 async fn words_said_and_an_answer_given_are_taken_as_acts_and_refused_naming_what_they_were_given_to() {
     let running = running();
@@ -222,11 +222,11 @@ async fn words_said_and_an_answer_given_are_taken_as_acts_and_refused_naming_wha
     );
     assert_eq!(
         post(router, ACTS, &say(json!({ "kind": "line", "line": "engineer" }))).await,
-        refused("No cell of the line `engineer` has words of its own.")
+        refused("No cell of the line `engineer` takes the owner's messages.")
     );
     assert_eq!(
         post(router, ACTS, &say(json!({ "kind": "cell", "cell": "build" }))).await,
-        refused("The words would reach `build`, which has no words of its own.")
+        refused("The message would reach `build`, which takes no messages of the owner's.")
     );
     let answer = json!({ "kind": "answer", "question": "check", "version": 1, "option": 2 });
     assert_eq!(
@@ -322,16 +322,45 @@ async fn a_follow_an_unfollow_and_a_clear_are_taken_and_the_page_marks_what_is_n
     }
 }
 
-/// The trial flow with a cell of words of its own: the plan has `plan_words`, and its first round hands in the plan and
-/// a reply, and the item's card shows the plan.
-pub(crate) fn trial_with_words() -> (flow::Compiled, service::Script) {
-    trial_with_words_and_card("[\"plan\"]")
+/// The trial flow with a plan that asks the owner and takes the owner's messages to its line, `engineer`, and its
+/// script: the plan's first run hands in the plan; its second, run by the owner's message, replies with the tool
+/// `conversation`, and the third, run by the reply's result, hands in the plan again. The item's card shows the plan.
+pub(crate) fn trial_with_messages() -> (flow::Compiled, service::Script) {
+    let script = service::Script::read(&format!("{}\n{}", plans(1), replies(2, "Kept it short."))).unwrap();
+    (trial_with_messages_and_card("[\"plan\"]"), script)
 }
 
-/// The trial flow with a cell of words of its own, as [`trial_with_words`] gives it, its item's card as `card`
-/// writes it.
-fn trial_with_words_and_card(card: &str) -> (flow::Compiled, service::Script) {
-    // A cell that can be spoken to may ask, so the plan has its questions beside its words.
+/// The round of the plan's nth run that hands in the plan, as the script writes it.
+fn plans(run: usize) -> String {
+    format!(
+        "[[flows.trial.rounds]]\ncell = \"plan\"\nrun = {run}\nhands_in = [{{ block = \"plan\", content = \"The plan.\" }}]\n"
+    )
+}
+
+/// The rounds of the plan's nth run, which replies to the owner with this text, and of the run its result begins, which
+/// hands in the plan, as the script writes them.
+fn replies(run: usize, text: &str) -> String {
+    let reply = serde_json::json!({ "to": "owner", "text": text });
+    format!(
+        "[[flows.trial.rounds]]\ncell = \"plan\"\nrun = {run}\nasks = [{{ tool = \"conversation\", input = '{reply}' }}]\n\n{}",
+        plans(run + 1)
+    )
+}
+
+/// The carriers of this script, with the tool `conversation` as the repository's flows give it, by which a line replies
+/// to the owner.
+pub(crate) fn replying(script: service::Script) -> service::Carriers {
+    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
+    carriers.conversation_tool = Some(
+        toml::from_str(include_str!("../../../../../flow/agents/tools/conversation.toml"))
+            .expect("the tool `conversation` reads"),
+    );
+    carriers
+}
+
+/// The trial flow of [`trial_with_messages`], its item's card as `card` writes it.
+fn trial_with_messages_and_card(card: &str) -> flow::Compiled {
+    // A cell that is spoken to may ask, so the plan has its questions beside the owner's messages to its line.
     let questions = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n[writes]\n\
         text = \"{question}, {version}: {option}, {does}.\"\n\
         asked = \"{question}, {version}: {ask}{options}{recommends}{waits}\"\n\
@@ -339,10 +368,12 @@ fn trial_with_words_and_card(card: &str) -> (flow::Compiled, service::Script) {
         option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
         goes_on = \" Goes on.\"\nwithdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\n\
         why = \" Why: {why}\"\n";
-    let words = "from = \"words\"\nrecords_entries = true\ninterrupts = true\n\n\
-                 [writes]\nowner = \"The owner: {words}\"\nreply = \"{reply}\"\n";
     let source = set(trial_flow(), "blocks/plan_questions.toml", questions);
-    let source = set(source, "blocks/plan_words.toml", words);
+    let source = set(
+        source,
+        "../data/of_a_line/owner_messages.toml",
+        include_str!("../../../../../flow/data/of_a_line/owner_messages.toml"),
+    );
     // The item's card shows what `card` names.
     let source = edit(
         source,
@@ -354,41 +385,49 @@ fn trial_with_words_and_card(card: &str) -> (flow::Compiled, service::Script) {
         source,
         "cells/plan.toml",
         "watches = [\"request\"]",
-        "watches = [\"request\", \"plan_questions\", \"plan_words\"]",
+        "watches = [\"request\", \"plan_questions\", \"engineer_owner_messages\"]",
     );
     let source = edit(
         source,
         "cells/plan.toml",
         "outputs = [\"plan\"]",
-        "outputs = [\"plan\", \"plan_questions\", \"plan_words\"]",
+        "outputs = [\"plan\", \"plan_questions\"]",
     );
     let source = edit(
         source,
         "cells/plan.toml",
         "request = \"last_and_latest\"",
-        "request = \"last_and_latest\"\nplan_questions = \"all\"\nplan_words = \"all\"",
+        "request = \"last_and_latest\"\nplan_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }",
     );
-    let flow = flow::compile(&source, &trial_has_with_words(&source)).unwrap();
-    let script = service::Script::read(
-        r#"
-        [[flows.trial.rounds]]
-        cell = "plan"
-        hands_in = [{ block = "plan", content = "The plan." }, { block = "plan_words", content = "Kept it short." }]
-        "#,
-    )
-    .unwrap();
-    (flow, script)
+    flow::compile(&source, &trial_has_with_messages(&source)).unwrap()
 }
 
-/// Whether the engine says each version of the plan's words is taken, in the order the versions were written: the
-/// owner's words, then the plan's reply.
-async fn taken_words(router: &axum::Router) -> Vec<bool> {
-    let page = get_json(router, "/api/v1/works/2").await;
-    let block = (page["blocks"].as_array().unwrap().iter())
-        .find(|b| b["name"] == "plan_words")
-        .unwrap_or_else(|| panic!("no plan_words: {page}"));
-    (block["versions"].as_array().unwrap().iter())
-        .map(|v| v["taken"].as_bool().unwrap_or_else(|| panic!("no taken: {v}")))
+/// Lets the work on until the plan's first run has handed in the plan, then pauses it: the plan's line has joined the
+/// work, so the owner's words can reach the plan.
+async fn plan_ran(router: &axum::Router) {
+    let done = (StatusCode::NO_CONTENT, Value::Null);
+    let planned = || async {
+        let page = get_json(router, "/api/v1/works/2").await;
+        (page["blocks"].as_array().unwrap().iter())
+            .any(|b| b["name"] == "plan" && b["versions"].as_array().is_some_and(|v| !v.is_empty()))
+    };
+    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
+    for _ in 0..100 {
+        pass(250).await;
+        if planned().await {
+            break;
+        }
+    }
+    assert!(planned().await, "the plan did not run within 25 seconds");
+    assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
+}
+
+/// Whether the item's conversation says each of the owner's messages is answered, in the order they were said.
+async fn answered(router: &axum::Router) -> Vec<bool> {
+    let talk = get_json(router, "/api/v1/items/2/conversation").await;
+    (talk["messages"].as_array().unwrap().iter())
+        .filter(|m| m["from"] == json!("owner"))
+        .map(|m| m["answered"].as_bool().unwrap_or_else(|| panic!("no answered: {m}")))
         .collect()
 }
 
@@ -438,18 +477,17 @@ async fn added_followed(router: &axum::Router) {
 // The work's page gives the card of the version its work runs on whole, in the order it names it: each part the page
 // shows of every work in its place among the data, by its name as the flow writes it, which marks it as a part, so that
 // the page draws each where the card puts it and no part as a section of a datum. Each cell of the outline names its own
-// questions and words, by which the page tells a cell's questions or words on the card from a text, never by the
-// datum's name. Fails where a part is left out, moved, or given by another name, or where a cell's questions are not
-// given.
+// questions, by which the page tells a cell's questions on the card from a text, never by the datum's name. Fails where
+// a part is left out, moved, or given by another name, or where a cell's questions are not given.
 #[tokio::test(start_paused = true)]
 async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_parts() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let (flow, script) = trial_with_words_and_card("[\"@did\", \"plan\", \"@talk\"]");
+    let flow = trial_with_messages_and_card("[\"@did\", \"plan\", \"@talk\"]");
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
-        Scripted::new(script).carriers(&crate::routes::projects()),
+        Scripted::new(trial_script()).carriers(&crate::routes::projects()),
         flow,
         crate::routes::levels(),
         web::items_cache::BOUND_MS,
@@ -462,7 +500,7 @@ async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_part
     assert_eq!(page["outline"]["card"], json!(["@did", "plan", "@talk"]), "{page}");
     // The flow's own definition writes its card the same way.
     assert_eq!(page["flow"]["card"], json!(["@did", "plan", "@talk"]), "{page}");
-    // The plan asks the owner and is spoken to; the build does neither.
+    // The plan asks the owner; the build does not.
     let cell = |id: &str| {
         let cells = page["outline"]["cells"].as_array().expect("the outline's cells");
         cells
@@ -472,24 +510,23 @@ async fn a_works_page_gives_the_parts_of_its_card_in_their_places_marked_as_part
             .clone()
     };
     assert_eq!(cell("plan")["questions"], json!("plan_questions"), "{page}");
-    assert_eq!(cell("plan")["words"]["block"], json!("plan_words"), "{page}");
     assert_eq!(cell("build")["questions"], Value::Null, "{page}");
 }
 
-// What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed, the
-// plan the card shows is a new section and the reply to the owner's words an unread message, its opening is neither,
-// and the item is given again, on the cursor of the page, once a clear of the sections or a mark of the message is kept;
-// a clear reads no message and a mark reads no section; one that is refused or repeated changes nothing the page is
-// given.
+// What is new to the owner lowers what the items say of the work, as the page reads them: of an item added followed,
+// the plan the card shows is a new section and the line's reply to the owner's message an unread message, its opening
+// is neither, and the item is given again, on the cursor of the page, once a clear of the sections or a mark of the
+// message is kept; a clear reads no message and a mark reads no section; one that is refused or repeated changes
+// nothing the page is given.
 #[tokio::test(start_paused = true)]
 async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_gives_the_item_again() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let (flow, script) = trial_with_words();
+    let (flow, script) = trial_with_messages();
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
-        Scripted::new(script).carriers(&crate::routes::projects()),
+        replying(script),
         flow,
         crate::routes::levels(),
         web::items_cache::BOUND_MS,
@@ -503,65 +540,67 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
         (json!(true), Vec::<String>::new()),
         "the item's opening is no area"
     );
-    // The owner speaks to the plan, and the work goes on: the plan hands in its plan and a reply.
+    // The plan runs once, and the work is paused there.
+    plan_ran(router).await;
+    // The owner speaks to the plan, and the work goes on: the plan's line replies with the tool `conversation`, and the
+    // run the reply's result begins hands in the plan.
     let say = json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": "Keep it short." });
     assert_eq!(
         post(router, ACTS, &say).await,
         (StatusCode::OK, json!({ "reached": "plan" }))
     );
-    // The work is paused, so no run of the plan has been told the words: the page says they are not taken.
-    assert_eq!(taken_words(router).await, [false]);
+    // The work is paused, so the plan's line has not replied: the conversation says the message is not answered.
+    assert_eq!(answered(router).await, [false]);
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     let mut work = Value::Null;
     for _ in 0..100 {
         pass(250).await;
         work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
-        if unread_kinds(&work).iter().any(|entry| entry == "reply") {
+        if unread_kinds(&work).iter().any(|entry| entry == "talk") {
             break;
         }
     }
-    // A run of the plan has begun from the words, and the engine says so.
-    assert_eq!(taken_words(router).await, [true, false]);
+    // The plan's line has replied, and the conversation says the message is answered.
+    assert_eq!(answered(router).await, [true]);
     assert_eq!(news_kinds(&work), ["section"], "{work}");
-    assert_eq!(unread_kinds(&work), ["reply"], "{work}");
+    assert_eq!(unread_kinds(&work), ["talk"], "{work}");
     assert_eq!(work["news"][0]["block"], json!("plan"));
-    assert_eq!(work["unreadMessages"][0]["block"], json!("plan_words"));
-    // The plan's words are read a page at a time, as the owner's page reads them: the owner's words and the plan's
-    // reply, each with what it holds, and a page of one the reply alone, the words before it counted.
-    let words = get_json(router, "/api/v1/works/2/words/plan_words").await;
-    assert_eq!(
-        (words["messages"].clone(), words["earlier"].clone()),
-        (json!(2), json!(0)),
-        "{words}"
-    );
-    let said: Vec<(Value, Value)> = (words["versions"].as_array().unwrap().iter())
-        .map(|v| (v["version"]["by"]["kind"].clone(), v["version"]["reply"].clone()))
+    assert_eq!(work["unreadMessages"][0], json!({ "kind": "talk", "n": 2 }));
+    // The conversation is read a page at a time as the owner's page reads it: the owner's message to the plan's line,
+    // answered by the line's reply, then the reply to the owner; and a page of one is the reply alone, the message
+    // before it counted.
+    let path = "/api/v1/items/2/conversation";
+    let talk = get_json(router, path).await;
+    let line = talk["messages"][1]["from"].clone();
+    let said: Vec<(Value, Value, Value, Value)> = (talk["messages"].as_array().unwrap().iter())
+        .map(|m| {
+            (
+                m["from"].clone(),
+                m["to"].clone(),
+                m["text"].clone(),
+                m["answered"].clone(),
+            )
+        })
         .collect();
     assert_eq!(
         said,
-        [(json!("owner"), json!(false)), (json!("run"), json!(true))],
-        "{words}"
+        [
+            (json!("owner"), line.clone(), json!("Keep it short."), json!(true)),
+            (line.clone(), json!("owner"), json!("Kept it short."), json!(false)),
+        ],
+        "{talk}"
     );
-    assert!(
-        words["versions"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("Keep it short."),
-        "{words}"
-    );
-    let one = get_json(router, "/api/v1/works/2/words/plan_words?count=1").await;
     assert_eq!(
-        (one["versions"][0]["version"]["reply"].clone(), one["earlier"].clone()),
-        (json!(true), json!(1)),
+        (talk["messages"][0]["text"].clone(), talk["earlier"].clone()),
+        (json!("Keep it short."), json!(0)),
+        "{talk}"
+    );
+    let one = get_json(router, &format!("{path}?count=1")).await;
+    assert_eq!(
+        (one["messages"][0]["from"].clone(), one["earlier"].clone()),
+        (line, json!(1)),
         "{one}"
     );
-    // The reply says which of the owner's words it answers, by their number among the block's versions, the run having
-    // begun from them; the owner's words answer none, and a page of the reply alone says it as the whole page does.
-    let answered: Vec<Value> = (words["versions"].as_array().unwrap().iter())
-        .map(|v| v["version"]["repliesTo"].clone())
-        .collect();
-    assert_eq!(answered, [Value::Null, json!(1)], "{words}");
-    assert_eq!(one["versions"][0]["version"]["repliesTo"], json!(1), "{one}");
     // Held where it stands, so that nothing but a clear changes what the items say.
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;
@@ -592,7 +631,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     let (given, followed, kinds, cursor) = items_since(cursor).await;
     assert_eq!(
         (given, followed, kinds),
-        (vec![2], json!(true), (Vec::<String>::new(), vec!["reply".to_string()]))
+        (vec![2], json!(true), (Vec::<String>::new(), vec!["talk".to_string()]))
     );
     // Cleared again, nothing changes, and the item is not given again.
     assert_eq!(post(router, ACTS, &clear).await, done);
@@ -611,7 +650,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     assert_eq!(items_since(cursor.clone()).await.0, Vec::<u64>::new());
     assert_eq!(post(router, ACTS, &mark(false)).await, done);
     let (given, _, kinds, cursor) = items_since(cursor).await;
-    assert_eq!((given, kinds), (vec![2], (Vec::new(), vec!["reply".to_string()])));
+    assert_eq!((given, kinds), (vec![2], (Vec::new(), vec!["talk".to_string()])));
     let (status, json) = post(
         router,
         ACTS,
@@ -627,15 +666,15 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     assert_eq!((given, followed), (vec![2], json!(false)));
 }
 
-// The owner's words to a line of a work that has run nothing, as one added and not let on yet, are taken: the page's
-// reading of where they would go names the line's first cell with words, with no reason refused; they are kept as a
-// version of that cell's own words, taken by none while the work is paused, and the cell is told them as it first runs
-// once the work is let on. Fails where the engine refuses words to a line no cell of which has run, as it once did.
+// The owner's words to a line of a work that has run nothing, as one added and not let on yet, are refused: no cell of
+// the line has joined the work (principle who-takes-part-can-be-spoken-to). The page's reading of where they would go
+// names no cell and says why, the act is refused in the same words, and nothing of them is kept in the item's
+// conversation. Fails where words to a line no cell of which has run are taken, as they once were.
 #[tokio::test(start_paused = true)]
-async fn words_to_a_line_of_a_work_not_let_on_are_taken_and_the_first_run_of_the_cell_is_told_them() {
+async fn words_to_a_line_of_a_work_that_has_run_nothing_are_refused_and_kept_nowhere() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let (flow, script) = trial_with_words();
+    let (flow, script) = trial_with_messages();
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
@@ -645,34 +684,26 @@ async fn words_to_a_line_of_a_work_not_let_on_are_taken_and_the_first_run_of_the
         web::items_cache::BOUND_MS,
     );
     let router = &running.router;
-    let done = (StatusCode::NO_CONTENT, Value::Null);
     added_followed(router).await;
     let page = get_json(router, "/api/v1/works/2").await;
     let engineer = (page["speaking"].as_array().unwrap().iter())
         .find(|s| s["to"] == json!({ "kind": "line", "line": "engineer" }))
         .unwrap_or_else(|| panic!("the page says nothing of the engineer's line: {page}"));
+    let why = "the line `engineer` has not started or no longer has a task that can take messages";
     assert_eq!(
         (engineer["cell"].clone(), engineer["refused"].clone()),
-        (json!("plan"), Value::Null),
+        (Value::Null, json!(why)),
         "{page}"
     );
     let say = json!({ "kind": "say", "to": { "kind": "line", "line": "engineer" }, "words": "Keep it short." });
+    let refused =
+        json!({ "error": "The line `engineer` has not started or no longer has a task that can take messages." });
     assert_eq!(
         post(router, ACTS, &say).await,
-        (StatusCode::OK, json!({ "reached": "plan" }))
+        (StatusCode::UNPROCESSABLE_ENTITY, refused)
     );
-    // The work is paused and has run nothing, so no run of the plan has been told the words, however long it waits.
-    pass(20_000).await;
-    assert_eq!(taken_words(router).await, [false]);
-    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
-    for _ in 0..100 {
-        pass(250).await;
-        if taken_words(router).await.len() == 2 {
-            break;
-        }
-    }
-    // The plan began from the words and answered them.
-    assert_eq!(taken_words(router).await, [true, false]);
+    let talk = get_json(router, "/api/v1/items/2/conversation").await;
+    assert_eq!(talk["messages"], json!([]), "{talk}");
 }
 
 // An item added with `follow` set is followed, and one added without it is not: the command line sets it for the
@@ -721,34 +752,24 @@ async fn an_item_added_followed_is_followed_and_one_added_without_it_is_not() {
     );
 }
 
-// The page of a work and its item agree on what is a reply and what is unread, through a second reply: the owner's own
-// words are no reply and no news, the owner's later words read the reply before them, the reply to those words is
-// unread, and the number of versions the page marks as replies not read is the number of unread replies the items
-// give. Reference: the one definition of a reply (a cell's run writing the cell's words block with something in it
-// after the owner spoke there) and the owner's choice in #696 that the owner's words read what came before them,
-// applied by hand to the script's two rounds.
+// The page of a work and its item agree on what is unread, through a second reply: the owner's own messages are no
+// reply and no news, the owner's later message reads the line's reply before it, the reply to that message is unread,
+// the work's page and the items give the same unread replies, and the conversation holds the four messages in turn.
+// Reference: news reads a message to the owner as read once the owner said something later to its sender, the owner's
+// choice in #696 that the owner's words read what came before them, applied by hand to the script's two runs that
+// reply; the plan's first run, before the owner speaks, replies to nothing.
 #[tokio::test(start_paused = true)]
 async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_before_them_and_the_page_and_the_item_count_alike()
  {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let (flow, _) = trial_with_words();
-    let script = service::Script::read(
-        r#"
-        [[flows.trial.rounds]]
-        cell = "plan"
-        hands_in = [{ block = "plan", content = "The plan." }, { block = "plan_words", content = "Kept it short." }]
-
-        [[flows.trial.rounds]]
-        cell = "plan"
-        hands_in = [{ block = "plan", content = "The plan." }, { block = "plan_words", content = "Made it shorter." }]
-        "#,
-    )
-    .unwrap();
+    let (flow, _) = trial_with_messages();
+    let script = [plans(1), replies(2, "Kept it short."), replies(4, "Made it shorter.")].join("\n");
+    let script = service::Script::read(&script).unwrap();
     let (running, _, _) = running_compiled(
         Box::new(store),
         dir,
-        Scripted::new(script).carriers(&crate::routes::projects()),
+        replying(script),
         flow,
         crate::routes::levels(),
         web::items_cache::BOUND_MS,
@@ -760,13 +781,8 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
     let new_replies = || async {
         let work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
         let page = get_json(router, "/api/v1/works/2").await;
-        let marked = (page["blocks"].as_array().unwrap().iter())
-            .filter(|b| b["name"] == "plan_words")
-            .flat_map(|b| b["versions"].as_array().unwrap().iter())
-            .filter(|v| v["reply"] == true && v["read"] == false)
-            .count();
-        let areas = unread_kinds(&work).iter().filter(|kind| *kind == "reply").count();
-        (json!(areas), json!(marked))
+        let replies = |work: &Value| unread_kinds(work).iter().filter(|kind| *kind == "talk").count();
+        (json!(replies(&work)), json!(replies(&page["summary"])))
     };
     let until = |count: u64| async move {
         for _ in 0..100 {
@@ -776,31 +792,35 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
             }
         }
     };
+    plan_ran(router).await;
     assert_eq!(post(router, ACTS, &say("Keep it short.")).await.0, StatusCode::OK);
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
     assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
     pass(20_000).await;
-    // The owner speaks again, which reads the reply before the words, and the cell answers again: one reply unread, and
-    // the owner's two versions of words are no reply and no news.
+    // The owner speaks again, which reads the reply before the message, and the line replies again: one reply unread,
+    // and the owner's two messages are no reply and no news.
     assert_eq!(post(router, ACTS, &say("Shorter.")).await.0, StatusCode::OK);
     assert_eq!(new_replies().await, (json!(0), json!(0)));
     assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
-    let page = get_json(router, "/api/v1/works/2").await;
-    let words = (page["blocks"].as_array().unwrap().iter())
-        .find(|b| b["name"] == "plan_words")
-        .unwrap()["versions"]
-        .clone();
-    let kinds: Vec<(bool, bool)> = (words.as_array().unwrap().iter())
-        .map(|v| (v["reply"] == true, v["read"] == true))
+    // The conversation holds the owner's message, the first reply, the owner's message and the second reply, by their
+    // numbers in the talk; of the replies the item says only the second is unread, the first read by the message after
+    // it.
+    let talk = get_json(router, "/api/v1/items/2/conversation").await;
+    let said: Vec<(bool, Value)> = (talk["messages"].as_array().unwrap().iter())
+        .map(|m| (m["from"] == json!("owner"), m["n"].clone()))
         .collect();
-    // The owner's words, the first reply (read by the words after it), the owner's words, the second reply (unread).
     assert_eq!(
-        kinds,
-        [(false, true), (true, true), (false, true), (true, false)],
-        "{words}"
+        said,
+        [(true, json!(1)), (false, json!(2)), (true, json!(3)), (false, json!(4))],
+        "{talk}"
     );
+    let work = get_json(router, "/api/v1/items").await["items"][1]["work"].clone();
+    let unread: Vec<Value> = (work["unreadMessages"].as_array().unwrap().iter())
+        .map(|r| r["n"].clone())
+        .collect();
+    assert_eq!(unread, [json!(4)], "{work}");
 }

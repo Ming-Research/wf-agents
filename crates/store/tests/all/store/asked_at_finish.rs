@@ -28,7 +28,8 @@ does = "Draft it anew"
 follows = "the drafting cell changes it."
 "#;
 
-/// A drafting cell that a change the owner asks for runs, writing a proposal, with questions and words of its own; and
+/// A drafting cell that a change the owner asks for runs, writing a proposal, with questions of its own and its line's
+/// owner messages; and
 /// an engine's cell that takes the proposal as the rules where the test `followed` holds, its condition.
 fn proposing() -> Compiled {
     let flow = r#"
@@ -46,13 +47,13 @@ fn proposing() -> Compiled {
         effort = "high"
         line = "main"
         task = "Draft the rules the change asks for."
-        watches = ["change", "draft_questions", "draft_words"]
-        outputs = ["proposal", "draft_questions", "draft_words"]
+        watches = ["change", "draft_questions", "main_owner_messages"]
+        outputs = ["proposal", "draft_questions"]
 
         [kinds]
         change = "latest"
         draft_questions = "all"
-        draft_words = "all"
+        main_owner_messages = { new_entries = 3 }
     "#;
     let take = r#"
         title = "Take"
@@ -79,9 +80,9 @@ fn proposing() -> Compiled {
              why = \" Why: {why}\"\n",
         ),
         (
-            "blocks/draft_words.toml",
-            "from = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
-             owner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+            "../data/of_a_line/owner_messages.toml",
+            "name = \"{line}_owner_messages\"\nfrom = \"conversation\"\nrecords_entries = true\ninterrupts = true\nput_in = true\n[writes]\n\
+             text = \"{words}\"\nheader = \"From the owner.\"\npaused = \"Paused.\"\nreplied = \"Replied.\"\n",
         ),
     ];
     let source = Source {
@@ -93,7 +94,7 @@ fn proposing() -> Compiled {
         files: test_support::texts(&parts),
     };
     let has = Has {
-        sources: ["answer", "words"].map(str::to_string).into(),
+        sources: ["answer", "conversation"].map(str::to_string).into(),
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };

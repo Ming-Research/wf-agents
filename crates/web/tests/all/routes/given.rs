@@ -105,10 +105,11 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "fork_runs",
             "test_runs",
             "tree",
+            "conversation",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()
     }

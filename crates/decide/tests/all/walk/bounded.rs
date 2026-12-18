@@ -427,6 +427,7 @@ fn an_empty_text_written_a_thousand_times_is_read_as_cheaply_as_ten() {
                 matters: true,
                 value: None,
                 said_to: None,
+                exchange: None,
                 empty: true,
                 at,
             });

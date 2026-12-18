@@ -633,17 +633,17 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "earlier": null,
             // No question of the work's own is asked.
             "questions": [],
-            // No cell of the trial flow has words of its own.
+            // No cell of the trial flow takes the owner's messages.
             "speaking": [
                 {
                     "to": { "kind": "line", "line": "engineer" },
                     "cell": null,
-                    "refused": "no cell of the line `engineer` has words of its own",
+                    "refused": "no cell of the line `engineer` takes the owner's messages",
                 },
                 {
                     "to": { "kind": "line", "line": "reviewer" },
                     "cell": null,
-                    "refused": "no cell of the line `reviewer` has words of its own",
+                    "refused": "no cell of the line `reviewer` takes the owner's messages",
                 },
             ],
         })
@@ -785,9 +785,9 @@ async fn a_run_is_read_whole_by_its_own_route() {
 
 // A block's versions are read a page at a time by a route of their own: the versions that hold something, as the work's
 // page gives them where the block is short, none before the first, and a page of one; a request that cannot be read, a
-// page larger than a page holds, a block the work does not have, or a work there is none of, is refused, and so is a page
-// of a cell's words of a block that is no cell's words (the acts' test reads a cell's words). Fails where the route
-// gives other versions than the page, takes a page past its bound, or reads a block the work does not have as empty.
+// page larger than a page holds, a block the work does not have, or a work there is none of, is refused. Fails where the
+// route gives other versions than the page, takes a page past its bound, or reads a block the work does not have as
+// empty.
 #[tokio::test(start_paused = true)]
 async fn a_blocks_versions_are_read_a_page_at_a_time_by_their_own_route() {
     let running = running();
@@ -818,11 +818,7 @@ async fn a_blocks_versions_are_read_a_page_at_a_time_by_their_own_route() {
             "/api/v1/works/2/blocks/request/versions?after=1",
             StatusCode::BAD_REQUEST,
         ),
-        ("/api/v1/works/2/words/request?count=101", StatusCode::BAD_REQUEST),
-        ("/api/v1/works/2/words/request?after=1", StatusCode::BAD_REQUEST),
         ("/api/v1/works/2/blocks/nothing/versions", StatusCode::NOT_FOUND),
-        ("/api/v1/works/2/words/request", StatusCode::NOT_FOUND),
-        ("/api/v1/works/9/words/request", StatusCode::NOT_FOUND),
         ("/api/v1/works/9/blocks/request/versions", StatusCode::NOT_FOUND),
     ] {
         assert_eq!(refused(router, path).await.0, status, "{path}");
@@ -830,10 +826,6 @@ async fn a_blocks_versions_are_read_a_page_at_a_time_by_their_own_route() {
     assert_eq!(
         refused(router, "/api/v1/works/2/blocks/nothing/versions").await.1,
         "W2 has no block nothing."
-    );
-    assert_eq!(
-        refused(router, "/api/v1/works/2/words/request").await.1,
-        "No cell of W2 has words named request."
     );
 }
 

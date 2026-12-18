@@ -98,6 +98,8 @@ pub enum Ends {
     GoOn { halt: HaltId },
     /// Lets the cell go on past its limit.
     LetGo { cell: CellId },
+    /// The precise exchange this action can release. Never offered to the architect.
+    ReleaseExchange { wait: decide::ExchangeWait },
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
     /// that plain, and the owner says to the cell what is to be done.
     Write { block: BlockId, value: Option<String> },
@@ -163,7 +165,7 @@ fn reach(kept: Kept<'_>, answers: bool, withdraws: bool, ends: &Ends) -> Reach {
         {
             Reach::ClearOrLeave
         }
-        Ends::OwnerPause { .. } => Reach::Untouched,
+        Ends::OwnerPause { .. } | Ends::ReleaseExchange { .. } => Reach::Untouched,
         Ends::Resume if decide::owner_hold(&kept.work.records).is_some() => Reach::Untouched,
         Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume if answers => Reach::ClearOrLeave,
         Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
@@ -331,6 +333,7 @@ pub fn waits(
         && let Some(pause) = decide::owner_wait_before(records, before)
     {
         let by = match kept.work.acted_for(pause.at).map(|acted| &acted.by) {
+            Some(Actor::Line { line, .. }) => line.clone(),
             Some(Actor::Owner) => words.by_owner.clone(),
             Some(Actor::Session(name)) => fill(&words.by_session, &[("name", name.as_str())]),
             Some(Actor::Architect { project, .. }) => fill(&words.by_architect, &[("project", project.as_str())]),
@@ -404,6 +407,7 @@ pub fn limit_end(work: &work::Work, at: &CellId, waited: &Waited) -> Option<Ends
         }
         Waited::Limit { .. } | Waited::Calls { .. } | Waited::Left { .. } => Some(Ends::LetGo { cell: at.clone() }),
         Waited::Precondition { .. }
+        | Waited::Exchange { .. }
         | Waited::Slot
         | Waited::Turn(_)
         | Waited::Answer { .. }
@@ -486,6 +490,23 @@ fn at_cell(
             } else if outsiders.by_owner {
                 unanswered(kept, (records, before), waits);
             }
+        }
+        Waited::Exchange { runs, wait } => {
+            let why = fill(
+                &words.exchange,
+                &[
+                    ("sender", &wait.pair.sender),
+                    ("recipient", &wait.pair.recipient),
+                    ("version", &wait.version.0.to_string()),
+                    ("runs", &runs.to_string()),
+                ],
+            );
+            push(
+                waits,
+                format!("exchange-{}", wait.version.0),
+                why,
+                Ends::ReleaseExchange { wait: wait.clone() },
+            );
         }
         Waited::Limit { runs, by } => {
             let runs = runs.to_string();
@@ -824,6 +845,7 @@ mod tests {
             value: Some(value.to_string()),
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         });
     }

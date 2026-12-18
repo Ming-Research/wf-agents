@@ -60,10 +60,11 @@ fn compiled(source: &flow::Source) -> Compiled {
             "fork_runs",
             "test_runs",
             "tree",
+            "conversation",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(source, &has).expect("the flow compiles")
@@ -170,8 +171,9 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
     assert!(
         engineer.contains(
             "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
-             branch. Make your changes there and commit them there. The project's expected values are \
-             `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The project protects `AGENTS.md`, "
+             branch. Where your task allows changes, make them there and commit them there. The project's expected \
+             values are `crates/carry/tests/fixtures/` and `crates/flow/tests/project/`. The project protects \
+             `AGENTS.md`, "
         ),
         "{engineer}"
     );
@@ -222,7 +224,10 @@ fn a_lines_system_prompt_holds_its_parts_in_their_order_with_the_settings_they_n
         ),
         "{reviewer}"
     );
-    assert!(!reviewer.contains("Make your changes there"), "{reviewer}");
+    assert!(
+        !reviewer.contains("make them there and commit them there"),
+        "{reviewer}"
+    );
 }
 
 // The words of `run_tests` name how tests are named by the setting `project.test_names`, whose value is one short phrase
@@ -268,8 +273,8 @@ fn no_system_prompt_tells_what_a_marked_block_is_and_every_one_tells_what_a_poin
 #[test]
 fn the_testers_system_prompt_says_it_changes_only_the_projects_tests() {
     let tester = of("tester");
-    let told = "Make your changes there and commit them there. Change only the project's tests, the files that \
-                `:(glob)crates/**/tests/**`, ";
+    let told = "Where your task allows changes, make them there and commit them there. Change only the project's \
+                tests, the files that `:(glob)crates/**/tests/**`, ";
     assert!(tester.contains(told), "{tester}");
     assert!(
         tester.contains(
@@ -482,11 +487,12 @@ impl Line {
 // A round of a line begins its session with what its line says of the current directory: to a line whose work has a
 // branch of its own, the worktree of that branch, then what the line may do there and the paths the project protects;
 // to a line that follows main, main's latest commit on no branch, and, as it only reads main and judges no change, not
-// the paths the project protects. Fails where the round's system prompt is made without the line's `follows_main`.
+// the paths the project protects. Fails where the round's system prompt is made without the line's `follows_main`. The
+// session is the line's, so what the line says decides it, whatever the cell's spec repeats of it.
 #[test]
 fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_not_the_protected_paths() {
     let line = Line::new();
-    let directory = |cell: &CellSpec| {
+    let directory = |flow: &Compiled, cell: &CellSpec| {
         let permissions = Permissions::of(
             cell.reads_only,
             &[],
@@ -496,7 +502,7 @@ fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_no
         );
         let made = line
             .of
-            .begins_with(&line.flow, cell, &permissions, &line.worktree(), Begun::System);
+            .begins_with(flow, cell, &permissions, &line.worktree(), Begun::System);
         let prompt = made.expect("it is made");
         let said = prompt
             .lines()
@@ -505,7 +511,7 @@ fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_no
     };
     let reviewer = cell(&line.flow, "code_reviewer");
     assert!(reviewer.reads_only && !reviewer.follows_main);
-    let branch = directory(reviewer);
+    let branch = directory(&line.flow, reviewer);
     assert!(
         branch.starts_with(
             "You work in the current directory. It is the worktree of the work's own branch: never switch to another \
@@ -513,12 +519,19 @@ fn a_session_of_a_line_that_follows_main_is_told_the_directory_holds_main_and_no
         ),
         "{branch}"
     );
+    let mut following = line.flow.clone();
+    let reviewers = reviewer.line.as_deref().expect("the reviewer is on a line");
+    following
+        .lines
+        .get_mut(reviewers)
+        .expect("the line is the flow's")
+        .follows_main = true;
     let follows = CellSpec {
         follows_main: true,
         ..reviewer.clone()
     };
     assert_eq!(
-        directory(&follows),
+        directory(&following, &follows),
         "You work in the current directory. It holds the head of main as the engine knew it when it sent the message \
          that began what you are working on now, and is on no branch. You only read it, and change no file."
     );

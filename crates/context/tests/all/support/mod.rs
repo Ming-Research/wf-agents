@@ -307,6 +307,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "fork_runs",
             "test_runs",
             "tree",
+            "conversation",
             "words",
         ]),
         acts: names(&[
@@ -321,7 +322,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "adopt",
             "place",
         ]),
-        tools: names(&["act", "fork", "look", "query", "run_tests", "version"]),
+        tools: names(&["act", "fork", "look", "query", "run_tests", "version", "conversation"]),
         system: flow::system::reserved(beside()).into_iter().collect(),
         ..Default::default()
     };

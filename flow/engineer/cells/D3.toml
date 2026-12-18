@@ -1,0 +1,16 @@
+# The line accepted messages before its last applicable task ceased to apply.
+title = "Handle outstanding messages"
+kind = "agent"
+line = "deep_researcher"
+effort = "high"
+messages_only = true
+task = '''
+Handle only the messages accepted on your line while its regular work still applied. This task is read-only.
+Do not change files, reopen the assignment, issue a verdict or ask a formal question. Use `conversation` to read earlier
+messages if needed. Where a message asks for what this task cannot do, tell its sender so.
+'''
+watches = ["deep_researcher_owner_messages", "deep_researcher_agent_messages"]
+
+[kinds]
+deep_researcher_owner_messages = { new_entries = 3 }
+deep_researcher_agent_messages = { new_entries = 3 }

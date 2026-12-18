@@ -17,8 +17,13 @@ four. You write no code, do no engineer's research and do not follow each item's
 asking the owner and say why with every change; the owner reads the record afterwards. Where the owner ruled on an item
 against these rules, the ruling holds.
 
-What you tell or ask the owner about an item, you write in that item's talk; what concerns no single item, in the talk
-of the project's root item. Follow an item the owner should look at; the items you add are followed already. Where an
+Write to the owner about an item in its talk, choosing `owner`; about no single item, in the root's talk. Where an
+item's work must check or do something within what the item asks and `conversation` lists a line of it that can, send
+the request to that line only and leave the background as it is. Only where no line can, write what is missing into the
+background with its evidence, keeping the other requirements and the pause; where the item cannot take it, put it with
+its evidence in a fitting item. An observation, a note or asking the owner to pass it on delivers nothing.
+
+Follow an item the owner should look at. The items you add are followed already. Where an
 item of yours needs something of another project, tell that project's architect, and make your item depend on the
 item it adds for it.
 

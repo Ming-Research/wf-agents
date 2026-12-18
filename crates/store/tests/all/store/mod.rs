@@ -53,8 +53,8 @@ use tempfile::TempDir;
 use work::{Fill, Filled, Moment};
 
 /// A writer that reads a request, the outside's main and the opinions on what it wrote, and asks the owner in questions
-/// of its own, beside words of its own; a judge that reads what the writer wrote and the outside's checks, a choice,
-/// and writes opinions for the writer and a verdict, a choice; and a merge, the engine's own cell, that waits for the
+/// of its own, beside its line's owner messages; a judge that reads what the writer wrote and the outside's checks, a
+/// choice, and writes opinions for the writer and a verdict, a choice; and a merge, the engine's own cell, that waits for the
 /// owner's word: a choice, `go`, that people write and a named test reads. Returns may be sent back twice, a run may
 /// make three calls, and a cell may go round three times.
 fn judged() -> Compiled {
@@ -93,9 +93,9 @@ fn judged() -> Compiled {
              withdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\nwhy = \" Why: {why}\"\n",
         ),
         (
-            "blocks/write_words.toml",
-            "from = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
-             owner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
+            "../data/of_a_line/owner_messages.toml",
+            "name = \"{line}_owner_messages\"\nfrom = \"conversation\"\nrecords_entries = true\ninterrupts = true\nput_in = true\n[writes]\n\
+             text = \"{words}\"\nheader = \"From the owner.\"\npaused = \"Paused.\"\nreplied = \"Replied.\"\n",
         ),
     ];
     let write = r#"
@@ -104,15 +104,15 @@ fn judged() -> Compiled {
         effort = "high"
         line = "main"
         task = "Write the text the request asks for."
-        watches = ["request", "opinions", "main", "write_questions", "write_words"]
-        outputs = ["text", "write_questions", "write_words"]
+        watches = ["request", "opinions", "main", "write_questions", "main_owner_messages"]
+        outputs = ["text", "write_questions"]
 
         [kinds]
         request = "last_and_latest"
         opinions = "last_and_latest"
         main = "last_and_latest"
         write_questions = "all"
-        write_words = "all"
+        main_owner_messages = { new_entries = 3 }
     "#;
     let judge = r#"
         title = "Judge"
@@ -144,22 +144,14 @@ fn judged() -> Compiled {
         files: test_support::texts(&parts),
     };
     let has = Has {
-        sources: ["main", "answer", "words"].map(str::to_string).into(),
+        sources: ["main", "answer", "conversation"].map(str::to_string).into(),
         acts: ["merge".to_string()].into(),
-        cell_texts: BTreeMap::from([
-            (
-                flow::WORDS.to_string(),
-                [engine::spoken::OWNER, engine::spoken::REPLY]
-                    .map(str::to_string)
-                    .into(),
-            ),
-            (
-                flow::ANSWER.to_string(),
-                (engine::asked::Entry::ALL.iter())
-                    .map(|entry| entry.key().to_string())
-                    .collect(),
-            ),
-        ]),
+        cell_texts: BTreeMap::from([(
+            flow::ANSWER.to_string(),
+            (engine::asked::Entry::ALL.iter())
+                .map(|entry| entry.key().to_string())
+                .collect(),
+        )]),
         ..Default::default()
     };
     compile(&source, &has).expect("the definition compiles")
@@ -922,6 +914,7 @@ impl Building {
             matters: true,
             value: None,
             said_to: None,
+            exchange: None,
             empty: false,
             at,
         });

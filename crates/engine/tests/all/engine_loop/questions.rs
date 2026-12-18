@@ -30,23 +30,19 @@ withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
 why = " Why: {why}"
 "#;
 
-/// The words block a cell has its own of, written by the engine's source of the owner's words.
-const WORDS: &str = r#"
-from = "words"
-records_entries = true
-interrupts = true
+/// The owner's messages to a line, each line's own, written by the engine's source of the item's conversation as the
+/// repository's flows write them.
+const OWNER_MESSAGES: &str = include_str!("../../../../../flow/data/of_a_line/owner_messages.toml");
 
-[writes]
-owner = "The owner: {words}"
-reply = "{reply}"
-"#;
-
-/// The files of the blocks of the questions and of the words a cell has its own of, each written by the engine's
-/// source.
+/// The files of the block of the questions a cell has its own of and of the owner's messages to each line, each written
+/// by the engine's source.
 pub(super) fn own(cell: &str) -> [(String, String); 2] {
     [
         (format!("blocks/{cell}_questions.toml"), QUESTIONS.to_string()),
-        (format!("blocks/{cell}_words.toml"), WORDS.to_string()),
+        (
+            "../data/of_a_line/owner_messages.toml".to_string(),
+            OWNER_MESSAGES.to_string(),
+        ),
     ]
 }
 
@@ -58,15 +54,15 @@ pub(super) const ASKED: (&str, &str) = (
      waiting = \"Waits for the owner's answer to {questions}.\"\nbetween = \" and \"\n",
 );
 
-/// A cell of an agent on the line `main` that watches what it is given besides its own questions and words, and writes
-/// what it writes besides them.
+/// A cell of an agent on the line `main` that watches what it is given besides its own questions and its line's owner
+/// messages, and writes what it writes besides its questions.
 pub(super) fn asking_cell(title: &str, task: &str, watches: &[&str], outputs: &[&str], id: &str) -> String {
     let list = |names: &[&str]| names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
     let kinds: String = watches.iter().map(|n| format!("{n} = \"latest\"\n")).collect();
     format!(
         "title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"{task}\"\n\
-         watches = [{}, \"{id}_questions\", \"{id}_words\"]\noutputs = [{}, \"{id}_questions\", \"{id}_words\"]\n\
-         [kinds]\n{kinds}{id}_questions = \"all\"\n{id}_words = \"all\"\n",
+         watches = [{}, \"{id}_questions\", \"main_owner_messages\"]\noutputs = [{}, \"{id}_questions\"]\n\
+         [kinds]\n{kinds}{id}_questions = \"all\"\nmain_owner_messages = {{ new_entries = 3 }}\n",
         list(watches),
         list(outputs),
     )
@@ -74,7 +70,7 @@ pub(super) fn asking_cell(title: &str, task: &str, watches: &[&str], outputs: &[
 
 /// A research that what people ask for runs, writing the plan; an implementation of the plan, in whose questions the
 /// engine asks its own; and a merge that requires every question to be answered. The research and the implementation
-/// each have questions and words of their own.
+/// each have questions of their own, and are spoken to by their line's owner messages.
 pub(super) fn asking() -> Compiled {
     asking_with(r#"engine_asks_in = "implement""#)
 }
@@ -146,7 +142,7 @@ fn asking_of(asks_in: &str, skippable: bool) -> Compiled {
         .collect(),
         files,
     };
-    compile(&source, &has(&["answer", "asked", "words"]))
+    compile(&source, &has(&["answer", "asked", "conversation"]))
         .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)))
 }
 
@@ -960,12 +956,12 @@ fn a_question_asked_in_a_return_sent_back_and_completed_by_the_next_is_answered_
 }
 
 #[test]
-fn what_stands_for_the_questions_the_answers_and_the_words_is_the_engine_s_alone_to_write() {
+fn what_stands_for_the_questions_the_answers_and_the_owners_messages_is_the_engine_s_alone_to_write() {
     let (mut w, _) = researched(vec![asked("which", true)]);
     for (block, value) in [
         ("asked", Some("answered")),
         ("research_questions", None),
-        ("research_words", None),
+        ("main_owner_messages", None),
     ] {
         for by in [Outsider::Outside, Outsider::Person] {
             assert_eq!(
@@ -979,15 +975,16 @@ fn what_stands_for_the_questions_the_answers_and_the_words_is_the_engine_s_alone
     }
 }
 
-/// A flow with a cell `ask` that what people ask for runs, with questions and words of its own made from the files
-/// beside the flows, the engine writing each version of its questions in the words of that file; and the merge.
+/// A flow with a cell `ask` that what people ask for runs, with questions of its own and its line's owner messages made
+/// from the files beside the flows, the engine writing each version of its questions in the words of that file; and
+/// the merge.
 fn ask_from_files() -> Compiled {
     let flow = "name = \"laid\"\norder = [\"ask\", \"merge\"]\ndata = [\"request\"]\n\
                 [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
     let ask = "title = \"Ask\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Plan, and ask.\"\n\
-               watches = [\"request\", \"ask_questions\", \"ask_words\"]\n\
-               outputs = [\"plan\", \"ask_questions\", \"ask_words\"]\n\
-               [kinds]\nrequest = \"latest\"\nask_questions = \"all\"\nask_words = \"all\"\n";
+               watches = [\"request\", \"ask_questions\", \"main_owner_messages\"]\n\
+               outputs = [\"plan\", \"ask_questions\"]\n\
+               [kinds]\nrequest = \"latest\"\nask_questions = \"all\"\nmain_owner_messages = { new_entries = 3 }\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"plan\"]\n";
     let files = [
         ("lines/main.toml", ""),
@@ -1002,11 +999,7 @@ fn ask_from_files() -> Compiled {
              option = \" [{option}. {does}]\"\nrecommends = \" Recommends {option}.\"\nwaits = \" Waits.\"\n\
              goes_on = \" Goes on.\"\nwithdrawn = \"{question}, {version}: {was} withdrawn.{reason}\"\n",
         ),
-        (
-            "../data/of_a_cell/words.toml",
-            "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\n[writes]\n\
-             owner = \"The owner: {words}\"\nreply = \"{reply}\"\n",
-        ),
+        ("../data/of_a_line/owner_messages.toml", OWNER_MESSAGES),
         (
             "../agents/waits.toml",
             include_str!("../../../../../flow/agents/waits.toml"),
@@ -1023,7 +1016,7 @@ fn ask_from_files() -> Compiled {
             .map(|(path, text)| (path.to_string(), text.to_string()))
             .collect(),
     };
-    compile(&source, &has(&["answer", "words"]))
+    compile(&source, &has(&["answer", "conversation"]))
         .unwrap_or_else(|faults| panic!("the flow does not compile: {}", test_support::short(&faults)))
 }
 
@@ -1179,7 +1172,9 @@ fn asking_then_checked() -> Compiled {
         files,
     };
     let has = Has {
-        sources: ["answer", "asked", "head", "main", "words"].map(str::to_string).into(),
+        sources: ["answer", "asked", "head", "main", "conversation"]
+            .map(str::to_string)
+            .into(),
         acts: ["check", "merge"].map(str::to_string).into(),
         ..Default::default()
     };

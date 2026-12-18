@@ -927,6 +927,10 @@ fn open(
         halts: halts.clone(),
         tests_tool: None,
         fork_tool: forks.tool.clone(),
+        conversation_tool: forks.acting.as_ref().map(|_| {
+            toml::from_str(include_str!("../../../../../flow/agents/tools/conversation.toml"))
+                .expect("the messages tool reads")
+        }),
         views: forks.views.clone(),
         acting: forks.acting.clone(),
     };

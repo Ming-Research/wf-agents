@@ -30,7 +30,8 @@ use crate::records::{
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
-const LISTS: usize = 27;
+const LISTS: usize = 28;
+const EXCHANGE_RELEASES: usize = 27;
 
 /// Of how many catch-ups of an index one is held to the index built anew, built with debug assertions: the first after
 /// the index was built anew, and every third after it ([`Kept::catch_ups`]). Holding every catch-up cost 9.27 s of a
@@ -242,6 +243,7 @@ macro_rules! each_list {
             $each!(&$r.gathered, GATHERED, |e| e.at),
             $each!(&$r.call_progress, CALL_PROGRESS, |e| e.at),
             $each!(&$r.owner_wait_withdrawals, 26, |e| e.at),
+            $each!(&$r.exchange_releases, EXCHANGE_RELEASES, |e| e.at),
         ]
     };
 }
@@ -727,6 +729,18 @@ impl Records {
         self.with_index(|index, _, _| index.runs.unended.clone())
     }
 
+    /// Whether an ending round is still under way. Even a round being stopped can have a merge in flight
+    /// until its carrier returns.
+    pub fn ending_round(&self, ending: &[CellId]) -> bool {
+        self.with_index(|index, _, _| {
+            index.runs.unended.iter().any(|run| {
+                index.runs.runs[run]
+                    .start
+                    .is_some_and(|i| ending.contains(&self.started[i].cell))
+            })
+        })
+    }
+
     /// The run of the cell whose round is under way, where one is: a run of the cell that has neither finished nor been
     /// abandoned and has begun more rounds than have ended. Read of the runs whose rounds are under way, the start of each
     /// counted as read.
@@ -1192,6 +1206,9 @@ impl Kept {
         }
         for l in r.let_go.tail_from(from[LET_GO]).iter() {
             named(&mut index.cells, &l.cell).let_go.push(l.at);
+        }
+        for release in r.exchange_releases.tail_from(from[EXCHANGE_RELEASES]) {
+            named(&mut index.exchange_releases, &release.wait.pair).push(release.at);
         }
         for g in r.gathered.tail_from(from[GATHERED]).iter() {
             named(&mut index.cells, &g.cell).gathered.push(g.at);

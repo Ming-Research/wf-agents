@@ -179,13 +179,14 @@ why = " Why: {why}"
             effort = "high"
             line = "main"
             task = "Draft the rules the change asks for."
-            watches = ["change", "draft_questions", "draft_words"]
+            watches = ["change", "draft_questions", "draft_words", "main_owner_messages"]
             outputs = ["proposal", "draft_questions", "draft_words"]
 
             [kinds]
             change = "latest"
             draft_questions = "all"
             draft_words = "all"
+            main_owner_messages = { new_entries = 3 }
         "#;
         let adopt = r#"
             title = "Adopt"
@@ -234,6 +235,10 @@ why = " Why: {why}"
             ("blocks/notes.toml", "shown = true\n"),
             ("blocks/draft_questions.toml", QUESTIONS),
             ("blocks/draft_words.toml", WORDS),
+            (
+                "../data/of_a_line/owner_messages.toml",
+                include_str!("../../../../flow/data/of_a_line/owner_messages.toml"),
+            ),
             ("tests/followed.toml", followed),
         ];
         let source = Source {
@@ -247,7 +252,7 @@ why = " Why: {why}"
             files: files.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect(),
         };
         let has = Has {
-            sources: ["answer".to_string(), "words".to_string()].into(),
+            sources: ["answer".to_string(), "words".to_string(), "conversation".to_string()].into(),
             acts: ["adopt".to_string()].into(),
             ..Default::default()
         };

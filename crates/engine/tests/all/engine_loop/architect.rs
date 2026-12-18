@@ -13,7 +13,6 @@ use std::num::NonZeroU32;
 use std::path::Path;
 
 use decide::{Cell, Condition, Decision, Gathers, TestName, Waited};
-use engine::spoken::To;
 use engine::{Question, gathered_until};
 use flow::GatherWait;
 
@@ -22,8 +21,23 @@ use super::*;
 
 /// The architect's flow as the repository defines it, compiled against what the engine has for it.
 fn architect() -> Compiled {
+    let source = architects_source();
+    compiled(&source).unwrap_or_else(|faults| {
+        panic!(
+            "the architect's flow does not compile: {}",
+            test_support::short(&faults)
+        )
+    })
+}
+
+/// The files of the architect's flow as the repository holds them.
+fn architects_source() -> flow::Source {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
-    let source = flow::read(&dir).expect("the architect's flow is read");
+    flow::read(&dir).expect("the architect's flow is read")
+}
+
+/// The architect's flow of these files, compiled against what the engine has for it, or why it does not compile.
+fn compiled(source: &flow::Source) -> Result<Compiled, Vec<flow::Fault>> {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
         sources: names(&[
@@ -37,18 +51,13 @@ fn architect() -> Compiled {
             "start",
             "talks",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version"]),
+        tools: names(&["act", "look", "query", "version", "conversation"]),
         ..Default::default()
     };
-    compile(&source, &has).unwrap_or_else(|faults| {
-        panic!(
-            "the architect's flow does not compile: {}",
-            test_support::short(&faults)
-        )
-    })
+    compile(source, &has)
 }
 
 /// The cell of this id, as the walk reads it.
@@ -96,10 +105,16 @@ fn drafts() -> Came {
     hands_in(&[("policy_draft", None)])
 }
 
-/// What P1 hands in for the owner's answer to its question where it changes nothing: it deals with the answer, and
-/// writes no block.
+/// What K1 hands in for the owner's answer to P1's question where it writes nothing: it deals with the answer, and
+/// writes no block, as where it asks the owner what to change with a talk in `act`.
 fn changes_nothing() -> Came {
     Came::works(vec!["p1_questions".into()], Vec::new())
+}
+
+/// What K1 hands in for the owner's answer not to follow the draft where the answer says what to change: the reason,
+/// in `policy_change`.
+fn asks_for_a_change() -> Came {
+    Came::works(vec!["p1_questions".into()], vec![handed("policy_change", None)])
 }
 
 /// L1 asks for a policy, and P1 drafts one, which the engine asks the owner whether the work is to follow: the work,
@@ -119,12 +134,20 @@ fn answers(w: &mut W, option: u64) -> Vec<Effect> {
     w.answers("follow", version, option)
 }
 
-/// The owner answers "Do not follow" to the latest version of the question `follow`, which runs P1, and P1 hands in
-/// what came: the effects of its return.
-fn not_followed(w: &mut W, came: Came) -> Vec<Effect> {
+/// The owner answers "Do not follow" to the latest version of the question `follow`, which runs K1; K1 writes the
+/// reason in `policy_change`, which runs P1: P1's run.
+fn redrafting(w: &mut W) -> RunId {
     let effects = answers(w, 2);
-    let (draft, cell, ..) = round(&effects);
-    assert_eq!(cell, "P1", "the answer the question does not recommend runs P1");
+    let (keep, cell, ..) = round(&effects);
+    assert_eq!(cell, "K1", "the answer the question does not recommend runs K1");
+    let (draft, cell, ..) = round(&w.returns(keep, asks_for_a_change()));
+    assert_eq!(cell, "P1", "the change K1 asks for runs P1");
+    draft
+}
+
+/// [`redrafting`], and P1 hands in what came: the effects of its return.
+fn not_followed(w: &mut W, came: Came) -> Vec<Effect> {
+    let draft = redrafting(w);
     w.returns(draft, came)
 }
 
@@ -145,6 +168,11 @@ fn keeping() -> W {
     let effects = w.returns(adopt, hands_in(&[("policy", None)]));
     let (keep, cell, ..) = round(&effects);
     assert_eq!(cell, "K1", "the new policy runs K1");
+    assert_eq!(
+        because_of(&w, keep),
+        named(&["policy"]),
+        "the answer \"follow\" runs no cell"
+    );
     assert_eq!(
         w.returns(keep, hands_in(&[("notes", None)])),
         [],
@@ -170,24 +198,28 @@ fn waits_at(w: &W, at: &str) -> bool {
 }
 
 // Each cell runs on the data the design says wake it, and on none other: S1 on the owner's first letting the work on;
-// L1 on that and on a new session of the line; P1 on a change asked of the policy, on the owner's answer to its
-// question and on the owner's words to it; P2 on a new draft, where its condition, the owner's answer "follow" to P1's
-// question `follow` about the latest draft, holds; K1 on what happened in the project, the owner's words in a talk,
-// another project's architect and a new policy. Fails where a cell watches anything else, or P2 runs on any other
-// answer.
+// L1 on that and on a new session of the line; P1 on a change asked of the policy alone; P2 on a new draft, where its
+// condition, the owner's answer "follow" to P1's question `follow` about the latest draft, holds; K1 on what happened in
+// the project, the owner's words in a talk, another project's architect, a new policy and the owner's answer to P1's
+// question. Fails where a cell watches anything else, or P2 runs on any other answer.
 #[test]
 fn each_cell_runs_only_on_what_the_design_says_wakes_it() {
     let flow = architect();
     assert_eq!(runs_on(&flow, "S1"), named(&["start"]));
     assert_eq!(runs_on(&flow, "L1"), named(&["start", "session"]));
-    assert_eq!(
-        runs_on(&flow, "P1"),
-        named(&["policy_change", "p1_questions", "p1_words"])
-    );
+    assert_eq!(runs_on(&flow, "P1"), named(&["policy_change"]));
     assert_eq!(runs_on(&flow, "P2"), named(&["policy_draft"]));
     assert_eq!(
         runs_on(&flow, "K1"),
-        named(&["happened", "owner_waits", "talks", "architects", "policy", "answering"])
+        named(&[
+            "happened",
+            "owner_waits",
+            "talks",
+            "architects",
+            "policy",
+            "answering",
+            "p1_questions"
+        ])
     );
     let followed = TestName::from("followed");
     assert_eq!(cell(&flow, "P2").applies, [Condition::Test(followed.clone())]);
@@ -196,6 +228,44 @@ fn each_cell_runs_only_on_what_the_design_says_wakes_it() {
         (answer.question.as_str(), answer.cell.as_str(), answer.option),
         ("follow", "P1", 1)
     );
+}
+
+// P1 asks the owner in its questions and does not watch them: K1, of P1's line, watches them, and the owner speaks to
+// it through what is said to the architect (decision a-cell-that-asks-has-its-own-questions). Fails where the flow
+// compiles with no cell of P1's line run by the owner's answer, or with K1 not spoken to.
+#[test]
+fn p1_s_questions_are_watched_by_k1_of_its_line_which_the_owner_speaks_to() {
+    // K1's file without this datum among what it watches, nor what it does for it or the kind it is given it in.
+    let without = |datum: &str| {
+        let mut source = architects_source();
+        let k1 = source.cells.get_mut("K1").expect("the flow has K1");
+        let watches = (k1.lines())
+            .find(|l| l.starts_with("watches = "))
+            .expect("what K1 watches")
+            .to_string();
+        let fewer = watches
+            .replace(&format!(", \"{datum}\""), "")
+            .replace(&format!("\"{datum}\", "), "");
+        assert_ne!(fewer, watches, "K1 watches {datum}");
+        *k1 = (k1.lines())
+            .filter(|l| !l.starts_with(&format!("{datum} = ")))
+            .map(|l| if *l == watches { fewer.as_str() } else { l })
+            .collect::<Vec<_>>()
+            .join("\n");
+        compiled(&source).err().unwrap_or_default()
+    };
+    let at = |what: flow::FaultKind| flow::Fault {
+        file: "cells/P1.toml".to_string(),
+        field: "outputs[1]".to_string(),
+        what,
+    };
+    let block = || "p1_questions".to_string();
+    let unanswered = without("p1_questions");
+    let no_answer = at(flow::FaultKind::AsksWithNoAnswer { block: block() });
+    assert!(unanswered.contains(&no_answer), "{unanswered:#?}");
+    let unspoken = without("talks");
+    let not_spoken_to = at(flow::FaultKind::AsksAndCannotBeSpokenTo { block: block() });
+    assert!(unspoken.contains(&not_spoken_to), "{unspoken:#?}");
 }
 
 // A run of K1 is told of at most twenty of the owner waits new to it, the earliest, and the rest run it again. The web
@@ -271,8 +341,7 @@ fn the_engine_asks_whether_to_follow_each_draft_in_p1_s_questions_not_waited_for
 #[test]
 fn a_return_of_p1_that_asks_follow_itself_is_sent_back() {
     let mut w = drafted();
-    let (draft, cell, ..) = round(&answers(&mut w, 2));
-    assert_eq!(cell, "P1");
+    let draft = redrafting(&mut w);
     let mut came = drafts();
     came.said.questions = vec![asked("follow", false)];
     let (again, cell, _, given) = round(&w.returns(draft, came));
@@ -286,20 +355,19 @@ fn a_return_of_p1_that_asks_follow_itself_is_sent_back() {
     assert_eq!(follows(&w).len(), 1, "nothing of it was asked");
 }
 
-// The owner answers "Do not follow", then "Follow" to the same version, while P1's round for the first answer is under
-// way: the second answer changes the option the work goes by and runs P1 again, which, as its words for its questions
-// say, hands in nothing, and P2 then adopts the draft. Fails where the second answer leaves the draft unadopted.
+// The owner answers "Do not follow", then "Follow" to the same version, while K1's round for the first answer is under
+// way: the second answer changes the option the work goes by, and once K1's round ends P2 adopts the draft before K1
+// takes the second answer. P1 runs no more. Fails where the second answer leaves the draft unadopted, or runs P1.
 #[test]
-fn follow_given_after_do_not_follow_to_the_same_draft_runs_p1_which_hands_in_nothing_and_p2_adopts_it() {
+fn follow_given_after_do_not_follow_to_the_same_draft_has_p2_adopt_it_and_runs_no_draft() {
     let mut w = drafted();
-    let (draft, cell, ..) = round(&answers(&mut w, 2));
-    assert_eq!(cell, "P1");
-    assert_eq!(answers(&mut w, 1), [], "P1's round is under way");
-    let (again, cell, ..) = round(&w.returns(draft, changes_nothing()));
-    assert_eq!(cell, "P1", "the answer \"Follow\" after \"Do not follow\" runs P1");
-    let (_, cell, ..) = round(&w.returns(again, changes_nothing()));
+    let (keep, cell, ..) = round(&answers(&mut w, 2));
+    assert_eq!(cell, "K1");
+    assert_eq!(answers(&mut w, 1), [], "K1's round is under way");
+    let (_, cell, ..) = round(&w.returns(keep, changes_nothing()));
     assert_eq!(cell, "P2");
     assert_eq!(follows(&w).len(), 1, "the draft was asked about once");
+    assert_eq!(finished_cells(&w), ["S1", "L1", "P1", "K1"]);
 }
 
 // A draft handed in again, even as it was, is a new version, which the engine asks about anew: an answer "Follow" to
@@ -309,47 +377,42 @@ fn follow_given_after_do_not_follow_to_the_same_draft_runs_p1_which_hands_in_not
 fn a_draft_handed_in_again_is_asked_about_anew_and_the_answer_to_follow_the_one_before_adopts_nothing() {
     let mut w = drafted();
     let first = w.version("follow");
-    let (draft, ..) = round(&answers(&mut w, 2));
+    let draft = redrafting(&mut w);
     assert_eq!(answers(&mut w, 1), [], "P1's round is under way");
-    let (again, cell, ..) = round(&w.returns(draft, changes_nothing()));
-    assert_eq!(cell, "P1");
-    let mut came = drafts();
-    came.dealt_with = Some(vec!["p1_questions".into()]);
-    assert_eq!(w.returns(again, came), [], "P2 is passed, and K1 has nothing new");
+    // The answer about the draft before runs K1, which keeps the items by the policy in force.
+    let (keep, cell, ..) = round(&w.returns(draft, drafts()));
+    assert_eq!(cell, "K1", "P2 is passed");
     assert_ne!(w.version("follow"), first, "the new draft is asked about anew");
+    assert_eq!(w.returns(keep, changes_nothing()), [], "nothing else runs");
     assert!(
         !w.work.records.started.iter().any(|s| s.cell.as_str() == "P2"),
         "P2 never ran"
     );
 }
 
-// "Do not follow" with no words of what to change runs P1, which asks the owner in its words what to change and hands
-// in no draft: nothing is asked anew, and nothing else runs. The owner's words then run P1, which answers them and
-// hands in a new draft, which the engine asks about anew. Fails where a bare "Do not follow" leaves the owner waiting
-// to be asked again while nothing is pending, or where P1's words to the owner are taken for a draft.
+// "Do not follow" with no reason runs K1, not P1: K1 asks the owner what to change, with a talk in `act`, and writes no
+// change, so nothing is drafted or asked anew, and nothing else runs. The owner's message to the architect then runs
+// K1, which writes the reason in `policy_change`; that runs P1 once, which hands in a new draft, which the engine asks
+// about anew. Fails where a bare "Do not follow" runs P1 or leaves the owner waiting to be asked again while nothing is
+// pending, or where P1 runs but on a change.
 #[test]
-fn do_not_follow_without_words_has_p1_ask_what_to_change_and_the_owner_s_words_bring_a_draft_asked_about_anew() {
+fn do_not_follow_without_a_reason_has_k1_ask_what_to_change_and_the_owners_message_brings_a_draft_asked_about_anew() {
     let mut w = drafted();
     let first = w.version("follow");
-    let (draft, cell, ..) = round(&answers(&mut w, 2));
-    assert_eq!(cell, "P1");
-    let asks_back = Came::works(vec!["p1_questions".into()], vec![handed("p1_words", None)]);
-    assert_eq!(w.returns(draft, asks_back), [], "P1's words to the owner run no cell");
+    let (keep, cell, ..) = round(&answers(&mut w, 2));
+    assert_eq!(cell, "K1", "the answer not to follow runs K1");
+    assert_eq!(w.returns(keep, changes_nothing()), [], "K1's asking runs no cell");
     assert_eq!(w.version("follow"), first, "nothing is asked anew");
     assert_eq!(follows(&w).len(), 1);
-    let said = w.on(Event::Said {
-        to: To::Cell("P1".into()),
-        words: "Put the red items first.".to_string(),
-    });
-    let (draft, cell, ..) = round(&said);
-    assert_eq!(cell, "P1", "the owner's words run P1");
-    let came = Came::works(
-        vec!["p1_words".into()],
-        vec![handed("policy_draft", None), handed("p1_words", None)],
-    );
-    assert_eq!(w.returns(draft, came), [], "the new draft is not answered yet");
+    let (keep, cell, ..) = round(&w.on(outside("talks")));
+    assert_eq!(cell, "K1", "the owner's message to the architect runs K1");
+    let came = Came::works(vec!["talks".into()], vec![handed("policy_change", None)]);
+    let (draft, cell, ..) = round(&w.returns(keep, came));
+    assert_eq!(cell, "P1", "the change runs P1");
+    assert_eq!(w.returns(draft, drafts()), [], "the new draft is not answered yet");
     assert_ne!(w.version("follow"), first, "the new draft is asked about anew");
     assert_eq!(follows(&w).len(), 2);
+    assert_eq!(finished_cells(&w), ["S1", "L1", "P1", "K1", "K1", "P1"]);
 }
 
 // A work let on runs S1, then L1, which asks for a policy; P1 drafts one, the engine asks the owner whether to follow
@@ -379,8 +442,9 @@ fn a_work_let_on_learns_the_project_adopts_the_draft_the_owner_follows_and_keeps
 }
 
 // P2 adopts a draft only once the owner has answered "Follow" to the question about that draft: the answer "Do not
-// follow" runs P1, which drafts anew, the engine asks again, and P2 does not run until the owner answers "Follow" to
-// the question about the new draft. Fails where P2 runs on another answer, or on an answer about an earlier draft.
+// follow" runs K1, whose change runs P1, which drafts anew, the engine asks again, and P2 does not run until the owner
+// answers "Follow" to the question about the new draft. Fails where P2 runs on another answer, or on an answer about an
+// earlier draft.
 #[test]
 fn the_draft_becomes_the_policy_only_once_the_owner_answers_follow_to_the_question_about_it() {
     let mut w = drafted();
@@ -403,12 +467,13 @@ fn the_draft_becomes_the_policy_only_once_the_owner_answers_follow_to_the_questi
     let effects = answers(&mut w, 1);
     let (_, cell, ..) = round(&effects);
     assert_eq!(cell, "P2");
-    assert_eq!(finished_cells(&w), ["S1", "L1", "P1", "P1"]);
+    assert_eq!(finished_cells(&w), ["S1", "L1", "P1", "K1", "P1"]);
 }
 
 // While the owner has not said to follow the latest draft, P2 holds back nothing: K1 runs for what the owner says before
-// the answer, and once P1, run for the answer "do not follow", hands in nothing, P2 is passed and K1 runs for what the
-// owner said while P1 ran. Fails where P2 adopts the draft or holds K1 back.
+// the answer, and for the answer "do not follow"; what the owner says to the architect while that round is under way is
+// put into it, and once K1 hands in nothing of the policy P2 is passed. Fails where P2 adopts the draft or holds K1
+// back, or the owner's message waits for the round to end.
 #[test]
 fn after_do_not_follow_p2_is_passed_and_the_items_are_kept_by_the_policy_in_force() {
     let mut w = drafted();
@@ -417,18 +482,26 @@ fn after_do_not_follow_p2_is_passed_and_the_items_are_kept_by_the_policy_in_forc
     assert_eq!(cell, "K1", "P1's question holds nothing");
     assert_eq!(w.returns(keep, hands_in(&[("notes", None)])), []);
     let effects = answers(&mut w, 2);
-    let (draft, cell, ..) = round(&effects);
-    assert_eq!(cell, "P1");
-    assert_eq!(w.on(outside("talks")), [], "a round is under way");
-    let effects = w.returns(draft, changes_nothing());
-    let (_, cell, ..) = round(&effects);
-    assert_eq!(cell, "K1", "P2 is passed");
+    let (keep, cell, ..) = round(&effects);
+    assert_eq!(cell, "K1");
+    let told = w.on(outside("talks"));
+    assert!(
+        matches!(told.as_slice(), [Effect::Tell { run, .. }] if *run == keep),
+        "the owner's message is put into K1's round: {told:?}"
+    );
+    let came = Came::works(vec!["p1_questions".into()], vec![handed("notes", None)]);
+    w.returns(keep, came);
+    assert!(
+        !w.work.records.started.iter().any(|s| s.cell.as_str() == "P2"),
+        "P2 is passed"
+    );
 }
 
 // In a work that keeps the items: main's head and the design tree run no cell; the owner's words in a talk run K1 at
-// once; a new session runs L1, and K1 goes on after it with what came while L1 ran; and where a new session and
-// something for K1 come together, L1 runs first. What happened and another architect's words are gathered, which the
-// tests below hold. Fails where any of them runs another cell, or K1 runs before L1 in a new session.
+// once, and are put into K1's round under way; a new session runs L1, and K1 goes on after it with what came while L1
+// ran; and where a new session and something for K1 come together, L1 runs first. What happened and another
+// architect's words are gathered, which the tests below hold. Fails where any of them runs another cell, or K1 runs
+// before L1 in a new session.
 #[test]
 fn each_new_thing_runs_the_cell_the_design_says_and_a_new_session_learns_the_project_first() {
     let mut w = keeping();
@@ -447,7 +520,11 @@ fn each_new_thing_runs_the_cell_the_design_says_and_a_new_session_learns_the_pro
     let (keep, cell, ..) = round(&effects);
     assert_eq!(cell, "K1", "K1 goes on after L1");
     assert_eq!(w.on(outside("session")), [], "a round is under way");
-    assert_eq!(w.on(outside("talks")), [], "a round is under way");
+    let told = w.on(outside("talks"));
+    assert!(
+        matches!(told.as_slice(), [Effect::Tell { run, .. }] if *run == keep),
+        "the owner's words are put into K1's round: {told:?}"
+    );
     let effects = w.returns(keep, hands_in(&[("notes", None)]));
     let (_, cell, ..) = round(&effects);
     assert_eq!(

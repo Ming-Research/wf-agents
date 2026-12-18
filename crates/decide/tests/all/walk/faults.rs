@@ -110,6 +110,7 @@ fn two_entries_at_one_place_are_a_fault() {
         matters: true,
         value: None,
         said_to: None,
+        exchange: None,
         empty: false,
         at,
     });

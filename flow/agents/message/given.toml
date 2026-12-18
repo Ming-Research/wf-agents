@@ -19,9 +19,11 @@
 choice = ", with the value `{value}`"
 # What stands in place of a datum's content where the session holds its latest version already: `{number}` its latest
 # version, `{last_number}` the one the cell last worked from; `held_new` where the cell never worked from it, as a cell
-# entered after another of its line that read or wrote it.
-held = "## `{block}`, version {number}{by}, earlier in this session (you last worked from version {last_number})"
-held_new = "## `{block}`, version {number}{by}, earlier in this session"
+# entered after another of its line that read or wrote it. `{replied}` is `replied` of one of the owner's messages to
+# the line that the line's replies cover, and nothing otherwise.
+held = "## `{block}`, version {number}{by}{replied}, earlier in this session (you last worked from version {last_number})"
+held_new = "## `{block}`, version {number}{by}{replied}, earlier in this session"
+replied = " (you replied)"
 since = "; you last worked from version {last_number}"
 # Of a datum given `last_and_latest` whose latest version the engine says the whole change of, which is the work's head:
 # what stands at `{against}` of that kind's texts, `{command}` the command that shows it. It is said once in a message,

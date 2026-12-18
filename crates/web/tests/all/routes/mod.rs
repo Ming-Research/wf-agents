@@ -269,10 +269,10 @@ pub(crate) fn trial_has(_: &Source) -> flow::Has {
     }
 }
 
-/// [`trial_has`], with the engine's source of a cell's words too.
-pub(crate) fn trial_has_with_words(source: &Source) -> flow::Has {
+/// [`trial_has`], with the engine's source of the item's conversation too, by which the owner speaks to a line.
+pub(crate) fn trial_has_with_messages(source: &Source) -> flow::Has {
     let mut has = trial_has(source);
-    has.sources.insert(flow::WORDS.to_string());
+    has.sources.insert(flow::CONVERSATION.to_string());
     has
 }
 

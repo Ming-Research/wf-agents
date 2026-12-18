@@ -963,8 +963,8 @@ export function stateItems(start = Date.now()): {
     over(root, parts);
   }
   // What the owner follows, each with a star on its card, as the page is looked at with the mocks, whose made-up body
-  // the areas new name (`MOCK_SECTIONS`, `MOCK_REPLY`): a work under way with a section new and a reply unread, the reply
-  // counted on its card, both drawn in its window; one merged with a section new and one cancelled, which stand whatever the boxes
+  // the areas new name (`MOCK_SECTIONS`): a work under way with a section new, drawn in its window, and a made-up reply
+  // unread (`MOCK_REPLY`), counted on its card; one merged with a section new and one cancelled, which stand whatever the boxes
   // tick; the two items with a talk; and under one item that does not move a followed item that does not either, which
   // keeps `o` from folding it, beside one with nothing followed under it, which `o` folds.
   const follow = (n: number, news: Region[] = [], unread: Region[] = []): number => {
@@ -1353,7 +1353,7 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
             `The message says the talk was read up to message ${said.after}, and the talk holds ${kept.length}.`,
           );
         const n = kept.length + 1;
-        talks.set(item, [...kept, { n, at: Date.now(), from: 'owner', after: said.after, text: said.text }]);
+        talks.set(item, [...kept, { n, at: Date.now(), from: 'owner', to: said.to, after: said.after, text: said.text }]);
         s.talked = n;
         // default: a made-up work with no place seen yet has seen none, 0.
         s.seen = (s.seen ?? 0) + 1;
@@ -1363,8 +1363,9 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
           s.unreadMessages = [];
           s.seen += 1;
         }
-        // The owner's words read the architect's messages before them.
-        s.unreadMessages = (s.unreadMessages ?? []).filter((r) => r.kind !== 'talk');
+        // Owner messages read only that correspondent's earlier messages.
+        // default: a fixture without unread messages has none.
+        s.unreadMessages = (s.unreadMessages ?? []).filter((r) => r.kind !== 'talk' || kept[r.n - 1]?.from !== said.to);
         s.last = Date.now();
         told(s.number);
         return Promise.resolve({ n });

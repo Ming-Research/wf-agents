@@ -1,51 +1,53 @@
 //! The kinds that keep what a round of a work that never ends is given bounded (design document `data-and-context`,
-//! 17): the latest so many entries of a record of entries, as a cell's words; and a cell's questions that stand open or
-//! were answered since the cell last worked from them. Each is filled into a session as `all` is, each version it gives
-//! that the session lacks whole. The entries of such a record new to the cell, up to so many, are the module `queue`'s.
+//! 17): the latest so many entries of a record of entries; and a cell's questions that stand open or were answered
+//! since the cell last worked from them. Each is filled into a session as `all` is, each version it gives that the
+//! session lacks whole. The entries of such a record new to the cell, up to so many, are the module `queue`'s.
 
 use crate::support;
 
 use context::Entered;
-use decide::Seq;
-use engine::spoken::To;
+use decide::{Outsider, Seq};
 use engine::{Came, Event, Fill, Handed};
 use support::{Sim, carry};
 use work::{Question, Said, Way};
 
 /// The small flow of these tests: `talk`, on the line `one`, is run by the owner's request, its own questions and its
-/// own words, may ask the owner, and is given its questions as those open and newly answered; `look`, on the line
-/// `two`, is run by the work `talk` hands in, and is given `talk`'s words as their latest three entries.
+/// line's owner messages, may ask the owner, and is given its questions as those open and newly answered; `look`, on
+/// the line `two`, is run by the work `talk` hands in, and is given the notes from outside as their latest three
+/// entries.
 fn kinds() -> flow::Compiled {
     kinds_with("{ latest_entries = 3 }")
 }
 
-/// The small flow of these tests, `look` given `talk`'s words in this kind, as its file writes it.
-fn kinds_with(look_words: &str) -> flow::Compiled {
+/// The small flow of these tests, `look` given the notes in this kind, as its file writes it.
+fn kinds_with(look_notes: &str) -> flow::Compiled {
     let flow = "name = \"kinds\"\norder = [\"talk\", \"look\"]\n\n[limits]\nruns = 1000\nreturns = 1000\ncalls = 1000\nleaves = 1000\n";
     let mut files = test_support::texts(&[
         ("lines/one.toml", ""),
         ("lines/two.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
         ("blocks/work.toml", ""),
+        ("blocks/notes.toml", "from = \"notes\"\nrecords_entries = true\n"),
     ]);
-    // The data each cell that may ask has its own of, as the repository's files beside the flows define them, with the
-    // words the engine writes their versions in.
-    for datum in ["questions", "words"] {
-        let path = support::root().join(format!("data/of_a_cell/{datum}.toml"));
+    // The cell's questions and the line's owner messages, as the repository's files beside the flows define them, with
+    // the words the engine writes their versions in.
+    for datum in ["of_a_cell/questions", "of_a_line/owner_messages"] {
+        let path = support::root().join(format!("data/{datum}.toml"));
         let text = std::fs::read_to_string(&path).expect("the file beside the flows is read");
-        files.insert(format!("../data/of_a_cell/{datum}.toml"), text);
+        files.insert(format!("../data/{datum}.toml"), text);
     }
     let cell = |title: &str, line: &str, rest: &str| {
         format!(
             "title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"{line}\"\ntask = \"{title}.\"\n{rest}"
         )
     };
-    let talk = "watches = [\"request\", \"talk_questions\", \"talk_words\"]\n\
-                outputs = [\"work\", \"talk_questions\", \"talk_words\"]\n\n\
-                [kinds]\nrequest = \"latest\"\ntalk_questions = \"open_and_newly_answered\"\ntalk_words = \"all\"\n";
+    let talk = "watches = [\"request\", \"talk_questions\", \"one_owner_messages\"]\n\
+                outputs = [\"work\", \"talk_questions\"]\n\n\
+                [kinds]\nrequest = \"latest\"\ntalk_questions = \"open_and_newly_answered\"\n\
+                one_owner_messages = { new_entries = 3 }\n";
     let look = format!(
-        "watches = [\"work\"]\nreads = [\"talk_words\"]\noutputs = []\n\n\
-         [kinds]\nwork = \"latest\"\ntalk_words = {look_words}\n"
+        "watches = [\"work\"]\nreads = [\"notes\"]\noutputs = []\n\n\
+         [kinds]\nwork = \"latest\"\nnotes = {look_notes}\n"
     );
     let source = flow::Source {
         flow: flow.to_string(),
@@ -57,7 +59,7 @@ fn kinds_with(look_words: &str) -> flow::Compiled {
         files,
     };
     let has = flow::Has {
-        sources: ["answer".to_string(), "words".to_string()].into(),
+        sources: ["answer", "conversation", "notes"].map(str::to_string).into(),
         ..flow::Has::default()
     };
     flow::compile(&source, &has).expect("the flow of the kinds compiles")
@@ -97,24 +99,24 @@ fn filled(entered: &Entered, datum: &str) -> Vec<Seq> {
         .collect()
 }
 
-/// The owner says these words to `talk`, which answers in its words and hands in the work anew, so that `look` is run
-/// by the work: gives `look`'s round, not carried out.
-fn exchange(sim: &mut Sim, words: &str, reply: &str, work: &str) -> support::Given {
-    sim.take(Event::Said {
-        to: To::Cell("talk".into()),
-        words: words.to_string(),
-    });
-    next(sim, "talk", &[("talk_words", reply), ("work", work)]);
+/// Two notes come from outside, and the owner asks for the work anew, which `talk` hands in, so that `look` is run by
+/// the work: gives `look`'s round, not carried out.
+fn exchange(sim: &mut Sim, first: &str, second: &str, work: &str) -> support::Given {
+    for note in [first, second] {
+        sim.wrote("notes", note, None, Outsider::Outside);
+    }
+    sim.writes("request", "Greet the user again.");
+    next(sim, "talk", &[("work", work)]);
     round_of(sim, "look")
 }
 
-/// A work of the small flow whose `talk` handed in its first work, which `look` saw before the owner said anything.
+/// A work of the small flow whose `talk` handed in its first work, which `look` saw before any note came.
 fn begun() -> Sim {
     begun_on(kinds())
 }
 
 /// A work of this flow, the small flow in another kind of `look`'s, whose `talk` handed in its first work, which `look`
-/// saw before the owner said anything.
+/// saw before any note came.
 fn begun_on(flow: flow::Compiled) -> Sim {
     let mut sim = work_on(flow);
     sim.writes("request", "Greet the user.");
@@ -123,8 +125,8 @@ fn begun_on(flow: flow::Compiled) -> Sim {
     sim
 }
 
-/// A work whose `talk` had two exchanges of words with the owner, four entries of its words: `look` saw the first two
-/// and is run again by the work the second exchange handed in. Gives the work and that round of `look`.
+/// A work to which four notes came, two at a time, each pair followed by work `talk` handed in: `look` saw the first
+/// two and is run again by the work handed in after the second pair. Gives the work and that round of `look`.
 fn two_exchanges() -> (Sim, support::Given) {
     two_exchanges_on(kinds())
 }
@@ -135,17 +137,17 @@ fn two_exchanges_on(flow: flow::Compiled) -> (Sim, support::Given) {
     exchange(&mut sim, "Cut it short.", "Cut.", "Hi.");
     next(&mut sim, "look", &[]);
     let round = exchange(&mut sim, "Be warmer.", "Warmed.", "Hi, friend.");
-    assert_eq!(sim.versions("talk_words").len(), 4);
+    assert_eq!(sim.versions("notes").len(), 4);
     (sim, round)
 }
 
 #[test]
 fn a_datum_given_as_its_latest_entries_is_given_only_the_last_so_many() {
     let (sim, round) = two_exchanges();
-    let words = sim.versions("talk_words");
+    let notes = sim.versions("notes");
     // A session that holds nothing, as one begun anew, is given the latest three of the four, the first left out.
     let anew = sim.enter(&round, true);
-    assert_eq!(filled(&anew, "talk_words"), words[1..].to_vec(), "{}", anew.text);
+    assert_eq!(filled(&anew, "notes"), notes[1..].to_vec(), "{}", anew.text);
     assert!(!anew.text.contains("Cut it short."), "{}", anew.text);
     assert!(anew.text.contains("Warmed."), "{}", anew.text);
 }
@@ -153,20 +155,20 @@ fn a_datum_given_as_its_latest_entries_is_given_only_the_last_so_many() {
 #[test]
 fn a_session_that_holds_some_of_the_latest_entries_is_sent_only_those_it_lacks() {
     let (sim, round) = two_exchanges();
-    let words = sim.versions("talk_words");
+    let notes = sim.versions("notes");
     // `look`'s session holds the first two entries, of which the second is among the latest three.
     let entered = sim.enter(&round, sim.begins(&round));
-    assert_eq!(filled(&entered, "talk_words"), words[2..].to_vec(), "{}", entered.text);
+    assert_eq!(filled(&entered, "notes"), notes[2..].to_vec(), "{}", entered.text);
 }
 
 #[test]
 fn a_datum_with_fewer_entries_than_the_count_is_given_every_one() {
     let mut sim = begun();
     let round = exchange(&mut sim, "Cut it short.", "Cut.", "Hi.");
-    let words = sim.versions("talk_words");
-    assert_eq!(words.len(), 2);
+    let notes = sim.versions("notes");
+    assert_eq!(notes.len(), 2);
     let entered = sim.enter(&round, sim.begins(&round));
-    assert_eq!(filled(&entered, "talk_words"), words, "{}", entered.text);
+    assert_eq!(filled(&entered, "notes"), notes, "{}", entered.text);
 }
 
 /// A question `talk` asks the owner, which the work does not wait for, recommending the first of two options.

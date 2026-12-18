@@ -1,5 +1,5 @@
 // What the item's window draws of the card its work's flow names, in the card's order: each datum a section, a cell's
-// questions and a cell's words each drawn as such, and each whether it stands now (`cardData`); each section the card
+// questions drawn as such, and each whether it stands now (`cardData`); each section the card
 // names, with the data drawn in it (`cardEntries`); and each part the page shows of every work where the card puts it
 // (what the work did, read a page at a time from the engine (`did.ts`), and the item's talk), so that the window names
 // no flow and no cell (principle engine-knows-no-cell); and what it draws of the item's record of changes, from a page
@@ -43,10 +43,10 @@ export const dataOf = (card: readonly CardShown[]): string[] =>
 
 /// What a datum the card names is to the window, as the version of the flow the work runs on says it, never by the
 /// datum's name (principle engine-knows-no-cell): a cell's questions (`questions`), where those of its questions that
-/// wait for an answer stand; a cell's words (`words`), where the owner's words to the cell and its replies stand, with
-/// the box to write to it; or a text (`text`), drawn as a section of its latest version, which is a cell's where runs
-/// of that cell alone wrote every version of it that holds something. `section` is the title of the card's section it
-/// stands in, and `inside` whether it is a later datum of that section, drawn inside its first.
+/// wait for an answer stand; or a text (`text`), drawn as a section of its latest version, which is a cell's where runs
+/// of that cell alone wrote every version of it that holds something. A cell's words are messages of the item's
+/// conversation, which no card names (the flow's compiler refuses one that does). `section` is the title of the card's
+/// section it stands in, and `inside` whether it is a later datum of that section, drawn inside its first.
 ///
 /// Whether each stands now:
 /// - a later text of a section stands while it is not taken up by the first: its latest version that holds something
@@ -55,12 +55,9 @@ export const dataOf = (card: readonly CardShown[]): string[] =>
 /// - any other text of a cell whose questions the card names stands only while one of its questions waits: the owner
 ///   reads it to answer, and once the owner has answered, nothing more waits on it;
 /// - a cell's questions stand while one of them waits;
-/// - a cell's words stand, where the card names the cell's questions, while a text of the cell stands, a question of
-///   the cell waits, or a reply of the cell is unread, so that the blue number never counts one that stands nowhere;
-///   and always otherwise;
 /// - every other datum always stands.
 export interface CardDatum {
-  kind: 'questions' | 'words' | 'text';
+  kind: 'questions' | 'text';
   block: string;
   /// The cell it is of; none of a text no one cell alone wrote.
   cell: string | null;
@@ -85,13 +82,11 @@ type Placed = Pick<CardDatum, 'kind' | 'block' | 'cell' | 'section' | 'inside'> 
 
 /// The data the card of the version the work runs on names, in its order, those of its sections included, each as the
 /// window draws it now.
-export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions' | 'summary'>): CardDatum[] {
+export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'>): CardDatum[] {
   const cells = page.outline.cells;
   const of = (block: string): Pick<CardDatum, 'kind' | 'block' | 'cell'> => {
     const asks = cells.find((c) => c.questions === block);
     if (asks !== undefined) return { kind: 'questions', block, cell: asks.id };
-    const spoken = cells.find((c) => c.words?.block === block);
-    if (spoken !== undefined) return { kind: 'words', block, cell: spoken.id };
     // The one cell that wrote every version that holds something, as the engine says it; made-up data, which does not
     // say it, gives every version, each written by a cell by its runs, or by the owner or the outside.
     const given = page.blocks.find((b) => b.name === block)?.writer;
@@ -111,9 +106,6 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
   const asking = new Set(data.flatMap((d) => (d.kind === 'questions' && d.cell !== null ? [d.cell] : [])));
   // default: a work read with no questions has none that waits.
   const waiting = new Set((page.questions ?? []).filter(unanswered).map((q) => q.cell));
-  // The words blocks with a reply the owner has not read.
-  // default: a summary that says nothing unread has none.
-  const unread = new Set((page.summary.unreadMessages ?? []).flatMap((r) => (r.kind === 'reply' ? [r.block] : [])));
   // Whether a text stands, by the rules above.
   const textStands = (d: Placed): boolean => {
     if (d.cell !== null && waiting.has(d.cell)) return true;
@@ -132,15 +124,6 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
         return texts.get(d.block) ?? true;
       case 'questions':
         return d.cell === null || !asking.has(d.cell) || waiting.has(d.cell);
-      case 'words':
-        return (
-          d.cell === null ||
-          !asking.has(d.cell) ||
-          waiting.has(d.cell) ||
-          unread.has(d.block) ||
-          // default: every text was worked out above, so none is missing.
-          data.some((t) => t.kind === 'text' && t.cell === d.cell && (texts.get(t.block) ?? false))
-        );
     }
   };
   return data.map(
@@ -156,7 +139,7 @@ export function cardData(page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'
 }
 
 /// The data the card names that are texts, in its order: what the window draws as the body's sections of text.
-export const textsOf = (page: Pick<WorkPage, 'outline' | 'blocks' | 'questions' | 'summary'>): string[] =>
+export const textsOf = (page: Pick<WorkPage, 'outline' | 'blocks' | 'questions'>): string[] =>
   cardData(page).flatMap((d) => (d.kind === 'text' ? [d.block] : []));
 
 /// A change in the item's record, as the window draws it: when, who made it, what it did and why, as whoever made it

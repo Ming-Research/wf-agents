@@ -418,12 +418,13 @@ fn main() -> ExitCode {
         ),
         Command::TalkSay {
             item,
+            to,
             after,
             text,
             file,
             at,
         } => match talk::words_of(text, file.as_deref(), "A message") {
-            Ok(text) => talk::ask(at.port, Asked::TalkSay { item, after, text }),
+            Ok(text) => talk::ask(at.port, Asked::TalkSay { item, to, after, text }),
             Err(why) => {
                 eprintln!("{why}");
                 ExitCode::FAILURE
@@ -649,6 +650,23 @@ fn main() -> ExitCode {
             talk::ask(at.port, Asked::Act(work, Act::Say { to, words }))
         }
         Command::Wait { since, longest, at } => talk::ask(at.port, Asked::Wait { since, longest }),
+        Command::ReleaseExchange {
+            work,
+            sender,
+            recipient,
+            version,
+            at,
+        } => talk::ask(
+            at.port,
+            Asked::Act(
+                work,
+                Act::ReleaseExchange {
+                    sender,
+                    recipient,
+                    version,
+                },
+            ),
+        ),
         Command::LetGo { work, cell, halt, at } => {
             let act = match (cell, halt) {
                 (_, Some(halt)) => Act::GoOn { halt },
@@ -686,12 +704,13 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// a file of the project's expected values; `test_times`,
 /// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
 /// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
-/// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `words`, written by the engine's loop as the owner speaks to a cell, the
-/// cell's own words. The records of entries the engine's driver keeps for a project's architect: `happened`, what in
-/// the project needs the architect; `talks`, written as the owner says a message in the talk of one of the project's
-/// items; `architects`, what the architects of other projects said to it; and `answering`, whether the architects
-/// answer the owner's questions, written as the owner turns the switch of it. `overseer` is written by the overseer, the
-/// session outside the engine, with `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
+/// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `conversation`, written by the
+/// engine's loop as a message is addressed to a line, the line's owner and agent messages. The records of entries the
+/// engine's driver keeps for a project's architect: `happened`, what in the project needs the architect; `talks`,
+/// written as the owner says a message in the talk of one of the project's items; `architects`, what the architects of
+/// other projects said to it; and `answering`, whether the architects answer the owner's questions, written as the
+/// owner turns the switch of it. `overseer` is written by the overseer, the session outside the engine, with
+/// `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
 const SOURCES: [&str; 21] = [
     "answer",
     "answering",
@@ -713,7 +732,7 @@ const SOURCES: [&str; 21] = [
     "test_runs",
     "test_times",
     "tree",
-    "words",
+    "conversation",
 ];
 
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
@@ -739,10 +758,10 @@ const ACTS: [&str; 10] = [
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,
 /// which gives a version of a datum the cell is given, `fork`, which asks a fork of a round of a work a
-/// question, `look`, which gives views of the items as the engine works them out, and `act`, which changes a project's
-/// items by a batch of acts. A cell may name them; the system prompt of its line tells of those its flow names, with
+/// question, `look`, which gives views of the items as the engine works them out, `conversation`, which reads and sends item messages,
+/// and `act`, which changes a project's items by a batch of acts. A cell may name them; the system prompt of its line tells of those its flow names, with
 /// their words beside the flows (`agents/tools/`), and the form of the return holds them.
-const TOOLS: [&str; 6] = ["act", "fork", "look", "query", "run_tests", "version"];
+const TOOLS: [&str; 7] = ["act", "fork", "look", "conversation", "query", "run_tests", "version"];
 
 /// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
 /// program of every record kept before the records named a program, and Codex's command line.
@@ -783,6 +802,7 @@ fn has(beside: Option<&flow::agents::Agents>) -> Has {
         sources: names(&SOURCES),
         texts,
         cell_texts: driver::cell_texts(),
+        turning_texts: driver::turning_texts(),
         values: driver::values(),
         acts: names(&ACTS),
         tools: names(&TOOLS),
@@ -939,6 +959,7 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::NoSuchEntryKind { name } => {
             format!("the line names the kind of entries {name}, but tree.toml beside the flows has no kind {name}")
         }
+        F::InvalidMessagesTask => "the line may have one unconditional read-only messages task before ending, watching both queues and writing only its answer".to_string(),
         F::ReadsOnlyAndTestsOnly => {
             "the line says its agents change only the project's tests, and that they only read, which changes no file"
                 .to_string()
@@ -965,19 +986,16 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::MissingPlaceholder { placeholder } => format!("this must hold {placeholder}"),
         F::AsksWithNoAnswer { block } => {
             format!(
-                "the cell writes {block}, its questions, but does not watch them: the owner's answer would run no cell"
+                "the cell writes {block}, its questions, and no cell of its line watches them: the owner's answer would run no cell"
             )
         }
         F::AsksAndCannotBeSpokenTo { block } => {
             format!(
-                "the cell writes {block}, its questions, but watches no words of its own: the owner's words about its question would reach no cell"
+                "the cell writes {block}, its questions, and no cell of its line that watches them watches the owner's messages: the owner's words about its question would reach no cell"
             )
         }
         F::NotItsOwn { block } => {
-            format!("the cell writes {block}, a block of the owner's answers or words that is not its own")
-        }
-        F::SpokenToAndAsksNothing { block } => {
-            format!("the cell writes {block}, its words with the owner, but asks the owner nothing")
+            format!("the cell writes {block}, a block of the owner's answers that is not its own")
         }
         F::VerdictOfDialogues { verdict, dialogues } => format!(
             "the cell hands in {verdict}, its verdict, and judges in {}, so its points could go in more than one",
@@ -1021,7 +1039,7 @@ fn words(what: &FaultKind, field: &str) -> String {
             format!("{block} is given as its open and newly answered questions, but is no cell's questions")
         }
         F::CannotBeAskedIn { cell } => format!(
-            "the engine cannot ask in {cell}: it must be an agent's cell, on a line that may change the work, with words of its own"
+            "the engine cannot ask in {cell}: it must be an agent's cell, on a line that may change the work, that takes its line's owner messages"
         ),
         F::CannotAskHowToSplit { question } => format!(
             "the cell names {question} as the question in which it asks how its work is to be split, but only an \
@@ -1032,6 +1050,10 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::PartInSection { name } => {
             format!("a section of the card names {name}, a part the page shows of every work, and draws only data")
         }
+        F::ConversationOnCard { block } => format!(
+            "the card names {block}, which the engine writes from the item's conversation: the page shows it there, as \
+             messages, and never on the card"
+        ),
         F::NoSuchCardPart { name } => {
             let parts: Vec<&str> = flow::CardPart::ALL.iter().map(|part| part.name()).collect();
             format!(

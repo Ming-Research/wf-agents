@@ -15,6 +15,7 @@ fn a_persons_write_is_kept_with_its_content_and_the_first_cell_is_given_its_task
         matters: true,
         value: None,
         said_to: None,
+        exchange: None,
         empty: false,
         at,
     };
@@ -49,6 +50,7 @@ fn a_write_from_outside_is_kept_as_the_outside_wrote_it() {
         matters: false,
         value: None,
         said_to: None,
+        exchange: None,
         empty: false,
         at,
     };

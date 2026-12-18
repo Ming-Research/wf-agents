@@ -716,6 +716,7 @@ fn written_and_paused(versions: u64) -> Records {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(3 * n + 1),
         });
         for (paused, at) in [(true, 3 * n + 2), (false, 3 * n + 3)] {
@@ -747,6 +748,7 @@ fn read_for_one_more(mut records: Records) -> [u64; 3] {
         value: None,
         empty: false,
         said_to: None,
+        exchange: None,
         at,
     });
     let before = decide::entries_read();
@@ -821,6 +823,7 @@ fn ask_and_answer(records: &mut Records, n: u64) -> Seq {
         value: None,
         empty: false,
         said_to: None,
+        exchange: None,
         at: written,
     });
     written
@@ -927,6 +930,7 @@ fn a_block_a_run_wrote_twice_is_numbered_with_the_runs_place_once() {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(1),
         }]
         .into(),

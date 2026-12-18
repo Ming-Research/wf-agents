@@ -1,20 +1,15 @@
 // The pages of what grows with a work that the engine gives a page at a time, worked out of the whole as the engine
-// works them out: a block's versions that hold something, a cell's words, one run in full, and a part of the work's
-// history. Made-up data and the tests answer by these as the engine does. Pure.
+// works them out: a block's versions that hold something, one run in full, and a part of the work's history. Made-up data and the tests answer by these as the engine does. Pure.
 
 import {
   type Block,
-  byAPerson,
   type Earlier,
   type HaltRow,
   type RunPage,
   type Step,
   type StepsPart,
-  TALK_PAGE,
   type Version,
   type VersionsPart,
-  type WordsAsked,
-  type WordsPart,
   type WorkPage,
 } from '../works-api';
 import { PART_RUNS } from './history-parts';
@@ -30,26 +25,6 @@ export function versionsPartOf(versions: Version[], before?: number, count = VER
   const holding = versions.filter((v) => !v.empty && (before === undefined || v.number < before));
   const from = Math.max(0, holding.length - count);
   return { versions: holding.slice(from), earlier: from };
-}
-
-/// Whether a version of a cell's words is a message of the item's conversation: a person's words that say something,
-/// or the cell's reply, as the engine's one definition of a reply says.
-export const isMessage = (v: Version): boolean => v.reply === true || (!v.empty && byAPerson(v.by));
-
-/// The page of a cell's words, out of the block's versions in the order written and what each holds: its latest
-/// messages among the versions numbered below `before`, at most `count` of them, how many messages the words hold, and
-/// how many come before those given.
-export function wordsPartOf(versions: Version[], content: (number: number) => string, asked: WordsAsked = {}): WordsPart {
-  const all = versions.filter(isMessage);
-  const below = all.filter((v) => asked.before === undefined || v.number < asked.before);
-  // default: a page with no count asked for holds as many messages as a page of a talk.
-  const count = asked.count ?? TALK_PAGE;
-  const first = Math.max(0, below.length - count);
-  return {
-    versions: below.slice(first).map((version) => ({ version, content: content(version.number) })),
-    messages: all.length,
-    earlier: first,
-  };
 }
 
 /// The new sessions each run began, by the run's number, as the engine gives them with each run (`RunPage`). A session

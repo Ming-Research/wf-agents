@@ -203,6 +203,8 @@ pub enum Waited {
     /// A cell after this one has sent it back, this many times in a row, and so would the next run be: the owner
     /// lets it go on or cancels the work. `by` is the sender whose row reached the limit.
     Limit { runs: u32, by: CellId },
+    /// Another paid delivery needs the owner or overseer to let this exchange go on.
+    Exchange { runs: u32, wait: crate::ExchangeWait },
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, no call among them a
     /// request that was new, nor a verified disposition made, and it would be entered again for their results: the
     /// owner lets it go on or cancels the work.
@@ -567,11 +569,19 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         }
         // A question the cell waits for holds the work at the cell until it is answered, and the results of its calls
         // until they are in: the cell is entered meanwhile only for the owner turning to it, and no later cell runs.
-        let (because, mut on) = walk.entering(i);
+        let (mut because, mut on) = walk.entering(i);
+        // Owner input and independent work can still run. No such run
+        // receives the withheld prefix, and it stays due until consumed.
+        let stopped = walk.exchange_wait(cell);
+        if stopped.is_some() {
+            let messages = flow.line_input(&cell.id, false);
+            because.retain(|why| !matches!(why, Cause::Changed { block,.. } if Some(block)==messages));
+        }
         // A precondition that does not hold holds the work at its cell whether or not something new runs the cell: a
         // gate guards what comes after it as much as its own cell.
         on.extend(gates);
         if because.is_empty() {
+            on.extend(stopped);
             if on.is_empty() {
                 continue;
             }
@@ -579,6 +589,7 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         }
         on.extend(walk.at_limit(cell, &because));
         if !on.is_empty() || !held.is_empty() {
+            on.extend(stopped);
             return wait(on);
         }
         // A pause holds back the run, unless it is for a note a person wrote or the owner's words to the cell:
@@ -1004,7 +1015,16 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
             (name.to_string(), asked)
         })
         .collect();
+    // Paused as the run began, and since, and run by the owner's messages to its line and by no note a person wrote,
+    // which is all a pause lets run then: the round replies to them and changes nothing (decision
+    // a-paused-work-holds-an-answer-and-answers-messages).
+    let paused_for_messages = began_while_paused(ix.paused_since(), r.started.at)
+        && ran_by.iter().any(|b| flow.is_words(b))
+        && !ran_by.iter().any(|b| flow.is_note(b));
     Told {
+        owner_messages: flow.line_input(&r.started.cell, true).cloned(),
+        agent_messages: flow.line_input(&r.started.cell, false).cloned(),
+        paused_for_messages,
         ran_by,
         points,
         woken_to_judge,
@@ -1015,34 +1035,20 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
     }
 }
 
-/// The cell of these, the cells of one line that count, that the line has reached: the one with a run neither finished
-/// nor abandoned, the one whose run started last where more than one has; with none, the one the work waits or stalls
-/// at; else the one whose run started last; none where no run of any of them started and the work stands at none of
-/// them, which the caller answers as it needs (design document `data-and-context`, 32). Which cells count, as those the
-/// owner's words run, the caller says.
+/// The receiver among the cells on a line. A cell must have run and still meet its condition and
+/// preconditions. Prefer an open run, then a cell waiting for an answer or a call, then the last run.
+/// This reads only the line, so choosing a receiver never needs to make a scheduling decision.
 pub fn reached(flow: &Flow, records: &Records, cells: &[CellId]) -> Option<CellId> {
-    records.with_index(|index, checked, _| {
+    records.with_index(|index, _, _| Walk::new(flow, Indexed::new(records, index)).reached(cells))
+}
+
+/// Whether the message at this place of the line's input of agents' messages, `block`, waits for the exchange it
+/// belongs to to be let go on, its line's cell having reached its limit of runs in it; false of a cell the flow does
+/// not have, and of a version that is no agent's message.
+pub fn exchange_at_limit(flow: &Flow, records: &Records, cell: &CellId, block: &BlockId, at: Seq) -> bool {
+    records.with_index(|index, _, _| {
         let walk = Walk::new(flow, Indexed::new(records, index));
-        let ix = walk.ix();
-        let open = ix.open().filter(|r| cells.contains(&r.started.cell));
-        if let Some(run) = open.max_by_key(|r| r.started.at) {
-            return Some(run.started.cell.clone());
-        }
-        let decision = match checked.result().clone() {
-            Err(fault) => Decision::Fault(fault),
-            Ok(()) => decide_on(&walk, Room::FREE),
-        };
-        let at = match decision {
-            Decision::Wait { at, .. } | Decision::Stalled { at, .. } => Some(at),
-            _ => None,
-        };
-        if let Some(at) = at.filter(|at| cells.contains(at)) {
-            return Some(at);
-        }
-        (cells.iter())
-            .filter_map(|cell| ix.runs_of(cell).next_back())
-            .max_by_key(|r| (r.started.at, r.started.run))
-            .map(|r| r.started.cell.clone())
+        (flow.place(cell)).is_some_and(|i| walk.exchange_at_limit(&flow.cells()[i], block, at))
     })
 }
 
@@ -1255,6 +1261,15 @@ pub fn paused(records: &Records) -> bool {
 /// pause.
 pub fn pause(records: &Records) -> Option<&Pause> {
     latest_pause(records).filter(|p| p.paused)
+}
+
+/// Whether a run that began at the place `began` began while the pause that stands now was already made, `since` being
+/// where the stretch of pauses that holds the work began ([`Records::paused_since`]): a pause made again while the work
+/// stays paused, as one that gives a new reason, leaves that place as it was. Such a run is there to reply to the
+/// owner's messages to its line, is told so, and changes nothing; a run begun before the pause finishes the work it
+/// began (decision a-paused-work-holds-an-answer-and-answers-messages).
+pub fn began_while_paused(since: Option<Seq>, began: Seq) -> bool {
+    since.is_some_and(|since| since < began)
 }
 
 /// The latest of the work's pauses and lettings on, the last of the list where two share a place, as the index kept of
@@ -1771,6 +1786,41 @@ impl<'a> Walk<'a> {
             .collect()
     }
 
+    fn reached(&self, cells: &[CellId]) -> Option<CellId> {
+        let ix = self.ix();
+        let ready = |cell: &CellId| {
+            self.flow.place(cell).filter(|&i| {
+                !self.flow.messages_only(cell)
+                    && self.applies(i)
+                    && self.flow.cells()[i]
+                        .requires
+                        .iter()
+                        .all(|key| self.keeping(key, i).is_empty())
+            })
+        };
+        let open = ix
+            .open()
+            .filter(|r| cells.contains(&r.started.cell) && ready(&r.started.cell).is_some());
+        if let Some(run) = open.max_by_key(|r| r.started.at) {
+            return Some(run.started.cell.clone());
+        }
+        let mut last = None;
+        for cell in cells {
+            let Some(run) = ix.runs_of(cell).next_back() else {
+                continue;
+            };
+            let Some(i) = ready(cell) else { continue };
+            if !ix.held(cell).is_empty() || !self.owed(i).1.is_empty() {
+                return Some(cell.clone());
+            }
+            let start = run.started;
+            if last.is_none_or(|prior: &crate::Started| (start.at, start.run) > (prior.at, prior.run)) {
+                last = Some(start);
+            }
+        }
+        last.map(|r| r.cell.clone())
+    }
+
     /// Whether the condition of the cell at this place is met: every key of it holds; with none it always is.
     pub(crate) fn applies(&self, i: usize) -> bool {
         (self.flow.cells()[i].applies.iter()).all(|key| self.keeping(key, i).is_empty())
@@ -1888,7 +1938,39 @@ impl<'a> Walk<'a> {
     /// The version of the block the cell consumed: of its runs that finished dealing with the block, the latest
     /// version one of them was told of; `None` where none did (design document `data-and-context`, 9).
     pub(crate) fn consumed(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
-        self.ix().consumed(cell, block)
+        self.readers(cell, block)
+            .iter()
+            .filter_map(|id| self.ix().consumed(id, block))
+            .max()
+    }
+
+    // A line's cells share just its incoming queues. Ordinary work and formal dialogues
+    // still belong to the individual cell.
+    fn readers<'b>(&'b self, cell: &'b CellId, block: &BlockId) -> &'b [CellId] {
+        match self.flow.receivers(block) {
+            Some(cells) => cells,
+            None => std::slice::from_ref(cell),
+        }
+    }
+
+    fn receives(&self, cell: &CellId, block: &BlockId) -> bool {
+        let Some(cells) = self.flow.receivers(block) else {
+            return true;
+        };
+        // Only the delivery of previously accepted input can use a messages task.
+        // The public choice of a recipient always uses the ordinary cells alone.
+        let selected = self.reached(cells);
+        let receiving = selected
+            .as_ref()
+            .or_else(|| cells.iter().find(|id| self.flow.messages_only(id)));
+        if receiving != Some(cell) {
+            return false;
+        }
+        // Only the owner can turn to a paused cell or one waiting for an answer or a call.
+        self.flow.is_words(block)
+            || (!self.paused()
+                && self.ix().held(cell).is_empty()
+                && self.ix().owed(cell).iter().all(|c| self.ix().done(c.halt)))
     }
 
     /// The version of the block the cell last worked from: the latest of the one it consumed, one a run of it wrote,
@@ -1920,13 +2002,18 @@ impl<'a> Walk<'a> {
     /// for, among those that can change the block's meaning.
     pub(crate) fn new_versions(&self, cell: &CellId, block: &BlockId) -> (Option<Seq>, impl Iterator<Item = Raw<'a>>) {
         let was = self.consumed(cell, block);
-        let new = (self.ix().block(block).into_iter()).flat_map(move |b| {
-            (self.ix().candidates_between(b, 0, b.count()).rev())
-                .map(move |k| (k, self.ix().raw(b, k)))
-                .take_while(move |(_, v)| Some(v.at) > was)
-                .filter(move |(k, v)| self.changes_for(cell, block, b, *k, v))
-                .map(|(_, v)| v)
-        });
+        let new = self
+            .ix()
+            .block(block)
+            .filter(|_| self.receives(cell, block))
+            .into_iter()
+            .flat_map(move |b| {
+                (self.ix().candidates_between(b, 0, b.count()).rev())
+                    .map(move |k| (k, self.ix().raw(b, k)))
+                    .take_while(move |(_, v)| Some(v.at) > was)
+                    .filter(move |(k, v)| self.changes_for(cell, block, b, *k, v))
+                    .map(|(_, v)| v)
+            });
         (was, new)
     }
 
@@ -1943,12 +2030,163 @@ impl<'a> Walk<'a> {
         (was, new)
     }
 
+    /// Read the finishes on one line backwards, including a supposed finish.
+    /// Count each batch just once per sender. A tool continuation is not progress.
+    fn exchange_runs(&self, block: &BlockId, versions: Versions<'a>, pair: &crate::Exchange, limit: u32) -> u32 {
+        let ix = self.ix();
+        let released = ix.exchange_release(pair);
+        let mut histories: Vec<_> = self
+            .flow
+            .receivers(block)
+            .expect("a line input")
+            .iter()
+            .map(|id| ix.finished_of(id).rev().peekable())
+            .collect();
+        let mut count = 0;
+        while count < limit {
+            let last = histories
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(k, history)| history.peek().map(|f| (f.finish.at, k)))
+                .max();
+            let Some((at, k)) = last else { break };
+            if Some(at) <= released {
+                break;
+            }
+            let fin = histories[k].next().expect("the latest finish");
+            let start = fin.run.started;
+            let consumed = |b: &BlockId| match &fin.finish.dealt_with {
+                Some(names) => names.contains(b),
+                None => start.basis.contains_key(b),
+            };
+            let owner = |b: &BlockId| self.flow.is_words(b) && consumed(b);
+            if ix.put_in_of(start.run).any(|p| owner(&p.block)) {
+                break;
+            }
+            // A message of the pair put into the run's round while it was under way reached the line as one it began
+            // with does (design document `data-and-context`, 45).
+            let put = consumed(block)
+                && ix.put_in_of(start.run).any(|p| {
+                    let k = ix.first_from(versions, p.version);
+                    p.block == *block && k < versions.count() && ix.raw(versions, k).exchange == Some(pair)
+                });
+            let mut continuation = false;
+            let mut progress = false;
+            let mut received = false;
+            let mut intervened = false;
+            for cause in &start.because {
+                match cause {
+                    Cause::Results { .. } => continuation = true,
+                    Cause::Changed { block: b, was, .. } if b == block => {
+                        continuation = true;
+                        if consumed(b)
+                            && let Some(through) = ix.told(&fin.run, b)
+                        {
+                            let from = match was {
+                                None => 0,
+                                Some(at) => ix.first_from(versions, *at) + 1,
+                            };
+                            let end = ix.first_from(versions, through);
+                            received = (from..=end).any(|k| ix.raw(versions, k).exchange == Some(pair));
+                        }
+                    }
+                    Cause::Changed { block: b, .. } if owner(b) => intervened = true,
+                    Cause::Changed {
+                        block: b,
+                        behind: false,
+                        ..
+                    } if consumed(b) => progress = true,
+                    _ => {}
+                }
+            }
+            if intervened {
+                break;
+            }
+            // A run that began for progress of the line's own ends the exchange before it: only what was put into it
+            // counts.
+            if progress && !continuation {
+                count += u32::from(put);
+                break;
+            }
+            count += u32::from(received || put);
+        }
+        count
+    }
+
+    /// Whether the exchange the agent's message at this place belongs to is at the cell's limit, so that the message
+    /// waits for the owner or the overseer to let the exchange go on, given to no round, not even one under way.
+    fn exchange_at_limit(&self, cell: &Cell, block: &BlockId, at: Seq) -> bool {
+        let ix = self.ix();
+        let Some(versions) = ix.block(block) else {
+            return false;
+        };
+        let k = ix.first_from(versions, at);
+        if k >= versions.count() {
+            return false;
+        }
+        let Some(pair) = ix.raw(versions, k).exchange else {
+            return false;
+        };
+        self.exchange_runs(block, versions, pair, cell.limit) >= cell.limit
+    }
+
+    /// The exclusive end of the prefix this cell may acquire. Split a batch
+    /// before a blocked sender, even if the earlier sender still has room.
+    fn prefix(&self, cell: &Cell, block: &BlockId, versions: Versions<'a>) -> (usize, Option<Waited>) {
+        let ix = self.ix();
+        let start = match self.consumed(&cell.id, block) {
+            Some(at) => ix.first_from(versions, at) + 1,
+            None => 0,
+        };
+        let end = (start + cell.told_at_most[block].get() as usize).min(versions.count());
+        if !self.flow.is_words(block) {
+            let mut counted = BTreeMap::new();
+            for k in start..end {
+                let v = ix.raw(versions, k);
+                let pair = v.exchange.expect("an agent message carries both roles");
+                let runs = *counted
+                    .entry(pair)
+                    .or_insert_with(|| self.exchange_runs(block, versions, pair, cell.limit));
+                if runs >= cell.limit {
+                    let wait = crate::ExchangeWait {
+                        pair: pair.clone(),
+                        version: v.at,
+                    };
+                    return (k, (k == start).then_some(Waited::Exchange { runs, wait }));
+                }
+            }
+        }
+        (end, None)
+    }
+
+    fn exchange_wait(&self, cell: &Cell) -> Option<Waited> {
+        let block = self.flow.line_input(&cell.id, false)?;
+        let versions = self.ix().block(block)?;
+        if !self.receives(&cell.id, block) {
+            return None;
+        }
+        self.prefix(cell, block, versions).1
+    }
+
     /// The version the cell's run starts from, and is told of, of each block that runs it or that it may write: the
     /// latest; but of a block the cell takes as a queue ([`Cell::told_at_most`]) where more of its versions are new to
     /// the cell than the bound, the last of the earliest so many, so that the run consumes only those and the rest stay
     /// new (design document `data-and-context`, 8).
     fn basis(&self, cell: &Cell) -> BTreeMap<BlockId, Option<Seq>> {
         let told = |b: &BlockId| {
+            if self.flow.receivers(b).is_some() {
+                let versions = self.ix().block(b)?;
+                if !self.receives(&cell.id, b) {
+                    return None;
+                }
+                // Each write is a fresh entry from outside. Take only the oldest pending prefix,
+                // without walking the rest of a long queue or repeating a completed delivery.
+                let (end, wait) = self.prefix(cell, b, versions);
+                if wait.is_some() {
+                    return None;
+                }
+                return (end > 0).then(|| self.ix().raw(versions, end - 1).at);
+            }
             let queued = cell.told_at_most.get(b).and_then(|most| {
                 let (_, new) = self.new_to(&cell.id, b);
                 let most = most.get() as usize;
@@ -2077,8 +2315,10 @@ impl<'a> Walk<'a> {
     /// Where the work waits at the cell at this place for preconditions alone, and the cells that write what they need
     /// have all never run, what it waits for is not at that cell but before it: the first cell that applies and has
     /// never run, none of whose blocks that run it has a version, which a person or a source outside the work can write.
-    /// The work waits at it for the first version of each such block. None where the work waits for anything else, where
-    /// a cell that writes a precondition has run, or where no such cell stands before this one.
+    /// A line's messages is no such block: a message asks the line to answer, not to do its work, and reaches it only once
+    /// the line has joined the work (principle who-takes-part-can-be-spoken-to), so the work never waits for one. The work waits at it for the first version of each such block.
+    /// None where the work waits for anything else, where a cell that writes a precondition has run, or where no such
+    /// cell stands before this one.
     fn not_begun(&self, i: usize, on: &[Waited]) -> Option<Decision> {
         if self.ix().open().next().is_some() {
             return None;
@@ -2102,6 +2342,7 @@ impl<'a> Walk<'a> {
                 return None;
             }
             let on: Vec<Waited> = (cell.runs_on.iter())
+                .filter(|block| self.flow.receivers(block).is_none())
                 .filter_map(|block| {
                     let by: Vec<Maker> = (self.makers(&[block]).into_iter())
                         .filter(|maker| !matches!(maker, Maker::Cell { .. }))
@@ -2290,11 +2531,16 @@ impl<'a> Walk<'a> {
         // The latest version of the block a run of the cell that was not abandoned was told of: of those that
         // finished, as the index keeps it, and of those still open.
         let seen = |block: &BlockId| {
+            let readers = self.readers(cell, block);
             let open = (self.ix().open())
-                .filter(|r| &r.started.cell == cell)
+                .filter(|r| readers.contains(&r.started.cell))
                 .filter_map(|r| self.ix().told(&r, block))
                 .max();
-            self.ix().seen(cell, block).max(open)
+            readers
+                .iter()
+                .filter_map(|id| self.ix().seen(id, block))
+                .max()
+                .max(open)
         };
         // A question asked on what a run of the cell was told holds the work only while nothing reaches the cell from
         // before it or from outside the work after that: such an input may answer or undo the question, and the cell
@@ -2306,7 +2552,7 @@ impl<'a> Walk<'a> {
         let released = !held.is_empty()
             && (because.iter()).any(|cause| {
                 matches!(cause, Cause::Changed { block, .. }
-                    if !self.flow.interrupts(block) && self.came_after(i, block, seen(block)))
+                    if self.flow.receivers(block).is_none() && !self.flow.interrupts(block) && self.came_after(i, block, seen(block)))
             });
         if !open.is_empty() || (!held.is_empty() && !released) {
             let results = open.is_empty() && !calls.is_empty();
@@ -2437,7 +2683,10 @@ impl<'a> Walk<'a> {
     /// after the start of its latest run that finished dealing with something, or with none after the start of its
     /// first run, after the version the cell consumed, and before `before`. A cell with no record and one with a record
     /// so both count it until a run of it finishes, whatever runs were abandoned since. A cell no run of which has
-    /// started has not run, and answers no one: a work added paused begins nothing.
+    /// started has not run, and answers no one: a work added paused begins nothing. Of the owner's messages to the
+    /// cell's line, one that a run of the cell that began during the pause that stands, and finished, was given counts
+    /// no more: such a run replied to it before its return was taken, and the line does what it asks once the work is
+    /// let on (decision a-paused-work-holds-an-answer-and-answers-messages).
     fn for_a_note(&self, i: usize, because: &[Cause], before: Option<Seq>) -> bool {
         let cell = &self.flow.cells()[i];
         let earlier = |at: Seq| before.is_none_or(|before| at < before);
@@ -2453,6 +2702,18 @@ impl<'a> Walk<'a> {
                 _ => return false,
             },
         };
+        // The latest version of the owner's messages a run of the cell that began during the pause that stands and
+        // finished was given: the driver takes the return of such a run only once the line replied to what it was given.
+        // A run that ended asking for calls, as for the `conversation` that replies, was taken before any reply.
+        let paused_since = self.ix().paused_since();
+        let answered = |block: &BlockId| {
+            (self.ix().finished_of(&cell.id).rev())
+                .take_while(|f| f.run.started.at > since)
+                .filter(|f| earlier(f.finish.at) && began_while_paused(paused_since, f.run.started.at))
+                .filter(|f| self.ix().halts_of(f.run.started.run).next().is_none())
+                .filter_map(|f| self.ix().told(&f.run, block))
+                .max()
+        };
         let owners = |block: &BlockId, was: Option<Seq>| {
             // Only a note a person wrote and the owner's words are theirs: no version of another block is read for it.
             if !(self.flow.is_note(block) || self.flow.is_words(block)) {
@@ -2461,10 +2722,14 @@ impl<'a> Walk<'a> {
             let Some(b) = self.ix().block(block) else {
                 return false;
             };
+            let after = match self.flow.is_words(block) {
+                true => was.max(answered(block)),
+                false => was,
+            };
             (0..b.count())
                 .rev()
                 .map(|k| (k, self.ix().raw(b, k)))
-                .take_while(|(_, v)| v.at > since && Some(v.at) > was)
+                .take_while(|(_, v)| v.at > since && Some(v.at) > after)
                 .any(|(k, v)| {
                     let theirs = (self.flow.is_note(block) && v.outsider == Some(Outsider::Person))
                         || (self.flow.is_words(block) && v.by.is_none());

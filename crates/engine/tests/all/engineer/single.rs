@@ -884,49 +884,6 @@ fn the_design_review_s_points_on_the_research_s_plan_run_the_research_and_its_an
     assert_eq!(w.round().1, "P2", "the review against the tree judges the plan next");
 }
 
-#[test]
-fn a_write_of_a_cell_s_words_holds_nothing_by_the_answer_kept_not_by_the_words_handed_in() {
-    let mut w = W::started();
-    w.hands_in("S1", &[("place", None)], Vec::new());
-    w.hands_in("R0", &[("tree_entries", None)], Vec::new());
-    let (run, _) = w.round();
-    let names = w.told(run, "R1");
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let plan = [
-        ("deep_needed", Some("no")),
-        ("plan_owner", None),
-        ("plan_agent", None),
-        ("acceptance", None),
-        ("r1_words", None),
-    ];
-    let mut came = w.read("R1", &names, &plan);
-    for h in came.writes.iter_mut().filter(|h| h.block.as_str() == "r1_words") {
-        h.content = " \n".to_string();
-    }
-    w.on(Event::Returned {
-        run,
-        came,
-        spent: Spent::NOTHING,
-    });
-    let finished = (w.work.records.finished.iter())
-        .find(|f| f.run == run)
-        .expect("the run finished");
-    let at = finished.at;
-    let kept = w
-        .work
-        .contents
-        .get(&("r1_words".into(), at))
-        .expect("the entry is kept");
-    assert!(
-        !kept.trim().is_empty(),
-        "the entry has the reply's words around the handed in ones: {kept:?}"
-    );
-    let write = (finished.writes.iter())
-        .find(|x| x.block.as_str() == "r1_words")
-        .expect("written");
-    assert!(!write.empty, "the entry kept holds something");
-}
-
 /// The version of the block the run started from, where the block had one.
 fn started_from(w: &W, run: RunId, block: &str) -> Option<decide::Seq> {
     let started = (w.work.records.started.iter())

@@ -75,6 +75,9 @@ pub struct OutlinedCell {
     pub title: String,
     /// The line an agent's cell runs in; an engine's cell has none.
     pub line: Option<String>,
+    /// Only a messages task narrows the permissions of its line. Older cells use the line's rules.
+    #[serde(default)]
+    pub messages_only: bool,
     /// An agent runs it; else the engine's own act does.
     pub agent: bool,
     /// Each block it is given, in the order it is given them.
@@ -172,6 +175,7 @@ impl Outline {
                 id: spec.id.clone(),
                 title: spec.title.clone(),
                 line: spec.line.clone(),
+                messages_only: flow.flow.messages_only(&spec.id),
                 agent: spec.kind == Kind::Agent,
                 given: (spec.given.iter())
                     .map(|g| OutlinedGiven {

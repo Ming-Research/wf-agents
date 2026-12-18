@@ -1,10 +1,11 @@
-# What of what ran the round it has dealt with: the names of the blocks its message gives under "Why you are run",
-# which the engine checks against those the cell watches.
+# What of what ran the round, or was put into it while it ran, it has dealt with: the names of the blocks its message
+# gives under "Why you are run" or puts in, which the engine checks against those the cell watches.
 required = true
 told = "alone"
 words = '''
-In `dealt_with`, list each thing that ran you that you have dealt with, and leave out the ones you have not. Nothing
-else goes there. If a question you wait for stops you, leave out what you could not finish, all of it if need be.'''
+In `dealt_with`, list each thing that ran you, or was said to you while you ran, that you have dealt with, and leave out
+the ones you have not. Nothing else goes there. If a question you wait for stops you, leave out what you could not
+finish, all of it if need be.'''
 
 [shape]
 type = "array"

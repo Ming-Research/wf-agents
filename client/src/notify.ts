@@ -42,6 +42,8 @@ export function actionOf(ends: Ends): string {
       return ENDS_WORDS.answer.action;
     case 'goOn':
       return ENDS_WORDS.goOn.action;
+    case 'releaseExchange':
+      return ENDS_WORDS.releaseExchange.action;
     case 'letGo':
       return ENDS_WORDS.letGo.action;
     case 'write':

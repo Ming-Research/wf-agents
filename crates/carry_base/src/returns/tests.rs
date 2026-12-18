@@ -1,8 +1,8 @@
-//! The reading of a return, on a small flow laid out one thing to a file: an agent cell, `write`, which watches what
-//! people ask for (`request`), its own words with the owner (`write_words`) and its own questions (`write_questions`),
-//! and writes the plan, a choice `ok` it hands in every time, its words and its questions, and may ask for one tool,
-//! `query`; and the merge after it, which `ok` runs, so that the work does not end with a run of `write`. What is
-//! written beside the flows is the repository's own.
+//! The reading of a return, on a small flow laid out one thing to a file: an agent cell, `write`, on the line
+//! `engineer`, which watches what people ask for (`request`), its own questions (`write_questions`) and its line's owner
+//! messages (`engineer_owner_messages`), and writes the plan, a choice `ok` it hands in every time and its questions,
+//! and may ask for one tool, `query`; and the merge after it, which `ok` runs, so that the work does not end with a run
+//! of `write`. What is written beside the flows is the repository's own.
 
 mod adversarial;
 mod checks;
@@ -35,14 +35,14 @@ kind = "agent"
 effort = "high"
 line = "engineer"
 task = "Write the plan from the request."
-watches = ["request", "write_questions", "write_words"]
-outputs = ["plan", "ok", "write_words", "write_questions"]
+watches = ["request", "write_questions", "engineer_owner_messages"]
+outputs = ["plan", "ok", "write_questions"]
 must_write = ["ok"]
 
 [kinds]
 request = "latest"
 write_questions = "all"
-write_words = "all"
+engineer_owner_messages = { new_entries = 3 }
 "#;
 
 const MERGE: &str = r#"
@@ -68,9 +68,8 @@ fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compiled {
         ("blocks/ok.toml", "values = [\"yes\", \"no\"]\nshown = true\n"),
         ("../data/request.toml", "from = \"owner\"\n"),
         (
-            "../data/of_a_cell/words.toml",
-            "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n\
-             [writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+            "../data/of_a_line/owner_messages.toml",
+            include_str!("../../../../flow/data/of_a_line/owner_messages.toml"),
         ),
         (
             "../data/of_a_cell/questions.toml",
@@ -105,7 +104,7 @@ fn compiled(flow: &str, write: &str, more: &[(&str, &str)]) -> Compiled {
     };
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = flow::Has {
-        sources: names(&["answer", "words"]),
+        sources: names(&["answer", "conversation"]),
         acts: names(&["merge"]),
         tools: names(&["query"]),
         ..Default::default()
@@ -161,7 +160,7 @@ fn what_the_cell_watches_and_its_tools_are_those_of_the_flow() {
     let flow = flow();
     let write = cell(&flow);
     let watches: Vec<&str> = write.watches.iter().map(|w| w.name.as_str()).collect();
-    assert_eq!(watches, ["request", "write_questions", "write_words"]);
+    assert_eq!(watches, ["request", "write_questions", "engineer_owner_messages"]);
     assert_eq!(write.tools, ["query"]);
     assert_eq!(write.must_write, [BlockId::from("ok")]);
 }
@@ -180,53 +179,35 @@ fn a_block_named_as_written_with_its_meaning_unchanged_runs_no_cell() {
     assert_eq!(read(&r), Ok(expected));
 }
 
-// Whether the owner's words ran the round, and so whether a return that names them owes an answer, is what the run's
-// check knows from the records (crate `decide`, `NotAnswered`); the reading only says what the return named.
+// Whether the line replied to the owner's messages a return names is what the driver knows from the item's
+// conversation (`Unmet::NotReplied`); the reading only says what the return named.
 #[test]
-fn a_return_that_names_the_owners_words_is_read_as_naming_them_and_leaves_their_answer_to_the_run_s_check() {
-    let flow = flow();
-    let read = |r: &Value| came(r, &flow, cell(&flow), &beside()).expect("it is read").came;
+fn a_return_that_names_the_lines_owner_messages_is_read_as_naming_them_and_leaves_the_reply_to_the_driver() {
     let mut r = work();
-    r["outcome"]["dealt_with"] = json!(["request", "write_words"]);
-    let came = read(&r);
+    r["outcome"]["dealt_with"] = json!(["request", "engineer_owner_messages"]);
+    let came = read(&r).expect("it is read");
     assert_eq!(came.found, []);
-    assert_eq!(came.dealt_with, Some(vec!["request".into(), "write_words".into()]));
-    // Whatever it writes in the words, or not, it is read the same: it is the run's check that finds no answer.
-    r["outcome"]["outputs"]["write_words"] = json!("  ");
-    assert_eq!(read(&r).found, []);
-    r["outcome"]["outputs"]["write_words"] = json!("Done as you said.");
-    assert_eq!(read(&r).found, []);
-}
-
-// The answer to the owner is handed in as any block, in the cell's own words, and its words are kept as written; the
-// engine makes them the cell's answer in the words of their file as its run finishes (crate `engine`, `spoken::entry`).
-#[test]
-fn an_answer_to_the_owner_is_a_block_handed_in_under_the_record_s_name() {
-    let mut r = work();
-    r["outcome"]["dealt_with"] = json!(["request"]);
-    r["outcome"]["outputs"]["write_words"] = json!("By first name.");
-    let mut expected = worked();
-    expected
-        .writes
-        .push(handed("write_words", "By first name.", true, None));
-    assert_eq!(read(&r), Ok(expected));
+    assert_eq!(
+        came.dealt_with,
+        Some(vec!["request".into(), "engineer_owner_messages".into()])
+    );
 }
 
 // What a cell may write is its outputs, and nothing else: a block that is not among them is sent back, a cell's
-// questions and its words as any other, and none of it is taken, no question kept nor answer written.
+// questions and its line's owner messages as any other, and none of it is taken, no question kept nor message written.
 #[test]
 fn a_block_that_is_not_among_the_cell_s_outputs_is_found_the_questions_and_the_record_alike() {
     // The cell writes neither: both are still the flow's, written by their sources, and given to it.
     let narrow = compiled(
         FLOW,
         &WRITE.replace(
-            r#"outputs = ["plan", "ok", "write_words", "write_questions"]"#,
+            r#"outputs = ["plan", "ok", "write_questions"]"#,
             r#"outputs = ["plan", "ok"]"#,
         ),
         &[],
     );
     let mut r = work();
-    r["outcome"]["outputs"]["write_words"] = json!("By first name.");
+    r["outcome"]["outputs"]["engineer_owner_messages"] = json!("By first name.");
     r["outcome"]["outputs"]["write_questions"] = json!([
         {"name": "which", "waits": true, "recommends": 1, "ask": "Which name?",
             "options": [{"does": "first name", "follows": "warmer"}]},
@@ -234,14 +215,15 @@ fn a_block_that_is_not_among_the_cell_s_outputs_is_found_the_questions_and_the_r
     r["outcome"]["outputs"]["nowhere"] = json!("x");
     let came = came(&r, &narrow, cell(&narrow), &beside()).expect("it is read").came;
     let not = |block: &str| Unmet::NotAnOutput { block: block.into() };
-    assert_eq!(came.found, [not("nowhere"), not("write_questions"), not("write_words")]);
+    let found = [not("engineer_owner_messages"), not("nowhere"), not("write_questions")];
+    assert_eq!(came.found, found);
     assert_eq!(came.writes, worked().writes);
     assert!(came.said.questions.is_empty(), "{:?}", came.said);
-    // The cell that writes them takes them.
+    // The cell that writes its questions takes them; the owner's messages no cell writes.
     let came = read(&r).expect("it is read");
-    assert_eq!(came.found, [not("nowhere")]);
+    assert_eq!(came.found, [not("engineer_owner_messages"), not("nowhere")]);
     assert_eq!(came.said.questions.len(), 1);
-    assert!(came.writes.iter().any(|h| h.block.as_str() == "write_words"));
+    assert_eq!(came.writes, worked().writes);
 }
 
 // The work's questions are a list of questions: written as anything else, as a text, the return is not of its form.
@@ -381,10 +363,10 @@ fn architect() -> Compiled {
             "start",
             "talks",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version"]),
+        tools: names(&["act", "look", "query", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).unwrap_or_else(|faults| {
@@ -536,10 +518,10 @@ fn what_only_the_reading_can_see_wrong_is_found_in_the_order_of_the_return() {
 // read (crate `decide`, `standing_names`): the reading finds nothing wrong with it and keeps each name as written.
 #[test]
 fn a_name_the_cell_is_given_is_read_as_written_however_often_it_is_named() {
-    let r = json!({"outcome": {"dealt_with": ["request", "request", "write_words", "write_questions"]}});
+    let r = json!({"outcome": {"dealt_with": ["request", "request", "engineer_owner_messages", "write_questions"]}});
     let came = read(&r).expect("it is read");
     assert_eq!(came.found, []);
-    let names: Vec<BlockId> = ["request", "request", "write_words", "write_questions"]
+    let names: Vec<BlockId> = ["request", "request", "engineer_owner_messages", "write_questions"]
         .into_iter()
         .map(BlockId::from)
         .collect();
@@ -639,7 +621,7 @@ fn a_block_written_both_beside_outputs_and_in_them_is_not_read_and_left_as_writt
     r["outcome"]["plan"] = json!("Greet at noon.");
     let error = read(&r).expect_err("it is taken");
     assert!(error.contains("plan"), "{error}");
-    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let outputs = ["plan", "ok", "write_questions"];
     let normal = normalised(&r, &["write_questions"], &outputs);
     assert_eq!(normal["outcome"]["plan"], json!("Greet at noon."));
     assert_eq!(normal["outcome"]["outputs"], r["outcome"]["outputs"]);
@@ -648,7 +630,7 @@ fn a_block_written_both_beside_outputs_and_in_them_is_not_read_and_left_as_writt
 #[test]
 fn outputs_that_is_not_an_object_is_left_as_written_with_a_block_beside_it() {
     let r = json!({"outcome": {"dealt_with": [], "plan": "Greet.", "outputs": "not a table"}});
-    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let outputs = ["plan", "ok", "write_questions"];
     let normal = normalised(&r, &["write_questions"], &outputs);
     assert_eq!(normal["outcome"]["outputs"], json!("not a table"));
     assert_eq!(normal["outcome"]["plan"], json!("Greet."));
@@ -659,7 +641,7 @@ fn outputs_that_is_not_an_object_is_left_as_written_with_a_block_beside_it() {
 #[test]
 fn a_block_beside_outputs_is_moved_as_it_was_written() {
     let r = json!({"outcome": {"dealt_with": [], "ok": {"value": "yes"}, "outputs": {"plan": "Greet."}}});
-    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let outputs = ["plan", "ok", "write_questions"];
     let moved = normalised(&r, &["write_questions"], &outputs);
     assert_eq!(
         moved["outcome"]["outputs"],
@@ -759,7 +741,7 @@ fn a_return_in_its_form_is_read_as_it_was() {
         "expected_changes": {"data/a.txt": "The plan says two."},
         "outputs": {"plan": "Greet.", "write_questions": []},
     }});
-    let outputs = ["plan", "ok", "write_words", "write_questions"];
+    let outputs = ["plan", "ok", "write_questions"];
     assert_eq!(normalised(&r, &["write_questions"], &outputs), r);
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
     assert_eq!(normalised(&tools, &["write_questions"], &outputs), tools);

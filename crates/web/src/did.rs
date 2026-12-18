@@ -1045,6 +1045,7 @@ mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at,
             });
             self.work.contents.insert((block.into(), at), text.into());

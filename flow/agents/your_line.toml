@@ -15,7 +15,7 @@
 branch = "It is the worktree of the work's own branch: never switch to another branch."
 follows_main = "It holds the head of main as the engine knew it when it sent the message that began what you are working on now, and is on no branch."
 reads_only = " You only read it, and change no file."
-writes = " Make your changes there and commit them there."
+writes = " Where your task allows changes, make them there and commit them there."
 or = " or "
 tests_only = " Change only the project's tests, the files that {paths} match. If a test must go into another file, say so in what you hand in."
 expected = " The project's expected values are {paths}."

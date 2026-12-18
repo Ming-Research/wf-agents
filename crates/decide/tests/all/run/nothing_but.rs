@@ -1,20 +1,19 @@
 //! A value that stands with nothing but some blocks (`with_nothing_but` of its choice's file): a return that writes the
-//! choice with it holds none of the other blocks its cell may write, its questions and its words among them, and is
-//! sent back saying the value and what else it held.
+//! choice with it holds none of the other blocks its cell may write, its questions among them, and is sent back saying
+//! the value and what else it held.
 
 use super::*;
 
-/// The cell, which may also write what it found, ask in its questions and answer the owner in its words: its verdict,
-/// at yes, stands with nothing but what it found.
+/// The cell, which may also write what it found and its notes, and ask in its questions: its verdict, at yes, stands
+/// with nothing but what it found.
 fn alone() -> Spec {
     let mut s = spec();
-    s.outputs.extend(["found".into(), "asking".into(), "spoken".into()]);
+    s.outputs.extend(["found".into(), "asking".into(), "notes".into()]);
     s.rules.nothing_but = BTreeMap::from([(
         "verdict".into(),
         BTreeMap::from([("yes".to_string(), vec!["found".into()])]),
     )]);
     s.questions = Some("asking".into());
-    s.words = Some("spoken".into());
     s
 }
 
@@ -67,15 +66,15 @@ fn a_return_with_the_value_and_a_question_is_sent_back_naming_the_value_and_the_
 }
 
 #[test]
-fn a_return_with_the_value_and_a_plan_or_an_answer_is_sent_back_naming_each_block_it_holds_besides_once() {
+fn a_return_with_the_value_and_a_plan_or_notes_is_sent_back_naming_each_block_it_holds_besides_once() {
     let s = alone();
     let round = handed_in(vec![
         valued("verdict", "yes"),
         prose("plan"),
         prose("found"),
-        prose("spoken"),
+        prose("notes"),
     ]);
-    assert_eq!(step(vec![round], &s), send_back(besides(&["plan", "spoken"])));
+    assert_eq!(step(vec![round], &s), send_back(besides(&["plan", "notes"])));
     // With a question as well, the questions come last; a block written twice is named once, and is said twice too.
     let round = asks_beside(
         &["request", "opinions"],
@@ -107,7 +106,7 @@ fn a_return_with_the_value_and_nothing_but_what_it_names_finishes_the_run() {
 
 #[test]
 fn another_value_stands_with_whatever_the_cell_may_write() {
-    let writes = vec![valued("verdict", "no"), prose("plan"), prose("found"), prose("spoken")];
+    let writes = vec![valued("verdict", "no"), prose("plan"), prose("found"), prose("notes")];
     let round = asks_beside(&["request", "opinions"], writes.clone(), true);
     assert_eq!(step(vec![round], &alone()), finish(writes));
 }

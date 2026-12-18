@@ -345,7 +345,7 @@ pub fn faults(settings: &Settings, beside: &Agents, declaration: &Declaration, f
         }
         // Its agents are told the paths of the tests and held to them: with no paths neither can be done, and with no
         // head block a run that began before the heads its rounds began on were kept has nothing to be counted from.
-        if cell.tests_only && crate::tests_only::paths(declaration).is_empty() {
+        if flow.lines[line].tests_only && crate::tests_only::paths(declaration).is_empty() {
             add(
                 format!(
                     "the line {line} changes only the project's tests, and {} names none in [tests] paths",
@@ -355,7 +355,7 @@ pub fn faults(settings: &Settings, beside: &Agents, declaration: &Declaration, f
             );
         }
         let has_head = (flow.blocks.values()).any(|b| b.writers.outside.as_deref() == Some(crate::head::HEAD));
-        if cell.tests_only && !has_head {
+        if flow.lines[line].tests_only && !has_head {
             add(
                 format!(
                     "the line {line} changes only the project's tests, and the flow has no block of the work's head (`{}`), \

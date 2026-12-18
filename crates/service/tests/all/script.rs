@@ -41,10 +41,11 @@ fn engineer() -> Compiled {
             "fork_runs",
             "test_runs",
             "tree",
+            "conversation",
             "words",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).unwrap()

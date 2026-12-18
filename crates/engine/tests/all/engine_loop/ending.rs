@@ -177,6 +177,7 @@ fn let_go_after(pauses: u64) -> decide::Records {
             matters: true,
             value: None,
             said_to: None,
+            exchange: None,
             empty: false,
             at: next(),
         });

@@ -31,8 +31,6 @@
 //   (`VersionPage`).
 // - `GET  /api/v1/works/{work}/blocks/{block}/versions[?before=…][&count=…]`: a page of a block's versions that hold
 //   something, the latest numbered below `before`, ten or `count`, with how many come before them (`VersionsPart`).
-// - `GET  /api/v1/works/{work}/words/{block}[?before=…][&count=…]`: a page of a cell's words, its latest messages among
-//   the versions numbered below `before`, at most `count` of them, each with what it holds (`WordsPart`).
 // - `GET  /api/v1/works/{work}/runs/{run}`: one run in full, whatever its age: the run with its rounds in detail, the
 //   new sessions it began and the versions it wrote (`RunPage`).
 // - `GET  /api/v1/works/{work}/runs/{run}/rounds/{number}`: one round in full (`RoundPage`).
@@ -207,6 +205,7 @@ export type Waited =
   | { kind: 'precondition'; test: string; words: string; by: Maker[] }
   /// A cell after this one, `by`, has sent it back this many times in a row.
   | { kind: 'limit'; runs: number; by: string }
+  | { kind: 'exchange'; sender: string; recipient: string; version: number; runs: number }
   /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing.
   | { kind: 'calls'; runs: number }
   /// The cell's last returns, this many in a row, each asked for no call and left these blocks undealt with at the same
@@ -567,12 +566,14 @@ export type Ends =
   /// Answers this version of the work's question by one of its options, on its card in the item's window: the version
   /// by its number among the versions of its cell's questions, none where it has none.
   | { kind: 'answer'; question: string; version: number | null }
-  /// Answers the question in this message of the item's talk.
-  | { kind: 'itemAnswer'; message: number; starts?: boolean }
+  /// Answers the question in this message of the item's talk, which stands at `place` among the work's entries: the
+  /// conversation is read up to it.
+  | { kind: 'itemAnswer'; message: number; starts?: boolean; place?: number }
   /// Lets the run at its limit go on, as the result of this call.
   | { kind: 'goOn'; halt: number }
   /// Lets the cell go on past its limit.
   | { kind: 'letGo'; cell: string }
+  | { kind: 'releaseExchange'; sender: string; recipient: string; version: number }
   /// Writes the block with this value, which makes the precondition hold; none where its values do not make it plain.
   | { kind: 'write'; block: string; value: string | null }
   /// Lifts the pause, which may record delivery where `canDeliver` is true.
@@ -626,6 +627,7 @@ export interface Item {
 export type Actor =
   | 'Owner'
   | { Session: string }
+  | { Line: { line: string; work: number; run: number; call: number | null } }
   | { Architect: { project: string; work: number; run: number; call: number } };
 
 /// An item as it was added, and each change made to it since, in the order they were made.
@@ -1031,28 +1033,6 @@ export interface DidPart {
 /// after; with neither, the first page, which reaches back to the oldest run the owner has not read.
 export type DidAsked = { before?: number; since?: number; count?: number };
 
-/// A version of a cell's words that is a message of the item's conversation, with what it holds.
-export interface WordsVersion {
-  version: Version;
-  content: string;
-}
-
-/// A page of a cell's words: its latest messages among the versions numbered below the number asked for, at most as
-/// many as asked, in the order written, each with what it holds; how many messages the words hold; and how many come
-/// before those given. A message is the owner's words that say something, or the cell's reply.
-export interface WordsPart {
-  versions: WordsVersion[];
-  messages: number;
-  earlier: number;
-}
-
-/// The page of a cell's words asked for: its latest messages among the versions numbered below `before`, the latest
-/// where none is given, at most `count` of them, `TALK_PAGE` where none is given.
-export interface WordsAsked {
-  before?: number;
-  count?: number;
-}
-
 /// Why what came back does not meet what the flow requires: the key its words have in `[faults]` of
 /// `agents/return/sent_back.toml`, and what was recorded of it, each value under the name of its field.
 export interface Unmet {
@@ -1242,6 +1222,16 @@ export type Step =
       /// The reason the person gave for the text, where one was given.
       why?: string | null;
     }
+  | {
+      kind: 'releaseExchange';
+      at: number;
+      time: number;
+      sender: string;
+      recipient: string;
+      version: number;
+      actor?: Actor | null;
+      why?: string | null;
+    }
   | { kind: 'letGo'; at: number; time: number; cell: string; actor?: Actor | null; why?: string | null }
   /// The work was paused: by a person, or by the engine for this reason.
   | { kind: 'paused'; at: number; time: number; by: Pauser; why: string | null; actor?: Actor | null }
@@ -1298,13 +1288,12 @@ export interface Outline {
 
 /// What the owner's page says of a block in place of the words it says of every block, as the block's file writes it:
 /// of a run's write of it, the words and whether the write is big; the line of the version it shows in a section of the
-/// card, `{age}` how long ago it was written; the button of its earlier versions, `{n}` how many; and the title of the
-/// box that stands with it there, in which the owner writes to a cell. Each absent where the file says nothing of it.
+/// card, `{age}` how long ago it was written; and the button of its earlier versions, `{n}` how many. Each absent where
+/// the file says nothing of it.
 export interface BlockPage {
   written?: { words: string; big: boolean };
   version?: string;
   earlier?: string;
-  box?: string;
 }
 
 /// A cell of the version a work runs on.
@@ -1615,6 +1604,7 @@ export type Act =
   /// Writes a block people write: what the item is about, an opinion for a cell, a choice (with its value).
   | { kind: 'write'; block: string; content: string; value: string | null }
   | { kind: 'letGo'; cell: string }
+  | { kind: 'releaseExchange'; sender: string; recipient: string; version: number }
   /// Lets the run at its limit go on, as the engine's own result of this call, which takes no words.
   | { kind: 'goOn'; halt: number }
   | { kind: 'pause' }
@@ -1647,26 +1637,35 @@ export interface Said {
   reached: string;
 }
 
-/// Who says something in an item's talk between the owner and the architect.
-export type TalkSide = 'owner' | 'architect';
+/// The owner, the project architect or a line of this work.
+export type TalkSide = string;
 
-/// A page of an item's talk between the owner and the architect: the messages asked for, in the order they were said,
-/// none where nothing was said in it yet; the number of its latest message, which is how many it holds, the messages
-/// being numbered from one with no gap; and how far each side's messages are answered. No agent is given it.
+/// One bounded page of the item conversation. Work places order the
+/// historical words and numbered messages. Only messages have a talk number.
 export interface TalkPage {
   item: number;
   title: string;
   project: string | null;
   latest: number;
   answered: TalkAnswered;
+  /** Work places order all sources. Old numbered pages have no cursor. */
+  before?: number | null;
+  seen?: number;
+  total?: number;
+  earlier?: number;
+  /** The project architect receives for all cells of the root. */
+  root?: boolean;
+  recipients?: string[];
   messages: TalkMessage[];
 }
 
-/// How far each side's messages in a talk are answered: those numbered this or lower, as the other side had read the
-/// talk at the furthest; none, 0.
+/// Coverage of owner requests, grouped by the role that answered them.
+/// The old owner and architect fields apply only to the two-party talk.
 export interface TalkAnswered {
-  owner: number;
-  architect: number;
+  owner?: number;
+  architect?: number;
+  byRole?: Record<string, number>;
+  ownerMessages?: Record<string, number>;
 }
 
 /// The page of a talk asked for: its latest messages numbered below `before`, the latest where none is given, at most
@@ -1683,13 +1682,15 @@ export const TALK_PAGE = 8;
 /// The most messages of a talk one page holds, as the engine gives it.
 export const TALK_MOST = 100;
 
-/// A message of an item's talk: its number there, the first being 1; when it was said; who said it; how far into the
-/// talk they had read, the other side's messages up to this number being what it answers; its words; and whether the
-/// other side has answered it.
+/// A message, with the role and the person or run that wrote it.
+/// Earlier words carry a block and version in place of a message number.
 export interface TalkMessage {
   n: number;
   at: number;
   from: TalkSide;
+  to?: TalkSide;
+  place?: number;
+  words?: { block: string; original: string; cell: string; version: number; carried: [string, number] | null };
   actor?: Actor | null;
   after: number;
   text: string;
@@ -1710,6 +1711,7 @@ export interface TalkQuestion {
 /// What is said in an item's talk, as having read the talk up to the message of this number, none being 0, and what.
 /// By whom is who makes the request: the page's is the owner's side.
 export interface NewTalkMessage {
+  to: string;
   after: number;
   text: string;
 }
@@ -1908,13 +1910,6 @@ export const loadDid = (work: number, asked: DidAsked = {}) => {
   ].join('&');
   return read<DidPart>(`/api/v1/works/${work}/did${query === '' ? '' : `?${query}`}`);
 };
-export const loadWords = (work: number, block: string, asked: WordsAsked = {}) => {
-  const query = [
-    ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
-    ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
-  ].join('&');
-  return read<WordsPart>(`/api/v1/works/${work}/words/${encodeURIComponent(block)}${query === '' ? '' : `?${query}`}`);
-};
 export const loadVersion = (work: number, block: string, version: number) =>
   read<VersionPage>(`/api/v1/works/${work}/versions/${encodeURIComponent(block)}/${version}`);
 export const loadRun = (work: number, run: number) => read<RunPage>(`/api/v1/works/${work}/runs/${run}`);
@@ -1973,7 +1968,14 @@ export const loadTalk = (item: number, asked: TalkAsked = {}) => {
     ...(asked.before === undefined ? [] : [`before=${asked.before}`]),
     ...(asked.count === undefined ? [] : [`count=${asked.count}`]),
   ].join('&');
-  return read<TalkPage>(`/api/v1/items/${item}/talk${query === '' ? '' : `?${query}`}`);
+  type Page = Omit<TalkPage, 'messages'> & {
+    messages: (TalkMessage | (Omit<TalkMessage, 'n' | 'after'> & { words: NonNullable<TalkMessage['words']> }))[];
+  };
+  return read<Page>(`/api/v1/items/${item}/conversation${query === '' ? '' : `?${query}`}`).then((page): TalkPage => ({
+    ...page,
+    // An old cell dialogue has no talk number or numerical coverage.
+    messages: page.messages.map((m) => 'n' in m ? m : { ...m, n: 0, after: 0 }),
+  }));
 };
 export const sayInTalk = (item: number, said: NewTalkMessage) => send<TalkAdded>(`/api/v1/items/${item}/talk`, said);
 export const addItem = (item: NewItem) => send<Added>('/api/v1/items', item);

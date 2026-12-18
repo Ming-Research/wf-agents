@@ -1,6 +1,6 @@
 //! What the owner has read of an item's conversation, as the loop keeps it (decision
 //! the-owners-reading-of-a-conversation-is-kept-message-by-message): a mark is an entry of its own, once, of a message
-//! the work has, in an item that is followed; the owner's words to a cell follow the item as their words to the
+//! the work has, in an item that is followed; the owner's message to a line follows the item as their words to the
 //! architect do; and nothing of it changes what the work is to do.
 
 use decide::{FollowCause, Heard};
@@ -14,6 +14,11 @@ use super::*;
 fn says(w: &mut W, who: Side, text: &str) {
     let after = work::talk::latest(&w.work);
     w.on(Event::Talked {
+        to: if who == work::talk::Who::Owner {
+            work::talk::Who::Architect
+        } else {
+            work::talk::Who::Owner
+        },
         who,
         after,
         text: text.to_string(),
@@ -73,8 +78,8 @@ fn a_mark_of_an_item_not_followed_and_one_of_a_message_there_is_not_are_refused_
     assert!(w.work.records.read_marks.is_empty());
 }
 
-// Reference: the tree's decision an-items-talk-is-the-owners-and-the-architects-alone, that the conversation needs no
-// work that goes on: a work that has ended takes a mark. Fails where an ended work refuses it.
+// Reference: the tree's decision an-items-conversation-holds-every-message-of-its-participants, that the conversation
+// needs no running work: a work that has ended takes a mark. Fails where an ended work refuses it.
 #[test]
 fn a_work_that_has_ended_takes_a_mark() {
     let (mut w, ..) = W::requested();
@@ -86,25 +91,26 @@ fn a_work_that_has_ended_takes_a_mark() {
     assert!(w.work.records.cancelled().is_some(), "the cancel still stands");
 }
 
-// Reference: the owner's choice in #696 (background, point 4, and the plan's follow on words): the owner's words to a
-// cell follow the item, from then on, as their words to the architect do, with a cause of their own; one followed
-// already keeps the follow that stands. Fails where the words follow nothing, follow with the cause of the talk, or move
-// the baseline of a follow that stands.
+// Reference: the owner's choice in #696 (background, point 4, and the plan's follow on words): what the owner says to a
+// cell, a message to its line in the item's talk, follows the item, from then on, as their words to the architect do;
+// one followed already keeps the follow that stands. Fails where the message follows nothing, or moves the baseline of a
+// follow that stands.
 #[test]
-fn the_owners_words_to_a_cell_follow_the_item_from_then_on_and_one_followed_already_keeps_its_follow() {
+fn the_owners_message_to_a_line_follows_the_item_from_then_on_and_one_followed_already_keeps_its_follow() {
     let (mut w, ..) = researching();
     assert!(w.work.records.follows.is_empty());
     w.on(Event::Said {
         to: To::Cell("research".into()),
         words: "Mind the cost.".to_string(),
     });
-    let said = w.last_written();
+    // The owner's message is a message of the item's talk, which the engine then writes into the line's owner messages.
+    let said = w.work.talked.last().expect("the owner's message is in the talk").at;
     let [follow] = w.work.records.follows.as_slice() else {
         panic!("one follow is kept: {:?}", w.work.records.follows);
     };
     assert!(follow.followed);
-    assert_eq!(follow.cause, FollowCause::Said);
-    assert!(follow.at > said, "the follow comes after the words it follows from");
+    assert_eq!(follow.cause, FollowCause::Talked);
+    assert!(follow.at > said, "the follow comes after the message it follows from");
     assert_eq!(follow.baseline, Some(follow.at));
     w.on(Event::Said {
         to: To::Cell("research".into()),
@@ -115,7 +121,7 @@ fn the_owners_words_to_a_cell_follow_the_item_from_then_on_and_one_followed_alre
         1,
         "the follow that stands is kept as it is"
     );
-    // Followed by the owner's asking, the words keep that follow.
+    // Followed by the owner's asking, the message keeps that follow.
     let (mut other, ..) = researching();
     other.on(Event::Followed {
         added: false,
@@ -131,30 +137,32 @@ fn the_owners_words_to_a_cell_follow_the_item_from_then_on_and_one_followed_alre
     assert_eq!(asked.cause, FollowCause::Asked { why: None });
 }
 
-// Reference: the owner's choice in #696 (background, point 4): a cell's reply is a message that is unread until marked,
-// and the owner's words to the cell read it. Fails where a mark of a reply the work has is refused, or where a reply the
-// owner's later words read is marked again as if it stood unread.
+// Reference: the owner's choice in #696 (background, point 4): a line's reply is a message of the item's talk that is
+// unread until marked, and the owner's later message to the line reads it. Fails where a mark of a reply the work has
+// is refused, or where a reply the owner's later message reads is marked again as if it stood unread.
 #[test]
-fn a_reply_of_a_cell_is_marked_by_its_block_and_place_and_read_by_the_owners_later_words() {
-    let (mut w, run) = researching();
+fn a_reply_of_a_line_is_marked_by_its_number_and_read_by_the_owners_later_message() {
+    let (mut w, _) = researching();
     w.on(Event::Said {
         to: To::Cell("research".into()),
         words: "Mind the cost.".to_string(),
     });
-    w.returns(
-        run,
-        Came::hands_in(vec![handed("plan", None), handed("research_words", None)]),
-    );
-    let reply = Heard::Reply {
-        block: "research_words".into(),
-        at: w.last_finished(),
+    let after = work::talk::latest(&w.work);
+    w.on(Event::Talked {
+        who: Side::Line("main".into()),
+        to: Side::Owner,
+        after,
+        text: "Minded.".to_string(),
+    });
+    let reply = Heard::Talk {
+        n: work::talk::latest(&w.work),
     };
     assert!(!work::conversation::is_read(&w.work, &reply), "a new reply is unread");
     w.on(mark(reply.clone(), true));
     assert!(work::conversation::is_read(&w.work, &reply));
     w.on(mark(reply.clone(), false));
     assert!(!work::conversation::is_read(&w.work, &reply));
-    // The owner's words to the cell after the reply read it, and a mark of unread after them stays.
+    // The owner's message to the line after the reply reads it, and a mark of unread after it stays.
     w.on(Event::Said {
         to: To::Cell("research".into()),
         words: "Thanks.".to_string(),

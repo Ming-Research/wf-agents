@@ -30,7 +30,8 @@ watches = [
   "plan_doubts",
   "r1_questions",
   "d1_questions",
-  "d1_words",
+  "deep_researcher_owner_messages",
+  "deep_researcher_agent_messages",
 ]
 reads = ["tree", "tree_entries", "plan"]
 outputs = [
@@ -43,7 +44,6 @@ outputs = [
   "plan_review",
   "tree_review",
   "plan_doubts",
-  "d1_words",
 ]
 # The name the task gives the question that asks how the work is to be split, so that it is told from the cell's other
 # questions.
@@ -58,11 +58,12 @@ tree_review = """Go through each point in `tree_review`: change the plan only wh
 plan_doubts = """Go through each point in `plan_doubts`: change the plan only where the point applies, or say why not, and answer in `plan_doubts`."""
 r1_questions = """The owner has answered a question in `r1_questions`, either with an option other than the one it recommended or one that was waiting: update the plan to match."""
 d1_questions = """The owner has answered one of your questions in `d1_questions`, either with an option other than the one you recommended or one you were waiting for: update the plan to match."""
-d1_words = """The owner has written to you in `d1_words`: deal with that first. Go through each point: change the plan only where it applies, or say why not, and answer in `d1_words`."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
-# questions and words, and the research's questions, are of the kind every agent cell takes them in.
+# questions and the research's questions are shared with every agent.
 [kinds]
+deep_researcher_owner_messages = { new_entries = 3 }
+deep_researcher_agent_messages = { new_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

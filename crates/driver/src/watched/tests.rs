@@ -773,6 +773,7 @@ fn a_write_recheck_says_when_the_history_limit_leaves_candidates_unchecked() {
                 value: value.map(str::to_string),
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at: Seq(at),
             });
         };
@@ -853,6 +854,7 @@ fn a_write_wait_with_unordered_history_does_not_copy_the_work() {
         value: Some("yes".to_string()),
         empty: false,
         said_to: None,
+        exchange: None,
         at: Seq(5),
     });
     let check = |work| {

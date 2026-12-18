@@ -35,7 +35,8 @@ async fn added(router: &Router, title: &str, project: &str) -> u64 {
 
 /// Says this in the item's talk, from this side, as having read up to this message; the answer.
 async fn says(router: &Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
-    let body = json!({ "after": after, "text": text });
+    let to = if from == "owner" { "architect" } else { "owner" };
+    let body = json!({ "to": to, "after": after, "text": text });
     // The side is not said: it follows from who says it, the owner on the owner's, a session on the architect's.
     let actor = if from == "owner" { "owner" } else { "session:architect" };
     post_as(router, &format!("/api/v1/items/{item}/talk"), &body, Some(actor)).await
@@ -110,9 +111,9 @@ async fn an_item_with_no_work_going_on_has_a_talk_that_is_said_listed_and_read_b
             "latest": 3,
             "answered": { "owner": 1, "architect": 0 },
             "messages": [
-                { "n": 1, "at": START + 1000, "from": "owner", "actor": "Owner", "after": 0, "text": "Why is it paused?", "answered": true },
-                { "n": 2, "at": START + 2000, "from": "owner", "actor": "Owner", "after": 0, "text": "And the title?", "answered": false },
-                { "n": 3, "at": START + 3000, "from": "architect", "actor": { "Session": "architect" }, "after": 1, "text": "It waits for the owner.", "answered": false },
+                { "n": 1, "at": START + 1000, "from": "owner", "to": "architect", "actor": "Owner", "after": 0, "text": "Why is it paused?", "answered": true },
+                { "n": 2, "at": START + 2000, "from": "owner", "to": "architect", "actor": "Owner", "after": 0, "text": "And the title?", "answered": false },
+                { "n": 3, "at": START + 3000, "from": "architect", "to": "owner", "actor": { "Session": "architect" }, "after": 1, "text": "It waits for the owner.", "answered": false },
             ],
         })
     );
@@ -184,6 +185,7 @@ async fn a_talk_page_reads_its_recorded_author_without_the_engine_loop() {
             number,
             Some(&actor),
             engine::Event::Talked {
+                to: work::talk::Who::Owner,
                 who: work::talk::Who::Architect,
                 after: 0,
                 text: "Read me from the store.".to_string(),
@@ -252,9 +254,26 @@ async fn two_questions_in_one_talk_wait_independently_of_each_other_and_of_the_w
     let acts = format!("{work}/acts");
     let waits = |page: &Value| page["summary"]["waits"].clone();
     let opened = get_json(router, &work).await;
+    // Each wait says where its question stands in the conversation the page reads, which gives the question there.
+    let conversation = get_json(router, &format!("/api/v1/items/{}/conversation", item.0)).await;
+    let place = |n: u64| {
+        let message = (conversation["messages"].as_array().unwrap().iter())
+            .find(|m| m["n"] == n)
+            .unwrap();
+        assert_eq!(message["question"]["version"], 1, "{message}");
+        message["place"].clone()
+    };
     let expected = json!([
-        { "key": "item-question-1", "why": "Which case should we study?", "ends": { "kind": "itemAnswer", "message": 1 } },
-        { "key": "item-question-2", "why": "Which result should we publish?", "ends": { "kind": "itemAnswer", "message": 2 } }
+        {
+            "key": "item-question-1",
+            "why": "Which case should we study?",
+            "ends": { "kind": "itemAnswer", "message": 1, "place": place(1) }
+        },
+        {
+            "key": "item-question-2",
+            "why": "Which result should we publish?",
+            "ends": { "kind": "itemAnswer", "message": 2, "place": place(2) }
+        }
     ]);
     assert_eq!(waits(&opened), expected);
     assert_eq!(
@@ -330,12 +349,13 @@ async fn a_start_choice_kept_paused_stays_protected_after_two_concurrent_request
     let work = format!("/api/v1/works/{}", number.0);
     let acts = format!("{work}/acts");
     let before = get_json(router, &work).await;
+    let conversation = get_json(router, &format!("/api/v1/items/{}/conversation", item.0)).await;
     assert_eq!(
         before["summary"]["waits"],
         json!([{
             "key": "item-question-1",
             "why": "Should we start?",
-            "ends": { "kind": "itemAnswer", "message": 1, "starts": true }
+            "ends": { "kind": "itemAnswer", "message": 1, "starts": true, "place": conversation["messages"][0]["place"] }
         }])
     );
     let choose = json!({ "kind": "answerItemQuestion", "message": 1, "version": 1, "option": 2 });
@@ -430,14 +450,14 @@ async fn a_message_that_cannot_be_kept_is_refused_with_why_and_nothing_is_kept()
     let (status, _) = post(
         router,
         "/api/v1/items/2/talk",
-        &json!({ "after": 0, "text": "Hello.", "more": 1 }),
+        &json!({ "to": "architect", "after": 0, "text": "Hello.", "more": 1 }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = post(
         router,
         "/api/v1/items/2/talk",
-        &json!({ "from": "owner", "after": 0, "text": "Hello." }),
+        &json!({ "from": "owner", "to": "architect", "after": 0, "text": "Hello." }),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -598,4 +618,36 @@ async fn what_the_owner_said_before_the_engine_started_again_is_given_by_talks_o
         })],
         "{answer}"
     );
+}
+
+// The item window pages by work place. The first page must say who can
+// receive now, including on a paused item where no line has joined yet.
+#[tokio::test(start_paused = true)]
+async fn the_conversation_has_one_cursor_for_the_item_and_keeps_the_session_beside_its_role() {
+    let running = running();
+    let router = &running.router;
+    let item = added(router, "A check", "trial").await;
+    let path = format!("/api/v1/items/{item}/conversation");
+    assert_eq!(get_json(router, &path).await["recipients"], json!(["architect"]));
+    for (from, after, text) in [
+        ("owner", 0, "First?"),
+        ("owner", 0, "Second?"),
+        ("architect", 1, "Only the first."),
+    ] {
+        assert_eq!(says(router, item, from, after, text).await.0, StatusCode::OK);
+    }
+    let page = get_json(router, &format!("{path}?count=1")).await;
+    assert_eq!(page["answered"]["byRole"]["architect"], 1);
+    assert_eq!(page["earlier"], 2);
+    let last = &page["messages"][0];
+    assert_eq!(last["from"], "architect");
+    assert_eq!(last["to"], "owner");
+    assert_eq!(last["actor"], json!({"Session":"architect"}));
+    let first = get_json(router, &format!("{path}?before={}", last["place"])).await;
+    assert_eq!(first["earlier"], 0);
+    let messages = first["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["n"], 1);
+    assert_eq!(messages[0]["answered"], true);
+    assert_eq!(messages[1]["answered"], false);
 }

@@ -236,6 +236,11 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
     );
     let (b, _) = add(&mut driver, ("Use the greeting", "other", "Use it."), &[other], &[a]);
     let talked = |who, after, text: &str| engine::Event::Talked {
+        to: if who == work::talk::Who::Owner {
+            work::talk::Who::Architect
+        } else {
+            work::talk::Who::Owner
+        },
         who,
         after,
         text: text.to_string(),
@@ -283,9 +288,9 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
     assert!(view.starts_with(&head), "{view}");
     let parts = [
         "\nNow: ",
-        "\nTalk, 4 messages:\n- 1. the owner at 2026-11-10T00:00:01Z (1m 39s ago), having read to 0: Is this",
+        "\nTalk, 4 messages:\n- 1. the owner at 2026-11-10T00:00:01Z (1m 39s ago), having read to 0: owner to architect: Is this",
         "\n- 2. the session architect at ",
-        "having read to 1: Yes, it is.",
+        "having read to 1: architect to owner: Yes, it is.",
         "\n- 3. the architect of trial at ",
         "\n- 4. someone who was not kept at ",
         "\nCard:\n### request, version 1, by ",
@@ -340,6 +345,7 @@ fn a_long_card_datum_is_cut_at_its_bound_after_the_whole_talk_and_the_rest_is_as
         .collect();
     let (a, work) = add(&mut driver, ("Write the greeting", "trial", &request), &[trial], &[]);
     let said = engine::Event::Talked {
+        to: work::talk::Who::Architect,
         who: work::talk::Who::Owner,
         after: 0,
         text: "Is this the right order?".to_string(),
@@ -380,6 +386,7 @@ fn an_item_of_another_project_gives_no_talk_and_says_so() {
         &[],
     );
     let said = engine::Event::Talked {
+        to: work::talk::Who::Architect,
         who: work::talk::Who::Owner,
         after: 0,
         text: "Keep this between us.".to_string(),
@@ -416,9 +423,8 @@ fn an_item_of_another_project_gives_no_talk_and_says_so() {
     );
 }
 
-// The item a round is given after an entry that names it is the view `item` alone, as a call of `look` asking it gives
-// it to the round's work at that moment: of the work's own project, with its talk; of another project, without it,
-// saying so. Fails where it differs from what the tool gives, or gives another project's talk.
+// Automatic context gives the same bounded work details as an explicit item view.
+// Only a deliberate read can include the talk. Another project's talk stays private.
 #[test]
 fn an_item_named_by_an_entry_is_given_as_the_view_gives_it_to_the_asking_works_project_or_to_another() {
     let (_dir, mut driver) = opened();
@@ -430,6 +436,7 @@ fn an_item_named_by_an_entry_is_given_as_the_view_gives_it_to_the_asking_works_p
         &[],
     );
     let said = engine::Event::Talked {
+        to: work::talk::Who::Architect,
         who: work::talk::Who::Owner,
         after: 0,
         text: "Keep this between us.".to_string(),
@@ -439,16 +446,15 @@ fn an_item_named_by_an_entry_is_given_as_the_view_gives_it_to_the_asking_works_p
     let now = START + 10 * S;
     let request = serde_json::json!([{ "item": a.0 }]).to_string();
     let given = |project: &str| looking.item(&driver, work::Time(now), (WorkNumber(1), Some(project)), a);
-    for project in ["trial", "other"] {
-        assert_eq!(
-            given(project),
-            look(&driver, &looking, now, project, &request),
-            "{project}"
-        );
-    }
     let own = given("trial");
     assert!(own.starts_with("Worked out at 2026-11-10T00:00:10Z."), "{own}");
-    assert!(own.contains("Keep this between us."), "{own}");
+    assert!(
+        own.contains("Write the greeting") && !own.contains("Keep this between us."),
+        "{own}"
+    );
+    let explicit = look(&driver, &looking, now, "trial", &request);
+    assert!(explicit.contains("Keep this between us."), "{explicit}");
+    assert_eq!(given("other"), look(&driver, &looking, now, "other", &request));
     let not_own = "Its talk and the remarks on its questions are not given: it is of another project.";
     let other = given("other");
     assert!(

@@ -155,7 +155,6 @@ fn each_datum_or_group_a_cell_watches_named_as_dealt_with_is_taken_for_any_block
                     dialogues: &cell.dialogues,
                     judges: &cell.judges,
                     questions: None,
-                    words: None,
                     stuck: None,
                     asked: None,
                 };

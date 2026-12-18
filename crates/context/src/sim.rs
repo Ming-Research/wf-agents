@@ -132,6 +132,31 @@ impl Sim {
         });
     }
 
+    /// The run, under way, sends the owner this message with the tool `conversation`, as from its line, as the driver
+    /// sends it: as having read the talk up to the latest of the owner's messages the run had been given, and with the
+    /// run that sent it kept with the message, by which the message covers the owner's messages the run had been given.
+    pub fn replies(&mut self, run: RunId, text: &str) {
+        let started = (self.work.records.started_of(run)).expect("the run that replies has started");
+        let cell = &self.flow.cells[self.flow.flow.place(&started.cell).expect("the cell is of the flow")];
+        let line = cell.line.clone().expect("a cell that replies has a line");
+        let after = engine::spoken::answering(&self.flow, &self.work, run, self.work.tick());
+        let moments = self.work.moments.len();
+        self.take(Event::Talked {
+            who: work::talk::Who::Line(line.clone()),
+            to: work::talk::Who::Owner,
+            after,
+            text: text.to_string(),
+        });
+        let moment = self.work.moments.get(moments).expect("the message has its moment");
+        let by = work::Actor::Line {
+            line,
+            work: 1,
+            run,
+            call: None,
+        };
+        self.work.acted.insert(moment.from, work::Acted::by(by));
+    }
+
     /// A person writes the block.
     pub fn writes(&mut self, block: &str, content: &str) {
         self.take(Event::Wrote {

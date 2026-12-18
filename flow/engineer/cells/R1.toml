@@ -30,7 +30,8 @@ watches = [
   "tree_review",
   "plan_doubts",
   "r1_questions",
-  "r1_words",
+  "engineer_owner_messages",
+  "engineer_agent_messages",
 ]
 reads = ["tree", "tree_entries", "plan", "found", "deep_needed"]
 outputs = [
@@ -45,7 +46,6 @@ outputs = [
   "plan_review",
   "tree_review",
   "plan_doubts",
-  "r1_words",
 ]
 
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
@@ -56,11 +56,12 @@ plan_review = """Go through each point in `plan_review`: change the plan only wh
 tree_review = """Go through each point in `tree_review`: change the plan only where the point applies, or say why not, and answer in `tree_review`."""
 plan_doubts = """Go through each point in `plan_doubts`: change the plan only where the point applies, or say why not, and answer in `plan_doubts`."""
 r1_questions = """The owner has answered one of your questions in `r1_questions`, either with an option other than the one you recommended or one you were waiting for: update the plan to match."""
-r1_words = """The owner has written to you in `r1_words`: deal with that first. Go through each point: change the plan only where it applies, or say why not, and answer in `r1_words`."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
-# questions and words are of the kind every agent cell takes them in.
+# questions are shared with every agent.
 [kinds]
+engineer_owner_messages = { new_entries = 3 }
+engineer_agent_messages = { new_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

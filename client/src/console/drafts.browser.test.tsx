@@ -7,7 +7,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
 
-import type { Flow } from '../api';
 import { ItemTitlesProvider } from '../itemNumbers';
 import { outlineOf } from '../testing';
 import { FIXTURES, SourceContext } from '../works/source';
@@ -17,26 +16,6 @@ import { DraftScope, Drafts, storedDraft } from './drafts';
 import { FLOW, fixtureItems } from './fixtures';
 import { ItemPanel, type ItemPanelProps } from './ItemWindow';
 import { talkOf } from './talk';
-
-const flow: Flow = {
-  ...FLOW,
-  cells: FLOW.cells.map((cell) =>
-    cell.id === 'implement' || cell.id === 'review_code'
-      ? { ...cell, outputs: [...cell.outputs, `${cell.id}_words`] }
-      : cell,
-  ),
-  blocks: [
-    ...FLOW.blocks,
-    ...['implement', 'review_code'].map((cell) => ({
-      name: `${cell}_words`,
-      values: null,
-      default: null,
-      what: null,
-      writtenBy: { cells: [cell], people: false, note: false, outside: 'words' },
-      readBy: { cells: ['implement'], conditions: [], tests: [], shown: false },
-    })),
-  ],
-};
 
 let host: HTMLElement | undefined;
 let root: Root | undefined;
@@ -82,15 +61,11 @@ function panel(number: number, handlers: Handlers, store: Drafts) {
     project: item.project,
     record: 1,
     dependencies: { on: [], by: [] },
-    outline: { ...outlineOf(flow), card: [] },
-    flow,
+    outline: { ...outlineOf(FLOW), card: [] },
+    flow: FLOW,
     cells: [],
     blocks: [],
     steps: [],
-    speaking: [
-      { to: { kind: 'line', line: 'builder' }, cell: 'implement', refused: null },
-      { to: { kind: 'line', line: 'judge' }, cell: 'review_code', refused: null },
-    ],
   };
   return (
     <DraftScope.Provider value={store}>
@@ -124,10 +99,8 @@ function draw(number: number, handlers: Handlers = {}) {
 
 const cancel = () => browserPage.getByRole('button', { name: 'Cancel', exact: true });
 const reason = () => browserPage.getByRole('textbox', { name: 'Why it is cancelled' });
-const agentsBox = (recipient = 'Implement') =>
-  browserPage.getByRole('textbox', { name: `What to say to ${recipient}`, exact: true }).element() as HTMLTextAreaElement;
-const agent = (name: string) => browserPage.getByRole('radio', { name, exact: true }).element() as HTMLButtonElement;
 const talkBox = () => browserPage.getByRole('textbox', { name: TALK_WORDS.box });
+const recipient = () => document.querySelector<HTMLSelectElement>('.cw-recipient select');
 const confirm = () => browserPage.getByRole('button', { name: 'Cancel the work', exact: true }).element() as HTMLButtonElement;
 
 function click(button: HTMLElement) {
@@ -147,6 +120,17 @@ function sendOf(box: HTMLElement): HTMLButtonElement {
   return button;
 }
 
+/// Addresses the item's draft to the architect, once the conversation that names the recipients is read.
+async function choose() {
+  await expect.poll(() => recipient()?.disabled, { interval: 10 }).toBe(false);
+  const select = recipient() as HTMLSelectElement;
+  flushSync(() => {
+    select.value = 'architect';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(select.value).toBe('architect');
+}
+
 describe('the item window drafts', () => {
   it('keeps the cancellation reason through dismissal, a different work and a fresh panel', async () => {
     draw(2);
@@ -162,9 +146,6 @@ describe('the item window drafts', () => {
     expect(document.activeElement).toBe(cancel().element());
     click(cancel().element() as HTMLElement);
     expect((reason().element() as HTMLTextAreaElement).value).toBe('Joined into #4');
-    type(agentsBox(), 'For the implementer');
-    click(agent('judge · review_code'));
-    type(agentsBox('Review the code'), 'For the reviewer');
 
     closePanel();
     drafts = new Drafts();
@@ -177,10 +158,6 @@ describe('the item window drafts', () => {
     click(cancel().element() as HTMLElement);
     expect((reason().element() as HTMLTextAreaElement).value).toBe('Joined into #4');
     expect((talkBox().element() as HTMLTextAreaElement).value).toBe('Talk for item 2');
-    click(agent('builder · implement'));
-    expect(agentsBox().value).toBe('For the implementer');
-    click(agent('judge · review_code'));
-    expect(agentsBox('Review the code').value).toBe('For the reviewer');
   });
 
   it('asks for the cancellation reason beside the work controls', () => {
@@ -311,6 +288,7 @@ describe('the item window drafts', () => {
   it('sends a message on Enter and inserts a line break on Shift and Enter', async () => {
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockResolvedValue({ n: 1 });
     draw(2, { sayInTalk });
+    await choose();
     const box = talkBox().element() as HTMLTextAreaElement;
     box.focus();
     await userEvent.keyboard('{Enter}');
@@ -323,41 +301,41 @@ describe('the item window drafts', () => {
     expect(sayInTalk).not.toHaveBeenCalled();
     type(box, 'First line\nSecond line');
     await userEvent.keyboard('{Enter}');
-    expect(sayInTalk.mock.calls).toEqual([[2, { after: 0, text: 'First line\nSecond line' }]]);
+    expect(sayInTalk.mock.calls).toEqual([[2, { to: 'architect', after: 0, text: 'First line\nSecond line' }]]);
     await expect.poll(() => storedDraft(localStorage, TALK_KEY).text).toBe('');
   });
 
-  it('keeps a newer message draft when an earlier send to Agents is accepted', async () => {
+  it('keeps a newer message draft of the same words when an earlier send is accepted', async () => {
     let accept = (): void => undefined;
-    const sending = new Promise((resolve) => {
-      accept = () => resolve({ reached: 'implement' });
+    const sending = new Promise<{ n: number }>((resolve) => {
+      accept = () => resolve({ n: 1 });
     });
-    const act = vi.fn<ItemPanelProps['act']>().mockReturnValue(sending);
-    draw(2, { act });
-    const box = agentsBox();
+    const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockReturnValue(sending);
+    draw(2, { sayInTalk });
+    await choose();
+    const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Earlier message');
     const send = sendOf(box);
     expect(send.disabled).toBe(false);
     box.focus();
     await userEvent.keyboard('{Enter}');
-    expect(act.mock.calls).toEqual([
-      [2, { kind: 'say', to: { kind: 'line', line: 'builder' }, words: 'Earlier message' }],
-    ]);
+    expect(sayInTalk.mock.calls).toEqual([[2, { to: 'architect', after: 0, text: 'Earlier message' }]]);
     type(box, 'Next message');
     expect(send.disabled).toBe(true);
     expect(send.title).toBe('Waiting for the engine to confirm the previous send');
     // The same words now belong to a different edit from the one the engine accepted.
     type(box, 'Earlier message');
     accept();
-    await expect.poll(() => host?.querySelector('.cw-message-owner .cw-md')?.textContent).toBe('Earlier message');
-    expect(act).toHaveBeenCalledTimes(1);
+    await expect.poll(() => host?.querySelector('.cw-message-owner .cw-md')?.textContent, { interval: 10 })
+      .toBe('Earlier message');
+    expect(sayInTalk).toHaveBeenCalledTimes(1);
     expect(box.value).toBe('Earlier message');
     expect(send.disabled).toBe(false);
     expect(send.title).toContain('Shift+Enter');
     closePanel();
     drafts = new Drafts();
     draw(2);
-    expect(agentsBox().value).toBe('Earlier message');
+    expect((talkBox().element() as HTMLTextAreaElement).value).toBe('Earlier message');
   });
 
   it('keeps a newer talk draft typed on returning before an earlier send is accepted', async () => {
@@ -367,10 +345,11 @@ describe('the item window drafts', () => {
     });
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockReturnValue(sending);
     draw(2, { sayInTalk });
+    await choose();
     const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Earlier message');
     click(sendOf(box));
-    expect(sayInTalk.mock.calls).toEqual([[2, { after: 0, text: 'Earlier message' }]]);
+    expect(sayInTalk.mock.calls).toEqual([[2, { to: 'architect', after: 0, text: 'Earlier message' }]]);
     closePanel();
     draw(2);
     type(talkBox().element() as HTMLTextAreaElement, 'Next message');
@@ -391,6 +370,7 @@ describe('the item window drafts', () => {
       .mockResolvedValue({ n: 2 })
       .mockReturnValueOnce(sending);
     draw(2, { sayInTalk });
+    await choose();
     const first = talkBox().element() as HTMLTextAreaElement;
     type(first, 'Earlier message');
     click(sendOf(first));
@@ -423,6 +403,7 @@ describe('the item window drafts', () => {
       accept = () => resolve({ n: 1 });
     });
     draw(2, { sayInTalk: () => sending });
+    await choose();
     const first = talkBox().element() as HTMLTextAreaElement;
     type(first, 'Same message');
     click(sendOf(first));
@@ -461,21 +442,26 @@ describe('the item window drafts', () => {
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockResolvedValue({ n: 1 }).mockRejectedValueOnce(new Error('Talk refused'));
     localStorage.setItem(TALK_KEY, 'Saved by an earlier page');
     draw(2, { act, sayInTalk });
+    await choose();
     click(cancel().element() as HTMLElement);
     type(reason().element() as HTMLTextAreaElement, 'Joined into #4');
     const talk = talkBox().element() as HTMLTextAreaElement;
     click(confirm());
     click(sendOf(talk));
     await expect.element(browserPage.getByText('Work is merging', { exact: true })).toBeVisible();
-    await expect.element(browserPage.getByText('Talk refused', { exact: true })).toBeVisible();
+    await expect.element(browserPage.getByText(TALK_WORDS.refused('architect', 'Talk refused'), { exact: true })).toBeVisible();
     expect(storedDraft(localStorage, CANCEL_KEY).text).toBe('Joined into #4');
     expect(talk.value).toBe('Saved by an earlier page');
     expect(localStorage.getItem(TALK_KEY)).toBe(talk.value);
+    // A refused send leaves the draft unaddressed until the owner chooses a recipient again.
+    expect(sendOf(talk).disabled).toBe(true);
     click(confirm());
+    await choose();
     click(sendOf(talk));
     await expect.element(reason()).not.toBeInTheDocument();
     expect(storedDraft(localStorage, CANCEL_KEY).text).toBe('');
-    expect(localStorage.getItem(TALK_KEY)).toBeNull();
+    await expect.poll(() => localStorage.getItem(TALK_KEY), { interval: 10 }).toBeNull();
+    expect(sayInTalk).toHaveBeenCalledTimes(2);
   });
 
   it('reclaims a displaced draft after both publishing documents close', () => {
@@ -546,6 +532,7 @@ describe('the item window drafts', () => {
       const { publish } = delayed;
       if (publish === undefined) throw new Error('No pending publication');
       draw(2);
+      await choose();
       const box = talkBox().element() as HTMLTextAreaElement;
       type(box, 'Seen by the second writer');
       type(box, 'Newer message');
@@ -562,8 +549,10 @@ describe('the item window drafts', () => {
     }
   });
 
-  it('publishes each edit with one write and keeps the earlier draft if publication fails', () => {
+  it('publishes each edit with one write and keeps the earlier draft if publication fails', async () => {
     draw(2);
+    // The recipient is a record of its own, written when the owner chooses it.
+    await choose();
     const box = talkBox().element() as HTMLTextAreaElement;
     const write = vi.spyOn(Storage.prototype, 'setItem');
     type(box, 'Saved message');
@@ -675,6 +664,7 @@ describe('the item window drafts', () => {
 
   it('removes the saved earlier version when the send of an edit the browser refused to save is accepted', async () => {
     draw(2);
+    await choose();
     const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Saved message');
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
@@ -695,6 +685,7 @@ describe('the item window drafts', () => {
 
   it('removes the saved earlier version when the browser refuses the marker as well', async () => {
     draw(2);
+    await choose();
     const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Saved message');
     const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -705,7 +696,8 @@ describe('the item window drafts', () => {
     await expect.poll(() => box.value).toBe('');
     expect(box.parentElement?.querySelector('[role="status"]')?.textContent ?? '').not.toContain('could not save');
     write.mockRestore();
-    expect(Object.keys(localStorage).filter((key) => key.startsWith('wf-agents.draft.'))).toEqual([]);
+    // The recipient chosen stays, a record of its own, so that the next message goes where the last one went.
+    expect(Object.keys(localStorage).filter((key) => key.startsWith(TALK_REVISION))).toEqual([]);
 
     closePanel();
     drafts = new Drafts();

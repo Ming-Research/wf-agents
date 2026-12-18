@@ -710,6 +710,7 @@ fn a_file_made_before_conversations_were_read_message_by_message_opens_with_each
     });
     d.on(Event::Unfollowed { why: None });
     d.on(Event::Talked {
+        to: work::talk::Who::Architect,
         who: work::talk::Who::Owner,
         after: 0,
         text: "Which goes first?".to_string(),
@@ -1812,6 +1813,21 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
                 .collect();
             with_no_launch.sort();
             assert_eq!(after.get(table), Some(&with_no_launch), "the rows of {table}");
+            continue;
+        }
+        // The migration that keeps the roles of an agent's message adds two columns to `written`, the sender and the
+        // recipient, null in each row kept before: no version kept then was a message between two roles.
+        if table == "written" {
+            let mut with_no_roles: Vec<Vec<String>> = rows
+                .iter()
+                .map(|row| {
+                    let mut row = row.clone();
+                    row.extend(["Null"; 2].map(str::to_string));
+                    row
+                })
+                .collect();
+            with_no_roles.sort();
+            assert_eq!(after.get(table), Some(&with_no_roles), "the rows of {table}");
             continue;
         }
         // What a halt is kept in is `halted` and `halts`, where the file made before had `called` and `calls`.

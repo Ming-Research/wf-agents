@@ -155,6 +155,7 @@ fn noted() -> World {
         value: None,
         empty: false,
         said_to: None,
+        exchange: None,
         at: shared,
     });
     w
@@ -216,6 +217,7 @@ fn written_p(versions: u64) -> decide::Records {
             value: None,
             empty: n % 3 == 0,
             said_to: None,
+            exchange: None,
             at: Seq(n + 1),
         });
     }
@@ -271,6 +273,7 @@ fn emptied_p(empty: u64) -> decide::Records {
             value: None,
             empty: n >= 10,
             said_to: None,
+            exchange: None,
             at: Seq(n + 1),
         });
     }
@@ -313,6 +316,7 @@ fn a_page_is_the_page_cut_where_versions_that_hold_nothing_come_in_runs_of_many_
             value: None,
             empty: empty(n),
             said_to: None,
+            exchange: None,
             at: Seq(n + 1),
         });
     }

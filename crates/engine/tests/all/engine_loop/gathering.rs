@@ -79,7 +79,7 @@ fn the_version_that_brings_the_count_up_begins_the_round_at_once_with_no_finding
 }
 
 // A pause holds a run for what the cell gathers, as it holds every run but one for the owner's words to the cell
-// (decision a-paused-work-holds-an-answer-and-answers-words): a look after the gathering's time, while the work is
+// (decision a-paused-work-holds-an-answer-and-answers-messages): a look after the gathering's time, while the work is
 // paused, records no finding and begins nothing. Once the owner lets the work on, the step that takes it finds the
 // gathering long enough, as its time has passed, and begins the writer's round there, with no look needed. Fails where
 // the engine records a finding while paused, or loses the gathering's time over the pause.

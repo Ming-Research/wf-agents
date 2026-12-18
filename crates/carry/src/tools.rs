@@ -2470,6 +2470,22 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn check_message_lock(flow: &flow::Compiled, cell: &flow::CellSpec, expected: bool) {
+        let mut call = run_tests_call();
+        call.input = r#"{"lock":true}"#.to_string();
+        let mut work = work::Work::default();
+        work.records.push_started(decide::records::Started {
+            run: call.run,
+            cell: cell.id.clone(),
+            at: decide::Seq(1),
+            because: Vec::new(),
+            basis: BTreeMap::new(),
+        });
+        call.flow = Arc::new(flow.clone());
+        call.kept = Arc::new(work);
+        assert_eq!(may_change(&call), expected, "{}", cell.id);
+    }
+
     /// A call of `run_tests` with this input, made by the run of a cell the work's records say it started, a cell
     /// whose agents only read where `reads_only`, only change the project's tests where `tests_only`, and else may
     /// change the work's branch.

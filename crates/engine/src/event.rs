@@ -44,6 +44,8 @@ pub enum Event {
     /// limit of calls. Anywhere else it is refused
     /// ([`Refused::NotAtItsLimit`]).
     LetGo { cell: CellId },
+    /// Release one exchange at its first withheld input.
+    ReleaseExchange { wait: decide::ExchangeWait },
     /// The work was paused: by the owner, who may say why and the items it waits for, or by the engine itself, for this
     /// reason, as when it spent more than it may. A round that fails pauses its work by [`Event::Failed`] instead. The
     /// owner's pause of a work that has ended is refused ([`Refused::HasEnded`]).
@@ -73,13 +75,14 @@ pub enum Event {
     /// ([`Refused::NotFollowed`]), and so is a message the work does not have ([`Refused::NoSuchMessage`]); a message
     /// that stands as the mark says adds nothing. A work that has ended takes it too.
     Marked { of: Heard, read: bool },
-    /// The owner or the architect said this in the work's item's talk, as having read it up to the message numbered
+    /// One participant spoke to another in the item's talk, as having read it up to the message numbered
     /// `after` (none, 0): the message is the talk's next, at a place of its own ([`work::talk`]). Where the owner said it
     /// and the item is not followed, the item comes to be followed from then on, so that what the architect answers is
     /// new to the owner. A message that says nothing is refused ([`Refused::SaysNothing`]), and so is one said as
-    /// having read more than the talk holds ([`Refused::ReadTooFar`]). A work that has ended takes it too.
+    /// having read more than the talk holds ([`Refused::ReadTooFar`]). Only the owner and architect remain after the work ends.
     Talked {
         who: work::talk::Who,
+        to: work::talk::Who,
         after: u64,
         text: String,
     },
@@ -511,6 +514,10 @@ pub enum Refused {
     /// The work does not wait at this cell for the owner past the cell's limit, which is the only place a cell is let
     /// go on: a let-go anywhere else would change nothing now and start the count of the cell's limit anew.
     NotAtItsLimit(CellId),
+    /// This role cannot release agent exchanges.
+    CannotReleaseExchange,
+    /// This occurrence is no longer the one the work waits on.
+    NotAtExchange,
     /// No round of the run is under way.
     NoRoundUnderWay(RunId),
     /// The work has no such run, or the run has no such round that began.
@@ -564,6 +571,8 @@ pub enum Refused {
     NoSuchMessage,
     /// A message of the item's talk says nothing.
     SaysNothing,
+    /// An item message must name two different roles.
+    SameRole,
     /// A message of the item's talk says it was said as having read up to the message numbered `after`, and the talk
     /// holds only `latest`.
     ReadTooFar { after: u64, latest: u64 },

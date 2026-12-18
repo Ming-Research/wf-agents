@@ -431,6 +431,7 @@ pub fn on_items(waited: &Waited) -> bool {
                 && (by.iter()).all(|maker| matches!(maker, Maker::Outside { source } if source == DEPENDENCIES))
         }
         Waited::Halt { .. }
+        | Waited::Exchange { .. }
         | Waited::Limit { .. }
         | Waited::Calls { .. }
         | Waited::Left { .. }
@@ -453,6 +454,7 @@ fn on_overseer(waited: &Waited) -> bool {
             (by.iter()).any(|maker| matches!(maker, Maker::Outside { source } if source == work::OVERSEER))
         }
         Waited::Halt { .. }
+        | Waited::Exchange { .. }
         | Waited::Limit { .. }
         | Waited::Calls { .. }
         | Waited::Left { .. }

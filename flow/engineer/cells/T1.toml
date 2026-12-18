@@ -23,7 +23,7 @@ not check is a point: say what must be shown. Write every point in `review` at o
 fixes nearly everything a review raises, so a wrong point makes good code worse. If `review_ok` is yes, leave `review`
 out of your return.
 '''
-watches = ["change", "review"]
+watches = ["change", "review", "code_reviewer_owner_messages", "code_reviewer_agent_messages"]
 reads = ["plan", "background", "tree", "tree_entries"]
 outputs = ["review", "review_ok"]
 must_write = ["review_ok"]
@@ -38,6 +38,8 @@ review = """Look at what changed: accept each answer in `review` or say why not,
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest.
 [kinds]
+code_reviewer_owner_messages = { new_entries = 3 }
+code_reviewer_agent_messages = { new_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

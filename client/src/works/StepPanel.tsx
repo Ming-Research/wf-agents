@@ -577,6 +577,10 @@ function ActStep({ step }: { step: Step & { kind: keyof typeof ACT_STEP_WORDS } 
   // Who did the act, as the step keeps it: a person's act names the person, and an act with no maker says so.
   const maker = 'actor' in step ? step.actor : undefined;
   const what = {
+    releaseExchange:
+      step.kind === 'releaseExchange'
+        ? STEP_WORDS.actReleaseExchange(actorSaid(maker, true), step.sender, step.recipient, step.version)
+        : '',
     letGo:
       step.kind === 'letGo'
         ? STEP_WORDS.actLetGo(actorSaid(maker, true), step.cell)

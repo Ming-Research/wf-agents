@@ -301,3 +301,22 @@ fn a_task_s_file_is_one_of_the_flow_s_that_holds_words() {
         [at("cells/plan.toml", "task.file", outside)]
     );
 }
+
+#[test]
+fn a_message_task_cannot_take_main_or_do_regular_work() {
+    for extra in ["", "takes_main = true\n"] {
+        let source = edit(
+            valid(),
+            "cells/plan.toml",
+            "line = \"engineer\"",
+            &format!("line = \"engineer\"\nmessages_only = true\n{extra}"),
+        );
+        let found = faults(&source);
+        assert!(
+            found.iter().any(|f| f.file == "cells/plan.toml"
+                && f.field == "messages_only"
+                && matches!(f.what, InvalidMessagesTask)),
+            "{found:?}"
+        );
+    }
+}

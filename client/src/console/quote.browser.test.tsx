@@ -1,8 +1,6 @@
-// A passage selected in an item's body and quoted by its Quote button goes into one box: the box of Agents where the
-// item draws Agents with a line that reaches a cell, and the box of the talk with the architect otherwise. The box is
-// chosen when Quote is pressed, a folded talk opens and takes the focus, a quote whose box goes moves to the talk, a
-// quote is kept with its item, and its sending takes it once. In a real browser (Chromium): the selection, the pointer's
-// release over the body, the fold's head and the focus are the browser's own, which a stand-in for it does not give.
+// In Chromium, selection and Discuss place one passage in the item's draft.
+// Quoting keeps the intended recipient. A refused send or a disappearing line
+// leaves the quote and draft intact. A completed send clears only its own quote.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -25,6 +23,8 @@ import { talkOf } from './talk';
 
 /// The key where the console keeps which sections start folded (`parts.tsx`).
 const FOLDED = 'console-window-folded';
+/// The section of the owner's words to the cells that the conversation replaced: no window draws it, nor a box in it.
+const AGENTS = 'Agents';
 
 const unmounts: (() => void)[] = [];
 afterEach(() => {
@@ -50,9 +50,7 @@ interface Drawn {
   redraw: (item: Item, page: Given, open?: boolean) => void;
 }
 
-/// Draws the window of an item, its page read from `source`; what the owner sends to the talk is kept in `said`, and what
-/// the window sends to the engine by its other boxes (the words of a card, and Agents' box) in `acted`, each held open
-/// until `actHold` releases it.
+/// Hold an item send open while the owner changes the draft, opens another window or leaves the item.
 function draw(
   item: Item,
   page: Given,
@@ -60,7 +58,6 @@ function draw(
   said: { text: string }[] = [],
   hold: Promise<void> = Promise.resolve(),
   acted: unknown[] = [],
-  actHold: Promise<void> = Promise.resolve(),
 ): Drawn {
   const host = document.createElement('div');
   host.className = 'console';
@@ -78,10 +75,17 @@ function draw(
               open={open}
               act={async (_work, what) => {
                 acted.push(what);
-                await actHold;
                 return null;
               }}
-              loadTalk={async (n) => talkOf(n, '', null, [])}
+              loadTalk={async (n) => {
+                const root = shown.work.flow === 'architect';
+                const lines = shownPage && 'summary' in shownPage ? shownPage.speaking ?? [] : [];
+                return {
+                  ...talkOf(n, '', null, []), root, seen: shown.work.seen ?? 0, total: 0, earlier: 0,
+                  recipients: ['architect', ...lines.flatMap((s) =>
+                    !root && s.to.kind === 'line' && s.cell !== null ? [s.to.line] : [])],
+                };
+              }}
               sayInTalk={async (_item, what) => {
                 said.push(what);
                 // A send that the test holds open until it releases it, as the engine's answer is late.
@@ -122,6 +126,18 @@ const isOpen = (section: HTMLElement | undefined): boolean =>
 /// The Send button of a section's box.
 const sendOf = (section: HTMLElement): HTMLButtonElement =>
   [...section.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement;
+
+function recipientOf(host: HTMLElement) {
+  return host.querySelector<HTMLSelectElement>('.cw-recipient select');
+}
+
+async function choose(host: HTMLElement, role: string) {
+  await expect.poll(() => Array.from(recipientOf(host)?.options ?? [], (o) => o.value)).toContain(role);
+  const recipient = recipientOf(host)!;
+  recipient.value = role;
+  recipient.dispatchEvent(new Event('change', { bubbles: true }));
+  await expect.poll(() => recipientOf(host)?.value).toBe(role);
+}
 
 /// Types into a box as the browser does, so that the page hears it.
 function type(box: HTMLTextAreaElement, text: string) {
@@ -202,8 +218,6 @@ const SPEAKING: Speaking[] = [
   },
 ];
 
-/// An ordinary item whose Agents box is drawn when a line reaches a cell (`speaking`). A question that waits gives the
-/// body its words to select.
 function agentsItem(speaking: Speaking[]): { item: Item; page: WorkPage } {
   const i0 = fixtureItems().items.find((x) => x.number === 12) as Item;
   const item: Item = {
@@ -249,12 +263,7 @@ function agentsItem(speaking: Speaking[]): { item: Item; page: WorkPage } {
   return { item, page };
 }
 
-/// The box the Discuss of a question on the architect's card goes into: the words of P1, which the card draws.
-const INTO_WORDS = 'Quote it in the box of words to the cell that asked it';
 
-/// An item whose Agents box reaches a cell, by the builder line and by the deep research line, and whose research cell has
-/// words of its own on the card, which the engine refuses to take: the words box of that cell is not drawn. The research
-/// cell's words are named on the card, so the line of research is not a line Agents can reach by them.
 function agentsItemWithRefusedWords(): { item: Item; page: WorkPage } {
   const base = agentsItem([
     SPEAKING[0],
@@ -268,7 +277,6 @@ function agentsItemWithRefusedWords(): { item: Item; page: WorkPage } {
       ...base.page,
       outline: {
         ...outline,
-        card: [...outline.card, 'research_words'],
         cells: outline.cells.map((c) => (c.id === 'research' ? { ...c, words: { block: 'research_words', writes: [] } } : c)),
       },
     },
@@ -306,19 +314,21 @@ describe('a passage quoted from an item', () => {
     const { host } = draw(item, page, source);
     const text = await quoteBody(host);
     expect(text).not.toBe('');
-    expect(sectionNamed(host, WINDOW_SECTIONS.agents)).toBeUndefined();
-    // The box of the talk is drawn, and holds no quote, where the quote should have gone.
+    expect(sectionNamed(host, AGENTS)).toBeUndefined();
+
     expect(sectionNamed(host, WINDOW_SECTIONS.talk)?.querySelector('textarea')).not.toBeNull();
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
   });
 
-  it('goes into the box of Agents where the item draws Agents, and not into the talk', async () => {
+  it('keeps the chosen line when Quote prepares the item draft', async () => {
     const { item, page } = agentsItem(SPEAKING);
     const { host } = draw(item, page);
+    await choose(host, 'builder');
     const text = await quoteBody(host);
     expect(text).not.toBe('');
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe(text);
-    expect(quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('');
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
+    expect(recipientOf(host)?.value).toBe('builder');
+    expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
   });
 
   it('opens a talk folded at its start and puts the focus in its box when Quote is pressed', async () => {
@@ -379,42 +389,49 @@ describe('a passage quoted from an item', () => {
     const text = await quoteBody(host);
     expect(text).not.toBe('');
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
-    expect(sectionNamed(host, WINDOW_SECTIONS.agents)?.querySelector('textarea') ?? null).toBeNull();
+    expect(sectionNamed(host, AGENTS)?.querySelector('textarea') ?? null).toBeNull();
   });
 
-  it("moves a quote held for Agents to the talk when Agents' box goes, and keeps it there when the box returns", async () => {
-    const reading = agentsItem(SPEAKING);
-    const { host, redraw } = draw(reading.item, reading.page);
+  it('keeps a line unavailable after it disappears and returns until the owner chooses again', async () => {
+    const { item, page } = agentsItem(SPEAKING);
+    const { host, redraw } = draw(item, page);
+    await choose(host, 'builder');
     const text = await quoteBody(host);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe(text);
-    const without = agentsItem([]);
-    redraw(without.item, without.page);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
-    expect(isOpen(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(true);
-    // A move asks for no focus: no box takes it, and the Agents box the quote left is gone.
-    await nextFrame();
-    expect(document.activeElement?.tagName).not.toBe('TEXTAREA');
-    expect(quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe('');
-    const back = agentsItem(SPEAKING);
-    redraw(back.item, back.page);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
-    expect(quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe('');
+    const section = () => sectionNamed(host, WINDOW_SECTIONS.talk);
+    await expect.poll(() => quotedIn(section())).toBe(text);
+    const field = section()?.querySelector('textarea');
+    await expect.poll(() => document.activeElement).toBe(field);
+    const later = (seen: number, speaking: Speaking[]) => {
+      const work = { ...item.work, seen };
+      redraw({ ...item, work }, { ...page, speaking, summary: work });
+    };
+    const seen = item.work.seen ?? 0;
+    later(seen + 1, []);
+    await expect.poll(() => recipientOf(host)?.value).toBe('');
+    expect(section()?.querySelector('[role="alert"]')?.textContent).toContain('builder');
+    expect(quotedIn(section())).toBe(text);
+    expect(document.activeElement).toBe(field);
+    later(seen + 2, SPEAKING);
+    await expect.poll(() => recipientOf(host)?.options.length).toBe(3);
+    expect(recipientOf(host)?.value).toBe('');
+    expect(quotedIn(section())).toBe(text);
+    await choose(host, 'builder');
+    expect(section()?.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('opens the visible talk when another view moves the quote there, without taking focus', async () => {
-    localStorage.setItem(FOLDED, JSON.stringify([WINDOW_SECTIONS.talk]));
+  it('updates the quote in another view without taking focus from the reader', async () => {
     const { item, page } = agentsItem(SPEAKING);
     const visible = draw(item, page);
     const hidden = draw(item, page);
     hidden.redraw(item, page, false);
     const text = await quoteBody(visible.host);
-    await expect.poll(() => quotedIn(sectionNamed(hidden.host, WINDOW_SECTIONS.agents))).toBe(text);
     const talk = () => sectionNamed(visible.host, WINDOW_SECTIONS.talk);
-    expect(isOpen(talk())).toBe(false);
+    await expect.poll(() => quotedIn(talk())).toBe(text);
+    await expect.poll(() => quotedIn(sectionNamed(hidden.host, WINDOW_SECTIONS.talk))).toBe(text);
     const head = talk()?.querySelector<HTMLButtonElement>('.cw-fold-head');
     head?.focus();
     hidden.redraw(item, { ...page, speaking: [] }, false);
-    await expect.poll(() => quotedIn(talk())).toBe(text);
+    expect(quotedIn(talk())).toBe(text);
     expect(document.activeElement).toBe(head);
   });
 
@@ -468,46 +485,27 @@ describe('a passage quoted from an item', () => {
     expect(document.activeElement).toBe(field);
   });
 
-  it('keeps a words box folded and the focus in place when another view restores a quote there', async () => {
-    const asking = 'research_words';
-    const restored = 'deep_research_words';
-    const { item, page: base } = agentsItem([
-      { to: { kind: 'cell', cell: 'research' }, cell: 'research', refused: null },
-      { to: { kind: 'cell', cell: 'deep_research' }, cell: 'deep_research', refused: null },
-    ]);
-    const page = { ...base, outline: { ...base.outline, card: [...base.outline.card, asking, restored] } };
-    localStorage.setItem(FOLDED, JSON.stringify([restored]));
+  it('keeps the current choice and focus when a view restores an old cell quote', async () => {
+    const { item, page } = agentsItem(SPEAKING);
     const { host } = draw(item, page);
-    const first = () => sectionNamed(host, asking);
-    const second = () => sectionNamed(host, restored);
-    const head = second()?.querySelector<HTMLButtonElement>('.cw-fold-head');
-    expect(head?.getAttribute('aria-expanded')).toBe('false');
-    if (!isOpen(first())) first()?.querySelector<HTMLButtonElement>('.cw-fold-head')?.click();
-    const discuss = () => host.querySelector<HTMLButtonElement>(`button[title="${INTO_WORDS}"]`);
-    await expect.poll(discuss).not.toBeNull();
-    await expect.poll(() => isOpen(first())).toBe(true);
-    discuss()?.click();
-    await expect.poll(() => quotedIn(first())).toContain('What of holds?');
-    const field = first()?.querySelector('textarea');
+    await choose(host, 'builder');
+    await quoteBody(host);
+    const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk);
+    const field = talk()?.querySelector('textarea');
     await expect.poll(() => document.activeElement).toBe(field);
-
-    const kept = { text: 'A passage kept for another cell', to: { to: 'words', block: restored } };
-    localStorage.setItem(`wf-agents.console-quote.${item.number}`, JSON.stringify(kept));
+    const kept = { text: 'A passage kept for another cell', to: { to: 'words', block: 'deep_research_words' } };
+    localStorage.setItem('wf-agents.console-quote.' + item.number, JSON.stringify(kept));
     draw(item, page);
-    await expect.poll(() => quotedIn(first())).toBe('');
-    await nextFrame();
-    expect({ open: isOpen(second()), hasFocus: document.activeElement === field }).toEqual({ open: false, hasFocus: true });
-    expect(JSON.parse(localStorage.getItem(FOLDED) ?? '[]')).toContain(restored);
-
-    head?.click();
-    await expect.poll(() => quotedIn(second())).toBe(kept.text);
+    await expect.poll(() => quotedIn(talk())).toBe(kept.text);
+    expect(recipientOf(host)?.value).toBe('builder');
+    expect(document.activeElement).toBe(field);
   });
 
-  it('keeps a different saved quote when the page moves its own quote to the talk', async () => {
+  it('keeps a different saved quote when the recipient disappears', async () => {
     const { item, page } = agentsItem(SPEAKING);
     const { host, redraw } = draw(item, page);
     const text = await quoteBody(host);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe(text);
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
     const key = `wf-agents.console-quote.${item.number}`;
     const kept = { text: 'A passage another tab kept', to: { to: 'talk' } };
     localStorage.setItem(key, JSON.stringify(kept));
@@ -516,36 +514,36 @@ describe('a passage quoted from an item', () => {
     expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual(kept);
   });
 
-  it('saves the moved box when the item is reopened after a refused read', async () => {
+  it('retains the item quote after a refused read and a reload', async () => {
     const { item, page } = agentsItem(SPEAKING);
     const { host, redraw } = draw(item, page);
     const text = await quoteBody(host);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe(text);
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
     const key = `wf-agents.console-quote.${item.number}`;
 
     refuseQuoteStore({ read: true, write: false });
     redraw(item, { ...page, speaking: [] });
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
     vi.restoreAllMocks();
-    expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ text, to: { to: 'agents' } });
+    expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ text, to: { to: 'item' } });
 
     unmountWindow();
     const reopened = draw(item, page);
     await expect.poll(() => quotedIn(sectionNamed(reopened.host, WINDOW_SECTIONS.talk))).toBe(text);
-    expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ text, to: { to: 'talk' } });
+    expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ text, to: { to: 'item' } });
 
     unmountWindow();
     forgetQuotesOfPage();
     const reloaded = draw(item, page);
     await expect.poll(() => quotedIn(sectionNamed(reloaded.host, WINDOW_SECTIONS.talk))).toBe(text);
-    expect(quotedIn(sectionNamed(reloaded.host, WINDOW_SECTIONS.agents))).toBe('');
+    expect(quotedIn(sectionNamed(reloaded.host, AGENTS))).toBe('');
   });
 
-  it('keeps a different saved quote when the item is reopened after a refused read during a move', async () => {
+  it('restores a different saved quote when the item reopens after a refused read', async () => {
     const { item, page } = agentsItem(SPEAKING);
     const { host, redraw } = draw(item, page);
     const text = await quoteBody(host);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe(text);
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
 
     refuseQuoteStore({ read: true, write: false });
     redraw(item, { ...page, speaking: [] });
@@ -567,7 +565,7 @@ describe('a passage quoted from an item', () => {
     const text = await quoteBody(first.host);
     await expect.poll(() => quotedIn(sectionNamed(first.host, WINDOW_SECTIONS.talk))).toBe(text);
     // What is kept is the text and the box alone: no number of a press is written with it.
-    expect(JSON.parse(localStorage.getItem(`wf-agents.console-quote.${item.number}`) ?? 'null')).toEqual({ text, to: { to: 'talk' } });
+    expect(JSON.parse(localStorage.getItem(`wf-agents.console-quote.${item.number}`) ?? 'null')).toEqual({ text, to: { to: 'item' } });
     unmountWindow();
     const second = draw(item, page, source);
     await expect.poll(() => quotedIn(sectionNamed(second.host, WINDOW_SECTIONS.talk))).toBe(text);
@@ -577,14 +575,14 @@ describe('a passage quoted from an item', () => {
     const { item, page, source } = architect();
     const { host } = draw(item, page, source);
     await select(host);
-    expect(offerOf(host)?.title).toBe('Quote it in the box to the architect');
+    expect(offerOf(host)?.title).toBe('Quote this passage in the item draft and keep its recipient');
   });
 
-  it('says on the Quote button, when pointed at, that it goes into Agents where Agents draws its box', async () => {
+  it('tells the owner that Quote keeps the recipient even with multiple choices', async () => {
     const { item, page } = agentsItem(SPEAKING);
     const { host } = draw(item, page);
     await select(host);
-    expect(offerOf(host)?.title).toBe('Quote it in the box of Agents');
+    expect(offerOf(host)?.title).toBe('Quote this passage in the item draft and keep its recipient');
   });
 
   it('sends the quote with the words typed under it, and takes the quote once it is sent', async () => {
@@ -594,6 +592,7 @@ describe('a passage quoted from an item', () => {
     const text = await quoteBody(host);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe(text);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -619,6 +618,7 @@ describe('a passage quoted from an item', () => {
     await expect.poll(() => quotedIn(talk())).toBe(text);
     (talk().querySelector('.cw-unquote') as HTMLButtonElement).click();
     await expect.poll(() => talk().querySelector('.cw-quoted')).toBeNull();
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Only these');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -637,6 +637,7 @@ describe('a passage quoted from an item', () => {
     const { host } = draw(item, page, source, said);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe('First line\r\nSecond line');
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -656,6 +657,7 @@ describe('a passage quoted from an item', () => {
     const first = await quoteBody(host);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe(first);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -688,7 +690,7 @@ describe('a passage quoted from an item', () => {
     await expect.poll(() => discuss() ?? null).not.toBeNull();
     discuss()?.click();
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toContain('What of holds?');
-    expect(sectionNamed(host, WINDOW_SECTIONS.agents)?.querySelector('textarea') ?? null).toBeNull();
+    expect(sectionNamed(host, AGENTS)?.querySelector('textarea') ?? null).toBeNull();
   });
 
   // The answer on discuss-without-agents-box places the question in the talk and focuses its box.
@@ -700,7 +702,7 @@ describe('a passage quoted from an item', () => {
     const discuss = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Discuss');
     await expect.poll(() => discuss() ?? null).not.toBeNull();
     expect(isOpen(talk())).toBe(false);
-    expect(sectionNamed(host, WINDOW_SECTIONS.agents)).toBeUndefined();
+    expect(sectionNamed(host, AGENTS)).toBeUndefined();
     expect(sectionNamed(host, 'Policy')?.querySelector('textarea') ?? null).toBeNull();
     discuss()?.click();
     await expect.poll(() => quotedIn(talk())).toContain('Is the work to follow this draft of the policy?');
@@ -721,6 +723,7 @@ describe('a passage quoted from an item', () => {
     const { host } = draw(item, page, source, said, hold);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe(kept.text);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -748,6 +751,7 @@ describe('a passage quoted from an item', () => {
     const { host } = draw(item, page, source, said, hold);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe('A passage kept from before');
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -768,6 +772,7 @@ describe('a passage quoted from an item', () => {
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     const first = await quoteBody(host);
     await expect.poll(() => quotedIn(talk())).toBe(first);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -790,6 +795,7 @@ describe('a passage quoted from an item', () => {
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     const box = () => talk().querySelector('textarea') as HTMLTextAreaElement;
     await expect.poll(() => quotedIn(talk())).toBe(sent);
+    await choose(host, 'architect');
     type(box(), 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -821,6 +827,7 @@ describe('a passage quoted from an item', () => {
     const text = await quoteBody(host);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe(text);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -844,46 +851,41 @@ describe('a passage quoted from an item', () => {
     const reading = agentsItem(SPEAKING);
     const { host, redraw } = draw(reading.item, reading.page);
     const text = await quoteBody(host);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe(text);
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
     // The page cannot be read: the box is not known to be gone, so the quote is not moved.
     redraw(reading.item, { failed: 'the engine did not answer' });
     redraw(reading.item, reading.page);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe(text);
-    expect(quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('');
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
+    expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
   });
 
-  it("moves a quote held for the words of a card to the talk when their box goes", async () => {
+  it('keeps the architect selected for its question when the old cell stops accepting words', async () => {
     const { item, page, source } = architect();
     const { host, redraw } = draw(item, page, source);
-    // Discuss on the architect's question quotes it into the box of P1's words, which the card draws in its Policy section.
+
     const discuss = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Discuss');
     await expect.poll(() => discuss() ?? null).not.toBeNull();
     discuss()?.click();
-    // On a failure, what Policy and the talk show is in the message, to say where the quote went.
-    const shown = () =>
-      `Policy: ${sectionNamed(host, 'Policy')?.textContent ?? 'none'} | talk: ${sectionNamed(host, WINDOW_SECTIONS.talk)?.textContent ?? 'none'}`;
-    await expect.poll(() => shown()).toContain('Is the work to follow this draft of the policy?');
-    const text = quotedIn(sectionNamed(host, 'Policy'));
-    expect(text).toContain('Is the work to follow this draft of the policy?');
-    // P1 is reached by no line now: the words box goes, and the quote goes with the owner's eye to the talk's box.
+    const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk);
+    await expect.poll(() => quotedIn(talk())).toContain('Is the work to follow this draft of the policy?');
+    const text = quotedIn(talk());
+    expect(recipientOf(host)?.value).toBe('architect');
     redraw(item, { ...page, speaking: [] });
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
+    await expect.poll(() => quotedIn(talk())).toBe(text);
     expect(quotedIn(sectionNamed(host, 'Policy'))).toBe('');
-    // A move asks for no focus: the words box it left was holding the focus, and no box takes it now.
-    await nextFrame();
-    expect(document.activeElement?.tagName).not.toBe('TEXTAREA');
+    expect(recipientOf(host)?.value).toBe('architect');
   });
 
-  it('goes into Agents, and not into the talk, when Discuss takes a question whose cell has its words refused while Agents draws its box', async () => {
+  it('keeps the whole question in one draft when its cell cannot accept words', async () => {
     const { item, page } = agentsItemWithRefusedWords();
     const { host } = draw(item, page);
     const discuss = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Discuss');
     await expect.poll(() => discuss() ?? null).not.toBeNull();
-    await expect.poll(() => sectionNamed(host, WINDOW_SECTIONS.agents) !== undefined).toBe(true);
+    await expect.poll(() => sectionNamed(host, WINDOW_SECTIONS.talk) !== undefined).toBe(true);
     discuss()?.click();
     // Discuss quotes the question as a message does: its sentence, then each option's label (`quoteOf`).
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe('What of holds?\nKeep it\nDrop it');
-    expect(quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('');
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('What of holds?\nKeep it\nDrop it');
+    expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
   });
 
   it('keeps a quote of an item in the page where the browser refuses to read the quote, once the item is drawn again', async () => {
@@ -955,20 +957,19 @@ describe('a passage quoted from an item', () => {
   it('says on the Discuss button, when pointed at, the box the question goes into', async () => {
     const discussOf = (host: HTMLElement) =>
       [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Discuss');
-    // An item with no Agents box: the question goes into the talk's box.
+
     const plain = agentsItem([]);
     const a = draw(plain.item, plain.page);
-    await expect.poll(() => discussOf(a.host)?.title ?? '').toBe(QUOTE_WORDS.intoTalk);
+    await expect.poll(() => discussOf(a.host)?.title ?? '').toBe(QUOTE_WORDS.discuss);
     unmountWindow();
-    // An item whose Agents box is drawn: the question goes into Agents.
     const withAgents = agentsItem(SPEAKING);
     const b = draw(withAgents.item, withAgents.page);
-    await expect.poll(() => discussOf(b.host)?.title ?? '').toBe(QUOTE_WORDS.intoAgents);
+    await expect.poll(() => discussOf(b.host)?.title ?? '').toBe(QUOTE_WORDS.discuss);
     unmountWindow();
-    // The architect's question: it goes into the box of the words of P1, which the card draws.
+
     const { item, page, source } = architect();
     const c = draw(item, page, source);
-    await expect.poll(() => discussOf(c.host)?.title ?? '').toBe(INTO_WORDS);
+    await expect.poll(() => discussOf(c.host)?.title ?? '').toBe(QUOTE_WORDS.discuss);
   });
 
   it('clears the quote of a send the engine takes after the owner went to another item and came back', async () => {
@@ -982,6 +983,7 @@ describe('a passage quoted from an item', () => {
     const text = await quoteBody(host);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe(text);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -1009,6 +1011,7 @@ describe('a passage quoted from an item', () => {
     const text = await quoteBody(host);
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(talk())).toBe(text);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -1026,53 +1029,54 @@ describe('a passage quoted from an item', () => {
     expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual(kept);
   });
 
-  it("clears the quote from Agents' box once its send is taken, after the owner went to another item and came back", async () => {
+  it('clears an accepted line message quote after navigating away and back', async () => {
     const { item, page } = agentsItem(SPEAKING);
-    const acted: unknown[] = [];
+    const said: { text: string }[] = [];
     let release = (): void => undefined;
     const hold = new Promise<void>((resolve) => {
       release = () => resolve();
     });
-    const { host, redraw } = draw(item, page, FIXTURES, [], Promise.resolve(), acted, hold);
+    const { host, redraw } = draw(item, page, FIXTURES, said, hold);
     const text = await quoteBody(host);
-    const agents = () => sectionNamed(host, WINDOW_SECTIONS.agents) as HTMLElement;
+    const agents = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(agents())).toBe(text);
+    await choose(host, 'builder');
     type(agents().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(agents()).disabled).toBe(false);
     sendOf(agents()).click();
-    await expect.poll(() => acted.length).toBe(1);
-    // The owner sends to Agents, goes to another item, and comes back before the engine takes the message. The other item
-    // has another number: a window drawn for an item with the same number is not replaced, so it would not go away.
+    await expect.poll(() => said[0]).toMatchObject({ to: 'builder', text: quoted(text, 'Keep this') });
     const other = architect();
     redraw(other.item, other.page);
     await expect.poll(() => host.querySelector('.cw-body')?.textContent?.trim() ?? '').not.toBe('');
     redraw(item, page);
     await expect.poll(() => quotedIn(agents())).toBe(text);
     release();
-    // The message is taken, so the quote it was sent with is taken off and not shown in Agents' box.
     await expect.poll(() => localStorage.getItem(`wf-agents.console-quote.${item.number}`)).toBeNull();
     expect(quotedIn(agents())).toBe('');
   });
 
-  it('takes a quote that moved to the talk while its send waited', async () => {
+  it('takes the quote if the send succeeds while its recipient disappears', async () => {
     const { item, page } = agentsItem(SPEAKING);
-    const acted: unknown[] = [];
+    const said: { text: string }[] = [];
     let release = (): void => undefined;
     const hold = new Promise<void>((resolve) => {
       release = () => resolve();
     });
-    const { host, redraw } = draw(item, page, FIXTURES, [], Promise.resolve(), acted, hold);
+    const { host, redraw } = draw(item, page, FIXTURES, said, hold);
     const text = await quoteBody(host);
-    const agents = () => sectionNamed(host, WINDOW_SECTIONS.agents) as HTMLElement;
+    const agents = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk);
     await expect.poll(() => quotedIn(agents())).toBe(text);
+    await choose(host, 'builder');
     type(agents().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(agents()).disabled).toBe(false);
     sendOf(agents()).click();
-    await expect.poll(() => acted.length).toBe(1);
-    const without = { ...page, speaking: [] };
-    redraw(item, without);
-    await expect.poll(() => quotedIn(talk())).toBe(text);
+    await expect.poll(() => said[0]).toMatchObject({ to: 'builder', text: quoted(text, 'Keep this') });
+    const work = { ...item.work, seen: (item.work.seen ?? 0) + 1 };
+    const without = { ...page, summary: work, speaking: [] };
+    redraw({ ...item, work }, without);
+    await expect.poll(() => recipientOf(host)?.value).toBe('');
+    expect(quotedIn(talk())).toBe(text);
     release();
     await expect.poll(() => quotedIn(talk())).toBe('');
     expect(localStorage.getItem(`wf-agents.console-quote.${item.number}`)).toBeNull();
@@ -1098,6 +1102,7 @@ describe('a passage quoted from an item', () => {
     await expect.poll(() => quotedIn(talk())).toBe(second);
     expect(talk().querySelectorAll('.cw-quoted')).toHaveLength(1);
     expect(talk().textContent ?? '').not.toContain(first.split('\n')[0]);
+    await choose(host, 'architect');
     type(talk().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(talk()).disabled).toBe(false);
     sendOf(talk()).click();
@@ -1106,11 +1111,11 @@ describe('a passage quoted from an item', () => {
   });
 
   // Decision an-item-holds-one-quote applies when both boxes stay available after the new quote.
-  it('replaces the quote in the card words box when Quote puts a new passage in the talk', async () => {
+  it('replaces a quoted question with the next passage and keeps its recipient', async () => {
     const { item, page, source } = architect();
     const { host } = draw(item, page, source);
     const discuss = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Discuss');
-    const policy = () => sectionNamed(host, 'Policy');
+    const policy = () => sectionNamed(host, WINDOW_SECTIONS.talk);
     await expect.poll(() => discuss() ?? null).not.toBeNull();
     discuss()?.click();
     await expect.poll(() => quotedIn(policy())).toContain('Is the work to follow this draft of the policy?');
@@ -1118,11 +1123,11 @@ describe('a passage quoted from an item', () => {
     const next = await quoteBody(host);
     expect(next).not.toBe(first);
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(next);
-    expect(policy()?.querySelector('textarea')).toBeInstanceOf(HTMLTextAreaElement);
-    expect(quotedIn(policy())).toBe('');
+    expect(recipientOf(host)?.value).toBe('architect');
+    expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
     expect(JSON.parse(localStorage.getItem(`wf-agents.console-quote.${item.number}`) ?? 'null')).toEqual({
       text: next,
-      to: { to: 'talk' },
+      to: { to: 'item' },
     });
   });
 
@@ -1134,7 +1139,7 @@ describe('a passage quoted from an item', () => {
     await expect.poll(() => quotedIn(talk())).toBe(first);
     const key = `wf-agents.console-quote.${item.number}`;
     const saved = localStorage.getItem(key);
-    expect(JSON.parse(saved ?? 'null')).toEqual({ text: first, to: { to: 'talk' } });
+    expect(JSON.parse(saved ?? 'null')).toEqual({ text: first, to: { to: 'item' } });
 
     refuseQuoteStore({ read: false, write: true });
     const lastLeaf = [...host.querySelectorAll<HTMLElement>('.cw-body *')]
@@ -1169,23 +1174,23 @@ describe('a passage quoted from an item', () => {
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
   });
 
-  it("keeps a quote held for Agents in Agents' box when the item is drawn again", async () => {
+  it('restores the quote on an item with an available line', async () => {
     const { item, page } = agentsItem(SPEAKING);
     const first = draw(item, page);
     const text = await quoteBody(first.host);
-    await expect.poll(() => quotedIn(sectionNamed(first.host, WINDOW_SECTIONS.agents))).toBe(text);
+    await expect.poll(() => quotedIn(sectionNamed(first.host, WINDOW_SECTIONS.talk))).toBe(text);
     unmountWindow();
     const second = draw(item, page);
-    await expect.poll(() => quotedIn(sectionNamed(second.host, WINDOW_SECTIONS.agents))).toBe(text);
-    expect(quotedIn(sectionNamed(second.host, WINDOW_SECTIONS.talk))).toBe('');
+    await expect.poll(() => quotedIn(sectionNamed(second.host, WINDOW_SECTIONS.talk))).toBe(text);
+    expect(second.host.querySelectorAll('.cw-quoted')).toHaveLength(1);
   });
 
-  it("opens an Agents section folded at its start, and puts the focus in its box, when Quote is pressed", async () => {
-    localStorage.setItem(FOLDED, JSON.stringify([WINDOW_SECTIONS.agents]));
+  it('opens a folded conversation and focuses its draft when the item has a line', async () => {
+    localStorage.setItem(FOLDED, JSON.stringify([WINDOW_SECTIONS.talk]));
     const { item, page } = agentsItem(SPEAKING);
     const { host } = draw(item, page);
     const text = await quoteBody(host);
-    const agents = () => sectionNamed(host, WINDOW_SECTIONS.agents);
+    const agents = () => sectionNamed(host, WINDOW_SECTIONS.talk);
     await expect.poll(() => quotedIn(agents())).toBe(text);
     expect(isOpen(agents())).toBe(true);
     expect(agents()?.querySelector('textarea')).toBe(document.activeElement);
@@ -1195,45 +1200,46 @@ describe('a passage quoted from an item', () => {
     const { item, page } = agentsItem(SPEAKING);
     const key = `wf-agents.console-quote.${item.number}`;
     localStorage.setItem(key, JSON.stringify({ text: 'A passage kept from before', to: { to: 'agents' } }));
-    // The page is still being read: no box is known to be gone, so the quote is neither moved nor shown in the talk.
+    // Restoring a quote from the old Agents box never infers a recipient.
     const { host, redraw } = draw(item, null);
     await nextFrame();
     expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ text: 'A passage kept from before', to: { to: 'agents' } });
-    expect(quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('');
+    expect(recipientOf(host)?.value ?? '').toBe('');
     redraw(item, page);
-    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.agents))).toBe('A passage kept from before');
-    expect(quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('');
+    await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('A passage kept from before');
+    expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
   });
 
-  it('keeps a quote held for the words of a card in its box when the item is drawn again', async () => {
+  it('keeps a quoted policy question with the draft when the item is drawn again', async () => {
     const { item, page, source } = architect();
     const first = draw(item, page, source);
     const discuss = () => [...first.host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Discuss');
     await expect.poll(() => discuss() ?? null).not.toBeNull();
     discuss()?.click();
-    await expect.poll(() => quotedIn(sectionNamed(first.host, 'Policy'))).toContain('Is the work to follow this draft of the policy?');
-    const text = quotedIn(sectionNamed(first.host, 'Policy'));
+    await expect.poll(() => quotedIn(sectionNamed(first.host, WINDOW_SECTIONS.talk))).toContain('Is the work to follow this draft of the policy?');
+    const text = quotedIn(sectionNamed(first.host, WINDOW_SECTIONS.talk));
     unmountWindow();
     const second = draw(item, page, source);
-    await expect.poll(() => quotedIn(sectionNamed(second.host, 'Policy'))).toBe(text);
-    expect(quotedIn(sectionNamed(second.host, WINDOW_SECTIONS.talk))).toBe('');
+    await expect.poll(() => quotedIn(sectionNamed(second.host, WINDOW_SECTIONS.talk))).toBe(text);
+    expect(quotedIn(sectionNamed(second.host, 'Policy'))).toBe('');
   });
 
-  it('sends a quote held for the words of a card with the words typed under it, and takes the quote once it is sent', async () => {
+  it('sends a quoted policy question to the architect without answering the question', async () => {
     const { item, page, source } = architect();
+    const said: { text: string }[] = [];
     const acted: unknown[] = [];
-    const { host } = draw(item, page, source, [], Promise.resolve(), acted);
+    const { host } = draw(item, page, source, said, Promise.resolve(), acted);
     const discuss = () => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Discuss');
     await expect.poll(() => discuss() ?? null).not.toBeNull();
     discuss()?.click();
-    const policy = () => sectionNamed(host, 'Policy') as HTMLElement;
+    const policy = () => sectionNamed(host, WINDOW_SECTIONS.talk) as HTMLElement;
     await expect.poll(() => quotedIn(policy())).toContain('Is the work to follow this draft of the policy?');
     const text = quotedIn(policy());
     type(policy().querySelector('textarea') as HTMLTextAreaElement, 'Keep this');
     await expect.poll(() => sendOf(policy()).disabled).toBe(false);
     sendOf(policy()).click();
-    await expect.poll(() => acted.length).toBe(1);
-    expect(acted[0]).toMatchObject({ kind: 'say', words: quoted(text, 'Keep this') });
+    await expect.poll(() => said[0]).toMatchObject({ to: 'architect', text: quoted(text, 'Keep this') });
+    expect(acted).toEqual([]);
     await expect.poll(() => policy().querySelector('.cw-quoted')).toBeNull();
     expect(localStorage.getItem(`wf-agents.console-quote.${item.number}`)).toBeNull();
   });

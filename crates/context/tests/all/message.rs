@@ -100,7 +100,13 @@ fn chosen(block: &str, number: u64, value: &str, by: &str, content: &str) -> Str
 /// from an earlier version, that version's number.
 fn held(block: &str, number: u64, by: &str, last: Option<u64>) -> String {
     let (number, last) = (number.to_string(), last.map(|last| last.to_string()));
-    let mut places = vec![("block", block), ("number", number.as_str()), ("by", by)];
+    // The owner's messages to a line say "you replied" in this title; no datum these tests hold is one.
+    let mut places = vec![
+        ("block", block),
+        ("number", number.as_str()),
+        ("by", by),
+        ("replied", ""),
+    ];
     match &last {
         Some(last) => {
             places.push(("last_number", last.as_str()));
@@ -1357,6 +1363,7 @@ reasons! {
     NotAnOption { name: "x".into() } => "not_an_option",
     NotAnswerable { name: "x".into() } => "not_answerable",
     NotAnswered { name: "x".into() } => "not_answered",
+    NotReplied { block: BlockId::from("b"), reference: "#4/3".into() } => "not_replied",
     Unexplained { path: "x".into() } => "unexplained",
     UnexplainedExpected { path: "x".into() } => "unexplained_expected",
     NotATest { path: "x".into() } => "not_a_test",
@@ -1371,7 +1378,9 @@ reasons! {
     WordOwedAlone { name: BlockId::from("b") } => "word_owed_alone",
     NoPoint { block: BlockId::from("b"), value: "v".into(), name: BlockId::from("b") } => "no_point",
     WouldStall { blocks: vec![BlockId::from("b")] } => "would_stall",
+    ChangedWhilePaused { blocks: vec![BlockId::from("b")] } => "changed_while_paused",
     WaitStands { block: BlockId::from("b"), reference: "r".into() } => "wait_stands",
+    OwnerMessage { block: BlockId::from("b"), reference: "#4/3".into() } => "owner_message",
     WaitAnswerable { block: BlockId::from("b"), reference: "r".into() } => "wait_answerable",
 }
 
@@ -2496,8 +2505,8 @@ fn fills_whole(entered: &Entered, block: &str) -> bool {
 }
 
 // A session that goes on through a move holds what it took in before it only under a name the move left as it was: a
-// move here reads what was written as the request as the code, as a renumbering reads what T2 wrote as `t2_words` as
-// `t4_words`, and leaves the plan as it was. The build reads the code, and its session holds the request, filled into
+// move here reads what was written as the request as the code, as a renumbering reads T2's questions, `t2_questions`, as
+// `t4_questions`, and leaves the plan as it was. The build reads the code, and its session holds the request, filled into
 // the plan's round, and the plan, which the session handed in.
 #[test]
 fn a_datum_a_move_renamed_is_given_whole_once_and_held_after_and_one_it_left_as_it_was_is_still_held() {
@@ -2541,7 +2550,7 @@ fn a_datum_a_move_renamed_is_given_whole_once_and_held_after_and_one_it_left_as_
     );
 }
 
-// A datum a move gives the name of another the session held, as a new T2's `t2_words` after T2 was renumbered T4, is
+// A datum a move gives the name of another the session held, as a new T2's `t2_questions` after T2 was renumbered T4, is
 // given whole as it is written after the move, never as a change of what the session held under that name.
 #[test]
 fn a_datum_written_after_a_move_under_a_name_the_move_took_from_another_is_given_whole() {

@@ -30,6 +30,7 @@ function byAPerson(step: Step, steps: readonly Step[]): boolean {
     case 'cancelled':
     case 'mergedOutside':
     case 'reopened':
+    case 'releaseExchange':
     case 'letGo':
       return true;
     default:

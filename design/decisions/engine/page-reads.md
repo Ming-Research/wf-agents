@@ -28,10 +28,10 @@ The page reads a work's history by part: the latest 50 runs first, and the 50 be
 The Step tab reads the run it shows whole from the engine, whatever its age, with the new sessions it began and the versions it wrote.
 - replaced: The Step tab drawing the run from the work's whole page, and the page working out from every step which run began each new session, was on main; the owner changed it, because the work's page of a work that never ends grows for as long as it runs.
 
-### decision a-sections-versions-and-a-cells-words-on-the-card-are-read-a-page-at-a-time
-The page reads a section's earlier versions, and the words of a cell the card names, a page at a time, the latest first; `m` and `M` read back to a reply not read.
+### decision a-sections-earlier-versions-are-read-a-page-at-a-time
+The page reads a section's earlier versions a page at a time, the latest first.
 - replaced: Reading every version of a section, and every version of the words of a cell the card names, each by a request of its own at each read of the work, was on main; the owner changed it, because what a work that never ends writes grows for as long as it runs.
-- rejected: an agent proposed reading every cell's words a page at a time, those Agents draws too; the owner rejected it, because an ordinary item's words do not grow without end, and its Agents section stays as it is.
+- replaced: Reading the words of a cell the card names a page at a time by a route of their own, and every other cell's words whole with the work's page for Agents, was on main; the owner changed it, because an item has one conversation, read a page at a time, which holds every cell's words.
 
 ### decision what-a-work-did-is-read-a-page-at-a-time
 The page reads the runs of a work that did something a page at a time, the latest first, the first page reaching back to the oldest the owner has not read.
@@ -76,7 +76,7 @@ A part of a work's history is read back from its cut over its steps; it and one 
 - replaced: Placing every step, and reading every round, call, try and fill of the work, for each part and each run, and counting a round's session and numbering a version over the whole work, was on main; the owner changed it, because these are read at each change, and a project's root never ends.
 
 ### decision a-page-reads-the-versions-of-the-blocks-it-can-show-alone
-A page of a block's versions or of a cell's words reads its own, a history part those its runs started from and its writes wrote, and a run's page those of its writes, each with its meaning read back.
+A page of a block's versions reads its own, a history part those its runs started from and its writes wrote, and a run's page those of its writes, each with its meaning read back.
 - replaced: Reading the versions of every block of the work through a walk of its flow for each such page was on main; the owner changed it, because these pages are read at each change, and the versions of a work that never ends grow for as long as it runs.
 
 ### decision what-a-page-is-told-of-a-cells-words-is-kept-as-they-are-written

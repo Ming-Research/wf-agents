@@ -38,8 +38,9 @@ words = '''
     "version": n, "option": n}` answers the question for the owner with any option, giving the batch's reason: the
     question in which a cell asks how its work is split always, any other while the owner has switched on that you
     answer.
-  - `{"talk": "#n", "after": n, "text": "..."}`: your message in the item's talk, `after` the latest message you read.
-    Give `"wait": "reference"` if the message explains why that delivered wait needs the owner.
+  - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: your message in the item's talk to one role:
+    `"owner"`, or a line of that item that `conversation` lists now. `after` is the latest message you read. Give
+    `"wait": "reference"` only on a message to the owner that explains why that delivered wait needs them.
   - `{"ask_item": "#n", "choice": {"ask": "...", "options": [{"does": "...", "follows": "..."}, ...],
     "recommends": n, "why": "..."}}`: asks the owner in the item's talk. Number the recommended option from one
     and give its reason. Each option must give you a complete decision from the selection alone.
@@ -140,6 +141,8 @@ question_too_long = "the item question and its options may take at most {most} b
 bad_item_choice = "the item choice could not be read: {why}"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
 held_for_owner = "{item} has a pause only the owner or overseer can release"
+talk_to = "`to` must name the owner or one receiving line of this item"
+wait_not_for_owner = "only a message to the owner may name a `wait`"
 owner_wait_reference = "`{act}` needs the reference of a marked pause, as `look` gives it"
 not_at_limit = "{item} waits at no limit that you let it go on past"
 limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
@@ -215,6 +218,7 @@ follow = { type = "string" }
 remark = { type = "string" }
 answer = { type = "string" }
 talk = { type = "string" }
+to = { type = "string" }
 ask_item = { type = "string" }
 tell = { type = "string" }
 observe = { type = "string" }

@@ -455,7 +455,7 @@ pub fn merging(flow: &Compiled, work: &Work) -> bool {
 /// Whether a round of a cell of the flow that ends the work is under way: the work's merge is being made, and a cancel
 /// that came now would meet it ([`Unchangeable::MergeUnderWay`]).
 pub fn merge_under_way(flow: &Compiled, work: &Work) -> bool {
-    (flow.flow.ending().iter()).any(|cell| work.run_under_way(cell).is_some())
+    work.records.ending_round(flow.flow.ending())
 }
 
 /// Whether the merge of a work with a run open of a cell that ends it may be on main: a merge request the engine sent

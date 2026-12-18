@@ -82,64 +82,101 @@ fn what_a_round_told_to_hand_in_what_it_has_hands_in_is_still_checked() {
     assert_eq!(step(vec![handed_in(vec![prose("verdict")])], &s), send_back(unmet));
 }
 
-/// The cell, which must hand in its verdict, with words of its own, its dialogue with the owner: its round was run by
-/// the request and by the owner's words.
-fn spoken_to() -> Spec {
+/// The cell, which must hand in its verdict, on a line whose owner's messages and other agents' messages run it, its
+/// round run by these.
+fn messaged(ran_by: &[&str]) -> Spec {
     let mut s = must_write(&["verdict"]);
-    s.outputs.push("spoken".into());
-    s.words = Some("spoken".into());
-    s.told.ran_by = vec!["request".into(), "spoken".into()];
+    s.told.owner_messages = Some("owner_messages".into());
+    s.told.agent_messages = Some("agent_messages".into());
+    s.told.ran_by = ran_by.iter().map(|&b| b.into()).collect();
     s
 }
 
+// Design document `data-and-context`, 35: a round that messages to its line alone ran hands in a block its cell hands
+// in every time only where a message shows it must change; one it hands in is taken and checked as any. Fails where
+// such a round is held to the block, or where a message of either kind is not counted as one.
 #[test]
-fn a_return_that_only_answers_the_owner_in_the_cell_s_words_owes_no_block_its_cell_must_write() {
-    let s = spoken_to();
-    let finish = Step::Finish {
-        dealt_with: vec!["spoken".into()],
-        writes: vec![prose("spoken")],
-    };
-    assert_eq!(step(vec![works(&["spoken"], vec![prose("spoken")])], &s), finish);
-    // What it hands in is still checked: the words named and no answer written is sent back for that alone, and words
-    // that hold nothing answer nothing.
-    let unanswered = vec![Unmet::NotAnswered {
-        name: "spoken".to_string(),
-    }];
-    assert_eq!(
-        step(vec![works(&["spoken"], vec![])], &s),
-        send_back(unanswered.clone())
-    );
-    let empty = Write {
-        empty: true,
-        ..prose("spoken")
-    };
-    assert_eq!(step(vec![works(&["spoken"], vec![empty])], &s), send_back(unanswered));
+fn a_round_that_messages_alone_ran_owes_no_block_its_cell_must_write() {
+    for ran_by in [
+        &["owner_messages"][..],
+        &["agent_messages"],
+        &["owner_messages", "agent_messages"],
+    ] {
+        let s = messaged(ran_by);
+        let finish = Step::Finish {
+            dealt_with: ran_by.iter().map(|&b| b.into()).collect(),
+            writes: vec![],
+        };
+        assert_eq!(step(vec![works(ran_by, vec![])], &s), finish, "{ran_by:?}");
+        let finish = Step::Finish {
+            dealt_with: ran_by.iter().map(|&b| b.into()).collect(),
+            writes: vec![valued("verdict", "yes")],
+        };
+        assert_eq!(
+            step(vec![works(ran_by, vec![valued("verdict", "yes")])], &s),
+            finish,
+            "{ran_by:?}"
+        );
+        let unmet = vec![Unmet::NoValue {
+            block: "verdict".into(),
+        }];
+        assert_eq!(
+            step(vec![works(ran_by, vec![prose("verdict")])], &s),
+            send_back(unmet),
+            "{ran_by:?}"
+        );
+    }
 }
 
+// A round that something besides messages ran owes the block, whatever its return deals with. Fails where a round is
+// excused for what its return names rather than for what ran it.
 #[test]
-fn a_return_that_names_the_owners_words_where_they_did_not_run_its_round_owes_no_answer() {
-    let mut s = spoken_to();
-    s.told.ran_by = vec!["request".into()];
-    let finish = Step::Finish {
-        dealt_with: vec!["request".into()],
-        writes: vec![valued("verdict", "yes")],
-    };
-    let round = works(&["request", "spoken"], vec![valued("verdict", "yes")]);
-    assert_eq!(step(vec![round], &s), finish);
-}
-
-#[test]
-fn a_return_that_does_more_than_answer_the_owner_owes_what_its_cell_must_write() {
-    let s = spoken_to();
+fn a_round_that_more_than_messages_ran_owes_what_its_cell_must_write() {
+    let s = messaged(&["owner_messages", "request"]);
     let unmet = vec![Unmet::NotHandedIn {
         block: "verdict".into(),
     }];
-    let more_dealt_with = works(&["spoken", "request"], vec![prose("spoken")]);
-    assert_eq!(step(vec![more_dealt_with], &s), send_back(unmet.clone()));
-    let more_written = works(&["spoken"], vec![prose("spoken"), prose("plan")]);
-    assert_eq!(step(vec![more_written], &s), send_back(unmet.clone()));
-    let asking = asks_beside(&["spoken"], vec![prose("spoken")], false);
+    assert_eq!(
+        step(vec![works(&["owner_messages"], vec![])], &s),
+        send_back(unmet.clone())
+    );
+    let asking = asks_beside(&["owner_messages"], vec![], false);
     assert_eq!(step(vec![asking], &s), send_back(unmet));
+}
+
+// Decision a-paused-work-holds-an-answer-and-answers-messages: a round the owner's messages alone ran while the work is
+// paused replies to them and changes nothing. Its return that names them, or names nothing, and writes nothing is taken;
+// one that writes a block a meaning is sent back for it, whatever it names. Fails where a paused round's write is
+// taken, where its return that only replies is sent back, or where a round of the same messages with the work not
+// paused is held to changing nothing.
+#[test]
+fn a_round_the_owners_messages_alone_ran_while_the_work_is_paused_changes_nothing() {
+    let mut s = messaged(&["owner_messages"]);
+    s.told.paused_for_messages = true;
+    let named = Step::Finish {
+        dealt_with: vec!["owner_messages".into()],
+        writes: vec![],
+    };
+    assert_eq!(step(vec![works(&["owner_messages"], vec![])], &s), named);
+    assert_eq!(step(vec![works(&[], vec![])], &s), finish_asking());
+    let changed = |blocks: &[&str]| Unmet::ChangedWhilePaused {
+        blocks: blocks.iter().map(|&b| b.into()).collect(),
+    };
+    assert_eq!(
+        step(vec![works(&["owner_messages"], vec![prose("plan")])], &s),
+        send_back(vec![changed(&["plan"])])
+    );
+    assert_eq!(
+        step(vec![works(&[], vec![prose("plan")])], &s),
+        send_back(vec![Unmet::DealtWithNothing, changed(&["plan"])])
+    );
+    // The same round with the work not paused may write.
+    let s = messaged(&["owner_messages"]);
+    let finish = Step::Finish {
+        dealt_with: vec!["owner_messages".into()],
+        writes: vec![prose("plan")],
+    };
+    assert_eq!(step(vec![works(&["owner_messages"], vec![prose("plan")])], &s), finish);
 }
 
 #[test]

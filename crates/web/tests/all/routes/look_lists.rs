@@ -13,7 +13,7 @@ use work::{Acted, Actor, Time};
 use crate::routes::look::{
     add, asked_in, first_view, happened, home, in_memory_dir, look, looking, opened, opened_in_memory, opus,
 };
-use crate::routes::{START, project_slots, trial_dir, trial_has_with_words};
+use crate::routes::{START, project_slots, trial_dir, trial_has_with_messages};
 
 const S: u64 = 1000;
 const HOUR: u64 = 3_600_000;
@@ -515,6 +515,7 @@ fn a_search_finds_a_text_in_the_projects_items_talks_reasons_and_observations_an
     let tag = driver::Asked::Item(store::ItemChange::Tagged("words".to_string()));
     change(&mut driver, START + S, "The greeting must be plain.", vec![(a, tag)]);
     let talked = |text: &str| engine::Event::Talked {
+        to: work::talk::Who::Architect,
         who: work::talk::Who::Owner,
         after: 0,
         text: text.to_string(),
@@ -1296,10 +1297,11 @@ fn architect_flow(path: &Path, old: bool, slice: Option<usize>) -> flow::Compile
             "start",
             "talks",
             "tree",
+            "conversation",
             "words",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version"]),
+        tools: names(&["act", "look", "query", "version", "conversation"]),
         texts: driver::texts(),
         ..Default::default()
     };
@@ -1347,21 +1349,18 @@ fn asking_trial(names: &[String]) -> flow::Compiled {
         include_str!("../../../../../flow/data/of_a_cell/questions.toml").to_string(),
     );
     source.files.insert(
-        "../data/of_a_cell/words.toml".to_string(),
-        include_str!("../../../../../flow/data/of_a_cell/words.toml").to_string(),
+        "../data/of_a_line/owner_messages.toml".to_string(),
+        include_str!("../../../../../flow/data/of_a_line/owner_messages.toml").to_string(),
     );
     let plan = source.cells.get_mut("plan").unwrap();
     *plan = plan
         .replace(
             "watches = [\"request\"]",
-            "watches = [\"request\", \"plan_questions\", \"plan_words\"]",
+            "watches = [\"request\", \"plan_questions\", \"engineer_owner_messages\"]",
         )
-        .replace(
-            "outputs = [\"plan\"]",
-            "outputs = [\"plan\", \"plan_questions\", \"plan_words\"]",
-        );
-    plan.push_str("\nplan_questions = \"all\"\nplan_words = \"all\"\n");
-    let mut trial = flow::compile(&source, &trial_has_with_words(&source)).unwrap();
+        .replace("outputs = [\"plan\"]", "outputs = [\"plan\", \"plan_questions\"]");
+    plan.push_str("\nplan_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }\n");
+    let mut trial = flow::compile(&source, &trial_has_with_messages(&source)).unwrap();
     trial.owner_only_questions = names.to_vec();
     trial
 }

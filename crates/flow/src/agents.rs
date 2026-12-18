@@ -65,6 +65,19 @@ pub const YOUR_LINE_FILE: &str = "your_line.toml";
 /// A tool not named here has none.
 pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
     (
+        "conversation",
+        &[
+            "refused",
+            "invalid",
+            "unavailable",
+            "sent",
+            "page",
+            "message",
+            "earlier",
+            "more",
+        ],
+    ),
+    (
         "act",
         &[
             "unreadable",
@@ -123,6 +136,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "orphaned",
             "no_observation",
             "take_or_delete",
+            "talk_to",
+            "wait_not_for_owner",
             "own_project",
             "no_architect",
             "long_tell",
@@ -297,6 +312,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "waited_at_limit",
             "waited_wait",
             "waited_precondition",
+            "waited_exchange",
             "waited_limit",
             "waited_calls",
             "waited_left",
@@ -347,6 +363,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "course_merged",
             "course_merged_outside",
             "course_reopened",
+            "course_release_exchange",
             "course_let_go",
             "course_new_session",
             "course_title",
@@ -719,6 +736,8 @@ pub struct RefusedWhy {
     pub not_a_choice: String,
     pub no_such_cell: String,
     pub not_at_its_limit: String,
+    pub not_at_exchange: String,
+    pub cannot_release_exchange: String,
     pub no_round_under_way: String,
     pub no_such_round: String,
     pub no_such_halt: String,
@@ -749,10 +768,14 @@ pub struct RefusedWhy {
     pub not_followed: String,
     pub no_such_message: String,
     pub says_nothing: String,
+    pub same_role: String,
     pub read_too_far: String,
     pub not_cancelled: String,
     pub already_stopped: String,
     pub no_one_ended: String,
+    pub no_one_ending: String,
+    pub no_one_merge_in_doubt: String,
+    pub no_one_not_ready: String,
     pub no_one_none_of_the_line: String,
     pub no_one_not_spoken_to: String,
     pub no_one_skipped: String,
@@ -1029,6 +1052,7 @@ pub struct PausedWords {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct OwnerWords {
     pub limit: String,
+    pub exchange: String,
     pub calls: String,
     /// `calls` where the line of `{samples}` rows of the cell's own gave the limit.
     pub calls_own: String,
@@ -2845,6 +2869,9 @@ pub struct HandsIn {
     pub every_time: String,
     /// What follows the list, once, where a line of it is one of `every_time`.
     pub every_time_after: String,
+    /// A block the cell must hand in every time, `{block}` its name, told in place of `every_time` to a round that
+    /// messages to its line alone ran, which is held to it only where a message shows it must change.
+    pub by_messages: String,
     /// A value of a choice that stands with nothing but some blocks: `{block}` the choice, `{value}` the value, and
     /// `{only}` the blocks, each in `only`, joined by `between`.
     pub nothing_but: String,
@@ -2963,7 +2990,11 @@ pub struct SentBackFaults {
     pub not_an_option: String,
     /// Of a return read before a cell could ask only where it writes the work's questions.
     pub not_answerable: String,
+    /// Of a return read while a cell had words of its own, `{name}` them: no return is sent back for it.
     pub not_answered: String,
+    /// `{block}` the owner's messages to the line, or a group that holds them, named in `dealt_with`, and `{reference}`
+    /// the message, as item/message, given to the run that the line has not replied to.
+    pub not_replied: String,
     /// `{path}` a file the project protects that the work changes, and of which it says not why.
     pub unexplained: String,
     /// `{path}` a file of the project's expected values that the work changes, and of which it says not why.
@@ -3003,6 +3034,9 @@ pub struct SentBackFaults {
     /// `{blocks}` the blocks the cell may write that have no version yet, each between backticks, joined by `between`,
     /// where the work could not go on with the return taken.
     pub would_stall: String,
+    /// `{blocks}` the blocks a round the owner's messages alone ran while the work is paused wrote, each between
+    /// backticks, joined by `between`.
+    pub changed_while_paused: String,
     /// `{block}` a block of waits named as dealt with by a return while the wait of its entry `{reference}`, given to
     /// the run, still stands and no act among the calls made since the cell last dealt with the block cleared it or
     /// said why it is left to the owner.
@@ -3010,6 +3044,8 @@ pub struct SentBackFaults {
     /// `{block}` and `{reference}` as for `wait_stands`, where the wait is a question the architect may answer itself, so
     /// that no remark or talk explains it and only an act that clears it counts.
     pub wait_answerable: String,
+    /// The message at `{reference}` in the input `{block}` is still owed an answer.
+    pub owner_message: String,
 }
 
 impl SentBackFaults {
@@ -3883,6 +3919,9 @@ pub struct Given {
     /// cell worked from an earlier version, `held_new` where it never worked from it.
     pub held: String,
     pub held_new: String,
+    /// What `held` and `held_new` say at `{replied}` of one of the owner's messages to a line that the line's replies
+    /// cover; nothing of any other.
+    pub replied: String,
     /// What a heading of a version given whole says at `{since}` where the session lacks the version the cell last
     /// worked from, an earlier one: `{last_number}` that version's number. Nothing otherwise.
     pub since: String,

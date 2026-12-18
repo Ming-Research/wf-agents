@@ -20,9 +20,18 @@ fn study() -> Compiled {
     let source = flow::read(&dir).expect("the study flow is read");
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
-        sources: names(&["answer", "asked", "dependencies", "handed_in", "start", "tree", "words"]),
+        sources: names(&[
+            "answer",
+            "asked",
+            "dependencies",
+            "handed_in",
+            "start",
+            "tree",
+            "conversation",
+            "words",
+        ]),
         acts: names(&["start", "conclude"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     compile(&source, &has)

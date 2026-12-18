@@ -45,6 +45,7 @@ pub(crate) fn tell(flow: &Compiled, work: &mut Work, cell: &CellId) {
         value: Some(YES.to_string()),
         empty: false,
         said_to: None,
+        exchange: None,
         at,
     });
 }

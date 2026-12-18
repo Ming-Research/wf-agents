@@ -66,9 +66,9 @@ Why: A question in free words cannot be answered quickly, and words given with a
 A question an agent puts to the owner says in its first sentence what is to be decided and what it affects, uses no inner names, gives what follows from each option and a recommendation, and keeps its details behind a link; it is short, and is opened only where it is not understood.
 Why: Otherwise the owner reads the whole story again each time; a question written well can be decided with nobody's help.
 
-### principle who-asks-can-be-spoken-to
-A cell that may ask the owner a question can be spoken to by the owner; a cell that asks nothing is not spoken to.
-Why: The owner may ask back about a question, and only the cell that asked knows why: words to another cell reach one that does not know it. A cell that asks nothing has nothing to take up; the owner's word on a review goes to the cell that answers it, which fixes the point or has the owner rule.
+### principle who-takes-part-can-be-spoken-to
+A line that has joined an item's work and can still receive can be spoken to by the owner, a line that reviews or tests too; a line not yet started, or no longer able to receive, is not.
+Why: The owner may ask back about a question or a judgment, and only the line that made it knows why: words to another line reach one that does not know it. A line not started or ended has nothing to take up, and words to it would wait with nobody to answer them.
 
 ### principle the-flow-gives-the-trees-rules
 The rules of the design tree are wf-agents', the same for every project, and the flow gives them to every agent in the system prompt of every session, as the project's guide is: no cell is left to find them. The guide points to them as well, for the agents that work outside the flow.
@@ -83,7 +83,7 @@ A cell knows nothing of other cells: it gets only the data it watches and reads 
 Why: Triggers apart from the data became a second graph to keep in step: empty data to wake cells, a datum and trigger per answering pair, versions sent on by their writer. Each met one case, yet the owner had to ask at three steps of one work. A cell reached by more than its data cannot be tested on it.
 
 ### principle one-dialogue-for-each-party
-Each agent's cell that judges or doubts another cell's work has its own dialogue with that cell, as the owner has with each cell he speaks to: one datum only the two write, so each word is new to the other alone. An act of the engine reads no words and is no party: what runs it again answers it.
+Each agent's cell that judges or doubts another cell's work has its own dialogue with that cell: one datum only the two write, so each word is new to the other alone. Any other message goes from one role to one role. An act of the engine reads no words and is no party: what runs it again answers it.
 Why: One record for several parties woke every party at each answer, and a datum made for each answer doubled the data and the triggers of every pair, growing with each cell added.
 
 ### principle the-one-woken-owes-the-next-word

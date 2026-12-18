@@ -1,12 +1,12 @@
 //! The records of entries the engine keeps for the architect of a project: what in the project needs the architect
-//! ([`HAPPENED`]), the owner's words in the talks of the project's items ([`TALKS`]), and what the architects of other
+//! ([`HAPPENED`]), messages addressed to the architect in the project's items ([`TALKS`]), and what the architects of other
 //! projects and the overseer said to it ([`ARCHITECTS`]). An entry is written into the block of its source of each work
 //! of the project's items that has not ended and whose flow keeps that record, which is the work of the project's root,
 //! the architect. Each entry is added beside those before it, though it reads as one before it does, since two things
 //! may be told in the same words ([`Driver::append`]). The entries of one call are written in one scope of the store,
 //! so that a stop keeps all of them or none.
 //!
-//! An entry of [`TALKS`] is written as the owner says a message in an item's talk, in the same scope of the store as
+//! An entry of [`TALKS`] is written as a participant writes to the architect, in the same scope of the store as
 //! the message, so that a stop keeps both or neither (principle effects-known-as-done). It points to the item and to
 //! the message, and copies neither: the message is kept with its item's talk.
 //!
@@ -28,8 +28,8 @@ pub const HAPPENED: &str = "happened";
 /// The engine's record of current owner waits handed to a project's architect.
 pub const OWNER_WAITS: &str = "owner_waits";
 
-/// The source of the record of the owner's words in the talks of a project's items, the root's included, one entry for
-/// each message the owner says, in the words of [`TALKS_WORDS`].
+/// The record of messages to the architect in the project's items, including its root. One entry
+/// per message, in the words of [`TALKS_WORDS`].
 pub const TALKS: &str = "talks";
 
 /// The source of the record of what the architects of other projects and the overseer said to a project's architect,
@@ -40,13 +40,29 @@ pub const ARCHITECTS: &str = "architects";
 /// overseer said.
 pub const OVERSEER_TEXT: &str = "overseer";
 
-/// The texts the engine fills for an entry of [`TALKS`]: `text`, `{item}` in it the item by its number, and `{message}`
-/// the number of the owner's message in the item's talk.
+/// How the service renders the message an entry names, `{header}` in it what to do with the message: of the owner's
+/// one the architect's committed answers do not cover yet, [`TALK_OWNER`]; of one they cover, [`TALK_REPLIED`]; of a
+/// line's, [`TALK_AGENT`] (decision a-message-says-what-to-do-with-it).
+pub const TALK_DETAILS: &str = "details";
+pub const TALK_OWNER: &str = "owner";
+pub const TALK_REPLIED: &str = "replied";
+pub const TALK_AGENT: &str = "agent";
+/// What the service says if an entry has no matching message.
+pub const TALK_MISSING: &str = "missing";
+/// The entry of the owner's choice of an option of the architect's question, `{message}` the question's number, and
+/// how the service renders the question and the option chosen, or says it could not read them.
 pub const TALK_ANSWER: &str = "answer";
 pub const TALK_ANSWER_DETAILS: &str = "answer_details";
 pub const TALK_ANSWER_UNAVAILABLE: &str = "answer_unavailable";
-pub const TALKS_WORDS: [&str; 7] = [
+/// The entries of the owner's and the lines' messages, the owner's choices, and the ways to resolve them on delivery.
+pub const TALKS_WORDS: [&str; 13] = [
     TEXT,
+    "line",
+    TALK_DETAILS,
+    TALK_OWNER,
+    TALK_REPLIED,
+    TALK_AGENT,
+    TALK_MISSING,
     TALK_ANSWER,
     TALK_ANSWER_DETAILS,
     TALK_ANSWER_UNAVAILABLE,
@@ -54,6 +70,20 @@ pub const TALKS_WORDS: [&str; 7] = [
     "answer_keep_paused",
     "answer_cancel",
 ];
+
+/// A reference supplied by the engine, in either the original owner template
+/// or the one for a work line. The item is named separately in both.
+pub fn talk_number(block: &flow::Block, content: &str) -> Option<u64> {
+    if block.writers.outside.as_deref() != Some(TALKS) {
+        return None;
+    }
+    let text = content.trim_end_matches('\n');
+    let message = [TEXT, "line"]
+        .into_iter()
+        .find_map(|key| flow::agents::filled_place(block.writes.get(key)?, text, "message"))?;
+    // default: an invalid number identifies no message. The round reports an unavailable reference.
+    message.parse().ok()
+}
 
 /// The texts the engine fills for an entry of [`ARCHITECTS`]: `text`, `{project}` in it the project whose architect
 /// said it, and `{words}` what it said; and [`OVERSEER_TEXT`], for what the overseer said.
@@ -77,7 +107,8 @@ pub struct Told {
     pub todos: Vec<Todo>,
 }
 
-/// The owner's message in an item's talk, as an entry of [`TALKS`] points to it.
+/// A message to the architect, or the owner's choice of an option of its question, in an item's talk, as an entry of
+/// [`TALKS`] points to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Talk {
     /// The project of the item, whose architect is told.
@@ -85,11 +116,88 @@ pub(crate) struct Talk {
     item: ItemNumber,
     /// The number of the message in the item's talk.
     message: u64,
+    /// Who said the message, where the entry reports a message.
+    sender: Who,
     /// The question version and selected option, where the entry reports an answer.
     answer: Option<(u64, u64)>,
 }
 
+/// The engine's item-scoped conversation tool.
+pub const CONVERSATION: &str = "conversation";
+
 impl Driver {
+    /// The work, run and cell come from the pending call. Read the line on the version
+    /// that began that run, even if the flow has since moved a cell.
+    pub fn message_sender(&self, work: WorkNumber, call: decide::HaltId) -> Option<Actor> {
+        let kept = self.work(work)?;
+        let records = &kept.work.records;
+        let run = records.halted_of(call)?.run;
+        let started = records.started_of(run)?;
+        if !matches!(kept.work.halts.get(&call), Some(work::Halt::Asked(work::Ask::Tool {name, ..})) if name == CONVERSATION)
+            || records.run_abandoned(run)
+        {
+            return None;
+        }
+        if kept.on.stands_at_root() {
+            return Some(Actor::Architect {
+                project: kept.item.project.clone()?,
+                work: work.0,
+                run,
+                call,
+            });
+        }
+        let line = kept.was_on().cell(&started.cell, started.at).line()?.to_owned();
+        Some(Actor::Line {
+            line,
+            work: work.0,
+            run,
+            call: Some(call),
+        })
+    }
+
+    /// Only an item line may send here. The project's architect sends through a batch. A message to the owner answers
+    /// the owner's messages to the line that the sending run had been given by then ([`engine::spoken::answering`]).
+    pub fn send_message(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        call: decide::HaltId,
+        to: Who,
+        text: String,
+        result: String,
+    ) -> Result<Vec<Todo>, Failed> {
+        let kept = self.work(work).ok_or(Failed::NoSuchWork(work))?;
+        if kept.work.records.done_at(call).is_some() {
+            return Ok(Vec::new());
+        }
+        let sender = self.message_sender(work, call);
+        let Some(actor @ Actor::Line { line, .. }) = sender.as_ref() else {
+            return Err(Failed::refused(kept.flow, engine::Refused::NoSuchHalt(call)));
+        };
+        let after = match (&to, actor) {
+            (Who::Owner, Actor::Line { run, .. }) => {
+                engine::spoken::answering(kept.flow, kept.work, *run, kept.work.tick())
+            }
+            _ => 0,
+        };
+        let event = Event::Talked {
+            who: Who::Line(line.clone()),
+            to,
+            text,
+            after,
+        };
+        let scoped = self.open_watch_by(Some(actor))?;
+        let acted = work::Acted::by(actor.clone());
+        let done = self.with_following(
+            now,
+            work,
+            Some(&acted),
+            event,
+            vec![Event::Brought { halt: call, result }],
+        );
+        self.close_watch(scoped, done)
+    }
+
     /// Adds what a source outside the works tells the project of this name as one entry of that source's record, at the
     /// time the caller's clock gives, and gives what is to be done. It is written into the block of that source of each
     /// work of an item of that project that has not ended, where the block is a record of entries; in practice the work
@@ -189,24 +297,31 @@ impl Driver {
             .collect()
     }
 
-    /// Of what happened to a work, the owner's message in its item's talk, where the item is of a project: what the
-    /// entry of [`TALKS`] that tells the project's architect of it points to. None of anything else, of the architect's
-    /// own messages, and of a message in the talk of an item of no project.
+    /// Of what happened to a work, a message to the architect in the project's item, or the owner's first choice of an
+    /// option of the architect's question there. This is what the entry of [`TALKS`] that tells the project's architect
+    /// of it points to. Messages between other participants do not wake the architect.
     pub(crate) fn talked(&self, work: WorkNumber, event: &Event) -> Option<Talk> {
         let held = self.works.get(&work)?;
-        let (message, answer) = match *event {
-            Event::Talked { who: Who::Owner, .. } => (work::talk::latest(&held.work) + 1, None),
-            Event::AnsweredInTalk {
+        let (message, sender, answer) = match event {
+            Event::Talked {
+                who,
+                to: Who::Architect,
+                ..
+            } => (work::talk::latest(&held.work) + 1, who.clone(), None),
+            &Event::AnsweredInTalk {
                 message,
                 version,
                 option,
-            } if work::talk::answer(&held.work, message, version).is_none() => (message, Some((version, option))),
+            } if work::talk::answer(&held.work, message, version).is_none() => {
+                (message, Who::Owner, Some((version, option)))
+            }
             _ => return None,
         };
         Some(Talk {
             project: held.item.project.clone()?,
             item: held.head.item,
             message,
+            sender,
             answer,
         })
     }
@@ -251,7 +366,13 @@ impl Driver {
                     ("option", &option.to_string()),
                 ],
             ),
-            None => fill(block.writes.must(TEXT), &[("item", &item), ("message", &message)]),
+            None => {
+                let template = if talk.sender == Who::Owner { TEXT } else { "line" };
+                fill(
+                    block.writes.must(template),
+                    &[("item", &item), ("message", &message), ("line", talk.sender.name())],
+                )
+            }
         };
         let writing = if talk.answer.is_some() {
             Writing::RequiredEntry

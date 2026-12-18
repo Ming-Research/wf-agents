@@ -343,6 +343,7 @@ struct ListsRead {
     halted: ListRead,
     finished: ListRead,
     let_go: ListRead,
+    exchange_releases: ListRead,
     done: ListRead,
     held: ListRead,
     pauses: ListRead,
@@ -740,6 +741,7 @@ pub enum ByAPerson {
     Pause(usize),
     OwnerWaitWithdrawal(usize),
     LetGo(usize),
+    ReleaseExchange(usize),
     Cancel(usize),
     MergedOutside(usize),
     Reopen(usize),
@@ -1336,6 +1338,7 @@ impl Tally {
             && m.halted.goes_on(&r.halted, |e| e.at)
             && m.finished.goes_on(&r.finished, |e| e.at)
             && m.let_go.goes_on(&r.let_go, |e| e.at)
+            && m.exchange_releases.goes_on(&r.exchange_releases, |e| e.at)
             && m.done.goes_on(&r.done, |e| e.at)
             && m.held.goes_on(&r.held, |e| e.at)
             && m.pauses.goes_on(&r.pauses, |e| e.at)
@@ -1374,10 +1377,11 @@ impl Tally {
         // The calls, finishes and lettings go of the runs, which the rows of runs that only ask for calls are read from,
         // from the place of the last finish read.
         let finished_after = m.finished.last.max(m.done.last);
-        let (halted, finished, let_go) = (
+        let (halted, finished, let_go, exchange_releases) = (
             &r.halted[m.halted.len..],
             &r.finished[m.finished.len..],
             &r.let_go[m.let_go.len..],
+            &r.exchange_releases[m.exchange_releases.len..],
         );
         // The results of the calls, the holds the engine made for the host and the pauses, which what ran and what held
         // the work in a stretch of time are read by; the runs abandoned, which the faults the summary is refused with are
@@ -1412,6 +1416,7 @@ impl Tally {
             .chain(halted.iter().map(|e| e.at))
             .chain(finished.iter().map(|e| e.at))
             .chain(let_go.iter().map(|e| e.at))
+            .chain(exchange_releases.iter().map(|e| e.at))
             .chain(done.iter().map(|e| e.at))
             .chain(held.iter().map(|e| e.at))
             .chain(pauses.iter().map(|e| e.at))
@@ -1615,6 +1620,10 @@ impl Tally {
             }
         }
         record.extend((let_go.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::LetGo(m.let_go.len + j))));
+        record.extend(
+            (exchange_releases.iter().enumerate())
+                .map(|(j, e)| (e.at, ByAPerson::ReleaseExchange(m.exchange_releases.len + j))),
+        );
         record.extend((cancels.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Cancel(m.cancels.len + j))));
         let merges = outside_merges.iter().enumerate();
         record.extend(merges.map(|(j, e)| (e.at, ByAPerson::MergedOutside(m.outside_merges.len + j))));
@@ -1800,6 +1809,7 @@ impl Tally {
             halted: ListRead::of(&r.halted, |e| e.at),
             finished: ListRead::of(&r.finished, |e| e.at),
             let_go: ListRead::of(&r.let_go, |e| e.at),
+            exchange_releases: ListRead::of(&r.exchange_releases, |e| e.at),
             done: ListRead::of(&r.done, |e| e.at),
             held: ListRead::of(&r.held, |e| e.at),
             pauses: ListRead::of(&r.pauses, |e| e.at),
@@ -2940,6 +2950,7 @@ pub(crate) fn detail_read(
             .map(|(j, e)| (e.at, ByAPerson::OwnerWaitWithdrawal(j))),
     );
     record.extend((r.let_go.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::LetGo(j))));
+    record.extend((r.exchange_releases.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::ReleaseExchange(j))));
     record.extend((r.cancels.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Cancel(j))));
     record.extend((r.outside_merges.iter().enumerate()).map(|(j, e)| (e.at, ByAPerson::MergedOutside(j))));
     record.extend((r.reopens.iter().enumerate()).map(|(j, at)| (*at, ByAPerson::Reopen(j))));
@@ -3963,6 +3974,7 @@ mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at,
             });
         }
@@ -4796,6 +4808,7 @@ mod tests {
             grown.work.talked.push(work::Talked {
                 at,
                 n,
+                to: work::talk::Who::Architect,
                 who: work::talk::Who::Owner,
                 after: 0,
                 text: "A message.".to_string(),
@@ -5456,6 +5469,7 @@ mod tests {
                 value: None,
                 empty,
                 said_to: None,
+                exchange: None,
                 at,
             });
         }
@@ -5500,6 +5514,7 @@ mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at,
             });
         }
@@ -5565,6 +5580,7 @@ mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at,
             });
         }

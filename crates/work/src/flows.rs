@@ -229,6 +229,7 @@ mod tests {
             value: None,
             empty: false,
             said_to: Some("T2".into()),
+            exchange: None,
             at: Seq(4),
         });
         r.push_questions(Questioned {

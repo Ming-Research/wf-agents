@@ -46,10 +46,10 @@ pub use index::{KeptIndex, alike_but_nothing, entries_read, indexes_built};
 pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{
-    Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
-    HaltId, Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists, MergeSent, MergeSettled, Obstacle, OutsideMerge,
-    Outsider, Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault, Records, Retry, Returned, Round, RunId,
-    Seq, Started, Who, Write, Written, holds_nothing,
+    Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Exchange, ExchangeRelease, ExchangeWait,
+    Finished, Follow, FollowCause, Gathered, HaltId, Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists, MergeSent,
+    MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault,
+    Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{
     Holder, Room, TurnWait, begun, checks_a_lot, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before,
@@ -58,17 +58,18 @@ pub use room::{
 pub use shared::{SharedMap, SharedVec, entries_copied};
 pub use view::{
     CellView, InputView, OpenRun, PagedVersion, Seen, VersionPage, VersionView, View, Writer, first_version_number,
-    latest_by_cell, latest_holding, latest_ruled, latest_version, latest_written, place_of_number, ruled_versions,
+    latest_by_cell, latest_holding, latest_ruled, latest_version, latest_written, ruled_versions,
     ruled_versions_of_blocks, run_versions, runs_on, seen_by, version_at_place, version_count, version_from_end,
     version_number, version_page, version_places, version_view, versions, versions_from, versions_of_blocks, view,
     view_in, written_version,
 };
 pub use walk::{
-    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, asked_in_call_row, calls_line,
-    calls_line_before, decide, decide_and_count, decide_before, decide_in, decide_indexed_before, ended, ended_at,
-    ended_at_before, engine_hold, engine_hold_before, guard_abandons, hold, hold_in, input_is_new_indexed_at, judges,
-    keeping, keeping_before, keeping_indexed_before, latest_letting_on, latest_pause, latest_pause_before, lettings_on,
-    new_to, owed, owner_hold, owner_hold_before, owner_wait_at, owner_wait_before, owner_wait_disposition,
-    owner_wait_ended, owner_wait_was_withdrawn, pause, pause_before, paused, reached, skipped, stopping, streaks,
-    streaks_after, stuck_blocks, told, told_and_count, told_before,
+    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, asked_in_call_row,
+    began_while_paused, calls_line, calls_line_before, decide, decide_and_count, decide_before, decide_in,
+    decide_indexed_before, ended, ended_at, ended_at_before, engine_hold, engine_hold_before, exchange_at_limit,
+    guard_abandons, hold, hold_in, input_is_new_indexed_at, judges, keeping, keeping_before, keeping_indexed_before,
+    latest_letting_on, latest_pause, latest_pause_before, lettings_on, new_to, owed, owner_hold, owner_hold_before,
+    owner_wait_at, owner_wait_before, owner_wait_disposition, owner_wait_ended, owner_wait_was_withdrawn, pause,
+    pause_before, paused, reached, skipped, stopping, streaks, streaks_after, stuck_blocks, told, told_and_count,
+    told_before,
 };

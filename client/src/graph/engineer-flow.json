@@ -251,6 +251,164 @@
       },
       {
         "default": null,
+        "name": "code_reviewer_agent_messages",
+        "readBy": {
+          "cells": [
+            "T1",
+            "T2",
+            "T3"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from other agents to code_reviewer.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to code_reviewer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "code_reviewer_owner_messages",
+        "readBy": {
+          "cells": [
+            "T1",
+            "T2",
+            "T3"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from the owner to code_reviewer.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to code_reviewer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
+              }
+            ]
+          ],
+          [
+            "paused",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. The work is paused: change nothing."
+              }
+            ]
+          ],
+          [
+            "replied",
+            [
+              {
+                "piece": "text",
+                "text": "You replied; now do what it asks, then report the result."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "d1_questions",
         "readBy": {
           "cells": [
@@ -267,7 +425,9 @@
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "D3",
+            "T5"
           ],
           "conditions": [],
           "shown": true,
@@ -528,69 +688,6 @@
         }
       },
       {
-        "default": null,
-        "name": "d1_words",
-        "readBy": {
-          "cells": [
-            "R0",
-            "R1",
-            "R2",
-            "D1",
-            "D2",
-            "P1",
-            "P2",
-            "Q1",
-            "Q2",
-            "I1",
-            "T1",
-            "T2",
-            "T3",
-            "T4"
-          ],
-          "conditions": [],
-          "shown": true,
-          "tests": []
-        },
-        "values": null,
-        "what": "The owner's words to the cell and the cell's answers, each a version of its own, in order.",
-        "writes": [
-          [
-            "owner",
-            [
-              {
-                "piece": "text",
-                "text": "The owner:\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "reply",
-            [
-              {
-                "piece": "text",
-                "text": "An agent:\n\n"
-              },
-              {
-                "name": "reply",
-                "piece": "slot"
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [
-            "D1"
-          ],
-          "note": false,
-          "outside": "words",
-          "people": false
-        }
-      },
-      {
         "default": "no",
         "name": "d2_handed_in",
         "readBy": {
@@ -654,6 +751,164 @@
           ],
           "note": false,
           "outside": null,
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "deep_researcher_agent_messages",
+        "readBy": {
+          "cells": [
+            "D1",
+            "Q2",
+            "D3"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from other agents to deep_researcher.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to deep_researcher. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "deep_researcher_owner_messages",
+        "readBy": {
+          "cells": [
+            "D1",
+            "Q2",
+            "D3"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from the owner to deep_researcher.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to deep_researcher. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
+              }
+            ]
+          ],
+          [
+            "paused",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. The work is paused: change nothing."
+              }
+            ]
+          ],
+          [
+            "replied",
+            [
+              {
+                "piece": "text",
+                "text": "You replied; now do what it asks, then report the result."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
           "people": false
         }
       },
@@ -767,6 +1022,164 @@
           ],
           "note": false,
           "outside": null,
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "engineer_agent_messages",
+        "readBy": {
+          "cells": [
+            "R1",
+            "Q1",
+            "I1"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from other agents to engineer.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to engineer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "engineer_owner_messages",
+        "readBy": {
+          "cells": [
+            "R1",
+            "Q1",
+            "I1"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from the owner to engineer.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to engineer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
+              }
+            ]
+          ],
+          [
+            "paused",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. The work is paused: change nothing."
+              }
+            ]
+          ],
+          [
+            "replied",
+            [
+              {
+                "piece": "text",
+                "text": "You replied; now do what it asks, then report the result."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
           "people": false
         }
       },
@@ -1011,7 +1424,9 @@
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "D3",
+            "T5"
           ],
           "conditions": [],
           "shown": true,
@@ -1268,69 +1683,6 @@
           ],
           "note": false,
           "outside": "answer",
-          "people": false
-        }
-      },
-      {
-        "default": null,
-        "name": "i1_words",
-        "readBy": {
-          "cells": [
-            "R0",
-            "R1",
-            "R2",
-            "D1",
-            "D2",
-            "P1",
-            "P2",
-            "Q1",
-            "Q2",
-            "I1",
-            "T1",
-            "T2",
-            "T3",
-            "T4"
-          ],
-          "conditions": [],
-          "shown": true,
-          "tests": []
-        },
-        "values": null,
-        "what": "The owner's words to the cell and the cell's answers, each a version of its own, in order.",
-        "writes": [
-          [
-            "owner",
-            [
-              {
-                "piece": "text",
-                "text": "The owner:\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "reply",
-            [
-              {
-                "piece": "text",
-                "text": "An agent:\n\n"
-              },
-              {
-                "name": "reply",
-                "piece": "slot"
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [
-            "I1"
-          ],
-          "note": false,
-          "outside": "words",
           "people": false
         }
       },
@@ -1712,6 +2064,162 @@
       },
       {
         "default": null,
+        "name": "plan_reviewer_agent_messages",
+        "readBy": {
+          "cells": [
+            "P1",
+            "P2"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from other agents to plan_reviewer.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to plan_reviewer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "plan_reviewer_owner_messages",
+        "readBy": {
+          "cells": [
+            "P1",
+            "P2"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from the owner to plan_reviewer.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to plan_reviewer. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
+              }
+            ]
+          ],
+          [
+            "paused",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. The work is paused: change nothing."
+              }
+            ]
+          ],
+          [
+            "replied",
+            [
+              {
+                "piece": "text",
+                "text": "You replied; now do what it asks, then report the result."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "q1_questions",
         "readBy": {
           "cells": [
@@ -1728,7 +2236,9 @@
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "D3",
+            "T5"
           ],
           "conditions": [],
           "shown": true,
@@ -1985,69 +2495,6 @@
           ],
           "note": false,
           "outside": "answer",
-          "people": false
-        }
-      },
-      {
-        "default": null,
-        "name": "q1_words",
-        "readBy": {
-          "cells": [
-            "R0",
-            "R1",
-            "R2",
-            "D1",
-            "D2",
-            "P1",
-            "P2",
-            "Q1",
-            "Q2",
-            "I1",
-            "T1",
-            "T2",
-            "T3",
-            "T4"
-          ],
-          "conditions": [],
-          "shown": true,
-          "tests": []
-        },
-        "values": null,
-        "what": "The owner's words to the cell and the cell's answers, each a version of its own, in order.",
-        "writes": [
-          [
-            "owner",
-            [
-              {
-                "piece": "text",
-                "text": "The owner:\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "reply",
-            [
-              {
-                "piece": "text",
-                "text": "An agent:\n\n"
-              },
-              {
-                "name": "reply",
-                "piece": "slot"
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [
-            "Q1"
-          ],
-          "note": false,
-          "outside": "words",
           "people": false
         }
       },
@@ -2069,7 +2516,9 @@
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "D3",
+            "T5"
           ],
           "conditions": [],
           "shown": true,
@@ -2326,69 +2775,6 @@
           ],
           "note": false,
           "outside": "answer",
-          "people": false
-        }
-      },
-      {
-        "default": null,
-        "name": "q2_words",
-        "readBy": {
-          "cells": [
-            "R0",
-            "R1",
-            "R2",
-            "D1",
-            "D2",
-            "P1",
-            "P2",
-            "Q1",
-            "Q2",
-            "I1",
-            "T1",
-            "T2",
-            "T3",
-            "T4"
-          ],
-          "conditions": [],
-          "shown": true,
-          "tests": []
-        },
-        "values": null,
-        "what": "The owner's words to the cell and the cell's answers, each a version of its own, in order.",
-        "writes": [
-          [
-            "owner",
-            [
-              {
-                "piece": "text",
-                "text": "The owner:\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "reply",
-            [
-              {
-                "piece": "text",
-                "text": "An agent:\n\n"
-              },
-              {
-                "name": "reply",
-                "piece": "slot"
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [
-            "Q2"
-          ],
-          "note": false,
-          "outside": "words",
           "people": false
         }
       },
@@ -2410,7 +2796,9 @@
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "D3",
+            "T5"
           ],
           "conditions": [],
           "shown": true,
@@ -2667,69 +3055,6 @@
           ],
           "note": false,
           "outside": "answer",
-          "people": false
-        }
-      },
-      {
-        "default": null,
-        "name": "r1_words",
-        "readBy": {
-          "cells": [
-            "R0",
-            "R1",
-            "R2",
-            "D1",
-            "D2",
-            "P1",
-            "P2",
-            "Q1",
-            "Q2",
-            "I1",
-            "T1",
-            "T2",
-            "T3",
-            "T4"
-          ],
-          "conditions": [],
-          "shown": true,
-          "tests": []
-        },
-        "values": null,
-        "what": "The owner's words to the cell and the cell's answers, each a version of its own, in order.",
-        "writes": [
-          [
-            "owner",
-            [
-              {
-                "piece": "text",
-                "text": "The owner:\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "reply",
-            [
-              {
-                "piece": "text",
-                "text": "An agent:\n\n"
-              },
-              {
-                "name": "reply",
-                "piece": "slot"
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [
-            "R1"
-          ],
-          "note": false,
-          "outside": "words",
           "people": false
         }
       },
@@ -3175,6 +3500,162 @@
       },
       {
         "default": null,
+        "name": "tester_agent_messages",
+        "readBy": {
+          "cells": [
+            "T4",
+            "T5"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from other agents to tester.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to tester. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Act on it. Reply only if it asks for an answer, or you object or cannot."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "tester_owner_messages",
+        "readBy": {
+          "cells": [
+            "T4",
+            "T5"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "New messages from the owner to tester.",
+        "writes": [
+          [
+            "text",
+            [
+              {
+                "piece": "text",
+                "text": "Message "
+              },
+              {
+                "name": "message",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ", from "
+              },
+              {
+                "name": "sender",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " to tester. "
+              },
+              {
+                "name": "header",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\n\n"
+              },
+              {
+                "name": "words",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "header",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
+              }
+            ]
+          ],
+          [
+            "paused",
+            [
+              {
+                "piece": "text",
+                "text": "Reply now with `conversation`. The work is paused: change nothing."
+              }
+            ]
+          ],
+          [
+            "replied",
+            [
+              {
+                "piece": "text",
+                "text": "You replied; now do what it asks, then report the result."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
         "name": "testing",
         "readBy": {
           "cells": [
@@ -3489,31 +3970,6 @@
             "list": "every_agent"
           },
           {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
             "block": "tree",
             "kind": "lastAndLatest",
             "list": "reads"
@@ -3568,7 +4024,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -3602,26 +4059,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -3691,8 +4128,17 @@
             "list": "watches"
           },
           {
-            "block": "r1_words",
-            "kind": "all",
+            "block": "engineer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "engineer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -3717,8 +4163,7 @@
           "better_found",
           "plan_review",
           "tree_review",
-          "plan_doubts",
-          "r1_words"
+          "plan_doubts"
         ],
         "reads": [
           {
@@ -3764,7 +4209,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -3811,10 +4257,17 @@
           },
           {
             "blocks": [
-              "r1_words"
+              "engineer_owner_messages"
             ],
-            "do": "The owner has written to you in `r1_words`: deal with that first. Go through each point: change the plan only where it applies, or say why not, and answer in `r1_words`.",
-            "name": "r1_words"
+            "do": null,
+            "name": "engineer_owner_messages"
+          },
+          {
+            "blocks": [
+              "engineer_agent_messages"
+            ],
+            "do": null,
+            "name": "engineer_agent_messages"
           }
         ],
         "when": [
@@ -3851,31 +4304,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -3958,7 +4386,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -4007,26 +4436,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -4096,8 +4505,17 @@
             "list": "watches"
           },
           {
-            "block": "d1_words",
-            "kind": "all",
+            "block": "deep_researcher_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "deep_researcher_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -4120,8 +4538,7 @@
           "better_found",
           "plan_review",
           "tree_review",
-          "plan_doubts",
-          "d1_words"
+          "plan_doubts"
         ],
         "reads": [
           {
@@ -4155,7 +4572,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -4216,10 +4634,17 @@
           },
           {
             "blocks": [
-              "d1_words"
+              "deep_researcher_owner_messages"
             ],
-            "do": "The owner has written to you in `d1_words`: deal with that first. Go through each point: change the plan only where it applies, or say why not, and answer in `d1_words`.",
-            "name": "d1_words"
+            "do": null,
+            "name": "deep_researcher_owner_messages"
+          },
+          {
+            "blocks": [
+              "deep_researcher_agent_messages"
+            ],
+            "do": null,
+            "name": "deep_researcher_agent_messages"
           }
         ],
         "when": [
@@ -4256,31 +4681,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -4363,7 +4763,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -4426,31 +4827,6 @@
             "list": "every_agent"
           },
           {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
             "block": "background",
             "kind": "lastAndLatest",
             "list": "reads"
@@ -4488,6 +4864,20 @@
           {
             "block": "plan_review",
             "kind": "all",
+            "list": "watches"
+          },
+          {
+            "block": "plan_reviewer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "plan_reviewer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -4543,7 +4933,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -4561,6 +4952,20 @@
             ],
             "do": "Where the writer answered an earlier point in `plan_review`, accept the answer or say why not. Never raise a point again without saying so, and raise nothing new that the answers did not bring up.",
             "name": "plan_review"
+          },
+          {
+            "blocks": [
+              "plan_reviewer_owner_messages"
+            ],
+            "do": null,
+            "name": "plan_reviewer_owner_messages"
+          },
+          {
+            "blocks": [
+              "plan_reviewer_agent_messages"
+            ],
+            "do": null,
+            "name": "plan_reviewer_agent_messages"
           }
         ],
         "when": []
@@ -4591,31 +4996,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -4652,6 +5032,20 @@
           {
             "block": "tree_review",
             "kind": "all",
+            "list": "watches"
+          },
+          {
+            "block": "plan_reviewer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "plan_reviewer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -4701,7 +5095,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -4719,6 +5114,20 @@
             ],
             "do": "Where the writer answered an earlier point in `tree_review`, accept the answer or say why not. Never raise a point again without saying so, and raise nothing new that the answers did not bring up.",
             "name": "tree_review"
+          },
+          {
+            "blocks": [
+              "plan_reviewer_owner_messages"
+            ],
+            "do": null,
+            "name": "plan_reviewer_owner_messages"
+          },
+          {
+            "blocks": [
+              "plan_reviewer_agent_messages"
+            ],
+            "do": null,
+            "name": "plan_reviewer_agent_messages"
           }
         ],
         "when": []
@@ -4744,26 +5153,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -4823,8 +5212,17 @@
             "list": "watches"
           },
           {
-            "block": "q1_words",
-            "kind": "all",
+            "block": "engineer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "engineer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -4843,8 +5241,7 @@
           "plan_agent",
           "acceptance",
           "tree_entries",
-          "q1_questions",
-          "q1_words"
+          "q1_questions"
         ],
         "reads": [
           {
@@ -4911,7 +5308,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -4932,10 +5330,17 @@
           },
           {
             "blocks": [
-              "q1_words"
+              "engineer_owner_messages"
             ],
-            "do": "The owner has written to you in `q1_words`: deal with that first. Go through each point: change the plan or the questions only where it applies, or say why not, and answer in `q1_words`.",
-            "name": "q1_words"
+            "do": null,
+            "name": "engineer_owner_messages"
+          },
+          {
+            "blocks": [
+              "engineer_agent_messages"
+            ],
+            "do": null,
+            "name": "engineer_agent_messages"
           }
         ],
         "when": [
@@ -4966,26 +5371,6 @@
             "list": "every_agent"
           },
           {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
             "block": "background",
             "kind": "latest",
             "list": "reads"
@@ -5046,8 +5431,17 @@
             "list": "watches"
           },
           {
-            "block": "q2_words",
-            "kind": "all",
+            "block": "deep_researcher_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "deep_researcher_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -5066,8 +5460,7 @@
           "plan_agent",
           "acceptance",
           "tree_entries",
-          "q2_questions",
-          "q2_words"
+          "q2_questions"
         ],
         "reads": [
           {
@@ -5134,7 +5527,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -5162,10 +5556,17 @@
           },
           {
             "blocks": [
-              "q2_words"
+              "deep_researcher_owner_messages"
             ],
-            "do": "The owner has written to you in `q2_words`: deal with that first. Go through each point: change the plan or the questions only where it applies, or say why not, and answer in `q2_words`.",
-            "name": "q2_words"
+            "do": null,
+            "name": "deep_researcher_owner_messages"
+          },
+          {
+            "blocks": [
+              "deep_researcher_agent_messages"
+            ],
+            "do": null,
+            "name": "deep_researcher_agent_messages"
           }
         ],
         "when": [
@@ -5197,26 +5598,6 @@
           },
           {
             "block": "q2_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -5311,8 +5692,17 @@
             "list": "watches"
           },
           {
-            "block": "i1_words",
-            "kind": "all",
+            "block": "engineer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "engineer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -5335,8 +5725,7 @@
           "design_review",
           "testing",
           "plan_doubts",
-          "i1_questions",
-          "i1_words"
+          "i1_questions"
         ],
         "reads": [
           {
@@ -5392,7 +5781,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -5462,10 +5852,17 @@
           },
           {
             "blocks": [
-              "i1_words"
+              "engineer_owner_messages"
             ],
-            "do": "The owner has written to you in `i1_words`: deal with that first. Do what it says, and answer in `i1_words` with what you changed for it, or why not.",
-            "name": "i1_words"
+            "do": null,
+            "name": "engineer_owner_messages"
+          },
+          {
+            "blocks": [
+              "engineer_agent_messages"
+            ],
+            "do": null,
+            "name": "engineer_agent_messages"
           }
         ],
         "when": []
@@ -5559,31 +5956,6 @@
             "list": "every_agent"
           },
           {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
             "block": "plan_owner",
             "kind": "lastAndLatest",
             "list": "reads"
@@ -5642,6 +6014,20 @@
             "block": "review",
             "kind": "all",
             "list": "watches"
+          },
+          {
+            "block": "code_reviewer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "code_reviewer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
           }
         ],
         "id": "T1",
@@ -5698,7 +6084,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -5718,6 +6105,20 @@
             ],
             "do": "Look at what changed: accept each answer in `review` or say why not, and raise nothing new that the fix did not bring up.",
             "name": "review"
+          },
+          {
+            "blocks": [
+              "code_reviewer_owner_messages"
+            ],
+            "do": null,
+            "name": "code_reviewer_owner_messages"
+          },
+          {
+            "blocks": [
+              "code_reviewer_agent_messages"
+            ],
+            "do": null,
+            "name": "code_reviewer_agent_messages"
           }
         ],
         "when": []
@@ -5748,31 +6149,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -5864,6 +6240,20 @@
             "block": "test_review",
             "kind": "all",
             "list": "watches"
+          },
+          {
+            "block": "code_reviewer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "code_reviewer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
           }
         ],
         "id": "T2",
@@ -5952,7 +6342,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -5972,6 +6363,20 @@
             ],
             "do": "Look at what changed: accept each answer in `test_review` or say why not, and raise nothing new that the fix did not bring up.",
             "name": "test_review"
+          },
+          {
+            "blocks": [
+              "code_reviewer_owner_messages"
+            ],
+            "do": null,
+            "name": "code_reviewer_owner_messages"
+          },
+          {
+            "blocks": [
+              "code_reviewer_agent_messages"
+            ],
+            "do": null,
+            "name": "code_reviewer_agent_messages"
           }
         ],
         "when": []
@@ -6002,31 +6407,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -6089,6 +6469,20 @@
             "block": "design_review",
             "kind": "all",
             "list": "watches"
+          },
+          {
+            "block": "code_reviewer_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "code_reviewer_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
           }
         ],
         "id": "T3",
@@ -6145,7 +6539,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -6165,6 +6560,20 @@
             ],
             "do": "Look at what changed: accept each answer in `design_review` or say why not, and raise nothing new that the fix did not bring up.",
             "name": "design_review"
+          },
+          {
+            "blocks": [
+              "code_reviewer_owner_messages"
+            ],
+            "do": null,
+            "name": "code_reviewer_owner_messages"
+          },
+          {
+            "blocks": [
+              "code_reviewer_agent_messages"
+            ],
+            "do": null,
+            "name": "code_reviewer_agent_messages"
           }
         ],
         "when": []
@@ -6195,31 +6604,6 @@
           },
           {
             "block": "i1_questions",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "r1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "d1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q1_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "q2_words",
-            "kind": "all",
-            "list": "every_agent"
-          },
-          {
-            "block": "i1_words",
             "kind": "all",
             "list": "every_agent"
           },
@@ -6271,6 +6655,20 @@
           {
             "block": "testing",
             "kind": "all",
+            "list": "watches"
+          },
+          {
+            "block": "tester_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "tester_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
             "list": "watches"
           }
         ],
@@ -6345,7 +6743,8 @@
           "fork",
           "query",
           "run_tests",
-          "version"
+          "version",
+          "conversation"
         ],
         "watches": [
           {
@@ -6368,6 +6767,20 @@
             ],
             "do": "Run your tests on the new commit. Accept each answer in `testing` or say why not, and check any test that an answer calls wrong against its reference.",
             "name": "testing"
+          },
+          {
+            "blocks": [
+              "tester_owner_messages"
+            ],
+            "do": null,
+            "name": "tester_owner_messages"
+          },
+          {
+            "blocks": [
+              "tester_agent_messages"
+            ],
+            "do": null,
+            "name": "tester_agent_messages"
           }
         ],
         "when": [
@@ -6377,6 +6790,180 @@
             "value": "yes"
           }
         ]
+      },
+      {
+        "act": null,
+        "effort": "high",
+        "given": [
+          {
+            "block": "r1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "d1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "q1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "q2_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "i1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "deep_researcher_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "deep_researcher_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          }
+        ],
+        "id": "D3",
+        "kind": "agent",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": "deep_researcher",
+        "mustWrite": [],
+        "outputs": [],
+        "reads": [],
+        "requires": [],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": "Handle only the messages accepted on your line while its regular work still applied. This task is read-only.\nDo not change files, reopen the assignment, issue a verdict or ask a formal question. Use `conversation` to read earlier\nmessages if needed. Where a message asks for what this task cannot do, tell its sender so.\n",
+        "taskFile": null,
+        "title": "Handle outstanding messages",
+        "tools": [
+          "fork",
+          "query",
+          "run_tests",
+          "version",
+          "conversation"
+        ],
+        "watches": [
+          {
+            "blocks": [
+              "deep_researcher_owner_messages"
+            ],
+            "do": null,
+            "name": "deep_researcher_owner_messages"
+          },
+          {
+            "blocks": [
+              "deep_researcher_agent_messages"
+            ],
+            "do": null,
+            "name": "deep_researcher_agent_messages"
+          }
+        ],
+        "when": []
+      },
+      {
+        "act": null,
+        "effort": "high",
+        "given": [
+          {
+            "block": "r1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "d1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "q1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "q2_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "i1_questions",
+            "kind": "all",
+            "list": "every_agent"
+          },
+          {
+            "block": "tester_owner_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          },
+          {
+            "block": "tester_agent_messages",
+            "kind": {
+              "newEntries": 3
+            },
+            "list": "watches"
+          }
+        ],
+        "id": "T5",
+        "kind": "agent",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": "tester",
+        "mustWrite": [],
+        "outputs": [],
+        "reads": [],
+        "requires": [],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": "Handle only the messages accepted on your line while its regular work still applied. This task is read-only.\nDo not change files, reopen the assignment, issue a verdict or ask a formal question. Use `conversation` to read earlier\nmessages if needed. Where a message asks for what this task cannot do, tell its sender so.\n",
+        "taskFile": null,
+        "title": "Handle outstanding messages",
+        "tools": [
+          "fork",
+          "query",
+          "run_tests",
+          "version",
+          "conversation"
+        ],
+        "watches": [
+          {
+            "blocks": [
+              "tester_owner_messages"
+            ],
+            "do": null,
+            "name": "tester_owner_messages"
+          },
+          {
+            "blocks": [
+              "tester_agent_messages"
+            ],
+            "do": null,
+            "name": "tester_agent_messages"
+          }
+        ],
+        "when": []
       },
       {
         "act": "check",
@@ -6576,8 +7163,7 @@
     ],
     "everyAgent": {
       "kinds": {
-        "{each}_questions": "all",
-        "{each}_words": "all"
+        "{each}_questions": "all"
       },
       "reads": [
         {
@@ -6589,16 +7175,6 @@
             "i1_questions"
           ],
           "name": "{each}_questions"
-        },
-        {
-          "blocks": [
-            "r1_words",
-            "d1_words",
-            "q1_words",
-            "q2_words",
-            "i1_words"
-          ],
-          "name": "{each}_words"
         }
       ]
     },
@@ -6649,7 +7225,8 @@
         "cells": [
           "D1",
           "D2",
-          "Q2"
+          "Q2",
+          "D3"
         ],
         "file": "lines/deep_researcher.toml",
         "levelsAbove": 1,
@@ -6696,7 +7273,8 @@
       },
       {
         "cells": [
-          "T4"
+          "T4",
+          "T5"
         ],
         "file": "lines/tester.toml",
         "levelsAbove": 0,
@@ -6743,7 +7321,8 @@
       "fork",
       "query",
       "run_tests",
-      "version"
+      "version",
+      "conversation"
     ]
   },
   "state": "compiled"

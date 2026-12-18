@@ -283,9 +283,14 @@ pub struct Limits {
     pub leaves: u32,
 }
 
-/// The source of a cell's words, its dialogue with the owner: the engine writes a version of it each time the owner
-/// speaks to the cell, and the cell writes its answer (design document `data-and-context`, 35).
+/// The source of a cell's words, the dialogue the owner spoke with a cell in before the owner spoke to its line: no
+/// block of a flow compiled now has it, and it stays so that what the work's records hold of it is read as it was.
 pub const WORDS: &str = "words";
+/// An entry of the item conversation for a single work line.
+pub const CONVERSATION: &str = "conversation";
+/// What is said to the architect in a project's items, each entry pointing to a message or a choice of the owner's.
+pub const TALKS: &str = "talks";
+const LINE: &str = "{line}";
 
 /// The source of a cell's questions: the engine writes a version of them for each question the cell asks, asks anew or
 /// withdraws, which changes nothing, and for each answer of the owner's, which changes their meaning where it takes
@@ -324,6 +329,10 @@ pub struct Has {
     /// words and its questions have a version for each kind of entry the engine writes beside the cell's, and none is
     /// written where no cell writes the block.
     pub cell_texts: BTreeMap<String, Vec<String>>,
+    /// The texts the engine fills only for the blocks of a source that turn to the cells they run (`interrupts`), by
+    /// the source: the owner's messages to a line are headed otherwise while the work is paused, and once the line
+    /// replied to them.
+    pub turning_texts: BTreeMap<String, Vec<String>>,
     /// The acts of the engine's own that carry out an engine cell.
     pub acts: BTreeSet<String>,
     /// The tools an agent may ask the engine for in its return.
@@ -449,8 +458,8 @@ impl Watched {
         decide::flow::ran(&self.blocks, ran_by).next().is_some()
     }
 
-    /// The block it stands for that this source outside the work writes, where one is: a cell's questions
-    /// ([`ANSWER`]) or its words ([`WORDS`]).
+    /// The block it stands for that this source outside the work writes, where one is, such as a cell's questions
+    /// ([`ANSWER`]).
     pub fn of_source<'f>(&'f self, flow: &Compiled, source: &str) -> Option<&'f BlockId> {
         let writes = |b: &&BlockId| flow.blocks.get(*b).and_then(|d| d.writers.outside.as_deref()) == Some(source);
         self.blocks.iter().find(writes)
@@ -688,6 +697,9 @@ pub enum FaultKind {
     /// A line says its agents change only the project's tests, and that they only read: one that only reads changes
     /// no file, tests or other.
     ReadsOnlyAndTestsOnly,
+    /// A messages task may only handle a line's two queues, the owner's messages and other agents', and writes no
+    /// block: it answers by `conversation` (decision a-line-that-stops-applying-handles-its-messages-read-only).
+    InvalidMessagesTask,
     /// A choice has no values to choose from.
     ValuesEmpty,
     /// The block is a note, and people do not write it: a note is their words to the cells that read it.
@@ -713,19 +725,17 @@ pub enum FaultKind {
     /// of, what stands for whose own it is, `{cell}`; or the texts of the `writes` of a block whose versions each name
     /// an item (`names_item`), the place that holds the item, `{item}`.
     MissingPlaceholder { placeholder: String },
-    /// The cell writes the block, its questions to the owner (one the source [`ANSWER`] writes), and does not watch it:
-    /// the owner's answer to a question it asks would run no cell.
+    /// The cell writes the block, its questions to the owner (one the source [`ANSWER`] writes), and no cell of its
+    /// line watches it, itself or another: the owner's answer to a question it asks would run no cell.
     AsksWithNoAnswer { block: String },
-    /// The cell writes the block, its questions to the owner (one the source [`ANSWER`] writes), and watches no words of
-    /// its own (of the source [`WORDS`]): the owner's words about a question it asks would reach no cell.
+    /// The cell writes the block, its questions to the owner (one the source [`ANSWER`] writes), and no cell of its
+    /// line that watches it can be spoken to, watching its line's owner messages or what is said to the architect: the
+    /// owner's words about a question it asks would reach no cell.
     AsksAndCannotBeSpokenTo { block: String },
-    /// The cell, which names what it watches, writes a block of the source [`ANSWER`] or [`WORDS`] that is not its own,
-    /// another cell's or one another cell writes too: a cell asks in its own questions and answers the owner in its
-    /// own words, which no other cell writes (design document `data-and-context`, 30, 35).
+    /// The cell, which names what it watches, writes a block of the source [`ANSWER`] that is not its own, another
+    /// cell's or one another cell writes too: a cell asks in its own questions, which no other cell writes (design
+    /// document `data-and-context`, 30).
     NotItsOwn { block: String },
-    /// The cell writes the block, its own words, which the owner speaks to it in, and asks the owner nothing: a cell that
-    /// asks nothing is not spoken to (principle who-asks-can-be-spoken-to).
-    SpokenToAndAsksNothing { block: String },
     /// The cell hands in the verdict, which pairs with the one dialogue its judge holds with the maker, and holds more
     /// than one as the judge, these: which of them its points go in cannot be told (design document
     /// `data-and-context`, 36, 37; principle one-dialogue-for-each-party).
@@ -741,7 +751,7 @@ pub enum FaultKind {
     EntriesNotLatest { block: String },
     /// A cell, or every agent cell, is given the block as its latest entries (`latest_entries`) or as the entries new
     /// to the cell (`new_entries`), and the block is no record of entries, each version an entry beside those before
-    /// it, as a cell's words and its questions are: its versions are no entries.
+    /// it, as a cell's questions and a line's messages are: its versions are no entries.
     NotARecord { block: String },
     /// A cell is given the block as the entries new to it (`new_entries`), of which a run is told of the earliest so
     /// many and consumes only those, and the cell does not watch it, writes it, or the block reaches a round under way
@@ -762,15 +772,15 @@ pub enum FaultKind {
     /// The block's file gives words the owner's page says of it (`[page]`) that hold a place their key does not fill:
     /// the page would show the place as written.
     PageWordsPlace { block: String, place: String },
-    /// The block's file gives words for a section of the item's card (`[page]`: `version`, `earlier` or `box`), and no
-    /// section of the card draws it: the page would show them nowhere.
+    /// The block's file gives words for a section of the item's card (`[page]`: `version` or `earlier`), and no section
+    /// of the card draws it: the page would show them nowhere.
     PageWordsUnshown { block: String },
     /// A cell, or every agent cell, is given the block as its open questions and those answered since it last worked
     /// from them (`open_and_newly_answered`), and the block is no cell's questions (of the source [`ANSWER`]).
     NotQuestions { block: String },
     /// The flow names this cell for the engine to ask in, and it cannot change the work as the answer asks, being of an
-    /// engine or of a line that only reads, or writes no questions of its own to ask in, or cannot be spoken to, having
-    /// no words of its own (design document `data-and-context`, 34).
+    /// engine or of a line that only reads, or writes no questions of its own to ask in, or cannot be spoken to, watching
+    /// no owner messages of its line (design document `data-and-context`, 34).
     CannotBeAskedIn { cell: String },
     /// The cell names the question in which it asks how its work is to be split (`split_question`), and cannot ask
     /// it: it is an engine's cell, or writes no questions of its own.
@@ -784,6 +794,9 @@ pub enum FaultKind {
     /// A section of the item's card names a part the page shows of every work: a section draws data, each inside the
     /// first, and a part is no datum.
     PartInSection { name: String },
+    /// The item's card names a block the engine writes from the item's conversation, a line's owner messages or its
+    /// agent messages: the page draws those as messages of the conversation, and draws no such block on the card.
+    ConversationOnCard { block: String },
     /// The cell watches a datum or a group, `watched`, each block of which, `block` the first, each of its writers,
     /// cells only (no person or outside writes it), writes only where a block has a value that the cell's own condition
     /// rules out, and that block no cell can change from the writer's value to the cell's: it could never be new to the
@@ -995,8 +1008,61 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
 
     let mut cells = Vec::new();
     let mut specs = Vec::new();
+    let mut message_tasks = BTreeMap::new();
     for (place, id, file) in def.ordered() {
         let (cell, spec) = def.cell(place, id, file, &limits, has, &mut faults);
+        for given in &spec.given {
+            let block = given.block.as_str();
+            if flow_file.blocks.get(block).and_then(|b| b.outside.as_deref()) == Some(CONVERSATION)
+                && (spec.line.is_none()
+                    || spec.line.as_ref() != parsed.own.lines.get(block)
+                    || !cell.told_at_most.contains_key(&given.block))
+            {
+                faults.push(fault(
+                    &parsed.places.cell(id),
+                    "watches",
+                    FaultKind::Unreadable {
+                        message: format!("take `{block}` as new entries on its own line only"),
+                    },
+                ));
+            }
+        }
+        if file.messages_only {
+            let input = |id: &BlockId| flow_file.blocks.get(id.as_str());
+            let inbox = |interrupts| {
+                cell.runs_on.iter().any(|b| {
+                    input(b)
+                        .is_some_and(|def| def.outside.as_deref() == Some(CONVERSATION) && def.interrupts == interrupts)
+                })
+            };
+            let before_end = !cells.iter().any(|other: &Cell| other.ends);
+            let one = spec
+                .line
+                .as_ref()
+                .is_some_and(|line| message_tasks.insert(line.clone(), cell.id.clone()).is_none());
+            if !one
+                || !before_end
+                || spec.kind != Kind::Agent
+                || spec.takes_main
+                || spec.follows_main
+                || spec.takes_turn
+                || file.when.is_some()
+                || file.requires.is_some()
+                || file.gathers.is_some()
+                || !file.reads.is_empty()
+                || !file.must_write.is_empty()
+                || cell.runs_on.len() != 2
+                || !inbox(true)
+                || !inbox(false)
+                || !cell.outputs.is_empty()
+            {
+                faults.push(fault(
+                    &parsed.places.cell(id),
+                    "messages_only",
+                    FaultKind::InvalidMessagesTask,
+                ));
+            }
+        }
         cells.push(cell);
         specs.push(spec);
     }
@@ -1025,10 +1091,12 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 outside: b.outside.clone(),
                 by_owner: b.changed_by == Some(ChangedBy::Owner),
                 // How what a source writes of the block is read is said by the block's file, and by no list of sources
-                // here (principle engine-knows-no-cell): a cell's questions and its words each say both (design
-                // document `data-and-context`, 30, 35). The owner's words are the one source a paused work answers.
+                // here (principle engine-knows-no-cell): a cell's questions and a line's messages each say both (design
+                // document `data-and-context`, 30, 35). The owner's messages to a line are the one source a paused work
+                // answers.
                 interrupts: b.interrupts,
-                words: b.outside.as_deref() == Some(WORDS),
+                put_in: b.put_in,
+                words: b.outside.as_deref() == Some(CONVERSATION) && b.interrupts,
                 stops_acts: b.stops_acts && b.outside.is_some(),
                 entries: b.records_entries,
             };
@@ -1040,7 +1108,9 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         .collect();
     let flow = Flow::new(cells, tests, outsiders)
         .map_err(|f| vec![fault(FLOW_FILE, "order", FaultKind::Flow(f))])?
-        .with_defaults(defaults);
+        .with_defaults(defaults)
+        .with_line_inputs(parsed.own.lines.keys().map(|name| BlockId(name.clone())))
+        .with_messages_only(message_tasks.into_values());
     let reminders = def.reminders(&specs);
     Ok(Compiled {
         name: flow_file.name.clone(),
@@ -1230,6 +1300,7 @@ struct Whole {
 struct Own {
     /// Of each datum a cell has its own of, the cell's id.
     cells: BTreeMap<String, String>,
+    lines: BTreeMap<String, String>,
     /// The data each file of `../data/of_a_cell/` made, by the name it writes, `{cell}` in it, each list in the order of
     /// the cells whose own they are.
     made: BTreeMap<String, Vec<String>>,
@@ -1553,6 +1624,7 @@ struct Files {
     data: Vec<(String, BlockFile)>,
     /// The data each cell has its own of, by their files, each with the name it writes, which holds `{cell}`.
     cell_data: Vec<(String, String, BlockFile)>,
+    line_data: Vec<(String, String, BlockFile)>,
     rule_sets: Option<BTreeMap<String, RuleSetFile>>,
     /// The design tree's rules as the engine carries them, which name the kinds of the tree's entries.
     tree: Option<Tree>,
@@ -1579,6 +1651,8 @@ impl Files {
                 read.tests.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if under(&path, &format!("{DATA_DIR}/{OF_A_CELL}")) {
                 read.cell_data.extend(own_datum(&path, text, CELL, faults));
+            } else if under(&path, &format!("{DATA_DIR}/of_a_line")) {
+                read.line_data.extend(own_datum(&path, text, LINE, faults));
             } else if under(&path, DATA_DIR) {
                 read.data.extend(shape(&path, text, faults).map(|f| (path, f)));
             } else if path == rules {
@@ -1664,7 +1738,12 @@ impl Files {
         // A datum each cell has its own of is named by the name its file writes, which holds what stands
         // for whose own it is.
         let mut own: BTreeMap<&str, &str> = BTreeMap::new();
-        for (path, name, placeholder) in self.cell_data.iter().map(|(p, n, _)| (p, n, CELL)) {
+        for (path, name, placeholder) in self
+            .cell_data
+            .iter()
+            .map(|(p, n, _)| (p, n, CELL))
+            .chain(self.line_data.iter().map(|(p, n, _)| (p, n, LINE)))
+        {
             if !name.contains(placeholder) {
                 let what = FaultKind::MissingPlaceholder {
                     placeholder: placeholder.to_string(),
@@ -1714,6 +1793,17 @@ impl Files {
         for name in named {
             let name = &name.to_string();
             if flow.blocks.contains_key(name) {
+                continue;
+            }
+            if let Some((path, block, line)) = self.line_data.iter().find_map(|(path, written, file)| {
+                let line = whose(written, LINE, name)?;
+                flow.lines
+                    .contains_key(line)
+                    .then(|| (path, own_block(file, LINE, line), line.to_string()))
+            }) {
+                flow.blocks.insert(name.clone(), block);
+                places.files.insert(("blocks", name.clone()), path.clone());
+                own.lines.insert(name.clone(), line);
                 continue;
             }
             let of_a_cell = (self.cell_data.iter()).find_map(|(path, written, file)| {
@@ -2092,6 +2182,7 @@ impl<'a> Definition<'a> {
                 ("records_entries", block.records_entries),
                 ("verifies_dispositions", block.verifies_dispositions),
                 ("interrupts", block.interrupts),
+                ("put_in", block.put_in),
                 ("names_item", block.names_item),
                 ("stops_acts", block.stops_acts),
             ] {
@@ -2180,7 +2271,10 @@ impl<'a> Definition<'a> {
                 let written = !self.uses[name.as_str()].writers.is_empty();
                 let always = has.texts.get(source).into_iter().flatten();
                 let with_cells = (has.cell_texts.get(source).filter(|_| written)).into_iter().flatten();
-                let keys: Vec<String> = (always.chain(with_cells))
+                let turning = (has.turning_texts.get(source).filter(|_| block.interrupts))
+                    .into_iter()
+                    .flatten();
+                let keys: Vec<String> = (always.chain(with_cells).chain(turning))
                     .filter(|key| block.writes.get(key).is_none())
                     .cloned()
                     .collect();
@@ -2591,7 +2685,7 @@ impl<'a> Definition<'a> {
         found.extend(self.check_watches(file));
         found.extend(self.check_gathers(file, &takes.runs_on));
         found.extend(check_list(&file.outputs, "outputs", declared));
-        found.extend(self.check_own(id, file, &takes));
+        found.extend(self.check_own(id, file));
         found.extend(self.check_verdicts(id, file));
         found.extend(self.check_never_new(id, file, &takes.watches));
         // Whether a block is declared is said once, where the outputs name it.
@@ -2648,10 +2742,10 @@ impl<'a> Definition<'a> {
             title: file.title.clone(),
             kind: file.kind,
             line: file.line.clone(),
-            reads_only: (file.line.as_ref())
-                .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.reads_only)),
-            tests_only: (file.line.as_ref())
-                .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.tests_only)),
+            reads_only: file.messages_only
+                || (file.line.as_ref()).is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.reads_only)),
+            tests_only: !file.messages_only
+                && (file.line.as_ref()).is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.tests_only)),
             follows_main: (file.line.as_ref())
                 .is_some_and(|line| self.flow.lines.get(line).is_some_and(|l| l.follows_main)),
             task: match &file.task {
@@ -2700,13 +2794,16 @@ impl<'a> Definition<'a> {
     }
 
     /// The blocks the cell of this id watches by its own file, each group by its blocks: what should make it judge
-    /// again (design document `data-and-context`, 38).
+    /// again (design document `data-and-context`, 38). Its line's messages are none of them: the cell watches them to
+    /// be spoken to, answers a message by `conversation`, and no maker's round writes them.
     fn judges_by(&self, id: &str) -> Vec<BlockId> {
         let file = self.cells.get(id).filter(|_| self.place.contains_key(id));
+        let conversation =
+            |b: &BlockId| self.flow.blocks.get(b.as_str()).and_then(|d| d.outside.as_deref()) == Some(CONVERSATION);
         let mut out: Vec<BlockId> = Vec::new();
         for name in file.into_iter().flat_map(|f| &f.watches) {
             for block in self.members(name) {
-                if !out.contains(&block) {
+                if !conversation(&block) && !out.contains(&block) {
                     out.push(block);
                 }
             }
@@ -2758,9 +2855,9 @@ impl<'a> Definition<'a> {
 
     /// Of each dialogue the cell holds as the maker, the blocks the other side watches by its own file that the cell's
     /// round can change: those it writes, and those a source outside the work writes, which its round's end may read,
-    /// such as the work's head; never a cell's own questions or words with the owner, and nothing the flow has every
-    /// agent cell watch, which is not what should make the other side judge again (design document
-    /// `data-and-context`, 38, 41).
+    /// such as the work's head; never a cell's own questions or words with the owner, nor a line's messages, which
+    /// [`Self::judges_by`] leaves out, and nothing the flow has every agent cell watch, which is not what should make the
+    /// other side judge again (design document `data-and-context`, 38, 41).
     fn dialogues(&self, id: &str, file: &CellFile) -> BTreeMap<BlockId, Vec<BlockId>> {
         let mut dialogues: BTreeMap<BlockId, Vec<BlockId>> = BTreeMap::new();
         for (dialogue, other, maker) in self.sides(id, file) {
@@ -2769,7 +2866,7 @@ impl<'a> Definition<'a> {
             }
             let changes = |b: &BlockId| {
                 let source = self.flow.blocks.get(b.as_str()).and_then(|d| d.outside.as_deref());
-                file.outputs.contains(&b.0) || source.is_some_and(|s| s != ANSWER && s != WORDS)
+                file.outputs.contains(&b.0) || source.is_some_and(|s| s != ANSWER)
             };
             let watched = dialogues.entry(dialogue.clone()).or_default();
             for b in self
@@ -3068,7 +3165,7 @@ impl<'a> Definition<'a> {
                 });
             }
             (self.flow.blocks.get(name))
-                .filter(|b| b.people || b.interrupts || b.outside.as_deref() == Some(WORDS))
+                .filter(|b| b.people || b.interrupts)
                 .map(|_| FaultKind::GatheredFromTheOwner {
                     block: name.to_string(),
                 })
@@ -3146,12 +3243,12 @@ impl<'a> Definition<'a> {
             .collect();
         let names_entries = |block: &str| self.flow.blocks.get(block).is_some_and(|b| b.names_tree_entries);
         // Whether the cell may take the block as a queue: it watches it, does not write it, and no version of it reaches
-        // a round under way.
+        // a round under way but in its order, put in where the round holds every version before it.
         let watched: Vec<BlockId> = file.watches.iter().flat_map(|name| self.members(name)).collect();
         let queues = |block: &str| {
             watched.iter().any(|w| w.as_str() == block)
                 && !file.outputs.iter().any(|o| o == block)
-                && !self.flow.blocks.get(block).is_some_and(|b| b.interrupts)
+                && !self.flow.blocks.get(block).is_some_and(|b| b.interrupts && !b.put_in)
         };
         for (block, kind) in &file.kinds {
             let what = if !agent {
@@ -3182,20 +3279,18 @@ impl<'a> Definition<'a> {
         found
     }
 
-    /// The faults of the questions and the owner's words of a cell (design document
-    /// `data-and-context`, 30, 35): a block of either it writes that is not its own; its questions, where it asks, that
-    /// it does not watch, so that the owner's answer would run no cell; its questions with no words of its own that it
-    /// watches, so that the owner's words about them would reach no cell; words of its own where it asks nothing; and
-    /// the question in which it asks how its work is to be split, where it is an engine's cell or has no questions of
-    /// its own to ask it in.
-    fn check_own(&self, id: &str, file: &CellFile, takes: &Takes) -> Vec<(String, FaultKind)> {
+    /// The faults of the questions of a cell (design document `data-and-context`, 30, 35): a block of its questions it
+    /// writes that is not its own; its questions, where it asks, that no cell of its line watches, itself or another,
+    /// so that the owner's answer would run no cell; its questions watched only by cells the owner cannot speak to, so
+    /// that the owner's words about them would reach no cell; and the question in which it asks how its work is to be
+    /// split, where it is an engine's cell or has no questions of its own to ask it in. A cell is spoken to where it
+    /// watches its line's owner messages or what is said to the architect (decisions the-owner-speaks-to-a-line,
+    /// a-cell-that-asks-has-its-own-questions).
+    fn check_own(&self, id: &str, file: &CellFile) -> Vec<(String, FaultKind)> {
         let mut found = Vec::new();
-        let source = |block: &str| self.flow.blocks.get(block).and_then(|b| b.outside.as_deref());
-        let watched = |block: &str| takes.runs_on.iter().any(|r| r.as_str() == block);
-        let (mut questions, mut words) = (None, None);
+        let mut questions = None;
         for (i, block) in file.outputs.iter().enumerate() {
-            let of = source(block.as_str());
-            if of != Some(ANSWER) && of != Some(WORDS) {
+            if self.source_of(block.as_str()) != Some(ANSWER) {
                 continue;
             }
             let field = format!("outputs[{i}]");
@@ -3211,10 +3306,8 @@ impl<'a> Definition<'a> {
             };
             if not_its_own {
                 found.push((field, FaultKind::NotItsOwn { block: block.clone() }));
-            } else if of == Some(ANSWER) {
-                questions.get_or_insert((field, block));
             } else {
-                words.get_or_insert((field, block));
+                questions.get_or_insert((field, block));
             }
         }
         if let Some(question) = &file.split_question
@@ -3225,24 +3318,40 @@ impl<'a> Definition<'a> {
             };
             found.push(("split_question".to_string(), what));
         }
-        match (questions, words) {
-            (Some((field, asks)), words) => {
-                if !watched(asks.as_str()) {
-                    let what = FaultKind::AsksWithNoAnswer { block: asks.clone() };
-                    found.push((field.clone(), what));
-                }
-                if words.is_none_or(|(_, words): (String, &String)| !watched(words.as_str())) {
-                    let what = FaultKind::AsksAndCannotBeSpokenTo { block: asks.clone() };
-                    found.push((field, what));
-                }
+        if let Some((field, asks)) = questions {
+            // The cells of the order on its line, itself among them, that watch its questions: the owner's answer runs
+            // them.
+            let same_line = |other: &str, f: &CellFile| other == id || (file.line.is_some() && f.line == file.line);
+            let watchers: Vec<&CellFile> = (self.cells.iter())
+                .filter(|(other, f)| self.place.contains_key(other.as_str()) && same_line(other, f))
+                .map(|(_, f)| f)
+                .filter(|f| self.watching(f).runs_on.iter().any(|b| b.as_str() == asks.as_str()))
+                .collect();
+            if watchers.is_empty() {
+                found.push((field, FaultKind::AsksWithNoAnswer { block: asks.clone() }));
+            } else if !watchers.iter().any(|f| self.spoken_to(f)) {
+                found.push((field, FaultKind::AsksAndCannotBeSpokenTo { block: asks.clone() }));
             }
-            (None, Some((field, words))) => {
-                let what = FaultKind::SpokenToAndAsksNothing { block: words.clone() };
-                found.push((field, what));
-            }
-            (None, None) => {}
         }
         found
+    }
+
+    /// The source outside the work that writes the block, where one does.
+    fn source_of(&self, block: &str) -> Option<&str> {
+        self.flow.blocks.get(block).and_then(|b| b.outside.as_deref())
+    }
+
+    /// Whether the owner can speak to the cell: it watches its line's owner messages, the entries of the item's
+    /// conversation that turn to the line ([`CONVERSATION`], `interrupts`), or what is said to the architect
+    /// ([`TALKS`]).
+    fn spoken_to(&self, file: &CellFile) -> bool {
+        (self.watching(file).runs_on.iter()).any(|b| {
+            (self.flow.blocks.get(b.as_str())).is_some_and(|d| match d.outside.as_deref() {
+                Some(CONVERSATION) => d.interrupts,
+                Some(TALKS) => true,
+                _ => false,
+            })
+        })
     }
 
     /// What every agent cell reads, as `flow.toml` writes it, each name with the data it stands for.
@@ -3299,7 +3408,8 @@ impl<'a> Definition<'a> {
 
     /// What the item's card shows, compiled, in the order named, with the faults of what it names: a datum named twice
     /// on the whole card, a section's included; a name marked as a part of every work that is none of [`CardPart`]; any
-    /// other name that is no datum of the flow; and a section with no title or no data, or that names a part.
+    /// other name that is no datum of the flow, or a datum the engine writes from the item's conversation; and a section
+    /// with no title or no data, or that names a part.
     fn compiled_card(&self, faults: &mut Vec<Fault>) -> Vec<CardEntry> {
         let mut card = Vec::new();
         let mut named: Vec<&str> = Vec::new();
@@ -3314,6 +3424,13 @@ impl<'a> Definition<'a> {
                 None => Err(FaultKind::NoSuchCardPart { name: name.to_string() }),
                 Some(CardEntry::Datum(block)) if !self.flow.blocks.contains_key(block.as_str()) => {
                     Err(FaultKind::NoSuchBlock { block: block.0 })
+                }
+                // A line's owner and agent messages are entries of the item's conversation, which the page draws as its
+                // messages.
+                Some(CardEntry::Datum(block))
+                    if self.flow.blocks[block.as_str()].outside.as_deref() == Some(CONVERSATION) =>
+                {
+                    Err(FaultKind::ConversationOnCard { block: block.0 })
                 }
                 Some(entry) => Ok(entry),
             }
@@ -3377,7 +3494,7 @@ impl<'a> Definition<'a> {
             .collect();
         for (name, block) in &self.flow.blocks {
             let page = &block.page;
-            let in_section = page.version.is_some() || page.earlier.is_some() || page.r#box.is_some();
+            let in_section = page.version.is_some() || page.earlier.is_some();
             if in_section && !drawn.contains(name.as_str()) {
                 let what = FaultKind::PageWordsUnshown { block: name.clone() };
                 faults.push(self.places.fault("blocks", name, "page", what));
@@ -3387,8 +3504,8 @@ impl<'a> Definition<'a> {
     }
 
     /// The fault of the cell the engine asks in: one the order does not name, and one that cannot change the work, of
-    /// an engine or of a line that only reads, that writes no questions to ask in, or that cannot be spoken to, writing
-    /// no words (design document `data-and-context`, 34).
+    /// an engine or of a line that only reads, that writes no questions to ask in, or that cannot be spoken to, watching
+    /// no owner messages of its line (design document `data-and-context`, 34).
     fn check_engine_asks_in(&self, faults: &mut Vec<Fault>) {
         let Some(cell) = self.engine_asks_in else {
             return;
@@ -3402,7 +3519,7 @@ impl<'a> Definition<'a> {
                     (file.outputs.iter())
                         .any(|b| self.flow.blocks.get(b).and_then(|d| d.outside.as_deref()) == Some(source))
                 };
-                if file.kind == Kind::Agent && !reads_only && writes(ANSWER) && writes(WORDS) {
+                if file.kind == Kind::Agent && !reads_only && writes(ANSWER) && self.spoken_to(file) {
                     return;
                 }
                 FaultKind::CannotBeAskedIn { cell: cell.to_string() }

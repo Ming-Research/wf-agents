@@ -612,9 +612,9 @@ fn compiled(on: On) -> Compiled {
         *build = format!("tools = [\"query\"]\n{build}");
     }
     // A build of the trial flows may ask the owner: its own questions, which the engine's source of answers writes, are
-    // among its outputs and run it, and so do its own words, as they run every cell that may ask; each in the words the
-    // repository's flows write them in, and of the kind every agent cell of the engineer's flow takes them in, under the
-    // `[kinds]` its file ends with.
+    // among its outputs and run it, and so do the owner's messages to its line, `engineer`, as they run every cell that
+    // may ask; each in the words the repository's flows write them in, and of the kind every agent cell of the engineer's
+    // flow takes them in, under the `[kinds]` its file ends with.
     if let Some(build) = source
         .cells
         .get_mut("build")
@@ -622,31 +622,25 @@ fn compiled(on: On) -> Compiled {
     {
         *build = (build.replace(
             "watches = [\"plan\", \"opinions\"]",
-            "watches = [\"plan\", \"opinions\", \"build_questions\", \"build_words\"]",
+            "watches = [\"plan\", \"opinions\", \"build_questions\", \"engineer_owner_messages\"]",
         ))
-        .replace(
-            "outputs = [\"code\"]",
-            "outputs = [\"code\", \"build_questions\", \"build_words\"]",
-        );
+        .replace("outputs = [\"code\"]", "outputs = [\"code\", \"build_questions\"]");
         assert!(build.ends_with('\n'), "the build's file ends with a line");
-        build.push_str("build_questions = \"all\"\nbuild_words = \"all\"\n");
-        let own = |file: &str| {
-            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../flow/data/of_a_cell")
-                .join(file);
-            let text = std::fs::read_to_string(&path).expect("the file of a cell's own datum is read");
-            let mut table: toml::Table = toml::from_str(&text).expect("the file is TOML");
-            table.remove("name");
-            table.remove("what");
-            table.remove("words");
-            table
-        };
-        for (block, file) in [("build_questions", "questions.toml"), ("build_words", "words.toml")] {
-            source.files.insert(
-                format!("blocks/{block}.toml"),
-                toml::to_string(&own(file)).expect("the block is TOML"),
-            );
-        }
+        build.push_str("build_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }\n");
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data");
+        let read = |file: &str| std::fs::read_to_string(data.join(file)).expect("the file of a datum is read");
+        let mut questions: toml::Table = toml::from_str(&read("of_a_cell/questions.toml")).expect("the file is TOML");
+        questions.remove("name");
+        questions.remove("what");
+        questions.remove("words");
+        source.files.insert(
+            "blocks/build_questions.toml".to_string(),
+            toml::to_string(&questions).expect("the block is TOML"),
+        );
+        source.files.insert(
+            "../data/of_a_line/owner_messages.toml".to_string(),
+            read("of_a_line/owner_messages.toml"),
+        );
         source.flow = (source.flow).replacen("\n[limits]", "\nengine_asks_in = \"build\"\n\n[limits]", 1);
     }
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
@@ -658,6 +652,7 @@ fn compiled(on: On) -> Compiled {
             carry::head::HEAD,
             driver::EXPECTED_FILES,
             flow::ANSWER,
+            flow::CONVERSATION,
             flow::WORDS,
             "asked",
             "handed_in",
@@ -673,7 +668,7 @@ fn compiled(on: On) -> Compiled {
             "conclude",
             "place",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the flow compiles")

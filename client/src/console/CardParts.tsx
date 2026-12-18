@@ -376,8 +376,8 @@ export function Who({ by }: { by: ChangeDone['by'] }) {
       </span>
     );
   }
-  // What is neither the owner nor a session is the architect, whose run the engine keeps with it.
-  const run = by.Architect;
+  // An agent's name leads to the run that wrote the message.
+  const run = 'Line' in by ? by.Line : by.Architect;
   return (
     <a
       className="link status-word"

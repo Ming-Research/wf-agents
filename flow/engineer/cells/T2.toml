@@ -36,7 +36,7 @@ point that says what must be shown. Report all points together in `test_review` 
 `test_review` if `test_ok` is yes. In `needs_testing`'s why, name the affected kind or say there is none. Keep a
 prior yes while the part that made it so remains.
 '''
-watches = ["change", "test_review"]
+watches = ["change", "test_review", "code_reviewer_owner_messages", "code_reviewer_agent_messages"]
 reads = [
   "plan",
   "background",
@@ -60,6 +60,8 @@ change = """Look at what changed since the version you last reviewed (all of it,
 test_review = """Look at what changed: accept each answer in `test_review` or say why not, and raise nothing new that the fix did not bring up."""
 
 [kinds]
+code_reviewer_owner_messages = { new_entries = 3 }
+code_reviewer_agent_messages = { new_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

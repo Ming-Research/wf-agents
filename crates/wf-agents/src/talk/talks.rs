@@ -52,8 +52,14 @@ fn talk_path(item: u64, from: Option<u64>, limit: usize) -> String {
 }
 
 /// The architect says this in an item's talk.
-pub(super) async fn ask_talk_say(address: SocketAddr, item: u64, after: u64, text: String) -> Result<String, String> {
-    let asked = NewTalkMessage { after, text };
+pub(super) async fn ask_talk_say(
+    address: SocketAddr,
+    item: u64,
+    to: String,
+    after: u64,
+    text: String,
+) -> Result<String, String> {
+    let asked = NewTalkMessage { to, after, text };
     let added: TalkAdded = send(
         address,
         Method::POST,
@@ -137,7 +143,7 @@ fn talks_said(page: &TalksPage, from: Option<usize>, limit: usize, project: Opti
         lines.push(format!("And {} more: {more}", page.talks.len() + 1 - next));
     }
     lines.push(
-        "Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --after N --text TEXT`."
+        "Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --to ROLE --after N --text TEXT`."
             .to_string(),
     );
     lines.join("\n")
@@ -195,9 +201,11 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
     for message in shown {
         let answered = if message.answered { "answered" } else { "unanswered" };
         lines.push(format!(
-            "Message {}, {}, {}, read up to {}, {answered}:",
+            "Message {}, {}, {} to {}, {}, read up to {}, {answered}:",
             message.n,
             who(message.actor.as_ref()),
+            message.from.name(),
+            message.to.name(),
             utc(message.at),
             message.after
         ));
@@ -229,7 +237,7 @@ fn talk_said(page: &TalkPage, from: Option<u64>, limit: usize, whole: bool) -> S
         ));
     }
     lines.push(format!(
-        "The latest message is {latest}: `wf-agents talk-say {} --after {latest} --text TEXT` says something as having read up to it.",
+        "The latest message is {latest}: `wf-agents talk-say {} --to ROLE --after {latest} --text TEXT` says something as having read up to it.",
         page.item
     ));
     lines.join("\n")
@@ -262,7 +270,7 @@ mod tests {
              2. Item #3 \"item 3\" of trial: 2 messages, the session architect spoke last 2h 00m ago; waits for the owner: 1 \
              message of the architect's unanswered, the oldest 2h 00m ago.\n\
              And 1 more: wf-agents talks --from 3\n\
-             Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --after N --text TEXT`."
+             Read one with `wf-agents talk ITEM`; say something in it with `wf-agents talk-say ITEM --to ROLE --after N --text TEXT`."
         );
         let in_project = talks_said(&page, None, 2, Some("trial"), 10 * hour);
         assert!(
@@ -304,6 +312,7 @@ mod tests {
                     n,
                     at: 1_794_268_800_000 + n * 3_600_000,
                     from: if n % 2 == 1 { Side::Owner } else { Side::Architect },
+                    to: if n % 2 == 1 { Side::Architect } else { Side::Owner },
                     actor: Some(if n % 2 == 1 {
                         service::Actor::Owner
                     } else {
@@ -390,13 +399,13 @@ mod tests {
         assert_eq!(lines[1], "5 messages earlier, left out: wf-agents talk 7 --from 1");
         assert_eq!(
             lines[2],
-            "Message 6, the session architect, 2026-11-10 06:00 UTC, read up to 5, answered:"
+            "Message 6, the session architect, architect to owner, 2026-11-10 06:00 UTC, read up to 5, answered:"
         );
         assert_eq!(&lines[3..5], ["  Words 6.", "  More words."]);
         assert!(said.contains("Message 25, the owner, "), "{said}");
         assert!(said.contains("read up to 24, unanswered:"), "{said}");
         assert!(
-            said.ends_with("The latest message is 25: `wf-agents talk-say 7 --after 25 --text TEXT` says something as having read up to it."),
+            said.ends_with("The latest message is 25: `wf-agents talk-say 7 --to ROLE --after 25 --text TEXT` says something as having read up to it."),
             "{said}"
         );
         assert!(!said.contains("Message 5,"), "{said}");
@@ -450,8 +459,9 @@ mod tests {
     fn a_message_is_refused_where_it_does_not_say_how_far_into_the_talk_it_was_read() {
         use clap::Parser;
         let said = |args: &[&str]| crate::Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
-        assert!(said(&["talk-say", "7", "--after", "0", "--text", "Hi."]).is_ok());
-        assert!(said(&["talk-say", "7", "--text", "Hi."]).is_err());
+        assert!(said(&["talk-say", "7", "--to", "owner", "--after", "0", "--text", "Hi."]).is_ok());
+        assert!(said(&["talk-say", "7", "--to", "owner", "--text", "Hi."]).is_err());
+        assert!(said(&["talk-say", "7", "--after", "0", "--text", "Hi."]).is_err());
     }
 
     // `talks` gives twenty items and `talk` twenty messages where no limit is asked, and neither gives more than a

@@ -22,7 +22,7 @@ use crate::spoken;
 use work::timed::Asked;
 use work::{
     Ask, Back, BeganOn, Fill, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured, Merged,
-    Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Talked, Time, Timed, Work,
+    Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -385,6 +385,14 @@ pub fn at_rest(work: &Work) -> bool {
 /// happened to this work, or would change nothing of it.
 fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut Vec<Effect>) -> Result<(), Refused> {
     match event {
+        Event::Talked {
+            who,
+            to: work::talk::Who::Line(line),
+            after,
+            text,
+        } => {
+            spoken::addressed(flow, work, who, line, after, text, effects)?;
+        }
         event @ (Event::Look
         | Event::Paused { .. }
         | Event::Followed { .. }
@@ -467,14 +475,18 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             let empty = decide::holds_nothing(value.as_deref(), &content);
             work.contents.insert((block.clone(), at), content.into());
             work.records.push_written(Written {
-                block,
+                block: block.clone(),
                 by,
                 matters,
                 value,
                 empty,
                 said_to: None,
+                exchange: None,
                 at,
             });
+            if by == Outsider::Outside {
+                spoken::put_in(flow, work, &block, at, effects);
+            }
         }
         Event::WroteForRound { run, block, content } => {
             if began(work, run) == rounds_ended(work, run) {
@@ -509,6 +521,16 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 version,
                 at,
             });
+        }
+        Event::ReleaseExchange { wait } => {
+            if !matches!(decide(&flow.flow,&work.records), Decision::Wait { on,.. }
+                if on.iter().any(|w|matches!(w,Waited::Exchange{wait:current,..} if current == &wait)))
+            {
+                return Err(Refused::NotAtExchange);
+            }
+            let at = work.tick();
+            work.records
+                .push_exchange_releases(decide::ExchangeRelease { wait, at });
         }
         Event::LetGo { cell } => {
             if flow.flow.place(&cell).is_none() {
@@ -852,10 +874,11 @@ fn ask_in_talk(
     let at = work.tick();
     work::talk::keep_message(
         work,
-        Talked {
+        work::Talked {
             at,
             n,
             who: work::talk::Who::Architect,
+            to: work::talk::Who::Owner,
             after: 0,
             text: String::new(),
             question: Some(question),
@@ -983,10 +1006,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             // The message marked, found by its number among the talk's, which go up by one as each is said, or as the
             // run's write of the cell's words at its place, through the index kept of the records.
             let there = match &of {
-                Heard::Talk { n } => {
-                    let k = work.talked.partition_point(|m| m.n < *n);
-                    (work.talked.get(k)).is_some_and(|m| m.n == *n && m.who == work::talk::Who::Architect)
-                }
+                Heard::Talk { n } => work::talk::message(work, *n).is_some_and(|m| m.to == work::talk::Who::Owner),
                 Heard::Reply { block, at } => (work.records.run_write_at(block, *at)).is_some_and(|w| !w.empty),
             };
             if !there {
@@ -998,31 +1018,16 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 work.records.push_read_marks(ReadMark { at, of, read });
             }
         }
-        Event::Talked { who, after, text } => {
-            if text.trim().is_empty() {
-                return Err(Refused::SaysNothing);
+        Event::Talked { who, to, after, text } => {
+            if let work::talk::Who::Line(line) = to {
+                // This path has no live flow in which a line could take the message.
+                return Err(Refused::NoOneSpokenTo(if end(work).is_some() {
+                    spoken::NoOne::Ended
+                } else {
+                    spoken::NoOne::NoneOfTheLine(line)
+                }));
             }
-            let latest = work::talk::latest(work);
-            if after > latest {
-                return Err(Refused::ReadTooFar { after, latest });
-            }
-            let at = work.tick();
-            work::talk::keep_message(
-                work,
-                Talked {
-                    at,
-                    n: latest + 1,
-                    who,
-                    after,
-                    text,
-                    question: None,
-                },
-            );
-            // The owner's words follow the item where it is not followed, from this follow on: what the architect
-            // answers after them is new to the owner. One followed already keeps the follow that stands.
-            if who == work::talk::Who::Owner {
-                spoken::follow_by_words(work, FollowCause::Talked);
-            }
+            spoken::talked(work, who, to, after, text)?;
         }
         Event::AskedInTalk { question } => ask_in_talk(end, work, question, None)?,
         Event::AskedAtPause { question, replaces, by } => {
@@ -1507,7 +1512,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 run, block, version, ..
             } => {
                 // The round under way is told to hand in what it has, and goes on: it is not stopped.
-                spoken::hurry(work, run, block, version, effects);
+                spoken::hurry(flow, work, run, block, version, effects);
                 continue;
             }
             Decision::Abandon { run, because, .. } => {
@@ -1669,8 +1674,8 @@ fn step(flow: &Compiled, work: &mut Work, run: RunId, at: At<'_>, effects: &mut 
 }
 
 /// Takes the run's return, which met everything the flow requires: the calls it asks for are made, and the run
-/// finishes, recording what it dealt with, the blocks it wrote and their content under the place of the finish, of the
-/// cell's words its answer in them ([`spoken::entry`]), and then the questions it asks, asks anew or withdraws, each a
+/// finishes, recording what it dealt with, the blocks it wrote and their content under the place of the finish, and
+/// then the questions it asks, asks anew or withdraws, each a
 /// version of its own and of its cell's questions, and after them the question of each test of an answer that reads a
 /// block it wrote, which the engine asks ([`asked::of_tests`]). A run kept from before a return that asks ended its run
 /// made all its calls at once as it was taken, and rested at them, unless the owner's word at the limit of calls was
@@ -1750,8 +1755,7 @@ fn finish(
     }
     let at = work.tick();
     for h in handed {
-        let content = spoken::entry(flow, &h.block, &h.content).into();
-        work.contents.insert((h.block, at), content);
+        work.contents.insert((h.block, at), h.content.into());
     }
     // What the round committed, as the carrier read it of the branch as the round ended, is among what the run writes
     // where the deciding code took it, which it does where the block does not say it already (decision
@@ -1981,7 +1985,6 @@ pub(crate) fn requires<'a>(
         dialogues: &flow.flow.cells()[place].dialogues,
         judges: &flow.flow.cells()[place].judges,
         questions: asked::questions_of(flow, &spec.id),
-        words: spoken::words_of(flow, &spec.id),
         stuck,
         asked: Some(asked),
     })
@@ -2095,15 +2098,14 @@ fn questions_block<'f>(flow: &'f Compiled, work: &Work, run: RunId) -> Option<&'
 /// as one that dealt with nothing where it asked, and with everything that ran its round where it handed in.
 pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run::Log {
     let of_run = RunEntries::of(work, run);
-    // Whether a write holds nothing is told of the content the engine keeps of it, which of a cell's words is its answer
-    // in the words of their file ([`spoken::entry`]).
+    // Whether a write holds nothing is told of the content the engine keeps of it.
     let writes = |handed: &[work::Handed]| {
         (handed.iter())
             .map(|h| Write {
                 block: h.block.clone(),
                 meaning_unchanged: !h.matters,
                 value: h.value.clone(),
-                empty: decide::holds_nothing(h.value.as_deref(), &spoken::entry(flow, &h.block, &h.content)),
+                empty: decide::holds_nothing(h.value.as_deref(), &h.content),
             })
             .collect()
     };
@@ -2273,7 +2275,7 @@ fn asked_at(work: &Work, asking: &str) -> Option<Seq> {
 /// Whether a source outside the work writes the block: what stands for the questions and their answers, and for the
 /// owner's words, the engine writes itself, as they are taken.
 pub fn outside_writes(declared: &flow::Block) -> bool {
-    let engines = [asked::ASKED, flow::ANSWER, flow::WORDS];
+    let engines = [asked::ASKED, flow::ANSWER, flow::CONVERSATION];
     (declared.writers.outside.as_deref()).is_some_and(|s| !engines.contains(&s))
 }
 

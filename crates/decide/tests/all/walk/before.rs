@@ -15,9 +15,13 @@ use super::*;
 /// way, then finished naming what it dealt with; the outside's write; one run abandoned; a cell let go; a pause and a
 /// letting on; a cancel; a question the finished run asked and the owner's answer to it; the release of what the work
 /// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; the end of the
-/// work's item as merged outside the engine; a merge request and its answer; and a cell's gathering found long enough.
+/// work's item as merged outside the engine; an exchange release; a merge request and its answer; and a cell's gathering found long enough.
 pub(super) fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
+    let pair = decide::Exchange {
+        sender: "architect".into(),
+        recipient: "main".into(),
+    };
     Records::from(Lists {
         started: vec![
             Started {
@@ -113,6 +117,7 @@ pub(super) fn every_kind() -> Records {
                 matters: true,
                 value: None,
                 said_to: None,
+                exchange: None,
                 empty: false,
                 at: Seq(1),
             },
@@ -122,6 +127,7 @@ pub(super) fn every_kind() -> Records {
                 matters: true,
                 value: None,
                 said_to: None,
+                exchange: None,
                 empty: false,
                 at: Seq(8),
             },
@@ -131,10 +137,16 @@ pub(super) fn every_kind() -> Records {
                 matters: true,
                 value: None,
                 said_to: None,
+                exchange: Some(pair.clone()),
                 empty: false,
                 at: Seq(12),
             },
         ]
+        .into(),
+        exchange_releases: vec![decide::ExchangeRelease {
+            at: Seq(26),
+            wait: decide::ExchangeWait { pair, version: Seq(12) },
+        }]
         .into(),
         let_go: vec![LetGo {
             cell: "b".into(),
@@ -242,7 +254,7 @@ pub(super) fn every_kind() -> Records {
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 33;
+const LAST: u64 = 34;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -262,6 +274,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("written", &r.written, |e| e.at))
         .chain(of("questions", &r.questions, |e| e.at))
         .chain(of("answers", &r.answers, |e| e.at))
+        .chain(of("exchange_releases", &r.exchange_releases, |e| e.at))
         .chain(of("let_go", &r.let_go, |e| e.at))
         .chain(of("pauses", &r.pauses, |e| e.at))
         .chain(of("owner_wait_withdrawals", &r.owner_wait_withdrawals, |e| e.at))
@@ -300,6 +313,7 @@ pub(super) fn reversed(r: &Records) -> Records {
             written,
             questions,
             answers,
+            exchange_releases,
             let_go,
             pauses,
             owner_wait_withdrawals,
@@ -331,6 +345,7 @@ pub(super) fn reversed(r: &Records) -> Records {
         written.reverse();
         questions.reverse();
         answers.reverse();
+        exchange_releases.reverse();
         let_go.reverse();
         pauses.reverse();
         owner_wait_withdrawals.reverse();

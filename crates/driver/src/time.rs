@@ -1853,6 +1853,7 @@ mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(1),
         });
         if let Some(by) = paused {

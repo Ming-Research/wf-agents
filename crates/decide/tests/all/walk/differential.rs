@@ -68,6 +68,7 @@ fn person_writes_nothing(w: &mut World, block: &str) {
         matters: true,
         value: None,
         said_to: None,
+        exchange: None,
         empty: true,
         at,
     });

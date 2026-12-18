@@ -20,7 +20,7 @@ import {
   TALK_MOST, TALK_PAGE, type Act, type Item, type NewTalkMessage, type TalkAsked, type TalkMessage, type WorkPage,
 } from '../works-api';
 import { FLOW, fixtureItems } from './fixtures';
-import { ItemPanel } from './ItemWindow';
+import { ItemPanel, forgetQuotesOfPage } from './ItemWindow';
 import { talkOf, talkPageOf } from './talk';
 
 let unmount: (() => void) | undefined;
@@ -29,6 +29,7 @@ afterEach(() => {
   unmount = undefined;
   document.body.innerHTML = '';
   localStorage.clear();
+  forgetQuotesOfPage();
 });
 
 /// A talk of this many messages, the owner's odd and the architect's even, each of a few lines, each having read the one
@@ -46,14 +47,23 @@ const long = (count: number): TalkMessage[] =>
 /// The window of an item with a talk of `count` messages, drawn as the console draws it in a panel of a fixed height that
 /// scrolls it; the owner follows the item and has not read the architect's messages `unread`, and `m` asks for the
 /// first of the item's unread messages where `walk`.
-function draw(count: number, unread: number[] = [], walk = false, question?: {
-  messages: () => TalkMessage[];
-  waits: Item['work']['waits'];
-  wait: string;
-  read?: (asked?: TalkAsked) => void;
-  act: (work: number, action: Act) => void;
-  say: (message: NewTalkMessage) => void;
-}) {
+/// The owner may write to `recipients`; `send` takes what the owner says, the second message then the engineer's to the
+/// owner; `question` gives the messages, waits and acts of a talk that holds the architect's questions.
+function draw(
+  count: number,
+  unread: number[] = [],
+  walk = false,
+  recipients = ['architect'],
+  send?: (message: NewTalkMessage) => Promise<{ n: number }>,
+  question?: {
+    messages: () => TalkMessage[];
+    waits: Item['work']['waits'];
+    wait: string;
+    read?: (asked?: TalkAsked) => void;
+    act: (work: number, action: Act) => void;
+    say: (message: NewTalkMessage) => void;
+  },
+) {
   const i = fixtureItems().items.find((x) => x.number === 2) as Item;
   const item: Item = {
     ...i,
@@ -86,9 +96,12 @@ function draw(count: number, unread: number[] = [], walk = false, question?: {
   host.style.overflowY = 'auto';
   document.body.append(host);
   const root = createRoot(host);
+  const messages = long(count);
+  if (send && messages.length > 1) messages[1] = { ...messages[1], from: 'engineer', to: 'owner' };
   const loadTalk = async (_: number, asked?: TalkAsked) => {
     question?.read?.(asked);
-    return talkPageOf(talkOf(item.number, item.title, item.project, question?.messages() ?? long(count)), asked);
+    const said = question?.messages() ?? messages;
+    return talkPageOf({ ...talkOf(item.number, item.title, item.project, said), recipients }, asked);
   };
   let saidCount = 0;
   const show = (talked = count, waits = item.work.waits, seen = item.work.seen) => flushSync(() =>
@@ -101,6 +114,7 @@ function draw(count: number, unread: number[] = [], walk = false, question?: {
             act={async (work, action) => question?.act(work, action)}
             loadTalk={loadTalk}
             sayInTalk={async (_, said) => {
+              if (send) return send(said);
               question?.say(said);
               return question === undefined ? null : { n: count + ++saidCount };
             }}
@@ -170,6 +184,92 @@ describe('the talk with the architect read a page at a time', () => {
   });
 });
 
+it('keeps an unavailable line with the old draft and quote until a new recipient is chosen', async () => {
+  const work = fixtureItems().items.find((i) => i.number === 2)!.work.number;
+  localStorage.setItem(`wf-agents.console-message.${work}.tester_spoken_to`, 'Check this case');
+  localStorage.setItem('wf-agents.console-quote.2', JSON.stringify({ text: 'From the plan', to: { to: 'agents' } }));
+  const { host } = draw(0);
+  const pick = () => host.querySelector<HTMLSelectElement>('select[aria-label="Recipient"]');
+  await expect.poll(() => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea')?.value).toBe('Check this case');
+  // The recipients come with the conversation: until it is read the page cannot tell that tester is unavailable.
+  await expect.poll(() => pick()?.disabled).toBe(false);
+  expect(host.querySelectorAll('.cw-compose textarea')).toHaveLength(1);
+  expect(host.querySelector('.cw-quoted')?.textContent).toContain('From the plan');
+  expect(pick()?.value).toBe('');
+  await expect.poll(() => host.querySelector('.cw-compose [role="alert"]')?.textContent).toContain('tester');
+  const send = () => host.querySelector<HTMLButtonElement>('.cw-compose .write-line button');
+  expect(send()?.disabled).toBe(true);
+  const role = pick()!;
+  role.value = 'architect';
+  role.dispatchEvent(new Event('change', { bubbles: true }));
+  await expect.poll(() => send()?.disabled).toBe(false);
+  expect(host.querySelector<HTMLTextAreaElement>('.cw-compose textarea')?.value).toBe('Check this case');
+  expect(host.querySelector('.cw-quoted')?.textContent).toContain('From the plan');
+});
+
+it('prepares a reply and preserves a refused draft through reopening until an explicit successful send', async () => {
+  const calls: NewTalkMessage[] = [];
+  const send = async (message: NewTalkMessage) => {
+    calls.push(message);
+    if (calls.length === 1) throw new Error('Merge under way');
+    return { n: 3 };
+  };
+  const work = fixtureItems().items.find((i) => i.number === 2)!.work.number;
+  localStorage.setItem(`wf-agents.console-message.${work}.engineer_spoken_to`, 'Check both');
+  localStorage.setItem('wf-agents.console-talk.2', 'Keep separately');
+  localStorage.setItem('wf-agents.console-quote.2', JSON.stringify({ text: 'Two cases', to: { to: 'agents' } }));
+  let { host } = draw(2, [2], false, ['architect', 'engineer'], send);
+  const box = () => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea');
+  const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
+  const submit = () => host.querySelector<HTMLButtonElement>('.cw-compose .write-line button');
+  await expect.poll(() => message(host, 2)?.textContent, { interval: 10 }).toContain('engineer → owner');
+  message(host, 2)!.querySelector<HTMLButtonElement>('button')!.click();
+  await expect.poll(() => pick()?.value, { interval: 10 }).toBe('engineer');
+  expect(calls).toEqual([]);
+  submit()!.click();
+  await expect.poll(() => host.querySelector('.cw-compose [role="alert"]')?.textContent, { interval: 10 }).toContain('Merge under way');
+  expect(calls).toEqual([{ to: 'engineer', after: 2, text: '> Two cases\n\nCheck both' }]);
+  unmount?.();
+  host.remove();
+  forgetQuotesOfPage();
+  ({ host } = draw(2, [2], false, ['architect'], send));
+  await expect.poll(() => box()?.value, { interval: 10 }).toBe('Check both');
+  // A choice is offered only once the conversation, which names the recipients, is read.
+  await expect.poll(() => pick()?.disabled, { interval: 10 }).toBe(false);
+  expect(pick()?.value).toBe('');
+  expect(submit()?.disabled).toBe(true);
+  expect(host.querySelector('.cw-quoted')?.textContent).toContain('Two cases');
+  const choose = pick()!;
+  choose.value = 'architect';
+  choose.dispatchEvent(new Event('change', { bubbles: true }));
+  await expect.poll(() => submit()?.disabled, { interval: 10 }).toBe(false);
+  submit()!.click();
+  await expect.poll(() => box()?.value, { interval: 10 }).toBe('');
+  expect(host.querySelector('.cw-quoted')).toBeNull();
+  expect(calls[1]).toEqual({ ...calls[0], to: 'architect' });
+  expect(localStorage.getItem('wf-agents.console-talk.2')).toBe('Keep separately');
+});
+
+it('keeps an unaddressed draft unaddressed after reopening even when only the architect can receive', async () => {
+  let { host } = draw(0);
+  const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
+  const field = () => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea');
+  await expect.poll(() => pick()?.disabled).toBe(false);
+  expect(pick()?.value).toBe('');
+  const box = field()!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Who needs this?');
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  await expect.poll(() => field()?.value).toBe('Who needs this?');
+  unmount?.();
+  host.remove();
+  forgetQuotesOfPage();
+  ({ host } = draw(0));
+  await expect.poll(() => pick()?.disabled).toBe(false);
+  expect(field()?.value).toBe('Who needs this?');
+  expect(pick()?.value).toBe('');
+  expect(host.querySelector<HTMLButtonElement>('.cw-compose .write-line button')?.disabled).toBe(true);
+});
+
 describe('an item question in the architect’s talk', () => {
   it('opens an older question, keeps it open after a follow-up and answers only that question in place', async () => {
     const first = 'Choose the scope of the follow-up.';
@@ -189,7 +289,7 @@ describe('an item question in the architect’s talk', () => {
       { key: 'item-question-1', why: first, ends: { kind: 'itemAnswer', message: 1 } },
       { key: 'item-question-2', why: second, ends: { kind: 'itemAnswer', message: 2 } },
     ];
-    const { host, show } = draw(count, [], false, {
+    const { host, show } = draw(count, [], false, ['architect'], undefined, {
       messages: () => shown.map((m) => m.n <= 2 ? {
         ...m, from: 'architect' as const, text: '', question: payload(m.n === 1 ? first : second, m.n === 2 ? answer : null),
       } : m),
@@ -212,6 +312,8 @@ describe('an item question in the architect’s talk', () => {
     const discuss = [...(question()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Discuss');
     expect(discuss).toBeDefined();
     discuss?.click();
+    // Discussing the architect's question addresses the message to the architect.
+    await expect.poll(() => host.querySelector<HTMLSelectElement>('.cw-recipient select')?.value).toBe('architect');
     const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
     writeInTalk(box, 'Does this cover the missing case?');
     const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
@@ -251,7 +353,7 @@ describe('an item question in the architect’s talk', () => {
       version: 1, ask, options: [{ does: 'One case', follows: 'Cover one.' }, { does: 'Both', follows: 'Cover both.' }],
       recommends: 1, why: 'Start small.', answer: null,
     };
-    const { host } = draw(30, [], false, {
+    const { host } = draw(30, [], false, ['architect'], undefined, {
       messages: () => shown.map((m) => m.n === 2 ? { ...m, text: '', question } : m),
       waits: [wait],
       wait: wait.key,
@@ -262,6 +364,12 @@ describe('an item question in the architect’s talk', () => {
       },
     });
     await expect.poll(() => message(host, 2)?.querySelector('[data-wait]')?.textContent, { interval: 10 }).toContain(ask);
+    // The owner addresses the replies to the architect.
+    const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
+    await expect.poll(() => pick()?.disabled, { interval: 10 }).toBe(false);
+    pick()!.value = 'architect';
+    pick()!.dispatchEvent(new Event('change', { bubbles: true }));
+    await expect.poll(() => pick()?.value, { interval: 10 }).toBe('architect');
     const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
     const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
     writeInTalk(box, 'Does this include the older results?');
@@ -285,7 +393,7 @@ describe('an item question in the architect’s talk', () => {
     const wait = { key: 'item-question-2', why: ask, ends: { kind: 'itemAnswer' as const, message: 2 } };
     let reads = 0;
     const unavailable = 'The talk could not be read.';
-    const { host, show } = draw(30, [], false, {
+    const { host, show } = draw(30, [], false, ['architect'], undefined, {
       messages: () => shown.map((m) => m.n === 2 ? {
         ...m, text: '', question: { version: 1, ask, options, recommends: 1, why: 'Start small.', answer },
       } : m),

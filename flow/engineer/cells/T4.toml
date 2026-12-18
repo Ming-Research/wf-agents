@@ -23,7 +23,7 @@ Hand in `tests`, and write what stays red or suspect in `testing`, every point a
 when = { needs_testing = "yes" }
 # Run when the test review asks for it, and again when the implementation answers its red tests, not on every version of
 # the code: run on each, it found nothing in half its runs.
-watches = ["needs_testing", "acceptance", "testing"]
+watches = ["needs_testing", "acceptance", "testing", "tester_owner_messages", "tester_agent_messages"]
 reads = ["background", "plan_agent", "code", "evidence", "tree", "tree_entries", "tests"]
 outputs = ["tests", "testing", "testing_ok"]
 must_write = ["testing_ok"]
@@ -34,6 +34,8 @@ testing = """Run your tests on the new commit. Accept each answer in `testing` o
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest.
 [kinds]
+tester_owner_messages = { new_entries = 3 }
+tester_agent_messages = { new_entries = 3 }
 needs_testing = "latest"
 # The tests the implementation removed, skipped or weakened, each judged by whether what it checked is still checked.
 evidence = "latest"

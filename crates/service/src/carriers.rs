@@ -1053,10 +1053,8 @@ pub trait Views: Send + Sync {
         (self.look(driver, now, asking, input, host), Vec::new())
     }
 
-    /// The item of this number whole, as a call of [`LOOK`] that asks its view `item` alone gives it to the work
-    /// `asking`, whose item is of the project it names, worked out from `driver` at `now`: what a round is given after
-    /// a version new to its cell that names the item ([`Round::named_items`]). An item there is none of is said so, as
-    /// the view says it.
+    /// The bounded view given with an entry about an item, without the talk.
+    /// The loop supplies addressed messages separately by their exact numbers.
     fn item(&self, driver: &driver::Driver, now: Time, asking: (WorkNumber, Option<&str>), item: ItemNumber) -> String;
 }
 
@@ -1365,6 +1363,8 @@ pub struct Carriers {
     /// The tool `fork` as the words beside the flows say it: the texts of its results. With none, a call of it is given
     /// to the tools like any other.
     pub fork_tool: Option<flow::agents::Tool>,
+    /// A call of this tool stays on the loop so the send and its result commit together.
+    pub conversation_tool: Option<flow::agents::Tool>,
     /// What works out the views of the tool [`LOOK`], which the loop answers a call of with. With none, a call of it is
     /// given to the tools like any other, which have no such tool.
     pub views: Option<Arc<dyn Views>>,
@@ -1485,11 +1485,10 @@ pub struct Round {
     /// The account the round runs under: the one in use as it was handed out, every try of it running under it. Where
     /// none was, the round fails as its credential cannot be given (decision no-default-credential).
     pub account: Option<Account>,
-    /// Of each version the round is given that is new to its cell and names an item (`names_item`), by the block and
-    /// the version's place, the item whole, as the view `item` of [`LOOK`] gave it to the round's work as the loop
-    /// handed the round out, which the round is given after the version (`context::with_items`); an item several such
-    /// versions name stands at the latest of them alone (`context::named_items`). Empty for a round handed out to be
-    /// stopped or told, and for one of a cell given no such datum.
+    /// Each newly given message, keyed by the block and place of its entry. The
+    /// latest entry for each item also carries the bounded view of the work as the
+    /// loop handed the round out. Empty for a stop, a telling or a cell given no
+    /// such datum. The carrier adds these details with `context::with_items`.
     pub named_items: BTreeMap<(BlockId, Seq), String>,
 }
 
@@ -2173,6 +2172,7 @@ mod tests {
             halts: crate::Scripted::halts(),
             tests_tool: None,
             fork_tool: None,
+            conversation_tool: None,
             views: None,
             acting: None,
         }

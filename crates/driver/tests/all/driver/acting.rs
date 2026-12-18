@@ -76,15 +76,6 @@ withdrawn = "{question}, {version}: {was} withdrawn.{reason}"
 why = " Why: {why}"
 "#;
 
-/// The words block of a cell's own, written by the engine's source of the owner's words.
-const WORDS: &str = r#"
-from = "words"
-
-[writes]
-owner = "The owner: {words}"
-reply = "{reply}"
-"#;
-
 /// A flow of one agent's cell that plans the work and asks the owner questions of its own, one of which, `split`, its
 /// file names as the question in which it asks how its work is to be split.
 fn splitting() -> Compiled {
@@ -105,7 +96,7 @@ fn splitting_with(extra: &[(&str, &str)]) -> Compiled {
         ("lines/main.toml", ""),
         ("blocks/text.toml", ""),
         ("blocks/plan_questions.toml", QUESTIONS),
-        ("blocks/plan_words.toml", WORDS),
+        OWNER_MESSAGES,
         START_BLOCK,
     ];
     let plan = r#"
@@ -115,14 +106,14 @@ fn splitting_with(extra: &[(&str, &str)]) -> Compiled {
         line = "main"
         task = "Plan the work, and ask how it is to be split."
         split_question = "split"
-        watches = ["start", "plan_questions", "plan_words"]
+        watches = ["start", "plan_questions", "main_owner_messages"]
         reads = ["text"]
-        outputs = ["text", "plan_questions", "plan_words"]
+        outputs = ["text", "plan_questions"]
 
         [kinds]
         start = "last_and_latest"
         plan_questions = "all"
-        plan_words = "all"
+        main_owner_messages = { new_entries = 3 }
         text = "latest"
     "#;
     let parts: Vec<_> = parts.into_iter().chain(extra.iter().copied()).collect();
@@ -890,6 +881,7 @@ fn an_act_reaches_only_the_projects_own_items() {
             change: Changing::Title("Say goodbye politely".to_string()),
         },
         BatchAct::Talk {
+            to: work::talk::Who::Owner,
             wait: None,
             item: Named::Item(other),
             after: 0,
@@ -1279,6 +1271,7 @@ fn on_the_root_only_a_talk_and_its_dependencies_are_taken() {
     let call = asks(&mut h, keeper);
     let acts = vec![
         BatchAct::Talk {
+            to: work::talk::Who::Owner,
             wait: None,
             item: on_root,
             after: 0,
@@ -2992,7 +2985,7 @@ fn limited_flow() -> Compiled {
         ("blocks/text.toml", ""),
         ("blocks/opinions.toml", ""),
         ("blocks/write_questions.toml", QUESTIONS),
-        ("blocks/write_words.toml", WORDS),
+        OWNER_MESSAGES,
         START_BLOCK,
         DEPENDENCIES_BLOCK,
     ];
@@ -3015,15 +3008,15 @@ fn limited_flow() -> Compiled {
         effort = "high"
         line = "main"
         task = "Write the greeting."
-        watches = ["start", "opinions", "write_questions", "write_words"]
+        watches = ["start", "opinions", "write_questions", "main_owner_messages"]
         reads = ["preparation"]
-        outputs = ["text", "write_questions", "write_words"]
+        outputs = ["text", "write_questions"]
 
         [kinds]
         start = "last_and_latest"
         opinions = "last_and_latest"
         write_questions = "all"
-        write_words = "all"
+        main_owner_messages = { new_entries = 3 }
         preparation = "latest"
     "#;
     let review = r#"
@@ -3882,4 +3875,130 @@ fn an_architect_can_link_a_repair_only_to_a_current_failure_of_its_project() {
     let cleared = h.act_batch(keeper, calls[3], "Drop the repair link.", change(None));
     assert!(cleared.made(), "{cleared:?}");
     assert_eq!(item(&h, own).repairs_main, None);
+}
+
+/// The last tool result and the next agent message would enter the same cell.
+/// Letting either go first must leave the other limit in force.
+fn both_limits() -> (H, WorkNumber, ItemNumber, WorkNumber) {
+    let mut h = H::with(vec![keeper(), super::starting::speaking(true)]);
+    // The calls that bring the work to both limits are each of a kind other tests check after it; here what follows
+    // them is checked after each, and the harness checks all the store holds as the test ends.
+    h.checking = false;
+    let (top, keeper) = root(&mut h);
+    let (item, work) = h.add_let_on(NewItem {
+        under: vec![top],
+        writes: vec![first_write("request", None)],
+        ..new_item("Check the greeting", &[], "spoken")
+    });
+    h.set_architect_answers(true);
+    let send = |h: &mut H, n| {
+        let call = asks(h, keeper);
+        let batch = h.act_batch(
+            keeper,
+            call,
+            "Ask for a check.",
+            vec![BatchAct::Talk {
+                to: work::talk::Who::Line("main".into()),
+                item: Named::Item(item),
+                after: 0,
+                text: format!("Check {n}."),
+                wait: None,
+            }],
+        );
+        assert!(batch.made(), "{batch:?}");
+    };
+    send(&mut h, 1);
+    h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    send(&mut h, 2);
+    let read = || Came::works(vec!["main_agent_messages".into()], Vec::new());
+    h.returns(work, read());
+    h.on(work, wrote("request", Outsider::Person, None));
+    h.returns(work, read());
+    for name in ["a", "b", "c"] {
+        let todos = h.returns(work, Came::asks(vec![tool(name)]));
+        h.answer(work, calls_given(&todos)[0]);
+    }
+    assert!(at_a_cell_limit(&h, work));
+    send(&mut h, 3);
+    let Decision::Wait { on, .. } = h.decision(work) else {
+        panic!("two limits must stand")
+    };
+    assert_eq!(on.len(), 2, "{on:?}");
+    h.checking = true;
+    (h, keeper, item, work)
+}
+
+#[test]
+fn letting_the_writer_past_its_calls_cannot_let_the_architect_send_it_past_its_messages_limit() {
+    let (mut h, keeper, item, work) = both_limits();
+    let call = asks(&mut h, keeper);
+    let batch = h.act_batch(
+        keeper,
+        call,
+        "Allow the last result.",
+        vec![BatchAct::GoOn {
+            item: Named::Item(item),
+        }],
+    );
+    assert!(batch.made(), "{batch:?}");
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(kept.work.records.let_go.len(), 1);
+    let run = kept.work.records.started_of(h.round(work).0).unwrap();
+    assert_eq!(run.basis[&BlockId::from("main_agent_messages")], None);
+    h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    assert!(matches!(h.decision(work), Decision::Wait { .. }));
+    assert!(!at_a_cell_limit(&h, work));
+    let call = asks(&mut h, keeper);
+    let batch = h.act_batch(
+        keeper,
+        call,
+        "Try again.",
+        vec![BatchAct::GoOn {
+            item: Named::Item(item),
+        }],
+    );
+    assert!(!batch.made(), "{batch:?}");
+}
+
+#[test]
+fn releasing_the_exchange_cannot_release_the_same_writers_calls() {
+    use driver::owner::Ends;
+    let (mut h, keeper, item, work) = both_limits();
+    let view = h.d().view(work).unwrap();
+    let waits = h.d().waits_on_owner_at(work, &view, None, &h.d().at_once());
+    assert_eq!(waits.len(), 2, "{waits:?}");
+    let exchange = waits
+        .iter()
+        .find(|w| matches!(w.ends, Ends::ReleaseExchange { .. }))
+        .unwrap();
+    let Ends::ReleaseExchange { wait } = &exchange.ends else {
+        unreachable!()
+    };
+    for word in ["architect", "main", "owner or overseer", &wait.version.0.to_string()] {
+        assert!(exchange.why.contains(word), "{}", exchange.why);
+    }
+    let kept = h.d().work(work).unwrap();
+    assert!(h.d().architect_for_wait(kept, &exchange.ends).is_none());
+    h.on_by(work, Event::ReleaseExchange { wait: wait.clone() }, &Actor::Owner);
+    h.restart();
+    assert!(at_a_cell_limit(&h, work));
+    let view = h.d().view(work).unwrap();
+    let waits = h.d().waits_on_owner_at(work, &view, None, &h.d().at_once());
+    assert_eq!(waits.len(), 1);
+    assert!(matches!(waits[0].ends, Ends::LetGo { .. }));
+    let call = asks(&mut h, keeper);
+    let batch = h.act_batch(
+        keeper,
+        call,
+        "Allow the tool results.",
+        vec![BatchAct::GoOn {
+            item: Named::Item(item),
+        }],
+    );
+    assert!(batch.made(), "{batch:?}");
+    let records = &h.d().work(work).unwrap().work.records;
+    let run = records.started_of(h.round(work).0).unwrap();
+    assert_eq!(run.basis[&BlockId::from("main_agent_messages")], Some(wait.version));
+    assert_eq!(records.let_go.len(), 1);
+    assert_eq!(records.exchange_releases.len(), 1);
 }

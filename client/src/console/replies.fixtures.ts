@@ -1,64 +1,52 @@
-// Made-up items whose research has said replies the owner has not read, for the tests that draw the console in a real
-// browser: the first reply of an item is longer than the item's window, so that the window scrolls.
+// Made-up items whose architect has written to the owner in their conversations, messages the owner has not read, for
+// the tests that draw the console in a real browser: the first such message of an item is longer than the item's
+// window, so that the window scrolls, and the item's request is too, so that the window scrolls before its
+// conversation is read.
 
-import { outlineOf } from '../testing';
-import type { Block, Flow } from '../api';
-import type { Act, Changed, Region } from '../works-api';
-import { FLOW, fixtureSource } from './fixtures';
+import type { Act, Changed, Region, TalkAsked, Version } from '../works-api';
+import { fixtureSource } from './fixtures';
 import type { Source } from './source';
+import { talkOf, talkPageOf } from './talk';
 
-/// The research's own words, which the engine's source of the owner's words writes and the research writes too.
-export const SPOKEN: Flow = {
-  ...FLOW,
-  cells: FLOW.cells.map((c) => (c.id === 'research' ? { ...c, outputs: [...c.outputs, 'research_words'] } : c)),
-  blocks: [
-    ...FLOW.blocks,
-    {
-      name: 'research_words',
-      values: null,
-      default: null,
-      what: null,
-      writtenBy: { cells: ['research'], people: false, note: false, outside: 'words' },
-      readBy: { cells: ['research'], conditions: [], tests: [], shown: false },
-    } satisfies Block,
-  ],
-};
-
-/// How many replies each item has, by its number: the first longer than the window, and the last, where there is a
-/// second, short, so that the end of the first and the whole of the last stand in view of the window together.
+/// How many messages to the owner each item has, by its number: the first longer than the window, and the last, where
+/// there is a second, short, so that the end of the first and the whole of the last stand in view of the window together.
 export const REPLIES: Record<number, number> = { 1: 2, 7: 1 };
 const LONG = Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1} of a reply that is longer than the window.`).join('\n\n');
-const CONTENT = (number: number): string => (number === 1 ? 'Please check the plan.' : number === 2 ? LONG : 'A short reply.');
+/// The words of the nth message of an item's conversation: the owner's, then the architect's.
+const CONTENT = (n: number): string => (n === 1 ? 'Please check the plan.' : n === 2 ? LONG : 'A short reply.');
+/// The item's request, which its card shows: longer than the window.
+const REQUEST = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a request that is longer than the window.`).join('\n\n');
 
 /// The place the page saw, which the made-up work says as its latest.
 export const SEEN = 99;
 
-/// The made-up items with replies of the research's cell, which the owner reads one reply at a time: what they have
-/// marked is kept, the unread messages of the items follow it, and each act is kept for the test to see.
-export function repliesSource(): { source: Source; acts: [number, Act][] } {
+/// The made-up items with messages of the architect to the owner, which the owner reads one message at a time: what
+/// they have marked is kept, the unread messages of the items follow it, and each act is kept for the test to see. The
+/// items' requests are read once `body` settles, where it is given.
+export function repliesSource(body?: Promise<void>): { source: Source; acts: [number, Act][] } {
   const base = fixtureSource();
+  const start = Date.now();
   const read = new Set<string>();
   const acts: [number, Act][] = [];
   const listeners = new Set<(c: Changed) => void>();
   const itemOf = new Map<number, number>();
-  /// The versions of the research's words in the work of an item: the owner's words, then its replies.
-  const versionsOf = (work: number) => {
-    // default: a work of no item the fixture has read, and an item with no replies listed, have no replies.
-    const n = REPLIES[itemOf.get(work) ?? 0] ?? 0;
+  /// The messages of an item's conversation: the owner's to the architect, then the architect's to the owner.
+  const said = (item: number) => {
+    // default: an item with no messages listed has none.
+    const n = REPLIES[item] ?? 0;
     return Array.from({ length: n === 0 ? 0 : n + 1 }, (_, k) => ({
-      at: 10 + k,
-      number: k + 1,
-      time: Date.now() - 1000 * (n + 1 - k),
-      by: k === 0 ? ({ kind: 'owner' } as const) : ({ kind: 'run', run: 3, cell: 'research' } as const),
-      meaning: k + 1,
-      value: null,
-      saidTo: null,
-      chars: 20,
-      empty: false,
-      reply: k > 0,
-      read: read.has(`${work}/${k + 1}`),
+      n: k + 1,
+      at: start - 1000 * (n + 1 - k),
+      from: k === 0 ? 'owner' : 'architect',
+      to: k === 0 ? 'architect' : 'owner',
+      after: k === 0 ? 0 : 1,
+      text: CONTENT(k + 1),
     }));
   };
+  const unread = (item: number): Region[] =>
+    said(item)
+      .filter((m) => m.to === 'owner' && !read.has(`${item}/${m.n}`))
+      .map((m): Region => ({ kind: 'talk', n: m.n }));
   const told = (work: number) => {
     const changed: Changed = { works: [work], items: true, copies: false, accounts: false, observations: false };
     window.setTimeout(() => listeners.forEach((on) => on(changed)), 0);
@@ -78,9 +66,8 @@ export function repliesSource(): { source: Source; acts: [number, Act][] } {
               followed: true,
               seen: SEEN,
               news: [],
-              unreadMessages: versionsOf(i.work.number)
-                .filter((v) => v.reply && !v.read)
-                .map((v): Region => ({ kind: 'reply', block: 'research_words', at: v.at, version: v.number })),
+              unreadMessages: unread(i.number),
+              talked: said(i.number).length,
             },
           })),
         };
@@ -96,16 +83,39 @@ export function repliesSource(): { source: Source; acts: [number, Act][] } {
     },
     loadWork: async (work) => {
       const page = await base.loadWork(work);
-      return { ...page, flow: SPOKEN, outline: outlineOf(SPOKEN), blocks: [{ name: 'research_words', versions: versionsOf(work) }] };
+      // default: a work of no item the fixture has read has no messages listed.
+      if (said(itemOf.get(work) ?? 0).length === 0) return page;
+      const version: Version = {
+        at: 5,
+        number: 1,
+        time: start - 60_000,
+        by: { kind: 'owner' },
+        meaning: 1,
+        value: null,
+        saidTo: null,
+        chars: REQUEST.length,
+        empty: false,
+      };
+      return { ...page, outline: { ...page.outline, card: ['request'] }, blocks: [{ name: 'request', versions: [version] }] };
     },
-    loadVersion: (_work, block, number) => Promise.resolve({ block, number, content: CONTENT(number) }),
+    loadVersion: async (work, block, number) => {
+      if (block !== 'request') return base.loadVersion(work, block, number);
+      await body;
+      return { block, number, content: REQUEST };
+    },
+    loadTalk: async (item: number, asked?: TalkAsked) => {
+      if (said(item).length === 0) return base.loadTalk(item, asked);
+      const page = await base.loadTalk(item);
+      return talkPageOf(talkOf(item, page.title, page.project, said(item)), asked);
+    },
     act: (work, what) => {
       acts.push([work, what]);
       if (what.kind !== 'mark') return base.act(work, what);
-      const marked = versionsOf(work).find((v) => what.of.kind === 'reply' && v.at === what.of.at);
-      if (marked !== undefined) {
-        if (what.read) read.add(`${work}/${marked.number}`);
-        else read.delete(`${work}/${marked.number}`);
+      // default: a work of no item the fixture has read marks nothing.
+      const item = itemOf.get(work) ?? 0;
+      if (what.of.kind === 'talk') {
+        if (what.read) read.add(`${item}/${what.of.n}`);
+        else read.delete(`${item}/${what.of.n}`);
       }
       told(work);
       return Promise.resolve(null);

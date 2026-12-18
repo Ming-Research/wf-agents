@@ -148,6 +148,7 @@ pub enum Asked {
     /// The architect says this in an item's talk, as having read up to this message.
     TalkSay {
         item: u64,
+        to: String,
         after: u64,
         text: String,
     },
@@ -213,7 +214,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 limit,
                 whole,
             } => talks::ask_talk(address, item, from, limit, whole).await,
-            Asked::TalkSay { item, after, text } => talks::ask_talk_say(address, item, after, text).await,
+            Asked::TalkSay { item, to, after, text } => talks::ask_talk_say(address, item, to, after, text).await,
             Asked::OverseerMessages {
                 project,
                 from,

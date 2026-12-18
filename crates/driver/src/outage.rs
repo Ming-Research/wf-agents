@@ -2122,6 +2122,7 @@ mod tests {
             id: id.into(),
             title: id.to_string(),
             line: agent.then(|| "main".to_string()),
+            messages_only: false,
             agent,
             given: Vec::new(),
             watches: Vec::new(),

@@ -30,10 +30,10 @@ fn engineer() -> Compiled {
             "fork_runs",
             "test_runs",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()
     };
@@ -50,7 +50,7 @@ fn tabled(earlier_ids: Vec<Renumbering>) -> Outline {
         groups: Vec::new(),
         card: Vec::new(),
         earlier_ids,
-        own: vec!["{cell}_questions".into(), "{cell}_words".into()],
+        own: vec!["{cell}_handed_in".into(), "{cell}_questions".into()],
         from: BTreeMap::new(),
         root: false,
         page: BTreeMap::new(),
@@ -78,8 +78,8 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(
         ids,
         [
-            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "M1", "M2",
-            "M3"
+            "S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "D3", "T5",
+            "M1", "M2", "M3"
         ]
     );
     let cell = |id: &str| outline.cell(&CellId::from(id)).expect("the cell is outlined");
@@ -128,7 +128,12 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(t2.given.len(), spec.given.len());
     assert_eq!(
         t2.watches.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
-        ["change", "test_review"]
+        [
+            "change",
+            "test_review",
+            "code_reviewer_owner_messages",
+            "code_reviewer_agent_messages"
+        ]
     );
     assert_eq!(
         t2.reads.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
@@ -190,22 +195,15 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
         (outline.cells.iter()).all(|c| c.watches.iter().all(|w| w.name != "test_runs")),
         "no cell watches the calls of `run_tests`"
     );
-    // A cell that may ask is spoken to in its own words, whose texts the page reads the talk by.
-    let words = cell("I1").words.as_ref().expect("I1 has words of its own");
-    assert_eq!(words.block, BlockId::from("i1_words"));
-    let texts: Vec<&str> = words.writes.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(texts, ["owner", "reply"]);
-    assert!(
-        cell("T1").words.is_none(),
-        "a review asks nothing and is spoken to in nothing"
-    );
+    // No cell has words of its own: the owner speaks to a line through its owner messages.
+    assert!(outline.cells.iter().all(|c| c.words.is_none()));
     // A cell that may ask has questions of its own, of which the owner's answers are versions; a review has none.
     assert_eq!(cell("I1").questions, Some(BlockId::from("i1_questions")));
     assert!(cell("T1").questions.is_none());
     // Where each datum written from outside the work comes from, as its file says, and none for what a cell writes.
     let from = |block: &str| outline.from.get(&BlockId::from(block)).map(String::as_str);
     assert_eq!(from("background"), Some("owner"));
-    assert_eq!(from("i1_words"), Some("words"));
+    assert_eq!(from("engineer_owner_messages"), Some("conversation"));
     assert_eq!(from("i1_questions"), Some("answer"));
     assert_eq!(from("test_times"), Some("test_times"));
     assert_eq!(from("test_runs"), Some("test_runs"));
@@ -243,7 +241,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
         ]
     );
     assert_eq!(outline.earlier_ids, [renumbering(&[("M2", "M3")], &[])]);
-    assert_eq!(outline.own, ["{cell}_handed_in", "{cell}_questions", "{cell}_words"]);
+    assert_eq!(outline.own, ["{cell}_handed_in", "{cell}_questions"]);
     // The merge alone ends a work, as its act's file says, and every other cell says that it does not; the engineer's
     // items stand under others, at no root.
     assert_eq!(outline.ending(), [CellId::from("M3")]);
@@ -267,7 +265,10 @@ fn a_work_s_records_read_through_each_renumbering_after_the_one_they_were_record
     let read = reading(&to, 0);
     assert_eq!(read.cells, pairs(&[("T2", "T5"), ("T3", "T3@2"), ("T4", "T5")]));
     assert_eq!(read.cell(&CellId::from("T3")), taken_out(&CellId::from("T3"), 2));
-    assert_eq!(read.block(&BlockId::from("t2_words")), BlockId::from("t5_words"));
+    assert_eq!(
+        read.block(&BlockId::from("t2_handed_in")),
+        BlockId::from("t5_handed_in")
+    );
     assert_eq!(
         read.block(&BlockId::from("t3_questions")),
         BlockId::from("t3@2_questions")
@@ -279,7 +280,7 @@ fn a_work_s_records_read_through_each_renumbering_after_the_one_they_were_record
     // Recorded on the version that held the first renumbering already: only the second is read through.
     let read = reading(&to, 1);
     assert_eq!(read.cells, pairs(&[("T3", "T3@2"), ("T4", "T5")]));
-    assert_eq!(read.blocks.get(&BlockId::from("t2_words")), None);
+    assert_eq!(read.blocks.get(&BlockId::from("t2_handed_in")), None);
     // Recorded on the version installed: nothing reads otherwise.
     assert!(reading(&to, 2).is_empty());
 }

@@ -47,8 +47,8 @@ fn asking_with_merge_gate(merge_gate: bool) -> flow::Compiled {
             include_str!("../../../../../flow/data/of_a_cell/questions.toml"),
         ),
         (
-            "../data/of_a_cell/words.toml",
-            include_str!("../../../../../flow/data/of_a_cell/words.toml"),
+            "../data/of_a_line/owner_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/owner_messages.toml"),
         ),
     ];
     let write = r#"
@@ -57,14 +57,14 @@ fn asking_with_merge_gate(merge_gate: bool) -> flow::Compiled {
         effort = "high"
         line = "main"
         task = "Write the text."
-        watches = ["start", "write_questions", "write_words"]
-        outputs = ["text", "write_questions", "write_words"]
+        watches = ["start", "write_questions", "main_owner_messages"]
+        outputs = ["text", "write_questions"]
         split_question = "split"
 
         [kinds]
         start = "last_and_latest"
         write_questions = "all"
-        write_words = "all"
+        main_owner_messages = { new_entries = 3 }
     "#;
     let mut merge = r#"
         title = "Merge"
@@ -226,6 +226,7 @@ fn an_item_cancelled_reopened_and_cancelled_again_tells_the_architect_of_each_ca
     h.on(
         wa,
         Event::Talked {
+            to: work::talk::Who::Architect,
             who: work::talk::Who::Owner,
             after: 0,
             text: "Keep it for later.".to_string(),
@@ -375,10 +376,11 @@ fn compile_architect(source: &Source) -> flow::Compiled {
             "start",
             "talks",
             "tree",
+            "conversation",
             "words",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version"]),
+        tools: names(&["act", "look", "query", "version", "conversation"]),
         texts: driver::texts(),
         ..Default::default()
     };
@@ -644,6 +646,7 @@ fn version_of(h: &H, work: WorkNumber, name: &str) -> u64 {
 
 fn talk_about(item: ItemNumber, text: &str, wait: Option<String>) -> BatchAct {
     BatchAct::Talk {
+        to: work::talk::Who::Owner,
         item: Named::Item(item),
         after: 0,
         text: text.to_string(),
@@ -3465,6 +3468,7 @@ fn a_run_given_no_wait_and_a_run_that_clears_one_make_one_row_of_the_cell() {
     let todos = h.on(
         talked,
         Event::Talked {
+            to: work::talk::Who::Architect,
             who: work::talk::Who::Owner,
             after: 0,
             text: "Keep it for later.".to_string(),
@@ -3931,4 +3935,191 @@ fn a_return_that_names_a_group_of_the_block_of_waits_is_sent_back_by_the_groups_
             .any(|name| name.as_str() == "owner_waits"),
         "the run dealt with the waits that stand: {finished:?}"
     );
+}
+
+fn message_to_architect(h: &mut H, work: WorkNumber, text: &str) {
+    h.on(
+        work,
+        Event::Talked {
+            to: work::talk::Who::Architect,
+            who: work::talk::Who::Owner,
+            after: 0,
+            text: text.to_owned(),
+        },
+    );
+}
+
+fn answer_in_talk(item: ItemNumber, after: u64) -> BatchAct {
+    BatchAct::Talk {
+        to: work::talk::Who::Owner,
+        item: Named::Item(item),
+        after,
+        text: "The checks I received are in the plan.".into(),
+        wait: None,
+    }
+}
+
+// Put all owner messages in the same first slice by starting the architect after they arrive.
+fn before_messages() -> (H, ItemNumber, WorkNumber) {
+    let mut h = H::with_slots(vec![project_architect(true), plain()], SLOTS);
+    let (top, ours) = h.add(NewItem {
+        root: true,
+        ..new_item("the architect", &[], "architect")
+    });
+    (h, top, ours)
+}
+
+fn start_with_messages(h: &mut H, ours: WorkNumber) {
+    h.let_on(ours);
+    h.hands_in(ours, &[("place", None)]);
+    h.hands_in(ours, &[]);
+    assert_eq!(h.round(ours).1, "K1");
+}
+
+// Design document `data-and-context`, 45: the owner's message to the architect said while K1's round is under way is
+// put into that round, and does not wait for K1's next round. Fails where `talks` reaches only the next round.
+#[test]
+fn an_owner_message_to_the_architect_is_put_into_k1_s_round_under_way() {
+    let (mut h, top, ours) = before_messages();
+    let (_, work) = h.add(under(top, "Check the premises", "plain"));
+    message_to_architect(&mut h, work, "One");
+    start_with_messages(&mut h, ours);
+    let (run, ..) = h.round(ours);
+    let todos = h.on(
+        work,
+        Event::Talked {
+            to: work::talk::Who::Architect,
+            who: work::talk::Who::Owner,
+            after: 0,
+            text: "Two".to_owned(),
+        },
+    );
+    let (to, telling) = (todos.iter())
+        .find_map(|todo| match &todo.effect {
+            Effect::Tell { run, telling } if todo.work == ours => Some((*run, telling.clone())),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("K1's round under way is told nothing: {todos:?}"));
+    assert_eq!((to, telling.block.as_str()), (run, "talks"));
+    // The entry names the message; the service puts the message under its header in its place as it tells the round,
+    // as it does for a round given the entry (`talk_message`).
+    assert!(telling.entry.contains("message 2"), "{}", telling.entry);
+}
+
+#[test]
+fn a_committed_answer_covers_only_the_owner_messages_given_before_the_call() {
+    let (mut h, top, ours) = before_messages();
+    let (item, work) = h.add(under(top, "Check the premises", "plain"));
+    for name in ["One", "Two", "Three", "Four"] {
+        message_to_architect(&mut h, work, name);
+    }
+    start_with_messages(&mut h, ours);
+    let delivered = architect_input(&h, ours, "talks");
+    assert!(delivered.contains("message 3"), "{delivered}");
+    let call = asks_a_batch(&mut h, ours);
+    message_to_architect(&mut h, work, "Five");
+    let batch = h.act_batch(ours, call, "Answer the first three.", vec![answer_in_talk(item, 5)]);
+    assert!(batch.made(), "{batch:?}");
+    assert_eq!(h.d().work(work).unwrap().work.talked.last().unwrap().after, 3);
+    h.restart();
+    let consume = || Came::works(vec![block("talks")], Vec::new());
+    h.returns(ours, consume());
+    assert!(was_taken(&h, ours), "a committed answer survives restart");
+    assert!(architect_input(&h, ours, "talks").contains("message 5"));
+    h.returns(ours, consume());
+    let (.., given) = h.round(ours);
+    assert!(
+        matches!(&given, Given::SentBack(unmet) if unmet.iter().filter(|u| u.key() == "owner_message").count() == 2),
+        "{given:?}"
+    );
+}
+
+#[test]
+fn answering_one_item_leaves_the_other_items_owner_message_due() {
+    let (mut h, top, ours) = before_messages();
+    let (item, a) = h.add(under(top, "A", "plain"));
+    let (other, b) = h.add(under(top, "B", "plain"));
+    message_to_architect(&mut h, a, "First?");
+    message_to_architect(&mut h, b, "Second?");
+    start_with_messages(&mut h, ours);
+    assert!(architect_input(&h, ours, "talks").contains(&other.to_string()));
+    assert!(one_batch(&mut h, ours, "Answer A.", vec![answer_in_talk(item, 1)]));
+    deals_with_everything(&mut h, ours);
+    assert!(
+        !was_taken(&h, ours),
+        "B has the same message number but is owed its own answer"
+    );
+    let (.., given) = h.round(ours);
+    assert!(
+        matches!(&given, Given::SentBack(unmet) if unmet.iter().filter(|u| u.key() == "owner_message").count() == 1),
+        "{given:?}"
+    );
+    assert!(one_batch(&mut h, ours, "Answer B.", vec![answer_in_talk(other, 1)]));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+}
+
+#[test]
+fn an_exchange_between_two_works_stops_despite_new_tool_results_and_new_messages() {
+    let mut h = H::with_slots(vec![keeper(), super::starting::speaking(true)], SLOTS);
+    // The calls of the exchange are each of a kind other tests check after it; here where the exchange ends is checked,
+    // and the harness checks all the store holds as the test ends.
+    h.checking = false;
+    let (top, ours) = h.add(root(PROJECT));
+    let (item, work) = h.add_let_on(NewItem {
+        writes: vec![first_write("request", None)],
+        ..under(top, "Check the greeting", "spoken")
+    });
+    // A new request reaches the writer while it has the result of its send.
+    // The writer can consume only the request it already had.
+    for n in 1..=3 {
+        h.returns(work, Came::asks(vec![tool(driver::entries::CONVERSATION)]));
+        let send = h
+            .d()
+            .work(work)
+            .unwrap()
+            .work
+            .records
+            .halted
+            .last()
+            .expect("a messages call")
+            .halt;
+        h.send_to_architect(work, send, format!("Result {n}."));
+        if n == 1 {
+            h.let_on(ours);
+        }
+        assert_eq!(entries(&h, ours, "talks").len(), n);
+        let call = asks_a_batch(&mut h, ours);
+        let batch = h.act_batch(
+            ours,
+            call,
+            "Request a follow-up.",
+            vec![BatchAct::Talk {
+                to: work::talk::Who::Line("main".into()),
+                item: Named::Item(item),
+                after: 0,
+                text: format!("Follow-up {n}."),
+                wait: None,
+            }],
+        );
+        assert!(batch.made(), "{batch:?}");
+        h.hands_in(ours, &[]);
+        if n == 1 {
+            h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
+        } else {
+            h.returns(work, Came::works(vec!["main_agent_messages".into()], Vec::new()));
+        }
+    }
+    h.checking = true;
+    let decision = h.decision(work);
+    assert!(
+        matches!(decision, Decision::Wait { .. }),
+        "a third delivery began: {decision:?}"
+    );
+    let stopped = format!("{decision:?}");
+    for term in ["Exchange", "architect", "main", "runs: 2"] {
+        assert!(stopped.contains(term), "{stopped}");
+    }
+    assert_eq!(h.d().work(work).unwrap().work.talked.len(), 6);
+    assert_eq!(entries(&h, ours, "talks").len(), 3);
 }

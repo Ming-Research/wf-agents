@@ -544,7 +544,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT at, block, writer, matters, value, said_to, empty FROM written WHERE work = ?1 ORDER BY at",
+            "SELECT at, block, writer, matters, value, said_to, empty, message_sender, message_recipient FROM written WHERE work = ?1 ORDER BY at",
             End::at("written"),
         ),
         &values,
@@ -557,10 +557,12 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?.map(CellId),
                 row.get::<_, bool>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
             ))
         },
     )?;
-    for (at, block, writer, matters, value, said_to, empty) in written {
+    for (at, block, writer, matters, value, said_to, empty, sender, recipient) in written {
         r.push_written(Written {
             block,
             by: from_name("written", writer)?,
@@ -568,6 +570,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             value,
             empty,
             said_to,
+            exchange: sender
+                .zip(recipient)
+                .map(|(sender, recipient)| decide::Exchange { sender, recipient }),
             at,
         });
     }
@@ -623,6 +628,27 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             Ok(LetGo {
                 at: Seq(row.get(0)?),
                 cell: CellId(row.get(1)?),
+            })
+        },
+    )?);
+    r.extend_exchange_releases(rows(
+        db,
+        query!(
+            part,
+            "SELECT at, sender, recipient, version FROM exchange_releases WHERE work = ?1 ORDER BY at",
+            End::at("exchange_releases"),
+        ),
+        &values,
+        |row| {
+            Ok(decide::ExchangeRelease {
+                at: Seq(row.get(0)?),
+                wait: decide::ExchangeWait {
+                    pair: decide::Exchange {
+                        sender: row.get(1)?,
+                        recipient: row.get(2)?,
+                    },
+                    version: Seq(row.get(3)?),
+                },
             })
         },
     )?);
@@ -1658,7 +1684,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT t.place, t.n, t.who, t.after, t.text, t.question FROM item_talk t JOIN works w ON w.item = t.item \
+            "SELECT t.place, t.n, t.who, t.after, t.text, t.recipient, t.question FROM item_talk t \
+             JOIN works w ON w.item = t.item \
              WHERE w.number = ?1 ORDER BY t.n",
             End::Talk,
         ),
@@ -1670,17 +1697,19 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 row.get::<_, String>(2)?,
                 row.get::<_, u64>(3)?,
                 row.get::<_, String>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, Option<String>>(6)?,
             ))
         },
     )?;
-    for (at, n, who, after, text, question) in talked {
+    for (at, n, who, after, text, to, question) in talked {
         work::talk::keep_message(
             &mut out,
             Talked {
                 at,
                 n,
                 who: crate::talks::who_of(&who)?,
+                to: crate::talks::who_of(&to)?,
                 after,
                 text,
                 question: question.as_deref().map(|text| parse("item_talk", text)).transpose()?,
@@ -1766,7 +1795,39 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             message: format!("the entry at place {} of {work} has no moment that covers it", at.0),
         });
     }
+    if part == Part::Whole {
+        for release in out.records.exchange_releases.iter() {
+            check_exchange(&out, release)?;
+        }
+    }
     Ok(out)
+}
+
+/// A release only authorizes the exchange named on the pending input.
+/// A read of the last row of each table alone may lack either reference.
+fn check_exchange(work: &Work, release: &decide::ExchangeRelease) -> Result<(), Fault> {
+    let input = release.wait.version;
+    let written = &work.records.written;
+    let pos = written.partition_point_held(|e| e.at < input);
+    if !written
+        .get(pos)
+        .is_some_and(|e| e.at == input && e.exchange.as_ref() == Some(&release.wait.pair))
+    {
+        return Err(Fault::Value {
+            table: "exchange_releases",
+            message: format!("no matching message at place {}", input.0),
+        });
+    }
+    if !work
+        .acted_for(release.at)
+        .is_some_and(|act| act.by.is_owner_or_overseer())
+    {
+        return Err(Fault::Value {
+            table: "exchange_releases",
+            message: format!("no owner or overseer release at place {}", release.at.0),
+        });
+    }
+    Ok(())
 }
 
 /// Keeps what the given work has that the store does not hold yet, but the text of a result of a call of a tool that
@@ -1813,6 +1874,9 @@ pub(crate) fn save(
     let questions = after("questions", &h.questions, &g.questions, |e| e.at)?;
     let answers = after("answers", &h.answers, &g.answers, |e| e.at)?;
     let let_go = after("let_go", &h.let_go, &g.let_go, |e| e.at)?;
+    let exchange_releases = after("exchange_releases", &h.exchange_releases, &g.exchange_releases, |e| {
+        e.at
+    })?;
     let pauses = after("pauses", &h.pauses, &g.pauses, |e| e.at)?;
     let withdrawals = after(
         "owner_wait_withdrawals",
@@ -2016,8 +2080,8 @@ pub(crate) fn save(
         let writer = name("written", &e.by)?;
         execute(
             db,
-            "INSERT INTO written (work, at, block, writer, matters, value, said_to, empty) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            "INSERT INTO written (work, at, block, writer, matters, value, said_to, empty, message_sender, message_recipient) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 w,
                 e.at.0,
@@ -2026,7 +2090,9 @@ pub(crate) fn save(
                 e.matters,
                 e.value,
                 e.said_to.as_ref().map(|c| c.0.as_str()),
-                e.empty
+                e.empty,
+                e.exchange.as_ref().map(|p| p.sender.as_str()),
+                e.exchange.as_ref().map(|p| p.recipient.as_str())
             ],
         )?;
     }
@@ -2065,6 +2131,14 @@ pub(crate) fn save(
             db,
             "INSERT INTO let_go (work, at, cell) VALUES (?1, ?2, ?3)",
             params![w, e.at.0, e.cell.0],
+        )?;
+    }
+    for e in exchange_releases {
+        check_exchange(given, e)?;
+        execute(
+            db,
+            "INSERT INTO exchange_releases (work, at, sender, recipient, version) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, e.at.0, e.wait.pair.sender, e.wait.pair.recipient, e.wait.version.0],
         )?;
     }
     for e in follows {
@@ -2570,15 +2644,17 @@ pub(crate) fn save(
                 .transpose()?;
             execute(
                 db,
-                "INSERT INTO item_talk (item, n, at, who, after, text, place, question) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                "INSERT INTO item_talk (item, n, at, who, after, text, place, recipient, question) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     item,
                     t.n,
                     said.0,
-                    crate::talks::kept(t.who),
+                    crate::talks::kept(&t.who),
                     t.after,
                     t.text,
                     t.at.0,
+                    crate::talks::kept(&t.to),
                     question
                 ],
             )?;

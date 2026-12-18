@@ -107,7 +107,7 @@ fn an_agent_is_told_what_its_line_may_do() {
     );
     assert_eq!(
         of(false).told(&words(), false, &protecting(&[]), None, &[]),
-        format!("{BRANCH} Make your changes there and commit them there.")
+        format!("{BRANCH} Where your task allows changes, make them there and commit them there.")
     );
 }
 
@@ -121,8 +121,9 @@ fn an_agent_is_told_first_what_the_current_directory_is() {
     let protected = protecting(&["AGENTS.md"]);
     assert_eq!(
         of(false).told(&words(), false, &protected, None, &[]),
-        "It is the worktree of the work's own branch: never switch to another branch. Make your changes there and \
-         commit them there. The project protects `AGENTS.md`: change what is there only where the work needs it."
+        "It is the worktree of the work's own branch: never switch to another branch. Where your task allows changes, \
+         make them there and commit them there. The project protects `AGENTS.md`: change what is there only where the \
+         work needs it."
     );
     assert_eq!(
         of(true).told(&words(), false, &protected, None, &[]),
@@ -145,7 +146,7 @@ fn a_line_that_writes_is_told_the_paths_the_project_protects() {
     assert_eq!(
         writes,
         format!(
-            "{BRANCH} Make your changes there and commit them there. The project protects `AGENTS.md`, `flow/` and \
+            "{BRANCH} Where your task allows changes, make them there and commit them there. The project protects `AGENTS.md`, `flow/` and \
              `.github/workflows/`: change what is there only where the work needs it."
         )
     );
@@ -172,7 +173,7 @@ fn a_line_that_writes_is_told_where_the_expected_values_are_and_one_that_reads_i
     assert_eq!(
         of(false).told(&words(), false, &protected, None, &expected),
         format!(
-            "{BRANCH} Make your changes there and commit them there. The project's expected values are \
+            "{BRANCH} Where your task allows changes, make them there and commit them there. The project's expected values are \
              `crates/a/tests/data/` and `fixtures/`. The project protects `AGENTS.md`: change what is there only \
              where the work needs it."
         )
@@ -183,7 +184,7 @@ fn a_line_that_writes_is_told_where_the_expected_values_are_and_one_that_reads_i
     );
     assert_eq!(
         of(false).told(&words(), false, &protecting(&[]), None, &[]),
-        format!("{BRANCH} Make your changes there and commit them there.")
+        format!("{BRANCH} Where your task allows changes, make them there and commit them there.")
     );
 }
 
@@ -217,7 +218,7 @@ fn a_line_that_changes_only_the_tests_is_told_their_paths() {
     assert_eq!(
         of(false).told(&words(), false, &protected, Some(&tests[..]), &[]),
         format!(
-            "{BRANCH} Make your changes there and commit them there. Change only the project's tests, the files that \
+            "{BRANCH} Where your task allows changes, make them there and commit them there. Change only the project's tests, the files that \
              `:(glob)crates/**/tests/**` or `:(glob)client/**/*.test.ts` match. If a test must go into another file, \
              say so in what you hand in. The project protects `AGENTS.md`: change what is there only where the work \
              needs it."

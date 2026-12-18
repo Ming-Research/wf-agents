@@ -747,6 +747,9 @@ export function ConsolePage({
   // do not walk on for ever.
   const areaWalk = useRef<number | null>(null);
   const hops = useRef(0);
+  // The presses of m and M made in the item the walk is in while its window had not yet taken the ask before them, as
+  // while it still reads the item: each is asked in turn once the window has taken the one before, so none is lost.
+  const pressed = useRef<(1 | -1)[]>([]);
   const [areaAsked, setAreaAsked] = useState<{ item: number; way: 1 | -1; begin: boolean; seq: number } | null>(null);
   const goArea = (item: number, way: 1 | -1, begin: boolean) => {
     areaWalk.current = item;
@@ -777,7 +780,14 @@ export function ConsolePage({
     const sel = selectedNow();
     hops.current = 0;
     // The walk goes on in the item it is in: the window brings its next unread message, or says it has none.
-    if (sel !== null && areaWalk.current === sel) return goArea(sel, way, false);
+    if (sel !== null && areaWalk.current === sel) {
+      if (areaAsked !== null && asksTaken.current.area !== areaAsked.seq) {
+        pressed.current.push(way);
+        return;
+      }
+      return goArea(sel, way, false);
+    }
+    pressed.current = [];
     // A walk begins at the item selected where it has unread messages, else at the next item that has.
     // default: an item outside the tree's order has no stops.
     if (sel !== null && (order.find((o) => o.id === sel)?.stops ?? 0) > 0) return goArea(sel, way, true);
@@ -786,12 +796,20 @@ export function ConsolePage({
   };
   const areaWalkOnNow = useRef(areaWalkOn);
   const areasAsked = (found: boolean) => {
-    if (found || areaAsked === null) return;
+    if (areaAsked === null) return;
+    if (found) {
+      const way = pressed.current.shift();
+      if (way !== undefined) areaWalkOn(way);
+      return;
+    }
     hops.current += 1;
     const order = areaOrder();
-    if (hops.current > order.length) return;
-    const next = areaAfter(order, areaAsked.item, areaAsked.way);
-    if (next !== null) goArea(next, areaAsked.way, true);
+    const next = hops.current > order.length ? null : areaAfter(order, areaAsked.item, areaAsked.way);
+    if (next === null) {
+      pressed.current = [];
+      return;
+    }
+    goArea(next, areaAsked.way, true);
   };
   useEffect(() => {
     areaWalkOnNow.current = areaWalkOn;

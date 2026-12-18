@@ -13,10 +13,10 @@
 # may say in `held` what is sent in its place where the session holds it already. The data come before what the cell
 # is to do with them, and what ran it, with what to do for each, comes last.
 
-# What the owner says to a round while it runs, given to its session right after its next use of one of its program's
-# own tools, as the owner's version of the cell's words reads: `{entry}` the version, `{block}` the datum's name,
-# `{number}` its version, and `{do}` what the cell does when its words are new, as the part `new` below says it.
-said = "## `{block}`, version {number}, said while this round is running\n\n{entry}\n\nIt is new to this round{do}\n\nStop where you are and hand in your answer now, in an `outcome` that names `{block}` in its `dealt_with`."
+# A message to the round's line that reaches it while it runs, given to its session right after its next use of one of
+# its program's own tools: `{entry}` the message as the line is given it, whose header says what to do with it,
+# `{block}` the datum's name, `{number}` its version. Nothing else is said of what to do.
+said = "## `{block}`, version {number}, said while this round is running\n\n{entry}"
 
 # What the owner says, or answers, that the work reaches first, given to a round under way as `said` is: `{entry}`,
 # `{block}` and `{number}` as there. The round hands in what it has and its work goes on in a later round.

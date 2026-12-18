@@ -277,6 +277,9 @@ pub(super) fn spent(spent: &Spent) -> String {
 /// or, where it was kept before who did it was kept, that it is not known, which is never said as the owner.
 pub(super) fn who(by: Option<&service::Actor>) -> String {
     match by {
+        Some(service::Actor::Line { line, work, run, .. }) => {
+            format!("the {line} line of {}, run {}", store::WorkNumber(*work), run.0)
+        }
         Some(service::Actor::Owner) => "the owner".to_string(),
         Some(service::Actor::Session(name)) => session_name(name),
         Some(service::Actor::Architect { project, .. }) => architect_name(project),

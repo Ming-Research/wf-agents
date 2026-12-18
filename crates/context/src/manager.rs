@@ -233,9 +233,17 @@ fn entered(
                 number: number_of(block, v.at)?,
                 place: v.at.0,
                 value: v.value.clone(),
-                content: given_as(work, carried, block, v.at)?.to_string(),
+                content: shown(
+                    flow,
+                    work,
+                    block,
+                    v.at,
+                    given_as(work, carried, block, v.at)?,
+                    Some(started.at),
+                )?,
                 standing: standing(work, carried, block, v.at)?,
                 by: by(flow, work, block, v),
+                replied: replied(flow, work, block, v.at),
             })
         };
         let last = last_worked_from(flow, records, cell, block, &seen.runs_on, began);
@@ -412,6 +420,7 @@ fn entered(
     // waits as the round begins, which decides what it is told of the rules of its return.
     let told = decide::told_before(&flow.flow, records, run, began);
     situation.waits = told.as_ref().is_some_and(|t| t.waits);
+    situation.by_messages = told.as_ref().is_some_and(decide::run::Told::by_messages);
     // default: a run with no `told` was refused as not started before this.
     let ran_by = told.map(|t| t.ran_by).unwrap_or_default();
     for watched in cell.ran(&ran_by) {
@@ -502,9 +511,17 @@ fn entered(
                             number: number_of(block, v.at)?,
                             place: v.at.0,
                             value: v.value.clone(),
-                            content: given_as(work, carried, block, v.at)?.to_string(),
+                            content: shown(
+                                flow,
+                                work,
+                                block,
+                                v.at,
+                                given_as(work, carried, block, v.at)?,
+                                Some(started.at),
+                            )?,
                             standing: standing(work, carried, block, v.at)?,
                             by: by(flow, work, block, v),
+                            replied: replied(flow, work, block, v.at),
                         };
                         values.written_over.push((block.clone(), written));
                         over.push((block.clone(), v.at));
@@ -573,9 +590,10 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         number: numbered(records, block, at)?,
         place: at.0,
         value: of.value.clone(),
-        content: content(work, block, at)?.to_string(),
+        content: shown(flow, work, block, at, content(work, block, at)?, None)?,
         standing: Standing::Own,
         by: by(flow, work, block, &of),
+        replied: replied(flow, work, block, at),
     };
     Ok(message::whole_version(flow, words, block, &version))
 }
@@ -900,6 +918,23 @@ fn standing(work: &Work, carried: &Carried<'_>, block: &BlockId, at: Seq) -> Res
     })
 }
 
+/// A watched message is kept by number and read as the same entry the hook would give the run that began at `began`
+/// ([`engine::spoken::render`]).
+fn shown(
+    flow: &Compiled,
+    work: &Work,
+    block: &BlockId,
+    at: Seq,
+    value: &str,
+    began: Option<Seq>,
+) -> Result<String, String> {
+    if flow.flow.receivers(block).is_some() {
+        engine::spoken::render(flow, work, block, at, began)
+    } else {
+        Ok(value.to_owned())
+    }
+}
+
 /// The content of a version of a block; why not, where the work keeps none: a round is not given a version as empty.
 fn content<'a>(work: &'a Work, block: &BlockId, at: Seq) -> Result<&'a str, String> {
     (work.contents.get(&(block.clone(), at)).map(|c| &**c))
@@ -1006,6 +1041,14 @@ pub fn author_from(
     }
 }
 
+/// Whether the version at this place is one of the owner's messages to a line that the line's replies to the owner
+/// cover ([`engine::spoken::replied_through`]).
+fn replied(flow: &Compiled, work: &Work, block: &BlockId, at: Seq) -> bool {
+    let cells = flow.flow.receivers(block).filter(|_| flow.flow.is_words(block));
+    let line = cells.and_then(|cells| (flow.cells.iter()).find(|c| cells.contains(&c.id))?.line.as_deref());
+    line.is_some_and(|line| engine::spoken::replied_through(work, block, line) >= Some(at))
+}
+
 /// Who wrote a version, as a round is told it: the line of the cell of the run that wrote it, as the flow declares it,
 /// nobody where the cell is on no line; of a person's, the person the work kept for the entry that wrote it: the owner,
 /// the architect a project's engine runs, or a session by its name, and not recorded where none was kept; or nobody
@@ -1020,6 +1063,7 @@ fn by(flow: &Compiled, work: &Work, block: &BlockId, version: &VersionView) -> B
             line.map_or(By::Nobody, By::Line)
         }
         Author::Person => match work.acted_for(version.at).map(|acted| &acted.by) {
+            Some(Actor::Line { line, .. }) => By::Line(line.clone()),
             Some(Actor::Owner) => By::Owner,
             Some(Actor::Architect { project, .. }) => By::Architect(project.clone()),
             Some(Actor::Session(name)) => By::Session(name.clone()),
@@ -1248,6 +1292,14 @@ fn held(flow: &Compiled, work: &Work, line: &str, run: RunId, began: Seq) -> Hel
                 .put_in_of(*r)
                 .into_iter()
                 .filter(into)
+                // The acknowledgment of a request to hurry carries no message for this session.
+                .filter(|p| {
+                    !flow.flow.is_words(&p.block)
+                        || records
+                            .started_of(*r)
+                            .and_then(|start| flow.flow.place(&start.cell))
+                            .is_some_and(|i| flow.flow.cells()[i].runs_on.contains(&p.block))
+                })
                 .filter(|p| read_kept(&p.block, p.at))
             {
                 hold(&mut held, &p.block, p.version);

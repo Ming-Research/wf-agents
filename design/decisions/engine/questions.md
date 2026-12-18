@@ -3,7 +3,9 @@
 What the engine keeps of the questions put to the owner and of his answers, and what the engine itself asks the owner.
 
 ### decision a-cell-that-asks-has-its-own-questions
-Each cell that may ask has a datum of its own, `{cell}_questions`, which it writes and watches; the owner's answers are versions of it, and every agent cell is given those of every cell.
+Each cell that may ask has a datum of its own, `{cell}_questions`, which it writes and it or another cell of its line watches; answers are versions of it, given to every agent cell.
+- replaced: Each asking cell watching its own questions was on main; the owner changed it, because with K1 taking the answer not to follow P1's draft, the reason and the answer meet in one cell, P1 does not run before the reason has come, and each refusal is drafted again at most once.
+- rejected: an agent proposed asking P1's draft question in K1's name, so that K1 takes the answer and P1 asks nothing; the owner rejected it, because the rule of who asks must change all the same, and the question and the draft it asks about would belong to two cells, harder to match in records.
 - replaced: One record of every cell's questions and answers for the work, `q_and_a`, with a block made for each asking cell to wake it, was on main; the owner changed it, because only the asking cell watches its own, so an answer wakes only that cell and no block is made just to wake a cell.
 - rejected: an agent proposed hanging each answer on the version it answers, instead of making it a version of its own; the owner rejected it, because a cell given only the latest could then hold an answer without its question, and pairing the two would need a mechanism of its own.
 

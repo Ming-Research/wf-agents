@@ -215,6 +215,11 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
         ]),
         "Wrote opinions for work W5.\n"
     );
+    // The session named architect cannot authorize a new round of agent messages.
+    assert_eq!(
+        engine.refuses(&["release-exchange", "5", "architect", "main", "41"]),
+        "Only the owner or overseer can let an exchange continue.\n"
+    );
     // The work waits for the items it depends on, at no cell past its limit: the let-go is refused, saying why.
     assert_eq!(
         engine.refuses(&["let-go", "5", "build"]),

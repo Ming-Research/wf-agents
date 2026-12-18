@@ -102,7 +102,10 @@ async fn a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may
         !refused.contains(&"Edit") && !refused.contains(&"Bash(git commit *)"),
         "{refused:?}"
     );
-    assert!(told(plan, "Make your changes there and commit them there."));
+    assert!(told(
+        plan,
+        "Where your task allows changes, make them there and commit them there."
+    ));
     assert!(
         !told(plan, "To update a lock file"),
         "no lock command is given any line"
@@ -125,7 +128,7 @@ async fn a_line_that_writes_and_one_that_only_reads_are_each_given_what_they_may
     assert_eq!(after(review, "--allowedTools"), after(plan, "--allowedTools"));
     assert_eq!(after(review, "--tools"), after(plan, "--tools"));
     assert!(told(review, "You only read it"));
-    assert!(!told(review, "Make your changes there"));
+    assert!(!told(review, "make them there and commit them there"));
     // Every line's system prompt holds the project's files its declaration names, each headed by its path, the engine's
     // words, and how a cell returns, with each field's words and the owner's language beside its name.
     for call in [plan, review] {

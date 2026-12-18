@@ -1,7 +1,7 @@
 name = "engineer"
 
 # The order of the walk, from the first cell to the merge.
-order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "M1", "M2", "M3"]
+order = ["S1", "R0", "R1", "R2", "D1", "D2", "P1", "P2", "Q1", "Q2", "I1", "I2", "T1", "T2", "T3", "T4", "D3", "T5", "M1", "M2", "M3"]
 
 # The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`,
@@ -19,7 +19,7 @@ engine_asks_in = "I1"
 
 # The engine's tools every agent cell of the flow may ask for, each defined once in `../agents/tools/`. The form of a
 # return holds them, the same for every line of the flow (`../agents/return/return.toml`).
-tools = ["fork", "query", "run_tests", "version"]
+tools = ["fork", "query", "run_tests", "version", "conversation"]
 
 # The table of earlier ids: each time cells are numbered anew, a renumbering added at the end, oldest first, naming each
 # cell whose id changed by the id it had, with the id it takes, and each cell taken out by the id it had, a stage's last
@@ -28,15 +28,12 @@ tools = ["fork", "query", "run_tests", "version"]
 # (decision the-table-of-earlier-ids-is-a-list-of-renumberings). Only added to.
 earlier_ids = [{ ids = { M2 = "M3" } }]
 
-# What every agent cell of the flow reads beside what its own file names, given first: every cell's questions and every
-# cell's words, so that what was asked, answered and said is known to the whole work (design document
-# `data-and-context`, 15, 33, 35). `{each}_` names each cell's own datum.
+# Share formal questions and answers. The owner's words reach a cell through its line's owner messages, given to that line alone.
 [every_agent]
-reads = ["{each}_questions", "{each}_words"]
+reads = ["{each}_questions"]
 
 [every_agent.kinds]
 "{each}_questions" = "all"
-"{each}_words" = "all"
 
 # The blocks of the plan and of the change, each watched or read as one: a new version of any of them is new to a cell
 # that watches the group, and its round deals with the group by its name (design document `data-and-context`, 12).

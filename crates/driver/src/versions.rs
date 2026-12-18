@@ -226,11 +226,15 @@ impl RoundLine {
         match &cell.line {
             Some(name) => RoundLine::Line {
                 name: name.clone(),
-                reads_only: outline
-                    .lines
-                    .iter()
-                    .find(|line| line.name == *name)
-                    .and_then(|line| line.reads_only),
+                reads_only: if cell.messages_only {
+                    Some(true)
+                } else {
+                    outline
+                        .lines
+                        .iter()
+                        .find(|line| line.name == *name)
+                        .and_then(|line| line.reads_only)
+                },
             },
             None => RoundLine::Engine,
         }
@@ -382,8 +386,8 @@ pub(crate) fn ended_unkept(records: &Records) -> End {
 }
 
 /// Puts the work on the installed version at this time from the version it is on, by that version's outline, none
-/// where it was on none kept: what it recorded before reads through the renumberings between the two. The move is all
-/// that is recorded: a line whose session began with another system prompt or form than a new one would begin with on
+/// where it was on none kept: what it recorded before reads through the renumberings between the two. The caller
+/// adds any outstanding owner messages before saving the move. A line that began with a different prompt or form on
 /// the installed version begins a new session as the driver next follows the work's sessions, as for any other change
 /// of them.
 pub(crate) fn put_on(work: &mut Work, now: Taken, from: Option<&Outline>, to: &Installed) {
@@ -431,6 +435,31 @@ mod tests {
                 .collect(),
             ..Work::default()
         }
+    }
+
+    #[test]
+    fn a_fork_of_a_message_task_reads_the_cells_restriction_on_the_old_outline() {
+        let mut old = outline(&[("T4", Some("tester")), ("T5", Some("tester"))], Vec::new());
+        old.lines = vec![flow::outline::OutlinedLine {
+            name: "tester".to_string(),
+            reads_only: Some(false),
+            anew_at_limit: false,
+        }];
+        let mut kept = old.clone();
+        kept.cells[1] = toml::from_str(
+            r#"
+            id = "T5"
+            title = "Handle outstanding messages"
+            line = "tester"
+            agent = true
+            messages_only = true
+        "#,
+        )
+        .expect("the task as kept in its flow");
+
+        assert_eq!(RoundLine::in_outline(&kept.cells[1], &kept).reads_only(), Some(true));
+        assert_eq!(RoundLine::in_outline(&kept.cells[0], &kept).reads_only(), Some(false));
+        assert_eq!(RoundLine::in_outline(&old.cells[1], &old).reads_only(), Some(false));
     }
 
     fn line(of: &str) -> RoundLine {

@@ -14,6 +14,11 @@ fn said(store: &mut Store, flow: &Compiled, item: u64, who: Who, after: u64, tex
     let number = WorkNumber(item);
     let mut work = store.load(number).expect("the work loads");
     let event = Event::Talked {
+        to: if who == work::talk::Who::Owner {
+            work::talk::Who::Architect
+        } else {
+            work::talk::Who::Owner
+        },
         who,
         after,
         text: text.to_string(),
@@ -26,14 +31,19 @@ fn said(store: &mut Store, flow: &Compiled, item: u64, who: Who, after: u64, tex
 /// The owner or the architect says this in the talk, as having read it up to this message.
 fn talk(who: Who, after: u64, text: &str) -> Event {
     Event::Talked {
+        to: if who == work::talk::Who::Owner {
+            work::talk::Who::Architect
+        } else {
+            work::talk::Who::Owner
+        },
         who,
         after,
         text: text.to_string(),
     }
 }
 
-// Reference: the table's definition in db/schema.sql, which is the specification of what a file may hold: a message is
-// of the owner or the architect and of no one else, a number is used once in an item, a place in the order of its item's
+// Reference: the table's definition in db/schema.sql, which is the specification of what a file may hold: a message
+// has a known sender and recipient, a number is used once in an item, a place in the order of its item's
 // work once, a message has a place, and it is of an item that there is. Fails where the file takes a message of another
 // side, a repeated number or place, one with no place, or a message of an item there is none of (with foreign keys on,
 // as the store's connections have them).
@@ -47,7 +57,7 @@ fn the_table_of_the_talk_refuses_a_side_that_is_neither_a_repeated_number_or_pla
     file.pragma_update(None, "foreign_keys", "ON").expect("foreign keys on");
     let insert = |item: i64, n: i64, who: &str, place: Option<i64>| {
         file.execute(
-            "INSERT INTO item_talk (item, n, at, who, after, text, place) VALUES (?1, ?2, 1, ?3, 0, 'x', ?4)",
+            "INSERT INTO item_talk (item, n, at, who, after, text, place, recipient) VALUES (?1, ?2, 1, ?3, 0, 'x', ?4, CASE ?3 WHEN 'Owner' THEN 'Architect' ELSE 'Owner' END)",
             rusqlite::params![item, n, who, place],
         )
     };
@@ -144,7 +154,7 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
             &mut store,
             &flow,
             item as u64 + 1,
-            who,
+            who.clone(),
             after,
             &format!("message {step}"),
             100 + step,
@@ -154,8 +164,8 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
         times[item].push(100 + step);
     }
     let answered = |talk: &[(Who, u64)], m: usize| -> bool {
-        let (by, number) = (talk[m].0, m as u64 + 1);
-        talk.iter().any(|(other, after)| *other != by && *after >= number)
+        let (by, number) = (&talk[m].0, m as u64 + 1);
+        talk.iter().any(|(other, after)| other != by && *after >= number)
     };
     let standing = talks.standing().expect("the standing is read");
     assert_eq!(standing.len(), 3, "an item of the 90 messages has none");
@@ -204,8 +214,8 @@ fn what_is_unanswered_is_what_a_model_that_asks_each_message_whether_the_other_s
             .expect("the item has a talk");
         assert_eq!(one.messages, talk.len() as u64);
         assert_eq!(
-            (one.last_who, one.last_at),
-            (talk[talk.len() - 1].0, Time(*times[item].last().unwrap()))
+            (&one.last_who, one.last_at),
+            (&talk[talk.len() - 1].0, Time(*times[item].last().unwrap()))
         );
         assert_eq!(one.owner, of(Who::Owner), "item {} owner", item + 1);
         assert_eq!(one.architect, of(Who::Architect), "item {} architect", item + 1);
@@ -337,7 +347,9 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
             .part(ItemNumber(1), None, u64::MAX)
             .expect("read")
             .expect("the item is there");
-        let said: Vec<(u64, Who, &str)> = (whole.messages.iter()).map(|m| (m.n, m.who, m.text.as_str())).collect();
+        let said: Vec<(u64, Who, &str)> = (whole.messages.iter())
+            .map(|m| (m.n, m.who.clone(), m.text.as_str()))
+            .collect();
         assert_eq!(
             said,
             [
@@ -351,4 +363,51 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
             .collect();
         assert_eq!(times, kept, "a message's time was changed");
     }
+}
+
+// Only the addressed role can answer. In particular, forwarding to the engineer cannot
+// clear the architect's debt, and the owner's follow-up to the engineer cannot read the architect's message.
+#[test]
+fn a_talk_keeps_both_roles_and_only_an_answer_in_the_reverse_direction_counts() {
+    let db = Db::new();
+    let mut store = db.open();
+    first_work(&mut store);
+    let file = Connection::open(&db.path).unwrap();
+    let talks = Talks::open(&db.path).unwrap();
+    let send = |n: i64, who: &str, recipient: &str, after: i64| {
+        file.execute(
+            "INSERT INTO item_talk (item,n,at,who,recipient,after,text,place) VALUES (1,?1,?1,?2,?3,?4,'check',?1)",
+            rusqlite::params![n, who, recipient, after],
+        )
+    };
+    let read = || talks.part(ItemNumber(1), None, 8).unwrap().unwrap();
+    let pending = || talks.standing().unwrap()[0].owner.as_ref().map(|o| o.count);
+    send(1, "Owner", "Architect", 0).unwrap();
+    send(2, "Owner", "Line:engineer", 1).unwrap();
+    send(3, "Architect", "Line:engineer", 2).unwrap();
+    assert_eq!(pending(), Some(1));
+    assert!(!read().messages[0].answered);
+    send(4, "Line:engineer", "Owner", 2).unwrap();
+    send(5, "Architect", "Owner", 1).unwrap();
+    send(6, "Owner", "Line:engineer", 5).unwrap();
+    assert_eq!(pending(), None);
+    let answers = read().messages.into_iter().map(|m| m.answered).collect::<Vec<_>>();
+    assert_eq!(answers, [true, true, false, true, false, false]);
+    for (who, recipient) in [
+        ("Owner", "Owner"),
+        ("Architect", "Line:"),
+        ("Line:tester", "Line:tester"),
+        ("Owner", "Unknown"),
+    ] {
+        assert!(send(7, who, recipient, 0).is_err());
+    }
+    // Each accepted message is an event of the work. Give it its own enclosing moment, as the loop does.
+    file.execute(
+        "INSERT INTO moments (work, place, time) SELECT 1, place, at FROM item_talk WHERE item = 1",
+        [],
+    )
+    .unwrap();
+    let kept = store.load(WorkNumber(1)).expect("the store reads line roles");
+    assert_eq!(kept.talked.len(), 6);
+    assert_eq!(kept.talked[3].text, "check");
 }

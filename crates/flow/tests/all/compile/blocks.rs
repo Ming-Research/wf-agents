@@ -107,9 +107,8 @@ fn a_block_gives_the_words_the_page_says_a_runs_write_of_it_in() {
 }
 
 // A block's file may give the words the owner's page draws of it in a section of the card, in place of the words it
-// draws of every block: the line of its version, `{age}` how long ago it was written; the button of its earlier
-// versions, `{n}` how many; and the title of the box in which the owner writes to its cell. The block is compiled with
-// them and the outline keeps them. Empty words are refused, and so is a place the key does not fill, which the page
+// draws of every block: the line of its version, `{age}` how long ago it was written; and the button of its earlier
+// versions, `{n}` how many. The block is compiled with them and the outline keeps them. Empty words are refused, and so is a place the key does not fill, which the page
 // would show as written. Fails where the words are lost on the way to the outline, or words the page cannot fill
 // compile.
 #[test]
@@ -119,13 +118,11 @@ fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
         let card = "data = [\"request\", \"main\"]\ncard = [{ title = \"Design\", data = [\"design\"] }]";
         edit(valid(), FLOW_FILE, "data = [\"request\", \"main\"]", card)
     };
-    let words =
-        "[page]\nversion = \"In force since {age}\"\nearlier = \"Earlier ones ({n})\"\nbox = \"What to change\"\n";
+    let words = "[page]\nversion = \"In force since {age}\"\nearlier = \"Earlier ones ({n})\"\n";
     let compiled = compiled(&set(drawn(), "blocks/design.toml", words));
     let page = BlockPage {
         version: Some("In force since {age}".to_string()),
         earlier: Some("Earlier ones ({n})".to_string()),
-        r#box: Some("What to change".to_string()),
         ..BlockPage::default()
     };
     assert_eq!(compiled.blocks[&"design".into()].page, page);
@@ -139,7 +136,7 @@ fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
     let wrong = set(
         drawn(),
         "blocks/design.toml",
-        "[page]\nversion = \"{n} ago\"\nearlier = \"{age}\"\nbox = \" \"\n",
+        "[page]\nversion = \"{n} ago\"\nearlier = \"{age}\"\n",
     );
     let place = |place: &str| PageWordsPlace {
         block: "design".to_string(),
@@ -153,9 +150,10 @@ fn a_block_gives_the_words_the_page_draws_of_it_in_a_section_of_the_card() {
         [
             at("blocks/design.toml", "page.version", place("n")),
             at("blocks/design.toml", "page.earlier", place("age")),
-            at("blocks/design.toml", "page.box", empty),
         ]
     );
+    let blank = set(drawn(), "blocks/design.toml", "[page]\nversion = \" \"\n");
+    assert_eq!(faults(&blank), [at("blocks/design.toml", "page.version", empty)]);
     // Drawn in no section, the words would be shown nowhere, and are refused.
     let unshown = set(valid(), "blocks/design.toml", words);
     let what = PageWordsUnshown {
@@ -483,26 +481,25 @@ fn a_choice_has_values_each_given_once() {
 }
 
 #[test]
-fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
+fn a_cell_that_writes_its_questions_watches_them_and_its_lines_owner_messages() {
     let asks = "from = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n";
     let source = set(valid(), "blocks/asks.toml", asks);
     let outputs = r#"outputs = ["plan", "asks"]"#;
     let source = edit(source, "cells/plan.toml", r#"outputs = ["plan"]"#, outputs);
     let mut has = has();
     has.sources.insert("answer".to_string());
-    has.sources.insert("words".to_string());
+    has.sources.insert("conversation".to_string());
     let no_answer = AsksWithNoAnswer {
         block: "asks".to_string(),
     };
     let not_spoken_to = AsksAndCannotBeSpokenTo {
         block: "asks".to_string(),
     };
+    // Watched by no cell of its line, its questions have no answer to run a cell; whether a cell is spoken to is asked
+    // only of the cells that watch them.
     assert_eq!(
         faults_with(&source, &has),
-        [
-            at("cells/plan.toml", "outputs[1]", no_answer),
-            at("cells/plan.toml", "outputs[1]", not_spoken_to.clone()),
-        ]
+        [at("cells/plan.toml", "outputs[1]", no_answer)]
     );
 
     // Watching its questions alone, it can ask and cannot be spoken to about what it asks: refused still.
@@ -514,26 +511,28 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_own_words() {
         [at("cells/plan.toml", "outputs[1]", not_spoken_to)]
     );
 
+    // Watching its line's owner messages as well, it is spoken to.
     let source = set(
         source,
-        "blocks/words.toml",
-        "from = \"words\"\nrecords_entries = true\ninterrupts = true\n",
+        "../data/of_a_line/owner_messages.toml",
+        super::watching::OWNER_MESSAGES,
     );
+    let spoken = r#"watches = ["request", "opinions", "asks", "engineer_owner_messages"]"#;
+    let source = edit(source, "cells/plan.toml", watches, spoken);
     let source = edit(
         source,
         "cells/plan.toml",
-        outputs,
-        r#"outputs = ["plan", "asks", "words"]"#,
+        "[kinds]",
+        "[kinds]\nengineer_owner_messages = { new_entries = 3 }",
     );
-    let watches_words = r#"watches = ["request", "opinions", "asks", "words"]"#;
-    let source = edit(source, "cells/plan.toml", watches, watches_words);
-    let source = edit(source, "cells/plan.toml", "[kinds]", "[kinds]\nwords = \"all\"");
     let compiled = flow::compile(&source, &has);
     assert!(compiled.is_ok(), "{:?}", compiled.err());
 }
 
-// Each cell's words and questions record entries and turn to the cells they run. Test and fork calls also record
-// entries, so the test review can take a bounded number of them.
+// Each cell's questions and each line's owner messages record entries and turn to the cells they run; each line's
+// agent messages record entries and do not. Test and fork calls also record entries, so the test review can take a
+// bounded number of them. A cell that takes its line's owner messages takes its agent messages too, each as a queue,
+// and no other line's.
 #[test]
 fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
@@ -554,10 +553,10 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
             "fork_runs",
             "test_runs",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has).expect("the engineer's flow compiles");
@@ -567,17 +566,22 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
         .collect();
     let own = [
         "d1_questions",
-        "d1_words",
         "i1_questions",
-        "i1_words",
         "q1_questions",
-        "q1_words",
         "q2_questions",
-        "q2_words",
         "r1_questions",
-        "r1_words",
     ];
     let mut recorded = own.to_vec();
+    let lines = [
+        "code_reviewer",
+        "deep_researcher",
+        "engineer",
+        "plan_reviewer",
+        "tester",
+    ];
+    let owner_messages = lines.map(|name| format!("{name}_owner_messages"));
+    let messages = lines.map(|name| format!("{name}_agent_messages"));
+    recorded.extend(owner_messages.iter().chain(&messages).map(String::as_str));
     recorded.extend(["fork_runs", "test_runs"]);
     recorded.sort_unstable();
     assert_eq!(records, recorded);
@@ -585,7 +589,27 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
         .filter(|b| compiled.flow.interrupts(b))
         .map(|b| b.as_str())
         .collect();
-    assert_eq!(turning, own);
+    let mut interrupts = own.to_vec();
+    interrupts.extend(owner_messages.iter().map(String::as_str));
+    interrupts.sort_unstable();
+    assert_eq!(turning, interrupts);
+    for cell in &compiled.cells {
+        let Some(line) = &cell.line else { continue };
+        let deciding = &compiled.flow.cells()[compiled.flow.place(&cell.id).unwrap()];
+        let queues = &deciding.told_at_most;
+        let receives = (deciding.runs_on).contains(&decide::BlockId(format!("{line}_owner_messages")));
+        for other in lines {
+            for source in ["owner_messages", "agent_messages"] {
+                let block = decide::BlockId(format!("{other}_{source}"));
+                assert_eq!(
+                    queues.contains_key(&block),
+                    receives && line == other,
+                    "{:?} {block:?}",
+                    cell.id
+                );
+            }
+        }
+    }
 }
 
 // A datum of a cell's own that a cell names only in its condition is made for that cell: the better-way cells'
@@ -610,10 +634,10 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "fork_runs",
             "test_runs",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has).expect("the engineer's flow compiles");
@@ -652,20 +676,21 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "fork_runs",
             "test_runs",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has);
     assert!(compiled.is_ok(), "{:?}", compiled.err());
-    // R1, which may ask the owner and wait, as the work-4 case: not watching its own words.
+    // R1, which may ask the owner and wait, as the work-4 case, and which alone of its line watches its questions: not
+    // watching its line's owner messages, through which the owner's messages reach it.
     let r1 = source.cells.get_mut("R1").expect("the flow has R1");
-    let (with, without) = ("  \"r1_words\",\n]\nreads", "]\nreads");
+    let (with, without) = ("  \"engineer_owner_messages\",\n", "");
     assert!(r1.contains(with), "{r1}");
     *r1 = (r1.lines())
-        .filter(|line| !line.starts_with("r1_words = "))
+        .filter(|line| !line.starts_with("engineer_owner_messages = "))
         .collect::<Vec<_>>()
         .join("\n")
         .replace(with, without);

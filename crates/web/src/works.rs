@@ -810,11 +810,20 @@ pub enum Ends {
         message: u64,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         starts: bool,
+        /// Where the question stands among the work's entries, which the page reads the conversation up to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<u64>,
     },
     /// Lets the run that reached its limit go on, as the result of this halt.
     GoOn { halt: u64 },
     /// Lets the cell go on past its limit.
     LetGo { cell: String },
+    /// Release only this exchange at its first withheld input.
+    ReleaseExchange {
+        sender: String,
+        recipient: String,
+        version: u64,
+    },
     /// Writes the block with this value, which makes the precondition hold; none where the block's values do not make
     /// that plain.
     Write { block: String, value: Option<String> },
@@ -845,8 +854,17 @@ impl Wait {
             architect: architect.map(str::to_string),
             ends: match waiting.ends {
                 EndsOf::Answer { question, version } => Ends::Answer { question, version },
-                EndsOf::ItemAnswer { message, starts } => Ends::ItemAnswer { message, starts },
+                EndsOf::ItemAnswer { message, starts } => Ends::ItemAnswer {
+                    message,
+                    starts,
+                    place: None,
+                },
                 EndsOf::GoOn { halt } => Ends::GoOn { halt: halt.0 },
+                EndsOf::ReleaseExchange { wait } => Ends::ReleaseExchange {
+                    sender: wait.pair.sender,
+                    recipient: wait.pair.recipient,
+                    version: wait.version.0,
+                },
                 EndsOf::LetGo { cell } => Ends::LetGo { cell: cell.to_string() },
                 EndsOf::Write { block, value } => Ends::Write {
                     block: block.to_string(),
@@ -873,6 +891,9 @@ fn waits_of(driver: &Driver, kept: Kept<'_>, view: &View, held: Option<Holder>, 
         .map(|waiting| {
             let architect = driver.architect_for_wait(kept, &waiting.ends);
             let mut wait = Wait::of(waiting, architect, can_deliver);
+            if let Ends::ItemAnswer { message, place, .. } = &mut wait.ends {
+                *place = work::talk::message(kept.work, *message).map(|m| m.at.0);
+            }
             if let Ends::OwnerPause {
                 pause, overlaid_why, ..
             } = &mut wait.ends
@@ -1100,6 +1121,13 @@ pub enum Waited {
     /// A cell after this one, `by`, has sent it back this many times in a row, and so would the next run be: the owner
     /// lets it go on or cancels the work.
     Limit { runs: u32, by: String },
+    /// Consecutive deliveries from one sender reached the receiving line's limit.
+    Exchange {
+        runs: u32,
+        sender: String,
+        recipient: String,
+        version: u64,
+    },
     /// The cell's last runs, this many in a row, each asked for calls and dealt with nothing, no request among them new
     /// to its row, and it would be entered again for their results: the owner lets it go on or cancels the work.
     Calls { runs: u32 },
@@ -1543,12 +1571,12 @@ impl SpokenTo {
 }
 
 impl Speaking {
-    /// Where the owner's words would go now, to each line of the work's flow and to each cell that has words of its
-    /// own.
+    /// Where the owner's words would go now, to each line of the work's flow and to each cell the owner can speak to,
+    /// whose line takes them.
     fn all(kept: &Kept) -> Vec<Speaking> {
         let lines = (kept.flow.lines.keys()).map(|line| SpokenTo::Line { line: line.clone() });
         let cells = (kept.flow.cells.iter())
-            .filter(|c| engine::spoken::words_of(kept.flow, &c.id).is_some())
+            .filter(|c| engine::spoken::spoken_to(kept.flow, &c.id))
             .map(|c| SpokenTo::Cell { cell: c.id.to_string() });
         (lines.chain(cells))
             .map(|to| {
@@ -2040,6 +2068,18 @@ pub enum Step {
         value: Option<String>,
         chars: usize,
         /// Who wrote it, where a person did and it was kept, and the reason they gave for a text.
+        #[serde(default)]
+        actor: Option<work::Actor>,
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// An owner or overseer let the waiting exchange continue.
+    ReleaseExchange {
+        at: u64,
+        time: u64,
+        sender: String,
+        recipient: String,
+        version: u64,
         #[serde(default)]
         actor: Option<work::Actor>,
         #[serde(default)]
@@ -2902,6 +2942,12 @@ pub enum Act {
     /// Lets the cell go on at its limit.
     LetGo {
         cell: String,
+    },
+    /// Release only this exchange at its first withheld input.
+    ReleaseExchange {
+        sender: String,
+        recipient: String,
+        version: u64,
     },
     /// Lets the run at its limit go on, as the engine's own result of this halt.
     GoOn {
@@ -4614,6 +4660,12 @@ impl Now {
                                 block: block.to_string(),
                                 by: by.iter().map(Maker::of).collect(),
                             },
+                            WaitedOf::Exchange { runs, wait } => Waited::Exchange {
+                                runs: *runs,
+                                sender: wait.pair.sender.clone(),
+                                recipient: wait.pair.recipient.clone(),
+                                version: wait.version.0,
+                            },
                             WaitedOf::Limit { runs, by } => Waited::Limit {
                                 runs: *runs,
                                 by: by.to_string(),
@@ -5015,7 +5067,7 @@ impl WorkPage {
             .ok_or_else(|| Broken(format!("the driver shows {number} and has no tally of it")))?;
         let also = match cut {
             Cut::Whole => None,
-            Cut::Latest | Cut::Before(_) => Some(also_shown(&view.blocks, &outline, &summary.news)),
+            Cut::Latest | Cut::Before(_) => Some(also_shown(&view.blocks, &summary.news)),
         };
         let written = written_among(kept, &view.blocks);
         let versions = also.as_ref().map(|also| (&told, also));
@@ -5068,24 +5120,13 @@ impl WorkPage {
 
 /// The places of the versions the page of a part of a work's history reads beside those its steps name, of these
 /// versions of every block: of each block, its latest version and its latest that holds something, which the card
-/// shows and the owner rules on; of each section new to the owner, the version the owner read (`news`), which it is
-/// compared with; and every version of each cell's words that the card does not name, which the page reads whole, as
-/// the owner chose for the words of an item that does not grow without end. A project's root's flow names every cell's
-/// words on its card.
-fn also_shown(blocks: &Versions, outline: &OutlineView, news: &[Region]) -> Named {
-    let on_card: BTreeSet<&str> = outline.card.iter().flat_map(crate::view::CardShown::data).collect();
-    let words: BTreeSet<&str> = (outline.cells.iter())
-        .filter_map(|cell| cell.words.as_ref())
-        .map(|words| words.block.as_str())
-        .filter(|block| !on_card.contains(block))
-        .collect();
+/// shows and the owner rules on; and of each section new to the owner, the version the owner read (`news`), which it is
+/// compared with. A cell's words are messages of the item's conversation, which the page reads a page at a time by its
+/// own route.
+fn also_shown(blocks: &Versions, news: &[Region]) -> Named {
     let mut also = Named::new();
     for (block, versions) in blocks {
         let places = also.entry(block.clone()).or_default();
-        if words.contains(block.as_str()) {
-            places.extend(versions.iter().map(|version| version.at));
-            continue;
-        }
         places.extend(versions.last().map(|version| version.at));
         places.extend(
             (versions.iter().rev())
@@ -5187,102 +5228,6 @@ fn number_among(versions: &[VersionView], block: &BlockId, at: Seq) -> Result<u6
     match versions.get(i) {
         Some(version) if version.at == at => Ok(i as u64 + 1),
         _ => Err(Broken(format!("the work has no version of {block} at {}", at.0))),
-    }
-}
-
-/// A version of a cell's words that is a message of the item's conversation, with what it holds.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WordsVersion {
-    pub version: Version,
-    pub content: String,
-}
-
-/// A page of a cell's words: its latest messages among the versions numbered below the number asked for, or the latest
-/// of all, at most as many as asked, in the order they were written, each with what it holds; how many messages the
-/// words hold; and how many come before those given. A message is the owner's words that say something, or the cell's
-/// reply, as the one definition of a reply says ([`driver::news::replies`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WordsPart {
-    pub versions: Vec<WordsVersion>,
-    pub messages: u64,
-    pub earlier: u64,
-}
-
-impl WordsPart {
-    /// The page of the words block of this name of the work of this number, as the driver holds it now; none where the
-    /// driver has no such work, or no cell of the work's flow has words of that name. A block with no version has a
-    /// page of none.
-    pub fn of(
-        driver: &Driver,
-        number: WorkNumber,
-        block: &str,
-        before: Option<u64>,
-        count: u64,
-    ) -> Result<Option<WordsPart>, Broken> {
-        let Some(kept) = driver.work(number) else {
-            return Ok(None);
-        };
-        let block = BlockId::from(block);
-        let words = (driver.words(number))
-            .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
-        if words.of(&block).is_none() {
-            return Ok(None);
-        }
-        WordsPart::in_work(kept, words, &block, before, count).map(Some)
-    }
-
-    /// The page of the words block of the work kept, its messages as `words` keeps them, each version read through the
-    /// records' index by its place, as the walk of the work's flow reads it.
-    fn in_work(
-        kept: Kept<'_>,
-        words: &driver::news::Words,
-        block: &BlockId,
-        before: Option<u64>,
-        count: u64,
-    ) -> Result<WordsPart, Broken> {
-        let told = Told::of(&kept, words);
-        let records = &kept.work.records;
-        // default: a block no cell has words of has no messages.
-        let messages = words.of(block).map_or(&[][..], |said| said.messages.as_slice());
-        // The messages numbered below `before`: those before the place of its version, all where it has none.
-        let below = match before {
-            Some(0) => 0,
-            Some(before) => match decide::place_of_number(records, block, before) {
-                Some(at) => messages.partition_point(|message| *message < at),
-                None => messages.len(),
-            },
-            None => messages.len(),
-        };
-        // default: a count past what this machine counts asks for every message, which no page holds more of.
-        let first = below.saturating_sub(usize::try_from(count).unwrap_or(usize::MAX));
-        // A work no flow decides now has ended: its versions are read from its records alone, as the driver reads them.
-        let flow = kept.on.end().is_none().then_some(&kept.flow.flow);
-        let versions = (messages[first..below].iter())
-            .map(|at| {
-                let paged = (decide::version_at_place(flow, records, block, *at))
-                    .ok_or_else(|| Broken(format!("the message of {block} at {} is no version", at.0)))?;
-                let version = &paged.version;
-                if version.meaning.is_some() && paged.meaning.is_none() {
-                    return Err(Broken(format!(
-                        "the meaning of {block}'s version {} is no version",
-                        paged.number
-                    )));
-                }
-                let content = (kept.work.contents.get(&(block.clone(), *at)))
-                    .ok_or_else(|| Broken(format!("the version of {block} at {} has no content", at.0)))?;
-                Ok(WordsVersion {
-                    version: version_numbered(kept, &told, block, version, paged.number, paged.meaning)?,
-                    content: content.to_string(),
-                })
-            })
-            .collect::<Result<_, Broken>>()?;
-        Ok(WordsPart {
-            versions,
-            messages: messages.len() as u64,
-            earlier: first as u64,
-        })
     }
 }
 
@@ -5532,6 +5477,7 @@ enum Entry {
     /// A write, by its position in the list of writes.
     Wrote(usize),
     LetGo(usize),
+    ReleaseExchange(usize),
     Pause(usize),
     OwnerWaitWithdrawal(usize),
     Cancel(usize),
@@ -5721,6 +5667,7 @@ fn named_by(kept: Kept<'_>, part: &[(Seq, Entry)]) -> Named {
                 named.entry(written.block.clone()).or_default().insert(written.at);
             }
             Entry::LetGo(_)
+            | Entry::ReleaseExchange(_)
             | Entry::Pause(_)
             | Entry::OwnerWaitWithdrawal(_)
             | Entry::Cancel(_)
@@ -5861,6 +5808,10 @@ fn part_of_every_step(kept: Kept<'_>, written: &WrittenOf<'_>, cut: Cut) -> Resu
         }
     }
     entries.extend((records.let_go.iter().enumerate()).map(|(i, let_go)| (let_go.at, Entry::LetGo(i))));
+    entries.extend(
+        (records.exchange_releases.iter().enumerate())
+            .map(|(i, exchange_releases)| (exchange_releases.at, Entry::ReleaseExchange(i))),
+    );
     entries.extend((records.pauses.iter().enumerate()).map(|(i, pause)| (pause.at, Entry::Pause(i))));
     entries.extend(
         records
@@ -5898,6 +5849,7 @@ fn part_of_every_step(kept: Kept<'_>, written: &WrittenOf<'_>, cut: Cut) -> Resu
         Entry::Run(i) => !ended.contains(&records.started[i].run),
         Entry::Wrote(..)
         | Entry::LetGo(_)
+        | Entry::ReleaseExchange(_)
         | Entry::Pause(_)
         | Entry::OwnerWaitWithdrawal(_)
         | Entry::Cancel(_)
@@ -6005,6 +5957,11 @@ fn part_back_from_the_cut(kept: Kept<'_>, tally: &Tally, written: &WrittenOf<'_>
     }
     sources.extend([
         Source::of(r.let_go.len(), |i| r.let_go[i].at, step(Entry::LetGo)),
+        Source::of(
+            r.exchange_releases.len(),
+            |i| r.exchange_releases[i].at,
+            step(Entry::ReleaseExchange),
+        ),
         Source::of(r.pauses.len(), |i| r.pauses[i].at, step(Entry::Pause)),
         Source::of(
             r.owner_wait_withdrawals.len(),
@@ -6130,6 +6087,18 @@ fn step_of(
                 .and_then(|acted| acted.why.clone()),
             }
         }
+        Entry::ReleaseExchange(i) => {
+            let release = &records.exchange_releases[i];
+            Step::ReleaseExchange {
+                at: release.at.0,
+                time: time(work, release.at)?,
+                sender: release.wait.pair.sender.clone(),
+                recipient: release.wait.pair.recipient.clone(),
+                version: release.wait.version.0,
+                actor: actor_of(work, release.at),
+                why: work.acted_for(release.at).and_then(|acted| acted.why.clone()),
+            }
+        }
         Entry::LetGo(i) => {
             let let_go = &records.let_go[i];
             Step::LetGo {
@@ -6225,6 +6194,7 @@ impl Step {
             Step::Run(run) => run.at,
             Step::Wrote { at, .. }
             | Step::LetGo { at, .. }
+            | Step::ReleaseExchange { at, .. }
             | Step::Paused { at, .. }
             | Step::Resumed { at, .. }
             | Step::OwnerWaitWithdrawn { at, .. }
@@ -6241,6 +6211,7 @@ impl Step {
             Step::Run(run) => run.time,
             Step::Wrote { time, .. }
             | Step::LetGo { time, .. }
+            | Step::ReleaseExchange { time, .. }
             | Step::Paused { time, .. }
             | Step::Resumed { time, .. }
             | Step::OwnerWaitWithdrawn { time, .. }
@@ -6261,6 +6232,7 @@ pub(crate) fn step_by_a_person(kept: Kept<'_>, blocks: &Versions, by: ByAPerson)
         ByAPerson::Pause(i) => Entry::Pause(i),
         ByAPerson::OwnerWaitWithdrawal(i) => Entry::OwnerWaitWithdrawal(i),
         ByAPerson::LetGo(i) => Entry::LetGo(i),
+        ByAPerson::ReleaseExchange(i) => Entry::ReleaseExchange(i),
         ByAPerson::Cancel(i) => Entry::Cancel(i),
         ByAPerson::MergedOutside(i) => Entry::MergedOutside(i),
         ByAPerson::Reopen(i) => Entry::Reopen(i),
@@ -6407,6 +6379,16 @@ impl Act {
                 content,
                 value,
                 why,
+            },
+            Act::ReleaseExchange {
+                sender,
+                recipient,
+                version,
+            } => service::Act::ReleaseExchange {
+                wait: decide::ExchangeWait {
+                    pair: decide::Exchange { sender, recipient },
+                    version: Seq(version),
+                },
             },
             Act::LetGo { cell } => service::Act::LetGo { cell: CellId(cell) },
             Act::GoOn { halt } => service::Act::GoOn { halt: HaltId(halt) },
@@ -6659,6 +6641,10 @@ fn writer_of(kept: Kept<'_>, block: &BlockId, version: &VersionView) -> Result<W
     let from = |block: &BlockId| kept.from(block).map(str::to_string);
     Ok(match context::author_from(&from, &kept.work.records, block, version) {
         Author::Person => match actor_of(kept.work, version.at) {
+            Some(work::Actor::Line { run, .. }) => Writer::Run {
+                run: run.0,
+                cell: cell_of(kept.work, run)?,
+            },
             Some(work::Actor::Owner) => Writer::Owner,
             Some(work::Actor::Architect { project, .. }) => Writer::Architect { project },
             Some(work::Actor::Session(name)) => Writer::Session { name },
@@ -7870,6 +7856,7 @@ pub(crate) mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at: Seq(at),
             });
         }
@@ -8283,21 +8270,26 @@ pub(crate) mod tests {
             ("blocks/merged.toml", "shown = true\n"),
         ];
         let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
-                     watches = [\"request\", \"write_questions\", \"write_words\"]\n\
+                     watches = [\"request\", \"write_questions\", \"write_words\", \"main_owner_messages\"]\n\
                      outputs = [\"text\", \"write_questions\", \"write_words\"]\n[kinds]\n\
-                     request = \"last_and_latest\"\nwrite_questions = \"all\"\nwrite_words = \"all\"\n";
+                     request = \"last_and_latest\"\nwrite_questions = \"all\"\nwrite_words = \"all\"\n\
+                     main_owner_messages = { new_entries = 3 }\n";
         let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\", \"main\"]\n\
                      outputs = [\"merged\"]\n";
         compiled(text, &parts, &[("write", write), ("merge", merge)])
     }
 
     /// The flow of this definition, its lines and blocks in these files and its cells in these, with the repository's
-    /// words beside it.
+    /// words beside it and its owner's messages to a line, which a cell that may ask watches so that it can be spoken to.
     fn compiled(text: &str, parts: &[(&str, &str)], cells: &[(&str, &str)]) -> flow::Compiled {
         let mut files = test_support::texts(parts);
         files.insert(
             flow::waits_file(),
             include_str!("../../../flow/agents/waits.toml").to_string(),
+        );
+        files.insert(
+            "../data/of_a_line/owner_messages.toml".to_string(),
+            include_str!("../../../flow/data/of_a_line/owner_messages.toml").to_string(),
         );
         files.insert(
             flow::act_file("merge"),
@@ -8309,7 +8301,10 @@ pub(crate) mod tests {
             files,
         };
         let has = Has {
-            sources: ["answer", "words", "main"].iter().map(|s| s.to_string()).collect(),
+            sources: ["answer", "words", "main", "conversation"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             acts: ["merge".to_string()].into(),
             ..Has::default()
         };
@@ -8356,9 +8351,10 @@ pub(crate) mod tests {
         let asks = |title: &str, block: &str, own: &str| {
             format!(
                 "title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Do it.\"\n\
-                 watches = [\"request\", \"{own}_questions\", \"{own}_words\"]\n\
+                 watches = [\"request\", \"{own}_questions\", \"{own}_words\", \"main_owner_messages\"]\n\
                  outputs = [\"{block}\", \"{own}_questions\", \"{own}_words\"]\n{when}{reads}[kinds]\n\
-                 request = \"last_and_latest\"\n{own}_questions = \"all\"\n{own}_words = \"all\"\n{kind}",
+                 request = \"last_and_latest\"\n{own}_questions = \"all\"\n{own}_words = \"all\"\n\
+                 main_owner_messages = {{ new_entries = 3 }}\n{kind}",
                 when = if own == "design" {
                     "when = { deep = \"yes\" }\n"
                 } else {
@@ -8426,6 +8422,7 @@ pub(crate) mod tests {
             value: value.map(str::to_string),
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         };
         r.push_written(wrote("request", None, 1));
@@ -8510,6 +8507,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(1),
         });
         r.push_started(Started {
@@ -8573,6 +8571,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         };
         let run = RunId(1);
@@ -8672,6 +8671,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         };
         let started = |run: u64, at: u64| Started {
@@ -8752,6 +8752,7 @@ pub(crate) mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at,
             });
             self.work.contents.insert((block.into(), at), "Words.".into());
@@ -9345,8 +9346,8 @@ pub(crate) mod tests {
     }
 
     // The page of a work's latest part holds, beside the versions its steps name, those it reads of every block: the
-    // latest and the latest that holds something, the version the owner read of a section new to them, and every version
-    // of a cell's words the card does not name, each as the whole gives it. Fails where one of them is left out.
+    // latest and the latest that holds something, and the version the owner read of a section new to them, each as the
+    // whole gives it. Fails where one of them is left out.
     #[test]
     fn the_latest_part_holds_beside_its_own_versions_those_the_page_reads_of_every_block() {
         let flow = asking();
@@ -9358,15 +9359,12 @@ pub(crate) mod tests {
         let words = words_whole(kept);
         let told = Told::of(&kept, &words);
         let view = decide::view(&flow.flow, &work.records);
-        let outline = OutlineView::of(kept.on.outline(), &kept.flow.card, &work.records, &|id| {
-            kept.came_from(id).cloned()
-        });
         let read_text = view.blocks[&BlockId::from("text")][2].at;
         let news = [Region::Section {
             block: "text".to_string(),
             read: Some(read_text.0),
         }];
-        let also = also_shown(&view.blocks, &outline, &news);
+        let also = also_shown(&view.blocks, &news);
         let written = written_among(kept, &view.blocks);
         let judged = driver::judged::Judged::default();
         let part = history(
@@ -9402,13 +9400,6 @@ pub(crate) mod tests {
         assert!(
             text.iter().any(|version| version.at == read_text.0),
             "the version the owner read"
-        );
-        let spoken = &view.blocks[&BlockId::from("write_words")];
-        assert!(spoken.len() > 2);
-        assert_eq!(
-            held("write_words").versions.len(),
-            spoken.len(),
-            "every version of the words off the card"
         );
     }
 
@@ -9566,6 +9557,7 @@ pub(crate) mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at: Seq(1),
             });
             work.contents.insert(("request".into(), Seq(1)), "Write.".into());
@@ -9898,6 +9890,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(3),
         });
         (work.contents).insert(("write_questions".into(), Seq(3)), "Which name?".into());
@@ -9998,6 +9991,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         };
         let mut written = vec![wrote("request", Outsider::Person, 1)];
@@ -10109,6 +10103,7 @@ pub(crate) mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at: Seq(at),
             });
         }
@@ -10693,6 +10688,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         };
         let run = RunId(1);
@@ -11533,6 +11529,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(1),
         });
         let stored = Stored::new(&flow.name);
@@ -11759,6 +11756,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(1),
         });
         work.moments.push(work::Moment {
@@ -12258,6 +12256,7 @@ pub(crate) mod tests {
                 value: None,
                 empty: false,
                 said_to: None,
+                exchange: None,
                 at: Seq(at),
             });
         }
@@ -12483,6 +12482,7 @@ pub(crate) mod tests {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: Seq(at),
         };
         let mut written = vec![wrote("request", Outsider::Person, 1)];
@@ -12702,228 +12702,6 @@ pub(crate) mod tests {
                 }
             }
         }
-    }
-
-    /// Every message of the words block of the work kept, as a page of a cell's words read them before the words were
-    /// kept: of every version of the block as the walk reads them, numbered among them, each that is a reply or the
-    /// owner's words that say something, with what it holds.
-    fn messages_read_whole(kept: Kept<'_>, block: &BlockId) -> Vec<WordsVersion> {
-        let records = &kept.work.records;
-        let blocks = decide::view(&kept.flow.flow, records).blocks;
-        let all = &blocks[block];
-        let replies: BTreeSet<(BlockId, Seq)> = driver::news::replies_of(&kept).into_iter().collect();
-        let from = |of: &BlockId| kept.from(of).map(str::to_string);
-        let words = words_whole(kept);
-        let told = Told::of(&kept, &words);
-        (all.iter())
-            .filter(|version| {
-                replies.contains(&(block.clone(), version.at))
-                    || (!version.empty && context::author_from(&from, records, block, version) == Author::Person)
-            })
-            .map(|version| WordsVersion {
-                version: version_of(kept, &told, block, all, version).expect("the version is read"),
-                content: (kept.work.contents.get(&(block.clone(), version.at)))
-                    .expect("the version has content")
-                    .to_string(),
-            })
-            .collect()
-    }
-
-    /// The page of these messages numbered below `before`, all where none is given, the latest `count` of them, as a
-    /// page of a cell's words cut it before the words were kept.
-    fn words_page_cut(all: &[WordsVersion], before: Option<u64>, count: usize) -> WordsPart {
-        let below: Vec<&WordsVersion> = (all.iter())
-            .filter(|message| before.is_none_or(|before| message.version.number < before))
-            .collect();
-        let first = below.len().saturating_sub(count);
-        WordsPart {
-            versions: below[first..].iter().map(|message| (*message).clone()).collect(),
-            messages: all.len() as u64,
-            earlier: first as u64,
-        }
-    }
-
-    // A cell's words are read a page at a time, as the item's talk is: the latest messages first, as many as asked, each
-    // with what it holds, a message being the owner's words or the cell's reply and never an answer that holds nothing;
-    // walked back by the number of the oldest each page gives, the pages give every message once, and a page asked for
-    // more than come before gives those that do. Each page is the one cut from every message as reading every version
-    // of the block found them. Fails where a page grows with the words, where an answer that holds nothing is a message,
-    // or where a message is lost, read twice, counted wrong or told otherwise than the whole reading tells it.
-    #[test]
-    fn a_cells_words_are_read_a_page_at_a_time_back_to_the_first() {
-        let flow = asking();
-        let work = spoken_work(30);
-        let stored = Stored::new("asking");
-        let on = driver::On::installed_flow(&flow);
-        let kept = stored.kept(&flow, &on, &work);
-        let kept_words = words_whole(kept);
-        let block = BlockId::from("write_words");
-        let whole = messages_read_whole(kept, &block);
-        let latest = WordsPart::in_work(kept, &kept_words, &block, None, 8).expect("the page is read");
-        assert_eq!(latest, words_page_cut(&whole, None, 8));
-        assert_eq!((latest.messages, latest.earlier), (54, 46));
-        let said: Vec<&str> = latest.versions.iter().map(|words| words.content.as_str()).collect();
-        assert_eq!(
-            said,
-            [
-                "Answer 25.",
-                "Words 26.",
-                "Answer 26.",
-                "Words 27.",
-                "Answer 27.",
-                "Words 28.",
-                "Answer 28.",
-                "Words 29.",
-            ],
-            "the thirtieth answer holds nothing"
-        );
-        let (answer, words) = (&latest.versions[6].version, &latest.versions[7].version);
-        assert!(answer.reply && matches!(&answer.by, Writer::Run { cell, .. } if cell == "write"));
-        assert!(!words.reply && words.by == Writer::Owner);
-        let mut read: Vec<u64> = Vec::new();
-        let mut before = None;
-        loop {
-            let part = WordsPart::in_work(kept, &kept_words, &block, before, 8).expect("the page is read");
-            assert_eq!(part, words_page_cut(&whole, before, 8), "the page before {before:?}");
-            let numbers: Vec<u64> = part.versions.iter().map(|words| words.version.number).collect();
-            read.splice(0..0, numbers.iter().copied());
-            if part.earlier == 0 {
-                break;
-            }
-            before = numbers.first().copied();
-        }
-        assert_eq!(read.len(), 54);
-        assert!(
-            read.windows(2).all(|pair| pair[0] < pair[1]),
-            "no message is read twice, and the pages join in order"
-        );
-        let first = WordsPart::in_work(kept, &kept_words, &block, Some(read[4]), 100).expect("the page is read");
-        assert_eq!(first, words_page_cut(&whole, Some(read[4]), 100));
-        assert_eq!((first.versions.len(), first.earlier), (4, 0));
-    }
-
-    // A page of a cell's words reads as many entries of the work, its records and their index for the latest page, and
-    // for the first, of a work of 220 messages as of one of 40: each message of the page read through the index by its
-    // place, the number asked found by halving. The item is not followed, so no reply is asked whether the owner read
-    // it, which still reads every read mark and every later write of the block. Fails where a page reads every version
-    // of its block, or every message, again.
-    #[test]
-    fn a_page_of_a_cells_words_reads_as_much_of_a_long_work_as_of_a_short() {
-        let flow = asking();
-        let block = BlockId::from("write_words");
-        let read = |runs: u64| -> (u64, u64) {
-            let work = spoken_work(runs);
-            let stored = Stored::new("asking");
-            let on = driver::On::installed_flow(&flow);
-            let kept = stored.kept(&flow, &on, &work);
-            let words = words_whole(kept);
-            let messages = &words.of(&block).expect("the words are kept").messages;
-            // The number of the ninth message, below which the first page of eight stands.
-            let ninth = decide::first_version_number(&work.records, &block, messages[8]).expect("a version is there");
-            assert!(work.records.orderly(), "the records' index is built");
-            let counted = |before: Option<u64>| -> u64 {
-                let start = decide::entries_read();
-                let part = WordsPart::in_work(kept, &words, &block, before, 8).expect("the page is read");
-                let read = decide::entries_read() - start;
-                assert_eq!(part.versions.len(), 8);
-                read
-            };
-            (counted(None), counted(Some(ninth)))
-        };
-        assert_eq!(read(22), read(122));
-    }
-
-    /// A work whose owner spoke to the writer once, the writer then answering this many times, each answer a reply,
-    /// with the item followed: every reply unread.
-    fn replied_work(replies: u64) -> Work {
-        use decide::{Finished, Started, Write};
-
-        let mut work = Work::default();
-        work.moments.push(work::Moment {
-            from: Seq(0),
-            at: Time(1000),
-            launch: None,
-        });
-        // A person did what a person wrote in it, as the driver keeps it.
-        work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
-        work.records.push_follows(decide::Follow {
-            at: Seq(1),
-            followed: true,
-            cause: decide::FollowCause::Asked { why: None },
-            baseline: None,
-        });
-        work.records.push_written(Written {
-            block: "write_words".into(),
-            by: Outsider::Outside,
-            matters: true,
-            value: None,
-            empty: false,
-            said_to: None,
-            at: Seq(2),
-        });
-        work.contents.insert(("write_words".into(), Seq(2)), "Words.".into());
-        for n in 0..replies {
-            let place = 3 + 2 * n;
-            work.records.push_started(Started {
-                run: RunId(n + 1),
-                cell: "write".into(),
-                at: Seq(place),
-                because: Vec::new(),
-                basis: BTreeMap::from([("write_words".into(), Some(Seq(2)))]),
-            });
-            work.records.push_finished(Finished {
-                run: RunId(n + 1),
-                at: Seq(place + 1),
-                writes: vec![Write {
-                    block: "write_words".into(),
-                    meaning_unchanged: false,
-                    value: None,
-                    empty: false,
-                }],
-                dealt_with: None,
-                waits_for: None,
-            });
-            work.contents
-                .insert(("write_words".into(), Seq(place + 1)), format!("Answer {n}.").into());
-        }
-        work
-    }
-
-    // A page of a cell's words, where the owner spoke once and the cell then answered many times, is told whether each
-    // reply is unread reading as many entries for the latest page, and for the first, of a work of 120 replies as of
-    // one of 20: each reply is read against the owner's latest words to the cell, which the records' index keeps, and
-    // its own marks. Fails where a reply is read against every later write of its block, or by walking back to the
-    // owner's last words.
-    #[test]
-    fn a_page_where_the_owner_spoke_once_reads_as_much_of_many_replies_as_of_few() {
-        let flow = asking();
-        let block = BlockId::from("write_words");
-        let read = |replies: u64| -> (u64, u64) {
-            let work = replied_work(replies);
-            let stored = Stored::new("asking");
-            let on = driver::On::installed_flow(&flow);
-            let kept = stored.kept(&flow, &on, &work);
-            let words = words_whole(kept);
-            assert!(work.records.orderly(), "the records' index is built");
-            let counted = |before: Option<u64>| -> u64 {
-                let start = decide::entries_read();
-                let part = WordsPart::in_work(kept, &words, &block, before, 8).expect("the page is read");
-                let read = decide::entries_read() - start;
-                assert_eq!(part.versions.len(), 8);
-                let replies: Vec<&Version> = (part.versions.iter())
-                    .map(|words| &words.version)
-                    .filter(|version| version.reply)
-                    .collect();
-                assert!(
-                    replies.len() >= 7 && replies.iter().all(|version| !version.read),
-                    "every reply is unread"
-                );
-                read
-            };
-            // The first page: the owner's words and the first seven replies, numbered below the eighth reply.
-            (counted(None), counted(Some(9)))
-        };
-        assert_eq!(read(20), read(120));
     }
 
     // The lines of a block are those of its latest version that holds something, counted as `most_lines` counts them,

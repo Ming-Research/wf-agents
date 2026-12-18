@@ -404,6 +404,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         halts: service::Scripted::halts(),
         tests_tool: None,
         fork_tool: None,
+        conversation_tool: None,
         views: None,
         acting: None,
     };

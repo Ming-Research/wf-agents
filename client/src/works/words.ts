@@ -561,6 +561,8 @@ export function waitedWords(waited: Waited): string {
     }
     case 'precondition':
       return `${waited.words}, which ${waited.by.map(makerWords).join(' or ')} can make hold`;
+    case 'exchange':
+      return `the owner or overseer to let ${waited.recipient} take input ${waited.version} from ${waited.sender} after ${waited.runs} consecutive deliveries`;
     case 'limit':
       return `the owner to let the cell go on: ${waited.by} sent it back ${
         waited.runs === 1 ? 'once' : `${waited.runs} times in a row`
@@ -711,6 +713,11 @@ export const ENDS_WORDS = {
     label: 'Let it go on',
     title: 'Give the run its next round past its limit',
   },
+  releaseExchange: {
+    action: 'let the exchange continue',
+    label: 'Continue exchange',
+    title: 'Allow more deliveries from this sender to this line',
+  },
   letGo: {
     action: 'let it go on past its limit',
     label: 'Let it go on',
@@ -785,7 +792,7 @@ export const ANSWERED_WORD = 'answered';
 export const ARCHITECT_ANSWERS_WORDS = {
   name: 'Architects answer',
   onTitle:
-    "Each project's architect answers ordinary questions and can choose any option. A hold before a merge, credentials and whether to follow the policy stay with the owner. The architect also lets on works the engine paused or stopped at a limit. It gives a reason for what it decides.",
+    "Each project's architect answers ordinary questions and can choose any option. A hold before a merge, credentials and whether to follow the policy stay with the owner. The architect also lets on works the engine paused or stopped at a limit. Only the owner or overseer can release a limit on messages between agents. The architect gives a reason for what it decides.",
   offTitle:
     "Each project's architect can still answer how to split the work and leave remarks. Other questions and works held by the engine wait for the owner.",
 } as const;
@@ -827,12 +834,10 @@ export const REPLY_READ = {
   notFollowed: 'Follow the item to mark its messages read or not read',
 } as const;
 
-/// The names of the sections of an item's window that are no datum of its card: the talk between the owner and the
-/// architect, and under it what the owner says to the work's cells and their answers, each named for the one the owner
-/// speaks with there.
+/// The names of the sections of an item's window that are no datum of its card: the item's conversation, the part of
+/// what the work did, and the item's record of changes.
 export const WINDOW_SECTIONS = {
-  talk: 'Architect',
-  agents: 'Agents',
+  talk: 'Conversation',
   /// What the work did, where the card names the part `@did`.
   did: 'What it did',
   /// The item's record of changes, each with who made it and why.
@@ -841,15 +846,13 @@ export const WINDOW_SECTIONS = {
 
 /// What the parts of every work say in the item's window, where its card names them: how long ago a thing was done, the
 /// reason given for it, that a run is under way and what opens it on the Step tab; how many runs, changes or messages
-/// are a press away, and why earlier messages could not be read; and what the window says of a part the card names that
-/// the page does not know.
+/// are a press away; and what the window says of a part the card names that the page does not know.
 export const PART_WORDS = {
   ago: (age: string): string => `${age} ago`,
   why: 'Why',
   underWay: 'Under way',
   open: 'Show this run as the Step tab does',
   earlier: (n: number): string => `Show ${n} earlier`,
-  earlierUnreadable: (why: string): string => `The page could not read the earlier messages: ${why}`,
   unknownPart: (name: string): string => `The card names ${name}, a part this page does not know`,
 } as const;
 
@@ -999,7 +1002,9 @@ export function actorSaid(actor: Actor | { Architect: { project: string } } | nu
         ? 'the owner'
         : 'Session' in actor
           ? `${ACTOR_WORDS.session}${actor.Session}`
-          : `the architect of ${actor.Architect.project}`;
+          : 'Line' in actor
+            ? actor.Line.line
+            : `the architect of ${actor.Architect.project}`;
   return start ? `${words.charAt(0).toUpperCase()}${words.slice(1)}` : words;
 }
 
@@ -1078,6 +1083,8 @@ export function steppedPieces(step: Step): ChangePiece[] | null {
       return byAPerson(step.by) ? ['Wrote ', { name: step.block }] : null;
     case 'session':
       return step.why.kind === 'architect' ? ['Requested a new session for ', { name: step.line }] : null;
+    case 'releaseExchange':
+      return ['Let ', { name: step.recipient }, ` take input ${step.version} from `, { name: step.sender }, ' past the exchange limit'];
     case 'letGo':
       return ['Let ', { name: step.cell }, ' go on past its limit'];
     default:
@@ -1110,22 +1117,6 @@ export const MESSAGE_BOX = {
 
 export const DRAFT_WORDS = { storageFailed: 'The browser could not save the draft change.' } as const;
 
-/// What the window says where the owner's words to a line or to a cell reach no cell: why, in the engine's words where
-/// it gives them, and else that it does not say.
-export const SPEAKING_WORDS = {
-  noOne: (why: string): string => `No cell takes the words: ${why}`,
-  unsaid: 'the engine does not say which cell the words would reach',
-  noReason: 'the engine does not say why',
-  /// Under the owner's latest words to a cell that it has not taken: which cell takes them, and why the work is not at
-  /// it now, as the work's state says.
-  held: (cell: string, why: string): string => `Not taken yet: ${cell} takes it as it next runs · ${why}`,
-  /// The same where a round of that cell is under way: the words are handed to it as it goes on.
-  heldInRound: (cell: string): string =>
-    `Not taken yet: the round of ${cell} under way takes it after its next use of a tool`,
-  /// The same where the work has ended: no cell runs again.
-  heldEnded: (cell: string): string => `Not taken: the work ended before ${cell} ran on it`,
-} as const;
-
 /// What the bar says of a tab that runs a page older than the one the engine serves, which reading it again did not
 /// bring (client/src/served.ts).
 export const SERVED_WORDS = {
@@ -1133,25 +1124,32 @@ export const SERVED_WORDS = {
   why: 'The engine serves a newer page than this tab runs, and this tab could not bring it by itself: read the page again, bypassing the cache.',
 } as const;
 
-/// What the item's talk with the architect says: while it is read, where it could not be, what its box is for, and on
-/// pointing at the mark of the owner's own message, whether the architect has answered it.
+/// Reading, addressing and sending an item message. A receipt concerns the recipient's answer.
 export const TALK_WORDS = {
   reading: 'Reading the talk',
   unreadable: (why: string): string => `The page could not read the talk: ${why}`,
   questionMissing: 'The talk did not return this question.',
   latest: 'Show latest messages',
   recommendation: 'Reason for the recommendation',
-  box: 'What to say to the architect',
-  answered: 'The architect has answered it',
-  waiting: 'The architect has not answered it yet',
+  box: 'Item message',
+  recipient: 'Recipient',
+  choose: 'Choose a recipient',
+  gone: (role: string, why?: string | null) =>
+    // default: where the engine gave no reason, the line is still not among the item's recipients.
+    `${role} cannot receive this message. ${why || 'This line is unavailable.'} Choose a recipient before sending.`,
+  refused: (role: string, why: string) => `The message to ${role} was refused. ${why} Choose a recipient before sending again.`,
+  noReceipt: 'The engine gave no message number.',
+  recover: (role: string) => `Open saved draft for ${role}`,
+  reply: (role: string) => `Reply to ${role}`,
+  answered: 'The recipient has answered this message',
+  waiting: 'The recipient still owes an answer',
 } as const;
 
-/// What the Quote button says on pointing at it, of the box its passage goes into, and the mark that takes a quote off a
-/// box.
+/// What Quote and Discuss say on pointing at them, of the item draft their passage goes into and the recipient they
+/// leave or select, and the mark that takes a quote off the draft.
 export const QUOTE_WORDS = {
-  intoAgents: 'Quote it in the box of Agents',
-  intoTalk: 'Quote it in the box to the architect',
-  intoWords: 'Quote it in the box of words to the cell that asked it',
+  intoTalk: 'Quote this passage in the item draft and keep its recipient',
+  discuss: 'Quote this question in the item draft and select its line if available',
   remove: 'Remove the quote',
 } as const;
 
@@ -1225,6 +1223,7 @@ function whoGives(w: Waited): string | null {
       return w.source;
     case 'turn':
       return w.lot.length > 1 ? worksNamed(w.lot) : workName(w.holder);
+    case 'exchange':
     case 'limit':
     case 'calls':
     case 'left':
@@ -2886,6 +2885,7 @@ export const TOLD_WORDS = {
 
 /// The words an act on a work is headed by in its step: one for each kind of act.
 export const ACT_STEP_WORDS = {
+  releaseExchange: 'Continued exchange',
   letGo: 'Let go on',
   paused: 'Paused',
   resumed: 'Resumed',
@@ -2952,6 +2952,8 @@ export const STEP_WORDS = {
   noVersionHere: (block: string): string => `The work shows no version of ${block} written here`,
   whatWasDone: 'What was done',
   nothingRun: 'Nothing has run yet',
+  actReleaseExchange: (who: string, sender: string, recipient: string, version: number): string =>
+    `${who} let ${recipient} take input ${version} from ${sender} past the exchange limit`,
   actLetGo: (who: string, cell: string): string => `${who} let ${cell} go on past its limit of send-backs, and its count started anew`,
   actPausedByEngine: (why: string): string => `Only a note to a cell is answered until the pause is lifted. ${why}`,
   noReasonGiven: 'No reason was given',
@@ -3105,14 +3107,7 @@ export const ITEM_WINDOW_WORDS = {
   pullNumber: (pull: number): string => `PR${pull}`,
   openPull: (pull: number): string => `Open pull request ${pull} on the host of the work's repository`,
   recommended: 'Recommended',
-  takenBy: (to: string): string => `Taken by ${to}`,
-  notTakenYet: (to: string): string => `Not taken yet: ${to} takes it as it next runs`,
   messagesAbout: (n: number): string => (n === 1 ? '1 message about it' : `${n} messages about it`),
-  noCellTakes: "No cell of this flow takes the owner's words",
-  whom: 'Whom the message goes to',
-  to: (to: string): string => `to ${to}`,
-  whatToSay: (to: string): string => `What to say to ${to}`,
-  goesTo: (to: string): string => `Goes to ${to}`,
   gitUnreadable: (why: string): string => `git's account of this work cannot be read: ${why}`,
   filesChanged: 'Files changed',
   none: 'None',

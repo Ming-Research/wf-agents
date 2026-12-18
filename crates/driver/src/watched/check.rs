@@ -128,7 +128,7 @@ impl Driver {
         let key = WaitKey::read(key)?;
         let run = self.wait_call_run(work, halt?)?;
         let (asking, block, from, through) = self.wait_slice(work, run)?;
-        Self::wait_texts(asking, &block, from, through)
+        Self::entry_texts(asking, &block, from, through)
             .any(|text| text.lines().next() == Some(reference))
             .then_some((asking, item, key))
     }
@@ -147,6 +147,17 @@ impl WaitKey {
             "decide" => Some(Self::Decides(seq(value)?)),
             // default: a malformed halt number is an unrecognized reference.
             "run-limit" => Some(Self::RunLimit(HaltId(value.parse().ok()?))),
+            "exchange" => {
+                let (sender, rest) = value.split_once('/')?;
+                let (recipient, version) = rest.split_once('/')?;
+                Some(Self::Exchange(decide::ExchangeWait {
+                    pair: decide::Exchange {
+                        sender: sender.into(),
+                        recipient: recipient.into(),
+                    },
+                    version: seq(version)?,
+                }))
+            }
             "cell-limit" => {
                 let (cell, count) = value.split_once('/')?;
                 // default: a malformed release count is an unrecognized reference.
@@ -319,6 +330,11 @@ fn cleared(kept: Kept<'_>, key: &WaitKey) -> Result<bool, UncheckedWait> {
         WaitKey::RunLimit(halt) => records.halted_of(*halt).is_some_and(|entry| {
             records.done_at(*halt).is_some() || records.run_finished(entry.run) || records.run_abandoned(entry.run)
         }),
+        WaitKey::Exchange(wait) => records
+            .exchange_releases
+            .back()
+            .take_while(|r| r.at > wait.version)
+            .any(|r| r.wait == *wait),
         WaitKey::CellLimit(cell, count) => records.let_go.get(*count).is_some_and(|first| {
             records
                 .last_cell_release(cell)

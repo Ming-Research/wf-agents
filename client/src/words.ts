@@ -170,6 +170,8 @@ export function faultWords(fault: Fault): string {
       return `The engine places ${w.name} in every system prompt itself: a line names only its own sets of rules.`;
     case 'noSuchEntryKind':
       return `The line names the kind of entries ${w.name}, but tree.toml beside the flows has no kind ${w.name}.`;
+    case 'invalidMessagesTask':
+      return 'A line may have one unconditional read-only messages task before ending. It watches both queues and may only write its answer.';
     case 'readsOnlyAndTestsOnly':
       return "The line says its agents change only the project's tests, and that they only read, which changes no file.";
     case 'valuesEmpty':
@@ -209,13 +211,11 @@ export function faultWords(fault: Fault): string {
     case 'missingPlaceholder':
       return `This must hold ${w.placeholder}.`;
     case 'asksWithNoAnswer':
-      return `The cell writes ${w.block}, the work's questions, but no answer runs it: the owner's answer would run no cell.`;
+      return `The cell writes ${w.block}, the work's questions, but no cell of its line watches them: the owner's answer would run no cell.`;
     case 'asksAndCannotBeSpokenTo':
-      return `The cell writes ${w.block}, the work's questions, but the owner's words do not run it: words about its question would reach no cell.`;
+      return `The cell writes ${w.block}, the work's questions, but no cell of its line that watches them takes the owner's messages: words about its question would reach no cell.`;
     case 'notItsOwn':
-      return `The cell writes ${w.block}, a block of the owner's answers or words that is not its own.`;
-    case 'spokenToAndAsksNothing':
-      return `The cell writes ${w.block}, its words with the owner, but asks the owner nothing.`;
+      return `The cell writes ${w.block}, a block of the owner's answers that is not its own.`;
     case 'verdictOfDialogues':
       return `The cell hands in ${w.verdict}, its verdict, and judges in ${w.dialogues.join(', ')}, so its points could go in more than one.`;
     case 'verdictWithoutDialogue':
@@ -241,7 +241,7 @@ export function faultWords(fault: Fault): string {
     case 'notQuestions':
       return `${w.block} is given as its open and newly answered questions, but is no cell's questions.`;
     case 'cannotBeAskedIn':
-      return `The engine cannot ask in ${w.cell}: it must be an agent's cell, on a line that may change the work, with words of its own.`;
+      return `The engine cannot ask in ${w.cell}: it must be an agent's cell, on a line that may change the work, that takes its line's owner messages.`;
     case 'cannotAskHowToSplit':
       return `The cell names ${w.question} as the question in which it asks how its work is to be split, but only an agent's cell that writes questions of its own can ask it.`;
     case 'noSuchCardPart':
@@ -252,6 +252,8 @@ export function faultWords(fault: Fault): string {
       return `The section ${w.title} of the card names no datum.`;
     case 'partInSection':
       return `A section of the card names ${w.name}, a part the page shows of every work, and draws only data.`;
+    case 'conversationOnCard':
+      return `The card names ${w.block}, which the engine writes from the item's conversation: the page shows it there, as messages, and never on the card.`;
     case 'notWatched':
       return `There is a do for ${w.block}, but ${w.block} is not watched.`;
     case 'gatheredNotWatched':

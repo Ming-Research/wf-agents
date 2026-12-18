@@ -1,18 +1,9 @@
 // What the window beside the console shows of an item beyond what the interface gives: its body (a section for each
-// datum its flow's card names, with the choices that wait for the owner where they stand in it), the messages under
-// it, the owner's and the replies, where the questions put to the owner stand among them, and which sections start
-// folded. Pure, so that the window draws made-up items as it will draw real ones.
+// datum its flow's card names, with the choices that wait for the owner where they stand in it), which of its messages
+// are unread, and which sections start folded. Pure, so that the window draws made-up items as it will draw real ones.
 
-import type { MessageOf, Question, Region, Remark, Summary, Writer } from '../works-api';
-import { hasEnded, nowWords, SPEAKING_WORDS } from '../works/words';
+import type { MessageOf, Question, Region, Remark } from '../works-api';
 import { pointersIn } from './markdown';
-
-/// Who writes a message, or is named in one to receive it, besides a cell or a line of the flow.
-export type Who = 'owner' | 'architect';
-
-/// A cell of the engineer's flow a message can go to, or come from, by its id: the research (`R1`), the deep research
-/// (`D1`), the implementation (`I1`), or a cell that asked the owner a question while working.
-export type MessageCell = string;
 
 /// A passage of the body, written in markdown.
 export type Passage = { kind: 'text'; text: string };
@@ -43,85 +34,15 @@ export type Part =
 
 export type Choice = Extract<Part, { kind: 'choice' }>;
 
-/// A message under the body: who wrote it, when, to whom, what of the body it quotes, and what it says. A cell writes
-/// one, or is written to, by its id.
-export type Message = {
-  who: Who | MessageCell;
-  /// The recorded writer of a person's message to a cell.
-  author?: Writer;
-  at: number;
-  to: (Who | MessageCell)[];
-  quote: string | null;
-  text: string;
-  /// Of the owner's words to a cell: whether a run of that cell was told them, as the engine says; of any other message, none.
-  taken?: boolean;
-  /// Of a reply of a cell that the engine counts as one: the block, the number of the version that holds it and the
-  /// place of the entry that wrote it, by which the engine names it among what is new; of any other message, none.
-  reply?: { block: string; version: number; at: number };
-  /// Of a reply, the owner's words of the same block that it answers, by their version; none of any other message, and of
-  /// a reply that answers none.
-  repliesTo?: ReadVersion;
-  /// The version of a cell's words that holds it, by which the window keys it, so that a page read above it moves no
-  /// key; none of what the owner said from the window that no read holds yet, and of made-up messages.
-  of?: ReadVersion;
-};
-
-/// A version of a block of the work, by its block and its number among the block's versions, as the engine names it.
-export type ReadVersion = { block: string; version: number };
-
-/// The messages with each reply standing under the owner's words it answers, after the replies already there; every other
-/// message keeps its place. A reply whose words are not among the messages, as when they stand on a page not read yet,
-/// stays where it was, and moves under them once they are.
-export function inThreads(messages: readonly Message[]): Message[] {
-  const key = (v: ReadVersion): string => `${v.block}/${v.version}`;
-  const owners = new Map<string, number>();
-  messages.forEach((m, i) => {
-    if (m.who === 'owner' && m.of !== undefined) owners.set(key(m.of), i);
-  });
-  const under = new Map<number, Message[]>();
-  const moved = new Set<number>();
-  messages.forEach((m, i) => {
-    const owner = m.reply !== undefined && m.repliesTo !== undefined ? owners.get(key(m.repliesTo)) : undefined;
-    if (owner === undefined) return;
-    moved.add(i);
-    // default: words no reply was put under yet have none under them.
-    under.set(owner, [...(under.get(owner) ?? []), m]);
-  });
-  // default: a message nothing was moved under has no replies after it.
-  return messages.flatMap((m, i) => (moved.has(i) ? [] : [m, ...(under.get(i) ?? [])]));
-}
-
-/// What is said under the owner's latest words to a cell that it has not taken, `cell` being the cell they were said to
-/// and `title` its title: a work that has ended runs no cell again; a round of that cell under way takes them as it goes
-/// on; else the work's state says why the cell has not run on them.
-export function heldWords(work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>, cell: string, title: string): string {
-  if (hasEnded(work)) return SPEAKING_WORDS.heldEnded(title);
-  return work.now.kind === 'round' && work.now.cell === cell
-    ? SPEAKING_WORDS.heldInRound(title)
-    : SPEAKING_WORDS.held(title, nowWords(work));
-}
-
-/// For each cell, the place among the messages of the latest of the owner's words to it that it has not taken: the one
-/// message that says why they wait. Words a cell took stand before the ones it did not, so no earlier message is left
-/// without the note by any that a cell took.
-export function latestNotTaken(messages: readonly Message[]): Map<string, number> {
-  const last = new Map<string, number>();
-  messages.forEach((m, i) => {
-    if (m.who === 'owner' && m.taken === false) for (const cell of m.to) last.set(cell, i);
-  });
-  return last;
-}
-
 /// A section of the body: a datum the flow's card names, by its name, with the passages of its current version, and,
 /// where the engine says a version of it is read, that version's text (`before`), which what is new
 /// in it is found against.
 export type BodySection = { title: string; parts: Part[]; before?: string };
 
-/// The item's body and messages.
+/// The item's body.
 export type Body = {
   /// What the flow's card names, in its order.
   sections: BodySection[];
-  messages: Message[];
 };
 
 /// Whether a section of the body, by its title, which is the datum the card names, is new to the owner, as the engine's
@@ -167,31 +88,14 @@ export function turned(unread: readonly Region[], message: MessageOf, region: Re
   return read ? others : [...others, region];
 }
 
-/// The unread messages of an item once the owner has spoken: those of the architect where the words are to the architect
-/// (`architect`), and the replies of each cell the words are to (`cells`), which the engine reads as it takes the words.
-export function afterWords(
-  unread: readonly Region[],
-  messages: readonly Message[],
-  said: { architect: boolean; cells: readonly string[] },
-): Region[] {
-  return unread.filter((r) => {
-    if (r.kind === 'talk') return !said.architect;
-    if (r.kind !== 'reply') return true;
-    const m = messages.find((x) => x.reply?.block === r.block && x.reply.at === r.at);
-    // default: a reply with no message drawn is of no cell the words are to.
-    return m === undefined || !said.cells.includes(m.who);
-  });
-}
-
 /// Which sections of the Item tab start folded as the window opens an item, though the owner has not folded them: a
-/// section of the card by its title, a part the page shows of every work by its word, the talk with the architect, and
-/// the owner's words to the cells with their answers; and whether any section that holds nothing new starts folded
-/// (`anyFolded`), which a section of the card that draws several data reads of all of them.
+/// section of the card by its title, a part the page shows of every work by its word, and the item's conversation; and
+/// whether any section that holds nothing new starts folded (`anyFolded`), which a section of the card that draws
+/// several data reads of all of them.
 export type Shut = {
   section: (title: string) => boolean;
   part: (part: string) => boolean;
   talk: boolean;
-  agents: boolean;
   anyFolded: boolean;
 };
 
@@ -203,18 +107,13 @@ export function shutAtFirst(news: readonly Region[], unread: readonly Region[], 
   return {
     section: (title) => folds && !sectionIsNew(news, title),
     part: (part) => folds && !partIsNew(news, part),
-    talk: folds && !unread.some((r) => r.kind === 'talk'),
-    agents: folds && !unread.some((r) => r.kind === 'reply'),
+    talk: folds && !unread.some((r) => r.kind === 'talk' || r.kind === 'reply'),
     anyFolded: folds,
   };
 }
 
 /// A question as a message quotes it to discuss it: its sentence, then each option's label, each on a line.
 export const quoteOf = (c: Choice): string => [c.question, ...c.options.map((o) => o.label)].join('\n');
-
-/// The messages about a question: those that quote its sentence.
-export const messagesAbout = (messages: Message[], c: Choice): number[] =>
-  messages.flatMap((n, i) => (n.quote !== null && n.quote.includes(c.question) ? [i] : []));
 
 /// A text of the window that may hold a question it points to: by a key of where it stands, and what it says.
 export type Pointing = { key: string; text: string };

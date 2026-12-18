@@ -58,6 +58,10 @@ fn noted() -> flow::Compiled {
 /// of the repository's flows has, beside a request that people write, and the merge. The two data are made from the
 /// files `flow/data/of_a_cell/` holds, which every flow of the repository takes them from.
 fn spoken_to() -> flow::Compiled {
+    speaking(false)
+}
+
+pub(super) fn speaking(by_line: bool) -> flow::Compiled {
     let flow = r#"
         name = "spoken"
         order = ["write", "merge"]
@@ -67,32 +71,29 @@ fn spoken_to() -> flow::Compiled {
         calls = 3
         leaves = 3
     "#;
-    let parts = [
+    let mut parts = vec![
         ("lines/main.toml", ""),
         ("blocks/request.toml", "from = \"owner\"\n"),
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
-        (
-            "../data/of_a_cell/questions.toml",
-            include_str!("../../../../../flow/data/of_a_cell/questions.toml"),
-        ),
-        (
-            "../data/of_a_cell/words.toml",
-            include_str!("../../../../../flow/data/of_a_cell/words.toml"),
-        ),
     ];
+    // Of a version kept before the owner spoke to a line, the writer's own words, as the engine wrote them then.
+    let words = (
+        "../data/of_a_cell/words.toml",
+        "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\n\
+         [writes]\nowner = \"The owner:\\n\\n{words}\"\nreply = \"An agent:\\n\\n{reply}\"\n",
+    );
     let write = r#"
         title = "Write"
         kind = "agent"
         effort = "high"
         line = "main"
         task = "Write the text the request asks for."
-        watches = ["request", "write_questions", "write_words"]
-        outputs = ["text", "write_questions", "write_words"]
+        watches = ["request", "write_words"]
+        outputs = ["text", "write_words"]
 
         [kinds]
         request = "last_and_latest"
-        write_questions = "all"
         write_words = "all"
     "#;
     let merge = r#"
@@ -102,7 +103,37 @@ fn spoken_to() -> flow::Compiled {
         watches = ["text"]
         outputs = ["merged"]
     "#;
-    compiled(flow, &parts, &[("write", write), ("merge", merge)])
+    let mut writer = write.to_string();
+    if by_line {
+        parts.push((
+            "../data/of_a_cell/questions.toml",
+            include_str!("../../../../../flow/data/of_a_cell/questions.toml"),
+        ));
+        parts.push((
+            "../data/of_a_line/owner_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/owner_messages.toml"),
+        ));
+        parts.push((
+            "../data/of_a_line/agent_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/agent_messages.toml"),
+        ));
+        // As in the repository's flows, the writer asks in its questions and is spoken to through its line's messages,
+        // and answers the owner by `conversation`.
+        writer = writer.replace(
+            r#"watches = ["request", "write_words"]"#,
+            r#"watches = ["request", "write_questions", "main_owner_messages", "main_agent_messages"]"#,
+        );
+        writer = writer.replace(
+            r#"outputs = ["text", "write_words"]"#,
+            r#"outputs = ["text", "write_questions"]"#,
+        );
+        writer = writer.replace("        write_words = \"all\"\n", "        write_questions = \"all\"\n");
+        writer.push_str("main_agent_messages = { new_entries = 3 }\n");
+        writer.push_str("main_owner_messages = { new_entries = 3 }\n");
+    } else {
+        parts.push(words);
+    }
+    compiled(flow, &parts, &[("write", &writer), ("merge", merge)])
 }
 
 /// What the driver's pause of the works going on as it opened is, made at the harness's clock: this many works paused by
@@ -378,27 +409,323 @@ fn a_note_written_while_the_drivers_own_pause_holds_has_its_round() {
     assert_eq!(begun(h.d().work(work).expect("the work").work), before + 1);
 }
 
-#[test]
-fn the_owners_words_to_a_cell_are_answered_under_the_drivers_own_pause_as_a_note_is() {
-    let mut h = H::with(vec![spoken_to()]);
+/// A work under the driver's own pause whose writer's line the owner speaks to: the engine writes the message as it
+/// does for a person's note, and a round of the writer, begun under the pause to reply, is under way.
+fn spoken_to_under_the_drivers_own_pause(h: &mut H) -> WorkNumber {
     let (_, work) = h.add_let_on(NewItem {
         writes: vec![first_write("request", None)],
         ..new_item("spoken", &[], "spoken")
     });
     h.reopen();
-    assert_eq!(h.d().paused_together(), the_starts(&h, 1));
+    assert_eq!(h.d().paused_together(), the_starts(h, 1));
     // The writer's round ends; the merge waits for the pause to be lifted.
     assert_eq!(rounds(&h.hands_in(work, &[("text", None)])), []);
     let before = begun(h.d().work(work).expect("the work").work);
-    // The owner speaks to the writer: the engine writes the words as it does for a person, and they are answered under
-    // the pause.
     let todos = h.on(
         work,
         Event::Said {
-            to: To::Cell("write".into()),
+            to: To::Line("main".into()),
             words: "Look at it again.".to_string(),
         },
     );
     assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
     assert_eq!(begun(h.d().work(work).expect("the work").work), before + 1);
+    work
+}
+
+/// The round under way is there to reply (decision a-paused-work-holds-an-answer-and-answers-messages): a return before
+/// the line's reply is sent back for it though it names nothing, and one after it that names nothing is taken. The
+/// message then runs no cell while the pause stands.
+fn replies_under_the_pause(h: &mut H, work: WorkNumber) {
+    h.returns(work, Came::works(vec![], vec![]));
+    let (.., given) = h.round(work);
+    let unreplied = |unmet: &decide::run::Unmet| matches!(unmet, decide::run::Unmet::NotReplied { block, .. } if block.as_str() == "main_owner_messages");
+    assert!(
+        matches!(&given, work::Given::SentBack(unmet) if unmet.iter().any(unreplied)),
+        "{given:?}"
+    );
+    h.sends(work, work::talk::Who::Owner, "I will look again once the work goes on.");
+    h.returns(work, Came::works(vec![], vec![]));
+    let rounds_left = (h.d().pending().into_iter())
+        .filter(|todo| todo.work == work && matches!(todo.effect, Effect::Round { .. }))
+        .count();
+    assert_eq!(rounds_left, 0, "the message ran a cell again under the pause");
+}
+
+#[test]
+fn the_owners_messages_to_a_line_are_answered_under_the_drivers_own_pause_as_a_note_is() {
+    let mut h = H::with(vec![speaking(true)]);
+    let work = spoken_to_under_the_drivers_own_pause(&mut h);
+    replies_under_the_pause(&mut h, work);
+}
+
+// A person pauses the work again while the round is under way and the work stays paused, as a pause that gives a new
+// reason does: the round still began while the pause that stands was made, so it still owes its reply, and once it has
+// replied the message runs no cell again. Fails where the later pause makes the round count as begun before it.
+#[test]
+fn a_round_begun_under_the_pause_owes_its_reply_after_the_pause_is_made_again() {
+    let mut h = H::with(vec![speaking(true)]);
+    let work = spoken_to_under_the_drivers_own_pause(&mut h);
+    h.on(
+        work,
+        Event::Paused {
+            by: decide::Pauser::Person,
+            why: Some("Waiting for the owner's look.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        },
+    );
+    {
+        let kept = h.d().work(work).expect("the work");
+        let records = &kept.work.records;
+        let latest = decide::pause(records).map(|p| p.at);
+        assert!(
+            records.paused_since() < latest,
+            "the work stays paused, the later pause over the first"
+        );
+    }
+    replies_under_the_pause(&mut h, work);
+}
+
+// The owner's words to the writer of a version kept before the owner spoke to a line, as the engine wrote them then:
+// put into its round under way where `heard`, and else written for its next round.
+fn say_in_round(h: &mut H, work: WorkNumber, text: &str, heard: bool) {
+    let block: decide::BlockId = "write_words".into();
+    let content = format!("The owner:\n\n{text}");
+    let event = match heard {
+        true => Event::WroteForRound {
+            run: h.round(work).0,
+            block,
+            content,
+        },
+        false => Event::Wrote {
+            block,
+            by: Outsider::Outside,
+            content,
+            matters: true,
+            value: None,
+        },
+    };
+    h.on(work, event);
+}
+
+fn outstanding_owner_messages(h: &H, work: WorkNumber) {
+    let kept = h.d().work(work).expect("the moved work");
+    let owner_messages = "main_owner_messages".into();
+    let r = &kept.work.records;
+    assert_eq!(
+        r.next_number(&owner_messages),
+        3,
+        "one reference per unanswered owner message"
+    );
+    for (n, expected) in [(1, "On the abandoned run"), (2, "Still in transit")] {
+        let at = r.place(&owner_messages, n).expect("the imported version");
+        let text =
+            engine::spoken::render(kept.flow, kept.work, &owner_messages, at, None).expect("the old words resolve");
+        assert!(text.contains(expected), "{text}");
+        assert!(
+            !kept
+                .work
+                .contents
+                .get(&(owner_messages.clone(), at))
+                .expect("a reference")
+                .contains(expected)
+        );
+    }
+}
+
+#[test]
+fn a_reopened_work_answers_only_the_old_owner_messages_left_unanswered_even_after_two_restarts() {
+    let mut h = H::with(vec![spoken_to()]);
+    let (item, work) = h.add_let_on(NewItem {
+        writes: vec![first_write("request", None)],
+        ..new_item("spoken", &[], "spoken")
+    });
+    say_in_round(&mut h, work, "Already answered", true);
+    h.returns(
+        work,
+        Came::works(vec!["write_words".into()], vec![handed("write_words", None)]),
+    );
+    say_in_round(&mut h, work, "On the abandoned run", true);
+    say_in_round(&mut h, work, "Still in transit", false);
+    h.changes(vec![(item, driver::Asked::Cancel)])
+        .expect("cancel the writer");
+    let todos = h.stops(work);
+    h.released(todos);
+    h.install(vec![speaking(true)]);
+    let ended = h.d().work(work).unwrap();
+    assert!(!ended.on.installed());
+    assert_eq!(ended.work.records.next_number(&"main_owner_messages".into()), 1);
+    let history = |h: &H| {
+        driver::conversation::page(h.d().work(work).unwrap(), h.d().words(work).unwrap(), None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.at, e.text.to_string()))
+            .collect::<Vec<_>>()
+    };
+    let old = history(&h);
+    assert_eq!(old.len(), 4);
+    h.changes(vec![(item, driver::Asked::Reopen)])
+        .expect("reopen on the new flow");
+    for _ in 0..2 {
+        h.restart();
+        outstanding_owner_messages(&h, work);
+        assert_eq!(history(&h), old);
+        let indexed = h.d().words(work).unwrap();
+        let block = "write_words".into();
+        assert!(indexed.answered_words(&block, old[0].0));
+        assert!(!indexed.answered_words(&block, old[2].0));
+        assert!(!indexed.answered_words(&block, old[3].0));
+    }
+    assert_eq!(h.round(work).1, "write");
+    h.sends(work, work::talk::Who::Owner, "Answered.");
+    h.returns(work, Came::works(vec!["main_owner_messages".into()], vec![]));
+    h.restart();
+    let all = history(&h);
+    assert_eq!(&all[..4], old.as_slice());
+    assert_eq!(all.len(), 5);
+    assert_eq!(all[4].1, "Answered.");
+    for i in [0, 2, 3] {
+        assert!(
+            h.d()
+                .words(work)
+                .unwrap()
+                .answered_words(&"write_words".into(), old[i].0)
+        );
+    }
+    // The old messages begin one run of the writer however often the driver opens again. The reply's call ends that run
+    // before it deals with them (decision a-paused-work-holds-an-answer-and-answers-messages), and the run the call's
+    // result begins goes on with them: each start that names them, with whether it goes on from a call.
+    let kept = h.d().work(work).unwrap();
+    let for_messages: Vec<(decide::RunId, bool)> = (kept.work.records.started.iter())
+        .filter(|s| {
+            (s.because.iter()).any(
+                |why| matches!(why, decide::Cause::Changed { block, .. } if block.as_str() == "main_owner_messages"),
+            )
+        })
+        .map(|s| {
+            let goes_on = (s.because.iter()).any(|why| matches!(why, decide::Cause::Results { .. }));
+            (s.run, goes_on)
+        })
+        .collect();
+    assert_eq!(
+        for_messages.iter().filter(|(_, goes_on)| !goes_on).count(),
+        1,
+        "{for_messages:?}"
+    );
+}
+
+#[test]
+fn an_unfinished_work_moves_an_owner_message_that_never_reached_the_old_round_once() {
+    let mut h = H::with(vec![spoken_to()]);
+    let (_, work) = h.add_let_on(NewItem {
+        writes: vec![first_write("request", None)],
+        ..new_item("spoken", &[], "spoken")
+    });
+    say_in_round(&mut h, work, "A late question", false);
+    let run = h.round(work).0;
+    h.install(vec![speaking(true)]);
+    let owner_messages = "main_owner_messages".into();
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(kept.work.records.next_number(&owner_messages), 2);
+    assert_eq!(h.round(work).0, run);
+    h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    h.restart();
+    let kept = h.d().work(work).unwrap();
+    let source = kept
+        .work
+        .records
+        .place(&owner_messages, 1)
+        .expect("the owner's late owner message");
+    let next = kept.work.records.started_of(h.round(work).0).expect("the answer run");
+    assert_eq!(next.basis[&owner_messages], Some(source));
+    assert_eq!(kept.work.records.next_number(&owner_messages), 2);
+    h.sends(work, work::talk::Who::Owner, "Answered.");
+    h.returns(work, Came::works(vec![owner_messages], vec![]));
+    h.restart();
+    assert_eq!(h.round(work).1, "merge");
+    let page = driver::conversation::page(h.d().work(work).unwrap(), h.d().words(work).unwrap(), None, 10).unwrap();
+    assert_eq!(page.len(), 2);
+    assert_eq!(page[0].text, "A late question");
+    assert_eq!(page[1].text, "Answered.");
+}
+
+#[test]
+fn a_release_survives_restart_and_cannot_release_the_next_exchange_on_the_same_line() {
+    let mut h = H::with(vec![speaking(true)]);
+    // The architect's messages are of a kind other tests check after each; the stop, the releases and the restarts
+    // after them are checked here after each, and the harness checks all the store holds as the test ends.
+    h.checking = false;
+    let (_, work) = h.add_let_on(NewItem {
+        writes: vec![first_write("request", None)],
+        ..new_item("spoken", &[], "spoken")
+    });
+    for n in 1..=13 {
+        h.on(
+            work,
+            Event::Talked {
+                who: work::talk::Who::Architect,
+                to: work::talk::Who::Line("main".into()),
+                after: 0,
+                text: format!("Check {n}."),
+            },
+        );
+    }
+    h.returns(work, Came::works(vec!["request".into()], vec![handed("text", None)]));
+    h.checking = true;
+    // The stop is the same once the driver opens again; that is shown of the first stop alone.
+    let take_two = |h: &mut H, restart: bool| {
+        for _ in 0..2 {
+            assert_eq!(h.round(work).1, "write");
+            h.returns(work, Came::works(vec!["main_agent_messages".into()], vec![]));
+        }
+        let decision = h.decision(work);
+        assert!(
+            matches!(decision, Decision::Wait { .. }),
+            "expected a stopped exchange, got {decision:?}"
+        );
+        assert!(driver::owner::limit_ends(h.d().work(work).unwrap().work, &decision).is_empty());
+        if restart {
+            h.restart();
+            assert_eq!(decision, h.decision(work));
+        }
+        let Decision::Wait { on, .. } = decision else {
+            unreachable!()
+        };
+        let [Waited::Exchange { runs: 2, wait }] = on.as_slice() else {
+            panic!("one exchange stopped, got {on:?}")
+        };
+        assert_eq!(wait.pair.sender, "architect");
+        assert_eq!(wait.pair.recipient, "main");
+        wait.clone()
+    };
+    let first = take_two(&mut h, true);
+    let release = |wait| Event::ReleaseExchange { wait };
+    let refused = |h: &mut H, event, by| {
+        let now = h.now();
+        let acted = work::Acted::by(by);
+        let before = h.decision(work);
+        h.dm()
+            .happened_by(now, work, Some(&acted), event)
+            .expect_err("this release must not work");
+        assert_eq!(before, h.decision(work));
+    };
+    // That a session other than the overseer's is refused is the route's test of the same check
+    // (`routes::actors::an_exchange_release_checks_the_actor_and_the_exact_pending_input`).
+    refused(&mut h, Event::LetGo { cell: "write".into() }, work::Actor::Owner);
+    let mut wrong = first.clone();
+    wrong.pair.sender = "another".into();
+    refused(&mut h, release(wrong), work::Actor::Owner);
+    h.on_by(work, release(first.clone()), &work::Actor::Owner);
+    h.restart();
+    let second = take_two(&mut h, false);
+    assert!(second.version > first.version);
+    refused(&mut h, release(first), work::Actor::Owner);
+    h.on_by(work, release(second), &work::Actor::Session("overseer".into()));
+    h.returns(work, Came::works(vec!["main_agent_messages".into()], vec![]));
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(kept.work.records.exchange_releases.len(), 2);
+    assert!(kept.work.records.let_go.is_empty());
+    assert_eq!(h.round(work).1, "merge");
 }

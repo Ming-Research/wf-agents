@@ -88,7 +88,7 @@ architect's read-only directory and writes `place` (decision a-work-that-follows
 **L1 Learn the project** (agent). Run by `start` in the line's first session, and by `session`, which the engine writes
 each time it begins a new session of the architect's line after that, saying why: the context reached its limit, the
 guide changed, a round was stopped, the model changed, the architect asked for one. A new policy does not run it; it is given the latest. It is given
-the policy, the notes, `place`, `main` and `tree`, and, as every agent cell of the flow is, P1's questions and words.
+the policy, the notes, `place`, `main` and `tree`, and, as every agent cell of the flow is, P1's questions.
 Its task asks it to use `look`, and it reads the code and the design tree with its own tools. It writes `notes` and
 `policy_change`. Its task:
 
@@ -103,39 +103,33 @@ their rules, and hand them in whole if you changed them.
 
 Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
 
-**P1 Draft the policy** (agent). Run by `policy_change`, by the owner's answer "Do not follow" to the question about its
-draft, and by `p1_words`, the owner's words to it. An answer runs the cell it is asked in only where it changes the
-option the work goes by (decision an-answer-that-changes-nothing-runs-no-cell), and the question recommends "Follow":
-"Do not follow" runs P1, and so does "Follow" given after it to the same draft. It is given the policy, the notes,
-`policy_change` and its last `policy_draft`, and its task asks it to use `look`. It writes `policy_draft`, the whole new
-policy in at most fifty lines, which the engine holds it to (`most_lines` of the block's file, a return over it sent
-back saying how many lines over), and its answers in `p1_words`. It does not ask whether the work is to follow the
-draft: as each of its runs that wrote a draft finishes, the engine asks that in P1's questions, named `follow`, in the
-words of P2's test (below), so that no slip of an agent's in the question's name, the order of its options, what it
-recommends or whether it waits leaves the policy unchanged without anyone seeing why (decision
-the-engine-asks-the-question-a-test-of-an-answer-names). The question is asked in P1's questions, so that the answer not
-to follow runs the cell that can change the draft; a return of P1 that asks or withdraws `follow` itself is sent back.
-The work does not wait for the answer: only the draft taking effect needs it, and P2 waits for it, while K1 goes on
-keeping the items by the policy in force. Nothing withdraws the question: a draft is replaced only by a newer one, which
-the engine asks about anew. Its task:
+**P1 Draft the policy** (agent). Run by `policy_change` alone. It is given the policy, the notes, its last
+`policy_draft` and its questions, and its task asks it to use `look`. It writes `policy_draft`, the whole new policy in
+at most fifty lines, which the engine holds it to (`most_lines` of the block's file, a return over it sent back saying
+how many lines over). It does not ask whether the work is to follow the draft: as each of its runs that wrote a draft
+finishes, the engine asks that in P1's questions, named `follow`, in the words of P2's test (below), so that no slip of
+an agent's in the question's name, the order of its options, what it recommends or whether it waits leaves the policy
+unchanged without anyone seeing why (decision the-engine-asks-the-question-a-test-of-an-answer-names). The question is
+asked in P1's questions, beside the draft it asks about, and K1 watches them (decision
+a-cell-that-asks-has-its-own-questions): an answer runs a cell only where it changes the option the work goes by
+(decision an-answer-that-changes-nothing-runs-no-cell), and the question recommends "Follow", so "Do not follow" runs
+K1, which takes the owner's messages to the architect, and "Follow" runs no cell. K1 writes the owner's reasons in
+`policy_change`, which runs P1, or asks him for them first; so P1 runs only once his reasons have come, and never for
+the answer itself. A return of P1 that asks or withdraws `follow` itself is sent back. The work does not wait for the
+answer: only the draft taking effect needs it, and P2 waits for it, while K1 goes on keeping the items by the policy in
+force. Nothing withdraws the question: a draft is replaced only by a newer one, which the engine asks about anew. Its
+task:
 
 ```
 Bring the policy up to date for what `policy_change` asks. Read the policy, and the items the change touches. Write in
 `policy_draft` the whole new policy, in at most fifty lines: the kinds of work that go first, next and wait for now, in
 that order, each with its reason. It holds nothing else: not what the project is, which its documents say, nor anything
 your rules say; it names no item, quotes no one, and says nothing of how it differs from the last draft. The owner is
-asked whether the work is to follow each draft you hand in; where the owner answers not to, or writes to you, change
-the draft for the owner's reasons.
+asked whether the work is to follow each draft you hand in; where the owner answered not to follow the last one, keep
+what the change says nothing of as that draft has it.
 ```
 
-Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."; for `p1_questions`, "The owner answered
-`follow`. Where the answer is to follow the draft, hand in nothing. Where it is not to follow it, and the owner's words
-to you say what to change, change the draft as they say; where they say nothing of it, ask the owner in `p1_words`
-what to change, and hand in no draft.", which says what to do for each answer: a draft handed in again, even unchanged,
-is a new version the engine asks about anew, which would undo the answer to follow it, and after "Do not follow" with
-no words of what to change, a draft handed in unchanged would only be asked about again. The owner's words then run P1,
-which changes the draft, and the engine asks about the new one. For `p1_words`, "The owner wrote to you about the
-draft: answer, and change the draft where the owner asks."
+Its `[do]`: for `policy_change`, "Draft the policy anew for what it asks."
 
 **P2 The policy takes effect** (engine). Run by a new `policy_draft` where the question `follow` on that draft is
 answered "Follow". That is its condition, a named test of the kind `answered`, `tests/followed.toml`, which holds only
@@ -150,13 +144,15 @@ Its act, `adopt`, writes that draft, as it is, as the new `policy`, saying which
 exactly is what a program does without fault (principle mechanical-engine), and an engine step is a cell the owner
 sees on the chart (Article 7).
 
-**K1 Keep the items** (agent). Run by `happened`, `owner_waits`, `talks`, `architects`, `policy` and `answering`. It is given the policy,
-the notes and `main`, and, as every agent cell of the flow is, P1's questions and words; of the data that run it, it is given what
-it has not dealt with. It uses `look`, `act`, `query` and `version`. It writes `notes` and `policy_change`. It uses
-`ask_item` for choices that belong in an item's talk. The choice appears once among the owner's waits and the owner
-answers it in that talk. The answer gives K1 the question, the option chosen and what follows even after the question
-has moved off the latest page of the talk. Choosing a direction leaves the work as it stands. A change of policy
-still goes through P1.
+**K1 Keep the items** (agent). Run by `happened`, `owner_waits`, `talks`, `architects`, `policy`, `answering` and the
+owner's answer not to follow a draft in P1's questions. It is given the policy,
+the notes and `main`, and, as every agent cell of the flow is, P1's questions; of the data that run it, it is given what
+it has not dealt with. It uses `look`, `act`, `query`, `version` and `conversation`. It writes `notes` and `policy_change`.
+What concerns an item it writes in that item's talk, to the owner or to a line of the item's work. It uses `ask_item`
+for choices that belong in an item's talk. The choice appears once among the owner's waits and the owner answers it in
+that talk. The answer gives K1 the question, the option chosen and what follows even after the question has moved off
+the latest page of the talk. Choosing a direction leaves the work as it stands. A change of policy still goes through
+P1.
 
 A start question binds to a pause. Resume lifts it, Keep paused ends the request and retains the owner or overseer's
 release authority, and Cancel ends the item while paused. The selection, its effect and the entry sent to K1 are kept
@@ -171,17 +167,20 @@ Twenty and ten minutes are values set for a start, not measured. Its task:
 
 ```
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether
-each starts or waits. Deal with each new thing you are given: the owner's words first, then a red main, then a work
-that waits, then the rest. Change items with `act`, and say why. Answer the owner in the talk of the item the words are
-about. Where an item fits none of the policy's classes, or the reasoning of a class no longer holds, write in
+each starts or waits. Deal with each new thing you are given: the owner's messages first, then a red main, then a work
+that waits, then the rest. Change items with `act`, and say why. Where an item fits none of the policy's classes, or
+the reasoning of a class no longer holds, write in
 `policy_change` what should change and why. Keep the notes by their rules: rewrite them as items are added, merge or
 move between the policy's classes, and hand them in whole when you change them.
 ```
 
-Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, read the
-item and the items it names, reply to words in the talk, and use the exact question and selected option to arrange
-what follows; for `architects`, "Another project's architect or the overseer
-wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
+Its `[do]`: for `happened`, "Deal with each new entry as the architect's rules say for it."; for `talks`, "For a choice
+of the owner's, use the question and the option taken given with the entry, then arrange what follows."; for
+`p1_questions`, "The owner answered whether to follow the draft of the policy. Where the answer is not to follow it,
+write in `policy_change` what the answer, or the owner's messages in the root's talk since the draft, say to change,
+marking any reason you add as yours. Where they say nothing of it, ask the owner what to change with a `talk` in `act`
+on the root and write no `policy_change`; asking deals with the answer."; for `architects`, "Another project's
+architect or the overseer wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."; for
 `policy`, "The
 policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."; for
 `owner_waits`, "Clear each current wait you can by the architect's rules before marking the entries dealt with." Two
@@ -220,11 +219,20 @@ exists as the return is taken. Where every request of a run was asked before, th
 Investigation, fetching earlier records and reporting a blocker ask new requests, and are not counted; a cell asking the
 same request again and again is stopped at the line of its history.
 
-The owner's words in an item's talk reach K1 with the item whole, given by the engine with the entry, so that K1 reads
-the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without reading the
-item, answered wrongly, and the owner had to tell it to look. The owner's words reach K1's next round and stop no round
-under way, as no entry of `happened`, `owner_waits`, `talks` or `architects` does: their files beside the flows say no `interrupts`.
-Unlike what happened, the owner's words and what the overseer or another architect says to the architect are not gathered: they run K1 at once, so a release the overseer relays for the owner waits no ten minutes.
+A message to the architect in an item's talk reaches K1 with the item whole, given by the engine with the entry, so
+that K1 reads the item before it answers. On 2026-12-06, in the talk of #721, the architect answered the owner without
+reading the item, answered wrongly, and the owner had to tell it to look. Each message is given as its title, which
+says who sent it to whom and ends with a header that says what to do with it, then its words (decision
+a-message-says-what-to-do-with-it): of the owner's, "Message 5, from owner to architect. Reply now with `talk` in `act`.
+If it asks for work, do it, then report the result.", or, where the architect's answers on the item cover it already,
+the header "You replied; now do what it asks, then report the result."; of a line's, the header "Act on it. Reply only
+if it asks for an answer, or you object or cannot." A message to the
+architect is put into K1's round under way, right after its next use of a tool (`put_in` of `talks`, decision
+words-are-put-into-a-round-under-way), and else reaches K1's next round; it stops no round under way, as no entry of
+`happened`, `owner_waits`, `talks` or `architects` does: their files beside the flows say no `interrupts`. P1 and L1 do
+not watch `talks`, so a message that comes while one of them runs waits for K1's next round. Unlike what happened, the
+messages and what the overseer or another architect says to the architect are not gathered: they run K1 at once, so a
+release the overseer relays for the owner waits no ten minutes.
 
 ### The data
 
@@ -238,22 +246,22 @@ Unlike what happened, the owner's words and what the overseer or another archite
 | `policy` | P2 | the kinds of work that go first, next and wait for now, each with its reason | the latest; at most fifty lines |
 | `policy_change` | L1, K1 | what of the policy should change, and why: an item that fits none of its classes, or a class whose reasoning no longer holds | the latest |
 | `policy_draft` | P1 | the new policy, waiting for the owner's answer | the latest |
-| `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran |
-| `p1_words` | the owner, P1 | what the owner and P1 say of the draft | to every agent cell: the latest twenty |
+| `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran; K1 watches them |
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
 | `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a pause a person made for the owner to decide, a question's version, a limit) is handed once, and one that stands again once its work's cell has run, or while a pause holds its sent-back round, is the same wait and is not handed again, but at a handoff (the switch turned on, a flow installed) | those new to K1, the earliest twenty |
-| `talks` | the engine | the owner's words and selections in the talks of the project's items, the root's included | those new to K1, the earliest three, with each decision and each item once, at most 96 KB of items |
+| `talks` | the engine | each message addressed to the architect in the project's items, the root's included, by the owner or a line, and each option the owner chooses of the architect's questions there | those new to K1, the earliest three, each with its item once, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |
 
 A question is a tool for a decision, not a place to keep what was decided: once the owner answers, the architect
 writes what follows into an item, the notes or the policy, and the answered question is given no more and not shown on
 the root's window. The same holds of a talk: what is settled there goes where it belongs, and only the messages new to
-K1 are given. Every agent cell of the flow is given P1's questions and words (`[every_agent]` of the flow's file), in
-the kinds the table says, so that what the owner answered and said is known to the whole work (decisions
-a-cell-that-asks-has-its-own-questions and each-cell-that-asks-has-a-dialogue-with-the-owner), and a work that never
-ends is not given more of them each round.
+K1 are given. Every agent cell of the flow is given P1's questions (`[every_agent]` of the flow's file), in the kind
+the table says, so that what the owner answered is known to the whole work (decision
+a-cell-that-asks-has-its-own-questions), and a work that never ends is not given more of them each round. What the
+owner says to one role is given to that role alone, and the others read it with `conversation` where they need it (decision
+the-owner-speaks-to-a-line).
 
 K1 is given the new entries (`new_entries`), oldest first, up to a hundred of `happened`, three of `talks` and twenty
 each of `architects` and `owner_waits`.
@@ -699,8 +707,7 @@ is given are in the data's table above; the page's are in part 2.
   cells ran before it, found among the cell's starts the tally keeps in order (`history::Detail::cell_starts`), and the
   calls made before it whose results started a run of it. The work's page gives its latest part, with of each block
   the versions the part names and those the page reads beside them (each block's latest, its latest that holds
-  something, the version the owner read of a section new to them, and every version of a cell's words the card does
-  not name); and the page reads each part before at the owner's press on the history chart's row of earlier runs,
+  something, and the version the owner read of a section new to them); and the page reads each part before at the owner's press on the history chart's row of earlier runs,
   joining the parts read (`client/src/works/history-parts.ts`). It reads a part again only once a run it held open has
   ended; and as the latest part moves on with the work, it reads the part right before it, which fills the gap above
   the parts held, or drops them where that part does not reach them. The walk's view of a work still holds every version of every block (`decide::View::blocks`), which each read of
@@ -810,7 +817,7 @@ is given are in the data's table above; the page's are in part 2.
 - The flow's limits count within one run or one row of runs, never over the work's life: a return sent back three times
   in a run, a cell's runs in a row that only ask for calls with no verified progress and no request new to their row,
   three of K1's runs in a row
-  that each ask P1 for a change of the policy with no run of P1 for the owner's answer or words between, the flow's one
+  that each ask P1 for a change of the policy with no run of P1 between, the flow's one
   way round, and three of a cell's returns in a row that ask for no call and each leave the same versions of what runs
   it undealt with, with nothing new coming to it (decision every-way-round-has-a-limit).
 
@@ -868,10 +875,9 @@ did, and the item's talk. The card may also name a section: a table of the title
 writes it, the data drawn in it, and whether it starts folded. The first datum of a section is the one it shows; each
 later text stands inside it, in a frame of its own, lit against the first, while it was written after the first's
 latest version or a question of its cell waits, as a draft stands until the policy is written from it; the cell's
-questions stand with it, and the cell's words and box with it too, or, while a reply of the cell is unread, under the
-first. A cell's words the card names never stand in Agents, and where the card names the words of every cell that
-takes the owner's words, Agents is not drawn. So the page names no flow and no cell (principle engine-knows-no-cell),
-and a flow whose work is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as
+questions stand with it. A cell's words and a line's owner and agent messages are messages of the item's conversation,
+drawn there, and the flow's compiler refuses a card that names one. So the page names no flow and no cell (principle
+engine-knows-no-cell), and a flow whose work is not one change gets an Item tab fit for it. The engineer's and the study's Item tab stay as
 they are.
 
 A block's file may say what the page says of the block in place of the words it says of every block (`[page]`), and the
@@ -879,11 +885,9 @@ page shows it as the file writes it (principle definitions-shown-as-written). Of
 a work did, it gives the words and whether the write is one of the big things the work did (`[page.written]`): a run of
 P1 that wrote a draft is "Proposed a new policy", its words semibold, all of them, as a big thing the architect did, and
 a block whose file says nothing is "Wrote" and its name. In a section of the card it gives the line of the version shown
-(`version`, `{age}` how long ago it was written), the button of the earlier versions (`earlier`, `{n}` how many) and the
-title of the box that stands with the block, in which the owner writes to a cell (`box`): in the block's frame, the box
-of the cell that writes it, and under the section's first datum, the box of a cell whose text does not stand; a block
-whose file gives none of them is said in the words of every block: who wrote the version and when, "Show N earlier
-versions", and the box named by its cell. A folded section says in its head how many lines its datum holds, as the
+(`version`, `{age}` how long ago it was written) and the button of the earlier versions (`earlier`, `{n}` how many); a
+block whose file gives neither is said in the words of every block: who wrote the version and when, and "Show N earlier
+versions". A folded section says in its head how many lines its datum holds, as the
 engine counts them for `most_lines`, and when it was written.
 
 ### The architect's Item tab
@@ -906,24 +910,24 @@ The project's root item opens like any item, and its Item tab shows, in this ord
    says what the work did changed, the runs from the oldest one held that was under way are read again: a run that did
    more stands once, at the top, and the run the owner sees stays where it stands. A text an agent wrote is cut at the
    engine's bound, and says so; the whole is on the Step tab.
-2. **Architect**: the root's talk with its architect, as every item's talk is drawn, with the box to write in.
+2. **Conversation**: the root's conversation, as every item's conversation is drawn: its messages in order, each
+   naming who sent it and to whom, what the owner and P1 said to each other of the draft among them, and the item's
+   one draft, to the recipient the owner chooses.
 3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
    not adopted, the draft in a frame, "A new draft waits for you · 40m ago", the word New after it while the engine
    counts the draft new to the owner, the lines that differ from the policy in force lit, and no ground under the draft
-   as a whole, with the question `follow`, "Follow this policy?", and the owner's words to P1 (`p1_words`) with the box "What to change
-   in the draft", which keeps what was typed (principle typed-words-are-kept); P1's words stand under the policy while
-   a reply of P1 is unread, and nowhere else. The earlier policies are a press away, "Earlier policies (2)". Answered
-   questions are not shown.
+   as a whole, with the question `follow`, "Follow this policy?". The earlier policies are a press away, "Earlier
+   policies (2)". Answered questions are not shown.
 4. **Notes**: folded at first, its head saying how many lines the notes hold and when they were written, and the word
    New after its name while the notes are new to the owner; opened, the notes as they stand, with no ground under them,
    the earlier versions a press away, each with what changed, since the owner can read what an
    agent keeps for its own use (principle what-an-agent-keeps-is-readable).
 
 There is no Now, Rounds or Agents section: the round under way and the state stand in the window's head, and what
-waits on the owner in the counts at the top of the page; what the architect did replaces every run; and the only cell
-that takes the owner's words is P1, whose box stands by the draft. The flow's `card` names these in this order:
-`@did`, `@talk`, the section `Policy` of `policy`, `policy_draft`, `p1_questions` and `p1_words`, and the section
-`Notes` of `notes`, folded; the words of the policy section are in the files of `policy` and `policy_draft`. A version
+waits on the owner in the counts at the top of the page; what the architect did replaces every run; and what the
+owner and the architect's line say to each other is in the conversation. The flow's `card`
+names these in this order: `@did`, `@talk`, the section `Policy` of `policy`, `policy_draft` and `p1_questions`, and the
+section `Notes` of `notes`, folded; the words of the policy section are in the files of `policy` and `policy_draft`. A version
 of the flow kept while its card named `@now` and `@rounds` reads them as naming nothing.
 
 What grows is shown by its live part first, with the earlier a press away. On the Console the root stands at the left

@@ -154,7 +154,7 @@ pub struct Work {
     pub readings: List<Read>,
     /// What its time went to, kept each time it ended, in order (module [`time`]).
     pub kept_time: List<KeptTime>,
-    /// Each message said in its item's talk between the owner and the architect, in order (module [`talk`]).
+    /// Each message between two participants of its item's talk, in order (module [`talk`]).
     pub talked: List<Talked>,
     /// Each accepted answer to an item question, in order.
     pub item_answers: List<talk::ItemAnswer>,
@@ -169,11 +169,19 @@ pub struct Work {
 }
 
 /// Who does a thing to a work that a person does: the owner, on the owner's page; a session, such as the assistant's, by
-/// the name it gave itself to the command line; or the architect of a project, an agent the engine runs. It is kept as
-/// JSON: the owner as `"Owner"`, a session as `{"Session":"NAME"}`, the architect as `{"Architect":{..}}`.
+/// the name it gave itself to the command line; or an agent whose issuing run the engine knows. The store keeps
+/// the actor as JSON, including the project for an architect and the line name for an item's own agent.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Actor {
     Owner,
+    /// A message of an item's own line. A send names its call, an answer its accepted return.
+    /// No name supplied on a request can construct this actor.
+    Line {
+        line: String,
+        work: u64,
+        run: RunId,
+        call: Option<HaltId>,
+    },
     Session(String),
     /// The architect of a project, which is the work of the project's root item, with the run of that work and the call
     /// of its round that asked for the thing. The engine names it from the call it carries out; no request can
@@ -202,9 +210,13 @@ impl Actor {
         matches!(self, Self::Architect { project: maker, .. } if maker == project)
     }
 
-    /// Whether this actor can release a pause reserved for the owner.
-    pub fn can_release_owner_pause(&self) -> bool {
+    /// Only these actors can release a stopped exchange or a pause reserved for the owner.
+    pub fn is_owner_or_overseer(&self) -> bool {
         matches!(self, Self::Owner) || matches!(self, Self::Session(name) if name == OVERSEER)
+    }
+
+    pub fn can_release_owner_pause(&self) -> bool {
+        self.is_owner_or_overseer()
     }
 
     /// Whether this actor can withdraw a marked request made by the recorded actor.
@@ -577,6 +589,7 @@ impl Work {
             .chain(read.of(&r.questions).iter().map(|e| e.at))
             .chain(read.of(&r.answers).iter().map(|e| e.at))
             .chain(read.of(&r.let_go).iter().map(|e| e.at))
+            .chain(read.of(&r.exchange_releases).iter().map(|e| e.at))
             .chain(read.of(&r.pauses).iter().map(|e| e.at))
             .chain(read.of(&r.owner_wait_withdrawals).iter().map(|e| e.at))
             .chain(read.of(&r.cancels).iter().copied())
@@ -1469,6 +1482,7 @@ mod tests {
         work.talked.push(Talked {
             at: Seq(6),
             n: 1,
+            to: talk::Who::Owner,
             who: talk::Who::Architect,
             after: 0,
             text: "Which goes first?".into(),
@@ -1476,7 +1490,7 @@ mod tests {
         });
         assert_eq!(work.tick(), Seq(7), "a message's place");
         assert_eq!(talk::latest(&work), 1);
-        assert_eq!(talk::Who::Architect.other(), talk::Who::Owner);
+        assert_eq!(work.talked[0].to, talk::Who::Owner);
     }
 
     // A build with debug assertions holds the next place, read from the last entry of each list, to the one after the
@@ -1491,6 +1505,7 @@ mod tests {
             work.talked.push(Talked {
                 at: Seq(at),
                 n: 1,
+                to: talk::Who::Owner,
                 who: talk::Who::Architect,
                 after: 0,
                 text: "Which goes first?".into(),

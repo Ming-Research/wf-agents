@@ -15,7 +15,7 @@ Going against a principle or a decision is no fault where `plan_owner` says that
 In the why of `tree_ok`, say what you found, or none. Write everything the writer must deal with in `tree_review`, all
 at once. If `tree_ok` is yes, leave `tree_review` out of your return. Leave out anything you are not sure of.
 '''
-watches = ["plan", "tree_review"]
+watches = ["plan", "tree_review", "plan_reviewer_owner_messages", "plan_reviewer_agent_messages"]
 reads = ["background", "tree", "tree_entries"]
 outputs = ["tree_review", "tree_ok"]
 must_write = ["tree_ok"]
@@ -27,6 +27,8 @@ tree_review = """Where the writer answered an earlier point in `tree_review`, ac
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest.
 [kinds]
+plan_reviewer_owner_messages = { new_entries = 3 }
+plan_reviewer_agent_messages = { new_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.

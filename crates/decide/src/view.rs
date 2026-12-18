@@ -474,18 +474,6 @@ pub fn latest_holding(records: &Records, block: &BlockId, through: Seq) -> Optio
     })
 }
 
-/// The place of the block's version of this number, its position among the block's versions counted from one, as a
-/// page of them numbers it ([`version_page`]): read through the records' index. None where the block has no version of
-/// that number.
-pub fn place_of_number(records: &Records, block: &BlockId, number: u64) -> Option<Seq> {
-    // default: a number past what this machine counts is past every version, as the documented none says.
-    let k = usize::try_from(number.checked_sub(1)?).ok()?;
-    records.with_index(|index, _, _| {
-        crate::index::count_entries(1);
-        index.version_places(block, None).get(k).map(|v| v.at)
-    })
-}
-
 /// The version the write at this position of the records' list of writes wrote, as [`ruled_versions_of_blocks`] gives
 /// it where the flow is given, else as [`versions_of_blocks`] does: named by the write, read through the records'
 /// index with its meaning read back, not from every version of its block. None where there is no such write.

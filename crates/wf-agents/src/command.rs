@@ -432,13 +432,13 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says something in an item's talk, as the architect, with a work that goes on or none: what it answers is what the
-    /// message says it read, up to the message numbered `--after`, which is the latest the architect has read with
-    /// `wf-agents talk`; a message the owner said after that stays unanswered, as `wf-agents talks` and `wf-agents wait`
-    /// say. The talk is the owner's and the architect's alone: no agent is given it and no cell reads it. Its message
-    /// has the next number, and is new to the owner where the owner follows the item.
+    /// Send one message on the architect's side. Only the recipient is notified. Other participants can
+    /// read the conversation in the item. The owner can receive messages even after work ends.
     TalkSay {
         item: u64,
+        /// The owner (owner) or the name of one receiving line of this item.
+        #[arg(long)]
+        to: String,
         /// The number of the latest message of the talk the architect has read, none (0) where it has read none.
         #[arg(long)]
         after: u64,
@@ -761,6 +761,16 @@ pub(super) enum Command {
         /// takes.
         #[arg(long = "for", value_name = "SECONDS")]
         longest: Option<u64>,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Lets one stopped exchange continue. Only the owner or overseer may do so.
+    /// Use the sender, receiving line and pending input version shown by `wf-agents show`.
+    ReleaseExchange {
+        work: u64,
+        sender: String,
+        recipient: String,
+        version: u64,
         #[command(flatten)]
         at: At,
     },

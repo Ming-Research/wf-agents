@@ -52,11 +52,12 @@ struct Drawn {
     waits: bool,
 }
 
-/// What `write` watches that runs its round: what people asked for, and its words where the owner spoke.
+/// What `write` watches that runs its round: what people asked for, and its line's owner messages where the owner
+/// spoke.
 fn ran(spoken: bool) -> Vec<(&'static str, &'static str)> {
     let mut ran = vec![("request", "request")];
     if spoken {
-        ran.push(("write_words", "write_words"));
+        ran.push(("engineer_owner_messages", "engineer_owner_messages"));
     }
     ran
 }
@@ -96,14 +97,11 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
     let mut writes = Vec::new();
     let mut handed: Vec<&str> = Vec::new();
     // Whether the return writes a block in a shape it takes, with a meaning of its own: the plan over its version before
-    // unless it is named as unchanged, and the choice and the cell's own words, which have none before.
+    // unless it is named as unchanged, and the choice, which has none before.
     let mut new_meaning = false;
     let mut waits = false;
     let mut misshapen = false;
     let mut asked: Vec<&'static str> = Vec::new();
-    // Whether the return only answers the owner: it deals with the cell's words alone, writes nothing else of the cell's
-    // and asks nothing, so that it owes nothing the cell must write (design document `data-and-context`, 35).
-    let mut answers_alone = false;
     if with_outcome {
         let mut outcome = Map::new();
         let mut names: Vec<&str> = Vec::new();
@@ -164,7 +162,7 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
         // A name the cell is given that did not run its round, and a name given twice, change nothing: neither is
         // sent back, and what the run finishes with names each block that ran the round once.
         if !spoken && rng.chance(10) {
-            names.push("write_words");
+            names.push("engineer_owner_messages");
         }
         let first = ran(spoken).into_iter().find(|(name, _)| names.contains(name));
         if let Some((name, _)) = first
@@ -252,25 +250,15 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
         if !outputs.contains_key("plan") && rng.chance(8) {
             unchanged.push("plan");
         }
-        // A cell's answer to the owner is a block it writes, its own words, which its run makes its answer in the words
-        // of their file as it finishes. A return that deals with the owner's words answers them there; the words that
-        // did not run the round are not dealt with.
-        let speaks = dealt_with.contains(&BlockId::from("write_words"));
-        if (speaks && (clean || rng.chance(80))) || rng.chance(20) {
-            outputs.insert("write_words".into(), json!("By first name."));
-            new_meaning = true;
-            writes.push((
-                "write_words".into(),
-                "An agent:\n\nBy first name.".to_string(),
-                None,
-                false,
-            ));
-        } else if speaks {
-            faults.push(Unmet::NotAnswered {
-                name: "write_words".to_string(),
+        // The line's owner messages are no block the cell writes: a return that writes them is sent back, as for any
+        // block not among its outputs. A reply to the owner is the line's message in the item's conversation, which the
+        // driver holds the return to, not the reading or the run's check.
+        if !clean && rng.chance(5) {
+            outputs.insert("engineer_owner_messages".into(), json!("By first name."));
+            faults.push(Unmet::NotAnOutput {
+                block: "engineer_owner_messages".into(),
             });
         }
-        answers_alone = dealt_with == [BlockId::from("write_words")] && handed.is_empty() && questions.is_empty();
         // The work's questions are a block it writes, which the engine keeps as questions of their own.
         if !questions.is_empty() {
             outputs.insert("write_questions".into(), Value::Array(questions));
@@ -293,7 +281,8 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
     if asks == 0 && dealt_with.is_empty() && !waits && new_meaning {
         faults.push(Unmet::DealtWithNothing);
     }
-    if asks == 0 && !waits && !handed.contains(&"ok") && !misshapen && !answers_alone {
+    // A round run by what people asked for as well as by the owner's messages keeps every block its cell must write.
+    if asks == 0 && !waits && !handed.contains(&"ok") && !misshapen {
         faults.push(Unmet::NotHandedIn { block: "ok".into() });
     }
     Drawn {
@@ -307,18 +296,11 @@ fn draw(rng: &mut Rng, spoken: bool, clean: bool) -> Drawn {
     }
 }
 
-/// A work of the small flow whose cell `write` is entered, run by what people asked for and, where `spoken`, by the
-/// owner's words: they are written while the work is paused, so that both run its first run. Gives the work and the
-/// run.
+/// A work of the small flow whose cell `write` is entered, run by what people asked for and, where `spoken`, by its
+/// line's owner messages as well: the owner speaks to the line while the round is under way, and the message is put into
+/// it, as the engine and the round's carrier do. Gives the work and the run.
 fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     let mut work = Work::default();
-    let written = |block: &str| Event::Wrote {
-        block: block.into(),
-        by: Outsider::Person,
-        content: "Greet the user.".to_string(),
-        matters: true,
-        value: None,
-    };
     let mut effects = Vec::new();
     for event in [
         Event::Paused {
@@ -328,7 +310,13 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
             batch: None,
             waits_on_owner: false,
         },
-        written("request"),
+        Event::Wrote {
+            block: "request".into(),
+            by: Outsider::Person,
+            content: "Greet the user.".to_string(),
+            matters: true,
+            value: None,
+        },
     ] {
         effects.extend(handle(flow, &mut work, Time(0).into(), event).expect("the loop takes it"));
     }
@@ -340,22 +328,10 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
         matters: true,
         value: None,
         said_to: None,
+        exchange: None,
         empty: false,
         at,
     });
-    if spoken {
-        // The owner's words, as the engine writes them as the owner speaks to the cell: a version of its words.
-        let at = work.tick();
-        work.records.push_written(Written {
-            block: "write_words".into(),
-            by: Outsider::Outside,
-            matters: true,
-            value: None,
-            said_to: None,
-            empty: false,
-            at,
-        });
-    }
     effects.extend(handle(flow, &mut work, Time(0).into(), Event::Resumed).expect("the loop takes it"));
     let run = (effects.iter())
         .find_map(|e| match e {
@@ -363,6 +339,24 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
             _ => None,
         })
         .expect("the cell is entered");
+    if spoken {
+        // A line's messages reach a cell of it that has run, so the owner speaks to the line once the round began.
+        let said = Event::Talked {
+            who: work::talk::Who::Owner,
+            to: work::talk::Who::Line("engineer".to_string()),
+            after: 0,
+            text: "Greet them by first name.".to_string(),
+        };
+        let effects = handle(flow, &mut work, Time(0).into(), said).expect("the loop takes it");
+        let versions = (effects.iter())
+            .find_map(|e| match e {
+                Effect::Tell { run: r, telling } if *r == run => Some(telling.versions.clone()),
+                _ => None,
+            })
+            .expect("the owner's message is put into the round under way");
+        let heard = Event::SaidToRound { run, versions };
+        handle(flow, &mut work, Time(0).into(), heard).expect("the loop takes it");
+    }
     (work, run)
 }
 
@@ -390,7 +384,7 @@ fn sorted(unmet: &[Unmet]) -> Vec<String> {
 fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_with_what_it_said() {
     let flow = flow();
     let words = beside();
-    // The work as it is entered, made once without the owner's words and once with them: each draw begins from a copy.
+    // The work as it is entered, made once without the owner's message and once with it: each draw begins from a copy.
     let begun = [entered(&flow, false), entered(&flow, true)];
     let mut rng = Rng(0x5EED_0001);
     for i in 0..DRAWS {
@@ -451,7 +445,7 @@ fn a_return_the_form_and_its_cell_allow_is_never_sent_back_and_its_run_finishes_
 fn a_return_with_faults_is_sent_back_at_once_naming_each_of_them_and_nothing_else() {
     let flow = flow();
     let words = beside();
-    // The work as it is entered, made once without the owner's words and once with them: each draw begins from a copy.
+    // The work as it is entered, made once without the owner's message and once with it: each draw begins from a copy.
     let begun = [entered(&flow, false), entered(&flow, true)];
     let mut rng = Rng(0x5EED_0002);
     let mut sent_back = 0;

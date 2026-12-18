@@ -137,6 +137,7 @@ pub(crate) struct Index {
     did: SharedMap<RunId, RunDid>,
     /// Every cell a start, a letting go or a question names.
     cells: BTreeMap<CellId, CellAt>,
+    exchange_releases: BTreeMap<crate::Exchange, SharedVec<Seq>>,
     /// Every block that has a version.
     blocks: BTreeMap<BlockId, BlockAt>,
     /// Every halt the halts, results and holdings name.
@@ -209,6 +210,7 @@ impl Copies for Index {
             runs,
             did,
             cells,
+            exchange_releases,
             blocks,
             halts,
             open_halts,
@@ -227,6 +229,7 @@ impl Copies for Index {
         runs.copies()
             + did.copies()
             + cells.copies()
+            + exchange_releases.copies()
             + blocks.copies()
             + halts.copies()
             + open_halts.copies()
@@ -844,6 +847,14 @@ impl Index {
                 );
             }
         }
+        let mut releases: BTreeMap<crate::Exchange, Vec<Seq>> = BTreeMap::new();
+        for release in records.exchange_releases.tail_from(0) {
+            named(&mut releases, &release.wait.pair).push(release.at);
+        }
+        for (pair, mut places) in releases {
+            places.sort();
+            index.exchange_releases.insert(pair, places.into());
+        }
         let mut let_go: BTreeMap<CellId, Vec<Seq>> = BTreeMap::new();
         for l in records.let_go.tail_from(0) {
             named(&mut let_go, &l.cell).push(l.at);
@@ -996,6 +1007,7 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(r.questions.tail_from(0), |e| e.at)
         && in_order(r.answers.tail_from(0), |e| e.at)
         && in_order(r.let_go.tail_from(0), |e| e.at)
+        && in_order(r.exchange_releases.tail_from(0), |e| e.at)
         && in_order(r.pauses.tail_from(0), |e| e.at)
         && in_order(r.owner_wait_withdrawals.tail_from(0), |e| e.at)
         && in_order(r.cancels.tail_from(0), |at| *at)
@@ -1104,6 +1116,7 @@ impl PartialEq for Index {
             && self.runs == other.runs
             && self.did == other.did
             && alike_but_nothing(&self.cells, &other.cells, &CellAt::default())
+            && self.exchange_releases == other.exchange_releases
             && self.blocks == other.blocks
             && self.halts == other.halts
             && self.open_halts == other.open_halts
@@ -1177,6 +1190,7 @@ fn raw_of(records: &Records, write: WriteAt) -> Raw<'_> {
                 at: w.at,
                 by: None,
                 outsider: Some(w.by),
+                exchange: w.exchange.as_ref(),
                 matters: w.matters || w.by == Outsider::Person,
                 value: w.value.as_deref(),
                 empty: w.empty,
@@ -1189,6 +1203,7 @@ fn raw_of(records: &Records, write: WriteAt) -> Raw<'_> {
                 at: f.at,
                 by: Some(f.run),
                 outsider: None,
+                exchange: None,
                 matters: !w.meaning_unchanged,
                 value: w.value.as_deref(),
                 empty: w.empty,
@@ -1344,6 +1359,7 @@ pub(crate) struct Raw<'a> {
     pub(crate) by: Option<RunId>,
     /// Which of a person and the outside wrote it, where no run did.
     pub(crate) outsider: Option<Outsider>,
+    pub(crate) exchange: Option<&'a crate::Exchange>,
     /// Whether its writer said it changes the block's meaning: a person's write always does.
     pub(crate) matters: bool,
     pub(crate) value: Option<&'a str>,
@@ -1793,6 +1809,13 @@ impl<'a> Indexed<'a> {
         all.take(self.read_of(all, |at| *at))
     }
 
+    /// A release names the pair, independent of the cell that now takes the input.
+    pub(crate) fn exchange_release(&self, pair: &crate::Exchange) -> Option<Seq> {
+        self.note();
+        let all = self.index.exchange_releases.get(pair)?.all();
+        all.take(self.read_of(all, |at| *at)).last().copied()
+    }
+
     /// The place the owner last let the cell go on at.
     pub(crate) fn let_go(&self, cell: &CellId) -> Option<Seq> {
         self.lettings_go(cell).last().copied()
@@ -2131,6 +2154,7 @@ impl<'a> Indexed<'a> {
                 at: s.finish.at,
                 by: Some(s.finish.run),
                 outsider: None,
+                exchange: None,
                 matters: !w.meaning_unchanged,
                 value: w.value.as_deref(),
                 empty: w.empty,
@@ -2393,6 +2417,13 @@ impl<'a> Indexed<'a> {
     pub(crate) fn latest_pause(&self) -> Option<&'a Pause> {
         self.note();
         self.pauses_read().last().map(|&i| self.records.pauses.at(i))
+    }
+
+    /// Where the stretch of pauses that holds the work began, of those read: the earliest of the pauses read since the
+    /// latest letting on read, the list read back from the latest ([`Records::paused_since`]). None where the latest
+    /// read is a letting on, or none is read.
+    pub(crate) fn paused_since(&self) -> Option<Seq> {
+        self.pauses_back().take_while(|p| p.paused).last().map(|p| p.at)
     }
 
     /// The latest of the work's own lettings on that is read ([`own_letting_on`]): as the index keeps it, one entry,

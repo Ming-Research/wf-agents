@@ -13,7 +13,8 @@ use super::questions::{ASKED, asked, asking_cell, own};
 use super::*;
 
 /// A flow that never ends, as a project's architect's: a writer that the owner's request runs, on the line `main`, with
-/// questions and words of its own, and the block that says whether every question that stands has the owner's answer.
+/// questions of its own and its line's owner messages, and the block that says whether every question that stands has
+/// the owner's answer.
 fn endless() -> Compiled {
     let flow = r#"
         name = "endless"
@@ -45,7 +46,7 @@ fn endless() -> Compiled {
         cells: [("write".to_string(), write)].into(),
         files,
     };
-    let endless = compile(&source, &has(&["answer", "asked", "words"]))
+    let endless = compile(&source, &has(&["answer", "asked", "conversation"]))
         .unwrap_or_else(|faults| panic!("the definition does not compile: {}", test_support::short(&faults)));
     assert!(endless.flow.never_ends(), "no cell of it ends a work");
     endless
@@ -259,65 +260,51 @@ fn questions(w: &mut W) -> Reads {
     reads
 }
 
-/// A turn of words: the owner's words to the writer, which run it, and its answer in them.
+/// A turn of words: the owner's message to the writer's line, which runs it, and a return that deals with it.
 fn words(w: &mut W) -> Reads {
     let mut reads = Reads::new();
     let r = &mut reads;
     let said = Event::Said {
-        to: To::Cell("write".into()),
+        to: To::Line("main".into()),
         words: "Keep it short.".to_string(),
     };
-    let (spoken, ..) = round(&w.counted(r, "the owner's words", said));
-    let words = Handed {
-        block: "write_words".into(),
-        content: "Kept short.".to_string(),
-        matters: true,
-        value: None,
-    };
+    let (spoken, ..) = round(&w.counted(r, "the owner's message", said));
     let answers = Event::Returned {
         run: spoken,
-        came: Came::works(vec!["write_words".into()], vec![words]),
+        came: Came::works(vec!["main_owner_messages".into()], vec![]),
         spent: spent(1),
     };
-    w.counted(r, "a return that answers the owner's words", answers);
+    w.counted(r, "a return that deals with the owner's message", answers);
     reads
 }
 
 /// A turn of the talk: the owner's message in the item's talk, which follows the item, and the architect's answer; the
-/// owner's marks of the answer and of the writer's latest answer in its words, where it has one, each unread and then
-/// read; and the owner's clear of what is new.
+/// owner's marks of the answer, unread and then read; and the owner's clear of what is new.
 fn talk(w: &mut W) -> Reads {
     let mut reads = Reads::new();
     let r = &mut reads;
     let latest = work::talk::latest(&w.work);
     let said = Event::Talked {
+        to: work::talk::Who::Architect,
         who: work::talk::Who::Owner,
         after: latest,
         text: "Is it written?".to_string(),
     };
     w.counted(r, "the owner's message in the talk", said);
     let answer = Event::Talked {
+        to: work::talk::Who::Owner,
         who: work::talk::Who::Architect,
         after: latest + 1,
         text: "It is.".to_string(),
     };
     w.counted(r, "the architect's answer in the talk", answer);
-    // The writer's latest answer in its words, where it answered: of a history that has had none, the talk alone.
-    let reply = (w.work.records.finished.iter().rev())
-        .find(|f| f.writes.iter().any(|w| w.block.as_str() == "write_words"))
-        .map(|f| decide::Heard::Reply {
-            block: "write_words".into(),
-            at: f.at,
-        });
-    let messages = std::iter::once(decide::Heard::Talk { n: latest + 2 }).chain(reply);
-    for of in messages {
-        let unread = Event::Marked {
-            of: of.clone(),
-            read: false,
-        };
-        w.counted(r, "a message marked unread", unread);
-        w.counted(r, "a message marked read", Event::Marked { of, read: true });
-    }
+    let of = decide::Heard::Talk { n: latest + 2 };
+    let unread = Event::Marked {
+        of: of.clone(),
+        read: false,
+    };
+    w.counted(r, "a message marked unread", unread);
+    w.counted(r, "a message marked read", Event::Marked { of, read: true });
     let cleared = Event::Cleared {
         upto: Seq(w.work.tick().0 - 1),
     };
@@ -325,8 +312,7 @@ fn talk(w: &mut W) -> Reads {
     reads
 }
 
-/// Each kind of turn, in the order a history of every kind takes them: the words last, so that each turn of the talk
-/// that is measured marks an answer in the words that no turn marked before.
+/// Each kind of turn, in the order a history of every kind takes them: the owner's message to the line last.
 const KINDS: [fn(&mut W) -> Reads; 6] = [rounds, pauses, calls, questions, talk, words];
 
 /// The entries read for each thing taken in two turns of the kind at this position of [`KINDS`]: one after a history of
@@ -394,17 +380,17 @@ fn a_question_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
     assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }
 
-// The owner's words and the writer's answer in them. Fails where the run of the writer's round under way is found by a
-// scan of every start.
+// The owner's message to the writer's line and the return that deals with it. Fails where the run of the writer's round
+// under way is found by a scan of every start.
 #[test]
-fn the_owners_words_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
+fn the_owners_message_to_a_line_reads_as_many_entries_of_a_long_history_as_of_a_short_one() {
     let (before, after) = alike(5);
     assert_eq!(after, before, "entries read after a turn of every kind and before it");
 }
 
-// The owner's message in the talk and the architect's answer, the owner's marks of a message of the talk and of a reply
-// in the writer's words, and the owner's clear. Fails where the message marked is looked for among every message of the
-// talk or every finish, or whether it is read among every mark or clear, or a clear is held to every clear before it.
+// The owner's message in the talk and the architect's answer, the owner's marks of a message of the talk, and the
+// owner's clear. Fails where the message marked is looked for among every message of the talk, or whether it is read
+// among every mark or clear, or a clear is held to every clear before it.
 #[test]
 fn the_talk_and_its_marks_read_as_many_entries_of_a_long_history_as_of_a_short_one() {
     let (before, after) = alike(4);

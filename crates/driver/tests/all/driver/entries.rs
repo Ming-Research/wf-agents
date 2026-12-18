@@ -98,6 +98,11 @@ pub(super) fn entries(h: &H, work: WorkNumber, block: &str) -> Vec<String> {
 /// The owner, or the architect, says this in the item's talk, having read it up to the message numbered `after`.
 fn said(who: Side, after: u64, text: &str) -> Event {
     Event::Talked {
+        to: if who == work::talk::Who::Owner {
+            work::talk::Who::Architect
+        } else {
+            work::talk::Who::Owner
+        },
         who,
         after,
         text: text.to_string(),
@@ -320,6 +325,29 @@ fn a_store_failing_at_the_owners_messages_entry_keeps_neither_it_nor_the_message
         on: false,
     };
     a_stop_between_the_owners_message_and_its_entry_keeps_nothing(plan, vec![Op::Save, Op::Save]);
+}
+
+#[test]
+fn a_line_message_only_notifies_the_architect_when_addressed_to_the_architect() {
+    let mut h = H::with(vec![keeper(), short()]);
+    let (_, architect) = h.add(root(PROJECT));
+    let (item, work) = h.add(new_item("a", &[], "short"));
+    let tell = |to| Event::Talked {
+        who: Side::Line("engineer".into()),
+        to,
+        text: "Check the premises.".into(),
+        after: 0,
+    };
+    h.on(work, tell(Side::Owner));
+    assert!(entries(&h, architect, "talks").is_empty());
+    h.on(work, tell(Side::Architect));
+    let notes = entries(&h, architect, "talks");
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("engineer") && notes[0].contains("message 2") && notes[0].contains(&item.to_string()),
+        "{notes:?}"
+    );
+    assert!(!notes[0].contains("Check the premises."));
 }
 
 // The notice save fails after the item save. Reopening must show the open question, the pause and no cancel. One

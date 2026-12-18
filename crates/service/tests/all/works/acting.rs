@@ -347,7 +347,7 @@ async fn a_second_batch_in_one_return_is_refused_and_makes_nothing() {
 async fn a_request_that_cannot_be_read_says_each_fault_and_makes_nothing() {
     let batch = concat!(
         r##"{"why": "Tidy.", "acts": [{"add": "Greet the user", "flow": "trial", "under": ["#1"]}, "##,
-        r##"{"pause": "b", "until": "Wait."}, {"resume": "#1", "follow": "#1"}, {"talk": "#1", "text": "Hello."}]}"##,
+        r##"{"pause": "b", "until": "Wait."}, {"resume": "#1", "follow": "#1"}, {"talk": "#1", "to": "owner", "text": "Hello."}]}"##,
     );
     let mut trial = trial(script_asking(&act(batch)), None);
     let work = root(&mut trial);
@@ -643,4 +643,98 @@ async fn a_close_cut_off_by_a_stop_is_made_once_and_the_call_answered_after_the_
             .is_empty(),
         "the batch waits once its call is answered"
     );
+}
+
+// In an ordinary work the sender comes from the run, and its own item is the
+// only one it can address. The build's one round makes every call asked, and the
+// loop stops once each has its result, given in the order they were asked.
+async fn sent_by_a_line(inputs: &[&str]) -> (Trial, WorkNumber, Vec<String>) {
+    let requests = (inputs.iter())
+        .map(|input| format!("{{ tool = \"conversation\", input = '{input}' }}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let text = trial_script_text().replace(r#"{ tool = "ci", input = "the work's branch" }"#, &requests);
+    assert!(text.contains(&requests));
+    let script = Script::read(&text).expect("the build asks for messages");
+    let forks = Forks {
+        acting: Some(acting()),
+        not_kept: ["conversation".to_owned()].into(),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script, (None, None), Scripted::halts(), forks);
+    let root = add_root(&mut trial);
+    let (_, work) = trial.add("First item", &[]);
+    let write = |text: &str| Act::Talk {
+        to: work::talk::Who::Architect,
+        after: 0,
+        text: text.to_string(),
+    };
+    trial.act(root, write("A different item.")).expect("root message");
+    trial.act(work, write("Guidance for this item.")).expect("item message");
+    trial.act(work, Act::Resume { why: None }).expect("start the build");
+    loop {
+        let calls = calls_of(&trial.work(work), "conversation");
+        if calls.len() == inputs.len() && calls.iter().all(|(_, result)| result.is_some()) {
+            let results = calls.into_iter().filter_map(|(_, result)| result).collect();
+            return (trial, work, results);
+        }
+        if trial.owners_call(work).is_some() {
+            trial.let_go_on(work);
+        } else {
+            assert!(trial.step().await.is_some(), "the build never received its results");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_item_line_sends_as_itself_and_a_restart_keeps_one_send_and_its_result() {
+    use work::talk::Who;
+    let (mut trial, work, results) = sent_by_a_line(&[r#"{"to":"owner","text":"A note from the build."}"#]).await;
+    let result = &results[0];
+    assert!(result.contains("message 2"), "{result}");
+    for restart in [true, false] {
+        let stored = trial.work(work);
+        assert_eq!(stored.talked.len(), 2);
+        let sent = &stored.talked[1];
+        assert_eq!((&sent.who, &sent.to), (&Who::Line("engineer".into()), &Who::Owner));
+        assert_eq!(
+            sent.after, 0,
+            "a message with nothing to answer claimed to answer the owner"
+        );
+        assert_eq!(sent.text, "A note from the build.");
+        let call = calls_of(&stored, "conversation")[0].0;
+        let actor = &stored.acted_for(sent.at).expect("a run made the request").by;
+        let actor = serde_json::to_value(actor).expect("the recorded actor");
+        assert_eq!(actor["Line"]["work"], work.0);
+        assert_eq!(actor["Line"]["call"], call.0);
+        assert_eq!(stored.results[&call].as_ref(), result.as_str());
+        if restart {
+            trial.restart();
+        }
+    }
+}
+
+// One round reads the talk and makes three requests a line may not make: of another item, as another sender, and to
+// its own line. Each is refused alone, and none says anything of the other item.
+#[tokio::test(start_paused = true)]
+async fn a_work_line_can_read_its_items_talk_but_cannot_name_another_item_or_sender() {
+    let (trial, work, results) = sent_by_a_line(&[
+        r#"{"before":0}"#,
+        r#"{"item":1,"before":0}"#,
+        r#"{"from":"architect","to":"owner","text":"Forward this."}"#,
+        r#"{"to":"engineer","text":"Wake myself."}"#,
+    ])
+    .await;
+    let [page, refusals @ ..] = results.as_slice() else {
+        panic!("every call has its result: {results:?}")
+    };
+    assert!(page.contains("Guidance for this item."), "{page}");
+    assert!(page.contains("owner") && page.contains("architect"), "{page}");
+    assert!(!page.contains("A different item."), "{page}");
+    assert_eq!(refusals.len(), 3);
+    for refusal in refusals {
+        assert!(refusal.contains("refused"), "{refusal}");
+        assert!(!refusal.contains("A different item."), "{refusal}");
+    }
+    assert_eq!(trial.work(work).talked.len(), 1);
 }

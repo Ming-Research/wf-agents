@@ -42,7 +42,7 @@ A main dependent that reaches the item through another dependent is moved by the
 - replaced: Counting a cancelled item as a step of a way, so that an open item reached only through it went round and stayed under it, was on main; the architect changed it for the owner, because an item that has ended waits for nothing, and what it keeps must not block how open items are drawn.
 
 ### decision a-blue-number-counts-the-messages-not-read
-The console tab, each project and each card show one blue number, the messages of the conversation not read; what is new in an item's card is lit in its window and marked nowhere on the tree.
+The console tab, each project and each card show one blue number, the messages to the owner not read; what is new in an item's card is lit in its window and marked nowhere on the tree.
 - replaced: One blue number counting what is new in an item, its card's changed sections and its conversation together, with a mark on the card where something was new, was on main; the owner changed it, because the two were mixed and the number counted what is new, not what the owner has not read.
 
 ### decision m-and-m-walk-the-messages-not-read
@@ -65,23 +65,25 @@ A section new to the owner is told by the word New in its head, a text in a fram
 The item window has no section of a work's lots: the line of what the work does now names the works it waits with, and its time bar says the lot a block lay in.
 - replaced: A section Lots in the item window, with the lot the work is in now and a table of each verdict and each work's share, was on main; the owner changed it, because the owner does nothing with it, and the line of what the work does now, its history and the time bar already say it.
 
-### decision a-quote-goes-into-the-box-the-press-finds
-Quote puts a passage into Agents' box where drawn, else the talk's box; Discuss into its cell's words box where drawn, else as Quote. If that box goes, it moves to the talk's box and stays.
-- rejected: an agent proposed quoting into the talk's box, to the architect, also where Agents draws its box; the architect rejected it for the owner, because a quote in Agents' box matches what Quote does now, and the box of a cell is the quickest way to give it feedback.
-- rejected: an agent proposed that a quote stay where it was while its box is not drawn, hidden, and show again when the box returns; the architect rejected it for the owner, because a hidden quote cannot be seen or found, and the talk's box always shows it.
+### decision an-item-has-one-draft-with-one-chosen-recipient
+An item's window has one draft, sent to one recipient the owner chooses; a recipient that goes or refuses leaves the draft and its quote, says why, and waits for a new choice.
+- replaced: A box for Agents, one for each cell's words and one for the talk, a quote moving to the talk's box when its own went, was on main; the owner changed it, because the conversation is one, and moving words meant for a line to the architect sends them to another role unasked.
 - rejected: an agent proposed that a quote be removed when its box is no longer drawn; the architect rejected it for the owner, because a quote the owner chose must not vanish without a word.
-- replaced: Quoting into Agents' box only, which did nothing where Agents draws no box, was on main; the architect changed it for the owner, because on an architect's item the Quote button then did nothing.
+
+### decision a-quote-goes-into-the-item-draft
+Quote puts a passage into the item's draft and keeps its recipient; Discuss also selects the line that asked, where it can receive, and only prepares the draft, answering nothing.
+- replaced: Quote into Agents' box where drawn, else the talk's, and Discuss into its cell's words box, was on main; the owner changed it, because the item has one draft, whose recipient the owner chooses.
 
 ### decision a-quoted-passage-is-kept-with-its-item
-The browser keeps a quote with its item and box until replacement, removal or an accepted send, which can also clear a later quote another tab saved with the same text and box.
+The browser keeps a quote with its item's draft until replacement, removal or an accepted send, which can also clear a later quote another tab saved with the same text.
 - rejected: an agent proposed that a quote be lost when the owner leaves the item, while the words typed in the box are kept; the architect rejected it for the owner, because a kept quote is not chosen and quoted again on return, the cost being one more copy kept in the browser for each item.
 - rejected: an agent proposed keeping only a quote's text, and putting it in the box the rules give on return; the owner rejected it, because the owner sees on return what was there on leaving, and a quote in another box would have to be found.
 - rejected: an agent proposed storing an identifier for each quote; the architect rejected it for the owner, because keeping only the text and box was worth having to select the same passage again when that later quote is cleared.
 
-### decision the-quote-button-says-the-box-it-goes-into
-Pointing at the Quote button says which box the passage goes into: Agents, or the talk with the architect.
+### decision the-quote-button-says-what-it-does-to-the-draft
+Pointing at Quote says that the passage goes into the item draft and keeps its recipient; pointing at Discuss says that it also selects the line that asked, where that line can receive.
 - rejected: an agent proposed a Quote button with no words, so that the owner learns the box only once the passage is quoted; the architect rejected it for the owner, because a control says what it does when pointed at, and the words cost little.
 
 ### decision an-item-holds-one-quote
-An item holds one quote at a time, and Quote or Discuss replaces it without notice even when the new quote goes into another box.
+An item holds one quote at a time, and Quote or Discuss replaces it without notice.
 - rejected: an agent proposed several quotes in one box, each with its own mark, all sent with the words; the architect rejected it for the owner, because the box holds one passage, which the owner sees and which is what is sent, and several would make the box and the sent message longer.

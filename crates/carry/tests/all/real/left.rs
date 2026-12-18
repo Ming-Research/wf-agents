@@ -276,7 +276,7 @@ async fn words_the_hook_gave_a_try_its_engine_did_not_see_end_are_put_into_its_r
 
     real.restart();
     let put = |real: &Real| {
-        (real.work(work).records.put_in.iter()).any(|p| p.run == build && p.block.as_str() == "build_words")
+        (real.work(work).records.put_in.iter()).any(|p| p.run == build && p.block.as_str() == "engineer_owner_messages")
     };
     real.until(|real| put(real) || real.failures == 1).await;
     assert!(put(&real), "the words the hook gave are not put into the round");
@@ -319,7 +319,8 @@ async fn words_the_hook_gave_a_try_whose_round_is_stopped_after_its_engine_ended
     // Started again, the stop finds nothing held, and ends the round with what its hook gave.
     real.restart();
     real.until(|real| real.ended_rounds(work, build)).await;
-    let put = (real.work(work).records.put_in.iter()).any(|p| p.run == build && p.block.as_str() == "build_words");
+    let put = (real.work(work).records.put_in.iter())
+        .any(|p| p.run == build && p.block.as_str() == "engineer_owner_messages");
     assert!(put, "the words the hook gave are not put into the stopped round");
 }
 

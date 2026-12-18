@@ -2093,6 +2093,8 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     UnexplainedExpected: labels.expectedValueEditUnexplained,
     NothingBut: labels.extraOutputs,
     NotAnswered: labels.answerMissing,
+    OwnerMessage: labels.answerMissing,
+    NotReplied: labels.answerMissing,
     TooManyRequests: labels.tooManyToolRequests,
     TreeUnchanged: labels.treeUnchanged,
     UnchangedNotWritten: labels.unwrittenOutput,

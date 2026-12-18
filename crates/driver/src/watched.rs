@@ -225,6 +225,7 @@ pub(crate) enum WaitKey {
     ItemQuestion(u64),
     RunLimit(HaltId),
     CellLimit(CellId, usize),
+    Exchange(decide::ExchangeWait),
     Paused(Seq),
     /// A pause a person made for the owner to decide.
     Decides(Seq),
@@ -238,6 +239,10 @@ impl WaitKey {
             Self::Question(at) => format!("question/{}", at.0),
             Self::ItemQuestion(message) => format!("item-question/{message}"),
             Self::RunLimit(halt) => format!("run-limit/{}", halt.0),
+            Self::Exchange(wait) => format!(
+                "exchange/{}/{}/{}",
+                wait.pair.sender, wait.pair.recipient, wait.version.0
+            ),
             Self::CellLimit(cell, passed) => format!("cell-limit/{cell}/{passed}"),
             Self::Paused(at) => format!("pause/{}", at.0),
             Self::Decides(pause) => return owner::OwnerPauseRef { item, pause: *pause }.to_string(),
@@ -657,7 +662,149 @@ impl WaitQueue {
     }
 }
 
+/// An owner request in the bounded input of one architect run.
+pub(crate) struct OwnerMessage {
+    pub(crate) item: ItemNumber,
+    pub(crate) number: u64,
+    block: BlockId,
+}
+
 impl Driver {
+    /// Read the prefix as of the issuing run. A later run may take more entries,
+    /// even among calls of the same cell, and an explicit page read takes none.
+    pub(crate) fn owner_messages_given(&self, work: WorkNumber, run: RunId) -> Vec<OwnerMessage> {
+        let Some(held) = self.works.get(&work).filter(|held| held.on.stands_at_root()) else {
+            return Vec::new();
+        };
+        let records = &held.work.records;
+        let Some(start) = records.started_of(run) else {
+            return Vec::new();
+        };
+        let Some(place) = held.flow.flow.place(&start.cell) else {
+            return Vec::new();
+        };
+        let mut owner_messages = Vec::new();
+        for input in &held.flow.cells[place].given {
+            let block = &held.flow.blocks[&input.block];
+            if block.writers.outside.as_deref() != Some(crate::entries::TALKS)
+                || !matches!(input.kind, flow::InputKind::NewEntries(_))
+            {
+                continue;
+            }
+            let Some(&Some(through)) = start.basis.get(&input.block) else {
+                continue;
+            };
+            let consumed = decide::view::consumed_version_before(records, &start.cell, &input.block, start.at);
+            // default: without a previous receipt the slice starts before the first entry.
+            let from = consumed.unwrap_or_default();
+            for text in Self::entry_texts(held, &input.block, from, through) {
+                if let Some(item) = block.item_named(text).and_then(ItemNumber::from_written)
+                    && let Some(number) = crate::entries::talk_number(block, text)
+                    && let Some(target) = self.held_of(item)
+                    && target.item.project == held.item.project
+                    && let Some(message) = work::talk::message(&target.work, number)
+                    && message.who == work::talk::Who::Owner
+                    && message.to == work::talk::Who::Architect
+                {
+                    owner_messages.push(OwnerMessage {
+                        item,
+                        number,
+                        block: input.block.clone(),
+                    });
+                }
+            }
+        }
+        owner_messages
+    }
+
+    /// Of a run of a cell that takes its line's owner messages, where the return names them as dealt with, or where the
+    /// run began while the work is paused and the return asks for no call: the latest the run was given, where the line
+    /// has not replied to it. A run that began during the pause is there to reply, and its return is taken only once it
+    /// has, whatever it names (decision a-paused-work-holds-an-answer-and-answers-messages). None of a run of no such
+    /// cell.
+    fn unreplied_line_messages(
+        &self,
+        work: WorkNumber,
+        run: RunId,
+        names: &[BlockId],
+        asks: bool,
+    ) -> Option<Vec<Unmet>> {
+        let held = self.works.get(&work).filter(|held| !held.on.stands_at_root())?;
+        let records = &held.work.records;
+        let started = records.started_of(run)?;
+        let block = held.flow.flow.line_input(&started.cell, true)?;
+        let spec = &held.flow.cells[held.flow.flow.place(&started.cell)?];
+        let line = spec.line.as_ref()?;
+        let named = names.iter().find(|name| {
+            *name == block || (spec.watches.iter()).any(|w| w.name == name.as_str() && w.blocks.contains(block))
+        });
+        let paused = decide::began_while_paused(records.paused_since(), started.at);
+        let name = named.or((paused && !asks).then_some(block));
+        let (Some(name), Some(given)) = (name, records.told(started, block, None)) else {
+            return Some(Vec::new());
+        };
+        if engine::spoken::replied_through(&held.work, block, line) >= Some(given) {
+            return Some(Vec::new());
+        }
+        // default: a version the records hold names its message; one that cannot be read is still owed, by its place.
+        let message = engine::spoken::named(&held.work, block, given).unwrap_or_else(|_| format!("@{}", given.0));
+        Some(vec![Unmet::NotReplied {
+            block: name.clone(),
+            reference: format!("{}/{message}", held.item.number),
+        }])
+    }
+
+    /// The owner's messages a return names as dealt with that are owed a reply: of the architect's, each it was given
+    /// that its committed answers do not cover; of a line's, the latest it was given where the line's replies do not
+    /// cover it ([`engine::spoken::replied_through`]).
+    pub(crate) fn unanswered_owner_messages(
+        &self,
+        work: WorkNumber,
+        run: RunId,
+        dealt_with: Option<&[BlockId]>,
+        asks: bool,
+    ) -> Vec<Unmet> {
+        // default: a return that says nothing of what it dealt with, as one that asks for calls, names no message.
+        let names = dealt_with.unwrap_or_default();
+        if let Some(unreplied) = self.unreplied_line_messages(work, run, names, asks) {
+            return unreplied;
+        }
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let owner_messages = self.owner_messages_given(work, run);
+        if owner_messages.is_empty() {
+            return Vec::new();
+        }
+        let held = &self.works[&work];
+        let cell = &held
+            .work
+            .records
+            .started_of(run)
+            .expect("owner messages belong to a started run")
+            .cell;
+        let spec = &held.flow.cells[held
+            .flow
+            .flow
+            .place(cell)
+            .expect("owner messages belong to a cell of this flow")];
+        owner_messages
+            .into_iter()
+            .filter_map(|owner_message| {
+                let name = names.iter().find(|name| {
+                    spec.watches
+                        .iter()
+                        .any(|watch| watch.name == name.as_str() && watch.blocks.contains(&owner_message.block))
+                })?;
+                let target = self.held_of(owner_message.item)?;
+                (target.words.architect_answered < owner_message.number).then(|| Unmet::OwnerMessage {
+                    block: name.clone(),
+                    reference: format!("{}/{}", owner_message.item, owner_message.number),
+                })
+            })
+            .collect()
+    }
+
     /// Opens the scope of the store that a call of the driver keeps what it does in, together with the entries of what
     /// happened that it causes, where a project is watched, and takes who makes the call: gives whether a scope was
     /// opened, which [`Driver::close_watch`] is then given. Fails where the driver is stopped, or stops as the store
@@ -964,7 +1111,7 @@ impl Driver {
     /// project's root.
     fn waits_given(&self, work: WorkNumber, run: RunId) -> Option<(BlockId, Seq, GivenWaits)> {
         let (held, block, from, through) = self.wait_slice(work, run)?;
-        let waits = Self::wait_texts(held, &block, from, through)
+        let waits = Self::entry_texts(held, &block, from, through)
             .filter_map(|text| {
                 let reference = text.lines().next()?;
                 let (item, _) = reference.split_once('/')?;
@@ -1006,7 +1153,7 @@ impl Driver {
         Some((held, block, from, through))
     }
 
-    fn wait_texts<'a>(
+    fn entry_texts<'a>(
         held: &'a Held,
         block: &BlockId,
         from: Seq,
@@ -1898,6 +2045,7 @@ impl Driver {
         let acted = at.and_then(|at| held.work.acted_for(at));
         let who = match acted.map(|acted| &acted.by) {
             Some(Actor::Owner) => words("owner").to_string(),
+            Some(Actor::Line { line, .. }) => line.clone(),
             Some(Actor::Session(name)) => fill(words("session"), &[("name", name)]),
             Some(Actor::Architect { project, .. }) => fill(words("architect"), &[("project", project)]),
             // A thing kept before who did it was kept names no one but the engine, which kept it.
@@ -2134,6 +2282,7 @@ fn named_waits<'a>(
                 }
                 Ends::ItemAnswer { message, .. } => WaitKey::ItemQuestion(*message),
                 Ends::GoOn { halt } => WaitKey::RunLimit(*halt),
+                Ends::ReleaseExchange { wait } => WaitKey::Exchange(wait.clone()),
                 Ends::LetGo { cell } => WaitKey::CellLimit(cell.clone(), records.let_go.len()),
                 Ends::OwnerPause { pause } => WaitKey::Decides(*pause),
                 Ends::Resume => WaitKey::Paused(decide::engine_hold(records)?.at),

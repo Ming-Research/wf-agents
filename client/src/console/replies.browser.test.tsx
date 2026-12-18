@@ -1,7 +1,7 @@
-// The replies of the cells that the owner has not read, in a real browser (Chromium), where layout and the page's
-// visibility are the browser's own: m and M walk the items by the messages not read in them and bring a reply into view
-// of the item's window; a reply stays unread however long it stands in full view of the window, and a press on its mark
-// is what reads it, told to the engine as a mark of that reply.
+// The messages to the owner that the owner has not read, in a real browser (Chromium), where layout and the page's
+// visibility are the browser's own: m and M walk the items by the messages not read in them and bring a message into
+// view of the item's window; a message stays unread however long it stands in full view of the window, and a press on
+// its mark is what reads it, told to the engine as a mark of that message of the item's conversation.
 
 import '../styles/tokens.css';
 import '../styles/parts.css';
@@ -14,7 +14,7 @@ import type { Act } from '../works-api';
 import { ConsolePage } from './index';
 import { repliesSource } from './replies.fixtures';
 
-describe('the replies the owner has not read, in the console', () => {
+describe('the messages to the owner that the owner has not read, in the console', () => {
   let container: HTMLDivElement;
   let unmount: () => void;
   let acts: [number, Act][];
@@ -43,7 +43,8 @@ describe('the replies the owner has not read, in the console', () => {
   const inAddress = () => Number(/#\/console\/items\/(\d+)/.exec(window.location.hash)?.[1] ?? Number.NaN);
   /// What scrolls the item's window on the console.
   const pane = () => container.querySelector<HTMLElement>('.cw-inner');
-  const replies = () => [...container.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
+  /// The messages of the item's conversation to the owner, which the architect wrote.
+  const replies = () => [...container.querySelectorAll<HTMLElement>('.cw-message[data-talk]:not(.cw-message-owner)')];
   const unread = () => replies().filter((r) => r.hasAttribute('data-unread'));
   /// How far the top of a reply is below the top of the window's pane.
   const below = (el: HTMLElement) => el.getBoundingClientRect().top - (pane()?.getBoundingClientRect().top ?? 0);
@@ -99,8 +100,8 @@ describe('the replies the owner has not read, in the console', () => {
     second.click();
     await expect.poll(() => unread().length, { timeout: 10_000 }).toBe(0);
     expect(acts).toEqual([
-      [expect.any(Number), { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 11 }, read: true }],
-      [expect.any(Number), { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 12 }, read: true }],
+      [expect.any(Number), { kind: 'mark', of: { kind: 'talk', n: 2 }, read: true }],
+      [expect.any(Number), { kind: 'mark', of: { kind: 'talk', n: 3 }, read: true }],
     ]);
     // With nothing left in this item, m goes on to the next item that has a reply not read.
     key('m');
@@ -116,6 +117,28 @@ describe('the replies the owner has not read, in the console', () => {
     // Item 7 has no reply before it, so M goes to the item before, at its last reply, the short one, brought into view
     // from the top of the long one before it.
     key('M');
+    await expect.poll(inAddress).toBe(1);
+    await expect.poll(() => replies().length).toBe(2);
+    await expect.poll(() => whole(replies()[1])).toBe(true);
+  });
+
+  it('takes a press of M made while the window still reads the item as a step after the one before it', async () => {
+    // The console drawn again over items whose requests are read only when the test lets them, after their conversations.
+    unmount();
+    delete (window as { consoleScene?: unknown }).consoleScene;
+    let release = (): void => undefined;
+    const body = new Promise<void>((done) => (release = done));
+    const root = createRoot(container);
+    root.render(<ConsolePage source={repliesSource(body).source} />);
+    unmount = () => root.unmount();
+    await drawn();
+    key('M');
+    await expect.poll(inAddress).toBe(7);
+    // The reply stands in the window, which cannot bring it into view until it has read the item's request.
+    await expect.poll(() => replies().length).toBe(1);
+    key('M');
+    release();
+    // The first press brings item 7's reply, and the second then goes on to the item before.
     await expect.poll(inAddress).toBe(1);
     await expect.poll(() => replies().length).toBe(2);
     await expect.poll(() => whole(replies()[1])).toBe(true);

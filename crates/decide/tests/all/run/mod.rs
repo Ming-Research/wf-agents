@@ -41,7 +41,6 @@ struct Spec {
     dialogues: BTreeMap<BlockId, Vec<BlockId>>,
     judges: BTreeMap<BlockId, Vec<BlockId>>,
     questions: Option<BlockId>,
-    words: Option<BlockId>,
 }
 
 impl Spec {
@@ -57,7 +56,6 @@ impl Spec {
             dialogues: &self.dialogues,
             judges: &self.judges,
             questions: self.questions.as_ref(),
-            words: self.words.as_ref(),
             stuck: None,
             asked: None,
         }
@@ -67,7 +65,7 @@ impl Spec {
 /// A cell that may write the plan and the verdict, a choice of yes or no, and need hand in neither; its returns may be
 /// sent back twice. Its round was run by the request and the opinions, and was told of the latest version of each
 /// block it may write: the plan's of version 4, the verdict's, yes, of version 5. No value of its choice stands with
-/// nothing but some blocks, and it has no questions and no words of its own.
+/// nothing but some blocks, and it has no questions of its own.
 fn spec() -> Spec {
     let standing = |at: u64, value: Option<&str>| Standing {
         told: Some(Seq(at)),
@@ -87,6 +85,8 @@ fn spec() -> Spec {
             ran_by: vec!["request".into(), "opinions".into()],
             points: Vec::new(),
             woken_to_judge: Vec::new(),
+            owner_messages: None,
+            agent_messages: None,
             outputs: BTreeMap::from([
                 ("plan".into(), standing(4, None)),
                 ("verdict".into(), standing(5, Some("yes"))),
@@ -94,12 +94,12 @@ fn spec() -> Spec {
             waits: false,
             hurried: false,
             questions: BTreeMap::new(),
+            paused_for_messages: false,
         },
         answered_by: BTreeMap::new(),
         dialogues: BTreeMap::new(),
         judges: BTreeMap::new(),
         questions: None,
-        words: None,
     }
 }
 

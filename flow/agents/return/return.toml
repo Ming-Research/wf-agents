@@ -72,13 +72,15 @@ small ```mermaid or ```dot fence, and do not say it again in words.'''
 # but some blocks, `{block}` the choice, `{value}` the value and `{only}` the blocks, each as `only` says, joined by
 # `between`, or `alone` where it stands with nothing beside it; `verdict`, a verdict, `{fails}` its value that does
 # not pass and `{dialogue}` the dialogue its points go in. A round whose cell still waits for the results of calls or
-# for an answer is held to no block it hands in every time and to no verdict, and is told neither; a round that
-# completes a return sent back, and a cell held to no rule, are told nothing of it.
+# for an answer is held to no block it hands in every time and to no verdict, and is told neither; a round that only
+# messages to its line ran is held to no such block, and is told `by_messages` for each in place of `every_time`; a
+# round that completes a return sent back, and a cell held to no rule, are told nothing of it.
 [hands_in]
 heading = "## What this return holds"
 item = "- {text}"
 every_time = "`{block}` (hand it in every time): in this return, changed or not."
 every_time_after = "Handed in again with its value unchanged, such a block runs no cell."
+by_messages = "`{block}`: not every time in this round, which only messages ran: hand it in only if one shows it must change."
 nothing_but = "With `{block}` `{value}`, the return holds nothing but {only}."
 only = "`{block}`"
 between = ", "

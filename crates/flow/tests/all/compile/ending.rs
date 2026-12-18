@@ -53,7 +53,7 @@ fn repository(name: &str, has: Has) -> flow::Compiled {
 // cell. None of the three stands at a root. Fails where any of them would end at another cell, or at none.
 #[test]
 fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_before() {
-    let tools = names(&["fork", "query", "run_tests", "version"]);
+    let tools = names(&["fork", "query", "run_tests", "version", "conversation"]);
     let engineer = repository(
         "engineer",
         Has {
@@ -71,7 +71,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
                 "fork_runs",
                 "test_runs",
                 "tree",
-                "words",
+                "conversation",
             ]),
             acts: names(&["start", "check", "mergeable", "landable", "merge"]),
             tools: tools.clone(),
@@ -81,7 +81,15 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
     let study = repository(
         "study",
         Has {
-            sources: names(&["answer", "asked", "dependencies", "handed_in", "start", "tree", "words"]),
+            sources: names(&[
+                "answer",
+                "asked",
+                "dependencies",
+                "handed_in",
+                "start",
+                "tree",
+                "conversation",
+            ]),
             acts: names(&["start", "conclude"]),
             tools,
             ..Default::default()
@@ -140,10 +148,10 @@ fn the_architects_work_ends_at_no_cell_and_its_items_stand_at_a_root() {
                 "start",
                 "talks",
                 "tree",
-                "words",
+                "conversation",
             ]),
             acts: names(&["place", "adopt"]),
-            tools: names(&["act", "look", "query", "version"]),
+            tools: names(&["act", "look", "query", "version", "conversation"]),
             ..Default::default()
         },
     );

@@ -279,6 +279,9 @@ pub struct Made {
 /// records ([`crate::told`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Told {
+    /// The current line's owner and agent inputs. Only the former calls for an answer.
+    pub owner_messages: Option<BlockId>,
+    pub agent_messages: Option<BlockId>,
     /// What ran the round: each block new to the cell as the run started, in the order the cell names them, then each
     /// block put in to the round since that was not among them. Its return may name as dealt with each datum or group
     /// the cell watches that stands for one of them ([`flow::ran`]).
@@ -304,6 +307,18 @@ pub struct Told {
     /// Each question of the work that stands with no answer to its latest version, by its name, as the round's cell
     /// stands to it; another a return names is looked up by its name as the return is checked ([`Requires::asked`]).
     pub questions: BTreeMap<String, Asked>,
+    /// Whether the work is paused, the run began while it was, and the owner's messages to the cell's line ran it, with
+    /// no note a person wrote: the round replies to them and changes nothing, and does what they ask once the work is
+    /// let on (decision a-paused-work-holds-an-answer-and-answers-messages).
+    pub paused_for_messages: bool,
+}
+
+impl Told {
+    /// Whether messages to the cell's line, the owner's or other agents', are all that ran the round.
+    pub fn by_messages(&self) -> bool {
+        let message = |b: &BlockId| Some(b) == self.owner_messages.as_ref() || Some(b) == self.agent_messages.as_ref();
+        !self.ran_by.is_empty() && self.ran_by.iter().all(message)
+    }
 }
 
 /// A block a cell may write: the version its run's round was told of, and the latest, with its value.
@@ -368,10 +383,6 @@ pub struct Requires<'a> {
     /// Of each dialogue the cell judges or doubts in, the blocks it judges ([`crate::Cell::judges`]). With
     /// `dialogues`, it says which blocks the cell writes in a dialogue.
     pub judges: &'a BTreeMap<BlockId, Vec<BlockId>>,
-    /// The cell's own words, its dialogue with the owner, where it has them. A return that deals with them alone,
-    /// writes nothing but its answer in them and asks nothing answers the owner first, and goes on with the cell's work
-    /// in later rounds (design document `data-and-context`, 35): it owes no block its cell must write.
-    pub words: Option<&'a BlockId>,
     /// How often what the run returns may be sent back.
     pub returns: u32,
     /// What the round was told, and how the blocks it may write stand.
@@ -569,10 +580,16 @@ pub enum Unmet {
     /// read before a cell could ask only where it writes the work's questions were sent back so; a question of a cell
     /// that does not write them is now a block that is not among its outputs.
     NotAnswerable { name: String },
-    /// The return names as dealt with its cell's own words, of this name, and writes no answer in them (design document
-    /// `data-and-context`, 35). Returns read before a cell's words were its own named so what ran them on the owner's
-    /// words, whose record they wrote no answer in.
+    /// The return named the owner's words as dealt with, as its cell's own words of this name, and wrote no answer in
+    /// them, or wrote one there without naming the owner's messages its run was given. Nothing finds it any more, a
+    /// line answering the owner with `conversation` ([`Unmet::NotReplied`]): it stays so that a return kept as sent
+    /// back for it is read as it was.
     NotAnswered { name: String },
+    /// The return names the owner's messages to its line as dealt with, as `block`, a datum or a group of the cell's
+    /// watches that holds them, and the message given to its run with this reference, item/message, has no reply of the
+    /// line's to the owner whose run had been given it before the reply was sent (design document `data-and-context`,
+    /// 35). A later return names it again only where the line has replied.
+    NotReplied { block: BlockId, reference: String },
     /// The work's branch, as the round left it, changes the file of this path, which the project protects, and neither
     /// the return nor the engine's question that stands of the file as it is says why: as the engine found it, looking
     /// at the branch as the round ended.
@@ -645,6 +662,10 @@ pub enum Unmet {
     /// a version of any one of them that holds something would let the work go on, or, where none alone would, all of
     /// them are needed together.
     WouldStall { blocks: Vec<BlockId> },
+    /// The work is paused, the owner's messages to the cell's line ran the round with no note a person wrote
+    /// ([`Told::paused_for_messages`]), and the return writes these blocks, each a version that gives its block a
+    /// meaning: a paused round replies and changes nothing.
+    ChangedWhilePaused { blocks: Vec<BlockId> },
     /// The return names as dealt with, as `block`, a block of waits the flow says it verifies the dispositions of
     /// (`verifies_dispositions`), or a group of the cell's watches that holds it, and the wait of the entry given to the run with this reference still stands, with no
     /// act among the calls made since the cell last dealt with the block that cleared it or explained why only the owner can: as the engine found it, looking
@@ -656,6 +677,8 @@ pub enum Unmet {
     /// explains it, so that of the calls made since the cell last dealt with the block only an act that clears it
     /// counts.
     WaitAnswerable { block: BlockId, reference: String },
+    /// The architect named the input but still owes the owner an answer on this item.
+    OwnerMessage { block: BlockId, reference: String },
 }
 
 /// What a thing wrong with a return records, as a value of it.
@@ -704,6 +727,7 @@ impl Unmet {
             Unmet::NotAnOption { .. } => "not_an_option",
             Unmet::NotAnswerable { .. } => "not_answerable",
             Unmet::NotAnswered { .. } => "not_answered",
+            Unmet::NotReplied { .. } => "not_replied",
             Unmet::Unexplained { .. } => "unexplained",
             Unmet::UnexplainedExpected { .. } => "unexplained_expected",
             Unmet::NotATest { .. } => "not_a_test",
@@ -715,8 +739,10 @@ impl Unmet {
             Unmet::TreeForm { .. } => "tree_form",
             Unmet::Unanswered { .. } => "unanswered",
             Unmet::WouldStall { .. } => "would_stall",
+            Unmet::ChangedWhilePaused { .. } => "changed_while_paused",
             Unmet::WaitStands { .. } => "wait_stands",
             Unmet::WaitAnswerable { .. } => "wait_answerable",
+            Unmet::OwnerMessage { .. } => "owner_message",
         }
     }
 
@@ -805,8 +831,13 @@ impl Unmet {
             Unmet::Uncommitted { changes } | Unmet::Merging { changes } => vec![text("changes", changes)],
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
-            Unmet::WouldStall { blocks } => blocks.iter().map(|b| text("blocks", b.as_str())).collect(),
-            Unmet::WaitStands { block: b, reference } | Unmet::WaitAnswerable { block: b, reference } => {
+            Unmet::WouldStall { blocks } | Unmet::ChangedWhilePaused { blocks } => {
+                blocks.iter().map(|b| text("blocks", b.as_str())).collect()
+            }
+            Unmet::WaitStands { block: b, reference }
+            | Unmet::WaitAnswerable { block: b, reference }
+            | Unmet::NotReplied { block: b, reference }
+            | Unmet::OwnerMessage { block: b, reference } => {
                 vec![block(b), text("reference", reference)]
             }
             Unmet::TooManyRequests { name, count, most } => vec![
@@ -901,6 +932,7 @@ impl Unmet {
             Unmet::NothingBut { block, besides, .. } => (std::iter::once(block).chain(besides).collect(), Vec::new()),
             Unmet::NoPoint { block, .. } => (Vec::new(), vec![block]),
             Unmet::TreeUnchanged { blocks, .. } => (Vec::new(), blocks.iter().collect()),
+            Unmet::ChangedWhilePaused { blocks } => (blocks.iter().collect(), Vec::new()),
             Unmet::AsksNothing
             | Unmet::NotHandedIn { .. }
             | Unmet::Unreadable { .. }
@@ -921,6 +953,7 @@ impl Unmet {
             | Unmet::NotAnOption { .. }
             | Unmet::NotAnswerable { .. }
             | Unmet::NotAnswered { .. }
+            | Unmet::NotReplied { .. }
             | Unmet::Unexplained { .. }
             | Unmet::UnexplainedExpected { .. }
             | Unmet::NotATest { .. }
@@ -932,6 +965,7 @@ impl Unmet {
             | Unmet::Unanswered { .. }
             | Unmet::WouldStall { .. }
             | Unmet::WaitStands { .. }
+            | Unmet::OwnerMessage { .. }
             | Unmet::WaitAnswerable { .. } => (Vec::new(), Vec::new()),
         }
     }
@@ -954,7 +988,10 @@ impl Unmet {
     fn wrongly_dealt_with(&self) -> Option<&str> {
         match self {
             Unmet::NotAnswered { name } => Some(name),
-            Unmet::WaitStands { block, .. } | Unmet::WaitAnswerable { block, .. } => Some(block.as_str()),
+            Unmet::WaitStands { block, .. }
+            | Unmet::WaitAnswerable { block, .. }
+            | Unmet::NotReplied { block, .. }
+            | Unmet::OwnerMessage { block, .. } => Some(block.as_str()),
             _ => None,
         }
     }
@@ -1404,13 +1441,6 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     // changes nothing and is left out of every check that follows.
     let named = standing_names(dealt_with, requires);
     let dealt_with: &[BlockId] = &named;
-    // A return that names the cell's own words as dealt with writes an answer in them.
-    if let Some(own) = requires.words
-        && dealt_with.contains(own)
-        && !writes.iter().any(|w| w.block == *own && !w.empty)
-    {
-        unmet.push(Unmet::NotAnswered { name: own.to_string() });
-    }
     let in_dialogue = |b: &BlockId| requires.dialogues.contains_key(b) || requires.judges.contains_key(b);
     let has_before = |b: &BlockId| told.outputs.get(b).is_some_and(|s| s.latest.is_some());
     for (i, write) in writes.iter().enumerate() {
@@ -1519,6 +1549,15 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     {
         unmet.push(Unmet::DealtWithNothing);
     }
+    // A round the owner's messages alone ran while the work is paused replies to them and changes nothing: what it
+    // writes that gives its block a meaning waits for the work to be let on.
+    let changed: Vec<BlockId> = (writes.iter())
+        .filter(|&w| told.paused_for_messages && changes(w))
+        .map(|w| w.block.clone())
+        .collect();
+    if !changed.is_empty() {
+        unmet.push(Unmet::ChangedWhilePaused { blocks: changed });
+    }
     // The one woken in a dialogue owes the next word (design document `data-and-context`, 41, 42): a maker woken by a
     // point of the other side, an answer in the dialogue, a change of what the other side watches, the work's head
     // among it as the round committed it, or a question the work waits for; a judge woken by an answer or a change of
@@ -1622,25 +1661,12 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
 }
 
 /// Whether the return is held to the blocks its cell must hand in each time: it asks for no call, has no question that
-/// waits for the owner's answer, its cell waits for no result, it is not told to hand in what it has, and it does more
-/// than answer the owner in the cell's own words.
+/// waits for the owner's answer, its cell waits for no result, it is not told to hand in what it has, and messages to
+/// its line are not all that ran it. A round run only by messages hands in such a block only where a message shows it
+/// must change (design document `data-and-context`, 35).
 fn held_to_hand_in(came: &Came<'_>, requires: Requires) -> bool {
-    let Came {
-        dealt_with,
-        writes,
-        calls,
-        waits,
-        questions,
-        ..
-    } = *came;
-    // A return that deals with the cell's own words alone, writes nothing but its answer in them and asks nothing
-    // answers the owner first, and goes on with the cell's work in later rounds (design document `data-and-context`,
-    // 35).
-    let named = standing_names(dealt_with, requires);
-    let answers_alone = requires.words.is_some_and(|own| {
-        named == std::slice::from_ref(own) && writes.iter().all(|w| w.block == *own) && questions.is_empty()
-    });
-    calls == 0 && !waits && !requires.told.waits && !requires.told.hurried && !answers_alone
+    let told = &requires.told;
+    came.calls == 0 && !came.waits && !told.waits && !told.hurried && !told.by_messages()
 }
 
 /// What came back of a round as a return, as [`unmet`] reads it.

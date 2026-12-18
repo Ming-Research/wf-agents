@@ -301,7 +301,8 @@ CREATE TABLE hurried (
 
 -- A person or the outside (`writer`) wrote a block: whether the change matters, its value where it is a choice, the
 -- cell it is said to where it is said to one, as the owner's entry of the record of what is said is, and whether the
--- version holds nothing, with no value and the content kept of it empty or only whitespace.
+-- version holds nothing, with no value and the content kept of it empty or only whitespace. On a watched
+-- input from another agent the two messages roles identify the exchange whose runs are counted.
 CREATE TABLE written (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
@@ -311,6 +312,8 @@ CREATE TABLE written (
     value TEXT,
     said_to TEXT,
     empty INTEGER NOT NULL CHECK (empty IN (0, 1)),
+    message_sender TEXT,
+    message_recipient TEXT CHECK ((message_sender IS NULL AND message_recipient IS NULL) OR (message_sender IS NOT NULL AND message_recipient IS NOT NULL AND message_sender <> message_recipient)),
     PRIMARY KEY (work, at)
 );
 
@@ -390,6 +393,19 @@ CREATE TABLE let_go (
     at INTEGER NOT NULL,
     cell TEXT NOT NULL,
     PRIMARY KEY (work, at)
+);
+
+-- The owner or overseer let a stopped exchange of agent messages continue. The version identifies
+-- the first pending message on this work. The act at this place names the actor and any reason.
+CREATE TABLE exchange_releases (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    sender TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK (version < at),
+    PRIMARY KEY (work, at),
+    UNIQUE (work, version),
+    FOREIGN KEY (work, version) REFERENCES written (work, at)
 );
 
 -- The engine found a cell's gathering long enough at this place: the cell gathers new versions of some data it
@@ -1739,30 +1755,30 @@ BEGIN
 END;
 
 
--- A message in the talk between the owner and the architect in an item, its nth counting from one within the item, said
--- at `at` by `who`, who had read the item's talk up to the message numbered `after` (none, 0) when they said it: it
--- answers the other's messages numbered `after` or lower, and those of the other's numbered higher stay unanswered.
--- `place` is its place in the order of what happened to the item's work, as an entry of the work's: what is new to the
--- owner in the item, and the place the owner clears up to, read it by that place. Hidden from agents: the talk is no
--- cell's input and no agent's to read. The rows are only added to; an item has a talk once it has a message, with or
--- without a work that goes on.
+-- An item's nth message, from role `who` to `recipient` (Owner, Architect or Line:<name> of this work).
+-- `at` is its time and `place` its place among the work's entries. Only a message between the same two roles
+-- in reverse can answer it, through `after` (none, 0). The original pair retain their old numbers and places.
+-- Hidden from agents: participants read their own item's conversation through its paged reader.
 CREATE TABLE item_talk (
     item INTEGER NOT NULL REFERENCES items (number),
     n INTEGER NOT NULL,
     at INTEGER NOT NULL,
-    who TEXT NOT NULL CHECK (who IN ('Owner', 'Architect')),
+    who TEXT NOT NULL CHECK (who IN ('Owner', 'Architect') OR (substr(who,1,5) = 'Line:' AND length(trim(substr(who,6))) > 0)),
     after INTEGER NOT NULL,
     text TEXT NOT NULL,
     place INTEGER NOT NULL,
-    -- A question a project architect posted in this message, as JSON. Text messages have NULL here.
-    question TEXT CHECK (question IS NULL OR (who = 'Architect' AND text = '' AND after = 0)),
+    recipient TEXT NOT NULL CHECK (recipient IN ('Owner', 'Architect') OR (substr(recipient,1,5) = 'Line:' AND length(trim(substr(recipient,6))) > 0)),
+    -- A question a project architect posted to the owner in this message, as JSON. Text messages have NULL here.
+    question TEXT CHECK (question IS NULL OR (who = 'Architect' AND recipient = 'Owner' AND text = '' AND after = 0)),
+    CHECK (who != recipient),
     PRIMARY KEY (item, n),
     UNIQUE (item, place)
 );
 
--- How far each side of an item's talk had read, the furthest of its messages: what is answered is worked out of it, by
--- this index, without reading the messages of a talk that grows for as long as its item lives.
-CREATE INDEX item_talk_read ON item_talk (item, who, after);
+-- The furthest answer for an ordered pair, without reading the messages.
+CREATE INDEX item_talk_read ON item_talk (item, who, recipient, after);
+-- Count only the unanswered suffix sent to the selected role.
+CREATE INDEX item_talk_sent ON item_talk (item, who, recipient, n, at);
 
 -- The owner's selected option for the question and version in a message of the work's item. Hidden from agents.
 CREATE TABLE item_talk_answers (

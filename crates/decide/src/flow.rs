@@ -64,6 +64,10 @@ pub struct Flow {
     /// The cells a finished run of which ends the work ([`Cell::ends`]), in the order of the walk; none where no cell
     /// ends it, and the work then never ends by a run.
     ending: Vec<CellId>,
+    /// Each line input has one set of receivers. Only the selected one takes a prefix.
+    receivers: BTreeMap<BlockId, Vec<CellId>>,
+    /// These cells can finish a delivery but never open a line for new sends.
+    messages_only: Vec<CellId>,
 }
 
 /// Who writes a block without running a cell: the cells that write it are those with it among their outputs.
@@ -83,8 +87,11 @@ pub struct Outsiders {
     /// round under way of a cell after the one it runs, and enters a cell that waits for the results of its calls or for
     /// the answer to its question. A paused work answers it only where it is the owner's words ([`Outsiders::words`]).
     pub interrupts: bool,
+    /// A new version of it is put into a round under way of a cell it runs, where the round holds every version before
+    /// it (design document `data-and-context`, 45).
+    pub put_in: bool,
     /// It is the owner's words to a cell, which a paused work answers as it answers a note, while it holds an answer
-    /// back until it is let on (decision a-paused-work-holds-an-answer-and-answers-words).
+    /// back until it is let on (decision a-paused-work-holds-an-answer-and-answers-messages).
     pub words: bool,
     /// It is a dialogue its source adds to: a cell's words or its questions. A version of it, a cell's as much as its
     /// source's, is an entry added beside those before it, and replaces none.
@@ -220,6 +227,8 @@ impl Flow {
             tests,
             outsiders,
             defaults: BTreeMap::new(),
+            receivers: BTreeMap::new(),
+            messages_only: Vec::new(),
             ending,
         };
         for cell in &flow.cells {
@@ -230,6 +239,42 @@ impl Flow {
             }
         }
         Ok(flow)
+    }
+
+    /// A queue whose consumers share a line, in flow order. The compiler verifies the
+    /// line and the kind of each watch before declaring it here.
+    pub fn with_line_inputs(mut self, inputs: impl IntoIterator<Item = BlockId>) -> Self {
+        for block in inputs {
+            let readers = self
+                .cells
+                .iter()
+                .filter(|c| c.runs_on.contains(&block))
+                .map(|c| c.id.clone())
+                .collect();
+            self.receivers.insert(block, readers);
+        }
+        self
+    }
+
+    pub fn with_messages_only(mut self, cells: impl IntoIterator<Item = CellId>) -> Self {
+        self.messages_only.extend(cells);
+        self
+    }
+
+    pub fn messages_only(&self, cell: &CellId) -> bool {
+        self.messages_only.contains(cell)
+    }
+
+    pub fn receivers(&self, block: &BlockId) -> Option<&[CellId]> {
+        self.receivers.get(block).map(Vec::as_slice)
+    }
+
+    /// A line has separate queues for the owner's words and other agents' requests.
+    pub fn line_input(&self, cell: &CellId, owner: bool) -> Option<&BlockId> {
+        self.cells[self.place(cell)?]
+            .runs_on
+            .iter()
+            .find(|b| self.receivers.contains_key(*b) && self.is_words(b) == owner)
     }
 
     /// The flow with these defaults: the value each of these choices counts as before anyone has written it.
@@ -251,6 +296,11 @@ impl Flow {
     /// Whether a new version of the block is the owner turning to the cells it runs ([`Outsiders::interrupts`]).
     pub fn interrupts(&self, block: &BlockId) -> bool {
         self.outsiders.get(block).is_some_and(|o| o.interrupts)
+    }
+
+    /// Whether a new version of the block is put into a round under way of a cell it runs ([`Outsiders::put_in`]).
+    pub fn puts_in(&self, block: &BlockId) -> bool {
+        self.outsiders.get(block).is_some_and(|o| o.put_in)
     }
 
     /// Whether a new version of the block stops an act of the engine's under way ([`Outsiders::stops_acts`]).

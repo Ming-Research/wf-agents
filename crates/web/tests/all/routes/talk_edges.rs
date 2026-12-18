@@ -20,7 +20,8 @@ fn item(title: &str) -> Value {
 
 /// Says this in the item's talk, from this side, as having read up to this message; the answer.
 async fn says(router: &axum::Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
-    let body = json!({ "after": after, "text": text });
+    let to = if from == "owner" { "architect" } else { "owner" };
+    let body = json!({ "to": to, "after": after, "text": text });
     // The side is not said: it follows from who says it, the owner on the owner's, a session on the architect's.
     let actor = if from == "owner" { "owner" } else { "session:architect" };
     post_as(router, &format!("/api/v1/items/{item}/talk"), &body, Some(actor)).await
@@ -143,8 +144,9 @@ async fn the_line_of_a_talk_counts_only_what_the_owner_said_after_the_architect_
     );
 }
 
-// Reference: the talk "needs no work that goes on" (decision an-items-talk-is-the-owners-and-the-architects-alone): an
-// item whose work was cancelled still has a talk, it can be said in, and what the owner says there is given by `wait`.
+// Reference: the conversation "needs no running work" (decision
+// an-items-conversation-holds-every-message-of-its-participants): an item whose work was cancelled still has a talk, it
+// can be said in, and what the owner says there is given by `wait`.
 // Fails where a talk of an item whose work has ended is refused or is left out of what is given.
 #[tokio::test(start_paused = true)]
 async fn the_talk_of_an_item_whose_work_was_cancelled_is_said_in_and_given() {
@@ -193,17 +195,17 @@ async fn numbers_past_what_the_store_holds_are_no_item_and_no_message_read() {
             format!("No item is numbered {huge}.")
         };
         assert_eq!((status, words.as_str()), (StatusCode::NOT_FOUND, said.as_str()));
-        let body = json!({ "after": 0, "text": "Hello." }).to_string();
+        let body = json!({ "to": "architect", "after": 0, "text": "Hello." }).to_string();
         let (status, answer) = post_text(router, &format!("/api/v1/items/{huge}/talk"), &body).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{huge}: {answer}");
     }
     for after in ["9223372036854775808", "18446744073709551615"] {
-        let body = format!(r#"{{"after":{after},"text":"Hello."}}"#);
+        let body = format!(r#"{{"to":"architect","after":{after},"text":"Hello."}}"#);
         let (status, answer) = post_text(router, "/api/v1/items/2/talk", &body).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "after {after}: {answer}");
     }
     for after in ["-1", "1.5", "\"1\"", "null"] {
-        let body = format!(r#"{{"after":{after},"text":"Hello."}}"#);
+        let body = format!(r#"{{"to":"architect","after":{after},"text":"Hello."}}"#);
         let (status, answer) = post_text(router, "/api/v1/items/2/talk", &body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "after {after}: {answer}");
     }

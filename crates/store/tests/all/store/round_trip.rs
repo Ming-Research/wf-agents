@@ -17,6 +17,11 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         (store::Who::Architect, 1, "It was joined into another."),
     ] {
         d.on(Event::Talked {
+            to: if who == work::talk::Who::Owner {
+                work::talk::Who::Architect
+            } else {
+                work::talk::Who::Owner
+            },
             who,
             after,
             text: text.to_string(),
@@ -274,6 +279,7 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
             matters: true,
             value: None,
             said_to: said_to.map(Into::into),
+            exchange: None,
             empty: false,
             at,
         });
@@ -1055,6 +1061,7 @@ fn follows_and_clears_of_each_cause_and_reason_load_back_as_they_were() {
     // to a cell, and a clear of everything, as one kept before the conversation was read message by message is, load
     // back as they were beside the clear of the sections the engine writes now.
     d.on(Event::Talked {
+        to: work::talk::Who::Owner,
         who: work::talk::Who::Architect,
         after: 0,
         text: "Which goes first?".to_string(),

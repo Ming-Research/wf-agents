@@ -243,10 +243,11 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, befo
         Err(fault) => return broken(head, fault),
     };
     let own = said.own(kept.item.project.as_deref());
-    vec![
-        head,
-        now(said, kept, &page),
-        talk(said, kept, own),
+    let mut parts = vec![head, now(said, kept, &page)];
+    if !said.automatic || !own {
+        parts.push(talk(said, kept, own));
+    }
+    parts.extend([
         card(said, kept, &page),
         blocks(said, kept, &page),
         dependencies(driver, said, &page),
@@ -254,7 +255,8 @@ fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, befo
         course,
         pull(said, &page),
         runs(said, &page),
-    ]
+    ]);
+    parts
 }
 
 /// The head: number, title, project, level, flow, tags, who added it and when; and, of an item of another project, that
@@ -487,9 +489,8 @@ fn question_entry(
     text
 }
 
-/// The talk between the owner and the architect, each message numbered and named by who said it as the work kept it
-/// (the side of the talk a reply goes to is not who said it), of an item of the asking work's own project: the whole
-/// view gives the latest of them, each cut at its bound.
+/// A deliberate read shows both roles and the actual author in the asking work's project.
+/// The whole view gives the latest entries, each cut at its bound.
 fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
     if !own {
         return Part::whole("talk", format!("{}\n", said.text("not_own", &[])), Vec::new());
@@ -507,6 +508,8 @@ fn talk(said: &Said<'_>, kept: Kept<'_>, own: bool) -> Part {
                 "message",
                 &[
                     ("n", &message.n.to_string()),
+                    ("from", message.who.name()),
+                    ("to", message.to.name()),
                     ("by", &by),
                     ("at", &said.moment_of(at)),
                     ("after", &message.after.to_string()),
@@ -609,6 +612,25 @@ fn course(
                         (said.text("course_merged_outside", &[]), actor, why.as_deref())
                     }
                     Step::Reopened { actor, why, .. } => (said.text("course_reopened", &[]), actor, Some(why.as_str())),
+                    Step::ReleaseExchange {
+                        actor,
+                        sender,
+                        recipient,
+                        version,
+                        why,
+                        ..
+                    } => (
+                        said.text(
+                            "course_release_exchange",
+                            &[
+                                ("sender", sender),
+                                ("recipient", recipient),
+                                ("version", &version.to_string()),
+                            ],
+                        ),
+                        actor,
+                        why.as_deref(),
+                    ),
                     Step::LetGo { cell, actor, why, .. } => {
                         (said.text("course_let_go", &[("cell", cell)]), actor, why.as_deref())
                     }

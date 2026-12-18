@@ -59,9 +59,13 @@ no_such_question = "`{name}` is withdrawn, but this cell has no standing questio
 question_answered = "`{name}` is withdrawn, but the owner has answered it: a question the owner has answered stays."
 question_twice = "`{name}` is written twice among the questions this return asks."
 not_an_option = "The question `{name}` recommends none of its options: `recommends` counts them from 1."
-# A return that names the cell's words in `dealt_with` and writes no answer in them (design document
-# `data-and-context`, 35).
-not_answered = "`{name}` is named in `dealt_with`, but the return gives no `{name}`: write the answer in `{name}` and name it in `dealt_with`, or leave it out of `dealt_with`."
+# Of a return read while a cell had words of its own: one that named them in `dealt_with` and wrote no answer in them,
+# `{name}`, or wrote one there without naming the owner's messages its run was given. No return is sent back for it.
+not_answered = "To answer the owner, write a nonempty answer in `{name}` and name the input that brought the owner's words in `dealt_with`. Otherwise leave both out."
+# A return that names its line's owner messages in `dealt_with`, as `{block}`, while the message `{reference}` (as
+# item/message) its run was given has no reply of the line's to the owner sent after the run was given it (design
+# document `data-and-context`, 35).
+not_replied = "You named `{block}` in `dealt_with`, but you have not replied to the owner's message {reference} (item/message). Reply to the owner with `conversation` first, then name it; or leave it out of `dealt_with`."
 # Of a return read before a cell could ask only where it writes the work's questions, which asked from a cell no answer
 # runs.
 not_answerable = "The question `{name}` cannot be asked from this cell: no answer runs it again, so none could reach you. Decide it yourself."
@@ -112,6 +116,9 @@ no_point = "`{block}` is `{value}`, but the return gives no `{name}`: give there
 # The return meets everything else, and with it taken the work could not go on, and a version of one of these blocks the
 # cell may write, none of which holds anything yet, would let it: each between backticks, joined by `between`.
 would_stall = "After this return the work cannot go on: none of these blocks holds anything yet: {blocks}. Hand in each that your task says you write."
+# A round that the owner's messages alone ran while the work is paused wrote these blocks: each between backticks, joined
+# by `between`.
+changed_while_paused = "The work is paused: this round only replies, and changes nothing. Leave {blocks} out; you are given the message again once the work is let on."
 # A block of waits, `{block}`, named in `dealt_with` while the wait of its entry `{reference}`, given to the run, still
 # stands, and none of the calls made since the cell last dealt with the block cleared it or said why it is left to the
 # owner.
@@ -119,6 +126,9 @@ wait_stands = "`{block}` is named in `dealt_with`, but the wait `{reference}` st
 # The same, where the wait is a question the architect may answer itself: no remark or talk explains it, and of the
 # calls made since the cell last dealt with the block only an `answer` that clears it counts.
 wait_answerable = "`{block}` is named in `dealt_with`, but the wait `{reference}` still stands. It is a question you may answer, so a `remark` or a `talk` does not explain it, and of your acts since you last dealt with `{block}` only an `answer` clears it: answer it, or leave `{block}` out of `dealt_with`."
+# A block of messages to the architect, `{block}`, named in `dealt_with` while an owner's message given to the run,
+# `{reference}` as item/message, has no answer of the architect's to the owner on that item that covers it.
+owner_message = "You named `{block}` in `dealt_with` but still owe the owner an answer to {reference} (item/message). Use `act` to send a `talk` to `owner` on that item with `after` covering the message. A forward or a wait explanation does not answer it."
 
 # Why what came back could not be read as a return, said in `{why}` of `unreadable`: `{error}` what the reading of its
 # JSON says, `{name}` a tool's name.

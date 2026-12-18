@@ -113,6 +113,7 @@ mod tests {
                 matters: true,
                 value: None,
                 said_to: None,
+                exchange: None,
                 empty: false,
                 at: Seq(at),
             });

@@ -1,21 +1,31 @@
-# The owner's words in the talks of the project's items, the root's included: the engine adds one version for each
-# message the owner says in an item's talk, in the same transaction as the message, to each work of the project whose
-# flow has this datum, the work of the project's root. Each version is an entry beside those before it, written though
-# it reads as one before it does. It points to the item and to the message, and copies neither: the message is kept
-# with the item's talk. It stops no round under way: the owner's words reach the architect's next round.
-what = "The owner's words and choices in the talks of the project's items, including the root. Each entry points to the message or question in its item."
+# The engine adds one version for each message addressed to the architect, including on the root, and for each option
+# the owner chooses of the architect's question there, in the same transaction as the message or the choice, to each
+# work of the project whose flow has this datum, the work of the project's root. Each version is an entry beside those
+# before it, written though it reads as one before it does. It points to the item and to the message, and copies
+# neither: the message is kept with the item's talk. It stops no round under way: it is put into the architect's round
+# under way, given as the service resolves it, and else reaches the architect's next round.
+what = "Messages addressed to the architect, and the owner's choices of its questions, in this project's items, including the root. Each entry points to the message or question in its item."
 from = "talks"
 records_entries = true
-# Each entry names its item in `{item}` below, so that the architect reads the item before it answers: a round given an
-# entry new to its cell is given after it the item whole, as the view `item` of the tool `look` gives it as the round is
-# handed out. An item several such entries of one round name is given once, after the latest of them. The store keeps
-# the entry alone.
+put_in = true
+# Each new entry gives the round the addressed message. The service appends a bounded view
+# of the work without the talk after the latest such entry for each item. The store keeps
+# only the reference here.
 names_item = true
 
 # What the engine writes for each message: `{item}` the item, by its number, and `{message}` the number of the message
 # in the item's talk.
 [writes]
 text = "The owner wrote message {message} in the talk of {item}."
+line = "The {line} line wrote message {message} to you in the talk of {item}."
+# The service resolves the reference at delivery, put into a round or given in one. Only the reference above is stored.
+# `{header}` says what to do with the message: `owner` of the owner's that the architect's answers do not cover yet,
+# `replied` of one they cover, and `agent` of a line's; it ends the title line, which names the sender.
+details = "Message {message}, from {sender} to architect. {header}\n\n{words}"
+owner = "Reply now with `talk` in `act`. If it asks for work, do it, then report the result."
+replied = "You replied; now do what it asks, then report the result."
+agent = "Act on it. Reply only if it asks for an answer, or you object or cannot."
+missing = "The referenced message is unavailable. Check the item's conversation before proceeding."
 answer = "The owner chose option {option} of version {version} of question {message} in the talk of {item}."
 answer_details = "Question: {ask}\nThe owner chose: {does}\nWhat follows from this choice: {follows}"
 answer_unavailable = "The question or its recorded answer could not be read."

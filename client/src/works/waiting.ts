@@ -58,6 +58,8 @@ export function actOf(ends: Ends): Act | null {
   switch (ends.kind) {
     case 'goOn':
       return { kind: 'goOn', halt: ends.halt };
+    case 'releaseExchange':
+      return ends;
     case 'letGo':
       return { kind: 'letGo', cell: ends.cell };
     case 'resume':

@@ -39,8 +39,8 @@ use crate::usage::UsagePage;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, Cut, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
     ForkLaterPage, ForkPage, HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, RunPage,
-    Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WordsPart, WorkPage,
-    fork_later_mark, warnings,
+    Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WorkPage, fork_later_mark,
+    warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -140,7 +140,6 @@ pub fn router_over(
         .route("/api/v1/works/{work}/did", get(did))
         .route("/api/v1/works/{work}/versions/{block}/{version}", get(version))
         .route("/api/v1/works/{work}/blocks/{block}/versions", get(versions))
-        .route("/api/v1/works/{work}/words/{block}", get(words))
         .route("/api/v1/works/{work}/runs/{run}", get(run_page))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}", get(round))
         .route("/api/v1/works/{work}/runs/{run}/rounds/{number}/told", get(told))
@@ -639,49 +638,6 @@ async fn versions(
             .work(number)
             .map(|_| VersionsPart::of(driver, number, &block, before, count))
     });
-    found(part.await, number, missing)
-}
-
-/// Which page of a cell's words is asked for: its latest messages among the versions numbered below `before`, the
-/// latest where none is given, at most `count` of them, as many as a page of a talk where none is given.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WordsAsked {
-    before: Option<u64>,
-    count: Option<u64>,
-}
-
-/// A page of a cell's words ([`WordsPart`]), the messages of the item's conversation the block holds, each with what it
-/// holds, as a page of the item's talk is read; a page of more than a talk's page may hold, or of a block that is no
-/// cell's words, is refused.
-async fn words(
-    State(handle): State<Handle>,
-    path: Result<Path<(u64, String)>, PathRejection>,
-    asked: Result<Query<WordsAsked>, QueryRejection>,
-) -> Response {
-    let (number, block) = match path {
-        Ok(Path((number, block))) => (WorkNumber(number), block),
-        Err(rejection) => return unreadable(&rejection),
-    };
-    let asked = match asked {
-        Ok(Query(asked)) => asked,
-        Err(rejection) => return unreadable_query(&rejection),
-    };
-    // default: a page with no count asked for holds as many messages as a page of a talk.
-    let count = asked.count.unwrap_or(crate::talks::PAGE);
-    if count > crate::talks::MOST {
-        return fail(
-            StatusCode::BAD_REQUEST,
-            format!(
-                "A page of a cell's words holds at most {} messages, and {count} were asked for.",
-                crate::talks::MOST
-            ),
-        );
-    }
-    let before = asked.before;
-    let missing = format!("No cell of {number} has words named {block}.");
-    let part =
-        handle.read(move |driver| (driver.work(number)).map(|_| WordsPart::of(driver, number, &block, before, count)));
     found(part.await, number, missing)
 }
 

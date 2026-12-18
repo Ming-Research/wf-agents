@@ -106,6 +106,9 @@ pub struct Situation {
     /// ([`decide::run::Told::waits`]): its return is held to no block its cell must hand in every time and to no
     /// verdict, and is told neither.
     pub waits: bool,
+    /// Messages to the round's line are all that ran it ([`decide::run::Told::by_messages`]): its return hands in a
+    /// block its cell hands in every time only where a message shows the block must change, and is told so.
+    pub by_messages: bool,
 }
 
 /// What fills the places of a message filled in a run. Either way, each setting that the cell's task, what the cell
@@ -210,6 +213,9 @@ pub struct Version {
     pub standing: Standing,
     /// Who wrote it, as the round is told it.
     pub by: By,
+    /// It is one of the owner's messages to a line, and the line's replies to the owner cover it
+    /// ([`engine::spoken::replied_through`]): its title, where the session holds it, says so.
+    pub replied: bool,
 }
 
 /// What the `content` of a version is, against what the records hold of it.
@@ -864,21 +870,29 @@ impl Build<'_> {
     /// ([`Compiled::return_rules`]), as `[hands_in]` of `return.toml` words them: for each block the cell writes, in
     /// their order, that it hands the block in every time, each value of it that stands with nothing but some blocks,
     /// and where its points go where it is a verdict; then what follows a block handed in every time. A round whose
-    /// cell waits is told no block it hands in every time and no verdict, as the check holds it to neither; the page,
+    /// cell waits is told no block it hands in every time and no verdict, as the check holds it to neither; a round run
+    /// only by messages to its line, that it hands such a block in only where a message shows it must change; the page,
     /// which shows no round, every rule. None where nothing is left to tell.
     fn hands_in(&self) -> Option<Vec<Piece>> {
         let told = &self.words.returns.hands_in;
         let place = self.flow.flow.place(&self.cell.id)?;
         let rules = self.flow.return_rules(place);
         let waits = self.situation.is_some_and(|s| s.waits);
+        let by_messages = self.situation.is_some_and(|s| s.by_messages);
         let tick = |block: &BlockId| text::as_written(&fill(&told.only, &[("block", block.as_str())]));
         let mut lines: Vec<String> = Vec::new();
         let mut every_time = false;
         for block in &self.flow.flow.cells()[place].outputs {
             let name = block.as_str();
             if !waits && rules.must_write.contains(block) {
-                every_time = true;
-                lines.push(text::as_written(&fill(&told.every_time, &[("block", name)])));
+                let text = match by_messages {
+                    true => &told.by_messages,
+                    false => {
+                        every_time = true;
+                        &told.every_time
+                    }
+                };
+                lines.push(text::as_written(&fill(text, &[("block", name)])));
             }
             for (value, only) in rules.nothing_but.get(block).into_iter().flatten() {
                 let line = match only.is_empty() {
@@ -1124,11 +1138,14 @@ impl Build<'_> {
             Unmet::NoPoint { block: b, value, name } => {
                 vec![block(b), ("value", value.clone()), ("name", name.to_string())]
             }
-            Unmet::WouldStall { blocks } => {
+            Unmet::WouldStall { blocks } | Unmet::ChangedWhilePaused { blocks } => {
                 let ticked: Vec<String> = blocks.iter().map(|b| format!("`{b}`")).collect();
                 vec![("blocks", ticked.join(&words.between))]
             }
-            Unmet::WaitStands { block: b, reference } | Unmet::WaitAnswerable { block: b, reference } => {
+            Unmet::WaitStands { block: b, reference }
+            | Unmet::WaitAnswerable { block: b, reference }
+            | Unmet::NotReplied { block: b, reference }
+            | Unmet::OwnerMessage { block: b, reference } => {
                 vec![block(b), ("reference", reference.clone())]
             }
             Unmet::TooManyRequests { name, count, most } => {
@@ -1400,6 +1417,7 @@ impl Build<'_> {
             false => String::new(),
         };
         let by = by_words(given, &version.by);
+        let replied = if version.replied { given.replied.as_str() } else { "" };
         // default: a datum with no command for the whole change fills the place empty, which is what it is for such a
         // version.
         let against = match datum.against.as_deref() {
@@ -1408,6 +1426,7 @@ impl Build<'_> {
         };
         let places = [
             ("by", by.as_str()),
+            ("replied", replied),
             ("against", against.as_str()),
             ("since", since.as_str()),
             ("number", number.as_str()),

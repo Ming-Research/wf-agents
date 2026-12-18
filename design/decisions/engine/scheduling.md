@@ -23,8 +23,8 @@ A person's pause may say it waits on the owner, its reason saying what to decide
 The maker, owner or overseer may withdraw the marked pause's request, and only the owner or overseer can then release the pause.
 - rejected: an agent proposed applying ordinary pause permissions after withdrawal; the architect rejected it for the owner, because the owner or overseer still needs to decide when work may start, especially when a deliverable's follow-up work is not in place.
 
-### decision a-paused-work-holds-an-answer-and-answers-words
-A paused work runs a cell that has run for the owner's words to it; words to a cell that has not run, and answers to questions, wait until it is let on, and the cell then runs once for all.
+### decision a-paused-work-holds-an-answer-and-answers-messages
+A paused work runs a cell that has run for the owner's message to it, only to reply and change nothing; a question is done then, a change once it is let on; all else waits till then.
 - replaced: An answer to a question running its cell while the work was paused, as the owner's words do, was on main; the owner changed it, because each answer ran a paid round of a work that could do nothing, and the cell asked again.
 - rejected: the owner proposed telling whoever answers that the work is paused and that the answer runs a round at once, and letting them decide; the owner rejected it, because the answerer still could not answer without a round, and the page and the command line would each need a notice.
 

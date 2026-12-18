@@ -112,8 +112,7 @@ const pageOf = (i: Item, speaking: Speaking[] = SPEAKING): PageState => ({
   } satisfies WorkPage,
 });
 
-/// The same, with the engineer's flow's own cell ids (R1, D1, I1) in place of the made-up ones, which Agents writes to
-/// by those ids.
+/// The same, with the engineer's flow's own cell ids (R1, D1, I1) in place of the made-up ones.
 const ENGINEER: Record<string, string> = { research: 'R1', deep_research: 'D1', implement: 'I1' };
 const engineer = <T,>(x: T): T =>
   JSON.parse(JSON.stringify(x).replace(/"(research|deep_research|implement)"/g, (_, id: string) => `"${ENGINEER[id]}"`)) as T;
@@ -162,14 +161,15 @@ function talking(messages: TalkMessage[] = [], held = false) {
 const SILENT = talking();
 
 /// Draws the panel of item `n`, or of this item, as the console does, in the same root as the panel drawn before it, if
-/// any; `asEngineer` draws item `n` with the engineer's flow's cell ids, and `read` is the items the page has read,
-/// which give the numbers of items in its texts their titles.
+/// any; `asEngineer` draws item `n` with the engineer's flow's cell ids, `read` is the items the page has read, which
+/// give the numbers of items in its texts their titles, and `talk` is the item's conversation.
 function draw(
   n: number | Item,
   send: (work: number, what: Act) => Promise<unknown>,
   page?: PageState,
   asEngineer = false,
   read: Items | null = null,
+  talk: Pick<ReturnType<typeof talking>, 'loadTalk' | 'sayInTalk'> = SILENT,
 ) {
   const item = typeof n !== 'number' ? n : asEngineer ? engineer(itemOf(n)) : itemOf(n);
   if (root === undefined) {
@@ -185,8 +185,8 @@ function draw(
           item={item}
           page={page === undefined ? (asEngineer ? engineer(pageOf(item)) : pageOf(item)) : page}
           act={send}
-          loadTalk={SILENT.loadTalk}
-          sayInTalk={SILENT.sayInTalk}
+          loadTalk={talk.loadTalk}
+          sayInTalk={talk.sayInTalk}
           onTitle={() => undefined}
         />
       </ItemTitlesProvider>,
@@ -194,6 +194,18 @@ function draw(
   );
   return container;
 }
+
+/// Chooses the recipient of the item's draft in the conversation's box, as the owner does in its select.
+function choose(el: HTMLElement, role: string) {
+  const select = el.querySelector('.cw-compose select') as HTMLSelectElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, role);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+/// The box of the item's draft, in the conversation.
+const draftBox = (el: HTMLElement) => el.querySelector('.cw-compose textarea') as HTMLTextAreaElement;
 
 const text = (el: HTMLElement, selector: string) =>
   [...el.querySelectorAll(selector)].map((e) => e.textContent?.replace(/\s+/g, ' ').trim() ?? '');
@@ -228,13 +240,12 @@ function type(box: HTMLTextAreaElement, words: string) {
   });
 }
 
-/// The section of the window of this name: Agents, what the owner says to the cells and their answers, or Architect, the
-/// talk with the architect.
+/// The section of the window of this name.
 const sectionNamed = (el: HTMLElement, name: string) =>
   [...el.querySelectorAll<HTMLElement>('.cw-fold')].find((f) =>
     f.querySelector('.cw-fold-head')?.textContent?.startsWith(name),
   ) as HTMLElement;
-const agents = (el: HTMLElement) => sectionNamed(el, WINDOW_SECTIONS.agents);
+/// The item's conversation, which holds the draft's box.
 const architect = (el: HTMLElement) => sectionNamed(el, WINDOW_SECTIONS.talk);
 
 /// Sends the test answers when it likes.
@@ -397,89 +408,9 @@ describe('the panel of the item selected', () => {
     expect(card.querySelector('.cw-choice-by')).toBeNull();
   });
 
-  it("says a message to the chosen cell's line, names the cell the engine says it reaches, and then the one it gave it to", async () => {
-    const sent: Sent = [];
-    // The engine gives the words to another cell than the one the page read it would: the page says the engine's.
-    const el = draw(12, answered(sent, { reached: 'R1' }), undefined, true);
-    // A button for each line that can ask the owner a question, and none for the review's line, which cannot: its line
-    // and the cell the engine would give the words to, by its id, or the line alone where it has none.
-    expect(text(el, '.cw-to .switch-choice')).toEqual(['builder · I1', 'D1']);
-    // A line no cell of which can take the words cannot be picked, and says why on pointing at it.
-    expect(button(el, 'D1').title).toBe(`No cell takes the words: ${SPEAKING[1].refused}`);
-    expect(button(el, 'D1').disabled).toBe(true);
-    expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · I1']);
-    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Implement']);
-    act(() => button(el, 'builder · I1').click());
-    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Implement']);
-    expect(button(agents(el), 'Send').disabled).toBe(true);
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, '  Keep it to one table  ');
-    expect(button(agents(el), 'Send').disabled).toBe(false);
-    await act(async () => button(agents(el), 'Send').click());
-    expect(sent).toEqual([[12, { kind: 'say', to: { kind: 'line', line: 'builder' }, words: 'Keep it to one table' }]]);
-    expect((agents(el).querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
-    // What was said stands as the owner's message, marked as not yet taken by the cell; no line under the box says it.
-    const mine = [...el.querySelectorAll('.cw-message-owner')].at(-1);
-    expect(mine?.querySelector('.cw-waiting')?.getAttribute('aria-label')).toContain('Not taken yet');
-    // And under it, why: which cell takes it, and what the work does now, as the work's line says it.
-    expect(mine?.querySelector('.cw-held')?.textContent).toBe(
-      'Not taken yet: Initial research takes it as it next runs · Waiting · review_plan · judge sent the cell back, 3 in a row, which is its limit. Waiting for the owner.',
-    );
-  });
-
-  it('says words to the line of the cell the work waits at for an answer to its question, which the engine says they reach', async () => {
-    const sent: Sent = [];
-    const i = itemOf(12);
-    const waits = engineer({
-      ...i,
-      work: keyed({ ...i.work, now: { kind: 'waits', at: 'research', on: [{ kind: 'answer', question: 'one_table' }] } }),
-    } satisfies Item);
-    // The engine says words to the line reach the cell it has reached, the one that waits.
-    const speaking: Speaking[] = [
-      { to: { kind: 'line', line: 'builder' }, cell: 'research', refused: null },
-      SPEAKING[1],
-      { to: { kind: 'cell', cell: 'research' }, cell: 'research', refused: null },
-    ];
-    const el = draw(waits, answered(sent, { reached: 'R1' }), engineer(pageOf(i, speaking)));
-    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Initial research']);
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Why two tables?');
-    await act(async () => button(agents(el), 'Send').click());
-    expect(sent).toEqual([[12, { kind: 'say', to: { kind: 'line', line: 'builder' }, words: 'Why two tables?' }]]);
-    // Another line, which the engine says no cell of can take them, cannot be picked.
-    act(() => button(el, 'D1').click());
-    expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · R1']);
-    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Initial research']);
-  });
-
-  it('shows a button for each line that can ask the owner a question and none for one that cannot, and says words to the line of the button chosen', async () => {
-    const sent: Sent = [];
-    const speaking: Speaking[] = [
-      { to: { kind: 'line', line: 'builder' }, cell: 'implement', refused: null },
-      { to: { kind: 'line', line: 'deep_research' }, cell: 'deep_research', refused: null },
-      { to: { kind: 'line', line: 'judge' }, cell: 'review_code', refused: null },
-    ];
-    const i = itemOf(12);
-    const el = draw(i, answered(sent, { reached: 'deep_research' }), pageOf(i, speaking));
-    // Every button where the engine names a cell carries both its line and that cell's id.
-    expect(text(el, '.cw-to .switch-choice')).toEqual(['builder · implement', 'deep_research · deep_research']);
-    expect([...el.querySelectorAll('.cw-to .switch-choice')].map((b) => b.getAttribute('title'))).toEqual([null, null]);
-    act(() => button(el, 'deep_research · deep_research').click());
-    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Deep research']);
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Look at the second table');
-    await act(async () => button(agents(el), 'Send').click());
-    expect(sent).toEqual([
-      [12, { kind: 'say', to: { kind: 'line', line: 'deep_research' }, words: 'Look at the second table' }],
-    ]);
-  });
-
-  it('offers no name as `@` is typed: the words go to the cell the engine chooses, and a name typed reaches no one', () => {
-    const speaking: Speaking[] = [
-      { to: { kind: 'line', line: 'builder' }, cell: 'implement', refused: null },
-      { to: { kind: 'line', line: 'deep_research' }, cell: 'deep_research', refused: null },
-    ];
-    const i = itemOf(12);
-    const el = draw(i, answered([]), pageOf(i, speaking));
-    act(() => button(el, 'deep_research · deep_research').click());
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Look at @');
+  it('offers no name as `@` is typed: the words go to the recipient chosen, and a name typed reaches no one', () => {
+    const el = draw(12, answered([]));
+    type(draftBox(el), 'Look at @');
     expect(el.querySelector('.cw-names')).toBeNull();
     expect(text(el, 'button').filter((words) => words.startsWith('@'))).toEqual([]);
   });
@@ -498,12 +429,10 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
-  it('takes a question a cell asked to Agents, quoted, about that question, on the line of the cell that asked it', async () => {
-    const sent: Sent = [];
-    const speaking: Speaking[] = [
-      { to: { kind: 'line', line: 'builder' }, cell: 'research', refused: null },
-      { to: { kind: 'cell', cell: 'research' }, cell: 'research', refused: null },
-    ];
+  // Reference: decision a-quote-goes-into-the-item-draft. Fails where Discuss leaves the recipient to the owner though
+  // the line that asked can receive, or sends the question without its quote.
+  it("takes a question a cell asked into the item's draft, quoted, its recipient the line of the cell that asked it", async () => {
+    const speaking: Speaking[] = [{ to: { kind: 'line', line: 'builder' }, cell: 'research', refused: null }];
     // The work waits at the research for the owner's answer to its question, which its card at the plan's end shows.
     const stale = question('stale-runs', {
       waits: true,
@@ -513,49 +442,29 @@ describe('the panel of the item selected', () => {
     const page = pageOf(itemOf(1), speaking);
     if (page === null || !('page' in page)) throw new Error('no page');
     const asking = engineer({ page: { ...page.page, questions: [stale] } });
-    const el = draw(1, answered(sent, { reached: 'R1' }), asking, true);
+    const t = talking();
+    const talk = {
+      ...t,
+      loadTalk: (item: number, asked?: TalkAsked) =>
+        t.loadTalk(item, asked).then((read) => ({ ...read, recipients: ['architect', 'builder'] })),
+    };
+    const el = draw(1, answered([]), asking, true, null, talk);
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
     await act(async () => button(el, 'Discuss').click());
-    expect(text(el, '.cw-to [aria-checked="true"]')).toEqual(['builder · R1']);
-    expect(text(agents(el), '.write-readers')).toEqual(['Goes to Initial research']);
-    // The box of Agents, not the one the question is answered in.
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Kept a day: say why not.');
-    await act(async () => button(agents(el), 'Send').click());
-    expect(sent).toEqual([
+    expect((el.querySelector('.cw-compose select') as HTMLSelectElement).value).toBe('builder');
+    type(draftBox(el), 'Kept a day: say why not.');
+    await act(async () => button(el.querySelector('.cw-compose') as HTMLElement, 'Send').click());
+    expect(t.said).toEqual([
       [
         1,
         {
-          kind: 'say',
-          to: { kind: 'line', line: 'builder' },
-          words: '> Should a stale run be abandoned at once or kept a day?\n> Abandon it at once\n\nKept a day: say why not.',
+          to: 'builder',
+          after: 0,
+          text: '> Should a stale run be abandoned at once or kept a day?\n> Abandon it at once\n\nKept a day: say why not.',
         },
       ],
     ]);
-  });
-
-  it('says why no cell can take a message, and sends it to no cell', async () => {
-    const sent: Sent = [];
-    const refused = 'no cell of the line builder has run yet, and the work stands at none of them';
-    const speaking: Speaking[] = [{ to: { kind: 'line', line: 'builder' }, cell: null, refused }];
-    const el = draw(12, answered(sent), engineer(pageOf(itemOf(12), speaking)), true);
-    // Where no line takes the words, none is picked, no box is drawn, and why is said once, under the lines.
-    // Each reason once: the engine's of the builder's line, and that it says nothing of the deep research's.
-    expect(text(agents(el), '.cw-compose > p.muted')).toEqual([
-      `No cell takes the words: ${refused}; the engine does not say which cell the words would reach`,
-    ]);
-    expect(text(el, '.cw-to [aria-checked="true"]')).toEqual([]);
-    expect(agents(el).querySelector('textarea')).toBeNull();
-    expect(button(agents(el), 'Send')).toBeUndefined();
-    expect(sent).toEqual([]);
-  });
-
-  it('keeps what is typed for a block of a work, so that it stands when the panel shows it again', () => {
-    const el = draw(12, answered([]), undefined, true);
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Half a thought');
-    draw(2, answered([]), undefined, true);
-    draw(12, answered([]), undefined, true);
-    expect((agents(el).querySelector('textarea') as HTMLTextAreaElement).value).toBe('Half a thought');
   });
 
   it('pauses a work that goes on, starts one that is paused, and cancels one once the owner confirms and says why', async () => {
@@ -632,18 +541,6 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Cancel').disabled).toBe(false);
   });
 
-  it('sends a message once: Send waits while it is under way', async () => {
-    const { sent, answers, send } = held();
-    const el = draw(12, send, undefined, true);
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Once');
-    act(() => button(agents(el), 'Send').click());
-    act(() => button(agents(el), 'Send').click());
-    expect(sent).toHaveLength(1);
-    expect(button(agents(el), 'Send').disabled).toBe(true);
-    await act(async () => answers[0].yes());
-    expect((agents(el).querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
-  });
-
   it('says why what the owner did was refused, under the item it was for and only there', async () => {
     const { answers, send } = held();
     const el = draw(2, send);
@@ -653,14 +550,6 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Cancel').disabled).toBe(false);
     // Another item: nothing refused there.
     draw(5, send);
-    expect(text(el, '.failed')).toEqual([]);
-    // A message refused, then another item.
-    draw(12, send, undefined, true);
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'No');
-    act(() => button(agents(el), 'Send').click());
-    await act(async () => answers[1].no('People do not write it'));
-    expect(text(el, '.failed')).toEqual(['People do not write it']);
-    draw(20, send);
     expect(text(el, '.failed')).toEqual([]);
   });
 
@@ -734,15 +623,6 @@ describe('the panel of the item selected', () => {
     expect(workLine).not.toContain('scope');
     expect(text(el, '.cw-item > .status-line .cell-id')).toEqual(['research']);
     expect(text(el, '.cw-item > .status-line .cell-title')).toEqual(['Initial research']);
-  });
-
-  // Until the work is read, whether a line is left for Agents to offer is not known, so Agents is not drawn, and does not
-  // come and go on an item whose card draws every cell's words (principle owner-keeps-their-place).
-  it('waits for the work to be read before it draws Agents, and says so there when it could not be', () => {
-    const el = draw(12, answered([]), null);
-    expect(agents(el)).toBeUndefined();
-    draw(12, answered([]), { failed: '/api/v1/works/12 answered 500' });
-    expect(text(agents(el), 'p')).toEqual(['The page could not read the work: /api/v1/works/12 answered 500']);
   });
 });
 
@@ -1470,6 +1350,41 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     { kind: 'reply', block: 'research_words', at: 12, version: 3 },
     { kind: 'reply', block: 'research_words', at: 15, version: 4 },
   ];
+  /// The research's words as the item's conversation gives them, each at its place: the owner's to the builder's line,
+  /// then the line's three replies to the owner.
+  const WORDS: TalkMessage[] = VERSIONS.map((v) => {
+    const owner = v.by.kind === 'owner';
+    return {
+      n: 0,
+      at: v.time,
+      place: v.at,
+      from: owner ? 'owner' : 'builder',
+      to: owner ? 'builder' : 'owner',
+      actor: owner ? 'Owner' : { Line: { line: 'builder', work: 12, run: 3, call: null } },
+      after: 0,
+      text: CONTENTS[`research_words/${v.number}`],
+      answered: true,
+      words: { block: 'research_words', original: 'research_words', cell: 'research', version: v.number, carried: null },
+    };
+  });
+  const REPLIES = {
+    ...talking(WORDS),
+    // As the engine's conversation route does, a page says how many messages stand before it.
+    loadTalk: (item: number, asked?: TalkAsked): Promise<TalkPage> =>
+      Promise.resolve(talkPageOf({ ...talkOf(item, '', null, WORDS), seen: SEEN }, asked)),
+  };
+  /// The research's words of this version as the window draws them: the conversation identifies a message of old
+  /// words by its place, as minus that place.
+  const reply = (el: HTMLElement, version: number) =>
+    el.querySelector<HTMLElement>(`.cw-message[data-talk="${-VERSIONS[version - 1].at}"]`) as HTMLElement;
+  /// The block and version of the research's words a message of the window draws, by the place it is identified by.
+  const wordsOf = (e: Element) => {
+    const v = VERSIONS.find((x) => String(-x.at) === e.getAttribute('data-talk'));
+    return v === undefined ? '' : `research_words/${v.number}`;
+  };
+  /// The replies the window draws: the research's words to the owner.
+  const replies = (el: HTMLElement) =>
+    [...el.querySelectorAll<HTMLElement>('.cw-message[data-talk]')].filter((m) => !m.classList.contains('cw-message-owner'));
   /// Item 12, followed as `followed` says, its card the request and the solution, its research's words these versions,
   /// what the engine says is new in its card these sections, and the messages not read these.
   const spoken = (
@@ -1531,8 +1446,8 @@ describe('what is new to the owner, and what the owner has not read, in the wind
               page={shownPage}
               act={actWith}
               loadVersion={load}
-              loadTalk={SILENT.loadTalk}
-              sayInTalk={SILENT.sayInTalk}
+              loadTalk={REPLIES.loadTalk}
+              sayInTalk={REPLIES.sayInTalk}
               open={out}
               area={area}
               onArea={(found) => told.push(found)}
@@ -1614,60 +1529,12 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     expect(allFold.querySelectorAll('.cw-md-edit')).toHaveLength(0);
   });
 
-  // Only the words of a cell the card names are read a page at a time: an engineer's item, whose card names none, draws
-  // its research's words in Agents as they are read with the body, though its source gives pages of words, and Agents
-  // has no button that reads earlier messages. Fails where an ordinary item's Agents section is read or drawn by page.
-  it("reads an engineer item's words whole with the body and draws Agents as it was, though the source gives pages of words", async () => {
-    const asked: string[] = [];
-    const source: Source = {
-      ...INTERFACE,
-      loadWords: (work, block) => {
-        asked.push(`${work} ${block}`);
-        return Promise.reject(new Error('no page of words is read'));
-      },
-    };
-    const { item, page } = spoken(NEWS, true, undefined, UNREAD);
-    container = document.createElement('div');
-    document.body.append(container);
-    root = createRoot(container);
-    const r = root;
-    act(() =>
-      r.render(
-        <SourceContext.Provider value={source}>
-          <ItemTitlesProvider items={null}>
-            <ItemPanel
-              item={item}
-              page={page}
-              act={answered([])}
-              loadVersion={load}
-              loadTalk={SILENT.loadTalk}
-              sayInTalk={SILENT.sayInTalk}
-            />
-          </ItemTitlesProvider>
-        </SourceContext.Provider>,
-      ),
-    );
-    for (let i = 0; i < 3; i += 1) await act(async () => undefined);
-    expect(asked).toEqual([]);
-    const messages = [...agents(container).querySelectorAll<HTMLElement>('.cw-message')];
-    expect(messages.map((m) => m.getAttribute('data-message'))).toEqual([
-      'message research_words/1',
-      'message research_words/2',
-      'message research_words/3',
-      'message research_words/4',
-    ]);
-    expect(agents(container).querySelector('.cw-fold-count')?.textContent).toBe('4');
-    expect([...agents(container).querySelectorAll('button')].filter((b) => b.textContent?.includes('earlier'))).toEqual(
-      [],
-    );
-  });
-
   it("draws each reply the engine says the owner has not read across the window with the word Unread and a clock, the others with a tick, and the owner's words with neither", async () => {
     const { el } = await panel([]);
-    const replies = [...el.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
+    const drawn = replies(el);
     expect(
-      replies.map((m) => [
-        m.getAttribute('data-reply'),
+      drawn.map((m) => [
+        wordsOf(m),
         m.hasAttribute('data-unread'),
         m.classList.contains('cw-message-unread'),
         m.querySelector('.new-mark')?.textContent ?? null,
@@ -1679,18 +1546,19 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     ]);
     // A reply itself is what a click turns, saying so on pointing at it, and pressed where it is read; it holds no mark
     // of its own to press.
-    expect(replies.map((m) => m.title)).toEqual([REPLY_READ.read, REPLY_READ.unread, REPLY_READ.unread]);
-    expect(replies.map((m) => [m.getAttribute('role'), m.getAttribute('aria-pressed')])).toEqual([
+    expect(drawn.map((m) => m.title)).toEqual([REPLY_READ.read, REPLY_READ.unread, REPLY_READ.unread]);
+    expect(drawn.map((m) => [m.getAttribute('role'), m.getAttribute('aria-pressed')])).toEqual([
       ['button', 'true'],
       ['button', 'false'],
       ['button', 'false'],
     ]);
-    expect(replies.map((m) => m.querySelector('button'))).toEqual([null, null, null]);
+    expect(drawn.map((m) => m.querySelector('button'))).toEqual([null, null, null]);
     const mine = el.querySelector('.cw-message-owner') as HTMLElement;
-    expect(mine.hasAttribute('data-reply')).toBe(false);
+    expect(wordsOf(mine)).toBe('research_words/1');
     expect(mine.hasAttribute('data-unread')).toBe(false);
+    expect(mine.hasAttribute('data-turns')).toBe(false);
     expect(mine.querySelector('button')).toBeNull();
-    expect(mine.querySelector('svg')?.getAttribute('aria-label')).toContain('Not taken yet');
+    expect(mine.querySelector('svg')?.getAttribute('aria-label')).toBe(TALK_WORDS.answered);
   });
 
   it('draws as new each section the engine names, as unread each message it names, none where none is, and no strip over the body that counts them', async () => {
@@ -1712,17 +1580,16 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     const sent: Sent = [];
     const unreads: (Region[] | null)[] = [];
     const { el, render, item } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads);
-    const markOf = (at: string) => el.querySelector<HTMLElement>(`.cw-message[data-reply="${at}"]`) as HTMLElement;
-    act(() => markOf('research_words/3').click());
+    act(() => reply(el, 3).click());
     await act(async () => {});
     expect(sent).toEqual([[12, { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 12 }, read: true }]]);
     expect(unreads).toEqual([[UNREAD[1]]]);
     // The console draws the item again with what the window told; the reply stands read, the other still unread.
     render(undefined, { ...item, work: { ...item.work, unreadMessages: [UNREAD[1]] } });
-    expect([...el.querySelectorAll('[data-unread]')].map((m) => m.getAttribute('data-reply'))).toEqual(['research_words/4']);
-    expect(markOf('research_words/3').title).toBe(REPLY_READ.read);
+    expect([...el.querySelectorAll('[data-unread]')].map(wordsOf)).toEqual(['research_words/4']);
+    expect(reply(el, 3).title).toBe(REPLY_READ.read);
     // A second press on the read reply marks it unread again, put after the one still unread.
-    act(() => markOf('research_words/3').click());
+    act(() => reply(el, 3).click());
     await act(async () => {});
     expect(sent.at(-1)).toEqual([12, { kind: 'mark', of: { kind: 'reply', block: 'research_words', at: 12 }, read: false }]);
     expect(unreads.at(-1)).toEqual([UNREAD[1], UNREAD[0]]);
@@ -1736,7 +1603,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
       return Promise.reject(new Error('The item is not followed'));
     };
     const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads, true, refuse);
-    act(() => el.querySelector<HTMLElement>('.cw-message[data-reply="research_words/4"]')?.click());
+    act(() => reply(el, 4).click());
     await act(async () => {});
     expect(unreads).toEqual([[UNREAD[0]], null]);
     expect(text(el, '.failed')).toContain('The item is not followed');
@@ -1745,54 +1612,31 @@ describe('what is new to the owner, and what the owner has not read, in the wind
   it('turns nothing with a click on a message of an item not followed, which says why on pointing at it', async () => {
     const sent: Sent = [];
     const { el } = await panel(sent, [], [], false, [], undefined, []);
-    const replies = [...el.querySelectorAll<HTMLElement>('.cw-message[data-reply]')];
-    expect(replies).toHaveLength(3);
-    expect(replies.map((m) => [m.hasAttribute('data-turns'), m.title])).toEqual(Array(3).fill([false, REPLY_READ.notFollowed]));
-    act(() => replies[0].click());
+    const drawn = replies(el);
+    expect(drawn).toHaveLength(3);
+    expect(drawn.map((m) => [m.hasAttribute('data-turns'), m.title])).toEqual(Array(3).fill([false, REPLY_READ.notFollowed]));
+    act(() => drawn[0].click());
     expect(sent).toEqual([]);
   });
 
   it('turns nothing where the click is on a link or a diff inside a message, or ends a selection of its words', async () => {
     const sent: Sent = [];
     const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD);
-    const reply = el.querySelector<HTMLElement>('.cw-message[data-reply="research_words/3"]') as HTMLElement;
+    const third = reply(el, 3);
     const link = document.createElement('a');
     link.href = '#';
-    reply.appendChild(link);
+    third.appendChild(link);
     act(() => link.click());
     const diff = document.createElement('div');
     diff.className = 'cw-folded-diff';
-    reply.appendChild(diff);
+    third.appendChild(diff);
     act(() => diff.click());
-    const words = reply.querySelector('.status-word') as HTMLElement;
+    const words = third.querySelector('.status-word') as HTMLElement;
     window.getSelection()?.selectAllChildren(words);
     act(() => words.click());
     window.getSelection()?.removeAllRanges();
     await act(async () => {});
     expect(sent).toEqual([]);
-  });
-
-  it("marks read the replies of the cell the owner's words reach as the engine takes them, and no reply of another cell", async () => {
-    const say = async (reached: string) => {
-      const sent: Sent = [];
-      const unreads: (Region[] | null)[] = [];
-      const { el } = await panel(sent, NEWS, [], true, [], undefined, UNREAD, unreads, true, answered(sent, { reached }));
-      type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Check the second table');
-      await act(async () => button(agents(el), 'Send').click());
-      return unreads;
-    };
-    // The replies are the research cell's.
-    expect(await say('research')).toEqual([[]]);
-    expect(await say('implement')).toEqual([]);
-  });
-
-  it("follows an item not followed as the engine does when the owner's words to a cell are taken, telling the console at once", async () => {
-    const sent: Sent = [];
-    const follows: boolean[] = [];
-    const { el } = await panel(sent, [], [], false, follows, undefined, [], [], true, answered(sent, { reached: 'research' }));
-    type(agents(el).querySelector('textarea') as HTMLTextAreaElement, 'Check the second table');
-    await act(async () => button(agents(el), 'Send').click());
-    expect(follows).toEqual([true]);
   });
 
   it('does nothing with r: marking what is new as read is no key but the owner leaving the item', async () => {
@@ -2126,7 +1970,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
     key('f', { ctrlKey: true });
     key('f', { metaKey: true });
     key('f', { altKey: true });
-    key('f', {}, agents(el).querySelector('textarea') as HTMLTextAreaElement);
+    key('f', {}, draftBox(el));
     expect([sent, follows]).toEqual([[], []]);
     key('f');
     await act(async () => undefined);
@@ -2178,7 +2022,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
   it('brings the first message not read into view where it is asked, the replies in the order they stand, then the next after it, and says it has none after the last', async () => {
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-      scrolled.push(this.getAttribute('data-reply') ?? this.querySelector('.cw-fold-head')?.textContent ?? '');
+      scrolled.push(wordsOf(this) || (this.querySelector('.cw-fold-head')?.textContent ?? ''));
     });
     const told: boolean[] = [];
     const { render } = await panel([], NEWS, told);
@@ -2201,7 +2045,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
   it('walks no section of the card that is new, only the messages not read, and has none to bring where none is unread', async () => {
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-      scrolled.push(this.getAttribute('data-reply') ?? this.querySelector('.cw-fold-head')?.textContent ?? '');
+      scrolled.push(wordsOf(this) || (this.querySelector('.cw-fold-head')?.textContent ?? ''));
     });
     const told: boolean[] = [];
     const { render } = await panel([], NEWS, told, true, [], undefined, []);
@@ -2213,7 +2057,7 @@ describe('what is new to the owner, and what the owner has not read, in the wind
   it('goes on to the message after the one it brought last where that one was marked read since, and not back to the first', async () => {
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
-      scrolled.push(this.getAttribute('data-reply') ?? '');
+      scrolled.push(wordsOf(this));
     });
     const { render, item } = await panel([], NEWS, []);
     render({ way: 1, begin: true, seq: 1 });
@@ -2223,9 +2067,10 @@ describe('what is new to the owner, and what the owner has not read, in the wind
   });
 });
 
-// Reference: #556 as the owner settled it: the item's talk with the architect is a section of its own, Architect,
-// before Agents, its messages drawn with the parts of Agents' messages, an unread message of the architect as an unread
-// reply is; the owner's words go at once, follow the item, and the box keeps what was not taken.
+// Reference: decision an-items-conversation-holds-every-message-of-its-participants and decision
+// an-item-has-one-draft-with-one-chosen-recipient: the item's conversation is one section, an unread message to the owner
+// drawn as an unread reply is; the owner's words go at once to the recipient chosen, follow the item, and the draft keeps
+// what was not taken.
 describe('the talk with the architect in the window', () => {
   const MIN = 60_000;
   /// The talk of an item: the owner asked, the architect answered, and the owner's last words wait for an answer.
@@ -2304,21 +2149,22 @@ describe('the talk with the architect in the window', () => {
   const marks = (el: HTMLElement) =>
     talkMessages(el).map((m) => (m.classList.contains('cw-message-owner') ? m.querySelector('svg')?.getAttribute('aria-label') : m.title));
 
-  it('stands as a section named Architect before Agents, which was the discussion, and holds the talk in order, each message drawn as a message of Agents', async () => {
+  it('stands as one section named Conversation and holds the talk in order, each heading naming its two roles and who wrote it', async () => {
     const { el, item } = await talkPanel();
     // The window ends with the item's record of changes, which holds the item's adding alone.
-    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual(['Architect 3', 'Agents 0', 'Changes 1']);
+    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')).toEqual([`${WINDOW_SECTIONS.talk} 3`, 'Changes 1']);
     expect(
       talkMessages(el).map((m) => [
         m.className,
         m.querySelector('.status-word')?.textContent,
+        m.querySelector('.status-word + span')?.textContent,
         m.querySelector('.cw-md')?.textContent,
         m.getAttribute('data-talk'),
       ]),
     ).toEqual([
-      ['cw-message cw-message-owner', 'the owner', TALK[0].text, '1'],
-      ['cw-message', `the architect of ${item.project}`, TALK[1].text, '2'],
-      ['cw-message cw-message-owner', 'the owner', TALK[2].text, '3'],
+      ['cw-message cw-message-owner', 'owner → architect', 'the owner', TALK[0].text, '1'],
+      ['cw-message', 'architect → owner', `the architect of ${item.project}`, TALK[1].text, '2'],
+      ['cw-message cw-message-owner', 'owner → architect', 'the owner', TALK[2].text, '3'],
     ]);
     // Each mark says whether the one the message is for has taken it in: the architect answered the owner's first words
     // and not the last, and the owner has read the architect's.
@@ -2329,8 +2175,6 @@ describe('the talk with the architect in the window', () => {
       undefined,
       'cw-waiting',
     ]);
-    // The talk is no message of the cells: nothing of it is drawn in Agents.
-    expect(agents(el).querySelectorAll('.cw-message')).toHaveLength(0);
   });
 
   it('draws a message of the architect the owner has not read as an unread reply is', async () => {
@@ -2377,13 +2221,45 @@ describe('the talk with the architect in the window', () => {
   it("reads the architect's messages as the owner says something to the architect, and tells the console nothing where none is unread", async () => {
     const t = talking(TALK);
     const unread = await talkPanel({ unread: [{ kind: 'talk', n: 2 }], talk: t });
+    choose(unread.el, 'architect');
     type(architect(unread.el).querySelector('textarea') as HTMLTextAreaElement, 'Then merge it today.');
     await act(async () => button(architect(unread.el), 'Send').click());
     expect(unread.unreads).toEqual([[]]);
     const read = await talkPanel({ talk: talking(TALK) });
+    choose(read.el, 'architect');
     type(architect(read.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
     await act(async () => button(architect(read.el), 'Send').click());
     expect(read.unreads).toEqual([]);
+  });
+
+  // Fails where a message to a line reads the messages of another role, or an old reply, whose mark is the owner's own.
+  it("reads, as the engine takes the owner's words, only the unread messages of the recipient chosen, and no old reply of that line", async () => {
+    const old: TalkMessage = {
+      n: 0, at: Date.now() - 60 * MIN, place: 1, from: 'engineer', to: 'owner', actor: null, after: 0,
+      text: 'An earlier reply.', answered: true,
+      words: { block: 'implement_words', original: 'implement_words', cell: 'implement', version: 2, carried: null },
+    };
+    const line: TalkMessage = {
+      n: 4, at: Date.now() - 5 * MIN, from: 'engineer', to: 'owner', actor: null, after: 0, text: 'The counts are in.',
+      answered: false,
+    };
+    const t = talking([old, ...TALK, line]);
+    const talk: Talking = {
+      ...t,
+      loadTalk: (item: number, asked?: TalkAsked) =>
+        t.loadTalk(item, asked).then((read) => ({ ...read, recipients: ['architect', 'engineer'] })),
+    };
+    const unread: Region[] = [
+      { kind: 'talk', n: 2 },
+      { kind: 'talk', n: 4 },
+      { kind: 'reply', block: 'implement_words', at: 1, version: 2 },
+    ];
+    const { el, unreads } = await talkPanel({ unread, talk });
+    choose(el, 'engineer');
+    type(draftBox(el), 'Then merge it.');
+    await act(async () => button(architect(el), 'Send').click());
+    expect(t.said.map(([, m]) => m.to)).toEqual(['engineer']);
+    expect(unreads).toEqual([[unread[0], unread[2]]]);
   });
 
   it('sends what the owner types to the architect once, as having read the talk to its last message, shows it at once and follows the item, telling the console and sending no act', async () => {
@@ -2391,13 +2267,14 @@ describe('the talk with the architect in the window', () => {
     const { el, follows, sent } = await talkPanel({ followed: false, talk: t });
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
     expect(box.getAttribute('aria-label')).toBe(TALK_WORDS.box);
-    // Whom the words go to is the section's own name, and no line under the box says it again.
+    // Whom the words go to is the recipient chosen, and no line under the box says it again.
     expect(text(architect(el), '.write-readers')).toEqual([]);
     expect(button(architect(el), 'Send').disabled).toBe(true);
+    choose(el, 'architect');
     type(box, '  Merge it after the review.  ');
     act(() => button(architect(el), 'Send').click());
     act(() => button(architect(el), 'Send').click());
-    expect(t.said).toEqual([[2, { after: 3, text: 'Merge it after the review.' }]]);
+    expect(t.said).toEqual([[2, { to: 'architect', after: 3, text: 'Merge it after the review.' }]]);
     expect(button(architect(el), 'Send').disabled).toBe(true);
     await act(async () => t.answers[0].yes());
     const last = talkMessages(el).at(-1) as HTMLElement;
@@ -2412,6 +2289,7 @@ describe('the talk with the architect in the window', () => {
     expect(sent).toEqual([]);
     // In an item followed already, the console is told nothing.
     const followed = await talkPanel({ talk: talking(TALK) });
+    choose(followed.el, 'architect');
     type(architect(followed.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
     await act(async () => button(architect(followed.el), 'Send').click());
     expect(followed.follows).toEqual([]);
@@ -2420,6 +2298,7 @@ describe('the talk with the architect in the window', () => {
   it('names Enter in Send and also sends with Command or Control and Enter', async () => {
     const t = talking(TALK);
     const { el } = await talkPanel({ talk: t });
+    choose(el, 'architect');
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
     const press = (keys: KeyboardEventInit) =>
       act(() => {
@@ -2436,7 +2315,7 @@ describe('the talk with the architect in the window', () => {
     expect(t.said).toEqual([]);
     press({ metaKey: true });
     await act(async () => {});
-    expect(t.said).toEqual([[2, { after: 3, text: 'Merge it after the review.' }]]);
+    expect(t.said).toEqual([[2, { to: 'architect', after: 3, text: 'Merge it after the review.' }]]);
     type(box, 'And the tests?');
     press({ ctrlKey: true });
     await act(async () => {});
@@ -2453,9 +2332,10 @@ describe('the talk with the architect in the window', () => {
     expect(box(other.el).value).toBe('');
     const again = await talkPanel({ talk: refusing });
     expect(box(again.el).value).toBe('Half a question');
+    choose(again.el, 'architect');
     await act(async () => button(architect(again.el), 'Send').click());
     expect(box(again.el).value).toBe('Half a question');
-    expect(text(architect(again.el), '.failed')).toEqual(['The engine keeps no talks']);
+    expect(text(architect(again.el), '.failed')).toEqual([TALK_WORDS.refused('architect', 'The engine keeps no talks')]);
     const later = await talkPanel({ talk: refusing });
     expect(box(later.el).value).toBe('Half a question');
   });
@@ -2518,7 +2398,7 @@ describe('the talk with the architect in the window', () => {
     };
     const { el } = await talkPanel({ talk: t });
     expect(drawnNumbers(el)).toEqual(numbers(23, 30));
-    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')[0]).toBe('Architect 30');
+    expect(text(el, '.drawer-body > .cw-fold > .cw-fold-head')[0]).toBe(`${WINDOW_SECTIONS.talk} 30`);
     await act(async () => button(architect(el), PART_WORDS.earlier(8)).click());
     expect(drawnNumbers(el)).toEqual(numbers(15, 30));
     expect(asked).toEqual([{ count: 8 }, { before: 23, count: 8 }]);
@@ -2669,12 +2549,12 @@ describe('what the window folds as it opens an item', () => {
       [{ kind: 'reply', block: 'implement_words', at: 9, version: 1 }],
     );
     await act(async () => undefined);
-    // The item's record of changes, its adding alone, starts folded whatever is new: it is read now and then.
+    // The item's record of changes, its adding alone, starts folded whatever is new: it is read now and then. The reply
+    // not read is the conversation's, which stands open for it.
     expect(heads(el)).toEqual([
       ['request', 'false'],
       ['solution New', 'true'],
-      ['Architect 0', 'false'],
-      ['Agents 0', 'true'],
+      [`${WINDOW_SECTIONS.talk} 0`, 'true'],
       ['Changes 1', 'false'],
     ]);
     act(() => (el.querySelector('.cw-fold-head') as HTMLButtonElement).click());
@@ -2683,27 +2563,27 @@ describe('what the window folds as it opens an item', () => {
     expect(heads(el).slice(0, 3)).toEqual([
       ['request', 'true'],
       ['solution New', 'true'],
-      ['Architect 0', 'false'],
+      [`${WINDOW_SECTIONS.talk} 0`, 'true'],
     ]);
     // What starts folded is not kept as the owner's own fold: the next item opens as its own news say, its record of
     // changes folded as every item's is.
     const next = opened(3, []);
-    expect(heads(next).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
+    expect(heads(next).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'false']);
   });
 
   it('folds nothing where something waits on the owner, whose questions are not folded away, nor where nothing is new', () => {
     // Item 12 waits on the owner, for the cell at its limit. In either case the item's record of changes, last, starts
     // folded, as it does for every item.
     const waiting = opened(12, [], [{ kind: 'talk', n: 1 }]);
-    expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
+    expect(heads(waiting).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'false']);
     expect(heads(waiting).at(-1)?.[0]).toBe('Changes 1');
     const quiet = opened(2, []);
-    expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'true', 'false']);
+    expect(heads(quiet).map(([, open]) => open)).toEqual(['true', 'true', 'true', 'false']);
     expect(heads(quiet).at(-1)?.[0]).toBe('Changes 1');
   });
 
-  it('opens Agents where it is folded when a question is taken to it, and brings its box into view with the question quoted', async () => {
-    localStorage.setItem('console-window-folded', JSON.stringify([WINDOW_SECTIONS.agents]));
+  it('opens the conversation where it is folded when a question is taken to it, with the question quoted in its draft', async () => {
+    localStorage.setItem('console-window-folded', JSON.stringify([WINDOW_SECTIONS.talk]));
     const speaking: Speaking[] = [
       { to: { kind: 'line', line: 'builder' }, cell: 'research', refused: null },
       { to: { kind: 'cell', cell: 'research' }, cell: 'research', refused: null },
@@ -2717,11 +2597,11 @@ describe('what the window folds as it opens an item', () => {
     if (page === null || !('page' in page)) throw new Error('no page');
     const el = draw(1, answered([], { reached: 'R1' }), engineer({ page: { ...page.page, questions: [stale] } }), true);
     await act(async () => undefined);
-    expect(agents(el).querySelector('textarea')).toBeNull();
+    expect(architect(el).querySelector('textarea')).toBeNull();
     await act(async () => button(el, 'Discuss').click());
     await act(async () => undefined);
-    expect(agents(el).querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('true');
-    expect(text(agents(el), '.cw-quoted .cw-quote')).toEqual([
+    expect(architect(el).querySelector('.cw-fold-head')?.getAttribute('aria-expanded')).toBe('true');
+    expect(text(architect(el), '.cw-quoted .cw-quote')).toEqual([
       'Should a stale run be abandoned at once or kept a day? Abandon it at once',
     ]);
   });

@@ -69,7 +69,8 @@ the owner's pauses, when a work is at its end.
    that write what a precondition needs has ever run, the work has not begun: it waits, not at the precondition's cell,
    but at the first cell before it that applies, no run of which has finished and which has no version of any block that
    runs it, for the first version of those of its blocks that a person or a source outside the work writes, which no one is asked to
-   rule on. So a work that has started and
+   rule on. A line's messages is none of those: a message asks a line to answer, not to do its work, and reaches a line only
+   once it has joined the work. So a work that has started and
    comes to depend on an item finishes the round it has under way and waits where it stands, going on from there once
    the items have merged or were cancelled. A return that deals with nothing, asks for no call and writes nothing that
    gives its block a meaning (9) is taken as it is: what ran the round stays new, the cell is entered again for it, and
@@ -162,8 +163,8 @@ new session lacks it.
     - **The last and the latest.** The version the cell last worked from, and the latest, so that the agent sees what
       changed between them.
     - **All of it.** Every version, as with a dialogue.
-    - **The latest entries.** Of a record of entries, each version an entry beside those before it, as a cell's words
-      and its questions are, the latest so many versions, as many as the cell's file writes with the kind
+    - **The latest entries.** Of a record of entries, each version an entry beside those before it, as a line's
+      messages and a cell's questions are, the latest so many versions, as many as the cell's file writes with the kind
       (`{ latest_entries = 20 }`), or every one where there are fewer: so that a work that never ends is not given
       more each round. Which data are records of entries their files say (`records_entries`). Of a record of waits the
       owner is to clear, its file also says that what a cell does about each entry is verified (`verifies_dispositions`):
@@ -221,7 +222,7 @@ new session lacks it.
     unless it is cut, and its sentence says to ask for it again. A result left out counts as given: the session holds
     it, and a later round of it is not given it again.
 
-    An entry may name an item, as each entry of the owner's words in the talks of a project's items does. Where the
+    An entry may name an item, as each entry of `talks`, a message to the project's architect in one of its items, does. Where the
     datum's file says so (`names_item`), a round given an entry new to its cell is given the item whole after the
     entry, in the entry's fence, as the view `item` of the tool `look` gives it at the moment the engine's loop hands
     the round out; an item that several such entries of the round name is given once, after the latest of them. The
@@ -360,40 +361,68 @@ new session lacks it.
 
 ## The owner's words
 
-35. A question and the owner's words are two channels. A question is asked by a cell and answered by an option (30).
-    The owner's words may be said at any time, wherever the work stands, and words about a question are words, not its
-    answer. A cell that may ask a question can be spoken to (principle who-asks-can-be-spoken-to): it has a datum of
-    the owner's words of its own, a dialogue with the owner (principle one-dialogue-for-each-party), which the owner
-    writes each time the owner speaks and the cell writes in answer, and which the cell watches. A flow in which a cell
-    that may ask has none is refused as it loads.
+35. A question and a message are two channels. A question is asked by a cell and answered by an option (30). A
+    message may be sent at any time, wherever the work stands, and words about a question are words, not its answer.
+    Every message of an item is kept once in the item's conversation, from one role to one role: the owner, the
+    project's architect, or a line of the item's work (decision
+    an-items-conversation-holds-every-message-of-its-participants). A line that has joined the work and can still
+    receive can be written to (principle who-takes-part-can-be-spoken-to); before the work starts and after it ends,
+    only the architect can. Every participant reads the whole conversation on demand, a page at a time, with the tool
+    `conversation`, and reading it gives no version and owes nothing.
 
-    - Every agent's cell reads every cell's words, so that what the owner says once is known to the whole work: all of
-      them, or, in the architect's flow, the latest twenty (45). Only the cell spoken to watches its own, and runs.
-    - The owner speaks to a cell, or to a line, whose words reach the cell that line has reached: the one running or
-      holding the work on that line, or else the one of that line that ran last; of a line no run of which started and
-      at which the work does not stand, as with a work not yet let on, the first of its cells with words of their own
-      that applies now, which takes them as it first runs. The page shows the cell the words will
-      reach, as the engine decides it; where no cell can take them they are not sent, and the page says so: they never
-      go to another cell unsaid.
-    - The cell answers at once and goes on with its work, its answer written as the next version of its words. What
-      else ran the cell and was not dealt with is still new, so the cell is entered again and goes on with the rest
-      (8). A round that says it has dealt with the owner's words and writes no answer has its return sent back. The
-      engine says of each answer which of the owner's words it answers: the latest of those its run was told of, at its
-      start or in its round, that no answer before it answered; the page draws the answer under them.
-    - While a round of the cell spoken to is under way, the words are put into its session right after its next use of
-      one of its program's own tools, so that they do not wait for the round's end. This is done for the owner's words
-      and answers and for nothing else. Words that did not reach the round before it ended are still new to the cell,
-      and it runs again.
+    - A message to a line is a version of that line's data, `{line}_owner_messages` for the owner's and `{line}_agent_messages`
+      for an agent's, each a reference to the message in the conversation, not a copy. The cells of the line that may
+      receive watch both, and only the cell the line has reached takes a new version: the one running or holding the
+      work on that line, else the one waiting there, else the one that ran last. A version a run of the line dealt
+      with is taken, and no later cell of the line is given it again (8). Where no cell of the line can take a message
+      it is refused as it is sent, and the sender chooses again: it never goes to another role unsaid. The owner's
+      words to a cell of a line that takes owner messages are the owner's message to that line: the cell only names the line.
+    - Each message is given as its title, which names its sender and recipient and ends with a header that says what
+      to do with it, then a blank line and its words (decision a-message-says-what-to-do-with-it). Of the owner's, the header asks for a reply now and, where it asks for work,
+      the work and a report of its result; where the line's replies cover it already, it says so and asks only for the
+      work and its result; where the run it is given to began while the work was paused, it asks for a reply and says
+      to change nothing. Of an agent's, it says to act on it, and to reply only where it asks for an answer or the line
+      objects or cannot. No cell's task says how to handle a message.
+    - The owner's message is replied to by a message of the line to the owner, sent with `conversation`. The reply
+      covers the owner's messages its run was given before it sent it, and no later one (decision
+      the-owner-speaks-to-a-line). The line names the owner's messages dealt with once it has done what they ask; a
+      return that names them while one its run consumes has no reply of the line's is sent back.
+    - A round that only messages to its line ran is held to no block its cell hands in every time, and is told to hand
+      one in only where a message shows it must change; a judge that hands in a verdict there judges again, and its
+      verdict is taken as any is. A round also run by any other input keeps every obligation.
+    - While the work is paused, a cell that has run is run for the owner's message to it, only to reply: its return is
+      taken once the line has replied, one that writes anything is sent back, and a message that only asks is dealt
+      with there. A message that asks for a change runs the line once the work is let on, as one it replied to; agent
+      messages wait until then (decision a-paused-work-holds-an-answer-and-answers-messages).
+    - From the last step that can end the work until a failed merge is settled, the lines refuse messages, and only
+      the architect takes them.
+    - A line whose cells cease to apply while it holds messages it accepted handles them before the work ends, in a
+      cell of its own that changes no file (decision a-line-that-stops-applying-handles-its-messages-read-only).
+    - Messages from one role to one line in a row, each delivered to a paid round with no other work of the line
+      between, stop at the receiving flow's limit of runs, and only the owner or the overseer lets that exchange on
+      (decisions every-way-round-has-a-limit and what-waits-for-a-person-is-the-owners).
+    - The words the owner said to a cell before the conversation held them, its own `{cell}_words`, are read in the
+      conversation in their order, with their writer, the cell they were said to and their answers. A work that moves
+      to a flow with line data carries the owner's words not yet answered to the line of the cell they were said to,
+      once, keeping where they were said.
+    - While a round of the line is under way, each message to it, the owner's and other agents', is put into its
+      session right after its next use of one of its program's own tools, as its title, header and words alone, so that
+      it does not wait for the round's end (decision words-are-put-into-a-round-under-way); an agent's waits while the
+      work is paused or its exchange is at its limit, and counts toward that limit as one that began a run does. So is
+      the owner's answer to a question. A message that did not reach the round before it ended is still new to the
+      line, and runs it again.
     - While the cell spoken to has no round under way and waits, for the results of calls or for the answer to a
-      question, the engine enters it for the owner's words or answer, and it goes on waiting.
+      question, the engine enters it for the owner's message or answer, and it goes on waiting.
     - While a round of an agent's cell later in the flow is under way, that round is told, once for each version and in
       the same way, to stop where it is and hand in what it has now, and goes on to hand it in: it is held to no block
       its cell must write and may deal with nothing, its return being otherwise judged as any is. The cell the owner's
-      words or answer is new to runs next, and the later cell runs again for what its round left undealt with (8). A
+      message or answer is new to runs next, and the later cell runs again for what its round left undealt with (8). A
       round that cannot hand in, one of an act of the engine's, which has nothing to hand in, or of a cell that ends the
       work, whose finish would end it, is stopped, has dealt with nothing (8), and its cell runs again. The last cell of
       a work no cell of which ends it, as the keeping of a project's items, is an agent's like any other, and is told.
-    - Which data turn to the cells so their files say (`interrupts`): a cell's words and its questions, and no other.
+    - Which data turn to the cells so their files say (`interrupts`): a cell's questions and a line's
+      `{line}_owner_messages`, and no other. Which are put into a round under way (`put_in`): a line's
+      `{line}_owner_messages` and `{line}_agent_messages`, and the architect's `talks`.
 
 ## Dialogues between a maker and those who judge it
 
@@ -413,7 +442,9 @@ new session lacks it.
     and the reviews of the change watch the change. The adversarial testing watches only what asks for it, the test
     review's word that the change needs testing and the conditions the work is accepted by: run on each version of the
     code, it found nothing in half its runs. It watches nothing the implementation writes but their dialogue, so the
-    implementation owes its answer there (41, 42) and the answer runs the testing again on the new head.
+    implementation owes its answer there (41, 42) and the answer runs the testing again on the new head. A line's messages,
+    which a cell watches to be spoken to, is none of what a judge judges nor of what a maker's round can change: a
+    message is replied to in the item's conversation, and no maker writes it.
 
     Independent testing runs its own tests and reproduces disputed results. For other tests it can use `query` on
     the work's `test_runs` in `contents`, without adding past logs to its input. Both implementation and testing cite
@@ -449,8 +480,8 @@ new session lacks it.
     - the judge, woken by an answer or a change, hands in its verdict: a pass, which closes the dialogue and writes no
       point, or a fail, with the points that still stand.
 
-    The doubter, woken by an answer, owes nothing: it writes the points that still stand, or writes no more. A dialogue
-    of the owner's words is open while its last version is the owner's, and the cell owes its answer (35).
+    The doubter, woken by an answer, owes nothing: it writes the points that still stand, or writes no more. The
+    owner's message is no dialogue: the line replies to it in the item's conversation (35).
 
 42. The engine sends back a return that plainly leaves the word owed on the one that handed it in: the maker's, woken
     by a point, that answers no point, changes nothing its judge watches and asks no question the work waits for; a
@@ -461,7 +492,7 @@ new session lacks it.
     matters. A return with a question the work waits for is not sent back for a block it leaves out.
 
 43. A maker woken by anything else, such as what the item asks, an answer or a session reopened, that finds nothing to
-    change hands in nothing, and no judge runs (9). Woken by the owner's words, it answers them (35).
+    change hands in nothing, and no judge runs (9). Woken by the owner's message, it replies to it (35).
 
 44. Two sides that each keep to their own come to the limit of the maker's rounds, and the owner rules (39). The limit
     counts one side's sends back in a row, and a pass of that side starts its count anew: sends back by different sides
@@ -471,8 +502,10 @@ new session lacks it.
 
 45. The engineer flow, cell by cell, in the order of the walk. "Plan" is the group of `plan_owner`, `plan_agent` and
     `acceptance`; "change" the group of `code`, `title`, `evidence`, `tests` and `head`.
-    A dialogue is named by the datum its two sides write. Every agent's cell reads every cell's questions and every
-    cell's words (33, 35); each cell that may ask also watches its own questions and its own words (30, 35); a cell that
+    A dialogue is named by the datum its two sides write. Every agent's cell reads every cell's questions (33); each
+    cell that may ask also watches its own questions, or another cell of its line does, and each cell that receives
+    watches its line's `{line}_owner_messages` and `{line}_agent_messages` and replies with `conversation` (30, 35); a
+    cell that
     reads `tree_entries` is given the entries it names whole, and reads the tree further as its rules say (25). None of
     this is repeated in the table, and a blank under "Runs where" is every work.
 
@@ -494,6 +527,8 @@ new session lacks it.
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `expected_files`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
     | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
+    | D3 Handle outstanding messages | the deep research line holds messages it accepted and none of its other cells applies | `deep_researcher_owner_messages`, `deep_researcher_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
+    | T5 Handle outstanding messages | the tester line holds messages it accepted and none of its other cells applies | `tester_owner_messages`, `tester_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
     | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot` | `code` | `checked`, `check` |
     | M2 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
     | M3 Merge | `checked` is yes | `checked` | `title` | `merged` |
@@ -501,8 +536,8 @@ new session lacks it.
     The flow of a deliverable item has one cell, V1 Deliver, which runs where the items it depends on have merged or
     were cancelled, watches `dependencies` and writes `delivered`.
 
-    The flow of a study has four cells: S1 Start and R0 as the engineer's, R1 Study, which watches `background` and its
-    questions and words, reads `tree`, `tree_entries` and `conclusion` and must write `conclusion`, and C1 Conclude, an
+    The flow of a study has four cells: S1 Start and R0 as the engineer's, R1 Study, which watches `background`, its
+    questions and its line's messages, reads `tree`, `tree_entries` and `conclusion` and must write `conclusion`, and C1 Conclude, an
     act of the engine's, which runs where `conclusion` is new and no question stands unanswered, and writes
     `concluded`. It ends at C1, with nothing merged: a run that asks a question its cell waits for counts as finished,
     so the cell that writes the conclusion cannot be the last.
@@ -510,15 +545,16 @@ new session lacks it.
     The flow of a project's architect, the work of the project's root item, has five cells, and none of them ends the
     work (design document `the-architect-in-the-flow`). S1 Start, an act of the engine's, watches `start` and writes
     `place`. L1 Learn the project watches `start` and `session`, reads `policy`, `notes`, `place`, `main` and `tree`,
-    and writes `notes` and `policy_change`. P1 Draft the policy watches `policy_change` and its questions and words,
-    reads `policy`, `notes` and `policy_draft`, and writes `policy_draft`; as its run finishes, the engine asks in its
+    and writes `notes` and `policy_change`. P1 Draft the policy watches `policy_change`, reads `policy`, `notes`, its
+    questions and `policy_draft`, and writes `policy_draft`; as its run finishes, the engine asks in its
     questions `follow`, whether the work is to follow the draft, in the words of P2's test (34), without waiting for the
     answer. P2 The policy takes effect, an act of the engine's, runs on a new `policy_draft` where the owner answered
     "Follow" to that question about it, and writes the draft as `policy`. K1 Keep the items watches `happened`,
-    `owner_waits`, `talks`, `architects`, `policy` and `answering`. It gathers `happened` (wait ten
+    `owner_waits`, `talks`, `architects`, `policy`, `answering` and P1's questions, so that the owner's answer not to
+    follow a draft runs K1, which writes his reasons in `policy_change` or asks him for them in the root's talk. It gathers `happened` (wait ten
     minutes, twenty new versions, 6). New `owner_waits` run K1 at once, with at most twenty of
     those entries per run. The source declares that verified dispositions count as progress. The engine checks the
     delivered slice and records the evidence with the tool result. The last result of a tool-only run settles its
     contribution to the call limit. K1 reads `notes` and `main`, and writes `notes` and `policy_change`. Every agent's cell is
-    given P1's questions and words (33, 35): the questions that stand and those answered since the cell last ran, and
-    the latest twenty entries of the words, so that a work that never ends is not given more of them each round.
+    given P1's questions (33): those that stand and those answered since the cell last ran, so that a work that never
+    ends is not given more of them each round.

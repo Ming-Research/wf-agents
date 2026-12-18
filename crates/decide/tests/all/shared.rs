@@ -215,6 +215,7 @@ fn one_more_run(records: &mut Records, k: u64) {
             value: None,
             empty: false,
             said_to: None,
+            exchange: None,
             at: place(offset),
         });
     }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import waitsOverseerJson from '../../../crates/web/tests/waits-overseer.json?raw';
 import { keyed } from '../testing';
+import { actOf } from './waiting';
 import type { Actor, Now, RanOn, Round, StateOf, Step, Summary, Wait, Waited, Writer } from '../works-api';
 import {
   ARCHITECT_ANSWERS_WORDS,
@@ -973,6 +974,14 @@ describe('what works spent in the last days, in words', () => {
     expect(spentDollars(9_990_000, 10_000_000)).toBe('$9.99');
     expect(SETTINGS_RUNNING_WORDS.spentSentence({ ...spent, ninthDecileUsdMicros: 95_000_000 }, 7)).toContain('nine in ten under $95,');
   });
+});
+
+it('keeps the stopped exchange and its first pending version in the release action', () => {
+  const roles = { sender: 'architect', recipient: 'engineer', version: 41 };
+  const ends = { kind: 'releaseExchange', ...roles } as const;
+  expect(actOf(ends)).toEqual(ends);
+  const why = waitedWords({ kind: 'exchange', ...roles, runs: 3 });
+  for (const part of ['owner or overseer', 'architect', 'engineer', '41', '3']) expect(why).toContain(part);
 });
 
 // The page names the overseer among the givers of what a work waits for, and `wf-agents wait` gives the overseer a line

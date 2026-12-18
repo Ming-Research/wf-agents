@@ -391,6 +391,11 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
     let work = work_number(work);
     match act {
         Act::Write { block, .. } => format!("Wrote {block} for work {work}."),
+        Act::ReleaseExchange {
+            sender,
+            recipient,
+            version,
+        } => format!("Work {work} can deliver input {version} from {sender} to {recipient}."),
         Act::LetGo { cell } => format!("Cell {cell} of work {work} goes on."),
         Act::GoOn { halt } => format!("The run of work {work} whose halt {halt} was at its limit goes on."),
         Act::Pause { .. } => format!("Work {work} is paused."),
@@ -992,6 +997,22 @@ fn history_entries(record: &RecordPart, fit: Fit, held: Option<&Held>) -> Vec<Ve
                 Step::Resumed { time, actor, why, .. } => {
                     let why = because(why.as_deref(), fit);
                     format!("  {}: let on, by {}{why}", utc(*time), who(actor.as_ref()))
+                }
+                Step::ReleaseExchange {
+                    time,
+                    sender,
+                    recipient,
+                    version,
+                    actor,
+                    why,
+                    ..
+                } => {
+                    let why = because(why.as_deref(), fit);
+                    format!(
+                        "  {}: let {recipient} take input {version} from {sender} past the exchange limit, by {}{why}",
+                        utc(*time),
+                        who(actor.as_ref())
+                    )
                 }
                 Step::LetGo {
                     time, cell, actor, why, ..

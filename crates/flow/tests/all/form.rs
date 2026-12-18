@@ -174,10 +174,10 @@ fn engineer() -> Compiled {
             "fork_runs",
             "test_runs",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()
     };
@@ -206,10 +206,8 @@ fn the_engineer_s_lines_each_list_their_cells_blocks_and_only_those_that_write_q
         let outputs = &parsed(&form)["properties"]["outcome"]["properties"]["outputs"];
         assert_eq!(outputs["additionalProperties"], json!(false), "{line}");
         for block in &blocks {
-            match source(block).as_deref() {
-                Some("answer") => assert_eq!(outputs["properties"][block], questions, "{line} {block}"),
-                Some("words") => assert_eq!(outputs["properties"][block], json!({ "type": "string" }), "{line}"),
-                _ => {}
+            if source(block).as_deref() == Some("answer") {
+                assert_eq!(outputs["properties"][block], questions, "{line} {block}");
             }
         }
         for block in &blocks {
@@ -345,7 +343,7 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
     let tools = &value["properties"]["tools"]["properties"];
     assert_eq!(
         in_order(&form, "\"tools\": {", tools),
-        ["fork", "query", "run_tests", "version"]
+        ["fork", "query", "run_tests", "version", "conversation"]
     );
     let outcome = &value["properties"]["outcome"];
     assert_eq!(outcome["required"], json!(["dealt_with"]));

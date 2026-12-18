@@ -1,42 +1,48 @@
-//! The talk between the owner and the architect in the work's item (decision
-//! an-items-talk-is-the-owners-and-the-architects-alone): each message said in it, at a place of its own in the order of
-//! what happened to the work, so that what is new to the owner in the item and the place the owner cleared up to read a
-//! message as they read every other entry. The deciding code is not given the talk, and no cell reads it.
-//!
-//! A message is numbered within the talk, counting from one, and says how far into the talk its speaker had read when
-//! they said it (`after`): it answers the other's messages numbered `after` or lower. When it was said is the time of the
-//! thing that happened its place belongs to ([`Work::time_of`]).
+//! One numbered conversation per item. The work gives a message its place in the same order as
+//! all its other entries. The sender's identity is kept separately from their part in the talk.
 
 use decide::{Seq, SharedMap};
 use serde::{Deserialize, Serialize};
 
 use crate::{Way, Work};
 
-/// Who says something in a talk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// A role in this item. A line belongs to the item's own work, even when a different
+/// cell of that line takes the next message.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Who {
     Owner,
     Architect,
+    Line(String),
 }
 
 impl Who {
-    /// The one the other side of the talk is.
-    pub fn other(self) -> Who {
+    /// The address as a sender writes it. The receiving work checks the line against its own flow.
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "owner" => Some(Self::Owner),
+            "architect" => Some(Self::Architect),
+            other if other.trim().is_empty() || other.trim() != other => None,
+            line => Some(Self::Line(line.to_owned())),
+        }
+    }
+
+    pub fn name(&self) -> &str {
         match self {
-            Who::Owner => Who::Architect,
-            Who::Architect => Who::Owner,
+            Self::Owner => "owner",
+            Self::Architect => "architect",
+            Self::Line(line) => line,
         }
     }
 }
 
-/// A message said in the item's talk, by whom, as having read the talk up to the message numbered `after` (none, 0).
+/// A message said in the item's talk. Only a message in the reverse direction can cover
+/// the other party's messages through `after` (none, 0).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Talked {
-    /// The place of the entry in the order of what happened to the work.
     pub at: Seq,
-    /// Its number within the talk, counting from one.
     pub n: u64,
     pub who: Who,
+    pub to: Who,
     pub after: u64,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -129,6 +135,12 @@ pub fn pending(work: &Work) -> impl Iterator<Item = (u64, &ItemQuestion)> {
         .map(|(&message, ())| (message, question(work, message).expect("indexed item question is kept")))
 }
 
+/// Find a message by its number, including in a work loaded only in part.
+pub fn message(work: &Work, n: u64) -> Option<&Talked> {
+    let k = work.talked.partition_point_held(|m| m.n < n);
+    work.talked.get(k).filter(|m| m.n == n)
+}
+
 /// The number of the latest message of the work's talk; none, 0.
 pub fn latest(work: &Work) -> u64 {
     // default: a talk with no message has latest number zero, documented as none.
@@ -137,13 +149,7 @@ pub fn latest(work: &Work) -> u64 {
 
 /// The question asked in this message, if the talk holds one there.
 pub fn question(work: &Work, message: u64) -> Option<&ItemQuestion> {
-    // default: a message outside the list's index range cannot name a question it holds.
-    let position = usize::try_from(message.checked_sub(1)?).ok()?;
-    let asked = work.talked.get(position)?;
-    if asked.n != message {
-        return None;
-    }
-    asked.question.as_ref()
+    self::message(work, message)?.question.as_ref()
 }
 
 /// The recorded answer to the question at this message and version.

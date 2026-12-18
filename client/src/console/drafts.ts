@@ -261,3 +261,26 @@ export function useDraft(key: string) {
     send: <T,>(request: (words: string) => Promise<T>) => drafts.send(key, request),
   };
 }
+
+/// Discover the old fields even when their lines or cells have disappeared.
+/// A field can still be plain text or only have revision records.
+export function previousDrafts(prefix: string): string[] {
+  const keys = new Set<string>();
+  try {
+    for (const name of Object.keys(localStorage)) {
+      if (name.startsWith(prefix)) keys.add(name);
+      else if (name.startsWith(REVISION_BASE + '"' + prefix)) {
+        const field = name.slice(REVISION_BASE.length, name.lastIndexOf('.', name.lastIndexOf('.') - 1));
+        try {
+          const key: unknown = JSON.parse(field);
+          if (typeof key === 'string' && key.startsWith(prefix)) keys.add(key);
+        } catch { // default: a malformed name cannot identify a previous field. Leave it alone.
+          continue;
+        }
+      }
+    }
+    return [...keys].filter((key) => storedDraft(localStorage, key).text !== '');
+  } catch { // default: the in-page draft is still usable when the browser denies access to old fields.
+    return [];
+  }
+}

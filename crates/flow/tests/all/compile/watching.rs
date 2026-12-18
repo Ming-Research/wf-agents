@@ -14,6 +14,8 @@ use flow::{
 
 use crate::support::{at, compiled, edit, faults, faults_with, has, set, unknown_key, unreadable, valid};
 
+use super::dialogues::{engineer, has as engineers_has};
+
 /// What the planning cell of the small flow watches.
 const PLAN_TAKES: &str = "watches = [\"request\", \"opinions\"]";
 
@@ -54,10 +56,11 @@ fn plan_takes(takes: &str) -> Source {
     edit(valid(), "cells/plan.toml", PLAN_TAKES, takes)
 }
 
-/// What the engine has for the small flow, and besides the sources of the owner's answers and words.
+/// What the engine has for the small flow, and besides the sources of the owner's answers and of the item's
+/// conversation.
 pub(super) fn has_all() -> Has {
     let mut has = has();
-    for source in ["answer", "words"] {
+    for source in ["answer", "conversation"] {
         has.sources.insert(source.to_string());
     }
     has
@@ -69,9 +72,14 @@ pub(super) fn compiled_all(source: &Source) -> Compiled {
         .unwrap_or_else(|faults| panic!("the definition should compile: {}", test_support::short(&faults)))
 }
 
-/// The small flow with the data each cell has its own of, the questions it asks the owner and the owner's words to it,
-/// each a record of entries that turns to the cells it runs as the repository's are, and its answering cell watching
-/// its own of both, which it writes.
+/// The text of the owner's messages to each line, a datum each line has its own of: a record of entries of the item's
+/// conversation that turns to the cells it runs and is put into a round under way, as the repository's is.
+pub(super) const OWNER_MESSAGES: &str = "name = \"{line}_owner_messages\"\nfrom = \"conversation\"\nrecords_entries = true\n\
+                                         interrupts = true\nput_in = true\n";
+
+/// The small flow with the questions each cell asks the owner, a datum each cell has its own of that turns to the cells
+/// it runs as the repository's does, and the owner's messages to each line ([`OWNER_MESSAGES`]); its answering cell, on
+/// the line `engineer`, writes its own questions and watches them and its line's owner messages.
 pub(super) fn answer_asks() -> Source {
     let source = set(
         valid(),
@@ -79,24 +87,20 @@ pub(super) fn answer_asks() -> Source {
         "name = \"{cell}_questions\"\nfrom = \"answer\"\nrecords_entries = true\ninterrupts = true\nshown = true\n\
          what = \"What {cell} asks the owner.\"\n",
     );
-    let source = set(
-        source,
-        "../data/of_a_cell/words.toml",
-        "name = \"{cell}_words\"\nfrom = \"words\"\nrecords_entries = true\ninterrupts = true\nshown = true\n",
-    );
-    let takes = "watches = [\"comments\", \"plan\", \"answer_questions\", \"answer_words\"]";
+    let source = set(source, "../data/of_a_line/owner_messages.toml", OWNER_MESSAGES);
+    let takes = "watches = [\"comments\", \"plan\", \"answer_questions\", \"engineer_owner_messages\"]";
     let source = edit(source, "cells/answer.toml", ANSWER_TAKES, takes);
     let source = edit(
         source,
         "cells/answer.toml",
         "outputs = [\"reply\"]",
-        "outputs = [\"reply\", \"answer_questions\", \"answer_words\"]",
+        "outputs = [\"reply\", \"answer_questions\"]",
     );
     edit(
         source,
         "cells/answer.toml",
         "plan = \"last_and_latest\"",
-        "plan = \"last_and_latest\"\nanswer_questions = \"all\"\nanswer_words = \"all\"",
+        "plan = \"last_and_latest\"\nanswer_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }",
     )
 }
 
@@ -341,35 +345,22 @@ fn a_datum_watched_that_no_writer_can_write_where_the_cell_runs_is_refused() {
 fn a_datum_a_cell_has_its_own_of_takes_its_kind_from_what_every_agent_cell_takes_where_its_file_gives_none() {
     let mut source = answer_asks();
     let answer = source.cells.get_mut("answer").expect("the answering cell");
-    *answer = answer.replace("answer_questions = \"all\"\nanswer_words = \"all\"", "");
-    source.flow.push_str(
-        "\n[every_agent]\nreads = [\"{each}_questions\"]\n\n[every_agent.kinds]\n\"{each}_questions\" = \"all\"\n",
-    );
-    // Its words, of which every agent cell takes no kind, have none.
+    *answer = answer.replace("answer_questions = \"all\"\n", "");
+    // Its questions, of which neither its file nor every agent cell takes a kind, have none.
     let what = NoKind {
-        block: "answer_words".to_string(),
+        block: "answer_questions".to_string(),
     };
     assert_eq!(
         faults_with(&source, &has_all()),
-        [at("cells/answer.toml", "watches[3]", what)]
+        [at("cells/answer.toml", "watches[2]", what)]
     );
-    source.flow = (source.flow)
-        .replace(
-            "reads = [\"{each}_questions\"]",
-            "reads = [\"{each}_questions\", \"{each}_words\"]",
-        )
-        .replace(
-            "\"{each}_questions\" = \"all\"\n",
-            "\"{each}_questions\" = \"all\"\n\"{each}_words\" = \"latest\"\n",
-        );
+    source.flow.push_str(
+        "\n[every_agent]\nreads = [\"{each}_questions\"]\n\n[every_agent.kinds]\n\"{each}_questions\" = \"all\"\n",
+    );
     let compiled = compiled_all(&source);
     let given = given(cell(&compiled, "answer"));
     assert!(
         given.contains(&("answer_questions".to_string(), InputKind::All)),
-        "{given:?}"
-    );
-    assert!(
-        given.contains(&("answer_words".to_string(), InputKind::Latest)),
         "{given:?}"
     );
 }
@@ -531,7 +522,7 @@ fn a_datum_each_cell_has_its_own_of_is_made_for_the_cell_whose_id_its_name_holds
     let answer = cell(&compiled, "answer");
     assert_eq!(
         runs_on(answer),
-        ["comments", "plan", "answer_questions", "answer_words"]
+        ["comments", "plan", "answer_questions", "engineer_owner_messages"]
     );
     // Every agent cell reads each cell's questions, those of each cell that has its own.
     let mut source = answer_asks();
@@ -545,21 +536,39 @@ fn a_datum_each_cell_has_its_own_of_is_made_for_the_cell_whose_id_its_name_holds
     );
 }
 
-// A paused work answers the owner's words and holds an answer (decision a-paused-work-holds-an-answer-and-answers-words):
-// both turn to the cell, and only the words source marks its blocks as words.
+// A paused work answers the owner's messages and holds an answer (decision
+// a-paused-work-holds-an-answer-and-answers-messages): both turn to the cell, but only the owner's messages to a line
+// are what a paused work answers, and they and other agents' messages, not an answer, are put into a round under way.
+// Fails where the owner's messages lose either mark, the agents' gain the owner's, or an answer is put in.
 #[test]
-fn only_the_blocks_of_the_words_source_are_words_a_paused_work_answers_though_answers_turn_to_a_cell_as_well() {
-    let compiled = compiled_all(&answer_asks());
+fn only_the_owners_messages_to_a_line_are_what_a_paused_work_answers_and_both_kinds_of_message_are_put_in() {
+    let agents = "name = \"{line}_agent_messages\"\nfrom = \"conversation\"\nrecords_entries = true\nput_in = true\n";
+    let source = set(answer_asks(), "../data/of_a_line/agent_messages.toml", agents);
+    let source = edit(
+        source,
+        "cells/answer.toml",
+        "\"engineer_owner_messages\"]",
+        "\"engineer_owner_messages\", \"engineer_agent_messages\"]",
+    );
+    let source = edit(
+        source,
+        "cells/answer.toml",
+        "engineer_owner_messages = { new_entries = 3 }",
+        "engineer_owner_messages = { new_entries = 3 }\nengineer_agent_messages = { new_entries = 3 }",
+    );
+    let compiled = compiled_all(&source);
     let flow = &compiled.flow;
-    let (questions, words) = (BlockId::from("answer_questions"), BlockId::from("answer_words"));
-    assert!(flow.interrupts(&questions) && flow.interrupts(&words));
-    assert!(!flow.is_words(&questions));
-    assert!(flow.is_words(&words));
+    let [questions, owner, agents] =
+        ["answer_questions", "engineer_owner_messages", "engineer_agent_messages"].map(BlockId::from);
+    assert!(flow.interrupts(&questions) && flow.interrupts(&owner) && !flow.interrupts(&agents));
+    assert!(!flow.is_words(&questions) && !flow.is_words(&agents));
+    assert!(flow.is_words(&owner));
     assert!(!flow.is_words(&BlockId::from("request")));
+    assert!(flow.puts_in(&owner) && flow.puts_in(&agents) && !flow.puts_in(&questions));
 }
 
 #[test]
-fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watches_them_and_is_spoken_to_in_its_own_words() {
+fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watched_on_its_line_by_a_cell_the_owner_speaks_to() {
     // Another cell's questions are not a cell's to write.
     let source = plan_takes("watches = [\"request\"]\nreads = [\"opinions\"]");
     let mut source = edit(
@@ -568,7 +577,7 @@ fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watches_them_and_is_spok
         "outputs = [\"plan\"]",
         "outputs = [\"plan\", \"answer_questions\"]",
     );
-    for (path, text) in answer_asks().files.into_iter().filter(|(p, _)| p.contains("of_a_cell")) {
+    for (path, text) in answer_asks().files.into_iter().filter(|(p, _)| p.contains("of_a_")) {
         source.files.insert(path, text);
     }
     let answer = answer_asks().cells["answer"].clone();
@@ -580,12 +589,12 @@ fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watches_them_and_is_spok
         faults_with(&source, &has_all()),
         [at("cells/plan.toml", "outputs[1]", what)]
     );
-    // Its own questions not watched: the owner's answer would run no cell.
+    // Its own questions watched by no cell of its line: the owner's answer would run no cell.
     let unwatched = edit(
         answer_asks(),
         "cells/answer.toml",
-        "watches = [\"comments\", \"plan\", \"answer_questions\", \"answer_words\"]",
-        "watches = [\"comments\", \"plan\", \"answer_words\"]\nreads = [\"answer_questions\"]",
+        "watches = [\"comments\", \"plan\", \"answer_questions\", \"engineer_owner_messages\"]",
+        "watches = [\"comments\", \"plan\", \"engineer_owner_messages\"]\nreads = [\"answer_questions\"]",
     );
     let what = AsksWithNoAnswer {
         block: "answer_questions".to_string(),
@@ -594,20 +603,20 @@ fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watches_them_and_is_spok
         faults_with(&unwatched, &has_all()),
         [at("cells/answer.toml", "outputs[1]", what)]
     );
-    // Asking with no words of its own: the owner's words about its question would reach no cell.
+    // Asking where no cell that watches its questions watches its line's owner messages: the owner's messages about
+    // its question would reach no cell that the answer runs.
     let mute = edit(
         answer_asks(),
         "cells/answer.toml",
-        "outputs = [\"reply\", \"answer_questions\", \"answer_words\"]",
-        "outputs = [\"reply\", \"answer_questions\"]",
+        "watches = [\"comments\", \"plan\", \"answer_questions\", \"engineer_owner_messages\"]",
+        "watches = [\"comments\", \"plan\", \"answer_questions\"]",
     );
     let mute = edit(
         mute,
         "cells/answer.toml",
-        "watches = [\"comments\", \"plan\", \"answer_questions\", \"answer_words\"]",
-        "watches = [\"comments\", \"plan\", \"answer_questions\"]",
+        "\nengineer_owner_messages = { new_entries = 3 }",
+        "",
     );
-    let mute = edit(mute, "cells/answer.toml", "answer_words = \"all\"\n", "");
     let what = AsksAndCannotBeSpokenTo {
         block: "answer_questions".to_string(),
     };
@@ -615,25 +624,56 @@ fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watches_them_and_is_spok
         faults_with(&mute, &has_all()),
         [at("cells/answer.toml", "outputs[1]", what)]
     );
-    // Spoken to and asking nothing: there is no question the owner's words could be about.
-    let silent = edit(
+}
+
+// A cell's questions may be watched by another cell of its line in its place (decision
+// a-cell-that-asks-has-its-own-questions): the answer runs that cell, which the owner must be able to speak to; a cell
+// of another line that watches them answers nothing for it. Fails where a watcher on the line is not taken, its being
+// spoken to is not checked, or a watcher of another line is taken.
+#[test]
+fn a_cell_s_questions_may_be_watched_by_another_cell_of_its_line_that_the_owner_speaks_to() {
+    // The answering cell no longer watches its questions; the design cell, on its line, watches them and its line's
+    // owner messages.
+    let source = edit(
         answer_asks(),
         "cells/answer.toml",
-        "outputs = [\"reply\", \"answer_questions\", \"answer_words\"]",
-        "outputs = [\"reply\", \"answer_words\"]",
+        "watches = [\"comments\", \"plan\", \"answer_questions\", \"engineer_owner_messages\"]",
+        "watches = [\"comments\", \"plan\"]",
     );
-    let silent = edit(
-        silent,
+    let source = edit(
+        source,
         "cells/answer.toml",
-        "watches = [\"comments\", \"plan\", \"answer_questions\", \"answer_words\"]",
-        "watches = [\"comments\", \"plan\", \"answer_words\"]",
+        "answer_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }",
+        "",
     );
-    let silent = edit(silent, "cells/answer.toml", "answer_questions = \"all\"\n", "");
-    let what = SpokenToAndAsksNothing {
-        block: "answer_words".to_string(),
+    // The design cell, on the answering cell's line, watching its questions and, where it is spoken to, the line's
+    // owner messages; its table of kinds is the last of its file.
+    let on_line = |line: &str, spoken: bool| {
+        let (watches, kinds) = match spoken {
+            true => (
+                "[\"plan\", \"answer_questions\", \"engineer_owner_messages\"]",
+                "answer_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }\n",
+            ),
+            false => ("[\"plan\", \"answer_questions\"]", "answer_questions = \"all\"\n"),
+        };
+        let design = edit(source.clone(), "cells/design.toml", "[\"plan\"]", watches);
+        let mut design = edit(design, "cells/design.toml", "\"engineer\"", &format!("\"{line}\""));
+        design.cells.get_mut("design").expect("the design cell").push_str(kinds);
+        design
+    };
+    compiled_all(&on_line("engineer", true));
+    let what = AsksAndCannotBeSpokenTo {
+        block: "answer_questions".to_string(),
     };
     assert_eq!(
-        faults_with(&silent, &has_all()),
+        faults_with(&on_line("engineer", false), &has_all()),
+        [at("cells/answer.toml", "outputs[1]", what)]
+    );
+    let what = AsksWithNoAnswer {
+        block: "answer_questions".to_string(),
+    };
+    assert_eq!(
+        faults_with(&on_line("review", false), &has_all()),
         [at("cells/answer.toml", "outputs[1]", what)]
     );
 }
@@ -647,7 +687,7 @@ fn the_engine_asks_in_a_cell_that_can_change_the_work_and_be_spoken_to() {
         "data = [\"request\", \"main\"]\nengine_asks_in = \"answer\"",
     );
     assert_eq!(compiled_all(&source).engine_asks_in, Some(CellId::from("answer")));
-    // The judge has no words of its own: it cannot be spoken to.
+    // The judge watches no owner's messages: it cannot be spoken to.
     let judge = edit(
         source.clone(),
         FLOW_FILE,
@@ -755,8 +795,9 @@ fn the_item_s_card_names_the_parts_the_page_shows_of_every_work_beside_data() {
 // The card may name a section: a table of a title, as the page shows it, the data drawn under it, the first the one it
 // shows and each later one inside it, and whether it starts folded. It compiles in its place among the names, its data
 // in order. A section with no title, or no data, is refused; so is a part in a section, which is no datum; a datum not
-// of the flow; and a datum the card names twice, in a section or beside it. Fails where a section loses its place,
-// title, data or fold, or one the page could not draw compiles.
+// of the flow; a datum the card names twice, in a section or beside it; and a line's owner or agent messages, in a
+// section or beside it, which the page draws as messages of the item's conversation. Fails where a
+// section loses its place, title, data or fold, or one the page could not draw compiles.
 #[test]
 fn the_item_s_card_names_sections_each_a_title_and_the_data_drawn_under_it() {
     let card = |entries: &str| {
@@ -807,6 +848,41 @@ fn the_item_s_card_names_sections_each_a_title_and_the_data_drawn_under_it() {
         refused("{ title = \"The plan\", data = [\"nowhere\"] }"),
         [at(FLOW_FILE, "card[0].data[0]", what)]
     );
+    let spoken = |entries: &str| {
+        let to = format!("data = [\"request\", \"main\"]\ncard = [{entries}]");
+        faults_with(
+            &edit(answer_asks(), FLOW_FILE, "data = [\"request\", \"main\"]", &to),
+            &has_all(),
+        )
+    };
+    let what = || ConversationOnCard {
+        block: "engineer_owner_messages".to_string(),
+    };
+    assert_eq!(
+        spoken("\"engineer_owner_messages\""),
+        [at(FLOW_FILE, "card[0]", what())]
+    );
+    assert_eq!(
+        spoken("{ title = \"The answer\", data = [\"answer_questions\", \"engineer_owner_messages\"] }"),
+        [at(FLOW_FILE, "card[0].data[1]", what())]
+    );
+    // The engineer's flow has the owner's and other agents' messages to each of its lines.
+    let on_card = |entries: &str| {
+        let to = format!("card = [{entries}]");
+        let source = edit(engineer(), FLOW_FILE, "card = [\"background\", \"plan_owner\"]", &to);
+        faults_with(&source, &engineers_has())
+    };
+    let what = |block: &str| ConversationOnCard {
+        block: block.to_string(),
+    };
+    assert_eq!(
+        on_card("\"background\", \"engineer_owner_messages\""),
+        [at(FLOW_FILE, "card[1]", what("engineer_owner_messages"))]
+    );
+    assert_eq!(
+        on_card("{ title = \"Messages\", data = [\"background\", \"engineer_agent_messages\"] }"),
+        [at(FLOW_FILE, "card[0].data[1]", what("engineer_agent_messages"))]
+    );
     let what = Twice {
         name: "plan".to_string(),
     };
@@ -847,14 +923,14 @@ fn the_name_a_file_of_a_datum_of_a_cell_s_own_writes_holds_what_stands_for_whose
 #[test]
 fn two_files_of_data_of_a_cell_s_own_that_write_one_name_are_refused_on_the_second() {
     let questions = "../data/of_a_cell/questions.toml";
-    let words = "../data/of_a_cell/words.toml";
+    let asked = "../data/of_a_cell/whats_asked.toml";
     let source = set(valid(), questions, "name = \"{cell}_asked\"\nfrom = \"answer\"\n");
-    let source = set(source, words, "name = \"{cell}_asked\"\nfrom = \"words\"\n");
+    let source = set(source, asked, "name = \"{cell}_asked\"\nfrom = \"answer\"\n");
     let what = DefinedTwice {
         name: "{cell}_asked".to_string(),
         also: questions.to_string(),
     };
-    assert_eq!(faults_with(&source, &has_all()), [at(words, "name", what)]);
+    assert_eq!(faults_with(&source, &has_all()), [at(asked, "name", what)]);
 }
 
 // An engine cell has no kinds: it is given nothing, so a kind of a datum it watches is refused beside the datum.
@@ -872,7 +948,7 @@ fn an_engine_cell_that_names_a_kind_of_what_it_watches_is_refused_at_the_kind() 
     assert_eq!(faults(&source), [at("cells/check.toml", "kinds.main", what)]);
 }
 
-// A cell is asked in only if it can change the work and be spoken to: the owner's answer and words would reach no one
+// A cell is asked in only if it can change the work and be spoken to: the owner's answer and messages would reach no one
 // if it were a cell of the engine, or one of a line that only reads.
 #[test]
 fn the_engine_asks_in_no_cell_of_the_engine_and_none_of_a_line_that_only_reads() {
@@ -906,36 +982,37 @@ fn the_engine_asks_in_no_cell_of_the_engine_and_none_of_a_line_that_only_reads()
     );
 }
 
-/// The answering cell of [`answer_asks`] given its questions and its words, and the comments and the plan it watches,
-/// in these kinds as written, in place of those it is given them in.
-fn answer_given(questions: &str, words: &str, comments: &str, plan: &str) -> Source {
+/// The answering cell of [`answer_asks`] given its questions and its line's owner messages, and the comments and the
+/// plan it watches, in these kinds as written, in place of those it is given them in.
+fn answer_given(questions: &str, owner: &str, comments: &str, plan: &str) -> Source {
     let kinds = "comments = \"last_and_latest\"\nplan = \"last_and_latest\"\n\
-                 answer_questions = \"all\"\nanswer_words = \"all\"";
-    let given = format!("comments = {comments}\nplan = {plan}\nanswer_questions = {questions}\nanswer_words = {words}");
+                 answer_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }";
+    let given = format!(
+        "comments = {comments}\nplan = {plan}\nanswer_questions = {questions}\nengineer_owner_messages = {owner}"
+    );
     edit(answer_asks(), "cells/answer.toml", kinds, &given)
 }
 
-// A record of entries, as a cell's words and its questions, may be given as its latest entries, so many as its cell's
-// file says, and a cell's questions as those that stand open and those answered since the cell last worked from them
-// (design document `data-and-context`, 17).
+// A record of entries, as a cell's questions, may be given as its latest entries, so many as its cell's file says,
+// and a cell's questions as those that stand open and those answered since the cell last worked from them (design
+// document `data-and-context`, 17). A line's owner messages are a record of entries too, given only as its new entries.
 #[test]
 fn a_record_of_entries_is_taken_as_its_latest_entries_and_a_cells_questions_as_those_open_and_newly_answered() {
     let latest = "\"last_and_latest\"";
-    let source = answer_given("\"open_and_newly_answered\"", "{ latest_entries = 20 }", latest, latest);
+    let source = answer_given("\"open_and_newly_answered\"", "{ new_entries = 3 }", latest, latest);
     let taken = given(cell(&compiled_all(&source), "answer"));
-    let twenty = InputKind::LatestEntries(NonZeroU32::new(20).expect("twenty is not zero"));
-    assert!(taken.contains(&("answer_words".to_string(), twenty)), "{taken:?}");
     let open = ("answer_questions".to_string(), InputKind::OpenAndNewlyAnswered);
     assert!(taken.contains(&open), "{taken:?}");
-    // A cell's questions are a record of entries as well.
-    let questions = answer_given("{ latest_entries = 5 }", "\"all\"", latest, latest);
+    let questions = answer_given("{ latest_entries = 5 }", "{ new_entries = 3 }", latest, latest);
     let taken = given(cell(&compiled_all(&questions), "answer"));
     let five = InputKind::LatestEntries(NonZeroU32::new(5).expect("five is not zero"));
     assert!(taken.contains(&("answer_questions".to_string(), five)), "{taken:?}");
 }
 
 // The latest entries of what is no record of entries, and the open and newly answered questions of what is no cell's
-// questions, its words among them, are refused, each where its kind is written; a count of none cannot be read.
+// questions, a line's owner messages among them, are refused, each where its kind is written, and a line's owner
+// messages given otherwise than as their new entries are refused where the cell names what it watches; a count of none
+// cannot be read.
 #[test]
 fn the_latest_entries_of_what_is_no_record_and_the_open_questions_of_what_are_no_questions_are_refused() {
     let open = "\"open_and_newly_answered\"";
@@ -950,9 +1027,20 @@ fn the_latest_entries_of_what_is_no_record_and_the_open_questions_of_what_are_no
     assert_eq!(
         faults_with(&source, &has_all()),
         [
-            at(file, "kinds.answer_words", no_questions("answer_words")),
             at(file, "kinds.comments", no_record("comments")),
+            at(
+                file,
+                "kinds.engineer_owner_messages",
+                no_questions("engineer_owner_messages")
+            ),
             at(file, "kinds.plan", no_questions("plan")),
+            at(
+                file,
+                "watches",
+                Unreadable {
+                    message: "take `engineer_owner_messages` as new entries on its own line only".to_string(),
+                },
+            ),
         ]
     );
     let none = edit(
@@ -1013,33 +1101,31 @@ fn what_every_agent_cell_reads_takes_the_latest_entries_and_the_open_questions_o
         let mut source = answer_asks();
         source
             .flow
-            .push_str("\n[every_agent]\nreads = [\"{each}_questions\", \"{each}_words\", \"request\"]\n");
+            .push_str("\n[every_agent]\nreads = [\"{each}_questions\", \"request\"]\n");
         source.flow.push_str("\n[every_agent.kinds]\n");
         source.flow.push_str(kinds);
         source
     };
-    let fits = every(
-        "\"{each}_questions\" = \"open_and_newly_answered\"\n\"{each}_words\" = { latest_entries = 20 }\n\
-         request = \"latest\"\n",
-    );
+    let fits = every("\"{each}_questions\" = \"open_and_newly_answered\"\nrequest = \"latest\"\n");
     let taken = given(cell(&compiled_all(&fits), "plan"));
     let open = ("answer_questions".to_string(), InputKind::OpenAndNewlyAnswered);
     assert!(taken.contains(&open), "{taken:?}");
-    let unfit = every(
-        "\"{each}_questions\" = \"all\"\n\"{each}_words\" = \"open_and_newly_answered\"\n\
-         request = { latest_entries = 2 }\n",
-    );
+    let refused = |kind: &str| {
+        let unfit = every(&format!("\"{{each}}_questions\" = \"all\"\nrequest = {kind}\n"));
+        faults_with(&unfit, &has_all())
+    };
     let request = NotARecord {
         block: "request".to_string(),
     };
-    let words = NotQuestions {
-        block: "answer_words".to_string(),
+    assert_eq!(
+        refused("{ latest_entries = 2 }"),
+        [at(FLOW_FILE, "every_agent.kinds.request", request)]
+    );
+    let request = NotQuestions {
+        block: "request".to_string(),
     };
     assert_eq!(
-        faults_with(&unfit, &has_all()),
-        [
-            at(FLOW_FILE, "every_agent.kinds.request", request),
-            at(FLOW_FILE, "every_agent.kinds.{each}_words", words),
-        ]
+        refused("\"open_and_newly_answered\""),
+        [at(FLOW_FILE, "every_agent.kinds.request", request)]
     );
 }

@@ -437,6 +437,9 @@ pub struct BlockDef {
     pub verifies_dispositions: bool,
     /// Of a block a source outside the work writes, a new version of it is the owner turning to the cells it runs.
     pub interrupts: bool,
+    /// Of a block a source outside the work writes, a new version of it is put into a round under way of a cell it
+    /// runs.
+    pub put_in: bool,
     /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of the text
     /// the source writes it in: a round given a version new to its cell is given the item whole after it.
     pub names_item: bool,
@@ -523,6 +526,13 @@ pub struct BlockFile {
     /// the work is paused. A block that leaves it out reaches the cells it runs at their next round.
     #[serde(default)]
     pub interrupts: bool,
+    /// Of a block a source outside the work writes, a new version of it is put into a round under way of a cell it
+    /// runs, after the round's next use of a tool, as a message reaches its line as soon as it can: where the round
+    /// holds every earlier version, the work is not paused or the version is the owner's, and, of an agent's message,
+    /// its exchange is not at the limit. A block that leaves it out reaches a round under way only where it
+    /// `interrupts`, and else the cells it runs at their next round.
+    #[serde(default)]
+    pub put_in: bool,
     /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of a text
     /// of its `writes`, as each entry of the owner's words in the talks of a project's items names the item: a round
     /// given a version new to its cell is given after it the item whole, as the view `item` of the tool `look` gives it
@@ -577,11 +587,6 @@ pub struct BlockPage {
     /// none where it says the words it says of every block.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub earlier: Option<String>,
-    /// The title over the box in which the owner writes to a cell, where that box stands with the block in a section
-    /// of the item's card: in the block's own frame, or under the block where it is the section's first datum and the
-    /// cell's text does not stand; none where the box is named by its cell.
-    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
-    pub r#box: Option<String>,
 }
 
 /// How many lines a text holds, as a block's `most_lines` counts them: after the whitespace at its end is cut, blank
@@ -599,7 +604,7 @@ pub const COUNT_PLACE: &str = "n";
 impl BlockPage {
     /// Whether it says nothing in place of the words the page says of every block.
     pub fn is_empty(&self) -> bool {
-        self.written.is_none() && self.version.is_none() && self.earlier.is_none() && self.r#box.is_none()
+        self.written.is_none() && self.version.is_none() && self.earlier.is_none()
     }
 
     /// Each of its words by its key, with the places the key fills: what the compiler checks of them.
@@ -613,9 +618,6 @@ impl BlockPage {
         }
         if let Some(earlier) = &self.earlier {
             words.push(("earlier", earlier.as_str(), &[COUNT_PLACE][..]));
-        }
-        if let Some(r#box) = &self.r#box {
-            words.push(("box", r#box.as_str(), &[][..]));
         }
         words
     }
@@ -661,6 +663,7 @@ impl From<BlockFile> for BlockDef {
             records_entries: block.records_entries,
             verifies_dispositions: block.verifies_dispositions,
             interrupts: block.interrupts,
+            put_in: block.put_in,
             names_item: block.names_item,
             most_lines: block.most_lines,
             stops_acts: block.stops_acts,
@@ -713,6 +716,10 @@ pub struct CellFile {
     pub kind: Kind,
     /// The line whose session an agent cell runs in.
     pub line: Option<String>,
+    /// Handle previously accepted messages when the line's ordinary cells no longer apply.
+    /// This task can only read the worktree.
+    #[serde(default)]
+    pub messages_only: bool,
     /// What an agent cell's agent is told to do: the cell's task, written in place or in a file of its own.
     pub task: Option<Task>,
     /// The act of the engine's own that carries out an engine cell: a name of an act the engine has.

@@ -44,10 +44,10 @@ fn compiled(source: &flow::Source) -> Compiled {
             "fork_runs",
             "test_runs",
             "tree",
-            "words",
+            "conversation",
         ]),
         acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(source, &has).expect("the flow compiles")
@@ -314,6 +314,36 @@ fn the_architects_rules_name_installation_settings_each_given_with_its_value() {
     }
 }
 
+// A message to the owner is written in the owner's language: the words of the tool `conversation` name
+// `owner.language`, and the prompt of every line, the tester's too, whose read-only cell writes no block the owner reads,
+// gives its value beside it. Fails where the tool's words say nothing of the language, or where a line's prompt gives
+// the name bare.
+#[test]
+fn every_lines_prompt_tells_it_to_write_to_the_owner_in_the_owners_language_with_its_value() {
+    let (flow, agents) = (engineer(), beside());
+    let lines: BTreeSet<&str> = (flow.cells.iter())
+        .filter(|c| c.kind == Kind::Agent)
+        .filter_map(|c| c.line.as_deref())
+        .collect();
+    assert!(lines.contains("tester"), "{lines:?}");
+    for line in lines {
+        let cell = cells(&flow, line)[0];
+        let parts = system::parts(
+            &agents,
+            Some(&declaration(&agents)),
+            &flow,
+            cell,
+            project,
+            nothing_under,
+        )
+        .expect("the parts are made");
+        let sent = sent(&parts, &agents);
+        let told = "project architect sends through `act`. Write to `owner` plainly, in `owner.language` (the value of \
+                    owner.language).";
+        assert!(sent.contains(told), "{line}:\n{sent}");
+    }
+}
+
 // A line that names a kind of entries `tree.toml` does not have makes no prompt, and says which; the compile refuses
 // such a line, so the files beside the flows are made to lack the kind by hand.
 #[test]
@@ -362,7 +392,7 @@ fn how_you_return_holds_each_fields_and_each_flow_tools_words() {
         assert!(told.contains(field.words.trim_end()), "{name}:\n{told}");
     }
     let tools = flow::form::tools(&flow);
-    assert_eq!(tools, ["fork", "query", "run_tests", "version"]);
+    assert_eq!(tools, ["fork", "query", "run_tests", "version", "conversation"]);
     for name in tools {
         assert!(told.contains(agents.tools[name].words.trim_end()), "{name}:\n{told}");
     }
@@ -512,10 +542,11 @@ fn a_tools_place_is_filled_from_its_own_file() {
     );
 }
 
-// Every agent's cell is given every cell's questions and words first, each in full, and is run by data of its own
-// alone (design document `data-and-context`, 33, 35, 45); the project's guide is in the system prompt, not among them.
+// Every agent's cell is given every cell's questions first, each in full, and is run by data of its own
+// alone (design document `data-and-context`, 33, 35, 45): of the messages of the item's conversation, only those to its
+// own line. The project's guide is in the system prompt, not among them.
 #[test]
-fn every_agent_cell_of_the_engineers_flow_is_given_every_cells_questions_and_words_first() {
+fn every_agent_gets_the_questions_but_only_its_own_lines_messages() {
     let flow = engineer();
     for cell in flow.cells.iter().filter(|c| c.kind == Kind::Agent) {
         let id = cell.id.as_str();
@@ -526,10 +557,16 @@ fn every_agent_cell_of_the_engineers_flow_is_given_every_cells_questions_and_wor
         for given in alike {
             let block = given.block.as_str();
             assert_eq!(given.kind, flow::InputKind::All, "{id}: {block}");
+            assert!(block.ends_with("_questions"), "{id}: {block}");
+        }
+        for given in cell.given.iter().filter(|g| g.block.as_str().ends_with("_messages")) {
+            let line = cell.line.as_ref().expect("a cell given messages has a line");
             assert!(
-                block.ends_with("_questions") || block.ends_with("_words"),
-                "{id}: {block}"
+                given.block.as_str().starts_with(&format!("{line}_")),
+                "{id}: {}",
+                given.block
             );
+            assert_eq!(given.list, flow::Listed::Watches);
         }
         assert!(!cell.watches.is_empty(), "{id}");
     }

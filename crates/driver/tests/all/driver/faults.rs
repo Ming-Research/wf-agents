@@ -41,7 +41,7 @@ fn has() -> Has {
             "answer",
             "asked",
             "handed_in",
-            "words",
+            "conversation",
             DEPENDENCIES,
             "main",
             "start",
@@ -55,9 +55,10 @@ fn has() -> Has {
         ]),
         texts: driver::texts(),
         cell_texts: driver::cell_texts(),
+        turning_texts: driver::turning_texts(),
         values: driver::values(),
         acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     }
 }
@@ -187,19 +188,27 @@ fn a_cells_handed_in_that_gives_no_words_is_refused_with_a_fault_on_the_file_tha
     }
 }
 
-// A cell's own words give the words of its answers as well as of the owner's: where their file gives none for an
-// answer, each cell's of them is refused, each a fault on that file.
+// A line's owner messages turn to the line, and give the header a message has while the work is paused and once the
+// line replied, which its other agents' messages, which do not turn to it, need not: where the owner messages' file
+// gives none for a paused work, each line's of them is refused, a fault on that file. Fails where the texts of a block
+// that turns to its cells are not required, or are required of every block of the source.
 #[test]
-fn a_cells_words_that_give_no_words_for_an_answer_are_refused_with_a_fault_on_the_file_that_holds_them() {
+fn a_lines_owner_messages_that_give_no_header_for_a_paused_work_are_refused_with_a_fault_on_the_file_that_holds_them() {
     let dir = copied();
-    without(dir.path(), "data/of_a_cell/words.toml", "reply = ");
+    without(dir.path(), "data/of_a_line/owner_messages.toml", "paused = ");
     let lacking = lacking(dir.path());
-    let blocks = ["d1_words", "i1_words", "q1_words", "q2_words", "r1_words"];
+    let blocks = [
+        "code_reviewer_owner_messages",
+        "deep_researcher_owner_messages",
+        "engineer_owner_messages",
+        "plan_reviewer_owner_messages",
+        "tester_owner_messages",
+    ];
     assert_eq!(lacking.len(), blocks.len(), "{lacking:?}");
     for ((file, block, keys), expected) in lacking.iter().zip(blocks) {
-        assert!(file.ends_with("data/of_a_cell/words.toml"), "{file}");
+        assert!(file.ends_with("data/of_a_line/owner_messages.toml"), "{file}");
         assert_eq!(block, expected);
-        assert_eq!(keys, &["reply".to_string()]);
+        assert_eq!(keys, &["paused".to_string()]);
     }
 }
 
@@ -591,6 +600,8 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
             Refused::NotAtItsLimit(cell.clone()),
             &["`R9` is not at its limit", "waits at it for the owner"],
         ),
+        (Refused::NotAtExchange, &["not waiting for this exchange"]),
+        (Refused::CannotReleaseExchange, &["only the owner or overseer"]),
         (Refused::NoRoundUnderWay(RunId(3)), &["run 3", "under way"]),
         (
             Refused::NoSuchRound {
@@ -619,6 +630,7 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
             &["`check`", "no option 4"],
         ),
         (Refused::NoSuchPlace { upto: 9 }, &["place 9", "cleared"]),
+        (Refused::SameRole, &["different role"]),
         (Refused::SaysNothing, &["says nothing"]),
         (
             Refused::ReadTooFar { after: 4, latest: 2 },
@@ -707,13 +719,22 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
             &["question `check` is answered already", "option 2", "takes no remark"],
         ),
         (no_one(NoOne::Ended), &["has ended"]),
+        (no_one(NoOne::Ending), &["work is ending", "cannot take messages"]),
+        (
+            no_one(NoOne::MergeInDoubt),
+            &["merge request", "landed", "cannot take messages"],
+        ),
+        (
+            no_one(NoOne::NotReady(line.clone())),
+            &["`planner`", "has not started", "take messages"],
+        ),
         (
             no_one(NoOne::NoneOfTheLine(line.clone())),
-            &["`planner`", "words of its own"],
+            &["`planner`", "takes the owner's messages"],
         ),
         (
             no_one(NoOne::NotSpokenTo(cell.clone())),
-            &["`R9`", "no words of its own"],
+            &["`R9`", "takes no messages of the owner's"],
         ),
         (no_one(NoOne::Skipped(cell.clone())), &["`R9`", "does not apply"]),
     ];

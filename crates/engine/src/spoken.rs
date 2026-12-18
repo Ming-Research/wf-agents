@@ -1,49 +1,41 @@
-//! What the owner says to a work, and what its cells answer (design document `data-and-context`, 35).
+//! What is said to a work's lines, and how a line answers the owner (design document `data-and-context`, 35).
 //!
-//! A cell that may ask has a datum of its own of the owner's words, a dialogue with the owner, which it watches: the
-//! block among its outputs that the engine's source of the owner's words writes ([`flow::WORDS`], [`words_of`]). The
-//! owner speaks to a cell, or to a line of the work's flow, and the engine alone chooses the cell the words reach
-//! ([`receiver`]): words to a cell go to that cell; words to a line go to the cell the line has reached
-//! (`decide::reached`), of those of it that have words of their own, and, where no run of the line has started and the
-//! work stands at none of it, to the first of them that applies now, which takes them as it first runs. Where that cell
-//! cannot take them, as one with no words of its own or one that does not apply now, or where the work has ended, the
-//! words are refused, saying why, and go to no other cell.
+//! A message goes to a role. To a line, it is kept once in the item's talk and written into one of the line's two
+//! inputs as a reference to it ([`addressed`]): the owner's messages, and other agents' messages. The work chooses the
+//! cell of the line that takes it ([`receiver`]): one that has joined the work and can still run ([`decide::reached`]).
 //!
-//! The words are the next version of the cell's words, in the words of that datum's `owner`, which name no cell, and
-//! which runs the cell, tells a round under way of a later cell to hand in what it has and enters the cell while it
-//! waits, as the owner turning to a cell does. Where a round of the cell is under way, its carrier is given the version to hand to the round after
-//! its next use of a tool ([`Effect::Tell`]); only once it says the round was given it ([`Event::SaidToRound`]) is the
-//! version put into the round, so that a round consumes only words that reached it and a session is not given again
-//! what its round was told. A cell answers by writing its words in its return's `outputs`, as it writes any block, and
-//! the answer is their version as its run finishes, in the words of that datum's `reply` ([`entry`]), which name no
-//! cell either: the run that wrote it is the cell's.
+//! Each message is given with a header that says what to do with it ([`render`]): the owner's asks for a reply now with
+//! the tool `conversation`, which the line sends as its own message to the owner, and then for the work it asks; an
+//! agent's asks for the work alone. Where a round of the chosen cell is under way, its carrier is given the message to
+//! hand to the round after its next use of a tool ([`Effect::Tell`]); only once it says the round was given it
+//! ([`Event::SaidToRound`]) is the version put into the round, so that a round consumes only messages that reached it.
+//! A reply covers the owner's messages its run had been given as it was sent ([`replied_through`]).
 //!
 //! [`Event::SaidToRound`]: crate::Event::SaidToRound
 
-use std::borrow::Cow;
-
-use decide::{BlockId, CellId, Decision, Follow, FollowCause, Hurried, Outsider, PutIn, RunId, Seq, Written, decide};
+use decide::{BlockId, CellId, Follow, FollowCause, Hurried, Outsider, PutIn, RunId, Seq, Written};
 use flow::Compiled;
 use flow::agents::fill;
 use work::Work;
+use work::talk::{Talked, Who};
 
-use crate::asked;
 use crate::event::{Effect, Refused};
 
-/// The text of a cell's words that is the owner's version: `{words}` the words.
-pub const OWNER: &str = "owner";
-/// The text of a cell's words that is the cell's answer: `{reply}` its answer.
-pub const REPLY: &str = "reply";
+/// The text of the owner's messages to a line that heads one the work gives while it is paused.
+pub const PAUSED: &str = "paused";
+/// The text of the owner's messages to a line that heads one the line's replies cover already.
+pub const REPLIED: &str = "replied";
+/// The text of a line's input that heads a message as it is given, where neither of the above does.
+pub const HEADER: &str = "header";
 
-/// What the owner said to a round under way, as its carrier is to hand it in ([`Effect::Tell`]): the owner's version of
-/// the cell's words, the datum and the version's number among its versions, which the round is told, what the cell
-/// does when its words are new, and the versions, by their places, that are put into the round once it was given them.
+/// What is said to a round under way, as its carrier is to hand it in ([`Effect::Tell`]): the message as the line is
+/// given it ([`render`]), the datum and the version's number among its versions, which the round is told, and the
+/// versions, by their places, that are put into the round once it was given them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Telling {
     pub entry: String,
     pub block: BlockId,
     pub number: u64,
-    pub does: Option<String>,
     pub versions: Vec<(BlockId, Seq)>,
     /// The round is told to hand in what it has now, because the owner turned to a cell before its own, and not to
     /// answer words said to its own cell.
@@ -64,30 +56,50 @@ pub enum To {
 pub enum NoOne {
     /// The work has ended.
     Ended,
+    /// The work is stopping or a round that ends it is under way.
+    Ending,
+    /// A merge request could have landed, even if its run was abandoned.
+    MergeInDoubt,
     /// The flow has no cell on such a line.
     NoSuchLine(String),
     /// The flow has no cell of this id.
     NoSuchCell(CellId),
-    /// No cell of the line has words of its own.
+    /// No receiver has run with conditions that hold now.
+    NotReady(String),
+    /// No cell of the line takes the owner's messages.
     NoneOfTheLine(String),
-    /// The words would go to this cell, and it has no words of its own.
+    /// The words would go to this cell, and it takes no messages of the owner's.
     NotSpokenTo(CellId),
     /// The words would go to this cell, and its condition is not met now: what runs it would not run it.
     Skipped(CellId),
 }
 
-/// The cell's own words, where it has them: the block among its outputs that the engine's source of the owner's words
-/// writes.
-pub fn words_of<'f>(flow: &'f Compiled, cell: &CellId) -> Option<&'f BlockId> {
-    asked::own(flow, cell, flow::WORDS)
+/// Whether the owner can speak to the cell: it watches its line's input of the owner's messages.
+pub fn spoken_to(flow: &Compiled, cell: &CellId) -> bool {
+    flow.flow.line_input(cell, true).is_some()
+}
+
+/// Whether the work can still handle messages to its lines. A round that ends it can already be sending a
+/// merge before the request reaches the records. After the round ends the request itself can still be in doubt.
+pub fn receiving(flow: &Compiled, work: &Work) -> Result<(), NoOne> {
+    let records = &work.records;
+    let ending = flow.flow.ending();
+    if decide::ended(ending, records).is_some() {
+        return Err(NoOne::Ended);
+    }
+    if work.merge_may_have_landed() {
+        return Err(NoOne::MergeInDoubt);
+    }
+    if decide::stopping(records).is_some() || records.ending_round(ending) {
+        return Err(NoOne::Ending);
+    }
+    Ok(())
 }
 
 /// The cell the owner's words said to this reach, as the engine chooses it, or why no cell can take them.
 pub fn receiver(flow: &Compiled, work: &Work, to: &To) -> Result<CellId, NoOne> {
+    receiving(flow, work)?;
     let records = &work.records;
-    if matches!(decide(&flow.flow, records), Decision::Ended(_)) {
-        return Err(NoOne::Ended);
-    }
     let cell = match to {
         To::Cell(cell) => {
             if flow.flow.place(cell).is_none() {
@@ -103,35 +115,26 @@ pub fn receiver(flow: &Compiled, work: &Work, to: &To) -> Result<CellId, NoOne> 
             if of_line.is_empty() {
                 return Err(NoOne::NoSuchLine(line.clone()));
             }
-            // Only a cell with words of its own counts as where the line stands: one with none, as the reading of the
-            // tree a reopened session begins with, is passed over.
-            let can: Vec<CellId> = (of_line.into_iter())
-                .filter(|c| words_of(flow, c).is_some())
-                .cloned()
-                .collect();
+            // Only a cell that takes the owner's messages counts as where the line stands: one that takes none, as the
+            // reading of the tree a reopened session begins with, is passed over.
+            let can: Vec<CellId> = (of_line.into_iter()).filter(|c| spoken_to(flow, c)).cloned().collect();
             if can.is_empty() {
                 return Err(NoOne::NoneOfTheLine(line.clone()));
             }
-            // A line no run of which started and the work stands at none of, as a work not let on yet, takes the words at
-            // its first cell that applies, which runs on them when the work gets there.
-            match decide::reached(&flow.flow, records, &can) {
-                Some(cell) => cell,
-                None => {
-                    let applies = can.iter().find(|c| decide::applies(&flow.flow, records, c));
-                    // default: where no cell of the line applies, its first takes the words and is refused as skipped
-                    // below, so that the refusal names a cell of the line.
-                    applies.unwrap_or(&can[0]).clone()
-                }
-            }
+            return decide::reached(&flow.flow, records, &can).ok_or_else(|| NoOne::NotReady(line.clone()));
         }
     };
-    if words_of(flow, &cell).is_none() {
+    if !spoken_to(flow, &cell) {
         return Err(NoOne::NotSpokenTo(cell));
     }
     if !decide::applies(&flow.flow, records, &cell) {
         return Err(NoOne::Skipped(cell));
     }
-    Ok(cell)
+    let line = flow.cells[flow.flow.place(&cell).expect("the cell exists")]
+        .line
+        .as_ref()
+        .ok_or_else(|| NoOne::NotSpokenTo(cell.clone()))?;
+    decide::reached(&flow.flow, records, std::slice::from_ref(&cell)).ok_or_else(|| NoOne::NotReady(line.clone()))
 }
 
 /// The owner's words follow the item where it is not followed, from this follow on, whoever they were said to: what comes
@@ -149,8 +152,252 @@ pub(crate) fn follow_by_words(work: &mut Work, cause: FollowCause) {
     });
 }
 
-/// Takes the owner's words: written as the module says, to the cell [`receiver`] chooses, and, where a round of that
-/// cell is under way, given to be told it; or why no cell can take them.
+/// Keep one item message. A line input and the answer output hold only its number.
+pub(crate) fn talked(work: &mut Work, who: Who, to: Who, after: u64, text: String) -> Result<u64, Refused> {
+    if who == to {
+        return Err(Refused::SameRole);
+    }
+    if text.trim().is_empty() {
+        return Err(Refused::SaysNothing);
+    }
+    let latest = work::talk::latest(work);
+    if after > latest {
+        return Err(Refused::ReadTooFar { after, latest });
+    }
+    let at = work.tick();
+    let from_owner = who == Who::Owner;
+    let n = latest + 1;
+    work::talk::keep_message(
+        work,
+        Talked {
+            at,
+            n,
+            who,
+            to,
+            after,
+            text,
+            question: None,
+        },
+    );
+    if from_owner {
+        follow_by_words(work, FollowCause::Talked);
+    }
+    Ok(n)
+}
+
+pub(crate) fn reference(n: u64) -> String {
+    format!("message/{n}")
+}
+
+/// On the move to line delivery the old write stays where it was. Its place
+/// identifies it even after another move renumbers the original cell.
+pub fn carry_owner_message(work: &mut Work, owner_messages: &BlockId, original: &BlockId, place: Seq) {
+    write(work, owner_messages, format!("words/{}/{original}", place.0), None);
+}
+
+/// The historical identity, where this queue entry points to a cell dialogue.
+pub fn earlier_place(work: &Work, block: &BlockId, at: Seq) -> Option<Seq> {
+    let key = work.contents.get(&(block.clone(), at))?;
+    let (place, _) = key.strip_prefix("words/")?.split_once('/')?;
+    // default: only an exact reference to a place is a carried owner message. The delivery reader reports bad references.
+    place.parse().ok().map(Seq)
+}
+
+enum OwnerMessage<'a> {
+    Message(&'a Talked),
+    Earlier { name: &'a str, at: Seq, text: &'a str },
+}
+
+fn referenced<'w>(work: &'w Work, block: &BlockId, at: Seq) -> Result<OwnerMessage<'w>, String> {
+    let missing = || format!("missing message reference for {block} at {}", at.0);
+    let key = work.contents.get(&(block.clone(), at)).ok_or_else(missing)?;
+    if let Some(reference) = key.strip_prefix("words/") {
+        let (place, name) = reference.split_once('/').ok_or_else(missing)?;
+        let place = Seq(place
+            .parse()
+            .map_err(|e| format!("invalid words reference {reference}: {e}"))?);
+        let writes = &work.records.written;
+        let index = writes.partition_point_held(|w| w.at < place);
+        let source = writes
+            .get(index)
+            .filter(|w| w.at == place && w.at < at)
+            .ok_or_else(missing)?;
+        let text = work.contents.get(&(source.block.clone(), place)).ok_or_else(missing)?;
+        return Ok(OwnerMessage::Earlier { name, at: place, text });
+    }
+    let n = key
+        .strip_prefix("message/")
+        .ok_or_else(missing)?
+        .parse()
+        .map_err(|e| format!("invalid message number for {block} at {}: {e}", at.0))?;
+    work::talk::message(work, n)
+        .map(OwnerMessage::Message)
+        .ok_or_else(|| format!("missing message {n} for {block} at {}", at.0))
+}
+
+/// The latest version of a line's input that the run had been given by this place: as it began, or put into its round
+/// since. None where it was given none.
+fn given_by(work: &Work, run: RunId, block: &BlockId, by: Seq) -> Option<Seq> {
+    let started = work.records.started_of(run)?;
+    work.records.told(started, block, Some(by))
+}
+
+/// The latest version of the line's owner messages, `block`, that the line's replies to the owner cover: of each message
+/// the line sent to the owner, the latest version the run that sent it had been given as it sent it. None where no
+/// reply covers one.
+pub fn replied_through(work: &Work, block: &BlockId, line: &str) -> Option<Seq> {
+    let who = Who::Line(line.to_owned());
+    (work.talked.iter())
+        .filter(|m| m.who == who && m.to == Who::Owner)
+        .filter_map(|m| match work.acted_for(m.at).map(|a| &a.by) {
+            Some(work::Actor::Line { run, .. }) => given_by(work, *run, block, m.at),
+            _ => None,
+        })
+        .max()
+}
+
+/// The number of the latest of the owner's messages the run had been given by this place, which a message it sends the
+/// owner answers; none where it was given none with a number.
+pub fn answering(flow: &Compiled, work: &Work, run: RunId, by: Seq) -> u64 {
+    let Some(started) = work.records.started_of(run) else {
+        return 0;
+    };
+    let Some(block) = flow.flow.line_input(&started.cell, true) else {
+        return 0;
+    };
+    match given_by(work, run, block, by).map(|at| referenced(work, block, at)) {
+        Some(Ok(OwnerMessage::Message(m))) => m.n,
+        // default: words carried from a cell's own words before line inputs have no number in the item's talk.
+        _ => 0,
+    }
+}
+
+/// How a version of a line's owner messages is named to the line that owes it a reply: the message's number in the
+/// item's talk, or, of words carried from a cell's own words, their cell's words and place.
+pub fn named(work: &Work, block: &BlockId, at: Seq) -> Result<String, String> {
+    Ok(match referenced(work, block, at)? {
+        OwnerMessage::Message(m) => m.n.to_string(),
+        OwnerMessage::Earlier { name, at, .. } => format!("{name} @{}", at.0),
+    })
+}
+
+/// The line whose input the block is: the line of the cells it runs.
+fn line_of<'f>(flow: &'f Compiled, block: &BlockId) -> Option<&'f String> {
+    let cells = flow.flow.receivers(block)?;
+    (flow.cells.iter())
+        .find(|c| cells.contains(&c.id))
+        .and_then(|c| c.line.as_ref())
+}
+
+/// A version of a line's input as the line is given it, through a hook or in its next round: the block's text, with the
+/// header that says what to do with it. `began` is where the run it is given to began, none where it is given to no
+/// run, as the tool `version` gives it. Of the owner's messages, the header is `replied` where the line's replies cover
+/// the version already, else `paused` where that run began while the pause that stands was made
+/// ([`decide::began_while_paused`]), else `header`: a run begun before the pause finishes the work it began. Of an
+/// agent's, `header`.
+pub fn render(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, began: Option<Seq>) -> Result<String, String> {
+    let writes = &flow.blocks[block].writes;
+    let owner = flow.flow.is_words(block);
+    let line = line_of(flow, block).ok_or_else(|| format!("{block} is the input of no line"))?;
+    let (sender, message, words) = match referenced(work, block, at)? {
+        OwnerMessage::Earlier { name, at, text } if owner => (Who::Owner, format!("{name} @{}", at.0), text),
+        OwnerMessage::Earlier { .. } => return Err(format!("{block} cannot receive earlier owner words")),
+        OwnerMessage::Message(m) => {
+            if m.to != Who::Line(line.clone()) || owner != (m.who == Who::Owner) {
+                return Err(format!("message {} does not belong to {block}", m.n));
+            }
+            (m.who.clone(), m.n.to_string(), m.text.as_str())
+        }
+    };
+    let key = match owner {
+        true if replied_through(work, block, line) >= Some(at) => REPLIED,
+        true if began.is_some_and(|began| decide::began_while_paused(work.records.paused_since(), began)) => PAUSED,
+        _ => HEADER,
+    };
+    let header = writes
+        .get(key)
+        .ok_or_else(|| format!("{block} gives no text `{key}`"))?;
+    let header = fill(header, &[("sender", sender.name())]);
+    Ok(fill(
+        writes.must(crate::TEXT),
+        &[
+            ("sender", sender.name()),
+            ("message", &message),
+            ("header", &header),
+            ("words", words),
+        ],
+    ))
+}
+
+pub(crate) fn addressed(
+    flow: &Compiled,
+    work: &mut Work,
+    who: Who,
+    line: String,
+    after: u64,
+    text: String,
+    effects: &mut Vec<Effect>,
+) -> Result<(), Refused> {
+    let cell = receiver(flow, work, &To::Line(line.clone())).map_err(Refused::NoOneSpokenTo)?;
+    let owner = who == Who::Owner;
+    let Some(block) = flow.flow.line_input(&cell, owner) else {
+        return Err(Refused::NoOneSpokenTo(NoOne::NoneOfTheLine(line)));
+    };
+    let exchange = (!owner).then(|| decide::Exchange {
+        sender: who.name().to_string(),
+        recipient: line.clone(),
+    });
+    let n = talked(work, who, Who::Line(line), after, text)?;
+    let block = block.clone();
+    let at = write(work, &block, reference(n), exchange);
+    put_in(flow, work, &block, at, effects);
+    Ok(())
+}
+
+/// Gives the version just written at this place of a block put into a round under way ([`decide::Flow::puts_in`]) to
+/// the round under way of each cell it runs, through its carrier after the round's next use of a tool
+/// ([`Effect::Tell`]): of a line's input as the line is given it ([`render`]), of any other block as it was written. A
+/// round that does not hold the version before it is given none, so that a round never holds a later message without
+/// an earlier one; while the work is paused only the owner's messages are given; and an agent's message whose exchange
+/// is at its limit waits to be let go on ([`decide::exchange_at_limit`]).
+pub(crate) fn put_in(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, effects: &mut Vec<Effect>) {
+    if !flow.flow.puts_in(block) {
+        return;
+    }
+    let owner = flow.flow.is_words(block);
+    if !owner && decide::paused(&work.records) {
+        return;
+    }
+    let number = (work.records.number(block, at)).expect("a version written has a number among its block's");
+    let before = work.records.place(block, number - 1);
+    for cell in (flow.flow.cells().iter()).filter(|c| c.runs_on.contains(block)) {
+        let Some(run) = work.run_under_way(&cell.id) else {
+            continue;
+        };
+        let Some(started) = work.records.started_of(run) else {
+            continue;
+        };
+        if work.records.told(started, block, None) != before {
+            continue;
+        }
+        let line = flow.flow.receivers(block).is_some();
+        if line && !owner && decide::exchange_at_limit(&flow.flow, &work.records, &cell.id, block, at) {
+            continue;
+        }
+        let entry = match line {
+            true => render(flow, work, block, at, Some(started.at))
+                .expect("a version of a line's input refers to its message"),
+            false => (work.contents.get(&(block.clone(), at)))
+                .expect("a written version has content")
+                .to_string(),
+        };
+        effects.push(tell(run, block, number, entry, at));
+    }
+}
+
+/// Takes the owner's words to a line or a cell: the owner's message to the line of the cell [`receiver`] chooses, after
+/// the latest message of the item's talk, as the owner's item window sends them (decision the-owner-speaks-to-a-line);
+/// or why no cell can take them.
 pub(crate) fn said(
     flow: &Compiled,
     work: &mut Work,
@@ -159,39 +406,40 @@ pub(crate) fn said(
     effects: &mut Vec<Effect>,
 ) -> Result<(), Refused> {
     let cell = receiver(flow, work, &to).map_err(Refused::NoOneSpokenTo)?;
-    let block = words_of(flow, &cell)
-        .expect("the receiver has words of its own")
-        .clone();
-    let entry = fill(flow.blocks[&block].writes.must(OWNER), &[("words", words.as_str())]);
-    let number = work.records.next_number(&block);
-    let at = write(work, &block, entry.clone());
-    follow_by_words(work, FollowCause::Said);
-    // A round of the cell under way is told of them as it runs; they are put into it once it was.
-    if let Some(run) = work.run_under_way(&cell) {
-        let watched = (flow.cells.iter())
-            .find(|c| c.id == cell)
-            .and_then(|c| c.watches.iter().find(|w| w.name == block.as_str()));
-        let telling = Telling {
-            entry,
-            block: block.clone(),
-            number,
-            does: watched.and_then(|w| w.does.clone()),
-            versions: vec![(block, at)],
-            hurry: false,
-        };
-        effects.push(Effect::Tell {
-            run,
-            telling: Box::new(telling),
-        });
+    let line = (flow.cells[flow.flow.place(&cell).expect("the receiver is a cell of the flow")]
+        .line
+        .clone())
+    .expect("a cell that takes its line's owner messages has a line");
+    let after = work::talk::latest(work);
+    addressed(flow, work, Who::Owner, line, after, words, effects)
+}
+
+fn tell(run: RunId, block: &BlockId, number: u64, entry: String, at: Seq) -> Effect {
+    let telling = Telling {
+        entry,
+        block: block.clone(),
+        number,
+        versions: vec![(block.clone(), at)],
+        hurry: false,
+    };
+    Effect::Tell {
+        run,
+        telling: Box::new(telling),
     }
-    Ok(())
 }
 
 /// Begins to tell the round of the run, which is under way, to hand in what it has now, for this version of a block the
 /// owner wrote to turn to a cell before the run's: records that it is told, which the walk reads so that a round is
 /// told once for a version, and gives its carrier the version to hand to the round after its next use of a tool
 /// ([`Effect::Tell`]). The round is put the version only once its carrier says it was given it ([`heard`]).
-pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, effects: &mut Vec<Effect>) {
+pub(crate) fn hurry(
+    flow: &Compiled,
+    work: &mut Work,
+    run: RunId,
+    block: BlockId,
+    version: Seq,
+    effects: &mut Vec<Effect>,
+) {
     let at = work.tick();
     work.records.push_hurried(Hurried {
         run,
@@ -199,16 +447,21 @@ pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, e
         version,
         at,
     });
-    // The version is one the walk read among the writes of the block, so its content and its number are kept.
-    let entry = (work.contents.get(&(block.clone(), version)))
-        .map(|c| c.to_string())
-        .expect("the content of a version written is kept");
+    // Acknowledge the interrupt by version so that the return can omit unfinished work. Only
+    // the addressee gets the body of a message. Formal decisions still reach every line.
+    let entry = if flow.flow.is_words(&block) {
+        String::new()
+    } else {
+        work.contents
+            .get(&(block.clone(), version))
+            .expect("a written version has content")
+            .to_string()
+    };
     let number = (work.records.number(&block, version)).expect("a version written has a number among its block's");
     let telling = Telling {
         entry,
         block: block.clone(),
         number,
-        does: None,
         versions: vec![(block, version)],
         hurry: true,
     };
@@ -220,7 +473,7 @@ pub(crate) fn hurry(work: &mut Work, run: RunId, block: BlockId, version: Seq, e
 
 /// Puts into the round of the run that is under way these versions, which the engine gave its carrier to tell the
 /// round ([`Effect::Tell`]) and the carrier says the round was given; or why they cannot be: no round of the run is
-/// under way, or one of them is no version the owner wrote to turn to a cell, words or an answer. Of a run abandoned
+/// under way, or one of them is no version of a block that turns to a cell or is put into a round. Of a run abandoned
 /// meanwhile, whose round is being stopped, they are put in all the same, so that its session is known to hold them;
 /// its return is dropped, and they stay new to the cell. A version put into the run already is not put in again, as
 /// where the round is given again after the process of the engine that said it ended, and its carrier says it again
@@ -239,7 +492,7 @@ pub(crate) fn heard(
         return Err(Refused::NoRoundUnderWay(run));
     }
     for (block, version) in &versions {
-        let turning = flow.flow.interrupts(block);
+        let turning = flow.flow.interrupts(block) || flow.flow.puts_in(block);
         let written = r.written_at(block, *version).is_some();
         if !turning || !written {
             return Err(Refused::NoSuchBlock(block.clone()));
@@ -262,7 +515,7 @@ pub(crate) fn heard(
 }
 
 /// Writes a version of the block with this content, as the engine's source of the owner's words, and gives its place.
-fn write(work: &mut Work, block: &BlockId, content: String) -> Seq {
+fn write(work: &mut Work, block: &BlockId, content: String, exchange: Option<decide::Exchange>) -> Seq {
     let at = work.tick();
     let empty = decide::holds_nothing(None, &content);
     work.contents.insert((block.clone(), at), content.into());
@@ -273,19 +526,8 @@ fn write(work: &mut Work, block: &BlockId, content: String) -> Seq {
         value: None,
         empty,
         said_to: None,
+        exchange,
         at,
     });
     at
-}
-
-/// What a cell's run writes of a block it hands in, as its content: of a cell's words, which the owner's words write
-/// ([`flow::WORDS`]), the cell's answer, in the words of that datum's `reply`; of any other block, what it handed in.
-/// The cell is the one whose run writes it.
-pub(crate) fn entry<'a>(flow: &Compiled, block: &BlockId, content: &'a str) -> Cow<'a, str> {
-    match flow.blocks.get(block) {
-        Some(record) if record.writers.outside.as_deref() == Some(flow::WORDS) => {
-            Cow::Owned(fill(record.writes.must(REPLY), &[("reply", content)]))
-        }
-        _ => Cow::Borrowed(content),
-    }
 }

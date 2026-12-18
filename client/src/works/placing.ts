@@ -306,6 +306,7 @@ export function placeSteps(
         return divide('reopened', [PLACING_WORDS.reopenedBecause(step.why)]);
       case 'ownerWaitWithdrawn':
       case 'wrote':
+      case 'releaseExchange':
       case 'letGo':
       case 'session':
         return null;

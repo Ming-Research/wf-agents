@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::http::StatusCode;
-use engine::{Came, Handed, Question, Spent, Way};
+use engine::{Ask, Came, Handed, Question, Spent, Way};
 use serde_json::{Value, json};
-use service::{Round, RoundReply, Rounds, Scripted};
+use service::{Round, RoundReply, Rounds};
 use store::Store;
 
-use crate::routes::acts::trial_with_words;
+use crate::routes::acts::{replying, trial_with_messages};
 use crate::routes::{Running, START, add_item, get_json, levels, pass, post, post_as, running_compiled};
 
 const ACTS: &str = "/api/v1/works/2/acts";
@@ -41,8 +41,9 @@ fn withdrawn(name: &str) -> Question {
     }
 }
 
-/// The rounds of the plan, each of which ends as it is given with these questions, beside its plan, and, after the
-/// first, beside its reply to the owner's words. A round past the last, and one of any other cell, stays under way.
+/// The rounds of the plan. A run the owner's message to its line began replies to it first, with the tool
+/// `conversation`, and asks nothing else; every other run ends as it is given with these questions beside its plan, the
+/// run the reply's result begins among them. A round past the last, and one of any other cell, stays under way.
 struct Asking(Mutex<VecDeque<Vec<Question>>>);
 
 impl Rounds for Asking {
@@ -50,20 +51,28 @@ impl Rounds for Asking {
         if round.cell.id.as_str() != "plan" {
             return;
         }
+        let began = (round.kept.records.started_of(round.run)).expect("a round's run has begun");
+        let by_message = (began.because.iter()).any(
+            |why| matches!(why, decide::Cause::Changed { block, .. } if block.as_str() == "engineer_owner_messages"),
+        );
+        if by_message && matches!(round.given, work::Given::Task) {
+            let answer = Ask::Tool {
+                name: "conversation".to_string(),
+                input: json!({ "to": "owner", "text": "Looked again." }).to_string(),
+            };
+            reply.ended(Came::asks(vec![answer]), Spent::NOTHING);
+            return;
+        }
         let Some(questions) = self.0.lock().unwrap().pop_front() else {
             return;
         };
-        let handed = |block: &str, content: &str| Handed {
-            block: block.into(),
-            content: format!("{content} {}", round.run.0),
+        let plan = Handed {
+            block: "plan".into(),
+            content: format!("The plan of run {}", round.run.0),
             matters: true,
             value: None,
         };
-        let mut writes = vec![handed("plan", "The plan of run")];
-        if !round.kept.records.finished.is_empty() {
-            writes.push(handed("plan_words", "The reply of run"));
-        }
-        let mut came = Came::hands_in(writes);
+        let mut came = Came::hands_in(vec![plan]);
         came.said.questions = questions;
         reply.ended(came, Spent::NOTHING);
     }
@@ -78,8 +87,8 @@ impl Rounds for Asking {
 async fn asking(rounds: Vec<Vec<Question>>) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
-    let (flow, script) = trial_with_words();
-    let mut carriers = Scripted::new(script).carriers(&crate::routes::projects());
+    let (flow, script) = trial_with_messages();
+    let mut carriers = replying(script);
     carriers.agents = Arc::new(Asking(Mutex::new(rounds.into())));
     let bound = web::items_cache::BOUND_MS;
     let (running, _, _) = running_compiled(Box::new(store), dir, carriers, flow, levels(), bound);
@@ -103,7 +112,7 @@ async fn act(router: &Router, act: Value) {
     assert!(status.is_success(), "{act}: {body}");
 }
 
-/// The owner says something to the plan, whose next round ends as it is given.
+/// The owner says something to the plan, whose next run replies, and the run of the reply's result ends as it is given.
 async fn speaks(router: &Router) {
     let words = json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": "Look again." });
     act(router, words).await;

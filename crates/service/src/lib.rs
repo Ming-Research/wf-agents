@@ -56,6 +56,7 @@ extern crate test_support;
 pub mod act_tool;
 mod carriers;
 mod clock;
+mod conversation;
 mod fork_tool;
 mod levels;
 mod projects;
@@ -506,6 +507,8 @@ pub enum Act {
     /// Lets the cell go on at its limit: the work waits at the cell for the owner past the cell's limit. Any other cell
     /// is refused.
     LetGo { cell: CellId },
+    /// Release one exchange at its first withheld input.
+    ReleaseExchange { wait: decide::ExchangeWait },
     /// Lets the run that reached its limit go on, as the engine's own result of this halt: [`GO_ON`].
     GoOn { halt: HaltId },
     /// Pauses the work as the owner does, saying why where they will, and the items the pause waits for to merge or be
@@ -559,7 +562,7 @@ pub enum Act {
     /// Says this in the work's item's talk, as the owner or the architect, as having read it up to the message numbered
     /// `after` (none, 0).
     Talk {
-        who: work::talk::Who,
+        to: work::talk::Who,
         after: u64,
         text: String,
     },
@@ -2178,6 +2181,7 @@ impl Service {
                 }
             }
             Act::LetGo { cell } => Event::LetGo { cell },
+            Act::ReleaseExchange { wait } => Event::ReleaseExchange { wait },
             Act::GoOn { halt } => {
                 // A work there is none of is refused as the driver refuses every act on it.
                 let not_at_limit = (self.driver.work(work))
@@ -2262,7 +2266,26 @@ impl Service {
                 // default: `receiver(..).ok()` only fills `reached`, and where it is an error the `Said` event that
                 // follows is refused by the engine with the `NoOneSpokenTo` reason.
                 acted.reached = engine::spoken::receiver(kept.flow, kept.work, &to).ok();
-                Event::Said { to, words }
+                // Older callers name a cell or line. On a flow with line messages the
+                // selected cell identifies the line, but the entry belongs to it
+                // even when another cell will take the next delivery.
+                if let Some(cell) = &acted.reached
+                    && kept.flow.flow.line_input(cell, true).is_some()
+                    && let Some(line) = kept.cell(cell).and_then(|c| c.line.clone())
+                {
+                    Event::Talked {
+                        who: match by {
+                            Actor::Owner => work::talk::Who::Owner,
+                            Actor::Session(_) | Actor::Architect { .. } => work::talk::Who::Architect,
+                            Actor::Line { .. } => unreachable!("a line sends through its own tool"),
+                        },
+                        to: work::talk::Who::Line(line),
+                        after: work::talk::latest(kept.work),
+                        text: words,
+                    }
+                } else {
+                    Event::Said { to, words }
+                }
             }
             Act::Answer {
                 question,
@@ -2313,7 +2336,12 @@ impl Service {
             Act::Unfollow { why } => Event::Unfollowed { why },
             Act::Clear { upto } => Event::Cleared { upto: Seq(upto) },
             Act::Mark { of, read } => Event::Marked { of, read },
-            Act::Talk { who, after, text } => {
+            Act::Talk { to, after, text } => {
+                let who = match by {
+                    Actor::Line { .. } => unreachable!("a line sends through its own tool"),
+                    Actor::Owner => work::talk::Who::Owner,
+                    Actor::Session(_) | Actor::Architect { .. } => work::talk::Who::Architect,
+                };
                 // The message is the talk's next, and is read back once the driver has kept it: a work held at fault
                 // keeps nothing more of what happens to it.
                 let latest = (self.driver.work(work))
@@ -2321,7 +2349,7 @@ impl Service {
                     .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
                 let todos = (self
                     .driver
-                    .happened_by(now, work, Some(&person), Event::Talked { who, after, text }))
+                    .happened_by(now, work, Some(&person), Event::Talked { who, to, after, text }))
                 .map_err(Refusal::Failed)?;
                 let kept = (self.driver.work(work)).is_some_and(|kept| work::talk::latest(kept.work) == latest + 1);
                 if !kept {
@@ -2429,6 +2457,10 @@ impl Service {
         let mut queue = VecDeque::from(batches);
         queue.extend(others);
         while let Some(todo) = queue.pop_front() {
+            if let Some(todos) = self.conversation_call(now, &todo)? {
+                queue.extend(todos);
+                continue;
+            }
             if let Some(todos) = self.act_call(now, &todo)? {
                 self.publish_measurements(now)?;
                 queue.extend(todos);
@@ -2702,7 +2734,18 @@ impl Service {
                 let number = records.rounds.iter().filter(|r| r.run == *run).count();
                 let given = (kept.work.given.get(&(*run, number))).ok_or(Missing::Given(*run))?;
                 let (round, kind) = round(*run, &started.cell, number, given.clone())?;
-                self.rounds(kind).tell(round, (**telling).clone());
+                let mut telling = (**telling).clone();
+                // An entry that names an item is put into the round as a round is given it: the message or the choice
+                // it points to.
+                let named = (round.flow.blocks.get(&telling.block)).and_then(|b| b.item_named(&telling.entry));
+                if let Some(item) = named.and_then(ItemNumber::from_written)
+                    && let Some(version) = telling.versions.first().cloned()
+                    && let Some(said) =
+                        (self.talk_answer(&round, &version, item)).or_else(|| self.talk_message(&round, &version, item))
+                {
+                    telling.entry = said;
+                }
+                self.rounds(kind).tell(round, telling);
             }
             // A fork is asked of the session of a round of another work, which only the loop reads.
             Effect::Halt {
@@ -2880,36 +2923,76 @@ impl Service {
         Ok(None)
     }
 
-    /// What the round is given after each version new to its cell that names an item ([`Round::named_items`]): each
-    /// item the versions name, whole, as the view `item` of [`LOOK`] gives it to the round's work at `now`, worked out
-    /// here as the round is handed out, since only the loop holds the driver it is worked out from; an item several
-    /// versions name once, at the latest of them ([`context::named_items`]). The store keeps the versions alone, and
-    /// the round's message what it was given. None where the carriers have nothing that works out the views, as they
-    /// then answer no call of [`LOOK`] either.
+    /// Resolve each delivered reference independently. Append the bounded work
+    /// details only to the latest entry for each item, even on a busy talk.
     fn named_items(&self, now: Time, round: &Round) -> BTreeMap<(BlockId, Seq), String> {
         let asking = (round.work, round.item.project.as_deref());
         let named = context::named_item_entries(&round.flow, &round.kept, round.run, round.number);
         let latest = context::latest_named_items(&named);
-        (named.into_iter())
+        named
+            .into_iter()
             .filter_map(|(version, item)| {
-                // The engine writes an item's number alone in the place of the item, so a version that names one names
-                // it so; one that names it otherwise names no item there is, and is given as it is.
                 let item = ItemNumber::from_written(&item)?;
-                let answer = self.talk_answer(round, &version, item);
+                // An entry of the owner's choice names its question, version and option; every other names a message.
+                let said = self
+                    .talk_answer(round, &version, item)
+                    .or_else(|| self.talk_message(round, &version, item));
                 let view = self
                     .carriers
                     .views
                     .as_ref()
                     .filter(|_| latest.contains_key(&version))
                     .map(|views| views.item(&self.driver, now, asking, item));
-                let contents = match (answer, view) {
-                    (Some(answer), Some(view)) => format!("{answer}\n\n{view}"),
+                let contents = match (said, view) {
+                    (Some(said), Some(view)) => format!("{said}\n\n{view}"),
                     (Some(text), None) | (None, Some(text)) => text,
                     (None, None) => return None,
                 };
                 Some((version, contents))
             })
             .collect()
+    }
+
+    /// The message a talk entry names, read independently of the paged item view, with the header that says what to do
+    /// with it: of the owner's, whether the architect's answers on the item cover it already.
+    fn talk_message(&self, round: &Round, version: &(BlockId, Seq), item: ItemNumber) -> Option<String> {
+        use driver::entries::{TALK_AGENT, TALK_DETAILS, TALK_MISSING, TALK_OWNER, TALK_REPLIED, TALKS, talk_number};
+        let block = round.flow.blocks.get(&version.0)?;
+        if block.writers.outside.as_deref() != Some(TALKS) {
+            return None;
+        }
+        let referenced = || {
+            let content = round.kept.contents.get(version)?;
+            let n = talk_number(block, content)?;
+            let number = self.driver.work_of_item(item)?;
+            let target = self.driver.work(number)?;
+            if target.item.project.as_ref()? != round.item.project.as_ref()? {
+                return None;
+            }
+            let message = work::talk::message(target.work, n).filter(|m| m.to == work::talk::Who::Architect)?;
+            // default: a work whose words cannot be read has no answer of the architect's that covers the message.
+            let answered =
+                (self.driver.words(number)).and_then(|w| w.answered_by.get(work::talk::Who::Architect.name()));
+            Some((message, answered.is_some_and(|&after| after >= n)))
+        };
+        let Some((message, replied)) = referenced() else {
+            return Some(block.writes.must(TALK_MISSING).to_owned());
+        };
+        let key = match (&message.who, replied) {
+            (work::talk::Who::Owner, true) => TALK_REPLIED,
+            (work::talk::Who::Owner, false) => TALK_OWNER,
+            _ => TALK_AGENT,
+        };
+        let header = flow::agents::fill(block.writes.must(key), &[("sender", message.who.name())]);
+        Some(flow::agents::fill(
+            block.writes.must(TALK_DETAILS),
+            &[
+                ("message", &message.n.to_string()),
+                ("sender", message.who.name()),
+                ("header", &header),
+                ("words", &message.text),
+            ],
+        ))
     }
 
     /// Reads the exact answer named by a talk entry, independently of the paged item view.
@@ -5146,7 +5229,12 @@ mod tests {
 
     #[test]
     fn a_fork_uses_historical_permissions_when_a_line_changes_or_is_removed() {
-        for (kept_rule, same_line) in [(Some(true), true), (Some(true), false), (None, true)] {
+        for (kept_rule, same_line, messages_only) in [
+            (Some(true), true, false),
+            (Some(true), false, false),
+            (None, true, false),
+            (Some(false), true, true),
+        ] {
             let mut stored = fork_history_records(1, false, 2);
             let line = if same_line { "engineer" } else { "plan_reviewer" };
             let mut later = stored.outline.clone();
@@ -5170,6 +5258,11 @@ mod tests {
                 .find(|l| l.name == line)
                 .unwrap()
                 .reads_only = kept_rule;
+            if messages_only {
+                let mut saved = serde_json::to_value(&stored.outline).unwrap();
+                saved["cells"][0]["messages_only"] = serde_json::Value::Bool(true);
+                stored.outline = serde_json::from_value(saved).unwrap();
+            }
             let work = &mut stored.work;
             work.flows.push(work::OnFlow {
                 at: Seq(work.records.returned[0].at.0 + 1),
@@ -5185,7 +5278,7 @@ mod tests {
             .expect("the work exists");
             if let Some(reads_only) = kept_rule {
                 let fork = request.expect("the request");
-                assert_eq!(fork.reads_only, reads_only);
+                assert_eq!(fork.reads_only, messages_only || reads_only);
             } else {
                 let failed = request.expect_err("no historical permission");
                 let tool = &repo_flows::beside().tools["fork"];

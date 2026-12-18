@@ -915,7 +915,8 @@ async fn a_mark_that_cannot_be_read_or_is_later_than_the_engines_clock_is_refuse
 
 /// Says this in the item's talk, from this side, as having read up to this message: the answer.
 async fn says(router: &axum::Router, item: u64, from: &str, after: u64, text: &str) -> (StatusCode, Value) {
-    let body = json!({ "after": after, "text": text });
+    let to = if from == "owner" { "architect" } else { "owner" };
+    let body = json!({ "to": to, "after": after, "text": text });
     // The side is not said: it follows from who says it, the owner on the owner's, a session on the architect's.
     let actor = if from == "owner" { "owner" } else { "session:architect" };
     post_as(router, &format!("/api/v1/items/{item}/talk"), &body, Some(actor)).await

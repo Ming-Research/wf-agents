@@ -41,6 +41,7 @@ fn compiled(source: &Source) -> Compiled {
         sources: names(&[
             "answer",
             "asked",
+            "conversation",
             "words",
             "dependencies",
             "handed_in",
@@ -57,7 +58,7 @@ fn compiled(source: &Source) -> Compiled {
         acts: names(&["start", "check", "mergeable", "landable", "merge"]),
         // The tools the flow names for its agent cells, the fields of a return its data are written through, and the
         // place the engine fills with what changed of the tree.
-        tools: names(&["fork", "query", "run_tests", "version"]),
+        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     compile(source, &has).expect("the engineer's flow compiles")

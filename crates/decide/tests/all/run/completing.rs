@@ -436,39 +436,42 @@ fn a_chain_of_returns_each_sent_back_for_another_fault_stands_as_the_blocks_none
     );
 }
 
-/// The cell that must hand in its verdict and has words of its own, `spoken`, its round run by the request and by them;
-/// and its first return, which names the words as dealt with and gives no answer in them, sent back for it.
-fn spoken_to_and_sent_back_for_no_answer() -> (Spec, Round) {
+/// The cell that must hand in its verdict, its round run by the request and by its line's owner messages, and its first
+/// return, which names the messages as dealt with before the line replied to the owner, sent back for it.
+fn messaged_and_sent_back_for_no_reply() -> (Spec, Round) {
     let mut s = must_write(&["verdict"]);
-    s.outputs.push("spoken".into());
-    s.words = Some("spoken".into());
-    s.told.ran_by = vec!["request".into(), "spoken".into()];
-    let unanswered = vec![Unmet::NotAnswered {
-        name: "spoken".to_string(),
+    s.told.owner_messages = Some("owner_messages".into());
+    s.told.ran_by = vec!["request".into(), "owner_messages".into()];
+    let unreplied = vec![Unmet::NotReplied {
+        block: "owner_messages".into(),
+        reference: "#4/3".to_string(),
     }];
-    (s, told(unanswered, works(&["spoken"], vec![])))
+    (s, told(unreplied, works(&["owner_messages"], vec![])))
 }
 
 // Reference: design document `data-and-context`, 35, and decision a-return-says-what-it-dealt-with: a return that names
-// the cell's own words as dealt with writes an answer in them; the next return gives that answer and names the words
-// again, for the name the first was sent back for is not carried (the next test).
+// its line's owner messages as dealt with before the line replied is sent back; the next, once the line replied, names
+// them again, for the name the first was sent back for is not carried (the next test).
 #[test]
-fn a_return_sent_back_for_naming_the_owners_words_with_no_answer_is_completed_by_the_answer_and_the_name() {
-    let (s, before) = spoken_to_and_sent_back_for_no_answer();
+fn a_return_sent_back_for_naming_the_owners_messages_before_a_reply_is_completed_by_the_name() {
+    let (s, before) = messaged_and_sent_back_for_no_reply();
     assert_eq!(
-        step(vec![before, works(&["spoken"], vec![prose("spoken")])], &s),
+        step(
+            vec![before, works(&["owner_messages"], vec![valued("verdict", "yes")])],
+            &s
+        ),
         Step::Finish {
-            dealt_with: vec!["spoken".into()],
-            writes: vec![prose("spoken")],
+            dealt_with: vec!["owner_messages".into()],
+            writes: vec![valued("verdict", "yes")],
         }
     );
 }
 
-// The name was the fault: the next return may take it back by leaving it out and doing the cell's work. Before, the name
-// was carried into every later return, which was sent back for it again until the limit.
+// The name was the fault: the next return may take it back by leaving it out and doing the cell's work. Were the name
+// carried into every later return, it would be sent back for it again until the limit.
 #[test]
-fn the_name_of_the_owners_words_a_return_was_sent_back_for_is_not_carried_into_the_next() {
-    let (s, before) = spoken_to_and_sent_back_for_no_answer();
+fn the_name_of_the_owners_messages_a_return_was_sent_back_for_is_not_carried_into_the_next() {
+    let (s, before) = messaged_and_sent_back_for_no_reply();
     let verdict = works(&["request"], vec![valued("verdict", "yes")]);
     assert_eq!(
         step(vec![before.clone(), verdict], &s),
@@ -477,7 +480,7 @@ fn the_name_of_the_owners_words_a_return_was_sent_back_for_is_not_carried_into_t
             writes: vec![valued("verdict", "yes")],
         }
     );
-    // What the next return completes holds no `spoken` either.
+    // What the next return completes holds no `owner_messages` either.
     assert_eq!(carried(&[before], None).dealt_with, Vec::<BlockId>::new());
 }
 

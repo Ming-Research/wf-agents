@@ -68,7 +68,7 @@ pub const ACTS: [(&str, &[&str]); 18] = [
     ("follow", &[]),
     ("remark", &["question", "version", "text"]),
     ("answer", &["question", "version", "option"]),
-    ("talk", &["after", "text", "wait"]),
+    ("talk", &["to", "after", "text", "wait"]),
     ("ask_item", &["choice"]),
     ("tell", &["text"]),
     ("observe", &["text", "tags", "engine"]),
@@ -625,14 +625,22 @@ impl Reader<'_> {
                 let item = self.item(name, faults);
                 let after = self.number(name, "after", true, faults);
                 let text = self.required_text(name, "text", faults);
-                if let (Some(item), Some(after), Some(text)) = (item, after, text) {
-                    let wait = self.optional_text("wait", faults);
-                    acts.push(BatchAct::Talk {
-                        item,
-                        after,
-                        text,
-                        wait,
-                    });
+                let to = self.required_words(name, "to", faults);
+                let wait = self.optional_text("wait", faults);
+                if let (Some(item), Some(to), Some(after), Some(text)) = (item, to, after, text) {
+                    match work::talk::Who::named(&to) {
+                        None | Some(work::talk::Who::Architect) => faults.push(self.said("talk_to", &[])),
+                        Some(work::talk::Who::Line(_)) if wait.is_some() => {
+                            faults.push(self.said("wait_not_for_owner", &[]))
+                        }
+                        Some(to) => acts.push(BatchAct::Talk {
+                            item,
+                            to,
+                            after,
+                            text,
+                            wait,
+                        }),
+                    }
                 }
             }
         }
@@ -1000,6 +1008,7 @@ impl Words<'_> {
             OutOfReach::Unmerged(pull) => self.said("not_merged", &[("pull", &pull.to_string())]),
             OutOfReach::AnsweringOff(question) => self.said("answering_off", &[("question", question)]),
             OutOfReach::OwnersOnly(question) => self.said("owners_only", &[("question", question)]),
+            OutOfReach::WaitNotForOwner => self.said("wait_not_for_owner", &[]),
             OutOfReach::OwnProject => self.said("own_project", &[]),
             OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),
             OutOfReach::PullOfWork { pull, item } => {

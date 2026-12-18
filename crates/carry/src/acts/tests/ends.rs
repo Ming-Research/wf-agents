@@ -228,6 +228,7 @@ fn written(blocks: &[(&str, &str)]) -> Work {
             matters: true,
             value: None,
             said_to: None,
+            exchange: None,
             empty: false,
             at,
         });
@@ -942,6 +943,7 @@ fn round_of(flow: Compiled, act: &str, head: &str) -> Round {
         matters: true,
         value: None,
         said_to: None,
+        exchange: None,
         empty: false,
         at,
     });

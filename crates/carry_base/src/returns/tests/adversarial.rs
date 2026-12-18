@@ -163,7 +163,7 @@ fn a_block_beside_outputs_is_read_as_the_same_block_in_them_whatever_it_holds() 
         json!([1]),
         json!([{"name": null, "withdrawn": "x"}]),
     ];
-    for name in ["plan", "ok", "write_words", "write_questions"] {
+    for name in ["plan", "ok", "write_questions"] {
         for content in &contents {
             let beside = with_block(name, content, true);
             let inside = with_block(name, content, false);
@@ -233,8 +233,8 @@ fn a_cell_with_a_block_named_as_a_field_of_the_form_keeps_what_it_wrote_in_outpu
         "expected_changes",
     ] {
         let write = WRITE.replace(
-            r#"outputs = ["plan", "ok", "write_words", "write_questions"]"#,
-            &format!(r#"outputs = ["plan", "ok", "{field}", "write_words", "write_questions"]"#),
+            r#"outputs = ["plan", "ok", "write_questions"]"#,
+            &format!(r#"outputs = ["plan", "ok", "{field}", "write_questions"]"#),
         );
         let block = format!("blocks/{field}.toml");
         let flow = compiled(FLOW, &write, &[(block.as_str(), "shown = true\n")]);

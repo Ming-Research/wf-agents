@@ -56,6 +56,19 @@ fn describes_wait(raw: &Waited, at: &str, ends: &Ends) -> bool {
     match (raw, ends) {
         (Waited::Answer { question }, Ends::Answer { question: named, .. }) => question == named,
         (Waited::Halt { halt, .. }, Ends::GoOn { halt: named }) => halt == named,
+        (
+            Waited::Exchange {
+                sender,
+                recipient,
+                version,
+                ..
+            },
+            Ends::ReleaseExchange {
+                sender: from,
+                recipient: to,
+                version: at,
+            },
+        ) => (sender, recipient, version) == (from, to, at),
         (Waited::Limit { .. } | Waited::Calls { .. } | Waited::Left { .. }, Ends::LetGo { cell }) => cell == at,
         (Waited::New { block, by }, Ends::Write { block: written, .. }) => {
             block == written && by.as_slice() == [Maker::Owner]
@@ -237,6 +250,14 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             let by: Vec<String> = by.iter().map(maker).collect();
             format!("{}: {}", by.join(" or "), fit.text(words))
         }
+        Waited::Exchange {
+            sender,
+            recipient,
+            version,
+            runs,
+        } => format!(
+            "the owner or overseer to let {recipient} take input {version} from {sender} after {runs} consecutive deliveries"
+        ),
         Waited::Limit { runs, by } => {
             let times = if *runs == 1 {
                 "once".to_string()

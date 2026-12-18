@@ -1,0 +1,15 @@
+# Other agents' messages to the line: the architect's and other lines'. Each version is a reference to a message of the
+# item's conversation, and only the line it is addressed to receives it. It is put into a round of the line under way,
+# so that the line acts on it as soon as it can; it waits while the work is paused, and while its exchange is at the
+# limit. It is handled without a reply where the line does what it asks.
+name = "{line}_agent_messages"
+from = "conversation"
+what = "New messages from other agents to {line}."
+records_entries = true
+put_in = true
+
+# How a message is given, in a round or put into one: `{message}` its number, `{sender}` who sent it, `{words}` what it
+# says, and `{header}` what to do with it, which ends the title line.
+[writes]
+text = "Message {message}, from {sender} to {line}. {header}\n\n{words}"
+header = "Act on it. Reply only if it asks for an answer, or you object or cannot."

@@ -152,11 +152,14 @@ describe('the flowchart of the engineer flow', () => {
         'c:I2 > c:T1',
         'c:T1 > c:T2',
         'c:T2 > c:T3',
-        // T2 writes needs_testing: through T4 or past it, to M1's gate.
+        // T2 writes needs_testing: through T4 or past it, to the cells that handle a line's outstanding messages and on to
+        // M1's gate.
         'c:T3 > f:T4',
         'f:T4 yes > c:T4',
-        'f:T4 no > w:M1',
-        'c:T4 > w:M1',
+        'f:T4 no > c:D3',
+        'c:T4 > c:D3',
+        'c:D3 > c:T5',
+        'c:T5 > w:M1',
         'c:M1 > w:M2',
         'c:M2 > w:M3',
       ].sort(),
@@ -202,8 +205,9 @@ describe('the flowchart of the engineer flow', () => {
         main: true,
       });
     }
-    expect(step(chart, cellNode('T4'), wayInNode('M1'))).toBeDefined();
-    expect(step(chart, forkNode('T4'), wayInNode('M1'))).toBeDefined();
+    expect(step(chart, cellNode('T4'), cellNode('D3'))).toBeDefined();
+    expect(step(chart, forkNode('T4'), cellNode('D3'))).toBeDefined();
+    expect(step(chart, cellNode('T5'), wayInNode('M1'))).toBeDefined();
     const tag = chart.edges.find((e) => e.kind === 'outside' && e.target === wayInNode('S1'));
     expect(nodeOf(chart, tag?.source ?? '')?.name).toBe('dependencies');
     expect(nodeOf(chart, tag?.source ?? '')?.outside).toEqual({ people: false, sources: ['dependencies'] });
@@ -260,7 +264,9 @@ describe('the flowchart of the engineer flow', () => {
     // The look comes between I1 and T1, so I1's change runs T1 by an arrow of its own, and the step from I1 to the look
     // carries nothing: the look watches only what the outside writes.
     expect(step(chart, cellNode('I1'), wayInNode('I2'))?.label).toBe('');
-    expect(step(chart, cellNode('T4'), wayInNode('M1'))?.label).toBe('');
+    // The cells that handle a line's outstanding messages watch only that messages, which no cell writes.
+    expect(step(chart, cellNode('T4'), cellNode('D3'))?.label).toBe('');
+    expect(step(chart, cellNode('T5'), wayInNode('M1'))?.label).toBe('');
     // A step no arrow runs along carries nothing.
     expect(step(chart, cellNode('P1'), cellNode('P2'))?.label).toBe('');
     // An arrow with a cell of the path between stays an arrow: R1's plan runs D2, but D1 comes between.
@@ -325,11 +331,28 @@ describe('the flowchart of the engineer flow', () => {
         .filter((e) => e.kind === 'outside' && e.target === cellNode(id))
         .map((e) => nodeOf(chart, e.source))
         .map((n) => `${n?.name} ${n?.outside?.people ? 'people' : ''}${n?.outside?.sources.join(' ') ?? ''}`);
-    expect(tags('R1')).toEqual(['background people', 'r1_questions answer', 'r1_words words']);
-    expect(tags('D1')).toEqual(['background people', 'r1_questions answer', 'd1_questions answer', 'd1_words words']);
+    // The owner's words and other agents' messages reach a cell through its line's messages, not its own words.
+    expect(tags('R1')).toEqual([
+      'background people',
+      'r1_questions answer',
+      'engineer_owner_messages conversation',
+      'engineer_agent_messages conversation',
+    ]);
+    expect(tags('D1')).toEqual([
+      'background people',
+      'r1_questions answer',
+      'd1_questions answer',
+      'deep_researcher_owner_messages conversation',
+      'deep_researcher_agent_messages conversation',
+    ]);
     // Q2 takes the answers to Q1's questions too, where the plan has since become the deep research's.
-    expect(tags('Q1')).toEqual(['q1_questions answer', 'q1_words words']);
-    expect(tags('Q2')).toEqual(['q1_questions answer', 'q2_questions answer', 'q2_words words']);
+    expect(tags('Q1')).toEqual(['q1_questions answer', 'engineer_owner_messages conversation', 'engineer_agent_messages conversation']);
+    expect(tags('Q2')).toEqual([
+      'q1_questions answer',
+      'q2_questions answer',
+      'deep_researcher_owner_messages conversation',
+      'deep_researcher_agent_messages conversation',
+    ]);
     expect(tags('M1')).toEqual(['head head', 'main main', 'asked asked', 'lot lot']);
     // R2 asks nothing and is spoken to by no one: it watches only what cells write.
     expect(tags('R2')).toEqual([]);
@@ -352,7 +375,8 @@ describe('the flowchart of the engineer flow', () => {
 
   it('gives what a cell’s own file reads and watches in the order it is given them, and lights the cells that write it', () => {
     const context = contextOf(engineer, 'I1');
-    expect(context.map((t) => `${t.block} ${t.kind} ${t.watched ? 'watches' : 'reads'}`)).toEqual([
+    const kind = (k: unknown) => (typeof k === 'string' ? k : JSON.stringify(k));
+    expect(context.map((t) => `${t.block} ${kind(t.kind)} ${t.watched ? 'watches' : 'reads'}`)).toEqual([
       'background latest reads',
       'tree lastAndLatest reads',
       'tree_entries latest reads',
@@ -371,7 +395,8 @@ describe('the flowchart of the engineer flow', () => {
       'check latest watches',
       'mergeable_found latest watches',
       'i1_questions all watches',
-      'i1_words all watches',
+      'engineer_owner_messages {"newEntries":3} watches',
+      'engineer_agent_messages {"newEntries":3} watches',
     ]);
     expect(context.find((t) => t.block === 'tree')?.outside).toEqual({ people: false, sources: ['tree'] });
     // What every agent cell is given (every cell's questions and words) is the view line's, not the box's.
