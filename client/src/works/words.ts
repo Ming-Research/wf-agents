@@ -2587,7 +2587,7 @@ export const SETTINGS_ACCOUNT_WORDS = {
   use: 'Use',
   inUse: 'In use',
   runsUnder: (name: string): string => `The agents run under ${name}`,
-  useTitle: (name: string): string =>
+  takeTitle: (name: string): string =>
     `Run the agents under ${name} from now on: each line's next round writes its session to ${name}'s cache`,
   addedOn: (time: string): string => `Added ${time}.`,
   addedLasts: (time: string, until: string): string => `Added ${time}; its token lasts until ${until}.`,
@@ -2602,7 +2602,7 @@ export const SETTINGS_ACCOUNT_WORDS = {
     `Remove ${name} and delete its login directory, which keeps the sign-in; its sessions stay`,
   removeTokenTitle: (name: string): string => `Remove ${name} and delete its token from the keychain`,
   /// What the Use of an account at its usage limit says on pointing: the limit, and what taking it does.
-  useAtLimit: (limit: string): string => `${limit}. Take it to check now whether it runs again`,
+  takeAtLimit: (limit: string): string => `${limit}. Take it to check now whether it runs again`,
   /// An account's usage ceiling of a window: the head of its column, its box, what the box says on pointing and where
   /// it is no percent, and what stands in it where no ceiling is set, which the list of what is not saved says too.
   ceilingHead: 'Ceiling',

@@ -487,9 +487,9 @@ function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen
     : WORDS.leftAtCeiling(a.name, limitedWhy.window, limitedWhy.percent, limitedUntil);
   // An account at its limit can be taken all the same: a service may reset early or be given more, and taking the
   // account is how the owner finds out, as the engine looks under it at once.
-  const useTitle = a.limited === null ? WORDS.useTitle(a.name) : WORDS.useAtLimit(limitHint);
+  const takeTitle = a.limited === null ? WORDS.takeTitle(a.name) : WORDS.takeAtLimit(limitHint);
   // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
-  const useHint = busyWhy ?? page.closed ?? useTitle;
+  const useHint = busyWhy ?? page.closed ?? takeTitle;
   // A ceiling's reading the engine says holds no longer is no reading: its window's share and reset are not known.
   const windows = a.usage.windows.map((window) => {
     const until = a.ceilings?.find((ceiling) => ceiling.window === window.name)?.readingValidUntil;
