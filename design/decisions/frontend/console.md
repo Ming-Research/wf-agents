@@ -73,7 +73,7 @@ The item window has no section of a work's lots: the line of what the work does 
 
 ### decision an-item-has-one-draft-with-one-chosen-recipient
 An item's draft goes to the recipient chosen among buttons, the architect by default, sent by Send or Command+Enter; one that goes or refuses keeps draft and quote, says why and waits for a choice.
-- replaced: A recipient chosen in a list, none chosen at first, was on main; the owner changed it to single-choice buttons, because choosing in a list took a step and a single recipient still had to be chosen.
+- replaced: A recipient chosen in a list, none chosen at first, was on main; the owner changed it, because choosing in a list took a step that single-choice buttons do not, and a single recipient still had to be chosen.
 - replaced: A box for Agents, one for each cell's words and one for the talk, a quote moving to the talk's box when its own went, was on main; the owner changed it, because the conversation is one, and moving words meant for a line to the architect sends them to another role unasked.
 - rejected: an agent proposed that a quote be removed when its box is no longer drawn; the architect rejected it for the owner, because a quote the owner chose must not vanish without a word.
 
