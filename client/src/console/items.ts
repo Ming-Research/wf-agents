@@ -110,6 +110,10 @@ export type Shown = {
   /// Whether the owner follows it (`Summary.followed`), which its card marks by a star. Never a shadow, whose item's
   /// card is marked where it stands.
   followed: boolean;
+  /// Whether it was put on hold itself (`Item.hold`, from its own number), which its card marks beside the star; not
+  /// where it is on hold only with the items that depend on it. Never a shadow, whose item's card is marked where it
+  /// stands.
+  held: boolean;
   /// Whether its work is under way: it has begun, has not ended, and is not paused ([`underWay`]). Never of a shadow.
   underWay: boolean;
   /// A shadow of the item under an item that depends on it by a dependency that is not its main one: it points to the
@@ -117,7 +121,7 @@ export type Shown = {
   shadow: boolean;
   /// How its work stands as the engine says, whether or not the card draws the work: what pointing at the card says
   /// (`stateSaid`). None for a shadow, and for an item with no work.
-  stands: Pick<ShownWork, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'> | null;
+  stands: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'> | null;
   /// Its work while it goes on, once it has run a round, or before that while it is stuck or waits for the owner, the
   /// card then of one row ([`drawn`]), and once it has merged, where it ran; else none, the card of one row.
   work: ShownWork | null;
@@ -364,9 +368,13 @@ export function shownTree(
       // default: a work with no unread messages from the engine has none unread.
       unread: mock?.unread ?? 0,
       followed: follows.has(id),
+      held: i?.hold?.from === id,
       underWay: w !== undefined && underWay(w),
       shadow: false,
-      stands: w === undefined ? null : { state: w.state, now: w.now, cells: w.cells, waits: waitsOf(w), pausedBy: w.pausedBy },
+      stands:
+        w === undefined
+          ? null
+          : { item: w.item, state: w.state, now: w.now, cells: w.cells, waits: waitsOf(w), pausedBy: w.pausedBy },
       work:
         w !== undefined && drawn(w) && !deliverable && !w.delivers
           ? {
@@ -419,6 +427,7 @@ export function shownTree(
     deliver: false,
     unread: 0,
     followed: false,
+    held: false,
     underWay: false,
     shadow: true,
     stands: null,

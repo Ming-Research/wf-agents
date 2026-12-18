@@ -236,6 +236,15 @@
   width: var(--track-width);
 }
 
+/* The reason of the work's state, whole, under the item's line and the work's: in the small size of their words, where
+   their words begin, past the dot, and wrapped where it is long, keeping the lines its giver wrote. */
+.cw-reason {
+  margin: var(--space-4) 0 0 calc(var(--space-8) + var(--space-8));
+  font-size: var(--size-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* What the owner does to the work: its buttons, under the lines, further apart than a switch's choices. */
 .cw-acts {
   display: flex;

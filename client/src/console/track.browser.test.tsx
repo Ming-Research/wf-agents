@@ -69,6 +69,13 @@ describe("a work's time track, drawn", () => {
     };
     const looks = ['onHold', 'paused', 'outOfScope', 'model'].map((kind) => look(of(kind)));
     expect(new Set(looks).size).toBe(4);
+    // A hold is drawn in the orange of a hold (decision a-hold-has-an-orange-of-its-own).
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--on-hold)';
+    document.body.append(probe);
+    const hold = getComputedStyle(probe).color;
+    probe.remove();
+    expect(getComputedStyle(of('onHold')).backgroundImage).toContain(hold);
   });
 
   it('draws what nothing says at the start of the bar as a block', () => {

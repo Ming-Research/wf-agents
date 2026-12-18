@@ -384,6 +384,13 @@ impl Item {
             .take_while(move |&at| at <= until)
     }
 
+    /// The change that put it on hold, where it is on hold itself: the latest [`ItemChange::Hold`] made to it, which
+    /// gives [`Item::hold`] its reason and says who put the hold on and when. None where it is not on hold itself.
+    pub fn held(&self) -> Option<&Change> {
+        self.hold.as_ref()?;
+        (self.changes.iter().rev()).find(|change| matches!(change.what, ItemChange::Hold(_)))
+    }
+
     /// When each of its dependencies was made, by the item it depends on: as it was added, or as it last came to
     /// depend on that item, having not depended on it before. The same items as [`Item::depends_on`].
     pub fn dependencies_made(&self) -> BTreeMap<ItemNumber, Time> {
@@ -776,5 +783,25 @@ mod tests {
         assert_eq!(held.hold.as_deref(), Some("Not before the release"));
         let lifted = depending(vec![ItemChange::Hold(Some("Later".into())), ItemChange::Hold(None)]);
         assert_eq!(lifted.hold, None);
+    }
+
+    // The change that put an item on hold says who put it on and when: the latest hold made, however many came before
+    // it and whatever changes came after; an item taken off hold has none.
+    #[test]
+    fn the_change_that_put_an_item_on_hold_is_its_latest_hold() {
+        assert_eq!(depending(Vec::new()).held(), None);
+        let held = depending(vec![
+            ItemChange::Hold(Some("Later".into())),
+            ItemChange::Hold(None),
+            ItemChange::Hold(Some("Not before the release".into())),
+            ItemChange::Title("Renamed".into()),
+        ]);
+        let put = held.held().map(|change| (change.at, &change.what));
+        assert_eq!(
+            put,
+            Some((Time(3), &ItemChange::Hold(Some("Not before the release".into()))))
+        );
+        let lifted = depending(vec![ItemChange::Hold(Some("Later".into())), ItemChange::Hold(None)]);
+        assert_eq!(lifted.held(), None);
     }
 }

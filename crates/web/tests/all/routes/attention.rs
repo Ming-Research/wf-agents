@@ -369,9 +369,19 @@ async fn a_step_is_given_to_the_overseer_with_the_items_it_still_waits_for_and_h
     assert_eq!(behind.len(), 1, "{answer}");
     assert_eq!(behind[0]["of"]["item"], json!(2));
     assert_eq!(behind[0]["of"]["title"], json!("Install the engine"));
+    // The hold is said with the item it was put on, why, who put it on and when, which the clock of the test makes.
+    let mut now = behind[0]["now"].clone();
+    assert!(now["hold"]["time"].is_u64(), "{answer}");
+    now["hold"].as_object_mut().unwrap().remove("time");
     assert_eq!(
-        behind[0]["now"],
-        json!({ "kind": "onHold", "at": "plan", "ran": false }),
+        now,
+        json!({
+            "kind": "onHold",
+            "at": "plan",
+            "ran": false,
+            "hold": { "from": 2, "reason": "Wait for the engine to be installed.", "by": "Owner" },
+            "on": [],
+        }),
         "{answer}"
     );
 }

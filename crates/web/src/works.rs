@@ -266,12 +266,33 @@ pub struct Item {
     pub work: Summary,
 }
 
-/// Why an item is on hold: the item that was put on hold, itself or one that depends on it, and the reason given.
+/// Why an item is on hold: the item that was put on hold, itself or one that depends on it, the reason given, and who
+/// put the hold on and when, as the change that put it on says ([`store::Item::held`]). `by` is none for a change kept
+/// before who made it was kept.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemHold {
     pub from: u64,
     pub reason: String,
+    #[serde(default)]
+    pub by: Option<work::Actor>,
+    pub time: u64,
+}
+
+impl ItemHold {
+    /// Why the item is on hold, where it is, as the items stand among the others ([`store::standing::Items::hold_of`]),
+    /// with who put the hold on and when, from the change that put it on the item it was put on; none where it is not
+    /// on hold. A hold is only ever put on by a change ([`store::Item::held`]), so the item it was put on has one.
+    pub(crate) fn of(standings: &store::standing::Items<'_>, item: ItemNumber) -> Option<ItemHold> {
+        let hold = standings.hold_of(item)?;
+        let put = standings.item(hold.from)?.held()?;
+        Some(ItemHold {
+            from: hold.from.0,
+            reason: hold.reason,
+            by: put.by.clone(),
+            time: put.at.0,
+        })
+    }
 }
 
 /// The dependencies between an item and the others, both ways, each with whether it is the main one of the item
@@ -941,10 +962,17 @@ pub enum Now {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<work::Actor>,
     },
-    /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and what it would do next
-    /// is begin a round at this cell, which waits until the item is let go on. `ran` is whether a round of it has begun.
-    /// The item says whose hold it is and why.
-    OnHold { at: String, ran: bool },
+    /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and the hold keeps it from
+    /// its next round at this cell, which waits until the item is let go on: said before whatever else the work waits
+    /// for, which is `on`, each as a wait says it, none where it waits for nothing else. `ran` is whether a round of it
+    /// has begun; `hold` is the item's hold, as the item gives it.
+    OnHold {
+        at: String,
+        ran: bool,
+        hold: ItemHold,
+        #[serde(default)]
+        on: Vec<Waited>,
+    },
     /// Its item is outside the running scope, and what it would do next is begin a round at this cell, which waits
     /// until the owner opens an item that reaches it. `ran` is whether a round of it has begun.
     OutOfScope { at: String, ran: bool },
@@ -3459,10 +3487,7 @@ impl Item {
             account: kept.item.account.as_ref().map(Pin::of),
             holds_before_merge: kept.item.holds_before_merge,
             order: kept.item.order.iter().map(|on| on.0).collect(),
-            hold: (every.standings.hold_of(kept.item.number)).map(|hold| ItemHold {
-                from: hold.from.0,
-                reason: hold.reason,
-            }),
+            hold: ItemHold::of(&every.standings, kept.item.number),
             work,
         }
     }
@@ -4363,17 +4388,26 @@ fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time, end: Option<
 }
 
 /// What other works decide for a work, which holds it back or says what it waits for: the items its item depends on
-/// that it waits for, the items its pause waits for, and the works of the lot that has the project's turn to check and
-/// merge. Whose the turn is, with since when the work has wanted it, the work's decision says.
+/// that it waits for, the items its pause waits for, the works of the lot that has the project's turn to check and
+/// merge, and its item's hold, which may be that of the items that depend on it. Whose the turn is, with since when the
+/// work has wanted it, the work's decision says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Others {
     waited_for: Vec<ItemNumber>,
     lot: Vec<u64>,
+    hold: Option<ItemHold>,
 }
 
 impl Others {
-    /// What the driver says of them for this work, at once with every other work.
-    pub(crate) fn of(driver: &Driver, work: store::WorkNumber, at_once: &driver::AtOnce) -> Others {
+    /// What the driver says of them for this work, at once with every other work, its item's hold as the items stand
+    /// among the others (`standings`).
+    pub(crate) fn of(
+        driver: &Driver,
+        work: store::WorkNumber,
+        item: ItemNumber,
+        at_once: &driver::AtOnce,
+        standings: &store::standing::Items<'_>,
+    ) -> Others {
         Others {
             waited_for: driver.items_waited_for(work),
             lot: driver
@@ -4381,6 +4415,7 @@ impl Others {
                 .into_iter()
                 .map(|number| number.0)
                 .collect(),
+            hold: ItemHold::of(standings, item),
         }
     }
 }
@@ -4417,31 +4452,43 @@ impl Now {
         driver: &Driver,
         every: &EveryWork<'_>,
     ) -> Now {
-        Self::from_decision(kept, &view.decision, held, driver, every.at_once, &every.outages)
+        Self::from_decision(
+            kept,
+            &view.decision,
+            held,
+            driver,
+            (every.at_once, &every.standings),
+            &every.outages,
+        )
     }
 
+    /// What the work does now by this decision ([`Now::of_work`]), what holds every work at once and the items as they
+    /// stand among the others being given as `every`.
     pub(crate) fn from_decision(
         kept: Kept<'_>,
         decision: &Decision,
         held: Option<Holder>,
         driver: &Driver,
-        at_once: &driver::AtOnce,
+        every: (&driver::AtOnce, &store::standing::Items<'_>),
         outages: &Outages,
     ) -> Now {
         let number = kept.head.number;
+        let (at_once, standings) = every;
         Now::or_broken(Now::of(
             kept,
             decision,
             held,
             outages,
             &driver.along_of(number),
-            &Others::of(driver, number, at_once),
+            &Others::of(driver, number, kept.item.number, at_once, standings),
         ))
     }
 
     /// What the work does now. Of what holds it back, its own pause is said first, then the stop of the engine, then the
     /// wait every work shares, then the turn to check and merge, which the decision or what holds the work back says
-    /// whose it is and since when the work has wanted it, then a slot.
+    /// whose it is and since when the work has wanted it, then a slot. Its item's hold is said before whatever else it
+    /// waits for, where the hold would keep its cell from the round it waits to begin (decision
+    /// `a-works-state-says-its-items-hold-first`).
     pub(crate) fn of(
         kept: Kept<'_>,
         decision: &Decision,
@@ -4559,11 +4606,11 @@ impl Now {
             // A run at rest that goes on holds its next round while something holds it back: the engine leaves a work
             // so only then, as when the run's last round failed and the work was paused.
             Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => Now::paused(work, cell)?,
-            Decision::Stopped { cell, value } => Now::stopped(work, cell, value),
+            Decision::Stopped { cell, value } => Now::stopped(work, cell, value, others, Vec::new())?,
             Decision::GoOn { cell, run } if held == Some(Holder::Stopped) => {
                 let value = decide::stopped_before(&kept.flow.flow, &work.records, *run, None)
                     .ok_or_else(|| Broken("no hold or scope holds the run back".to_string()))?;
-                Now::stopped(work, cell, &value)
+                Now::stopped(work, cell, &value, others, Vec::new())?
             }
             // A cell that would run or go on, and does not, is held by the stop of the engine where one stands, else by
             // the wait every work shares, where it holds now and holds the cell's rounds: the engine leaves a work so
@@ -4590,9 +4637,10 @@ impl Now {
                 at: cell.to_string(),
                 on: vec![Waited::Slot {}],
             },
-            Decision::Wait { at, on } => Now::Waits {
-                at: at.to_string(),
-                on: (on.iter())
+            // What the work waits for, said after its item's hold where the hold keeps the cell from its next round
+            // once what it waits for has come.
+            Decision::Wait { at, on } => {
+                let on: Vec<Waited> = (on.iter())
                     .map(|waited| {
                         Ok(match waited {
                             WaitedOf::Halt { halt, on } => {
@@ -4656,8 +4704,12 @@ impl Now {
                             WaitedOf::Gathering { gathered, .. } => gathering(&kept, at, *gathered, decision)?,
                         })
                     })
-                    .collect::<Result<_, Broken>>()?,
-            },
+                    .collect::<Result<_, Broken>>()?;
+                match decide::stops_at(&kept.flow.flow, &work.records, at) {
+                    Some(value) if value == driver::ON_HOLD => Now::stopped(work, at, &value, others, on)?,
+                    _ => Now::Waits { at: at.to_string(), on },
+                }
+            }
             Decision::Run { cell, .. }
             | Decision::GoOn { cell, .. }
             | Decision::Hurry { cell, .. }
@@ -4666,7 +4718,7 @@ impl Now {
             // hold or the running scope holds back is shown so, for it is started only once its item runs.
             Decision::Stalled { at, .. } if decide::paused(&work.records) => Now::paused(work, at)?,
             Decision::Stalled { at, .. } if let Some(value) = decide::stop_value(&kept.flow.flow, &work.records) => {
-                Now::stopped(work, at, &value)
+                Now::stopped(work, at, &value, others, Vec::new())?
             }
             Decision::Stalled { at, on, by } => {
                 let on: Vec<CellKey> = (on.iter())
@@ -4701,13 +4753,21 @@ impl Now {
     }
 
     /// A work its item's hold or the running scope holds back at this cell, by the value of the datum that holds it
-    /// back ([`driver::RUNNING`]).
-    fn stopped(work: &Work, at: &CellId, value: &str) -> Now {
+    /// back ([`driver::RUNNING`]): on hold, by the item's hold as the items say it, also waiting for `on`; or outside
+    /// the running scope. Refused where the datum says the item is on hold and the items say it is on none.
+    fn stopped(work: &Work, at: &CellId, value: &str, others: &Others, on: Vec<Waited>) -> Result<Now, Broken> {
         let (at, ran) = (at.to_string(), ran_a_round(work));
-        match value {
-            driver::ON_HOLD => Now::OnHold { at, ran },
+        Ok(match value {
+            driver::ON_HOLD => Now::OnHold {
+                at,
+                ran,
+                hold: (others.hold.clone()).ok_or_else(|| {
+                    Broken("its item's hold holds the work back, and the items say it is on none".into())
+                })?,
+                on,
+            },
             _ => Now::OutOfScope { at, ran },
-        }
+        })
     }
 
     /// The work's pause at the cell it would go on at, with who paused it and why.
@@ -11566,6 +11626,7 @@ pub(crate) mod tests {
             let others = Others {
                 waited_for: Vec::new(),
                 lot: lot.to_vec(),
+                hold: None,
             };
             Now::of(stored.kept(&flow, &on, &work), decision, held, &outages, &[], &others)
         };
@@ -11642,6 +11703,7 @@ pub(crate) mod tests {
         let others = Others {
             waited_for: Vec::new(),
             lot: Vec::new(),
+            hold: None,
         };
         let now = Now::of(stored.kept(&flow, &on, &work), &decision, None, &outages, &[], &others);
         let gathering = Now::Waits {
@@ -11678,6 +11740,7 @@ pub(crate) mod tests {
         let others = Others {
             waited_for: Vec::new(),
             lot: Vec::new(),
+            hold: None,
         };
         let limit = Decision::Wait {
             at: "write".into(),
@@ -11718,6 +11781,7 @@ pub(crate) mod tests {
         let others = Others {
             waited_for: Vec::new(),
             lot: Vec::new(),
+            hold: None,
         };
         let limit = Decision::Wait {
             at: "write".into(),
@@ -11785,6 +11849,7 @@ pub(crate) mod tests {
         let others = Others {
             waited_for: Vec::new(),
             lot: Vec::new(),
+            hold: None,
         };
         let kept = stored.kept(&flow, &on, &work);
         let worked = Now::of(kept, &busy, None, &outages, &[], &others);

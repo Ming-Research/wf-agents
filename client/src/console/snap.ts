@@ -352,6 +352,15 @@ const FOLLOW_EDGE = 1.2;
 const FOLLOW_HALO = 1.2;
 const FOLLOW_HALO_ALPHA = 0.35;
 const FOLLOW_HALO_BLUR = 6;
+/// The mark of an item put on hold itself, beside the star at its card's top left corner, where the star stands or would
+/// stand, never on it: a disc this far out, in pixels of the screen at the tree's full size, smaller with the tree as
+/// the star is; its two bars, as parts of the disc's radius, this wide, this far apart and this tall; and the room
+/// between the star's points and the disc.
+export const HOLD_MARK = 6;
+const HOLD_BAR_WIDE = 0.3;
+const HOLD_BAR_APART = 0.3;
+const HOLD_BAR_HIGH = 1.05;
+const HOLD_BESIDE = 2;
 /// How strong the light round the edges of a card whose own work moves is, in its tone, as a part of a lit way's.
 const TONE_EDGE = 0.8;
 /// How bright the glow in yellow is drawn, as a part of the yellow: where the page is dark, the yellow taken this far
@@ -559,6 +568,9 @@ const LIGHT = {
   orange: '#f5840c',
   /// The star of an item the owner follows: the page's gold.
   followStar: '#f0b400',
+  /// The mark of an item put on hold itself: a disc in the orange of a hold, with white bars.
+  onHold: '#e8590c',
+  onHoldBars: '#ffffff',
   green: '#2f9e6e',
   /// The pointer's blue: the lines at the edges of the column under it, and the own colour of an item with no work of
   /// its own above a work, ringed and lit in it.
@@ -840,6 +852,8 @@ export function themed(): typeof LIGHT {
     red: token('--red', LIGHT.red),
     orange: token('--orange', LIGHT.orange),
     followStar: token('--follow-star', LIGHT.followStar),
+    onHold: token('--on-hold', LIGHT.onHold),
+    onHoldBars: token('--on-hold-bars', LIGHT.onHoldBars),
     green: token('--green', LIGHT.green),
     amber: token('--orange-text', LIGHT.amber),
     onTag: token('--on-colour', LIGHT.onTag),
@@ -1437,6 +1451,10 @@ export class SnapScene {
   /// The picture of one star's glow, drawn once and shown for each star, so that no star's glow is blurred at each frame.
   private starHalo: Texture | null = null;
   private starsDrawn = new Map<number, { x: number; y: number; r: number }>();
+  /// The marks of the items put on hold themselves, over everything, beside the stars ([`HOLD_MARK`]); and where each
+  /// was last drawn, by its item's number, for the tests ([`drawnHolds`]).
+  private holds = new Graphics();
+  private holdsDrawn = new Map<number, { x: number; y: number; r: number }>();
   /// The light round the edges of each card whose own work moves, in its tone, as the ways are lit: over the cards,
   /// and a lifted card's over the lifted cards, so that a card drawn over another hides that one's light.
   private toneEdgesLifted = litAlone();
@@ -1679,6 +1697,7 @@ export class SnapScene {
       this.marks,
       this.starGlow,
       this.stars,
+      this.holds,
     );
     this.app.stage.addChild(this.world, this.edges, this.map);
     // Nothing is blurred until a frame draws something to blur ([`draw`]).
@@ -2685,6 +2704,12 @@ export class SnapScene {
     return new Map(this.starsDrawn);
   }
 
+  /// Where the mark of each item put on hold itself was drawn, by the item's number, for the tests: its middle and its
+  /// radius, in the tree's own measure, as the stars' ([`HOLD_MARK`]).
+  drawnHolds(): Map<number, { x: number; y: number; r: number }> {
+    return new Map(this.holdsDrawn);
+  }
+
   /// The number each card of the tree wrote, shadows and deliverables too, in the tree's order, and where its title
   /// begins from the card's left, for the tests.
   drawnNumbers(): { id: number; shadow: boolean; text: string; titleAt: number }[] {
@@ -3218,6 +3243,7 @@ export class SnapScene {
       this.toneEdgesLifted.far,
       this.stars,
       this.starGlow,
+      this.holds,
     ];
     const hidden = [...still, this.marks, this.edges, this.map];
     const shown = hidden.map((c) => c.visible);
@@ -4629,6 +4655,21 @@ export class SnapScene {
       this.starGlow.children.forEach((c, k) => {
         c.visible = k < halos;
       });
+      // Each item put on hold itself has, right of where its star stands or would stand, a disc in the orange of a
+      // hold with two white bars, over everything, shrinking with the tree as the star does. An item may show both.
+      this.holds.clear();
+      this.holdsDrawn.clear();
+      const hr = HOLD_MARK * onScreen;
+      const [wide, apart, high] = [HOLD_BAR_WIDE * hr, HOLD_BAR_APART * hr, HOLD_BAR_HIGH * hr];
+      for (const i of drawn) {
+        if (!this.shownItems[i].held || !isWhole(i)) continue;
+        const b = cardBox(i);
+        const [x, y] = [b.x + r + HOLD_BESIDE * onScreen + hr, b.y - b.h];
+        this.holds.circle(x, y, hr).fill(PALETTE.onHold);
+        this.holds.rect(x - apart / 2 - wide, y - high / 2, wide, high).fill(PALETTE.onHoldBars);
+        this.holds.rect(x + apart / 2, y - high / 2, wide, high).fill(PALETTE.onHoldBars);
+        this.holdsDrawn.set(this.ids[i], { x, y, r: hr });
+      }
       // The item under the pointer and the item selected are lit by the light along their edges, drawn at every frame
       // after the still parts; the selected one's as strong again at the height of its flash.
       this.chosenDrawn = picked >= 0 && isWhole(picked) ? { id: this.ids[picked], out: flare, alpha: 1 + flare } : null;

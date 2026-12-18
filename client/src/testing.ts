@@ -338,8 +338,12 @@ export function stateKeyOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): StateOf
   }
 }
 
-/// A summary's parts that the state is worked out from, with the state the engine would give them.
-export const keyed = <T extends Pick<Summary, 'now' | 'cells' | 'waits'>>(s: T): T & { state: StateOf } => ({
+/// A summary's parts that the state is worked out from, with the state the engine would give them, of the item they
+/// name, or else of item #0, which no hold of a made-up state names.
+export const keyed = <T extends Pick<Summary, 'now' | 'cells' | 'waits'> & Partial<Pick<Summary, 'item'>>>(
+  s: T,
+): T & { state: StateOf; item: number } => ({
+  item: 0,
   ...s,
   state: stateKeyOf(s),
 });

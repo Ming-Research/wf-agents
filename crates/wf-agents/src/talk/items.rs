@@ -429,7 +429,7 @@ pub(super) fn list(items: &Items, listing: &Listing, now: u64) -> String {
             } else {
                 String::new()
             },
-            present::now(&work.now, Fit::Excerpt(work.number)),
+            present::now(&work.now, item.number, Fit::Excerpt(work.number)),
             last_said(work.last, now)
         ));
     }
@@ -522,7 +522,7 @@ fn pull_line(pull: &OpenPull, now: u64) -> String {
             let (work, item) = (work_number(kept.work), item_number(kept.item));
             format!(
                 "{work} of item {item}: {} ({})",
-                present::now(&kept.now, Fit::Excerpt(kept.work)),
+                present::now(&kept.now, kept.item, Fit::Excerpt(kept.work)),
                 last_said(kept.last, now)
             )
         }

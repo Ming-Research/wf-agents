@@ -553,6 +553,16 @@ tr.row.chosen > .block-head {
   stroke: var(--muted);
 }
 
+/* The mark of an item put on hold itself, as the console draws it beside the star: a disc in the orange of a hold with
+   two white bars. */
+.legend-hold {
+  fill: var(--on-hold);
+}
+
+.legend-hold rect {
+  fill: var(--on-hold-bars);
+}
+
 /* A card's tags: how many things its work waits for from the owner, white on red; how many questions the owner may
    answer ahead, white on orange; how many areas are new to the owner in an item followed, white on the accent; and
    framed in grey, the arrow back with how many returns were sent back. */

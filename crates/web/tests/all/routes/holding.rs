@@ -1,5 +1,6 @@
 //! `POST /api/v1/items/changes` of holds: an item put on hold stops its work once the round under way ends, and so does
-//! every item that only items on hold wait for, each saying so in what it does now; the hold lifted, they run again.
+//! every item that only items on hold wait for, each saying so in what it does now, the hold first and with the item it
+//! was put on, before whatever else the work waits for; the hold lifted, they run again.
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -14,9 +15,29 @@ async fn now(router: &axum::Router, work: u64) -> Value {
     get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["now"].clone()
 }
 
+/// What the work does now, as its summary says, with when its hold was put on taken out of it, which the clock of the
+/// test makes; refused where it says a hold with no time.
+async fn now_but_when(router: &axum::Router, work: u64) -> Value {
+    let mut now = now(router, work).await;
+    if let Some(hold) = now.get_mut("hold") {
+        assert!(hold["time"].is_u64(), "{now}");
+        hold.as_object_mut().unwrap().remove("time");
+    }
+    now
+}
+
+/// The item, as the list of the items gives it.
+async fn item_of(router: &axum::Router, number: u64) -> Value {
+    let items = get_json(router, "/api/v1/items").await;
+    let found = (items["items"].as_array().unwrap().iter()).find(|item| item["number"] == json!(number));
+    found.unwrap_or_else(|| panic!("no item {number}: {items}")).clone()
+}
+
 // An item put on hold stops the work of the item only it waits for once its round under way ends, the hold being that
 // item's by inheritance; the hold lifted, the work runs again. The base is #2, under the root of the project, #1, and the
-// part #3, under the base alone. Fails where a hold stops nothing, stops a round under way, or outlives its unhold.
+// part #3, under the base alone. The base's own work, which waits for the part, says its own hold first and the part
+// after it; the part's says the base's hold, with nothing else. Fails where a hold stops nothing, stops a round under
+// way, outlives its unhold, is said after what else the work waits for or not at all, or names the wrong item.
 #[tokio::test(start_paused = true)]
 async fn a_hold_stops_the_items_only_its_item_waits_for_until_it_is_lifted() {
     let running = running();
@@ -36,10 +57,19 @@ async fn a_hold_stops_the_items_only_its_item_waits_for_until_it_is_lifted() {
     assert_eq!(post(router, CHANGES, &hold).await.0, StatusCode::OK);
     assert_eq!(now(router, 3).await["kind"], "round", "the round under way goes on");
     pass(2000).await;
+    let held = json!({ "from": 2, "reason": "The design is not settled.", "by": "Owner" });
     assert_eq!(
-        now(router, 3).await,
-        json!({ "kind": "onHold", "at": "plan", "ran": true })
+        now_but_when(router, 3).await,
+        json!({ "kind": "onHold", "at": "plan", "ran": true, "hold": held, "on": [] })
     );
+    let base = now_but_when(router, 2).await;
+    assert_eq!(base["kind"], "onHold", "{base}");
+    assert_eq!(base["hold"], held, "{base}");
+    assert_eq!(base["on"], json!([{ "kind": "items", "items": [3] }]), "{base}");
+    // The item gives the same hold, who put it on and when as well.
+    let part = item_of(router, 3).await;
+    assert_eq!(part["hold"]["from"], json!(2), "{part}");
+    assert_eq!(part["hold"]["time"], part["work"]["now"]["hold"]["time"], "{part}");
     let unhold = json!({ "why": "The design is settled.", "changes": [{ "kind": "unhold", "item": 2 }] });
     assert_eq!(post(router, CHANGES, &unhold).await.0, StatusCode::OK);
     assert_eq!(now(router, 3).await["kind"], "round");

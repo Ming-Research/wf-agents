@@ -6,6 +6,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { ItemLink } from '../itemNumbers';
 import { type MarkKey, StateMark, markName } from '../marks';
 import type { CellNow, Summary } from '../works-api';
 import { type RunState, cellRunState, stripStyle } from './state-marks';
@@ -26,7 +27,8 @@ import {
   waitsItsTurn,
 } from './words';
 
-/// A line of pieces, each name or value in monospace, and a link out of the page opened beside it.
+/// A line of pieces, each name or value in monospace, a link out of the page opened beside it, and an item a link to it
+/// in the console.
 export function Parts({ parts }: { parts: Part[] }) {
   return (
     <>
@@ -37,6 +39,8 @@ export function Parts({ parts }: { parts: Part[] }) {
           <span key={i} className="mono">
             {p.name}
           </span>
+        ) : 'item' in p ? (
+          <ItemLink key={i} item={p.item} />
         ) : (
           <a key={i} className="link" href={p.href} target="_blank" rel="noreferrer">
             {p.link}
@@ -123,7 +127,7 @@ export function pauseDiffers(work: Pick<Summary, 'state' | 'now' | 'cells' | 'wa
 /// states, which holds the state alone (principle a-column-holds-what-is-alike); and its pause where the state says
 /// something else.
 export function NowLine({ work, why = true }: {
-  work: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy'>;
+  work: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy'>;
   why?: boolean;
 }) {
   const now = useNow(callsWaited(work).length > 0);

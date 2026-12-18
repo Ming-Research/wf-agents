@@ -171,7 +171,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             format!(
                 "for {}, {}",
                 duration(now.saturating_sub(*since)),
-                present::now(is, Fit::Excerpt(of.work))
+                present::now(is, of.item, Fit::Excerpt(of.work))
             ),
         ),
         Line::Turn {
@@ -194,7 +194,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 title = cut_title(&holder.title),
                 work = work_number(holder.work),
                 held = duration(now.saturating_sub(*since)),
-                is = present::now(is, Fit::Excerpt(holder.work)),
+                is = present::now(is, holder.item, Fit::Excerpt(holder.work)),
                 waiting = waiting.join(", ")
             );
         }
@@ -208,7 +208,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             format!(
                 "has waited for the runner {runner} for {}: {}",
                 duration(now.saturating_sub(*since)),
-                present::now(is, Fit::Excerpt(of.work))
+                present::now(is, of.item, Fit::Excerpt(of.work))
             ),
         ),
         Line::Machine {
@@ -232,7 +232,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 format!(
                     "its measurement has waited for its turn on the machine {machine} for {}, {behind}: {}",
                     duration(now.saturating_sub(*since)),
-                    present::now(is, Fit::Excerpt(of.work))
+                    present::now(is, of.item, Fit::Excerpt(of.work))
                 ),
             )
         }
@@ -412,7 +412,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             of,
             format!(
                 "{}, {} ago",
-                present::now(is, Fit::Excerpt(of.work)),
+                present::now(is, of.item, Fit::Excerpt(of.work)),
                 duration(now.saturating_sub(*since))
             ),
         ),
@@ -440,7 +440,7 @@ fn still_waiting_for(work: u64, behind: &[Behind]) -> String {
                 "still waiting for item {item} \"{title}\": {now}",
                 item = item_number(waited.of.item),
                 title = cut_title(&waited.of.title),
-                now = present::now(&waited.now, Fit::Excerpt(waited.of.work))
+                now = present::now(&waited.now, waited.of.item, Fit::Excerpt(waited.of.work))
             )
         })
         .collect();
@@ -1110,6 +1110,13 @@ mod tests {
         let held = Now::OnHold {
             at: "plan".to_string(),
             ran: false,
+            hold: web::works::ItemHold {
+                from: 9,
+                reason: "After the release.".to_string(),
+                by: Some(service::Actor::Owner),
+                time: 0,
+            },
+            on: Vec::new(),
         };
         let waiting = Now::Waits {
             at: "D1".to_string(),
@@ -1135,9 +1142,12 @@ mod tests {
         };
         let step = "Item #4 \"Make the runner group\", work W5: waits for the overseer to write outside_step, for 2h 00m: \
                     `wf-agents show 5` says what the step is";
-        let held_words = present::now(&held, Fit::Excerpt(101));
-        assert_eq!(held_words, "not started, on hold at plan");
-        let waiting_words = present::now(&waiting, Fit::Excerpt(102));
+        let held_words = present::now(&held, 1, Fit::Excerpt(101));
+        assert_eq!(
+            held_words,
+            "not started, on hold with #9 at plan, held by the owner since 1970-01-01 00:00 UTC: After the release."
+        );
+        let waiting_words = present::now(&waiting, 2, Fit::Excerpt(102));
         assert_eq!(
             heed(&line(vec![behind(1, "Install the engine", &held)]), 3 * hour),
             format!("{step}; still waiting for item #1 \"Install the engine\": {held_words}.")

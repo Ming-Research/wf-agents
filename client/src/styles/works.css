@@ -93,6 +93,11 @@
   background: var(--yellow);
 }
 
+/* A work its item's hold keeps back: the orange of a hold. */
+.now-onHold .now-dot {
+  background: var(--on-hold);
+}
+
 /* What waits for the owner and what the engine stopped are both a stop: red, the one colour of a stop. */
 .now-owner .now-dot {
   background: var(--red);

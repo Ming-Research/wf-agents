@@ -35,9 +35,20 @@ An item stands whole under its main dependent, the item whose dependency on it t
 - replaced: An item standing under the lowest-numbered item of its own project that depends on it was on main; the owner changed it, because every item depended on has exactly one main dependency at all times, which the rebuild had lost, and the lowest number put open work under a cancelled item.
 
 ### decision a-hold-is-set-and-shown-in-the-items-window
-The item's window puts its item on hold and takes its own hold off, each for a reason, and its state line says On hold, with (#x) where the hold is another's; the page moves no item in the order.
+The item's window puts its item on hold, one on hold with another too, and takes its own hold off, each for a reason; it and the lists say On hold, or On hold with #x, a link.
 - rejected: an agent proposed moving an item in the order from its window, first, last or before another, or by dragging it on the tree, and running or stopping it there; the owner rejected it, because the page needs only Hold and Unhold, and the bar one Start and Stop.
 - rejected: an agent proposed saying an item is on hold from another in a place of its own on the page; the owner rejected it, because the item's state line, which says what it does now, is where it is told.
+- replaced: On hold with (#x) after it and the hold's reason on the work's line was on main; the owner changed it, because nothing said to go to #x, the line was full, and the reason is read on a line of its own.
+- replaced: An item on hold with another offering neither Hold nor Unhold was on main; the owner changed it, because a hold of its own keeps the item on hold when #x is let go, and an Unhold there would do nothing.
+
+### decision the-reason-of-a-works-state-stands-on-a-line-of-its-own
+Under the item's line and the work's, the item's window writes the reason of the work's state, a hold's or an end's, whole, then who gave it and when; a state with none has no line.
+- replaced: The reason of a hold, and a cancel's reason or that none was given, written on the work's line was on main; the owner changed it, because the line is full, and a long reason pushed what else it says away.
+
+### decision an-item-put-on-hold-itself-is-marked-beside-the-star
+A card of an item put on hold itself has, right of where its star stands or would, a disc in the orange of a hold with two white bars; one on hold only with others has none.
+- replaced: Nothing on the tree marking an item put on hold, its card grey as any that does not move by itself, was on main; the owner changed it, because grey on an item is hard to see, and the items put on hold could not be told from the rest.
+- rejected: the owner proposed that pointing at the mark say the hold's reason, who and when; the owner rejected it, because the reason is read in the window's reason line, and the console's legend says what the mark is.
 
 ### decision which-dependent-is-main
 Of the items that depend on an item, the store keeps as its main dependent one of its own project first where the item is cancelled, and one not cancelled first where it is not.

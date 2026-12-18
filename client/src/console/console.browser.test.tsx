@@ -57,6 +57,7 @@ import {
   FLASH_MS,
   FOLLOW_STAR,
   FOLD_MS,
+  HOLD_MARK,
   KEEP,
   NODE_W,
   PITCH,
@@ -77,6 +78,7 @@ const card = (id: number, children: Shown[] = []): Shown => ({
   title: `Item ${id}`,
   unread: 0,
   followed: false,
+  held: false,
   standing: 'open',
   asks: 0,
   ahead: 0,
@@ -95,7 +97,7 @@ const worked = (id: number, made: ShownWork): Shown => {
   const work = keyed(made);
   return {
     ...card(id),
-    stands: { state: work.state, now: work.now, cells: work.cells, waits: work.waits },
+    stands: { item: id, state: work.state, now: work.now, cells: work.cells, waits: work.waits },
     work,
   };
 };
@@ -892,6 +894,42 @@ describe('the tree', () => {
     expect([...stars().keys()]).toEqual([32]);
   });
 
+  // Reference: decision an-item-put-on-hold-itself-is-marked-beside-the-star. Fails where an item held only with
+  // another is marked, the mark stands on the star, or it does not shrink with the tree as the star does.
+  it('draws the mark of a hold beside the star of each item put on hold itself, never on it, and none of an item held with another', () => {
+    // Sixty roots, the middle ones on the screen: 30 put on hold and followed, 31 put on hold alone, 32 followed alone,
+    // and 33 on hold only with another, which marks nothing.
+    const roots = Array.from({ length: 60 }, (_, k): Shown => {
+      const id = k + 1;
+      return { ...card(id), followed: id === 30 || id === 32, held: id === 30 || id === 31 };
+    });
+    scene.show(roots);
+    settle(scene);
+    const holds = () => scene.drawnHolds();
+    expect([...holds().keys()].sort((a, b) => a - b)).toEqual([30, 31]);
+    expect(scene.place().zoom).toBe(1);
+    const star = scene.drawnStars().get(30);
+    const mark = holds().get(30);
+    if (star === undefined || mark === undefined) throw new Error('item 30 has no star or no mark');
+    expect(mark.r).toBe(HOLD_MARK);
+    // Level with the star and right of it, clear of its points.
+    expect(mark.y).toBe(star.y);
+    expect(mark.x - mark.r).toBeGreaterThan(star.x + star.r);
+    // An item that is not followed has its mark where it would stand beside a star: as far along as 30's, whose card
+    // stands in the same column.
+    expect(holds().get(31)?.x).toBe(mark.x);
+    // Drawn smaller, the mark shrinks as the star does, and still clear of it.
+    scene.zoomAt(1 / 3, WIDTH / 2, line);
+    settle(scene);
+    const z = scene.place().zoom;
+    const small = holds().get(30);
+    const smallStar = scene.drawnStars().get(30);
+    if (small === undefined || smallStar === undefined) throw new Error('item 30 lost its star or its mark');
+    expect(small.r * z).toBeLessThan(HOLD_MARK);
+    expect(small.r * z).toBeGreaterThan(HOLD_MARK * z);
+    expect(small.x - small.r).toBeGreaterThan(smallStar.x + smallStar.r);
+  });
+
   it('frames on the map the part of the tree the screen shows, the shape of the screen, after a scroll, a pan and a zoom', () => {
     // Sixty roots in the first column, the first with an item under it and one under that: three columns.
     const roots = Array.from({ length: 60 }, (_, k) => card(k + 1, k === 0 ? [card(100, [card(101)])] : []));
@@ -1018,7 +1056,7 @@ describe('the tree', () => {
       at: 'implement',
       on: [{ kind: 'halt', halt: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
     };
-    const held: Now = { kind: 'onHold', ran: true, at: 'implement' };
+    const held: Now = { kind: 'onHold', ran: true, at: 'implement', hold: { from: 5, reason: 'After the release.', time: 0 }, on: [] };
     const asks = [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }];
     const under = (k: number, work: ShownWork) => worked(k, work);
     // Under 1: 2 runs a round, 3 waits for the engine's call, 4 waits for the owner, and 5 is on hold after it began.

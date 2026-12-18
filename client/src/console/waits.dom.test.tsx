@@ -31,6 +31,7 @@ function toneOf(stands: NonNullable<Shown['stands']>) {
     deliver: false,
     unread: 0,
     followed: false,
+    held: false,
     underWay: false,
     shadow: false,
     stands,

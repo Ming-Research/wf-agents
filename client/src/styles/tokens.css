@@ -206,7 +206,7 @@
   --window-shadow: 0 0 0 1px #d1d9e040, 0 6px 12px -3px #25292e0a, 0 6px 18px 0 #25292e1f;
 
   /* The meanings, and only these: done; a change of a block's meaning; running, in the accent; a problem, red: a stop,
-     for the owner or because something failed, or a work not done within an hour; a call under way. A way back has no
+     for the owner or because something failed, or a work not done within an hour; a call under way; a hold. A way back has no
      colour of its own: it is drawn in the accent and told by its shape. A mark or a tag takes the colour itself; small
      text takes its text step, a darker step where the colour does not read on white; a fill takes its tint. Only
      running and a way back follow a colour the owner picks: the others keep theirs, and a colour too near one the
@@ -229,6 +229,11 @@
   --on-colour: #ffffff;
   /* The star of an item the owner follows: gold, a mark of the owner's own and no state. */
   --follow-star: #f0b400;
+  /* An item's hold, wherever the page marks it: the mark of an item put on hold itself, a disc of this colour with two
+     bars of the next, and the state On hold. A deeper orange than the orange of what the owner may answer ahead, so
+     that the two are not read as one, and the same in both themes, so that the white bars read on it (3.6 to 1). */
+  --on-hold: #e8590c;
+  --on-hold-bars: #ffffff;
 
   /* Where a work's time went, in the colours a card takes for who moves it: what the system did in the accent, a
      model's stretches in the accent itself and the tools' in its light step; those nothing ran in a light grey, on a

@@ -201,7 +201,7 @@ describe("the browser's notifications", () => {
     };
     draw(at({ kind: 'stalled', at: 'M2', on: [], by: [], why: 'Nothing new runs `M2`.' }));
     draw(at({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }));
-    draw(at({ kind: 'onHold', ran: true, at: 'plan' }));
+    draw(at({ kind: 'onHold', ran: true, at: 'plan', hold: { from: 1, reason: 'After the release.', time: 0 }, on: [] }));
     draw(at({ kind: 'outOfScope', ran: false, at: 'plan' }));
     draw(at({ kind: 'fault', words: 'Two entries at 3' }));
     draw(at({ kind: 'waits', at: 'M1', on: [{ kind: 'outside', source: 'main', cell: 'M1', why: 'w' }] }));

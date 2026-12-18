@@ -80,9 +80,9 @@ const question: Waited = {
   what: { kind: 'question', who: 'owner', question: 'Show the cached tokens apart?' },
 };
 
-/// A work doing this now, waiting on the owner for these, as the engine's list says.
-const doing = (now: Now, waits: Wait[] = []): Pick<Summary, 'state' | 'now' | 'cells' | 'waits'> =>
-  keyed({ now, cells: [], waits });
+/// A work of item #4 doing this now, waiting on the owner for these, as the engine's list says.
+const doing = (now: Now, waits: Wait[] = []): Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits'> =>
+  keyed({ item: 4, now, cells: [], waits });
 
 const limit: Wait = {
   key: 'limit',
@@ -387,16 +387,29 @@ describe('what a work does now, in words', () => {
     expect(at('idle', { kind: 'next', cell: 'plan' }).word).toBe(STATE.idle);
   });
 
-  // Reference: decisions a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold and
-  // the-running-scope-is-the-owners: a work whose item is on hold, or that no open item reaches, is said so, in the
-  // quiet tone, at the cell it would begin its next round at. Fails where either is said as a pause, or names no cell.
+  // Reference: decisions a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold,
+  // a-works-state-says-its-items-hold-first and the-running-scope-is-the-owners: a work whose item is on hold is said so,
+  // in the tone of a hold, at the cell it would begin its next round at, before what else it waits for, and where the hold
+  // is another item's, with that item; one that no open item reaches is out of scope, in the quiet tone. Fails where
+  // either is said as a pause, names no cell, a hold of another item is said as the item's own, or the items the work
+  // still waits for are left out.
   it("says On hold of a work its item's hold keeps back and Out of scope of one no open item reaches", () => {
-    expect(stateOf(doing({ kind: 'onHold', ran: true, at: 'plan' }))).toEqual({
-      tone: 'quiet',
-      word: 'On hold',
-      which: 'onHold',
-      cell: 'plan',
+    const held = (from: number, on: Waited[] = []): Now => ({
+      kind: 'onHold',
+      ran: true,
+      at: 'plan',
+      hold: { from, reason: 'After the release.', time: 0 },
+      on,
     });
+    expect(stateOf(doing(held(4)))).toEqual({ tone: 'onHold', word: 'On hold', which: 'onHold', cell: 'plan' });
+    expect(stateWords(doing(held(4)))).toBe('On hold · plan');
+    expect(stateParts({ ...doing(held(4)), paused: null })).toEqual(['On hold']);
+    // Of another item's hold, the item is named, a link in a line that can hold one.
+    expect(stateWords(doing(held(357)))).toBe('On hold with #357 · plan');
+    expect(stateParts({ ...doing(held(357)), paused: null })).toEqual(['On hold with ', { item: 357 }]);
+    // What else it waits for follows the state, as a wait says it.
+    const waiting = held(4, [{ kind: 'items', items: [1440] }]);
+    expect(nowWords(doing(waiting))).toBe(`On hold · plan · ${waitedWords({ kind: 'items', items: [1440] })}`);
     expect(stateOf(doing({ kind: 'outOfScope', ran: false, at: 'plan' }))).toEqual({
       tone: 'quiet',
       word: 'Out of scope',
@@ -450,7 +463,9 @@ describe('what a work does now, in words', () => {
     expect(givenAgain({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null })).toBe(
       'to be given once the pause is lifted',
     );
-    expect(givenAgain({ kind: 'onHold', ran: true, at: 'plan' })).toBe('to be given once the hold is lifted');
+    expect(givenAgain({ kind: 'onHold', ran: true, at: 'plan', hold: { from: 1, reason: 'After the release.', time: 0 }, on: [] })).toBe(
+      'to be given once the hold is lifted',
+    );
     expect(givenAgain({ kind: 'outOfScope', ran: true, at: 'plan' })).toBe('to be given once the engine is started');
     expect(givenAgain({ kind: 'next', cell: 'plan' })).toBe('to be given again');
   });

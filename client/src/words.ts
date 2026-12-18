@@ -583,6 +583,7 @@ export const MARK_NAMES = {
   cardCancelled: 'cancelled',
   cardElsewhere: 'shown elsewhere',
   followed: 'you follow it',
+  heldHere: 'put on hold itself: its window says why',
   notTakenIn: 'not read or taken yet; a click on a message marks it read',
   takenIn: 'read or taken; a click on a message marks it not read',
   sentBack: 'sent back',

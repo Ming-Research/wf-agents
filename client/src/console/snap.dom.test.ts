@@ -63,6 +63,7 @@ describe('what a fold hides', () => {
     deliver: false,
     unread: 0,
     followed: false,
+    held: false,
     underWay: false,
     shadow,
     stands: null,
@@ -248,6 +249,7 @@ describe('who moves an item next, as its card says', () => {
     deliver: false,
     unread: 0,
     followed: false,
+    held: false,
     underWay: false,
     shadow: false,
     stands: now === null ? null : keyed({ now, cells: [], waits: [] }),
@@ -309,7 +311,7 @@ describe('who moves an item next, as its card says', () => {
     expect(tone(queued, atM2)).toBe('yellow');
     // A pause, the owner's or the engine's, a hold and the running scope closed do not move by themselves.
     expect(tone({ kind: 'paused', ran: true, at: 'M1', by: 'owner', why: null })).toBe('grey');
-    expect(tone({ kind: 'onHold', ran: true, at: 'M1' })).toBe('grey');
+    expect(tone({ kind: 'onHold', ran: true, at: 'M1', hold: { from: 1, reason: 'After the release.', time: 0 }, on: [] })).toBe('grey');
     expect(tone({ kind: 'outOfScope', ran: false, at: 'M1' })).toBe('grey');
   });
 
@@ -388,7 +390,7 @@ describe('who moves an item next, as its card says', () => {
     expect(stateOf({ state, now, cells, waits: [] }).which).toBe('idle');
     const root = (id: number, children: Shown[]): Shown => ({
       ...shown(id, null, children),
-      stands: { state, now, cells, waits: [] },
+      stands: { item: id, state, now, cells, waits: [] },
     });
     const going = root(90, [shown(2, round), shown(3, turn)]);
     const waiting = root(91, [shown(4, turn), shown(5, paused)]);

@@ -153,13 +153,13 @@ export const agentSentUnreadable = (why: string): string =>
 /// A tool's file that could not be read, with why.
 export const toolFileUnreadable = (why: string): string => `The tool's file could not be read: ${why}`;
 
-/// A piece of a line of words: the page's own words, a name or a value as the files write it, drawn in monospace, or a
-/// link out of the page, by its words.
-export type Part = string | { name: string } | { link: string; href: string };
+/// A piece of a line of words: the page's own words, a name or a value as the files write it, drawn in monospace, a
+/// link out of the page, by its words, or an item, by its number, as a link to it in the console.
+export type Part = string | { name: string } | { link: string; href: string } | { item: number };
 
 /// A line of pieces as one text, for the pointer's tip.
 export const partsText = (parts: Part[]): string =>
-  parts.map((p) => (typeof p === 'string' ? p : 'name' in p ? p.name : p.link)).join('');
+  parts.map((p) => (typeof p === 'string' ? p : 'name' in p ? p.name : 'item' in p ? itemName(p.item) : p.link)).join('');
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -661,7 +661,8 @@ export const STATE = {
   paused: 'Paused',
   /// The engine paused the work before any round of it began.
   notStarted: 'Not started',
-  /// The work's item is on hold, by its own hold or by the holds of every item that depends on it.
+  /// The work's item is on hold, by its own hold or by the holds of every item that depends on it; where the hold is
+  /// another item's, its words name it (`onHoldWith`).
   onHold: 'On hold',
   /// The work's item is outside the running scope: no open item reaches it.
   outOfScope: 'Out of scope',
@@ -678,6 +679,15 @@ export const STATE = {
   /// waits for no one.
   idle: 'Idle',
 } as const;
+
+/// The state of a work whose item is on hold with another, the item the hold was put on, in pieces, its number a link
+/// to it: `On hold with #357`.
+export const onHoldWith = (item: number): Part[] => [`${STATE.onHold} with `, { item }];
+
+/// The item whose hold a work's item is on hold with, where the work is on hold by another item's hold; none where it
+/// is not on hold, or is on hold by its own.
+export const holdWith = (s: Pick<Summary, 'item' | 'now'>): number | null =>
+  s.now.kind === 'onHold' && s.now.hold.from !== s.item ? s.now.hold.from : null;
 
 /// When a round that is to be given again is given: as the work goes on; while its pause holds it, once that pause is
 /// lifted; while its item's hold holds it, once the hold is lifted; while it is out of the running scope, once the
@@ -702,7 +712,7 @@ function heldRoundWords(s: Pick<Summary, 'now' | 'cells'>): string | null {
 
 /// What pointing at the card of an item says of how its work stands: the engine's state, in its words with the cell it
 /// names, as every view says it (`stateWords`), and, where a pause holds a round that is to be given again, that.
-export function stateSaid(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
+export function stateSaid(s: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   return [stateWords(s, time), heldRoundWords(s)].filter((x) => x !== null && x !== '').join(' · ');
 }
 
@@ -792,8 +802,9 @@ export const ARCHITECT_ANSWERS_WORDS = {
 
 /// What the item window says of an item's hold: the two acts, each asking why (decision
 /// a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold), in the words of every act that asks why;
-/// where the hold is that of the items that depend on the item, the item it was put on; and what refuses a hold where
-/// the page has no way to change an item.
+/// what Hold says on pointing at it where the item is on hold with another, whose hold its own outlasts; what pointing
+/// at the line of a hold's reason says, the item it was put on named where it is another; what pointing at the mark of
+/// an item put on hold itself says; and what refuses a hold where the page has no way to change an item.
 export const HOLD_WORDS = {
   hold: {
     trigger: 'Hold',
@@ -821,10 +832,11 @@ export const HOLD_WORDS = {
     pending: 'Waiting for the engine to take the item off hold',
     switching: 'Waiting for the engine to cancel the work',
   },
-  from: (item: number): string => `(${itemName(item)})`,
-  fromTitle: (item: number): string =>
-    `On hold with ${itemName(item)}: every item that depends on this one is on hold. Take ${itemName(item)} off hold to let it go on.`,
+  holdWithTitle: (item: number): string =>
+    `Put a hold of its own on the item, so that it stays on hold when ${itemName(item)} is taken off hold`,
   reasonTitle: 'Why the item was put on hold',
+  reasonWithTitle: (item: number): string => `Why ${itemName(item)} was put on hold`,
+  mark: 'On hold',
   cannot: 'This page cannot change items.',
 } as const;
 
@@ -1277,7 +1289,7 @@ function whoGives(w: Waited): string | null {
 
 /// The tone a work's state takes: red for a work that waits for the owner and for one stuck, a stop either way; the
 /// yellow of a call for one that waits for the calls of tools the engine carries out.
-export type Tone = 'running' | 'calling' | 'owner' | 'failed' | 'quiet' | 'done';
+export type Tone = 'running' | 'calling' | 'owner' | 'failed' | 'onHold' | 'quiet' | 'done';
 
 /// A call of a tool a work waits for the result of, which the engine carries out: the tool, by its name, none for the
 /// act of an engine cell, which no tool makes; the link of the CI run it runs as, where the engine gives one; the
@@ -1395,15 +1407,29 @@ export function pausedUnder(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'
 }
 
 /// The word of a work's state in pieces, as a line that can hold a link draws it: the calls of tools it waits for
-/// with where they run (`callWaitParts`), at `time`, else the word alone; and, where a person's pause holds the work
-/// beside it, who paused it (`pausedUnder`).
+/// with where they run (`callWaitParts`), at `time`; where its item is on hold with another, that, the item a link
+/// (`onHoldWith`); else the word alone; and, where a person's pause holds the work beside it, who paused it
+/// (`pausedUnder`).
 export function stateParts(
-  s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy'>,
+  s: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'paused' | 'pausedBy'>,
   time = Date.now(),
 ): Part[] {
   const state = stateOf(s, time);
-  const parts = state.tone === 'calling' ? callWaitParts(callsWaited(s), time) : [state.word];
+  const held = holdWith(s);
+  const parts =
+    state.tone === 'calling'
+      ? callWaitParts(callsWaited(s), time)
+      : state.which === 'onHold' && held !== null
+        ? onHoldWith(held)
+        : [state.word];
   return pausedUnder(s) ? [...parts, ' · ', pausedWords(s.pausedBy)] : parts;
+}
+
+/// The word of a work's state in a line of words: its state's word (`stateOf`), and where its item is on hold with
+/// another, that, naming the item the hold was put on (`onHoldWith`).
+function stateWord(s: Pick<Summary, 'item' | 'now'>, state: WorkState): string {
+  const held = state.which === 'onHold' ? holdWith(s) : null;
+  return held === null ? state.word : partsText(onHoldWith(held));
 }
 
 /// What a work's state line says: the tone of its dot, the word of its state from the catalogue, and the cell it
@@ -1470,7 +1496,7 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | '
     case 'notStarted':
       return { tone: 'quiet', word: STATE.notStarted, which, cell };
     case 'onHold':
-      return { tone: 'quiet', word: STATE.onHold, which, cell };
+      return { tone: 'onHold', word: STATE.onHold, which, cell };
     case 'outOfScope':
       return { tone: 'quiet', word: STATE.outOfScope, which, cell };
     case 'stuck':
@@ -1533,7 +1559,7 @@ export const LISTED_TONES: Record<ListedState, Tone> = {
   waiting: 'quiet',
   idle: 'quiet',
   paused: 'quiet',
-  onHold: 'quiet',
+  onHold: 'onHold',
   outOfScope: 'quiet',
   notStarted: 'quiet',
   merged: 'done',
@@ -1650,17 +1676,18 @@ export const UNREADABLE_FIGURE = {
 /// A work's state in a line: its state's word; how long it has waited, at `time`, for the calls of tools it waits for;
 /// and the cell where the state names one; as the Works list's column of states says it, `Paused · R0`, `Merged`,
 /// `Waiting for run_tests in CI · 4m 12s · I1`.
-export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
-  const { tone, word, cell } = stateOf(s, time);
+export function stateWords(s: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
+  const state = stateOf(s, time);
+  const { tone, cell } = state;
   const took = tone === 'calling' ? callsTook(callsWaited(s), time) : null;
-  return [word, took, cell].filter((x) => x !== null && x !== '').join(' · ');
+  return [stateWord(s, state), took, cell].filter((x) => x !== null && x !== '').join(' · ');
 }
 
 /// What a work does now, in its view's line: its state's words, and why: for what waits on the owner, the engine's
 /// reasons, each a sentence; for a fault, a state that cannot be worked out or a stall, what is wrong, a stall as the
 /// engine says it; for what waits on another, what it waits for, but the calls of tools, which its state's words say;
 /// and for an idle work nothing, as it waits for no one.
-export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
+export function nowWords(s: Pick<Summary, 'item' | 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   const now = s.now;
   const waits = waitsOf(s);
   const asked = waits.map((w) => `${sentence(firstLine(w.why))} ${waitMakersLine(w.architect)}`.trim()).join(' ');
@@ -1676,7 +1703,9 @@ export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 
             ? now.why
             : now.kind === 'waits' && s.state !== 'idle'
               ? now.on.filter((w) => !engineToolCall(w)).map(waitedWords).join('; ')
-              : null;
+              : now.kind === 'onHold' && now.on.length > 0
+                ? now.on.filter((w) => !engineToolCall(w)).map(waitedWords).join('; ')
+                : null;
   const state = s.state === 'owner' && waits.length > 0
     ? [STATE.waiting, stateOf(s, time).cell].filter(Boolean).join(' · ')
     : stateWords(s, time);
@@ -1793,6 +1822,17 @@ export const CANCEL_WORK = {
 /// The reason a cancel was given, as a work's state line and the System view's list of cancels say it: on pointing at
 /// it, what it is; and where whoever cancelled gave none, that.
 export const CANCELLED_WHY = { title: 'Why its item was cancelled', none: 'no reason given' } as const;
+
+/// What pointing at the reason an item was ended as merged outside the engine says it is, on the item window's line of
+/// the reason of its work's state.
+export const MERGED_OUTSIDE_WHY = 'Why its item was ended as merged outside the engine';
+
+/// What the item window's line of the reason of a work's state says after the reason: who gave it, after a dash, and,
+/// after a comma, when.
+export const REASON_WORDS = {
+  by: ' — ',
+  at: ', ',
+} as const;
 
 /// Whether a work has ended: merged, or its item cancelled.
 export function hasEnded(summary: Pick<Summary, 'now'>): boolean {
