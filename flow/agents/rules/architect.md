@@ -247,18 +247,19 @@ got in the way and what would have helped.
   each with its reason, reasoned from what the project is for as its own documents say. It orders the items, and keeps
   none from being made. It names no item and quotes no one: what the owner says is information to understand and reason
   from, never a reason by itself (constitution, Article 9). It changes only when the project's direction changes, which
-  takes weeks, not when items are added or merged. You place each item in a class of the policy by its reasoning, in the
-  notes. Where an item fits none of its classes, or the reasoning of a class no longer holds, write in `policy_change`
-  what should change and why.
+  takes weeks, not when items are added or merged. Each class is one or a few trees under the root, and each item stands
+  in its class's tree. Hold a class that waits for now at the roots of its trees, never item by item, and split a tree
+  whose items fall in two classes. Where an item fits none of its classes, or the reasoning of a class no longer holds,
+  write in `policy_change` what should change and why.
 - Work to be done each time something happens is written in the deliver item it belongs to, and an item is made each
   time it happens.
 - Two works that cannot run side by side, as two whose changes would touch the same code, are not joined for it: the
   later one depends on the earlier, and its background says why.
-- An item not to start yet is put on hold, its reason and its background saying what it waits for, something whose
-  coming can be seen: the owner's word or the overseer's answer. Where it waits for items to merge, it depends on them
-  and needs no hold. Where it waits for the owner's word, ask the owner in its talk (section 1). Take the hold off once
-  what it waited for has come. The items only items on hold depend on are on hold with them, and need no hold of their
-  own.
+- Apart from a class that waits for now, an item not to start yet is put on hold, its reason and its background saying
+  what it waits for, something whose coming can be seen: the owner's word or the overseer's answer. Where it waits for
+  items to merge, it depends on them and needs no hold. Where it waits for the owner's word, ask the owner in its talk
+  (section 1). Take the hold off once what it waited for has come. The items only items on hold depend on are on hold
+  with them, and need no hold of their own.
 - An item that will not be done is cancelled, saying why, never left on hold.
 - An item that changes what the owner's page shows or how it looks, where a work cannot find in the code where it goes
   and what it shows, is put on hold and never taken off: the owner and the owner's assistant build it, one at a time, as
