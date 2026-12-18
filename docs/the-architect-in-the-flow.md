@@ -293,12 +293,12 @@ slots and candidates before acting.
 | A study ended | Reads its conclusion and adds parts under the item that waited for it |
 | Every item an item's pause waited for ended | Reads the pause's reason and the item, and lets it on unless it is built in the session |
 | A work failed, or the engine judged it Stuck or Broken | Finds where it is stuck; changes the item where the item is at fault; where the switch is on, lets a work that made progress on, or, of a fault of the engine or the flow, observes it, tells the overseer and holds the item until its answer; a work with no progress whose item cannot be done is cancelled |
-| An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question, whether or not the switch of the architects' answers is on |
+| An engineer asked how to split a work (the question named `split`) | Adds the parts as items and answers the question, whether or not the switch of the architects' answers is on; for an item the owner asked for, by the owner's choice |
 | A question to the owner was asked or asked anew | Reads the question and the work. With the switch on, answers the questions the rules allow, adding any outside step it needs as a dependency. Explains why it leaves a question to the owner in a remark on the latest version, or in the item's talk for a question on its own root item. |
-| An engineer or the engine added an observation | Takes it into an item, makes one, or leaves it, by the rules' section 7 |
+| Anyone added an observation | Sorts it by the rules' section 7: a repeat goes with the first, the work's own state is deleted, and the rest joins its topic's work item |
 | Main went red; a nightly workflow failed, or did not run as usual | Makes an item to mend it, first of all |
 | An item of another project that one of this project's items depends on was cancelled | Sees whether this project's item can still be done |
-| A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is too large or of the wrong scope |
+| A work's rounds went past the lines the engine draws from its cell's past rounds | Sees whether the item is of the wrong scope |
 | The project has a free slot and an item could start | Checks current slots and candidates, then lets on the next item by the rules' section 9 |
 
 When an engineer's run finishes, the first occurrence of each full report text in that work becomes a numbered
@@ -306,9 +306,8 @@ observation. The round history keeps every report as handed in. An engineer who 
 earlier reports from the same work and gives new evidence with enough context to use it. Different full texts are
 registered separately, even when their previews match.
 
-Each time K1 wakes for new input, it also deals with up to five of the oldest observations no item has taken in,
-even while every slot is taken. It resumes from the last number in its notes and deletes that line when the list
-comes back empty. Section 7 of the architect's rules says how it deals with each observation.
+Each time K1 wakes for new input, it also sorts the oldest observations no item has taken in, as many as one look
+gives, even while every slot is taken. Section 7 of the architect's rules says how it sorts each.
 
 ### The notes
 

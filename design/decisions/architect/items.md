@@ -19,6 +19,16 @@ An item depends on another only when it uses the other's result; two works touch
 Every piece of work that ends in a merge or in a conclusion is an item and waits nowhere else, and work seen outside the items, such as an open pull request, is given an item that continues it.
 - rejected: an agent proposed saying that pull requests the owner and the assistant work on by hand do not count as work outside the items; the owner rejected it, because that will not keep happening, and the architect can say so when it comes across one.
 
+### decision work-is-joined-into-few-items
+Work is joined into as few items as it can be, and size bounds a work neither way: a change stands alone only where it cannot wait, and an item the owner asked for keeps the owner's scope.
+- replaced: A work of at most one engineer's day, small being no reason to join and the architect splitting what was too large, was on main; the owner changed it, because every work costs the whole flow whatever its size, and its engineer asks how to split one too large.
+
+### decision observations-are-an-inbox-emptied-at-every-wake
+At each wake the architect sorts the observations no item has taken in: a repeat goes where its first went, a work's own state is deleted, and the rest joins its topic's work item.
+- replaced: Dealing with the five oldest observations at each wake, and keeping only what other work would not meet, was on main; the owner changed it, because 65% of wf-agents' observations and 79% of Whitefoot's had never been handled (data: `research/observation-triage/summary.md`).
+- rejected: an agent proposed making items only of the policy's first class, faults seen and what the owner asks; the owner rejected it, because the policy orders the items and does not decide which exist.
+- rejected: an agent proposed ignoring untidy code, guesses at speed and faults only inferred; the owner rejected it, because untidiness is a debt that causes faults as it piles up, and a guess at speed may be a real fault.
+
 ### decision a-step-outside-the-engine-is-an-item
 A step no work of the engine can do is an item on the flow `outside`, which the overseer does and hands to the owner only where it cannot; it is never left in another item's talk.
 - replaced: Writing such a step in the item it follows, for the owner, was on main; the owner changed it, because a step written so was done by no one, and the owner's count of what waits did not see it.

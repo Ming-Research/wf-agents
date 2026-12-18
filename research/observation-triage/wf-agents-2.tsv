@@ -1,0 +1,368 @@
+O4034	2026-12-15	F2	no	taken	Driver test harness reads whole work each event; cost cause guessed, not measured
+O4033	2026-12-15	F1	-	taken	Release message batched by K1; architect slept until owner pinged again
+O4032	2026-12-15	F1	-	taken	Deliver item's V1 delivered before its unstarted, paused children
+O4031	2026-12-15	I	-	new	Wants one command reading many item backgrounds per project, bounded
+O4030	2026-12-14	F2	-	new	Cost uses one rate; long-context tier above 272k input ignored; read from docs
+O4029	2026-12-14	F2	-	new	Context manager rereads rounds from session start each round; unbounded growth
+O4028	2026-12-13	F1	-	ignore	Migration mtime rebuild already fixed by PR808; rerun shows no rebuild
+O4027	2026-12-13	P	-	new	Architect cannot see interface changes across parallel works; merges broke
+O4026	2026-12-13	I	-	join #1437	Fork at a compaction point to test what context survived
+O4025	2026-12-12	F1	-	new	Compaction resends full task and rules; its item #1182 was cancelled
+O4024	2026-12-12	P	-	new	I1 reruns proof and static after each main catch-up despite passes
+O4023	2026-12-12	F1	-	new	Machine-fault observation lists only first blocked measurement, not later ones
+O4022	2026-12-12	F1	-	taken	Cancelled measurement left a check lock that blocked later runs
+O4021	2026-12-12	E	-	taken	Engine notice: prepare step failed on nuc for two works
+O4020	2026-12-12	P	-	new	Tester reran deterministic checks 95 times with same result, 4.65 job-hours
+O4019	2026-12-12	F1	-	new	After compaction the same plan blocks resent 42 times; measured
+O4018	2026-12-12	I	-	new	No way to cancel one queued measurement of a call
+O4016	2026-12-12	F1	-	new	Install waited for longest round; 30 slots idle about 40 minutes
+O4013	2026-12-12	R	no	taken	Repeat of O3854: answer by overseer kept out of design tree
+O4012	2026-12-12	R	-	ignore	Repeat of O3984: work commit not on GitHub for manual workflow
+O4009	2026-12-12	R	-	ignore	Repeat of O3984: works cannot dispatch workflow_dispatch runs themselves
+O4008	2026-12-12	R	no	taken	Repeat of O3854: overseer's answer not a tree decision
+O4007	2026-12-12	R	no	taken	Repeat of O3854: overseer's answer not a tree decision
+O4006	2026-12-12	I	-	taken	Warn before an account's weekly usage runs out; switch account by command
+O4005	2026-12-12	P	-	taken	deep_needed and owed dialogue word block each other; R1 always sent back
+O4004	2026-12-12	E	no	ignore	Relays CI mark: unchanged driver test over 0.2 s
+O4000	2026-12-12	R	no	taken	Repeat of O3854: overseer's answer not written to tree
+O3993	2026-12-12	D	yes	new	fast-checks.md and wf-agents.toml still say test-instructions never ran on NUC
+O3992	2026-12-12	E	no	taken	Relays engine notice: other job on NUC during a sample slice
+O3987	2026-12-12	R	no	taken	Repeat of O3854: overseer's answer left out of tree
+O3984	2026-12-12	I	-	new	Works cannot run full declared workflows on their commit; overseer runs by hand
+O3983	2026-12-12	F1	-	join #1429	NoSuchQuestion send-back says not where or how to fix; returns unreadable
+O3975	2026-12-12	D	no	ignore	Item background names a decision absent from the given tree; item-specific
+O3966	2026-12-12	R	no	taken	Repeat of O3854: overseer-signed answers outside tree attribution
+O3958	2026-12-12	F1	-	taken	T2 stopped by old-history call limit after it must fetch records
+O3941	2026-12-12	E	-	taken	Engine notice: job beside measurement on nuc
+O3935	2026-12-12	F1	-	new	Machine-fault observation filed under wf-agents; Whitefoot architect could not take it
+O3934	2026-12-12	E	no	taken	Relays engine notice of another runner job during measurement
+O3933	2026-12-12	F1	-	taken	Observation list shows taken-by items that were cancelled
+O3931	2026-12-12	E	-	taken	Engine notice: job beside measurement on nuc
+O3929	2026-12-12	P	-	new	Test review sends I1 back for a block only the tester writes; loop to limit
+O3927	2026-12-12	F1	-	taken	Overlap notice was the measurement's own job; runner list not read yet
+O3926	2026-12-12	E	-	taken	Engine notice: job beside measurement on nuc
+O3925	2026-12-12	E	no	ignore	Relays CI mark: flow test over 0.2 s, newness a guess
+O3923	2026-12-12	R	no	taken	Repeat of O3854: overseer's choice kept outside tree
+O3920	2026-12-12	I	-	new	No command to end one work's round; show hides model-at-capacity retries
+O3918	2026-12-12	R	no	taken	Repeat of O3854: overseer's choice kept outside tree
+O3917	2026-12-12	I	-	new	Over-long round notice should give calls, cost and model wait time
+O3916	2026-12-12	F1	-	new	wait reports ended items #1-#3 as standing at the root
+O3911	2026-12-12	F2	yes	taken	Two comparisons on one commit may share a reading key and lose one
+O3906	2026-12-12	R	no	taken	Repeat of O3854: overseer's answer not an owner tree decision
+O3904	2026-12-12	F2	yes	taken	Fork failing after run loses spend in Unforked; read from code
+O3898	2026-12-12	I	-	taken	Paused work's queued measurements still take the NUC before urgent ones
+O3896	2026-12-12	F1	no	taken	Global bar clips controls at 320 px on Works page
+O3885	2026-12-12	F1	no	taken	Forks returning nothing give research no reason; 12 of 97
+O3883	2026-12-12	F1	-	new	wait says measurement queued behind its own work; reads as deadlock
+O3880	2026-12-12	N	yes	ignore	Work's own tree_entries block stale; work-internal note
+O3874	2026-12-12	F1	-	new	wait --since relisted everything standing with no reason given
+O3872	2026-12-12	N	yes	ignore	Pagination took recommendation; no owner answer so no decision
+O3862	2026-12-12	I	-	new	Engine starts about 150 gh processes a minute polling; use in-process HTTP
+O3854	2026-12-12	P	no	taken	Overseer's answers have no place in tree attribution rules
+O3853	2026-12-12	F1	no	new	Codex service refusals classified as ordinary command errors
+O3852	2026-12-12	R	no	ignore	Repeat of O3813: root items refuse remark the rules require
+O3851	2026-12-12	I	-	new	answer has no --why; remark refused after answering
+O3846	2026-12-12	D	no	ignore	Item background cites two decisions not in tree; item-specific
+O3845	2026-12-12	D	no	ignore	Item background cites a deleted decision; item-specific
+O3844	2026-12-12	R	no	ignore	Repeat of O3819: runner list 403 blocked NUC dispatch
+O3840	2026-12-12	F2	no	new	Compose clears saved draft on send even if typing continued
+O3834	2026-12-12	R	no	ignore	Repeat of O3767: tabs overwrite each other's drafts
+O3833	2026-12-12	R	no	ignore	Repeat of O3767: quote across two tabs; accepted limit
+O3829	2026-12-12	P	-	new	Overseer rules silent on GitHub settings only the web page can change
+O3828	2026-12-12	I	-	taken	No command to give one line of a work a new session
+O3827	2026-12-12	F1	-	taken	Codex flagged Lean proof as cyber risk; engine only stops work
+O3824	2026-12-12	I	-	new	Too-long input error should say each block's size
+O3823	2026-12-12	F1	-	join #1473	talk-say signs as the architect; sign messages by session
+O3822	2026-12-12	I	-	join #1473	tell accepts --after behind unread messages without warning
+O3821	2026-12-12	I	-	new	wait exits after each event; re-arming lapses; wants follow mode
+O3820	2026-12-12	D	yes	join #992	Research record states wrong unit for cost per 1,000 lines
+O3819	2026-12-12	F1	no	taken	Runner list 403 aborts idle check; all NUC measurements fail
+O3818	2026-12-12	F1	-	new	wait wakes overseer each time free-slot count changes
+O3815	2026-12-12	F1	-	new	Codex input over 1,048,576 chars stops work; no new session
+O3813	2026-12-12	I	-	taken	Architect act cannot pin account or stop before merge
+O3812	2026-12-12	N	yes	ignore	Work's plan_owner stale against reviews; work-internal
+O3810	2026-12-12	F2	yes	ignore	Page name scanner whitespace edge case; its item #1021 was cancelled
+O3809	2026-12-12	R	no	taken	Repeat of O3808: main's declaration unreadable by running engine
+O3808	2026-12-12	E	-	taken	Engine notice: main's declaration unusable; restart needed
+O3806	2026-12-12	F2	yes	ignore	Rust token whitespace differs on U+200E/F; rare, never seen
+O3805	2026-12-12	P	-	taken	Rules should add restart item when work needs a new engine
+O3804	2026-12-12	R	no	ignore	Repeat of O3534: page source guard test over 1 s
+O3803	2026-12-12	R	no	taken	Repeat of O3597: repo_rules silent tests over 0.2 s
+O3802	2026-12-12	I	yes	new	Nightly reader downloads same results artifact twice per reading
+O3801	2026-12-12	F2	yes	new	Nightly listed_in treats cancelled job without results as whole
+O3800	2026-12-12	I	yes	taken	Batch pause count by kind; owner to decide split by maker
+O3799	2026-12-12	F1	no	ignore	Work started before engine had its dependency; covered by O3805's rule
+O3798	2026-12-12	E	no	ignore	Relays CI mark: test at 0.203 s
+O3797	2026-12-12	R	yes	taken	Repeat of O3683: show names pauser twice; title lacks pauser
+O3796	2026-12-12	R	yes	taken	Repeat of O3684: wait says waits for owner
+O3795	2026-12-12	R	yes	taken	Repeat of O3772: results.toml says owner let run on
+O3794	2026-12-12	R	yes	taken	Repeat of O3682: item page actor words differ
+O3792	2026-12-12	F2	yes	taken	Console counts any batch pause as by you
+O3790	2026-12-12	F2	yes	taken	Name scanner skips continuation whitespace unlike rustc
+O3789	2026-12-12	F2	yes	taken	Two wordings for unknown maker; actor words written four times
+O3788	2026-12-12	R	yes	taken	Repeat of O3564: page let-on shows no maker
+O3787	2026-12-12	F2	yes	taken	History hover says the owner for any person's write
+O3786	2026-12-12	F2	yes	taken	look tool says not known where page says someone not kept
+O3783	2026-12-12	N	yes	ignore	Review note for implementer on unseen compaction claim
+O3782	2026-12-12	E	no	ignore	Relays CI mark: DOM test 0.22 s, likely machine load
+O3780	2026-12-12	D	yes	join #992	fast-checks.md crate count out of date
+O3779	2026-12-12	R	no	ignore	Repeat of O3748: gate_unmapped words point to wrong file
+O3778	2026-12-12	N	yes	ignore	Four copies of fixture map; reporter says no action asked
+O3777	2026-12-12	F2	yes	new	Driver digests and stores every flow file again; unmeasured lead for slow tests
+O3776	2026-12-12	R	no	taken	Repeat of O3753: engine refuses every NUC measurement
+O3775	2026-12-12	N	yes	ignore	Work's plan named only some watching cells; work-internal
+O3774	2026-12-12	F2	no	join #1437	Fork may be built from later session state, not the round; guess
+O3773	2026-12-12	R	yes	taken	Repeat of O3684: wait wording, show twice, title Paused
+O3772	2026-12-12	F2	yes	taken	results.toml says the owner let run on; architect can too
+O3771	2026-12-12	R	yes	taken	Repeat of O3682: item page actor words
+O3770	2026-12-12	R	no	taken	Repeat of O3539: test_names keeps removed tests
+O3769	2026-12-12	R	no	taken	Repeat of O3539: test_names keeps removed tests
+O3768	2026-12-12	F1	no	taken	test_names table lacks DOM test names
+O3767	2026-12-12	F2	no	taken	Two tabs overwrite each other's drafts and quotes
+O3766	2026-12-12	F2	yes	new	INSERT OR IGNORE silently drops rows failing CHECK; other writes unchecked
+O3765	2026-12-12	N	yes	ignore	Old records cannot be backfilled; stay unknown
+O3757	2026-12-12	F1	no	ignore	One lint job ran 508 s; cause unknown, no recurrence shown
+O3756	2026-12-12	R	no	ignore	Repeat of O3701: base fields null for cold-build runs
+O3755	2026-12-12	R	no	ignore	Repeat of O3700: machine turn records disagree with jobs
+O3754	2026-12-12	F1	no	new	Store keeps no piece for cold-build-ci runs
+O3753	2026-12-12	F1	no	taken	Engine refuses every NUC measurement; installation lacks engine_only
+O3752	2026-12-12	R	yes	ignore	Repeat of O3745: fork compacting before first call not prevented
+O3751	2026-12-12	R	yes	ignore	Repeat of O3662: asking_forks tests over 0.2 s
+O3749	2026-12-12	R	no	taken	Repeat of O3539: test_names keeps removed tests
+O3748	2026-12-12	F2	no	new	gate_unmapped refusal blames declaration; cause is installation setting
+O3746	2026-12-12	E	-	new	Linking wf_agents 0.78 to 2.78 s after W975
+O3745	2026-12-12	F1	yes	taken	Fork near compaction point compacts before first call
+O3744	2026-12-12	F2	yes	new	Quote can carry architect's talk into agent input against decision
+O3742	2026-12-12	E	-	new	Compiling carry_base tests 2.9 to 9.1 s after W1000
+O3741	2026-12-12	E	no	ignore	Relays CI mark: engine tests near 0.2 s
+O3740	2026-12-12	R	no	taken	Repeat of O3539: test_names keeps removed tests
+O3739	2026-12-12	R	yes	taken	Repeat of O3683: show names pauser twice
+O3738	2026-12-12	R	yes	taken	Repeat of O3684: wait says waits for owner
+O3737	2026-12-12	R	yes	taken	Repeat of O3695: comments say owner for any pause
+O3736	2026-12-12	R	yes	taken	Repeat of O3682: item page actor words
+O3735	2026-12-12	R	yes	ignore	Repeat of O3661: forks recorded under target work
+O3734	2026-12-12	N	yes	ignore	Evidence note on how red tests were shown
+O3733	2026-12-12	R	no	taken	Repeat of O3539: test_names keeps old names
+O3732	2026-12-12	F2	yes	new	Any session may name itself architect; tree rule trusts the name
+O3731	2026-12-12	F2	yes	ignore	Wire step carries by and actor for one fact; harmless now
+O3730	2026-12-12	I	yes	ignore	Talk side meaning of session; reads fine today
+O3729	2026-12-12	D	yes	new	208 old tree lines credit the owner; most answers were architect's
+O3728	2026-12-12	N	yes	ignore	Other null began rows share cause; old rows stay
+O3727	2026-12-12	I	yes	ignore	Full check records have no base; no reader needs it
+O3724	2026-12-12	R	no	taken	Repeat of O3697: run reason names block cell lacks
+O3722	2026-12-12	R	yes	ignore	Repeat of O3512: Keyed::insert writes three maps
+O3721	2026-12-12	F2	yes	new	Store hashes SQL text per call; guess, measure first
+O3720	2026-12-12	I	yes	new	Skip empty tables cheaply; measured share 10-26%
+O3719	2026-12-12	D	yes	ignore	Architect doc table rows exceed 120 columns; cosmetic
+O3718	2026-12-12	F2	yes	ignore	Owner verdict wait architect cannot end; no case seen
+O3717	2026-12-12	R	no	taken	Repeat of O3697: run reason names plan not given
+O3714	2026-12-12	R	no	taken	Repeat of O3697: run reason names plan not given
+O3713	2026-12-12	F2	no	new	Page test support files not declared test paths; guard reads them
+O3712	2026-12-12	I	no	taken	Works view words not yet in catalogue
+O3711	2026-12-12	I	no	taken	Observations view words not yet in catalogue
+O3710	2026-12-12	I	no	taken	Flow chart words not yet in catalogue
+O3709	2026-12-12	I	no	taken	Console words not yet in catalogue
+O3708	2026-12-12	I	no	taken	Shared frame words not yet in catalogue
+O3707	2026-12-12	N	yes	ignore	Old study figures differ; study pages not kept
+O3706	2026-12-12	N	yes	ignore	NUC uses 2.7 times processor seconds; unexplained
+O3705	2026-12-12	N	yes	ignore	Linking noise; linking is not judged
+O3704	2026-12-12	F1	yes	new	units.py processor column differs from record's measure
+O3703	2026-12-12	D	yes	new	Declaration comments say cold-build-ci not measured; estimate wrong
+O3702	2026-12-12	I	no	new	Agents cannot read CI job logs; gh not logged in
+O3701	2026-12-12	F1	no	taken	Base fields null for measure rows
+O3700	2026-12-12	F1	no	taken	Machine turn has no start; job ran before it was recorded
+O3697	2026-12-12	F1	no	taken	Run reason names block plan that cell is not given
+O3696	2026-12-12	R	yes	taken	Repeat of O3684: wait says waits for owner
+O3695	2026-12-12	D	yes	taken	Comments say the owner for any person's pause
+O3694	2026-12-12	R	yes	taken	Repeat of O3682: item page actor words
+O3693	2026-12-12	R	yes	ignore	Repeat of O3572: looking.rs sentences belong in catalogue
+O3692	2026-12-12	F2	yes	new	Git start failure passes raw words into nightly why
+O3691	2026-12-12	E	no	ignore	Relays test_times: git test 290 ms against 13 ms median
+O3690	2026-12-12	R	yes	taken	Repeat of O3682: owner named You and the owner
+O3689	2026-12-12	E	-	ignore	Linking build script 0.022 to 0.030 s; negligible
+O3688	2026-12-12	F2	yes	new	Over-line mark seems set only for tests a diff touches; guess
+O3687	2026-12-12	N	yes	ignore	Plan's count wrong; corrected in review; work-internal
+O3686	2026-12-12	F2	yes	taken	Work header says Paused without who paused
+O3685	2026-12-12	N	yes	ignore	Old pause records have no maker, as decided
+O3684	2026-12-12	F2	yes	taken	wait says waiting for the owner; architect can let on
+O3683	2026-12-12	F2	yes	taken	show names the pauser twice
+O3682	2026-12-12	F2	yes	taken	Two page wordings for same actor
+O3681	2026-12-12	D	yes	join #992	Protected workflow comments name paths the split moves
+O3680	2026-12-12	N	yes	ignore	Lint gain unmeasured until the work measures it; plan note
+O3679	2026-12-12	R	no	ignore	Repeat of O3609: date calculation copies
+O3678	2026-12-12	R	yes	ignore	Repeat of O3603: migration minute prefix shared
+O3677	2026-12-12	F2	yes	ignore	Rerun pin misses host-named machines; no real case
+O3676	2026-12-12	F1	yes	ignore	Repo-based test times swing tenfold; likely runner load
+O3675	2026-12-12	F2	no	new	Fork missed-cache sentence misleads for long-ended rounds
+O3674	2026-12-12	F2	yes	new	fork_of checks ran not returned; can fork unfinished round
+O3673	2026-12-12	I	-	new	look should list unanswered questions that block nothing
+O3672	2026-12-12	F1	yes	new	Lot red words on commits checked unclear to a fork
+O3671	2026-12-12	P	-	new	Review and implement loop while both wait owner's answer; 8 rounds
+O3670	2026-12-12	N	yes	ignore	Rule reach no flow hits; noted for later
+O3669	2026-12-12	I	yes	new	Work added paused reads as waiting; pause not said
+O3666	2026-12-12	N	yes	ignore	Decision line at 200-character limit; nothing to do
+O3665	2026-12-12	F1	yes	ignore	Kernel-dependent test branch failed; fixed in this work
+O3664	2026-12-12	I	yes	taken	Engine should fill gate input; setting written twice now
+O3663	2026-12-12	D	no	new	Declaration comment says test-instructions not tried on NUC
+O3662	2026-12-12	E	yes	new	asking_forks tests always over 0.2 s; run two whole works
+O3661	2026-12-12	F2	yes	new	Fork spend counted on target work's budget, not asker's
+O3660	2026-12-12	F1	yes	taken	Fork result does not say it compacted first
+O3659	2026-12-12	P	no	taken	Asking standard merged without planned fork trial
+O3658	2026-12-12	D	no	taken	Tree lines credit owner though architect mostly answered
+O3657	2026-12-12	F2	yes	new	Stand-in checkout locked per line; forks of two lines race
+O3656	2026-12-12	D	no	ignore	Record silent on other works' first numbers; superseded
+O3655	2026-12-12	R	no	taken	Repeat of O3654: cannot fork architect's never-ending work
+O3654	2026-12-12	F1	no	taken	Engine refuses fork of never-ending architect work
+O3652	2026-12-12	I	-	join #1473	tell caps at 4096 bytes; long materials must be split
+O3651	2026-12-12	I	yes	ignore	No end-to-end render test for one look branch
+O3650	2026-12-12	N	yes	ignore	Owner maker in First wait has no reader; unchanged
+O3649	2026-12-12	F2	yes	ignore	Measured took includes Python start; check on first run
+O3648	2026-12-12	F1	yes	ignore	Branch diff against main huge; work-internal, uninvestigated
+O3647	2026-12-12	I	yes	ignore	Same key rule in two functions; not blocking
+O3646	2026-12-12	N	yes	ignore	rust-build fails on NUC until this work merges
+O3645	2026-12-12	R	no	ignore	Repeat of O3594: machine fault rule re-raises after take-in
+O3644	2026-12-12	R	yes	ignore	Repeat of O3638: first base run slower on NUC
+O3643	2026-12-12	R	yes	ignore	Repeat of O3637: one-hour limit too short on NUC
+O3642	2026-12-12	I	yes	ignore	Line scanner could become YAML parser later
+O3641	2026-12-12	N	yes	ignore	Work's plan shows old signature; work-internal
+O3640	2026-12-12	F2	yes	ignore	Workflow reader misses name with space before colon; rare
+O3639	2026-12-12	D	yes	new	measure.py docstring describes gate the NUC no longer takes
+O3638	2026-12-12	F1	yes	new	First timed base run slower on NUC; warm-up run proposed
+O3637	2026-12-12	F1	yes	new	rust-build one-hour limit fits one slice on NUC; protected
+O3636	2026-12-12	N	yes	ignore	Triage note: O3635 same fault as O3570
+O3635	2026-12-12	E	-	taken	Engine notice: prepare step failed on nuc
+O3634	2026-12-12	R	no	ignore	Repeat of O3609: time parsing copies
+O3633	2026-12-12	N	yes	ignore	Hourly state request already priced by plan
+O3632	2026-12-12	R	yes	ignore	Repeat of O3627: search bound versus fixed threshold
+O3631	2026-12-12	F2	yes	ignore	schedule key read at any depth; rare
+O3630	2026-12-12	F2	yes	new	Protected look word says turned off, not by hand
+O3629	2026-12-12	R	yes	ignore	Repeat of O3572: looking.rs default sentence in code
+O3628	2026-12-12	D	yes	ignore	Test comments cite plan; review point for the work
+O3627	2026-12-12	I	yes	ignore	Search bound is not a health check threshold
+O3626	2026-12-12	F2	no	new	Git process calls have no test double; 17 calls
+O3625	2026-12-12	N	yes	ignore	Owner question unanswered; no lines yet
+O3624	2026-12-12	R	yes	ignore	Repeat of O3603: migration helper takes prefix
+O3623	2026-12-12	R	yes	ignore	Repeat of O3532: nightly rebuild decision untrue
+O3622	2026-12-12	R	yes	ignore	Repeat of O3572: looking.rs sentences to catalogue
+O3621	2026-12-12	R	yes	ignore	Repeat of O3610: flow-style schedule read as none
+O3620	2026-12-12	R	no	ignore	Repeat of O3609: calendar copies
+O3619	2026-12-12	E	no	ignore	Relays CI mark: walk test 0.284 s
+O3618	2026-12-12	F1	yes	ignore	behind check grows per version; bounded by three rounds
+O3617	2026-12-12	P	-	taken	Engineers re-report same observations every round
+O3610	2026-12-12	F2	yes	ignore	Flow-style cron read as no schedule; no such file
+O3609	2026-12-12	I	no	new	Three copies of calendar math could share one
+O3608	2026-12-12	R	no	ignore	Repeat of O3539: old test names kept in records
+O3607	2026-12-12	N	yes	ignore	Branch needs squashing before merge; work-internal
+O3603	2026-12-12	I	yes	ignore	Minute-prefix rule question; tests now use whole names
+O3602	2026-12-12	D	yes	ignore	Decision line kept as tree review ruled
+O3601	2026-12-12	R	yes	ignore	Repeat of O3532: nightly rebuild decision untrue
+O3600	2026-12-12	R	yes	ignore	Repeat of O3572: looking.rs sentences to catalogue
+O3599	2026-12-12	E	no	ignore	Relays CI marks: several existing tests over 0.2 s
+O3597	2026-12-12	E	no	taken	Relays CI marks: both repository-scanning guard tests 1.5 to 1.8 s
+O3596	2026-12-12	F2	yes	ignore	Limit fit on NUC unknown; superseded by O3637
+O3594	2026-12-12	F1	no	new	Handled machine fault re-raised by one more failure
+O3593	2026-12-12	I	yes	taken	14900K baseline still to measure after merge
+O3592	2026-12-12	R	yes	ignore	Repeat of O3590: carriers read past round by one flow
+O3591	2026-12-12	E	no	ignore	Relays CI marks: session tests near 0.2 s
+O3590	2026-12-12	F2	yes	new	Carriers place past rounds by current flow; moved cells misread
+O3589	2026-12-12	I	yes	ignore	Pre-version works draw no session; old data
+O3588	2026-12-12	P	no	new	Dependency added after work starts holds nothing
+O3587	2026-12-12	N	yes	ignore	Nothing to change; note on tmpfs size
+O3584	2026-12-12	I	yes	ignore	show reads lots but prints none; page shows them
+O3583	2026-12-12	I	yes	join #1448	Lot wait kept as sum; time bar cannot draw it
+O3581	2026-12-12	F1	no	taken	rust-build cannot run on NUC: scratch room
+O3580	2026-12-12	E	-	ignore	Linking store tests 0.28 to 0.52 s; small
+O3579	2026-12-12	I	no	new	Inline test modules counted as code, outside test paths
+O3578	2026-12-12	F1	no	taken	No nightly whole-rebuild readings in records
+O3577	2026-12-12	F1	yes	ignore	Page test failed once, passed on rerun; maybe flaky
+O3576	2026-12-12	F1	-	new	Main-dependency refusal words read opposite to act docs
+O3575	2026-12-12	I	yes	taken	Switched-off workflow keeps main red forever
+O3572	2026-12-12	F2	yes	new	looking.rs writes sentences in code, not catalogue
+O3571	2026-12-12	E	-	new	Preparing step 0.04 to 29.6 s after W974
+O3570	2026-12-12	E	-	taken	Engine notice: prepare step failed on nuc
+O3569	2026-12-12	N	yes	ignore	Browser test used fixture, not real data
+O3568	2026-12-12	F2	yes	taken	Quote state lost on redraw unlike typed words
+O3567	2026-12-12	I	yes	ignore	Test harness note would help next writer
+O3566	2026-12-12	N	yes	ignore	Analysis for a pending owner question
+O3565	2026-12-12	D	yes	new	Decision name misstates who lets on; no rename rule
+O3564	2026-12-12	F2	yes	taken	Page says owner let on for every let-on
+O3563	2026-12-12	F1	-	taken	Questions waiting on overseer counted as owner's red
+O3561	2026-12-12	I	yes	new	No check that a CSS token is defined once
+O3560	2026-12-12	F2	yes	ignore	Git wording for odd repos untested; rare
+O3554	2026-12-12	I	yes	ignore	Two dollar formatters merged; check idea only
+O3553	2026-12-12	D	yes	ignore	Test file header comment incomplete; trivial
+O3552	2026-12-12	D	yes	new	Schema comment on accounts outdated by later decisions
+O3551	2026-12-12	N	yes	ignore	No tree entry yet for new control; work writes it
+O3541	2026-12-12	I	yes	ignore	Continued list repeats total count; note says rest
+O3540	2026-12-12	I	yes	new	No check that look schema keys match view takes
+O3539	2026-12-12	F1	no	ignore	test_names keeps removed tests; #1017 took repeats
+O3537	2026-12-12	R	yes	taken	Repeat of O3535: measurement still owed
+O3535	2026-12-12	I	yes	taken	Measurement still owed after counters answer
+O3534	2026-12-12	E	no	ignore	Relays CI mark: page guard test 1.3 s; #1332 took it
+O3533	2026-12-12	F1	yes	taken	Nightly readings keep no why
+O3532	2026-12-12	D	yes	taken	Decision says rebuild measured nightly; workflow off
+O3531	2026-12-12	F1	no	new	Test-name check same for missing name and emptied file
+O3530	2026-12-12	R	yes	taken	Repeat of O3519: git wording for bare repository
+O3529	2026-12-12	R	yes	taken	Repeat of O3508: settings sentences outside catalogue
+O3528	2026-12-12	R	yes	taken	Repeat of O3507: cannot add new machine on page
+O3527	2026-12-12	R	yes	taken	Repeat of O3506: project without slots has no row
+O3526	2026-12-12	R	yes	ignore	Repeat of O3505: file-only keys have no reader
+O3525	2026-12-12	I	yes	ignore	Fixed layout CSS rule held by no test
+O3524	2026-12-12	F1	-	new	Page hides architect's gathering, wake time and unread messages
+O3523	2026-12-12	E	-	ignore	Linking build script 0.023 to 0.033 s; negligible
+O3522	2026-12-12	I	-	new	Engine should move main dependency itself when adding child
+O3521	2026-12-12	F1	-	new	Batch refusal names one error at a time; three rounds lost
+O3520	2026-12-12	N	no	ignore	Guessed test name in one request; nothing depends
+O3519	2026-12-12	F2	yes	taken	Git wording for bare repository may be wrong
+O3518	2026-12-12	R	yes	taken	Repeat of O3508: settings sentences outside catalogue
+O3517	2026-12-12	R	yes	taken	Repeat of O3507: cannot add new machine on page
+O3516	2026-12-12	R	yes	taken	Repeat of O3506: project without slots has no row
+O3514	2026-12-12	F1	-	new	Architect's request to overseer missing from wait's first page
+O3513	2026-12-12	R	no	taken	Repeat of O3502: instruction counters unavailable
+O3512	2026-12-12	F2	yes	taken	Keyed::insert writes three maps per row
+O3511	2026-12-12	D	yes	taken	No tree entry says how line level is capped
+O3510	2026-12-12	I	yes	ignore	Spent sentence omits architects; doc says so
+O3509	2026-12-12	N	yes	ignore	Trailing-comma list fixed in this work
+O3508	2026-12-12	F2	yes	taken	Settings sentences outside words catalogue
+O3507	2026-12-12	I	yes	taken	Page cannot add a machine no project lists
+O3506	2026-12-12	F2	yes	taken	Project without slots key missing from table
+O3505	2026-12-12	F2	yes	new	File-only settings keys sent with no client reader
+O3504	2026-12-12	R	no	taken	Repeat of O3499: wrong levels sentence on flow view
+O3503	2026-12-12	R	yes	taken	Repeat of O3495: attention reads all observations
+O3502	2026-12-12	F1	no	taken	14900K lost hardware performance counters
+O3501	2026-12-12	F1	yes	taken	Test makes RSA key each run; noisy and slow
+O3500	2026-12-12	I	yes	taken	No declared way to count test instructions
+O3499	2026-12-12	F2	no	taken	Flow view levels sentence untrue
+O3498	2026-12-12	N	yes	ignore	Cause of past reset unknown; symptom guarded
+O3497	2026-12-12	R	yes	taken	Repeat of O3493: look never ends usage limit
+O3496	2026-12-12	R	no	taken	Repeat of O3494: attention walks every move
+O3495	2026-12-12	F2	yes	taken	Attention reads every observation each look; unbounded
+O3494	2026-12-12	F2	no	taken	Attention walks every account move each read
+O3493	2026-12-12	F2	yes	taken	Look finding account able does not end limit
+O3492	2026-12-12	P	-	new	Architect acted on recommendation before owner answered
+O3491	2026-12-11	N	yes	ignore	Browser tests 100 ms each; watch the sum
+O3490	2026-12-11	F1	no	new	Page test reader misparses generic arrow; silently skips tests
+O3489	2026-12-11	I	no	ignore	Tests pick preset by index; minor
+O3488	2026-12-11	N	yes	ignore	Old content moved for later items to replace
+O3487	2026-12-11	F1	-	new	Paused architect roots read as waiting in show
+O3486	2026-12-11	I	-	new	resume --all takes no --why; 45 let on unexplained
+O3485	2026-12-11	F1	-	new	install compares itself with main, not installed program
+O3484	2026-12-11	R	yes	taken	Repeat of O3476: page cannot give program's table
+O3483	2026-12-11	R	yes	taken	Repeat of O3477: per-account move flag
+O3482	2026-12-11	F2	yes	ignore	Page checks fewer than engine; engine refuses anyway
+O3481	2026-12-11	F2	yes	ignore	Hard-coded slots wording; correct today
+O3480	2026-12-11	F2	yes	ignore	Same key twice gives 422; page cannot send it
+O3479	2026-12-11	N	yes	ignore	Column holds build version; nothing reads it
+O3478	2026-12-11	D	yes	ignore	Comments say program in use; not false
+O3477	2026-12-11	I	yes	taken	Flag accounts the engine may move to
+O3476	2026-12-11	I	yes	taken	Page lost way to give a new program's table
+O3475	2026-12-11	P	no	new	Task asks engineer to merge main; fetch refused in worktree
+O3474	2026-12-11	E	-	new	Preparing step 0.04 to 21 s after W961
+O3473	2026-12-11	F1	-	taken	wait says owner paused what architect added
+O3472	2026-12-11	F1	-	taken	Account move records miss a switch, stale reset
+O3471	2026-12-11	I	-	new	No spend breakdown by day, account, model, cache
+O3470	2026-12-11	I	yes	ignore	Gathering case untested; doc thin
+O3469	2026-12-11	R	yes	ignore	Repeat of O3467: compiler cannot mark owner's blocks
+O3468	2026-12-11	R	yes	ignore	Repeat of O3466: K1 values unmeasured
+O3467	2026-12-11	F2	yes	ignore	Owner's blocks guarded by K1 file and a test
+O3466	2026-12-11	I	yes	new	K1 ten-minute and 20-version values need measuring

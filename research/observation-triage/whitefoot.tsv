@@ -1,0 +1,438 @@
+O4877	2026-12-16	E	no	join #1432	Proof build and proof-runs over budget; budget item takes these
+O4876	2026-12-16	E	no	join #1432	Proof build and proof-runs over budget; budget item takes these
+O4875	2026-12-16	E	no	join #1432	Proof build over budget; budget item takes these
+O4872	2026-12-16	E	no	taken	Proof build and proof-runs over budget notice
+O4870	2026-12-16	E	no	taken	Proof build and proof-runs over budget notice
+O4869	2026-12-16	R	no	taken	Repeats O3864: Lean proof build over budget, 900 s timeouts
+O4867	2026-12-16	R	no	taken	Repeats O3864: proof build over budget, cause unverified
+O4866	2026-12-16	F1	no	taken	Ring with descendant slot passes L4 realization; OP-11 operand checks missing
+O4865	2026-12-16	R	no	taken	Repeats O3864: fixture-only commit over proof build budget
+O4864	2026-12-16	E	no	taken	Proof build over budget notice
+O4863	2026-12-16	F2	no	taken	Spawn call judgment must split start and implicit join; read from code
+O4862	2026-12-16	R	no	taken	Repeats O3864: broad rebuild of 535 modules over budget
+O4861	2026-12-16	R	no	taken	Repeats O3864: proof build hit 900 s limit twice
+O4860	2026-12-16	N	yes	taken	Engineer notes it reported its own counterexample here after GitHub 404
+O4859	2026-12-16	R	no	taken	Repeats O3864: proof build over budget, asks separate investigation
+O4855	2026-12-16	E	no	taken	Proof build and proof-runs over budget notice
+O4853	2026-12-16	E	no	taken	Proof build and proof-runs over budget notice
+O4851	2026-12-16	E	no	join #1432	map-tsan step 51.5 s against 45 s budget
+O4849	2026-12-16	R	yes	new	Repeats O4003: actions target Node.js 20, forced onto Node.js 24
+O4848	2026-12-16	R	no	taken	Repeats O3864: 900 s timeouts then over budget on rerun
+O4846	2026-12-16	F1	yes	taken	Loop assignments on paths not reaching header counted; runs showed totals change
+O4844	2026-12-16	R	no	taken	Repeats O3864: wide proof build over budget
+O4841	2026-12-16	R	no	taken	Repeats O3864 (names O4836): conformance-only commit over budget
+O4839	2026-12-16	E	no	taken	Proof build and proof-runs over budget notice
+O4836	2026-12-16	R	no	taken	Repeats O3864: Lean build over 290 s twice
+O4835	2026-12-16	F1	no	taken	proof/machine.csv missing from artifact; timings left out of comparison
+O4834	2026-12-16	F1	yes	taken	Measured: four of six candidate merge rounds exceeded 300 s
+O4833	2026-12-16	F2	yes	join #854	Other workflows' stage-artifact lists may miss fresh uploads; unconfirmed
+O4831	2026-12-16	R	no	taken	Repeats O3864: 518 modules rebuilt, over budget
+O4827	2026-12-16	E	no	taken	download-artifact step failed then passed on rerun; flaky
+O4825	2026-12-16	R	no	taken	Repeats O4737: Lean build hit memory limit at FirstCaseWalk
+O4824	2026-12-16	F1	no	taken	Fast run restored a stale work cache, rebuilt 520 modules, timed out
+O4820	2026-12-16	F1	yes	taken	CALL-4 diagnostic site differs: spec ensures_clause, CI marks result_route
+O4818	2026-12-16	D	-	ignore	wf-agents.toml comment still says no principles; fix at next edit
+O4815	2026-12-16	R	no	taken	Repeats O3864: 482 modules rebuilt, over budget
+O4806	2026-12-16	N	yes	taken	Status note on own research commit
+O4805	2026-12-16	N	yes	taken	Status: own fixture passed and reproduced the item's problem
+O4804	2026-12-16	R	no	taken	Repeats O3864: proof build over budget before fix
+O4803	2026-12-16	F1	no	taken	L8 drops call record after rebinding a local reference; CI showed
+O4798	2026-12-16	F2	no	taken	Independent spawn dropping a result with release work gets stuck; read
+O4797	2026-12-16	N	yes	taken	Status note on own research record
+O4796	2026-12-16	N	yes	taken	Status: merge commit changed only wf-agents.toml
+O4795	2026-12-16	N	yes	taken	Status note on own research record
+O4791	2026-12-16	F2	yes	taken	Another path may report TYPE-5 twice; not run
+O4790	2026-12-16	F2	no	taken	#1222 branch lacks array subscript mapping for new interface
+O4789	2026-12-16	F1	yes	new	113 other Lean warnings (deprecations, unused section variables) remain
+O4787	2026-12-16	F2	yes	taken	Interface diagnostic at declaration site; FN-3 wants offending parameter
+O4784	2026-12-16	R	no	taken	Repeats O3864: wide build 364 s against 290 s
+O4783	2026-12-16	F2	no	join #1471	Take into ring itself passes L4; result typing needs justification
+O4781	2026-12-16	F1	yes	taken	None<u8>() construct identity lost, legal argument rejected; CI reproduced
+O4780	2026-12-16	F1	yes	join #1379	Alias variant construct wrongly rejected; taker #1400 cancelled; #1379 fixes identity
+O4779	2026-12-16	N	yes	taken	Status: research and plan revised, fix not yet built
+O4778	2026-12-16	N	yes	taken	Status: own new assertions fail as expected
+O4777	2026-12-16	N	yes	taken	Status: own tests and research committed
+O4776	2026-12-16	F1	yes	taken	Generic swap decoded without TYPE-9 rejection; proof run showed
+O4774	2026-12-16	F1	no	taken	CI: apply without signature and BoxSlots without inventory pass checks
+O4773	2026-12-16	F1	no	taken	CI: Pair<n,u8>() and swap::<n> pass ArgumentsPass yet break rules
+O4772	2026-12-16	F1	no	taken	Draft spec misses two rejection conditions (TYPE-5, FN-5); CI reproduced
+O4771	2026-12-16	F1	yes	taken	Entry-time proof facts pass while formation fails; fixture shows
+O4770	2026-12-16	R	no	taken	Repeats O3864: cached build 310 s against 75 s
+O4769	2026-12-16	F1	yes	taken	Own helper theorem triggers unused section variable warning
+O4768	2026-12-16	F2	no	taken	#1222 branch still uses flat arrays; integrate unified element paths
+O4767	2026-12-16	R	no	taken	Repeats O3888: existing Lean linter warnings replayed
+O4766	2026-12-16	R	yes	taken	Repeats O4757: give and spawn rows skip block-exit cleanup
+O4764	2026-12-16	R	no	taken	Repeats O3888: unused simp arguments in other files
+O4761	2026-12-16	F2	yes	join #1414	Mixed header and rebound reference targets after merge cannot map reads
+O4760	2026-12-16	D	no	taken	Constructs.lean file header holds a process note to delete
+O4759	2026-12-16	R	yes	taken	Repeats O4757: several row forms bypass edge releases
+O4758	2026-12-16	F2	no	taken	Typed source correspondence needs const facts no statement gives yet
+O4757	2026-12-16	F2	yes	taken	Rows.lean jumps to successor, skipping block-exit releases; not run
+O4756	2026-12-16	F2	no	taken	#1281 conjunct change breaks ErasedRequests projection on integration
+O4755	2026-12-16	R	no	taken	Repeats O3864: cached build 334 s against 125 s
+O4754	2026-12-16	R	no	taken	Repeats O3864: 499 modules rebuilt, over budget
+O4752	2026-12-16	N	yes	taken	Status: measurement recorded, CI still pending
+O4749	2026-12-16	R	no	taken	Repeats O3919: test line cannot write proof/Fixtures
+O4742	2026-12-16	R	no	taken	Repeats O4723: fictional structCtor yields prelude identity without declaration
+O4741	2026-12-16	R	no	taken	Repeats O3919: proof/Fixtures not in test globs
+O4740	2026-12-16	F2	no	taken	L4 model never checks page subscript against page count; read
+O4737	2026-12-16	F1	no	taken	Wide build hit 13.6 GiB memory limit at FirstCaseWalk, exit 137
+O4736	2026-12-16	F1	no	taken	Failed proof check output hides Lean errors since summary script removed
+O4735	2026-12-16	R	no	taken	Repeats O3864: 494 modules rebuilt, over budget
+O4733	2026-12-16	F2	no	taken	Overlap site ending a block may skip scope-exit releases; read
+O4725	2026-12-16	R	no	taken	Repeats O3864: independent rerun still over budget
+O4724	2026-12-16	F1	no	taken	DeclId.ofRef ignores package; time::Instant taken as std; fixture showed
+O4723	2026-12-16	F2	no	taken	BoxSlots listed as structCtor without prelude declaration; read
+O4722	2026-12-16	R	no	taken	Repeats O3864: 427 modules rebuilt, over budget
+O4721	2026-12-16	F2	no	taken	Two execution definitions differ on host steps; coverage needs reconciling
+O4720	2026-12-16	R	no	taken	Repeats O4715: frame model ignores names an obligation reads
+O4716	2026-12-16	F2	no	taken	Transcription loop and scope-exit nodes may break coverage proof
+O4715	2026-12-16	F2	no	taken	L8 Models may omit names a relation reads; affects DerivationSound
+O4713	2026-12-16	D	yes	taken	Comment explains ConstHeadAgrees by an outdated prelude extension
+O4712	2026-12-16	R	no	taken	Repeats O3864: main proof build over budget
+O4711	2026-12-16	F1	no	ignore	Rerunning commits from before script removal loses failure summary; transitional
+O4709	2026-12-16	R	no	taken	Repeats O3864: main build 220 s against 100 s
+O4708	2026-12-16	R	no	taken	Repeats O3864: two passing checks over budget
+O4706	2026-12-16	F1	no	new	Deprecated Lean.levelZero used in RowsRealized.lean
+O4703	2026-12-16	F2	no	taken	ResolutionAtMostOne counterexample derived from definitions, not checked
+O4700	2026-12-16	D	no	taken	Source comment records modeling progress (PRE-1 pending)
+O4699	2026-12-16	F1	no	taken	std child module resolved via parent alias without selection; control passed
+O4698	2026-12-16	R	no	taken	Repeats O3864: two overruns, judged runner variance
+O4695	2026-12-16	R	no	taken	Repeats O4692: array elements laid out two ways
+O4693	2026-12-16	I	yes	join #762	Two per-program typing readers could be one; #762 replaces both
+O4692	2026-12-16	F2	no	taken	L4 and L7/L8 lay array elements out differently; read from source
+O4682	2026-12-16	D	yes	ignore	Research record names a removed lemma; research is evidence only
+O4681	2026-12-16	R	no	taken	Repeats O3864: cached build 160 s against 100 s
+O4679	2026-12-16	F2	no	taken	Bool has two tag numberings in the model; read, not run
+O4678	2026-12-16	I	no	join #954	Same rule in four decisions; propose one principle to owner
+O4677	2026-12-16	F2	no	taken	No model part checks a call's requirement against caller state
+O4676	2026-12-16	F2	no	join #1307	Counted loop update always adds a u64 literal; read, not run
+O4675	2026-12-16	F2	no	taken	FN-3 group introduction may accept a binding; read
+O4674	2026-12-16	F2	no	join #1225	Join-before-return forwarding lies outside L6 realization; read
+O4673	2026-12-16	F2	no	join #1071	No theorem protects forwarded failure temporary after scope exit
+O4671	2026-12-16	F1	no	taken	Path abbrev in Kernel shadows Modules.Path; first CI run failed
+O4670	2026-12-16	R	no	taken	Repeats O3864: 455 modules rebuilt, 740 s against 235 s
+O4669	2026-12-16	R	no	taken	Repeats O3888: unused simp arguments and deprecated if_pos
+O4668	2026-12-16	R	no	taken	Repeats O3996: Theorems.lean header records work scheduling
+O4665	2026-12-16	F2	no	taken	edgesOf writes cross-module function path as local; payload text only
+O4664	2026-12-16	R	no	taken	Repeats O3919: test line cannot write proof/Fixtures
+O4662	2026-12-16	R	no	taken	Repeats O3864: 461 s against 290 s
+O4655	2026-12-16	R	no	taken	Repeats O3864: 122 s against 75 s
+O4653	2026-12-16	R	yes	taken	Repeats O4570: TYPE-8 uses declaration span for parameters
+O4651	2026-12-16	R	no	taken	Repeats O3888: unused simp arguments
+O4640	2026-12-16	D	no	join #1186	Decision on spawn joins omits two WAIT-3 join cases
+O4639	2026-12-16	R	no	taken	Repeats O4623: #930 branch segment-bound switch on integration
+O4638	2026-12-16	R	no	taken	Repeats O4622: #1136 branch proof breaks after segment bound fix
+O4637	2026-12-16	R	no	taken	Repeats O3864: proof step 252 vs 364 s, guessed variance
+O4636	2026-12-16	R	no	taken	Repeats O4611: agents get no proof stage times
+O4635	2026-12-16	R	no	taken	Repeats O3864: fast proof build over budget
+O4633	2026-12-16	F2	no	taken	CArg.subst folds without u64 operand check, unlike CArg.value
+O4632	2026-12-16	F1	yes	taken	Unmerged #1272 change loses an independent failure; probe showed
+O4630	2026-12-16	R	yes	taken	Repeats O3888: 3,480 warning lines bury real errors
+O4628	2026-12-16	R	no	taken	Repeats O4161: join-scan coverage is only a reading
+O4627	2026-12-16	R	no	taken	Repeats O3864: narrow classification underestimates, over 100 s
+O4623	2026-12-16	F2	no	taken	#930 branch boundedIn switch must unify with segment bound on merge
+O4622	2026-12-16	F2	no	taken	#1136 branch eliminates segments by contradiction; breaks after bound fix
+O4621	2026-12-16	R	yes	taken	Repeats O4570: TYPE-8 byte range points to declaration
+O4615	2026-12-16	F2	no	taken	runLength ignores implicit join between adjacent calls; read
+O4614	2026-12-16	F1	yes	taken	CI: extra interface class on Box passes binding check
+O4613	2026-12-16	R	no	taken	Repeats O3864: 446 s against 290 s
+O4611	2026-12-16	F1	no	taken	Engine keeps no proof stage times; agents cannot judge budgets
+O4601	2026-12-16	R	yes	taken	Repeats O4401: FN-6 graph misses nested function actuals
+O4600	2026-12-16	F1	yes	new	Realization relation ignores written values; probe showed; design question
+O4599	2026-12-16	F1	no	taken	ExpandedArguments clause has counterexample; reproduced twice
+O4594	2026-12-16	F1	no	taken	Run: external tables introduce unused types; #1271 needs condition
+O4593	2026-12-16	F1	no	taken	Run: entry gets an out-of-scope type parameter result
+O4587	2026-12-16	D	yes	ignore	Cancelled #1293's background outdated; item cancelled
+O4578	2026-12-15	R	yes	taken	Repeats O4521: confirm upload-artifact not fetched from github.com
+O4575	2026-12-15	I	yes	taken	Delete junit.py needs command in a follow-up after merge
+O4571	2026-12-15	R	no	taken	Repeats O3864: build and runs over budget repeatedly
+O4570	2026-12-15	F2	yes	taken	TYPE-8 anchor should be nested type; model lacks byte ranges
+O4567	2026-12-15	F1	yes	taken	opResult admits a run and division by zero; entry check passed
+O4566	2026-12-15	F1	no	taken	Run: ViewOf counterexample, substTy keeps 1 + 2 unevaluated
+O4565	2026-12-15	F1	no	taken	Run accepted R<T> containing R<u8> layout cycle
+O4563	2026-12-15	R	yes	taken	Repeats O4401: FN-6 edges miss nested function arguments
+O4561	2026-12-15	F1	yes	taken	CI confirms cross-module const reads give different nominals
+O4540	2026-12-15	R	no	taken	Repeats O4532: prelClasses attaches any extra class
+O4539	2026-12-15	F2	yes	taken	ctermTy resolves const type in user's scope; check
+O4532	2026-12-15	F2	no	taken	prelClasses lets any extra class into conflict checks; read
+O4530	2026-12-15	F2	no	taken	Returned expressions not compared to declared results; inferred
+O4529	2026-12-15	F2	yes	taken	placeTy elaborates const type in reader's scope; inferred
+O4528	2026-12-15	F2	no	taken	letDestr carries type arguments grammar forbids; fixture tests impossible form
+O4524	2026-12-15	I	yes	taken	#1062 and #1063 could reuse #1268's congruence lemmas
+O4522	2026-12-15	F2	yes	ignore	Other jobs still need checkout; such failures now reported honestly
+O4521	2026-12-15	F2	yes	ignore	Unconfirmed upload-artifact fetch; repeated as O4578, taken by #1325
+O4518	2026-12-15	I	yes	ignore	Alternatives weighed for Test results fix; choice already made
+O4515	2026-12-15	F1	no	taken	shortField guard passed: ApplicationChecks expansion premise fails
+O4514	2026-12-15	F2	no	taken	substTy and CArg.subst give one instance two keys; read
+O4513	2026-12-15	F2	yes	taken	#1271 statement needs #1050 and #1281 fixes; no engine dependency
+O4512	2026-12-15	F1	yes	join #656	repository-invariants files half slow; research-input script and test grew
+O4511	2026-12-15	I	yes	join #1432	Recompute repository-invariants budget after 20 gate runs
+O4490	2026-12-15	E	no	taken	io-hosts Test results failed then passed on rerun; flaky
+O4485	2026-12-15	R	no	taken	Repeats O3864: narrow cached build over 100 s
+O4473	2026-12-15	I	yes	join #1043	Consolidate finite-set helpers once parts 13b-13f merge
+O4469	2026-12-15	R	no	ignore	Repeats O4450: Instances.lean header says prove for state
+O4467	2026-12-15	R	no	taken	Repeats O3919: test role cannot write proof/Fixtures
+O4465	2026-12-15	F2	no	join #1307	MOD-10 diagnostic uses first position; taker #1293 cancelled
+O4461	2026-12-15	R	no	taken	Repeats O3919: test line cannot write proof/Fixtures
+O4460	2026-12-15	R	no	taken	Repeats O4411: TYPE-8 payload position for nested forms
+O4459	2026-12-15	R	no	taken	Repeats O4002: binding cycle check keyed by name across modules
+O4458	2026-12-15	F2	no	taken	#1043 needs CallTargetsSelected premise after #1061 merges
+O4457	2026-12-15	I	no	taken	#515 can use composeEntries_accept
+O4450	2026-12-15	D	no	ignore	Instances.lean comment says prove where the file only states
+O4444	2026-12-15	I	yes	ignore	referentFaults and argumentForms duplicate one form list
+O4443	2026-12-15	F2	yes	taken	SuppliedMisfit weaker than DIAG-4 needs; tighten later
+O4440	2026-12-15	D	no	ignore	Fixture comment cites wrong spec line number
+O4439	2026-12-15	R	no	taken	Repeats O3919: tester commit had to be reverted
+O4438	2026-12-15	F1	no	taken	Endless-loop conformance case takes 54 s of proof-runs
+O4437	2026-12-15	R	no	taken	Repeats O3864: build and runs over budget
+O4434	2026-12-15	R	no	taken	Repeats O4411: TYPE-8 payload position
+O4433	2026-12-15	R	no	taken	Repeats O4410: top-level signature TYPE-8 not judged
+O4432	2026-12-15	R	no	taken	Repeats O4401: nested function actual gets no edge
+O4431	2026-12-15	R	no	taken	Repeats O4393: model types drop nominal function arguments
+O4430	2026-12-15	F2	no	taken	Call rows zip args with params, silently dropping extras; read
+O4428	2026-12-15	F1	yes	new	Deprecated if_neg in Joins.lean and new TargetIdentities.lean
+O4425	2026-12-15	I	yes	taken	Piece 9b ConstArgumentSources owed as its own item
+O4422	2026-12-15	F2	no	taken	SharedTargetsApart lacks shape premise for written suffix
+O4421	2026-12-15	F1	no	taken	New suffix fixtures refute levelsOf counting #1139 uses
+O4418	2026-12-15	R	no	taken	Repeats O3888: unused simp arguments
+O4416	2026-12-15	F1	yes	taken	atomicsFormed accepts mismatched atomicEnd; fixtures show; tester cannot keep them
+O4411	2026-12-15	F2	no	taken	headerFaults reports outer position for nested TYPE-8 form
+O4410	2026-12-15	F2	no	taken	TYPE-8 not judged at top of function-parameter signatures
+O4409	2026-12-15	R	no	ignore	Repeats O3888: unused simp warnings, handled by #1340
+O4402	2026-12-15	F1	no	taken	L13 std module selection misses modules; probe confirmed two gaps
+O4401	2026-12-15	F2	no	taken	FN-6 graph gives nested function actual no edge; guess
+O4394	2026-12-15	F2	yes	taken	Name lookup prefers group over type parameter; TYPE-6 unclear
+O4393	2026-12-15	F1	no	taken	Probe: model accepts Tag<B2> for Tag<B1>; types lack function args
+O4384	2026-12-15	I	no	ignore	Fixture helpers typed at Script; generalize only when needed
+O4380	2026-12-15	F2	yes	taken	EdgeKeepsSharing looks false with header identities; needs two valuations
+O4378	2026-12-15	R	no	ignore	Repeats O4325: boundTargets unused outside one fixture
+O4377	2026-12-15	F2	no	taken	ActTaken atomic case lacks a PlaceApart-like premise; guess
+O4367	2026-12-15	F2	yes	taken	PartTypesFinite may miss failed or operation-valued instances; guess
+O4366	2026-12-15	I	yes	taken	Interface change notice: fuel moves to walk arguments
+O4365	2026-12-15	F2	yes	taken	boundedIn rejects every segment step; path soundness unstated for segments
+O4364	2026-12-15	I	no	ignore	Fixture equality helpers duplicate DecidableEq; could use ==
+O4360	2026-12-15	D	no	ignore	Research record sentences outdated; research is evidence only
+O4357	2026-12-15	F1	no	taken	Probe: simulation statements miss a wrongly formed site
+O4356	2026-12-15	I	no	taken	OpenOrdersAllowEveryStep looks short to prove; would unblock walks
+O4343	2026-12-15	R	no	taken	Repeats O3919: tests left unused on side commit
+O4340	2026-12-15	R	no	taken	Repeats O4327: judgment questions use first cover's anchor
+O4339	2026-12-15	D	yes	ignore	Research record paragraphs still describe one strand per run
+O4330	2026-12-15	R	no	new	Repeats O4289: monitor keeps a second witness setter
+O4329	2026-12-15	D	no	join #954	design/log.md rule unclear: frozen, or one entry per change
+O4327	2026-12-15	F2	no	taken	judgeLoc asks storage questions of anchor, not target; guess
+O4325	2026-12-15	I	no	ignore	boundTargets no longer used by realization; move into fixture
+O4323	2026-12-15	R	no	taken	Repeats O3919: test line cannot write proof/Fixtures
+O4322	2026-12-15	R	yes	taken	Repeats O4261: L8/L9 must value header identities
+O4320	2026-12-15	R	no	taken	Repeats O4259: no conformance case for staleAlias form
+O4319	2026-12-15	R	no	taken	Repeats O4270: compiler keys loop identity by ordinal
+O4318	2026-12-15	F2	no	taken	Obligation stand-in keyed by Member equality; errs toward refusal
+O4312	2026-12-15	F2	no	taken	Binding lookup rejection may be reported twice; read
+O4311	2026-12-15	F2	no	taken	Binding entry resolved two ways; EncodingFaithful may fail
+O4310	2026-12-15	F2	no	taken	Spec grammar allows group in interface header; no rejection rule
+O4308	2026-12-15	I	yes	ignore	Referent probe could reuse readRoots; rootHeld now fixture-only
+O4300	2026-12-15	D	no	taken	theorems.txt comment and #1230 background duplicate #1227's proofs
+O4292	2026-12-15	F1	yes	taken	SegmentReadback proved false; one length serves total and segment count
+O4291	2026-12-15	I	yes	ignore	RootEntry loses path; matters only for deeper referents later
+O4290	2026-12-15	I	yes	new	Monitor duplicates the library's arrival records
+O4289	2026-12-15	I	yes	new	Fixture walkCovers duplicates the monitor; drop one later
+O4287	2026-12-15	P	yes	join #954	Three plan choices have no approver, so kept out of tree
+O4286	2026-12-15	I	no	taken	Owner's first_case_code answer needs a decision at merge
+O4285	2026-12-15	I	yes	join #1307	Two Kernel definitions named Resolved; rename one
+O4284	2026-12-15	F2	yes	taken	controlMatches goto arm admits goto after a join; read
+O4282	2026-12-15	F2	yes	taken	Monitor fixed to a setting without referents
+O4281	2026-12-15	R	yes	taken	Repeats O4276: kernel walk of localWrite fails
+O4280	2026-12-15	I	yes	taken	rootsOf reads binding roots only; needs placesAt later
+O4279	2026-12-15	F2	yes	taken	Monitor witness lacks base versions part 4 needs
+O4278	2026-12-15	R	no	taken	Repeats O4270: compiler loop identity keyed by ordinal
+O4277	2026-12-15	I	yes	taken	Per-strand row readers must check joining mode
+O4276	2026-12-15	F1	yes	taken	Kernel walk of localWrite exceeds runner memory; native walk passes
+O4273	2026-12-15	R	no	taken	Repeats O4272: #1210 restatement forces rework in more items
+O4272	2026-12-15	P	no	taken	#1050 should depend on #1210; item dependency missing
+O4271	2026-12-15	D	no	taken	#1210 background contradicts engine records of CI runs
+O4270	2026-12-15	F2	no	taken	Compiler loop-header identity depends on alternatives' order; read
+O4267	2026-12-15	P	no	taken	#1139 should wait for #1140's statements; background update
+O4265	2026-12-15	F2	yes	taken	#930 waitsForCall hypothesis unsupplied; needs shared-target fact
+O4262	2026-12-15	F1	no	ignore	Summary showed few errors; superseded by #1308 and O4736
+O4261	2026-12-15	I	yes	taken	L8/L9 must answer questions naming header identities
+O4259	2026-12-15	I	no	taken	No conformance case for the staleAlias form
+O4257	2026-12-15	F2	yes	taken	Inline declared call value has no root; witness cannot set it
+O4255	2026-12-15	F2	no	taken	Monitor places referent roots at bindings; guess
+O4253	2026-12-15	R	no	taken	Repeats O3888: linter warnings on main
+O4252	2026-12-15	D	no	taken	README calls a proved invariant unchecked; reuse the conjunct
+O4247	2026-12-15	R	no	taken	Repeats O4229: cold build memory near runner limit
+O4245	2026-12-15	F2	no	taken	Overlap site holds only calls; let members uncovered
+O4244	2026-12-15	I	no	new	Fixture theorems missing from axiom-check lists escape that check
+O4242	2026-12-15	I	yes	taken	Connecting evalConsts to Code.consts needs its own item
+O4241	2026-12-15	F2	no	taken	Source rows cannot read named constants
+O4240	2026-12-15	I	yes	taken	Planned part 5 of overlap case owed as an item
+O4239	2026-12-15	I	yes	taken	Planned part 4 of overlap case owed as an item
+O4238	2026-12-15	I	yes	taken	Planned part 3 of overlap case owed as an item
+O4237	2026-12-15	I	yes	taken	Planned part 2 of overlap case owed as an item
+O4236	2026-12-15	F2	no	taken	NonCompletingIteration has no source-program instance yet
+O4235	2026-12-15	F2	no	taken	Overlap site evaluates all operands first; equivalence unproved
+O4232	2026-12-15	I	yes	join #954	One-strand L4 proof items need replanning after #1221
+O4231	2026-12-15	F2	no	taken	Construct rows realize no chapter-7 program; no item owns it
+O4230	2026-12-15	R	no	taken	Repeats O3864: cold build may exceed budget
+O4229	2026-12-15	F1	no	taken	Cold build peaks 11.4 GiB, near runner memory limit
+O4223	2026-12-15	D	yes	join #954	Fairness layering in background but absent from design tree
+O4221	2026-12-15	F1	yes	taken	arrivalsOf order reversed against Describes; run showed
+O4220	2026-12-15	D	no	taken	#762 scope outdated after owner's facts_form answer
+O4219	2026-12-15	F1	no	taken	Describes cannot hold for two strands; measured
+O4218	2026-12-15	I	yes	taken	Open theorems row left with no item to close it
+O4217	2026-12-15	R	no	taken	Repeats O3888: lint warnings in every proof build
+O4197	2026-12-15	I	no	new	Axiom-check commands live in a schedules fixture; split them out
+O4196	2026-12-15	F2	no	taken	#1201 branch duplicates main's noneStuck; merge will fail
+O4186	2026-12-15	I	no	taken	Share one walk between #1200 and #1201 to save 20 s
+O4177	2026-12-15	I	yes	ignore	Duplicate List lemma; a shared module suggested
+O4176	2026-12-15	P	yes	taken	Proof method choice unrecorded; engineer choices stay out of tree
+O4174	2026-12-15	F1	no	taken	Out-of-memory stops the runner instead of failing the step
+O4173	2026-12-15	I	no	taken	No item covers translating L8 states into L9 derivations
+O4171	2026-12-15	I	yes	taken	Make prefix_of_reaches public once, not prove it twice
+O4170	2026-12-15	P	yes	taken	#1195 missing its dependency on #1194
+O4166	2026-12-15	N	yes	ignore	Note on lemmas in a file being deleted
+O4165	2026-12-15	N	yes	taken	Own plan scope to trim at next revision
+O4161	2026-12-15	I	yes	taken	Join-scan coverage rests on a reading, no theorem
+O4160	2026-12-15	I	yes	ignore	Rename shared Worked* files for readability
+O4149	2026-12-15	I	yes	taken	Coordinate public walk with #1193
+O4148	2026-12-15	I	yes	taken	#822 background needs update if #1197 proves whole
+O4146	2026-12-15	I	yes	taken	#1195 should reuse #1194's walk_ends
+O4145	2026-12-15	I	yes	taken	#1196 should state its bound over Confluence.Path
+O4143	2026-12-15	I	no	taken	#494 step changes need cases in frame proofs
+O4142	2026-12-15	F2	yes	taken	ReachableWellFormed too weak for frame freshness
+O4141	2026-12-15	I	yes	taken	#824-#826 scope shrinks if #1197 proves whole parts
+O4128	2026-12-15	I	yes	taken	Refused case text copy never checked against its file
+O4121	2026-12-15	I	no	taken	EventsStayWithTheirStrand provable by a walk over step kinds
+O4080	2026-12-15	D	yes	join #480	HOST-2 row names end point unlike EXEC-8
+O4073	2026-12-15	D	yes	taken	Test program's written join point misleads readers
+O4060	2026-12-15	D	no	taken	Multi-target atomic divergence unrecorded in spec ledger
+O4059	2026-12-15	D	yes	taken	EFF-4 restates end point; should cite EXEC-8
+O4058	2026-12-15	R	no	taken	Repeats O4044: exit_now doc cites WAIT-2
+O4057	2026-12-15	F2	yes	taken	Guard reading inconsistent; read-only references counted as writes
+O4056	2026-12-15	R	no	taken	Repeats O4050: monitor skips arrivals at last release
+O4052	2026-12-15	I	yes	taken	Reconcile Rows.lean with #494 at merge
+O4051	2026-12-15	I	yes	taken	#762 inherits a second reading of programs
+O4050	2026-12-15	F2	no	taken	Monitor skips arrivals completing the last release; latent
+O4049	2026-12-15	R	yes	taken	Repeats O4037: Fair weaker than WAIT-2
+O4045	2026-12-15	F2	yes	taken	New checker gives spawn postconditions at the spawn
+O4044	2026-12-15	D	no	taken	exit_now doc cites WAIT-2; draft rule is EXEC-8
+O4039	2026-12-15	F1	yes	taken	WAIT-2 progress premise ambiguous for atomic waits; witness
+O4038	2026-12-15	F1	yes	taken	EXEC-7 admits orders an execution cannot follow; witness
+O4037	2026-12-15	F1	yes	taken	Fair lets a begun statement starve; witness
+O4015	2026-12-12	R	no	ignore	Repeats O3888: linter warnings, handled by #1340
+O4011	2026-12-12	R	no	ignore	Repeats O3888: unused simp arguments
+O4010	2026-12-12	R	no	ignore	Repeats O3888: unused simp arguments
+O4003	2026-12-12	F1	yes	new	checkout@v4 runs Node 20 under Node 24; other workflows too
+O4002	2026-12-12	F2	no	taken	Binding cycle check keyed by name; dependencies incomplete
+O4001	2026-12-12	I	no	taken	Future Describes proof must cover untaken-arm constant
+O3999	2026-12-12	F2	no	taken	Subscript read not compared with call writes; read
+O3998	2026-12-12	R	no	join #822	Repeats O3996: Theorems.lean comment holds scheduling
+O3997	2026-12-12	R	no	taken	Repeats O3888: linter warnings replayed
+O3996	2026-12-12	D	no	join #822	Invariants and Theorems comments hold scheduling notes
+O3986	2026-12-12	R	no	ignore	Repeats O3888: unused simp argument
+O3982	2026-12-12	I	yes	taken	Measurement needs an engine slice-deadline input
+O3981	2026-12-12	I	yes	join #930	Fold #930's two checks into layoutTyped on merge
+O3980	2026-12-12	R	no	ignore	Repeats O3888: unused simp arguments
+O3979	2026-12-12	F2	no	taken	compiler-release.yml runs unrestricted apt-get update
+O3978	2026-12-12	F2	no	taken	io-bench.yml runs unrestricted apt-get update
+O3977	2026-12-12	R	no	taken	Repeats O3839: refBindsMatch checks against last binding
+O3976	2026-12-12	F2	no	taken	accessesMatch uses entry store; two pops suspect
+O3974	2026-12-12	F2	no	join #1141	Header summary monotonicity unstated; taker #1150 cancelled
+O3973	2026-12-12	R	no	taken	Repeats O3888: unused simp arguments
+O3972	2026-12-12	F1	no	taken	Fixtures show loop head lacks recaptured index identity
+O3971	2026-12-12	R	no	ignore	Repeats O3962; later confirmed and fixed through #1068
+O3969	2026-12-12	F1	yes	taken	New checker gets no value for two subscript lengths; CI
+O3967	2026-12-12	R	yes	taken	Repeats O3873: receipt test ignores the verdict
+O3964	2026-12-12	R	yes	new	Repeats O3947: ConcurrencyLemmas comment on #494 merge
+O3963	2026-12-12	F1	no	ignore	Segments may share extents; probe; later O4365 went to #1237
+O3962	2026-12-12	F2	no	ignore	Segment count and element total conflated; fixed later by #1068
+O3961	2026-12-12	R	no	taken	Repeats O3942: io-hosts unrestricted apt-get update
+O3957	2026-12-12	R	no	taken	Repeats O3942: io-hosts unrestricted apt-get update
+O3954	2026-12-12	F2	no	taken	formedRefs uses one store across pops; unverified
+O3953	2026-12-12	F1	yes	taken	REF-1 join wording unclear; model's reading unsound (staleTarget)
+O3952	2026-12-12	F2	no	taken	Compiler never run on staleTarget; may accept dangling reference
+O3951	2026-12-12	R	no	taken	Repeats O3839: refBindMatches uses last binding
+O3950	2026-12-12	F2	no	taken	RowSelected induction gives nothing for other references
+O3949	2026-12-12	R	no	new	Repeats O3947: ConcurrencyLemmas comment on #494 merge
+O3948	2026-12-12	D	no	new	Comments in Invariants and Holding hold scheduling notes
+O3947	2026-12-12	D	yes	new	ConcurrencyLemmas comment holds merge status
+O3946	2026-12-12	R	no	ignore	Repeats O3888: linter warnings replayed
+O3945	2026-12-12	I	no	taken	Keep proof generic over constant fit
+O3944	2026-12-12	F2	no	taken	Fixture lowering writes temporaries Realizes does not
+O3943	2026-12-12	R	no	taken	Repeats O3865: rebind-then-slice refused
+O3942	2026-12-12	F2	no	taken	io-hosts setup runs unrestricted apt-get update
+O3940	2026-12-12	F2	no	taken	Checker skips Range and Run modes; no Segments step
+O3939	2026-12-12	F1	no	taken	Details of successful measurements unrecoverable; API outputs empty
+O3937	2026-12-12	R	no	taken	Repeats O3839: refBindsMatch uses last binding
+O3936	2026-12-12	F2	no	taken	RangeLenIsDifference reads entry length; rebinding suspect
+O3930	2026-12-12	F2	no	taken	Update through merged reference may hit untaken target
+O3928	2026-12-12	F2	no	taken	Realization may omit a call entirely; unchecked
+O3924	2026-12-12	E	no	taken	Runtime job failed then passed on rerun; flaky
+O3922	2026-12-12	R	no	ignore	Repeats O3888: unused simp arguments
+O3921	2026-12-12	D	no	new	Comments record work allocation between items
+O3919	2026-12-12	P	no	taken	Test role cannot write proof/Fixtures, the Lean model's only tests
+O3915	2026-12-12	F2	yes	taken	Budget script looks up overruns by logged label
+O3914	2026-12-12	F2	no	ignore	releasedOnce stricter than AllHandlesEnded; no failing case
+O3913	2026-12-12	R	yes	ignore	Repeats O3900: docstring lists programFormed parts
+O3912	2026-12-12	R	yes	ignore	Repeats O3899: underRow check may be dischargeable
+O3910	2026-12-12	D	no	taken	Checker comment waits on merged #477; atomic exits unsupported
+O3909	2026-12-12	F2	no	taken	Carried paths skip the Segments run step
+O3908	2026-12-12	F2	no	taken	Map key treated as an integer index
+O3907	2026-12-12	F2	no	taken	StateLaws.carried lacks a carries premise
+O3905	2026-12-12	D	no	ignore	wf-agents.toml comment on measurement scripts outdated
+O3903	2026-12-12	F1	no	taken	Spec lacks rule for return-dependent entry reads; fixture
+O3901	2026-12-12	N	yes	ignore	Unreferenced side commits outside the branch
+O3900	2026-12-12	D	yes	ignore	Docstring lists programFormed parts incompletely
+O3899	2026-12-12	I	yes	ignore	underRow check may be dischargeable in a later proof
+O3895	2026-12-12	R	no	taken	Repeats O3864: cold builds over budget on four CPUs
+O3893	2026-12-12	F2	no	taken	Windows test filter misses two program groups
+O3890	2026-12-12	D	yes	join #936	Comments say linear where GRAM-2 says nodrop
+O3889	2026-12-12	F2	no	taken	StartedStrandIsolated affected by reference source gap
+O3888	2026-12-12	F1	yes	ignore	42 unused simp arguments in baseline; later handled by #1340
+O3887	2026-12-12	F2	yes	taken	Carried paths enumerated exponentially in nesting depth
+O3886	2026-12-12	F2	yes	taken	Instance suffix string doubles at each level
+O3882	2026-12-12	F2	no	taken	nodeFormed allows a reference without ^
+O3881	2026-12-12	R	no	taken	Repeats O3835: deprecated tactics and unused binder
+O3879	2026-12-12	D	no	taken	#1062 background cites an answer that does not exist
+O3878	2026-12-12	F2	yes	taken	Cache cleanup truncates dotted module names
+O3876	2026-12-12	F2	no	taken	Routed range bound may be undefined; by inspection
+O3875	2026-12-12	F2	no	taken	unchanged on floats translated unfaithfully; by inspection
+O3873	2026-12-12	F2	yes	taken	Receipt test discards the CheckVerdict
+O3871	2026-12-12	F2	no	join #1144	Frame invariant lacks distinct-activations clause
+O3870	2026-12-12	F2	no	join #1394	Empty range's base unconstrained by frame invariant
+O3869	2026-12-12	F1	no	new	structArm counterexample to RowEventsAgree, green in CI
+O3868	2026-12-12	I	yes	join #930	#930 can reuse #931's fixtures
+O3867	2026-12-12	I	yes	ignore	Keep cross-call regression; #1010 already done
+O3866	2026-12-12	I	yes	ignore	#920 may reuse counterexample; #920 already done
+O3865	2026-12-12	F1	no	taken	Model refuses rebind-then-slice in one node; CI
+O3864	2026-12-12	F1	no	taken	Lean cold builds exceed proof-build budgets on several CPUs
+O3863	2026-12-12	R	no	taken	Repeats O3784: measure-firn float compare flaky
+O3861	2026-12-12	R	no	ignore	Repeats O3859: repository-invariants over budget; later #1300
+O3860	2026-12-12	R	no	taken	Repeats O3835: deprecated tactics warnings
+O3859	2026-12-12	F1	yes	ignore	repository-invariants over budget on main; later handled by #1300
+O3858	2026-12-12	I	no	join #1225	Construct table needs general field move-and-writeback transform
+O3857	2026-12-12	F1	no	taken	Per-instance checks grow exponentially; Lean shows 1, 2, 4, 8
+O3856	2026-12-12	R	no	taken	Repeats O3784: measure-firn float compare flaky
+O3855	2026-12-12	R	no	taken	Repeats O3784: measure-firn float compare flaky
+O3850	2026-12-12	R	no	taken	Repeats O3835: deprecated tactics warnings
+O3849	2026-12-12	R	no	taken	Repeats O3835: deprecated tactics warnings
+O3848	2026-12-12	D	no	new	FrameRows, FrameObjects, FrameSites comments hold scheduling notes
+O3847	2026-12-12	F2	no	taken	Input values may carry references across contexts; guess
+O3843	2026-12-12	F1	yes	taken	Cache cleanup deletes valid dynlibs; 768 files in one run
+O3842	2026-12-12	R	yes	ignore	Repeats O3837: research table misattributes samples
+O3841	2026-12-12	P	no	new	Engine report confuses a refused run with a failed test
+O3839	2026-12-12	F1	no	taken	Duplicate reference binding misjudged; proof run reproduced it
+O3838	2026-12-12	D	no	ignore	Research record claim about stage times wrong
+O3837	2026-12-12	D	yes	ignore	Research table misattributes samples to statements
+O3836	2026-12-12	I	no	ignore	Later proof must account for unchecked call paths; recorded
+O3835	2026-12-12	F1	no	taken	Deprecated if_neg and unused binder warnings
+O3832	2026-12-12	D	yes	ignore	Research record uses old field names
+O3831	2026-12-12	D	yes	ignore	Editorial aside in a source comment
+O3830	2026-12-12	I	yes	join #762	Obligations for deriving ResolvedOverlapSound
+O3826	2026-12-12	P	yes	ignore	Round was given the design tree from before a merge
+O3825	2026-12-12	N	yes	ignore	Reports its own edit of an item background
+O3817	2026-12-12	D	yes	ignore	Own research record miscounts CPU classes
+O3816	2026-12-12	N	yes	ignore	Own worktree status
+O3814	2026-12-12	I	-	new	Research a polynomial loop-head summary without stale locations
+O3785	2026-12-12	F2	no	join #1225	In-place update form misses a move argument in rows
+O3784	2026-12-12	F1	no	taken	measure-firn float compare flaky; needs tolerance
