@@ -492,9 +492,9 @@ describe('the panel of the item selected', () => {
   // Reference: decision a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold. The owner puts an
   // item on hold, and takes its own hold off, from its window, each for a reason kept with the change, the hold's
   // reason said on the work's line while it holds the work. An item held by the holds of every item that depends on it
-  // names the item it is on hold with, and offers no Unhold, which is that item's; a project's root is never put on
-  // hold. Fails where a hold is sent without a reason, an inherited hold offers Unhold or names no item, or a root
-  // offers Hold.
+  // names the item it is on hold with, and offers no Unhold, which is that item's; a project's root offers Hold as any
+  // item. Fails where a hold is sent without a reason, an inherited hold offers Unhold or names no item, or a root
+  // offers no Hold.
   it('puts an item on hold and takes its own hold off, each for a reason, and names the item a hold it shares is on', async () => {
     const i = itemOf(2);
     const el = draw(i, answered([]));
@@ -526,7 +526,7 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Unhold')).toBeUndefined();
 
     draw({ ...i, work: { ...i.work, root: true } }, answered([]));
-    expect(button(el, 'Hold')).toBeUndefined();
+    expect(button(el, 'Hold')).toBeDefined();
     expect(button(el, 'Cancel')).toBeDefined();
   });
 

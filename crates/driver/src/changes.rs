@@ -98,9 +98,6 @@ pub struct Planned {
     /// The level its flow holds it to, where its flow's items stand at a root and the installation names a level for
     /// them ([`root_level`]): it is at no other.
     pub root_level: Option<String>,
-    /// Whether its flow's items stand at a root (`root = true` in its `flow.toml`): it is its project's root, which is
-    /// never put on hold, since every item of the project would be on hold with it.
-    pub root: bool,
     /// The item whose dependency on it is its main one, as the store keeps them, where an item depends on it.
     pub main_dependent: Option<ItemNumber>,
 }
@@ -142,9 +139,6 @@ pub enum Unchangeable {
     LettingGo,
     /// It is to be put at a level, and it is the root of its project, which is at this level and no other.
     RootLevel(String),
-    /// It is to be put on hold, and it is the root of its project: every item of the project would be on hold with it,
-    /// which is what closing the project's running scope does.
-    RootHold,
     /// It is to be let go on, and it was not put on hold itself: it is on hold, if it is, only with the items that
     /// depend on it, and goes on once one of them does.
     NotHeld,
@@ -590,7 +584,6 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
             }
             ItemChange::Account(account) => Ok(item.account != *account),
             ItemChange::HoldsBeforeMerge(holds) => Ok(item.holds_before_merge != *holds),
-            ItemChange::Hold(Some(_)) if planned.root => refused(Unchangeable::RootHold),
             ItemChange::Hold(Some(reason)) if reason.trim().is_empty() => Err(Refused::BlankHold),
             ItemChange::Hold(Some(reason)) => Ok(item.hold.as_ref() != Some(reason)),
             ItemChange::Hold(None) if item.hold.is_none() => refused(Unchangeable::NotHeld),

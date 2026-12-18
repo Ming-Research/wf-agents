@@ -18,7 +18,8 @@ The owner opens items, each with what it depends on, and only what is open runs;
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
 ### decision a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold
-A hold, with its reason, is kept on its item and lifted only there; an item is on hold with it while every item that depends on it is on hold, and a project's root is never put on hold.
+A hold, with its reason, is kept on its item and lifted only there; an item is on hold with it while every item that depends on it is on hold, a project's root as any.
+- replaced: A project's root never put on hold, a project stopped only by closing its running scope, was on main; the owner changed it, because a project kept back for a reason is a hold, which keeps its reason through a restart and an open of every root, where the running scope keeps neither.
 - replaced: A person's pause of a work, with a reason or none, was on main; the owner changed it, because one paused state held eight meanings, a pause of many works said no reason, and nothing said who was to end a pause or come back to it.
 - replaced: A person's pause that waited on the owner, which only the owner or the overseer could lift and its maker could withdraw, was on main; the owner changed it, because what waits for the owner's decision is a question, and a hold says only what is not done now and why.
 

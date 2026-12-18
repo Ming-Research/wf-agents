@@ -2418,7 +2418,6 @@ impl Driver {
                     placed: false,
                     starts: changes::starts(&flow),
                     root_level: changes::root_level(&flow, self.root_level.as_deref()),
-                    root: flow.root,
                     main_dependent: None,
                 },
             );
@@ -2552,7 +2551,6 @@ impl Driver {
                     placed: changes::placed(&held.flow, &held.work),
                     starts: changes::starts(&held.flow),
                     root_level: changes::root_level(&held.flow, self.root_level.as_deref()),
-                    root: held.flow.root,
                     main_dependent: self.mains.get(&held.item.number).copied(),
                 };
                 (held.item.number, planned)

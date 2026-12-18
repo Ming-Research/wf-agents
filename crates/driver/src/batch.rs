@@ -2192,7 +2192,6 @@ impl OnCopies<'_> {
                 placed: false,
                 starts: changes::starts(&flow),
                 root_level: changes::root_level(&flow, driver.root_level.as_deref()),
-                root: flow.root,
                 main_dependent: None,
             },
         );
