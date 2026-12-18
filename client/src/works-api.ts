@@ -375,7 +375,7 @@ export interface Summary {
   /// Its flow has no agent's cell: it does no work of its own, and delivers what its item is made of. Absent from made-up
   /// data, whose flows all have agents.
   delivers?: boolean;
-  /// Its flow says its items stand at a root of their project's tree: its item, a project's root, is never put on hold.
+  /// Its flow says its items stand at a root of their project's tree: its item is a project's root.
   /// Absent from made-up data and from an engine that does not give it yet, as not so.
   root?: boolean;
   added: number;
@@ -1565,7 +1565,7 @@ export type ChangeAsked =
   /// The item's work stops, or stops no more, before the check that precedes the merge.
   | { kind: 'holdsBeforeMerge'; item: number; holds: boolean }
   /// The item is put on hold, for this reason: its work begins no round until the hold is lifted, nor does any item
-  /// only items on hold wait for. A project's root is refused.
+  /// only items on hold wait for. A project's root is put on hold as any item.
   | { kind: 'hold'; item: number; why: string }
   /// The item's own hold is lifted. An item not put on hold itself is refused.
   | { kind: 'unhold'; item: number }

@@ -1891,8 +1891,6 @@ function ItemView({
             item={item.number}
             // default: an item an engine too old to say its hold gives is not on hold.
             hold={item.hold ?? null}
-            // default: a work an engine too old to say it stands at a root gives does not.
-            root={work.root ?? false}
             act={send}
             change={source.changeItems}
           />
@@ -2276,14 +2274,13 @@ function ReasonedForm({ asked, send }: {
   );
 }
 
-/// What the owner does to the work and its item, each asking why: put the item on hold, or take its own hold off; and
-/// cancel the work. A hold that comes from the items that depend on this one is taken off the item it was put on, and
-/// a project's root is never put on hold, so neither offers it. An engine pause is let on from its card.
-function Acts({ work, item, hold, root, act, change }: {
+/// What the owner does to the work and its item, each asking why: put the item on hold, a project's root as any, or
+/// take its own hold off; and cancel the work. A hold that comes from the items that depend on this one is taken off
+/// the item it was put on, so it offers neither. An engine pause is let on from its card.
+function Acts({ work, item, hold, act, change }: {
   work: number;
   item: number;
   hold: ItemHold | null;
-  root: boolean;
   act: (what: Act) => Promise<unknown>;
   change: ((changes: ItemChanges) => Promise<unknown>) | undefined;
 }) {
@@ -2298,7 +2295,7 @@ function Acts({ work, item, hold, root, act, change }: {
       : change({ why, changes: [own ? { kind: 'unhold', item } : { kind: 'hold', item, why }] });
   return (
     <div className="acts cw-acts">
-      {!root && (hold === null || own) && <ReasonedForm asked={holding} send={sendHold} />}
+      {(hold === null || own) && <ReasonedForm asked={holding} send={sendHold} />}
       <ReasonedForm asked={cancelling} send={(why) => act({ kind: 'cancel', why })} />
     </div>
   );

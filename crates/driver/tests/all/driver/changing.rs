@@ -3,9 +3,8 @@
 //! dependencies block says what it now waits for; its cancel, which takes away no dependency on it, so that what
 //! depends on it waits for it no more; and the reopening of a cancelled item, which makes its place again where it
 //! runs, and which what depends on it waits for again. A change that would close a circle of dependencies, that its
-//! work has gone too far for, that would leave a work that merges as its last run finishes depending on an item that
-//! has not ended, or that would put the root of a project on hold, is refused and changes nothing, nor do the changes
-//! asked with it.
+//! work has gone too far for, or that would leave a work that merges as its last run finishes depending on an item that
+//! has not ended, is refused and changes nothing, nor do the changes asked with it.
 
 use driver::attention::Heed;
 use driver::changes::Refused;
@@ -1055,19 +1054,25 @@ fn an_item_is_added_with_tags_and_a_tag_that_is_no_name_is_refused() {
     assert_eq!(refused, Failed::BadTag("a,b".into()));
 }
 
-// The root of a project is never put on hold: every item of the project would be on hold with it, which is what closing
-// the project's running scope does. Its hold is refused and changes nothing, while the hold of an item under it is
-// taken. Fails where the root's hold is taken.
+// The root of a project is put on hold as any item is: every item of the project is then on hold with it, its
+// architect's work among them, and letting the root go on lets them go on with it. Fails where the root's hold is
+// refused, an item under the root does not stand on hold from it, or stays on hold once the root is let go on.
 #[test]
-fn the_root_of_a_project_cannot_be_put_on_hold() {
+fn the_root_of_a_project_is_put_on_hold_as_any_item_and_holds_every_item_of_the_project() {
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "short"));
     let root = h.d().root_of(PROJECT).expect("the project's root");
-    let hold = || item(ItemChange::Hold(Some("Not now.".to_string())));
-    assert_eq!(
-        refused(&mut h, vec![(root, hold())]),
-        unchangeable(root, Unchangeable::RootHold)
-    );
-    let (made, _) = h.changes(vec![(a, hold())]).expect("the hold is taken");
+    let hold_of = |h: &H, item: ItemNumber| match h.d().standing_of(item) {
+        Some(store::standing::ItemStanding::OnHold(hold)) => Some(hold.from),
+        _ => None,
+    };
+    let hold = item(ItemChange::Hold(Some("Not now.".to_string())));
+    let (made, _) = h.changes(vec![(root, hold)]).expect("the root's hold is taken");
     assert_eq!(made, [true]);
+    assert_eq!((hold_of(&h, root), hold_of(&h, a)), (Some(root), Some(root)));
+    let (made, _) = h
+        .changes(vec![(root, item(ItemChange::Hold(None)))])
+        .expect("the root is let go on");
+    assert_eq!(made, [true]);
+    assert_eq!((hold_of(&h, root), hold_of(&h, a)), (None, None));
 }

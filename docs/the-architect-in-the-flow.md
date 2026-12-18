@@ -67,10 +67,11 @@ first one's work (decision `a-project-has-one-root`). The owner adds the root as
 and is not on hold (decision `a-work-starts-by-order-within-the-running-scope`). The root is at the level the
 installation's settings give for it, `items.root_level`, so that the architect's rounds always run on the model of that
 level: an add that names no level is given it, an add that names another is refused, and so is a change of the root to
-another level (decision `a-project-roots-level-is-an-installation-setting`). The root and its work stay for good, and it
-cannot be put on hold. After the engine starts again, the architect's work waits for the owner to open the running
-scope, as every work does. An item that only items of other projects depend on, which today stands at a root of its own,
-stands under its project's root.
+another level (decision `a-project-roots-level-is-an-installation-setting`). The root and its work stay for good. The
+owner may put the root on hold as any item, which holds every item of the project, the architect's work too; the
+architect changes nothing of its root but what it depends on and their order. After the engine starts again, the
+architect's work waits for the owner to open the running scope, as every work does. An item that only items of other
+projects depend on, which today stands at a root of its own, stands under its project's root.
 
 ### The cells
 

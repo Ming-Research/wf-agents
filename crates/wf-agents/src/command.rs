@@ -537,7 +537,7 @@ pub(super) enum Command {
     },
     /// Puts an item on hold, for this reason: its work begins no round until it is let go on, nor does any item only
     /// items on hold wait for, which shows as on hold from this one. A round under way ends, and gives back its slot. A
-    /// project's root is never put on hold: `wf-agents close` stops a project.
+    /// project's root is put on hold as any item, and holds every item of the project, its architect's work too.
     Hold {
         item: u64,
         #[command(flatten)]

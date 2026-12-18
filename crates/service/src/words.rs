@@ -439,10 +439,6 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
             "{item} stands at a root of its project, and an item there is at level {level} \
              (items.root_level in the settings), so it is put at no other level"
         ),
-        Unchangeable::RootHold => format!(
-            "{item} is the root of its project, and every item of the project would be on hold with it: to stop the \
-             project, close it in the running scope"
-        ),
         Unchangeable::NotHeld => format!(
             "{item} was not put on hold itself: an item on hold only with the items that depend on it goes on once one \
              of them does"
