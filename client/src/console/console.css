@@ -1101,18 +1101,3 @@
 .cw-box-title {
   margin: 0 0 var(--space-4);
 }
-
-.cw-recipient {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  flex-wrap: wrap;
-}
-
-.cw-recipient select {
-  max-width: 100%;
-  color: inherit;
-  background: inherit;
-  font: inherit;
-  padding: var(--space-4) var(--space-8);
-}

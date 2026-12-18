@@ -19,6 +19,7 @@ import {
   CANCELLED_WHY,
   ENDS_WORDS,
   LOT_WORDS,
+  MESSAGE_BOX,
   NEW_WORD,
   PART_WORDS,
   NO_LEVEL,
@@ -211,17 +212,17 @@ function draw(
   return container;
 }
 
-/// Chooses the recipient of the item's draft in the conversation's box, as the owner does in its select.
-function choose(el: HTMLElement, role: string) {
-  const select = el.querySelector('.cw-compose select') as HTMLSelectElement;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, role);
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-}
-
 /// The box of the item's draft, in the conversation.
 const draftBox = (el: HTMLElement) => el.querySelector('.cw-compose textarea') as HTMLTextAreaElement;
+
+/// The Send buttons of the item's draft, one for each recipient, in their order.
+const sendButtons = (el: HTMLElement) => [...el.querySelectorAll<HTMLButtonElement>('.cw-compose .write-line button')];
+
+/// Presses Enter in a box, as the keyboard does.
+const pressEnter = (box: HTMLTextAreaElement, keys: KeyboardEventInit = {}) =>
+  act(() => {
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...keys }));
+  });
 
 const text = (el: HTMLElement, selector: string) =>
   [...el.querySelectorAll(selector)].map((e) => e.textContent?.replace(/\s+/g, ' ').trim() ?? '');
@@ -437,7 +438,7 @@ describe('the panel of the item selected', () => {
 
   // Reference: decision a-quote-goes-into-the-item-draft. Fails where Discuss leaves the recipient to the owner though
   // the line that asked can receive, or sends the question without its quote.
-  it("takes a question a cell asked into the item's draft, quoted, its recipient the line of the cell that asked it", async () => {
+  it("takes a question a cell asked into the item's draft, quoted, Enter sending it to the line of the cell that asked it", async () => {
     const speaking: Speaking[] = [{ to: { kind: 'line', line: 'builder' }, cell: 'research', refused: null }];
     // The work waits at the research for the owner's answer to its question, which its card at the plan's end shows.
     const stale = question('stale-runs', {
@@ -458,9 +459,15 @@ describe('the panel of the item selected', () => {
     // A question is drawn once the texts that may point to it are read.
     await act(async () => undefined);
     await act(async () => button(el, 'Discuss').click());
-    expect((el.querySelector('.cw-compose select') as HTMLSelectElement).value).toBe('builder');
+    // Discuss sends nothing: it marks the line's own Send button as the one Enter presses.
+    expect(sendButtons(el).map((b) => [b.textContent, b.dataset.keys])).toEqual([
+      [TALK_WORDS.sendTo('architect'), undefined],
+      [TALK_WORDS.sendTo('builder'), 'Enter'],
+    ]);
+    expect(t.said).toEqual([]);
     type(draftBox(el), 'Kept a day: say why not.');
-    await act(async () => button(el.querySelector('.cw-compose') as HTMLElement, 'Send').click());
+    pressEnter(draftBox(el));
+    await act(async () => undefined);
     expect(t.said).toEqual([
       [
         1,
@@ -2090,8 +2097,8 @@ describe('what is new to the owner, and what the owner has not read, in the wind
 
 // Reference: decision an-items-conversation-holds-every-message-of-its-participants and decision
 // an-item-has-one-draft-with-one-chosen-recipient: the item's conversation is one section, an unread message to the owner
-// drawn as an unread reply is; the owner's words go at once to the recipient chosen, follow the item, and the draft keeps
-// what was not taken.
+// drawn as an unread reply is; the owner's words go at once to the recipient whose Send button is pressed, follow the
+// item, and the draft keeps what was not taken.
 describe('the talk with the architect in the window', () => {
   const MIN = 60_000;
   /// The talk of an item: the owner asked, the architect answered, and the owner's last words wait for an answer.
@@ -2242,19 +2249,17 @@ describe('the talk with the architect in the window', () => {
   it("reads the architect's messages as the owner says something to the architect, and tells the console nothing where none is unread", async () => {
     const t = talking(TALK);
     const unread = await talkPanel({ unread: [{ kind: 'talk', n: 2 }], talk: t });
-    choose(unread.el, 'architect');
     type(architect(unread.el).querySelector('textarea') as HTMLTextAreaElement, 'Then merge it today.');
-    await act(async () => button(architect(unread.el), 'Send').click());
+    await act(async () => button(architect(unread.el), TALK_WORDS.sendTo('architect')).click());
     expect(unread.unreads).toEqual([[]]);
     const read = await talkPanel({ talk: talking(TALK) });
-    choose(read.el, 'architect');
     type(architect(read.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
-    await act(async () => button(architect(read.el), 'Send').click());
+    await act(async () => button(architect(read.el), TALK_WORDS.sendTo('architect')).click());
     expect(read.unreads).toEqual([]);
   });
 
   // Fails where a message to a line reads the messages of another role, or an old reply, whose mark is the owner's own.
-  it("reads, as the engine takes the owner's words, only the unread messages of the recipient chosen, and no old reply of that line", async () => {
+  it("reads, as the engine takes the owner's words, only the unread messages of the recipient sent to, and no old reply of that line", async () => {
     const old: TalkMessage = {
       n: 0, at: Date.now() - 60 * MIN, place: 1, from: 'engineer', to: 'owner', actor: null, after: 0,
       text: 'An earlier reply.', answered: true,
@@ -2276,9 +2281,8 @@ describe('the talk with the architect in the window', () => {
       { kind: 'reply', block: 'implement_words', at: 1, version: 2 },
     ];
     const { el, unreads } = await talkPanel({ unread, talk });
-    choose(el, 'engineer');
     type(draftBox(el), 'Then merge it.');
-    await act(async () => button(architect(el), 'Send').click());
+    await act(async () => button(architect(el), TALK_WORDS.sendTo('engineer')).click());
     expect(t.said.map(([, m]) => m.to)).toEqual(['engineer']);
     expect(unreads).toEqual([[unread[0], unread[2]]]);
   });
@@ -2288,15 +2292,16 @@ describe('the talk with the architect in the window', () => {
     const { el, follows, sent } = await talkPanel({ followed: false, talk: t });
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
     expect(box.getAttribute('aria-label')).toBe(TALK_WORDS.box);
-    // Whom the words go to is the recipient chosen, and no line under the box says it again.
+    // Whom the words go to is named by the button pressed, and no line under the box says it again.
     expect(text(architect(el), '.write-readers')).toEqual([]);
-    expect(button(architect(el), 'Send').disabled).toBe(true);
-    choose(el, 'architect');
+    const send = () => button(architect(el), TALK_WORDS.sendTo('architect'));
+    expect(send().disabled).toBe(true);
     type(box, '  Merge it after the review.  ');
-    act(() => button(architect(el), 'Send').click());
-    act(() => button(architect(el), 'Send').click());
+    act(() => send().click());
+    act(() => send().click());
     expect(t.said).toEqual([[2, { to: 'architect', after: 3, text: 'Merge it after the review.' }]]);
-    expect(button(architect(el), 'Send').disabled).toBe(true);
+    expect(send().disabled).toBe(true);
+    expect(send().title).toBe(MESSAGE_BOX.waiting);
     await act(async () => t.answers[0].yes());
     const last = talkMessages(el).at(-1) as HTMLElement;
     expect([last.className, last.getAttribute('data-talk'), last.querySelector('.cw-md')?.textContent]).toEqual([
@@ -2310,22 +2315,20 @@ describe('the talk with the architect in the window', () => {
     expect(sent).toEqual([]);
     // In an item followed already, the console is told nothing.
     const followed = await talkPanel({ talk: talking(TALK) });
-    choose(followed.el, 'architect');
     type(architect(followed.el).querySelector('textarea') as HTMLTextAreaElement, 'And the tests?');
-    await act(async () => button(architect(followed.el), 'Send').click());
+    await act(async () => button(architect(followed.el), TALK_WORDS.sendTo('architect')).click());
     expect(followed.follows).toEqual([]);
   });
 
-  it('names Enter in Send and also sends with Command or Control and Enter', async () => {
+  // Fails where the only recipient must still be chosen before Enter sends to it.
+  it('names Enter on the Send button of the only recipient, chosen or not, and also sends with Command or Control and Enter', async () => {
     const t = talking(TALK);
     const { el } = await talkPanel({ talk: t });
-    choose(el, 'architect');
     const box = architect(el).querySelector('textarea') as HTMLTextAreaElement;
-    const press = (keys: KeyboardEventInit) =>
-      act(() => {
-        box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...keys }));
-      });
-    expect(button(architect(el), 'Send').dataset.keys).toBe('Enter');
+    const press = (keys: KeyboardEventInit) => pressEnter(box, keys);
+    expect(sendButtons(el).map((b) => [b.textContent, b.dataset.keys])).toEqual([[TALK_WORDS.sendTo('architect'), 'Enter']]);
+    expect(button(architect(el), TALK_WORDS.sendTo('architect')).title).toBe(TALK_WORDS.sendsOnEnter('architect'));
+    expect(box.title).toBe('');
     press({});
     press({ metaKey: true });
     expect(t.said).toEqual([]);
@@ -2343,8 +2346,53 @@ describe('the talk with the architect in the window', () => {
     expect(t.said.map(([, m]) => m.text)).toEqual(['Merge it after the review.', 'And the tests?']);
   });
 
+  // Reference: decision an-item-has-one-draft-with-one-chosen-recipient. Fails where one press does not both choose the
+  // recipient and send, or where Enter sends to a recipient the owner did not choose while there are several.
+  it('draws a Send button for each recipient that chooses and sends at one press, and with several, Enter sends only to the one chosen last', async () => {
+    const line: TalkMessage = {
+      n: 4, at: Date.now() - 5 * MIN, from: 'engineer', to: 'owner', actor: null, after: 0, text: 'The counts are in.',
+      answered: false,
+    };
+    const t = talking([...TALK, line]);
+    const talk: Talking = {
+      ...t,
+      loadTalk: (item: number, asked?: TalkAsked) =>
+        t.loadTalk(item, asked).then((read) => ({ ...read, recipients: ['architect', 'engineer'] })),
+    };
+    const { el } = await talkPanel({ talk });
+    const box = draftBox(el);
+    const marked = () => sendButtons(el).map((b) => [b.textContent, b.dataset.keys]);
+    expect(marked()).toEqual([[TALK_WORDS.sendTo('architect'), undefined], [TALK_WORDS.sendTo('engineer'), undefined]]);
+    expect(sendButtons(el).map((b) => b.title)).toEqual([TALK_WORDS.sends('architect'), TALK_WORDS.sends('engineer')]);
+    type(box, 'Which counts?');
+    expect(box.title).toBe(TALK_WORDS.pressSend);
+    pressEnter(box);
+    await act(async () => undefined);
+    expect(t.said).toEqual([]);
+    await act(async () => button(el, TALK_WORDS.sendTo('engineer')).click());
+    expect(t.said.map(([, m]) => [m.to, m.text])).toEqual([['engineer', 'Which counts?']]);
+    // The recipient pressed is the one Enter sends the next message to.
+    expect(marked()).toEqual([[TALK_WORDS.sendTo('architect'), undefined], [TALK_WORDS.sendTo('engineer'), 'Enter']]);
+    expect(box.title).toBe('');
+    // Reply chooses the line it answers in the same way, and sends nothing.
+    act(() => button(el, TALK_WORDS.reply('architect')).click());
+    expect(marked()).toEqual([[TALK_WORDS.sendTo('architect'), 'Enter'], [TALK_WORDS.sendTo('engineer'), undefined]]);
+    expect(t.said).toHaveLength(1);
+    type(box, 'And the old counts?');
+    pressEnter(box);
+    await act(async () => undefined);
+    expect(t.said.map(([, m]) => [m.to, m.text])).toEqual([['engineer', 'Which counts?'], ['architect', 'And the old counts?']]);
+  });
+
   it("keeps what is typed in the talk's box by the item, and gives it up only once the engine has taken it, saying why where it did not", async () => {
-    const refusing: Talking = { ...talking(TALK), sayInTalk: () => Promise.reject(new Error('The engine keeps no talks')) };
+    let tries = 0;
+    const refusing: Talking = {
+      ...talking(TALK),
+      sayInTalk: () => {
+        tries += 1;
+        return Promise.reject(new Error('The engine keeps no talks'));
+      },
+    };
     const box = (el: HTMLElement) => architect(el).querySelector('textarea') as HTMLTextAreaElement;
     const first = await talkPanel({ talk: refusing });
     type(box(first.el), 'Half a question');
@@ -2353,10 +2401,17 @@ describe('the talk with the architect in the window', () => {
     expect(box(other.el).value).toBe('');
     const again = await talkPanel({ talk: refusing });
     expect(box(again.el).value).toBe('Half a question');
-    choose(again.el, 'architect');
-    await act(async () => button(architect(again.el), 'Send').click());
+    await act(async () => button(architect(again.el), TALK_WORDS.sendTo('architect')).click());
     expect(box(again.el).value).toBe('Half a question');
     expect(text(architect(again.el), '.failed')).toEqual([TALK_WORDS.refused('architect', 'The engine keeps no talks')]);
+    // A refusal stops Enter, the only recipient's too, and its button sends again at a press.
+    expect(sendButtons(again.el).map((b) => [b.dataset.keys, b.disabled])).toEqual([[undefined, false]]);
+    expect(box(again.el).title).toBe(TALK_WORDS.pressSend);
+    pressEnter(box(again.el));
+    await act(async () => undefined);
+    expect(tries).toBe(1);
+    await act(async () => button(architect(again.el), TALK_WORDS.sendTo('architect')).click());
+    expect(tries).toBe(2);
     const later = await talkPanel({ talk: refusing });
     expect(box(later.el).value).toBe('Half a question');
   });

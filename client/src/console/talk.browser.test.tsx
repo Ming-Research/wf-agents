@@ -141,6 +141,18 @@ function writeInTalk(box: HTMLTextAreaElement, text: string) {
   });
 }
 
+/// Presses Enter in the box, as the keyboard does.
+function pressEnter(box: HTMLTextAreaElement) {
+  flushSync(() => {
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+}
+
+/// The Send button of the item's draft for this recipient, where it is drawn.
+const sendTo = (host: HTMLElement, role: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('.cw-compose .write-line button')]
+    .find((b) => b.textContent === TALK_WORDS.sendTo(role));
+
 /// Whether the element stands whole in what scrolls it, the nearest ancestor whose content is taller than it.
 function inView(el: HTMLElement): boolean {
   let up = el.parentElement;
@@ -184,27 +196,32 @@ describe('the talk with the architect read a page at a time', () => {
   });
 });
 
-it('keeps an unavailable line with the old draft and quote until a new recipient is chosen', async () => {
+it('keeps an unavailable line with the old draft and quote, Enter sending nothing, until a Send button is pressed', async () => {
   const work = fixtureItems().items.find((i) => i.number === 2)!.work.number;
   localStorage.setItem(`wf-agents.console-message.${work}.tester_spoken_to`, 'Check this case');
   localStorage.setItem('wf-agents.console-quote.2', JSON.stringify({ text: 'From the plan', to: { to: 'agents' } }));
-  const { host } = draw(0);
-  const pick = () => host.querySelector<HTMLSelectElement>('select[aria-label="Recipient"]');
-  await expect.poll(() => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea')?.value).toBe('Check this case');
+  const calls: NewTalkMessage[] = [];
+  const { host } = draw(0, [], false, ['architect'], async (message) => {
+    calls.push(message);
+    return { n: 1 };
+  });
+  const field = () => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea');
+  await expect.poll(() => field()?.value).toBe('Check this case');
   // The recipients come with the conversation: until it is read the page cannot tell that tester is unavailable.
-  await expect.poll(() => pick()?.disabled).toBe(false);
+  await expect.poll(() => sendTo(host, 'architect')).toBeDefined();
   expect(host.querySelectorAll('.cw-compose textarea')).toHaveLength(1);
   expect(host.querySelector('.cw-quoted')?.textContent).toContain('From the plan');
-  expect(pick()?.value).toBe('');
   await expect.poll(() => host.querySelector('.cw-compose [role="alert"]')?.textContent).toContain('tester');
-  const send = () => host.querySelector<HTMLButtonElement>('.cw-compose .write-line button');
-  expect(send()?.disabled).toBe(true);
-  const role = pick()!;
-  role.value = 'architect';
-  role.dispatchEvent(new Event('change', { bubbles: true }));
-  await expect.poll(() => send()?.disabled).toBe(false);
-  expect(host.querySelector<HTMLTextAreaElement>('.cw-compose textarea')?.value).toBe('Check this case');
+  // The words were meant for tester: Enter does not send them to the architect unasked, and the box says why.
+  expect(sendTo(host, 'architect')?.dataset.keys).toBeUndefined();
+  expect(field()?.title).toBe(TALK_WORDS.pressSend);
+  pressEnter(field()!);
+  expect(calls).toEqual([]);
+  expect(field()?.value).toBe('Check this case');
   expect(host.querySelector('.cw-quoted')?.textContent).toContain('From the plan');
+  expect(sendTo(host, 'architect')?.disabled).toBe(false);
+  sendTo(host, 'architect')!.click();
+  await expect.poll(() => calls.map((c) => [c.to, c.text])).toEqual([['architect', '> From the plan\n\nCheck this case']]);
 });
 
 it('prepares a reply and preserves a refused draft through reopening until an explicit successful send', async () => {
@@ -220,13 +237,13 @@ it('prepares a reply and preserves a refused draft through reopening until an ex
   localStorage.setItem('wf-agents.console-quote.2', JSON.stringify({ text: 'Two cases', to: { to: 'agents' } }));
   let { host } = draw(2, [2], false, ['architect', 'engineer'], send);
   const box = () => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea');
-  const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
-  const submit = () => host.querySelector<HTMLButtonElement>('.cw-compose .write-line button');
   await expect.poll(() => message(host, 2)?.textContent, { interval: 10 }).toContain('engineer → owner');
   message(host, 2)!.querySelector<HTMLButtonElement>('button')!.click();
-  await expect.poll(() => pick()?.value, { interval: 10 }).toBe('engineer');
+  // Reply marks the engineer's Send button as the one Enter presses, and sends nothing.
+  await expect.poll(() => sendTo(host, 'engineer')?.dataset.keys, { interval: 10 }).toBe('Enter');
+  expect(sendTo(host, 'architect')?.dataset.keys).toBeUndefined();
   expect(calls).toEqual([]);
-  submit()!.click();
+  pressEnter(box()!);
   await expect.poll(() => host.querySelector('.cw-compose [role="alert"]')?.textContent, { interval: 10 }).toContain('Merge under way');
   expect(calls).toEqual([{ to: 'engineer', after: 2, text: '> Two cases\n\nCheck both' }]);
   unmount?.();
@@ -234,40 +251,45 @@ it('prepares a reply and preserves a refused draft through reopening until an ex
   forgetQuotesOfPage();
   ({ host } = draw(2, [2], false, ['architect'], send));
   await expect.poll(() => box()?.value, { interval: 10 }).toBe('Check both');
-  // A choice is offered only once the conversation, which names the recipients, is read.
-  await expect.poll(() => pick()?.disabled, { interval: 10 }).toBe(false);
-  expect(pick()?.value).toBe('');
-  expect(submit()?.disabled).toBe(true);
+  // The Send buttons are drawn only once the conversation, which names the recipients, is read.
+  await expect.poll(() => sendTo(host, 'architect'), { interval: 10 }).toBeDefined();
+  expect(sendTo(host, 'engineer')).toBeUndefined();
+  // The refusal stops Enter: the words go to the architect only at a press of its button.
+  expect(sendTo(host, 'architect')?.dataset.keys).toBeUndefined();
+  pressEnter(box()!);
+  expect(calls).toHaveLength(1);
   expect(host.querySelector('.cw-quoted')?.textContent).toContain('Two cases');
-  const choose = pick()!;
-  choose.value = 'architect';
-  choose.dispatchEvent(new Event('change', { bubbles: true }));
-  await expect.poll(() => submit()?.disabled, { interval: 10 }).toBe(false);
-  submit()!.click();
+  sendTo(host, 'architect')!.click();
   await expect.poll(() => box()?.value, { interval: 10 }).toBe('');
   expect(host.querySelector('.cw-quoted')).toBeNull();
   expect(calls[1]).toEqual({ ...calls[0], to: 'architect' });
   expect(localStorage.getItem('wf-agents.console-talk.2')).toBe('Keep separately');
 });
 
-it('keeps an unaddressed draft unaddressed after reopening even when only the architect can receive', async () => {
-  let { host } = draw(0);
-  const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
+// Fails where the only recipient must still be chosen before a message can be sent to it.
+it('asks for no choice where only the architect can receive: Enter presses its one Send button, after reopening too', async () => {
+  const calls: NewTalkMessage[] = [];
+  const say = async (message: NewTalkMessage) => {
+    calls.push(message);
+    return { n: 1 };
+  };
+  let { host } = draw(0, [], false, ['architect'], say);
   const field = () => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea');
-  await expect.poll(() => pick()?.disabled).toBe(false);
-  expect(pick()?.value).toBe('');
-  const box = field()!;
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Who needs this?');
-  box.dispatchEvent(new Event('input', { bubbles: true }));
+  await expect.poll(() => sendTo(host, 'architect')?.dataset.keys).toBe('Enter');
+  expect(host.querySelectorAll('.cw-compose .write-line button')).toHaveLength(1);
+  expect(host.querySelector('.cw-compose select')).toBeNull();
+  writeInTalk(field()!, 'Who needs this?');
   await expect.poll(() => field()?.value).toBe('Who needs this?');
   unmount?.();
   host.remove();
   forgetQuotesOfPage();
-  ({ host } = draw(0));
-  await expect.poll(() => pick()?.disabled).toBe(false);
+  ({ host } = draw(0, [], false, ['architect'], say));
+  await expect.poll(() => sendTo(host, 'architect')?.dataset.keys).toBe('Enter');
   expect(field()?.value).toBe('Who needs this?');
-  expect(pick()?.value).toBe('');
-  expect(host.querySelector<HTMLButtonElement>('.cw-compose .write-line button')?.disabled).toBe(true);
+  expect(field()?.title).toBe('');
+  pressEnter(field()!);
+  await expect.poll(() => calls.map((c) => [c.to, c.text])).toEqual([['architect', 'Who needs this?']]);
+  await expect.poll(() => field()?.value).toBe('');
 });
 
 describe('an item question in the architect’s talk', () => {
@@ -312,8 +334,8 @@ describe('an item question in the architect’s talk', () => {
     const discuss = [...(question()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Discuss');
     expect(discuss).toBeDefined();
     discuss?.click();
-    // Discussing the architect's question addresses the message to the architect.
-    await expect.poll(() => host.querySelector<HTMLSelectElement>('.cw-recipient select')?.value).toBe('architect');
+    // Discussing the architect's question leaves Enter on the architect's Send button.
+    await expect.poll(() => sendTo(host, 'architect')?.dataset.keys).toBe('Enter');
     const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
     writeInTalk(box, 'Does this cover the missing case?');
     const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
@@ -364,12 +386,8 @@ describe('an item question in the architect’s talk', () => {
       },
     });
     await expect.poll(() => message(host, 2)?.querySelector('[data-wait]')?.textContent, { interval: 10 }).toContain(ask);
-    // The owner addresses the replies to the architect.
-    const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
-    await expect.poll(() => pick()?.disabled, { interval: 10 }).toBe(false);
-    pick()!.value = 'architect';
-    pick()!.dispatchEvent(new Event('change', { bubbles: true }));
-    await expect.poll(() => pick()?.value, { interval: 10 }).toBe('architect');
+    // The architect is the only recipient: its Send button is drawn once the conversation is read.
+    await expect.poll(() => sendTo(host, 'architect'), { interval: 10 }).toBeDefined();
     const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
     const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
     writeInTalk(box, 'Does this include the older results?');

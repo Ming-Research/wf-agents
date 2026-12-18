@@ -72,7 +72,8 @@ The item window has no section of a work's lots: the line of what the work does 
 - replaced: A section Lots in the item window, with the lot the work is in now and a table of each verdict and each work's share, was on main; the owner changed it, because the owner does nothing with it, and the line of what the work does now, its history and the time bar already say it.
 
 ### decision an-item-has-one-draft-with-one-chosen-recipient
-An item's window has one draft, sent to one recipient the owner chooses; a recipient that goes or refuses leaves the draft and its quote, says why, and waits for a new choice.
+An item's window has one draft, sent to the recipient whose Send button the owner presses; a recipient that goes or refuses leaves the draft and its quote, says why, and waits for a press.
+- replaced: A recipient chosen in a list before one Send button was on main; the owner changed it, because choosing and sending were two steps where one press does both, and a single recipient still had to be chosen.
 - replaced: A box for Agents, one for each cell's words and one for the talk, a quote moving to the talk's box when its own went, was on main; the owner changed it, because the conversation is one, and moving words meant for a line to the architect sends them to another role unasked.
 - rejected: an agent proposed that a quote be removed when its box is no longer drawn; the architect rejected it for the owner, because a quote the owner chose must not vanish without a word.
 

@@ -21,6 +21,7 @@ let host: HTMLElement | undefined;
 let root: Root | undefined;
 let drafts = new Drafts();
 const TALK_KEY = 'wf-agents.console-talk.2';
+const RECIPIENT_KEY = 'wf-agents.console-recipient.2';
 const CANCEL_KEY = 'wf-agents.console-cancel.2';
 const TALK_REVISION = `wf-agents.draft.revision.${JSON.stringify(TALK_KEY)}.`;
 
@@ -100,7 +101,6 @@ function draw(number: number, handlers: Handlers = {}, source: Source = FIXTURES
 const cancel = () => browserPage.getByRole('button', { name: 'Cancel', exact: true });
 const reason = () => browserPage.getByRole('textbox', { name: 'Why it is cancelled' });
 const talkBox = () => browserPage.getByRole('textbox', { name: TALK_WORDS.box });
-const recipient = () => document.querySelector<HTMLSelectElement>('.cw-recipient select');
 const confirm = () => browserPage.getByRole('button', { name: 'Cancel the work', exact: true }).element() as HTMLButtonElement;
 
 function click(button: HTMLElement) {
@@ -120,15 +120,11 @@ function sendOf(box: HTMLElement): HTMLButtonElement {
   return button;
 }
 
-/// Addresses the item's draft to the architect, once the conversation that names the recipients is read.
-async function choose() {
-  await expect.poll(() => recipient()?.disabled, { interval: 10 }).toBe(false);
-  const select = recipient() as HTMLSelectElement;
-  flushSync(() => {
-    select.value = 'architect';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(select.value).toBe('architect');
+/// Waits until the conversation that names the recipients is read: until then no Send button is drawn, and Enter sends
+/// nothing. The architect is the only recipient, so its button is the one Enter presses.
+async function recipientsRead() {
+  await expect.poll(() => document.querySelector('.cw-compose .write-line button')?.textContent, { interval: 10 })
+    .toBe(TALK_WORDS.sendTo('architect'));
 }
 
 describe('the item window drafts', () => {
@@ -288,7 +284,7 @@ describe('the item window drafts', () => {
   it('sends a message on Enter and inserts a line break on Shift and Enter', async () => {
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockResolvedValue({ n: 1 });
     draw(2, { sayInTalk });
-    await choose();
+    await recipientsRead();
     const box = talkBox().element() as HTMLTextAreaElement;
     box.focus();
     await userEvent.keyboard('{Enter}');
@@ -312,7 +308,7 @@ describe('the item window drafts', () => {
     });
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockReturnValue(sending);
     draw(2, { sayInTalk });
-    await choose();
+    await recipientsRead();
     const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Earlier message');
     const send = sendOf(box);
@@ -345,7 +341,7 @@ describe('the item window drafts', () => {
     });
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockReturnValue(sending);
     draw(2, { sayInTalk });
-    await choose();
+    await recipientsRead();
     const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Earlier message');
     click(sendOf(box));
@@ -370,7 +366,7 @@ describe('the item window drafts', () => {
       .mockResolvedValue({ n: 2 })
       .mockReturnValueOnce(sending);
     draw(2, { sayInTalk });
-    await choose();
+    await recipientsRead();
     const first = talkBox().element() as HTMLTextAreaElement;
     type(first, 'Earlier message');
     click(sendOf(first));
@@ -378,6 +374,7 @@ describe('the item window drafts', () => {
 
     closePanel();
     draw(2, { sayInTalk });
+    await recipientsRead();
     const reopened = talkBox().element() as HTMLTextAreaElement;
     expect(reopened.value).toBe('Earlier message');
     reopened.focus();
@@ -403,7 +400,7 @@ describe('the item window drafts', () => {
       accept = () => resolve({ n: 1 });
     });
     draw(2, { sayInTalk: () => sending });
-    await choose();
+    await recipientsRead();
     const first = talkBox().element() as HTMLTextAreaElement;
     type(first, 'Same message');
     click(sendOf(first));
@@ -442,7 +439,7 @@ describe('the item window drafts', () => {
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockResolvedValue({ n: 1 }).mockRejectedValueOnce(new Error('Talk refused'));
     localStorage.setItem(TALK_KEY, 'Saved by an earlier page');
     draw(2, { act, sayInTalk });
-    await choose();
+    await recipientsRead();
     click(cancel().element() as HTMLElement);
     type(reason().element() as HTMLTextAreaElement, 'Joined into #4');
     const talk = talkBox().element() as HTMLTextAreaElement;
@@ -453,10 +450,13 @@ describe('the item window drafts', () => {
     expect(storedDraft(localStorage, CANCEL_KEY).text).toBe('Joined into #4');
     expect(talk.value).toBe('Saved by an earlier page');
     expect(localStorage.getItem(TALK_KEY)).toBe(talk.value);
-    // A refused send leaves the draft unaddressed until the owner chooses a recipient again.
-    expect(sendOf(talk).disabled).toBe(true);
+    // A refused send stops Enter until the owner presses a Send button again.
+    expect(sendOf(talk).dataset.keys).toBeUndefined();
+    expect(sendOf(talk).disabled).toBe(false);
+    talk.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(sayInTalk).toHaveBeenCalledTimes(1);
     click(confirm());
-    await choose();
     click(sendOf(talk));
     await expect.element(reason()).not.toBeInTheDocument();
     expect(storedDraft(localStorage, CANCEL_KEY).text).toBe('');
@@ -532,7 +532,7 @@ describe('the item window drafts', () => {
       const { publish } = delayed;
       if (publish === undefined) throw new Error('No pending publication');
       draw(2);
-      await choose();
+      await recipientsRead();
       const box = talkBox().element() as HTMLTextAreaElement;
       type(box, 'Seen by the second writer');
       type(box, 'Newer message');
@@ -551,9 +551,10 @@ describe('the item window drafts', () => {
 
   it('publishes each edit with one write and keeps the earlier draft if publication fails', async () => {
     draw(2);
-    // The recipient is a record of its own, written when the owner chooses it.
-    await choose();
+    await recipientsRead();
     const box = talkBox().element() as HTMLTextAreaElement;
+    // The recipient is a record of its own, which the first edit of a fresh draft writes too.
+    type(box, 'Saved');
     const write = vi.spyOn(Storage.prototype, 'setItem');
     type(box, 'Saved message');
     expect(write).toHaveBeenCalledTimes(1);
@@ -664,7 +665,7 @@ describe('the item window drafts', () => {
 
   it('removes the saved earlier version when the send of an edit the browser refused to save is accepted', async () => {
     draw(2);
-    await choose();
+    await recipientsRead();
     const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Saved message');
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
@@ -684,8 +685,10 @@ describe('the item window drafts', () => {
   });
 
   it('removes the saved earlier version when the browser refuses the marker as well', async () => {
+    // The last message went to the architect, so the press writes no recipient, and only the field's writes are refused.
+    localStorage.setItem(RECIPIENT_KEY, JSON.stringify({ key: TALK_KEY, role: 'architect' }));
     draw(2);
-    await choose();
+    await recipientsRead();
     const box = talkBox().element() as HTMLTextAreaElement;
     type(box, 'Saved message');
     const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {

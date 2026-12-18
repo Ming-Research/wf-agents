@@ -1141,13 +1141,12 @@ export const BAR_WORDS = {
     `The latest ${days} days, from ${since} ago to ${until} ago: a work that never ends shows no more`,
 } as const;
 
-/// What a message box says while empty and what its button and keys do.
+/// What a message box says while empty, what its buttons say while a send is on its way, and what its keys do.
 export const MESSAGE_BOX = {
   empty: 'Write a message',
-  send: 'Send',
   waiting: 'Waiting for the engine to confirm the previous send',
   key: 'Enter',
-  keyDoes: 'send the message typed in a box of the item window. Shift+Enter starts a new line',
+  keyDoes: 'send the item message to the recipient whose Send button is marked Enter. Shift+Enter starts a new line',
 } as const;
 
 export const DRAFT_WORDS = { storageFailed: 'The browser could not save the draft change.' } as const;
@@ -1167,12 +1166,15 @@ export const TALK_WORDS = {
   latest: 'Show latest messages',
   recommendation: 'Reason for the recommendation',
   box: 'Item message',
-  recipient: 'Recipient',
-  choose: 'Choose a recipient',
+  sendTo: (role: string) => `Send to ${role}`,
+  sends: (role: string) => `Send the message to ${role}`,
+  sendsOnEnter: (role: string) => `Send the message to ${role}. Enter in the box does the same; Shift+Enter starts a new line`,
+  pressSend: 'Enter sends nowhere now: press the Send button of the recipient',
+  unaddressed: 'The recipient saved with this draft could not be read. Press a Send button to send it.',
   gone: (role: string, why?: string | null) =>
     // default: where the engine gave no reason, the line is still not among the item's recipients.
-    `${role} cannot receive this message. ${why || 'This line is unavailable.'} Choose a recipient before sending.`,
-  refused: (role: string, why: string) => `The message to ${role} was refused. ${why} Choose a recipient before sending again.`,
+    `${role} cannot receive this message. ${why || 'This line is unavailable.'} Press a Send button to send it.`,
+  refused: (role: string, why: string) => `The message to ${role} was refused. ${why} Press a Send button to send it again.`,
   noReceipt: 'The engine gave no message number.',
   recover: (role: string) => `Open saved draft for ${role}`,
   reply: (role: string) => `Reply to ${role}`,
