@@ -530,8 +530,9 @@ fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknow
 }
 
 // An item is put on hold and taken off it, and moved among what its parent depends on, from the command line, each
-// saying what it did, and the walk of the plan says the hold; a hold of a project's root and a move under an item that
-// is not the parent are refused. Fails where a command is sent as another change than it names, or says another.
+// saying what it did, and the walk of the plan says the hold; a project's root is put on hold and taken off it as any
+// item, and a move under an item that is not the parent is refused. Fails where a command is sent as another change
+// than it names, or says another.
 #[test]
 fn an_item_is_put_on_hold_taken_off_it_and_moved_among_its_siblings_from_the_command_line() {
     let place = Place::new(SCRIPT);
@@ -556,7 +557,14 @@ fn an_item_is_put_on_hold_taken_off_it_and_moved_among_its_siblings_from_the_com
         "#3 is taken off hold: its work runs while an open item reaches it and no other hold stops it.\n"
     );
     assert!(!engine.refuses(&["unhold", "3", "--why", "Again."]).is_empty());
-    assert!(!engine.refuses(&["hold", "1", "--why", "The root."]).is_empty());
+    assert_eq!(
+        engine.says(&["hold", "1", "--why", "The root."]),
+        "#1 is put on hold: its work begins no round until it is taken off hold.\n"
+    );
+    assert_eq!(
+        engine.says(&["unhold", "1", "--why", "The root goes on."]),
+        "#1 is taken off hold: its work runs while an open item reaches it and no other hold stops it.\n"
+    );
     // The homes, #2 and #4, stand under the root, #1, in the order they were added.
     assert_eq!(
         engine.says(&["order", "4", "--under", "1", "--first", "--why", "Goodbye first."]),
