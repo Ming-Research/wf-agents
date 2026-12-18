@@ -1,6 +1,5 @@
 // The item's card and formal choices, one paged conversation and one draft.
-// The draft keeps its recipient when a line closes. Discuss and Reply only choose the
-// recipient Enter sends to; a press of a Send button sends.
+// The draft keeps its recipient when a line closes. Pressing a shortcut never sends.
 // The engine gives each message its original identity and orders both old sources
 // by work place. The same list supplies marks and the m and M walk.
 //
@@ -30,7 +29,7 @@ import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
 import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
-import { Button, Coded, Fold, FoldLine, ListRow, NewMark, TICK, Tabs } from '../parts';
+import { Button, Coded, Fold, FoldLine, ListRow, NewMark, Switch, TICK, Tabs } from '../parts';
 import {
   type Act,
   type Actor,
@@ -45,6 +44,7 @@ import {
   type MessageOf,
   type NewTalkMessage,
   type Question,
+  type Recipient,
   type Region,
   type Summary,
   TALK_PAGE,
@@ -920,11 +920,12 @@ function ItemView({
   const quote = quoteHeld?.text ?? null;
   const [offer, setOffer] = useState<{ x: number; y: number; text: string } | null>(null);
   const talkBox = useRef<HTMLTextAreaElement>(null);
-  // Only the conversation read knows which roles are available on this item.
+  // Only the conversation read knows which roles are offered on this item, and which can take a message now.
   // Only the numbered two-party fixtures omit recipients.
   // default: the architect is the sole destination on those pages.
-  const roles = talkHere === null ? undefined : talkHere.recipients ?? ['architect'];
-  const address = useRecipient(item.number, work.number, read, roles, quoteHeld?.to);
+  const offered = talkHere === null ? undefined : talkHere.recipients ?? [{ role: 'architect', refused: null }];
+  const roles = offered?.filter((r) => r.refused === null).map((r) => r.role);
+  const address = useRecipient(item.number, work.number, read, offered, quoteHeld?.to);
   const talkSection = useRef<HTMLElement>(null);
   // The oldest message held before which `m` last had a page read, so that it asks for each page once.
   const talkReached = useRef<number | null>(null);
@@ -1088,8 +1089,9 @@ function ItemView({
     shownWait.current = wait;
     card.scrollIntoView({ block: 'center' });
   });
+  // Discuss and Reply choose a recipient only where it can take a message, and send nothing.
   const prepare = (role?: string) => {
-    if (role && !address.draft.waiting) address.choose(role);
+    if (role && !address.draft.waiting && (roles === undefined || roles.includes(role))) address.choose(role);
     focusComposer((n) => n + 1);
   };
   const quoteInto = (text: string, role?: string) => {
@@ -1099,7 +1101,7 @@ function ItemView({
   const discuss = (choice: Choice) => {
     const line = read?.outline.cells.find((c) => c.id === choice.asks?.cell)?.line;
     // A root has one architect address, including for its policy cell.
-    // default: a question of no cell, or of a cell with no line, chooses no recipient, and a press of a Send button does.
+    // default: a question of no cell, or of a cell with no line, selects no recipient, and the owner chooses one.
     quoteInto(quoteOf(choice), talkHere?.root ? 'architect' : line || undefined);
   };
   const discussInto = () => QUOTE_WORDS.discuss;
@@ -1650,7 +1652,7 @@ function ItemView({
     >
       <TalkBox
         address={address}
-        roles={roles}
+        offered={offered}
         after={talkAfter}
         say={(said) => sayInTalk(item.number, said)}
         sent={saidInTalk}
@@ -3010,12 +3012,16 @@ function QuotedBlock({ quote, unquote }: { quote: string; unquote: () => void })
   );
 }
 
-/// Enter presses the Send button the box names. Shift+Enter and an input method composing a word handle Enter themselves.
+/// Command and Enter, or Control and Enter, press Send, but not while a word is still being composed, as in Chinese.
+/// Enter alone starts a new line, as in any box.
 const sendsOnKey = (submit: () => void) => (e: KeyOnBox<HTMLTextAreaElement>) => {
-  if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
   e.preventDefault();
   submit();
 };
+
+/// What a box's Send says on pointing at it: the keys that press it from the box.
+const SEND_KEYS = `${MESSAGE_BOX.key}: ${MESSAGE_BOX.keyDoes}`;
 
 /// The item's conversation, drawn with the parts of Agents: each message a block across the window, who said it to whom
 /// and when on its first line, the owner's on the accent's tint with a clock until its recipient has answered it, then
@@ -3137,12 +3143,13 @@ function ItemQuestionCard({ message, question, wait, answer, discuss }: {
   );
 }
 
-/// One Send button for each recipient, named for it, so that one press chooses the recipient and sends. Enter presses
-/// the button of the recipient chosen last, or of the only one, and is marked on it; where none is, Enter sends nothing
-/// and the box says so. The keyboard and the buttons share one availability check.
-function TalkBox({ address, roles, after, say, sent, quote, unquote, box }: {
+/// The item's draft: a choice of its recipient among buttons, one for each role the owner may write to, the one chosen
+/// lit and those that cannot take a message now greyed, saying why; the box; and Send. Choosing never sends. The
+/// keyboard and the button share one availability check.
+function TalkBox({ address, offered, after, say, sent, quote, unquote, box }: {
   address: ReturnType<typeof useRecipient>;
-  roles: string[] | undefined;
+  /// Each role the owner may write to, in order, with why it cannot take a message now; none until the talk is read.
+  offered: Recipient[] | undefined;
   after: number;
   say: (said: NewTalkMessage) => Promise<TalkAdded | null>;
   /// Told of the message the engine took, by the number it gave it.
@@ -3153,11 +3160,11 @@ function TalkBox({ address, roles, after, say, sent, quote, unquote, box }: {
   /// The box's textarea, which a press of Quote takes the focus into.
   box: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const { draft, target, blocked } = address;
+  const { draft, chosen, ready, blocked } = address;
   const { text, waiting } = draft;
-  const submit = (to: string | undefined) => {
-    if (to === undefined || roles?.includes(to) !== true || waiting || text.trim() === '') return;
-    address.choose(to);
+  const submit = () => {
+    if (!ready || waiting || text.trim() === '') return;
+    const to = chosen;
     void draft.send(async (words) => {
       const content = quote === null ? words : withQuote(quote, words);
       try {
@@ -3165,7 +3172,7 @@ function TalkBox({ address, roles, after, say, sent, quote, unquote, box }: {
         if (receipt === null) throw new Error(TALK_WORDS.noReceipt);
         return { receipt, content };
       } catch (error) {
-        address.refused(to, refusal(error));
+        address.refused(refusal(error));
         throw error;
       }
     }).then((done) => {
@@ -3178,6 +3185,21 @@ function TalkBox({ address, roles, after, say, sent, quote, unquote, box }: {
   };
   return (
     <div className="write-box cw-compose">
+      {offered !== undefined && (
+        <div className="cw-recipient">
+          <Switch<string>
+            label={TALK_WORDS.recipient}
+            value={chosen}
+            onChange={(role) => address.choose(role)}
+            choices={offered.map(({ role, refused }) => ({
+              value: role,
+              name: role,
+              disabled: waiting || refused !== null,
+              title: waiting ? MESSAGE_BOX.waiting : refused === null ? TALK_WORDS.writeTo(role) : TALK_WORDS.cannot(role, refused),
+            }))}
+          />
+        </div>
+      )}
       {blocked && <p className="failed small" role="alert">{blocked}</p>}
       {address.others.map((other) => (
         <button key={other.key} type="button" className="link small" disabled={waiting} onClick={other.open}>
@@ -3191,23 +3213,18 @@ function TalkBox({ address, roles, after, say, sent, quote, unquote, box }: {
         rows={3}
         aria-label={TALK_WORDS.box}
         placeholder={MESSAGE_BOX.empty}
-        title={roles !== undefined && target === undefined ? TALK_WORDS.pressSend : undefined}
-        onKeyDown={sendsOnKey(() => submit(target))}
+        onKeyDown={sendsOnKey(submit)}
       />
       <div className="write-line write-line-end">
-        {roles?.map((to) => (
-          <Button
-            key={to}
-            disabled={waiting || text.trim() === ''}
-            title={waiting ? MESSAGE_BOX.waiting : to === target ? TALK_WORDS.sendsOnEnter(to) : TALK_WORDS.sends(to)}
-            keys={to === target ? MESSAGE_BOX.key : undefined}
-            onClick={() => submit(to)}
-          >
-            {TALK_WORDS.sendTo(to)}
-          </Button>
-        ))}
+        <Button
+          disabled={!ready || waiting || text.trim() === ''}
+          title={waiting ? MESSAGE_BOX.waiting : ready ? SEND_KEYS : TALK_WORDS.choose}
+          keys={MESSAGE_BOX.key}
+          onClick={submit}
+        >
+          {MESSAGE_BOX.send}
+        </Button>
       </div>
-
     </div>
   );
 }

@@ -20,6 +20,7 @@ import type {
   Pauser,
   Pin,
   Question,
+  Recipient,
   Region,
   Remark,
   Spent,
@@ -159,6 +160,9 @@ const ruling = (t: Test, block: string): Wait =>
     block,
     value: 'yes',
   });
+
+/// The recipients a talk page offers the owner: each of `roles`, in its order, able to take a message now.
+export const canTake = (...roles: string[]): Recipient[] => roles.map((role) => ({ role, refused: null }));
 
 /// A made-up flow of an engineer's work: the initial research, deep research when it asks for it, the review of its
 /// plan, the implementation once the owner confirmed the plan, the tests, the review of the code, a check with the

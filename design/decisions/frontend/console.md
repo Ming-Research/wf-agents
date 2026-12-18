@@ -72,10 +72,14 @@ The item window has no section of a work's lots: the line of what the work does 
 - replaced: A section Lots in the item window, with the lot the work is in now and a table of each verdict and each work's share, was on main; the owner changed it, because the owner does nothing with it, and the line of what the work does now, its history and the time bar already say it.
 
 ### decision an-item-has-one-draft-with-one-chosen-recipient
-An item's window has one draft, sent to the recipient whose Send button the owner presses; a recipient that goes or refuses leaves the draft and its quote, says why, and waits for a press.
-- replaced: A recipient chosen in a list before one Send button was on main; the owner changed it, because choosing and sending were two steps where one press does both, and a single recipient still had to be chosen.
+An item's draft goes to the recipient chosen among buttons, the architect by default, sent by Send or Command+Enter; one that goes or refuses keeps draft and quote, says why and waits for a choice.
+- replaced: A recipient chosen in a list, none chosen at first, was on main; the owner changed it to single-choice buttons, because choosing in a list took a step and a single recipient still had to be chosen.
 - replaced: A box for Agents, one for each cell's words and one for the talk, a quote moving to the talk's box when its own went, was on main; the owner changed it, because the conversation is one, and moving words meant for a line to the architect sends them to another role unasked.
 - rejected: an agent proposed that a quote be removed when its box is no longer drawn; the architect rejected it for the owner, because a quote the owner chose must not vanish without a word.
+
+### decision a-message-is-sent-by-send-or-command-enter
+A message of the item window is sent by its Send button or by Command+Enter, or Control+Enter, in its box, and Enter starts a new line.
+- replaced: Enter sending, Shift+Enter starting a new line, was on main; the owner changed it, because the owner sends with Command and Enter, and no record shows the owner asked for Enter to send.
 
 ### decision a-quote-goes-into-the-item-draft
 Quote puts a passage into the item's draft and keeps its recipient; Discuss also selects the line that asked, where it can receive, and only prepares the draft, answering nothing.

@@ -1101,3 +1101,11 @@
 .cw-box-title {
   margin: 0 0 var(--space-4);
 }
+
+/* The row of the item draft's recipients, over its box: the switch of the roles it may go to. */
+.cw-recipient {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}

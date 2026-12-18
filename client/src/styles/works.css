@@ -542,11 +542,10 @@
   gap: var(--space-8);
 }
 
-/* A line with nothing to say before its buttons, as the talk's box, whose Send buttons each name whom they send to:
-   the buttons at its end still, wrapping where the line is narrow. */
+/* A line with nothing to say before its button, as the talk's box, whose section's name says whom it goes to: the
+   button at its end still. */
 .write-line-end {
   justify-content: flex-end;
-  flex-wrap: wrap;
 }
 
 .write-readers {

@@ -620,7 +620,11 @@ async fn the_conversation_has_one_cursor_for_the_item_and_keeps_the_session_besi
     let router = &running.router;
     let item = added(router, "A check", "trial").await;
     let path = format!("/api/v1/items/{item}/conversation");
-    assert_eq!(get_json(router, &path).await["recipients"], json!(["architect"]));
+    // The trial flow's lines take no messages of the owner's, so only the architect is offered.
+    assert_eq!(
+        get_json(router, &path).await["recipients"],
+        json!([{ "role": "architect", "refused": null }])
+    );
     for (from, after, text) in [
         ("owner", 0, "First?"),
         ("owner", 0, "Second?"),

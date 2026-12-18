@@ -1671,8 +1671,16 @@ export interface TalkPage {
   earlier?: number;
   /** The project architect receives for all cells of the root. */
   root?: boolean;
-  recipients?: string[];
+  /** Each role the owner may write to, in the order offered: the architect first, then the work's lines. */
+  recipients?: Recipient[];
   messages: TalkMessage[];
+}
+
+/// A role the owner may write to on an item, and why it cannot take a message now, in the engine's words; null where it
+/// can.
+export interface Recipient {
+  role: TalkSide;
+  refused: string | null;
 }
 
 /// Coverage of owner requests, grouped by the role that answered them.

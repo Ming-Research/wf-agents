@@ -907,8 +907,8 @@ The project's root item opens like any item, and its Item tab shows, in this ord
    engine's bound, and says so; the whole is on the Step tab.
 2. **Conversation**: the root's conversation, as every item's conversation is drawn: its messages in order, each
    naming who sent it and to whom, what the owner and P1 said to each other of the draft among them, and the item's
-   one draft, sent to the recipient whose Send button the owner presses; Enter presses the button of the only
-   recipient, or of the one chosen last by a press, Discuss or Reply.
+   one draft. Its recipient is chosen among buttons, the architect by default, and on a root the architect is the only
+   one. Send, or Command and Enter, sends the draft.
 3. **Policy**: the policy in force, "In force since 2d ago, when you followed it", and, inside it while the draft is
    not adopted, the draft in a frame, "A new draft waits for you · 40m ago", the word New after it while the engine
    counts the draft new to the owner, the lines that differ from the policy in force lit, and no ground under the draft
