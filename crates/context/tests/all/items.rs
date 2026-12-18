@@ -60,11 +60,10 @@ fn talks(at: Seq) -> (BlockId, Seq) {
 fn spoken() -> (Sim, Given) {
     let mut sim = support::sim_of(keeper(), support::words());
     sim.take(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     sim.wrote("talks", &told(1, "#7"), None, Outsider::Outside);
     sim.wrote("talks", &told(2, "#7"), None, Outsider::Outside);

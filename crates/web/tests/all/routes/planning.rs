@@ -1,12 +1,12 @@
-//! The reads of the plan, under `/api/v1/plan/`: what changed since a mark, the items that could be let on now, where
-//! a text is mentioned, what an item waits for and what waits for it, and the tags.
+//! The reads of the plan, under `/api/v1/plan/`: what changed since a mark, where a text is mentioned, what an item
+//! waits for and what waits for it, and the tags.
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::routes::{add_item, ask, get_json, pass, post, post_as, rooted, running};
 
-/// An item of the trial flow, held, depending on these, carrying these tags, its request saying this. Added with
+/// An item of the trial flow, depending on these, carrying these tags, its request saying this. Added with
 /// [`add_item`], it stands under a home, which has the number before it: the first item is #2 under the root of the
 /// project, #1, the second #4 under a home of its own. A test whose items depend on the first calls [`rooted`] first, and
 /// its first item is #3 under a home of its own, #2.
@@ -22,80 +22,22 @@ fn item(title: &str, on: Value, tags: Value, request: &str) -> Value {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_candidates_are_the_paused_items_whose_dependencies_merged_those_more_wait_for_first() {
+async fn the_changes_are_bounded_and_what_is_left_out_of_them_comes_again() {
     let running = running();
     let router = &running.router;
-    add_item(router, &item("Lone", json!([]), json!([]), "Please.")).await;
-    add_item(router, &item("Base", json!([]), json!([]), "Please.")).await;
-    add_item(router, &item("On base", json!([4]), json!([]), "Please.")).await;
-    add_item(router, &item("On that", json!([6]), json!([]), "Please.")).await;
-    let candidates = get_json(router, "/api/v1/plan/candidates").await;
-    assert_eq!(candidates["total"], 2);
-    let rows = candidates["rows"].as_array().unwrap();
-    // The base, #4, comes first: six items wait for it, by way of the one between: the two that depend on it, the homes of
-    // the base and of each of them, and the root of the project over them. The lone item, #2, has the root for its home.
-    assert_eq!(rows[0]["row"]["item"], 4);
-    assert_eq!(rows[0]["waitedBy"], 6);
-    assert_eq!(rows[0]["started"], false);
-    assert_eq!(rows[1]["row"]["item"], 2);
-    assert_eq!(rows[1]["waitedBy"], 1);
-    assert_eq!(rows[0]["row"]["standing"], "paused");
-}
-
-// A dependency on a cancelled item holds nothing: the item that depends on it could be let on, until the cancelled
-// item is reopened and holds it again.
-#[tokio::test(start_paused = true)]
-async fn an_item_whose_dependency_was_cancelled_is_a_candidate_until_that_one_is_reopened() {
-    let running = running();
-    let router = &running.router;
-    rooted(router, "trial").await;
-    add_item(router, &item("Base", json!([]), json!([]), "Please.")).await;
-    add_item(router, &item("On base", json!([3]), json!([]), "Please.")).await;
-    let candidates = |answer: &Value| -> Vec<Value> {
-        (answer["rows"].as_array().unwrap().iter())
-            .map(|row| row["row"]["item"].clone())
-            .collect()
-    };
-    assert_eq!(
-        candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        [json!(3)]
-    );
-    let cancel = json!({ "why": "Not needed", "changes": [{ "kind": "cancel", "item": 3 }] });
-    assert_eq!(post(router, "/api/v1/items/changes", &cancel).await.0, StatusCode::OK);
-    // The item that depends on the cancelled one, #5, comes first, as its home and the root wait for it; the cancelled
-    // one's own home, #2, depends on nothing else, and could be let on as well.
-    assert_eq!(
-        candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        [json!(5), json!(2)]
-    );
-    // Once what the cancel let go of is let go, the item is reopened, paused, and could be let on in its turn.
-    pass(100).await;
-    let reopen = json!({ "why": "Needed after all", "changes": [{ "kind": "reopen", "item": 3 }] });
-    assert_eq!(post(router, "/api/v1/items/changes", &reopen).await.0, StatusCode::OK);
-    assert_eq!(
-        candidates(&get_json(router, "/api/v1/plan/candidates").await),
-        [json!(3)]
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_candidates_and_the_changes_are_bounded_and_what_is_left_out_of_the_changes_comes_again() {
-    let running = running();
-    let router = &running.router;
-    for n in 1..=12 {
-        add_item(router, &item(&format!("Item {n}"), json!([]), json!([]), "Please.")).await;
-    }
-    let candidates = get_json(router, "/api/v1/plan/candidates").await;
-    assert_eq!(candidates["total"], 12);
-    assert_eq!(candidates["rows"].as_array().unwrap().len(), 10);
-    for n in 0..25 {
-        let title =
-            json!({ "why": "Again", "changes": [{ "kind": "title", "item": 2, "title": format!("Title {n}") }] });
-        post(router, "/api/v1/items/changes", &title).await;
-    }
-    // 24 added, the 11 homes and the root among them, 23 changes that make the root depend on the first item and on each
-    // home and each home depend on its item, and 25 changes of the title: 72, of which 30 are given, and the 42 left out
-    // given from the mark, 30 of them and then the last 12.
+    add_item(router, &item("Item", json!([]), json!([]), "Please.")).await;
+    let tags: Vec<Value> = (0..69)
+        .map(|n| json!({ "kind": "tag", "item": 2, "tag": format!("t{n}") }))
+        .collect();
+    let (status, _) = post(
+        router,
+        "/api/v1/items/changes",
+        &json!({ "why": "Tagged", "changes": tags }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // 2 added, the root and the item, the change that makes the root depend on the item, and 69 tags in one batch, each
+    // a change: 72, of which 30 are given, and the 42 left out given from the mark, 30 of them and then the last 12.
     let first = get_json(router, "/api/v1/plan/changes").await;
     assert_eq!(first["lines"].as_array().unwrap().len(), 30);
     assert_eq!(first["leftOut"], 42);
@@ -338,8 +280,6 @@ async fn each_read_that_lists_items_says_the_project_of_each() {
     let router = &running.router;
     add_item(router, &item("Parse the header", json!([]), json!([]), "Please.")).await;
     add_item(router, &item("Other", json!([2]), json!([]), "Please.")).await;
-    let candidates = get_json(router, "/api/v1/plan/candidates").await;
-    assert_eq!(candidates["rows"][0]["row"]["project"], "trial");
     let graph = get_json(router, "/api/v1/plan/graph/2").await;
     assert_eq!(graph["item"]["project"], "trial");
     assert_eq!(graph["down"][0]["row"]["project"], "trial");

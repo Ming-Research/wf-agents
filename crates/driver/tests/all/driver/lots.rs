@@ -25,7 +25,9 @@ const LOT: &str = "lot";
 const NOTICE: &str = "notice";
 
 /// A check of what main says and of the lot, the engine's act, which takes the turn and writes a verdict; and the merge,
-/// the engine's act too, which takes the turn, runs once the verdict is yes and is the last cell.
+/// the engine's act too, which takes the turn, runs once the verdict is yes and is the last cell. The work's item runs
+/// as the block of the running scope says, as in every flow of the repository, so that closing an item reaches the
+/// queue.
 pub(super) fn lots_flow() -> Compiled {
     lots_flow_watching(false)
 }
@@ -70,6 +72,7 @@ fn lots_flow_watching(notice: bool) -> Compiled {
         ),
         ("blocks/verdict.toml", "values = [\"yes\", \"held\"]\n"),
         ("blocks/merged.toml", "shown = true\n"),
+        RUNNING_BLOCK,
     ];
     if notice {
         parts.push(("blocks/notice.toml", "from = \"notice\"\n"));
@@ -141,6 +144,7 @@ fn mending_flow() -> Compiled {
         ),
         ("blocks/verdict.toml", "values = [\"yes\", \"held\"]\n"),
         ("blocks/merged.toml", "shown = true\n"),
+        RUNNING_BLOCK,
     ];
     let source = Source {
         flow: flow.to_string(),
@@ -231,16 +235,15 @@ fn kept_from(h: &H, work: WorkNumber) -> Option<WorkNumber> {
     }
 }
 
-/// The work's own pause, by the owner; gives what is to be done.
+/// The engine's pause of the work, as after a round of it that failed; gives what is to be done.
 fn pauses(h: &mut H, work: WorkNumber) -> Vec<Todo> {
     h.on(
         work,
         Event::Paused {
-            by: Pauser::Person,
-            why: None,
+            by: Pauser::Engine,
+            why: Some("A round of it failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     )
 }
@@ -591,8 +594,8 @@ fn a_cancel_is_refused_while_the_merge_waits_for_the_lot_and_taken_once_a_new_li
 // is under way, the first's check is under way, and, where `main_moves`, main moved meanwhile. Opened again, the driver
 // writes the list anew, the same works in the same order, into each work, which stops both rounds instead of giving them
 // again: the first's check would wait for the verdict the second's check asked for, which no round under way gives
-// again, and the second's merge for the first's. Once both are stopped and let on, both are checked again, their rounds
-// under way together. Starting the whole batch keeps the original list.
+// again, and the second's merge for the first's. Once both are stopped, both are checked again on the original list,
+// their rounds under way together, as works in the queue to check and merge finish there though nothing is open.
 fn opened_again_between_the_hand_ins(main_moves: bool) {
     let (mut h, added, _) = due(2, 2);
     let (a, b) = (added[0].1, added[1].1);
@@ -613,13 +616,12 @@ fn opened_again_between_the_hand_ins(main_moves: bool) {
     for work in [a, b] {
         assert_eq!(lists(&h, work), twice, "{work}");
     }
-    // The rounds stopped, the works stand paused as the driver opened, and are looked at again: nothing begins.
-    assert_eq!(begun(&h.stops(a)), Vec::<(WorkNumber, &str)>::new());
-    assert_eq!(begun(&h.stops(b)), Vec::<(WorkNumber, &str)>::new());
-    assert_eq!(h.d().held(a), Some(Holder::Pause));
-    // The project declaration is read again on restart. Let on together, the works can check the same list.
+    // The project declaration is read again on restart. The rounds stopped, the works stand in the project's queue to
+    // check and merge, which they finish though the driver closed the scope as it opened (the owner's answer to the
+    // plan's question `stop-in-merge-queue`): each is checked again on the same list as its round stops.
     declare(&mut h, 2);
-    assert_eq!(begun_sorted(&h.start_all()), [(a, "check"), (b, "check")]);
+    assert_eq!(begun(&h.stops(a)), [(a, "check")]);
+    assert_eq!(begun(&h.stops(b)), [(b, "check")]);
     for work in [a, b] {
         assert_eq!(lists(&h, work), twice, "written once: {work}");
     }
@@ -857,42 +859,34 @@ fn a_check_tried_again_after_the_other_of_its_held_lot_handed_in_has_the_list_wr
     }
 }
 
-/// A lot of two whose checks both failed in passing and are to be tried again, as Pause all holds both works: each
-/// wait ended while the works stood paused. Gives the driver, the items and the works.
-fn held_by_pause_all() -> (H, [(ItemNumber, WorkNumber); 2]) {
+/// A lot of two whose checks both failed in passing and are to be tried again, each work paused by the engine as it
+/// waited: each wait ended while its pause held the work. Gives the driver, the items and the works.
+fn held_by_the_engines_pauses() -> (H, [(ItemNumber, WorkNumber); 2]) {
     let (mut h, added, _) = due(2, 2);
     let (a, b) = (added[0].1, added[1].1);
     let wait_a = fails(&mut h, a);
     let wait_b = fails(&mut h, b);
-    h.pause_all();
+    pauses(&mut h, a);
+    pauses(&mut h, b);
     assert_eq!(begun(&h.answer(a, wait_a)), Vec::<(WorkNumber, &str)>::new());
     assert_eq!(begun(&h.answer(b, wait_b)), Vec::<(WorkNumber, &str)>::new());
     (h, [added[0], added[1]])
 }
 
 #[test]
-fn resuming_one_member_of_a_paused_lot_checks_it_without_its_paused_peer() {
-    let (mut h, [(_, a), (_, b)]) = held_by_pause_all();
-    assert_eq!(begun(&h.on(a, Event::Resumed)), [(a, "check")]);
+fn letting_on_one_member_of_a_paused_lot_checks_it_without_its_paused_peer() {
+    let (mut h, [(_, a), (_, b)]) = held_by_the_engines_pauses();
+    assert_eq!(begun(&h.let_on(a)), [(a, "check")]);
     assert_eq!(lists(&h, a), [listed(&[a, b]), listed(&[a])]);
     assert_eq!(h.d().held(b), Some(Holder::Pause));
-    assert_eq!(begun(&h.on(b, Event::Resumed)), []);
+    assert_eq!(begun(&h.let_on(b)), []);
     assert_eq!(kept_from(&h, b), Some(a));
 }
 
 #[test]
-fn resuming_both_members_of_a_paused_lot_checks_their_original_list() {
-    let (mut h, [(_, a), (_, b)]) = held_by_pause_all();
-    assert_eq!(begun_sorted(&h.start_all()), [(a, "check"), (b, "check")]);
-    for work in [a, b] {
-        assert_eq!(lists(&h, work), [listed(&[a, b])]);
-    }
-}
-
-#[test]
 fn a_work_waiting_after_a_failed_check_can_still_be_cancelled_while_its_peer_checks() {
-    let (mut h, [(_, a), (ib, b)]) = held_by_pause_all();
-    assert_eq!(begun(&h.on(a, Event::Resumed)), [(a, "check")]);
+    let (mut h, [(_, a), (ib, b)]) = held_by_the_engines_pauses();
+    assert_eq!(begun(&h.let_on(a)), [(a, "check")]);
     let todos = h.changes(vec![(ib, Asked::Cancel)]).expect("the cancel is taken").1;
     assert_eq!(begun(&todos), []);
     assert_eq!(stopped(&todos), []);
@@ -907,7 +901,7 @@ fn drain_two_lots(stop: bool) {
         let now = h.now();
         h.dm().ask_to_stop(now, false, OnRestart::Held).expect("stop kept");
     } else {
-        h.pause_all();
+        h.close_all();
     }
     assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
     assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), []);
@@ -924,7 +918,7 @@ fn drain_two_lots(stop: bool) {
 }
 
 #[test]
-fn pause_all_drains_the_current_lot_and_the_works_in_line() {
+fn closing_every_item_drains_the_current_lot_and_the_works_in_line() {
     drain_two_lots(false);
 }
 
@@ -937,37 +931,39 @@ fn a_normal_stop_drains_the_current_lot_and_the_works_in_line() {
 fn a_check_that_needs_another_main_pauses_and_the_queue_goes_on() {
     let (mut h, added, _) = due(2, 1);
     let (a, b) = (added[0].1, added[1].1);
-    h.pause_all();
+    h.close_all();
     assert_eq!(begun(&checked(&mut h, a, "held", Some("main"))), [(b, "check")]);
-    assert_eq!(h.d().paused_together().by_owner, 1);
     assert!(waits_for_main(&h, a));
     assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
 }
 
-fn next_lot_begins_while_the_holder_waits_for_a_retry(stop: bool) {
+// Every item closed while the work that holds the turn waits to try its check again, the works stand in the project's
+// queue to check and merge, which they finish though nothing is open (the owner's answer to the plan's question
+// `stop-in-merge-queue`): the holder keeps the turn and tries its check again as its wait ends, the next work waiting
+// for it. Fails where the closing takes the turn from it, as a stop of the engine does.
+#[test]
+fn the_holder_waiting_for_a_retry_as_every_item_closes_keeps_the_turn_and_tries_its_check_again() {
     let (mut h, added, _) = due(3, 1);
     let [a, b, c] = [added[0].1, added[1].1, added[2].1];
-    fails(&mut h, a);
+    let wait = fails(&mut h, a);
     pauses(&mut h, b);
-    let todos = if stop {
-        let now = h.now();
-        h.dm().ask_to_stop(now, false, OnRestart::Held).expect("stop kept")
-    } else {
-        h.pause_all()
-    };
-    assert_eq!(begun(&todos), [(c, "check")]);
+    assert_eq!(begun(&h.close_all()), []);
+    assert_eq!(kept_from(&h, c), Some(a));
     assert_eq!(h.d().held(b), Some(Holder::Pause));
-    assert!(!h.d().may_end());
-}
-
-#[test]
-fn the_next_lot_can_begin_immediately_if_the_holder_is_waiting_for_a_retry_at_pause_all() {
-    next_lot_begins_while_the_holder_waits_for_a_retry(false);
+    assert_eq!(begun(&h.answer(a, wait)), [(a, "check")]);
 }
 
 #[test]
 fn the_next_lot_can_begin_immediately_if_the_holder_is_waiting_for_a_retry_at_a_normal_stop() {
-    next_lot_begins_while_the_holder_waits_for_a_retry(true);
+    let (mut h, added, _) = due(3, 1);
+    let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    fails(&mut h, a);
+    pauses(&mut h, b);
+    let now = h.now();
+    let todos = h.dm().ask_to_stop(now, false, OnRestart::Held).expect("stop kept");
+    assert_eq!(begun(&todos), [(c, "check")]);
+    assert_eq!(h.d().held(b), Some(Holder::Pause));
+    assert!(!h.d().may_end());
 }
 
 #[test]

@@ -5,8 +5,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 
 use crate::engine::{
-    Engine, Place, SCRIPT, home_flow, home_waits, is_time, launches, plain, plain_line, root_waits, run, run_on,
-    run_plain_on, trial, unstamped,
+    Engine, Place, SCRIPT, STOPPED, home_flow, home_waits, is_time, launches, plain, plain_line, root_waits, run,
+    run_on, run_plain_on, trial, unstamped,
 };
 
 #[test]
@@ -154,8 +154,10 @@ fn a_command_with_no_engine_to_talk_to_says_so() {
     );
 }
 
+// Started again, the engine opens no item: a work that ran before begins no round until the owner opens its item
+// again. What waits for the owner's answer still waits, and is answered while the item is not open.
 #[test]
-fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it_on() {
+fn started_again_the_engine_opens_no_item_and_a_work_begins_no_round_until_the_owner_opens_it() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     engine.add(&[
@@ -169,41 +171,27 @@ fn started_again_on_a_work_going_on_the_engine_pauses_it_until_the_owner_lets_it
         "--write",
         "request=Please.",
     ]);
-    engine.says(&["resume", "3"]);
+    engine.says(&["open", "3"]);
     engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
     drop(engine);
 
     let engine = Engine::start(&place);
-    let held = "1 paused together by the engine as it started with works going on; none begins a round but to answer a \
-                note, until `wf-agents resume --all` or each is let on";
-    let waiting = "The engine started with works going on and paused them together until the owner has looked: 1 still \
-                   wait, and none begins a round but to answer a note, until `wf-agents resume --all` or each is let on. \
-                   For ";
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{held}; slots taken: script 0 of 2.\nscript: 3 not ended (1 waiting for the owner, 2 waiting for items).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: waits at plan for the owner to \
-             answer halt 2: its run reached its limit, 2 returns having been sent back\n",
+            "{STOPPED}\nscript: 3 not ended (1 waiting for the owner, 2 waiting for items).\n{}\n{}\n#3 (project \
+             script) \"Greet the user\" at level 1, W3 on trial: waits at plan for the owner to answer halt 2: its run \
+             reached its limit, 2 returns having been sent back\n",
             root_waits(1),
             home_waits(3)
         )
     );
-    // `wait` says first, of what stands, that the engine waits for the owner.
-    let said = engine.says(&["wait", "--for", "0"]);
-    assert!(
-        (said.lines().nth(1)).is_some_and(|line| line.starts_with(waiting)),
-        "{said}"
-    );
-    // The answer is taken, and the plan's next round waits for the owner to let the work on.
+    // The answer is taken, and the plan's next round waits for the owner to open the item.
     engine.says(&["let-go", "3", "--halt", "2"]);
     engine.until(&["list"], |line| {
-        plain_line(line).contains("paused at plan by the engine.")
+        plain_line(line).ends_with("W3 on trial: out of scope at plan")
     });
-    assert!(
-        engine
-            .says(&["resume", "--all"])
-            .starts_with("Started 1 work.\nWorks go on; ")
-    );
+    engine.says(&["open", "3"]);
     engine.until(&["list", "--all"], |line| plain_line(line).ends_with(": merged"));
 }
 
@@ -240,7 +228,8 @@ fn a_second_engine_on_a_data_directory_one_drives_does_not_start() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: not started, paused at plan by the session architect\n",
+            "{STOPPED}\nscript: 3 not ended (2 waiting for items, 1 out of scope).\n{}\n{}\n#3 (project script) \
+             \"Greet the user\" at level 1, W3 on trial: not started, out of scope at plan\n",
             root_waits(1),
             home_waits(3)
         )
@@ -316,7 +305,7 @@ fn a_command_whose_engine_stops_answering_once_asked_says_it_may_have_been_taken
         let _ = std::io::Read::read(&mut stream, &mut request);
     });
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_wf-agents"))
-        .args(["pause", "1", "--port", &port.to_string()])
+        .args(["open", "1", "--port", &port.to_string()])
         .output()
         .expect("the command runs");
     taker.join().unwrap();
@@ -508,7 +497,7 @@ fn the_engine_runs_every_flow_the_program_carries_in_the_order_of_their_names_an
         "each flow has a version of its own: {listed}"
     );
     // What the install reads of an engine that runs, decoded as the install decodes it: the commit its program was built
-    // from, which is the one `--version` says; and how many works it paused as it started.
+    // from, which is the one `--version` says; and that it runs nothing, as an engine just started opens no item.
     let built: web::build::Built = serde_json::from_value(get_json(engine.port, "/api/v1/engine/build"))
         .expect("the install reads the commit the engine's program was built from");
     let said = version
@@ -518,9 +507,10 @@ fn the_engine_runs_every_flow_the_program_carries_in_the_order_of_their_names_an
     assert_eq!(Some(built.commit.as_str()), said.map(|(_, commit)| commit), "{version}");
     let state: web::works::Engine =
         serde_json::from_value(get_json(engine.port, "/api/v1/engine")).expect("the install reads the engine");
-    assert_eq!(
-        state.paused_together.by_engine, 0,
-        "a new data directory has no works to pause"
+    assert!(
+        state.scope.open.is_empty() && !state.scope.whole,
+        "an engine just started opens no item: {:?}",
+        state.scope
     );
     let deliver = rows
         .iter()

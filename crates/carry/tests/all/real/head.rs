@@ -1,8 +1,6 @@
 //! What a round is given of the work's head: the command that shows the whole change of its latest version, from the
 //! main it holds.
 
-use service::Act;
-
 use crate::real::{Fake, On, Real, git_in};
 
 // A review given the work's head is told, once, the command that shows the whole change of the head, from the main the
@@ -12,7 +10,7 @@ use crate::real::{Fake, On, Real, git_in};
 async fn a_review_given_the_works_head_is_told_the_command_for_the_whole_change_once() {
     let mut real = Real::open(On::Head, Fake::default(), None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.calls().iter().any(|call| call.of("Review")))
         .await;
     let calls = real.calls();

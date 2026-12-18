@@ -29,7 +29,7 @@ import { linkItemNumbers, useItemTitles } from '../itemNumbers';
 import { CHOICE_KEYS, useKept } from '../kept';
 import { LevelMark, LinesChanged, ReceiptMark } from '../marks';
 import { mocksShown } from '../mock-data';
-import { Button, Coded, Fold, FoldLine, ListRow, NewMark, Switch, TICK, Tabs } from '../parts';
+import { Button, Coded, Fold, FoldLine, ListRow, NewMark, TICK, Tabs } from '../parts';
 import {
   type Act,
   type Actor,
@@ -38,6 +38,8 @@ import {
   type DiffPage,
   type FileChange,
   type Item,
+  type ItemChanges,
+  type ItemHold,
   loadVersion as loadVersionOf,
   type MessageOf,
   type NewTalkMessage,
@@ -72,10 +74,9 @@ import {
   CANCEL_WORK,
   CANCELLED_WHY,
   ENDS_WORDS,
-  OWNER_PAUSE_WORDS,
   FOLD_WORDS,
+  HOLD_WORDS,
   MESSAGE_BOX,
-  WORK_PAUSE,
   REMARK_WORDS,
   REPLY_READ,
   SHOW_QUESTION,
@@ -1881,14 +1882,19 @@ function ItemView({
         >
           <Progress w={work} />
         </ItemLine>
-        <WorkLine w={work} page={read} />
+        {/* default: an item an engine too old to say its hold gives is not on hold. */}
+        <WorkLine w={work} page={read} item={item.number} hold={item.hold ?? null} />
         {!ended(work) && (
           <Acts
             key={work.number}
             work={work.number}
-            paused={work.paused === 'owner' || work.batch != null}
-            resumeFromWait={resumeFrom(work)}
+            item={item.number}
+            // default: an item an engine too old to say its hold gives is not on hold.
+            hold={item.hold ?? null}
+            // default: a work an engine too old to say it stands at a root gives does not.
+            root={work.root ?? false}
             act={send}
+            change={source.changeItems}
           />
         )}
         <StopCards work={work} act={send} />
@@ -2081,19 +2087,24 @@ function cancelOf(page: WorkPage | null): { why: string | null } | null {
 /// which, as the engine gives them, those cancelled said so; where its item was cancelled, why, as what it waits for is
 /// said, in the text's colour as the reason the engine keeps, or that none was given, muted as the page's own words; the
 /// work; its pull request, where it has one, a link to it on the host of its repository; and at its right end, where the
-/// work changed lines, those it added and removed, as its card says them.
-function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
+/// work changed lines, those it added and removed, as its card says them. Where the item's hold keeps the work from its
+/// next round, the line says why it was put on hold, and, where the hold is that of the items that depend on it, the
+/// item it was put on, after the state's word.
+function WorkLine({ w, page, item, hold }: { w: Summary; page: WorkPage | null; item: number; hold: ItemHold | null }) {
   const { tone, cell } = stateOf(w);
   const time = useNow(tone === 'calling');
   const now = w.now;
   const items = now.kind === 'waits' ? now.on.filter((x) => x.kind === 'items') : [];
   const cancel = now.kind === 'cancelled' ? cancelOf(page) : null;
-  const pauseReason = now.kind === 'paused' && now.by === 'owner'
-    && resumeFrom(w) === null
-    ? now.why : null;
+  const held = now.kind === 'onHold' ? hold : null;
   const lines = linesOf(w);
   return (
     <Line tone={tone} word={<Parts parts={stateParts(w, time)} />}>
+      {held !== null && held.from !== item && (
+        <span className="mono" title={HOLD_WORDS.fromTitle(held.from)}>
+          {HOLD_WORDS.from(held.from)}
+        </span>
+      )}
       {tone === 'calling' && <CallsTook work={w} />}
       {cell !== null && <CellName cell={cell} page={page} />}
       {items.map((x, i) => (
@@ -2101,7 +2112,11 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
           {waitedWords(x)}
         </span>
       ))}
-      {pauseReason !== null && <span><Coded text={pauseReason} /></span>}
+      {held !== null && (
+        <span title={HOLD_WORDS.reasonTitle}>
+          <Coded text={held.reason} />
+        </span>
+      )}
       {cancel !== null &&
         (cancel.why === null ? (
           <span className="muted">{CANCELLED_WHY.none}</span>
@@ -2133,11 +2148,37 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   );
 }
 
-/// The state of cancelling a work: whether its confirmation shows, the reason the owner has typed, and where focus
-/// goes as it opens and closes. The reason stays with the work until the cancel is sent (principle
-/// typed-words-are-kept). `waiting` is whether another act of the work is being sent.
-function useCancelling(work: number, act: (what: Act) => Promise<unknown>, waiting: boolean) {
-  const draft = useDraft(cancelKey(work));
+/// The words of an act that asks the owner why before it is sent: its button and what it does on pointing at it; the
+/// question, what the act does, the box's label and what it asks for; the buttons that dismiss and confirm it, and what
+/// the confirm says while there is no reason; what the form says while the act is sent, and while another act is.
+type ReasonedWords = {
+  trigger: string;
+  title: string;
+  question: string;
+  does: string;
+  reason: string;
+  why: string;
+  dismiss: string;
+  confirm: string;
+  needReason: string;
+  pending: string;
+  switching: string;
+};
+
+/// The words of a cancel, as the one form of an act that asks why says them, while the hold or unhold whose words are
+/// `held` is sent: its words for waiting for the engine.
+const cancelAsked = (held: ReasonedWords): ReasonedWords => ({
+  ...CANCEL_WORK,
+  does: CANCEL_DOES,
+  why: CANCEL_WHY,
+  switching: held.pending,
+});
+
+/// The state of an act that asks why: whether its confirmation shows, the reason the owner has typed, and where focus
+/// goes as it opens and closes. The reason stays under `key` until the act is sent (principle typed-words-are-kept).
+/// `waiting` is whether another act of the work is being sent.
+function useReasoned(key: string, waiting: boolean, words: ReasonedWords) {
+  const draft = useDraft(key);
   const [asking, setAsking] = useState(false);
   const [wasWaiting, setWasWaiting] = useState(draft.waiting);
   if (wasWaiting !== draft.waiting) {
@@ -2169,13 +2210,16 @@ function useCancelling(work: number, act: (what: Act) => Promise<unknown>, waiti
     else if (row !== null && (!before.showing || row.contains(row.ownerDocument.activeElement))) reason.current?.focus();
     else if (!showing && before.showing && (!before.waiting || restore)) trigger.current?.focus();
   }, [draft.waiting, showing]);
-  const title = draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.question;
-  return { act, draft, waiting, asking, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow, title };
+  return { draft, waiting, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow, words };
 }
 
-/// The cancel button of a work, which becomes its reason and confirmation, as [`useCancelling`] says.
-function CancelForm({ cancel }: { cancel: ReturnType<typeof useCancelling> }) {
-  const { act, draft, waiting, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow } = cancel;
+/// The button of an act that asks why, which becomes its reason and confirmation, as [`useReasoned`] says; `send` sends
+/// the act for the reason typed.
+function ReasonedForm({ asked, send }: {
+  asked: ReturnType<typeof useReasoned>;
+  send: (why: string) => Promise<unknown>;
+}) {
+  const { draft, waiting, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow, words } = asked;
   return (
     <>
       {showing ? (
@@ -2183,7 +2227,7 @@ function CancelForm({ cancel }: { cancel: ReturnType<typeof useCancelling> }) {
           className="cw-cancel"
           ref={confirmRow}
           role="group"
-          aria-label={draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.question}
+          aria-label={draft.waiting ? words.pending : words.question}
           onKeyDown={(e) => {
             if (e.key !== 'Escape') return;
             e.preventDefault();
@@ -2197,34 +2241,34 @@ function CancelForm({ cancel }: { cancel: ReturnType<typeof useCancelling> }) {
             tabIndex={-1}
             ref={pending}
           >
-            {draft.waiting ? CANCEL_WORK.pending : <>{CANCEL_WORK.question} {CANCEL_DOES}.</>}
+            {draft.waiting ? words.pending : <>{words.question} {words.does}.</>}
           </span>
           <DraftTextarea
             ref={reason}
             draft={draft}
             rows={2}
-            aria-label={CANCEL_WORK.reason}
-            placeholder={CANCEL_WHY}
+            aria-label={words.reason}
+            placeholder={words.why}
             readOnly={draft.waiting}
           />
-          <Button disabled={draft.waiting} title={draft.waiting ? CANCEL_WORK.pending : CANCEL_WORK.dismiss} onClick={() => setAsking(false)}>
-            {CANCEL_WORK.dismiss}
+          <Button disabled={draft.waiting} title={draft.waiting ? words.pending : words.dismiss} onClick={() => setAsking(false)}>
+            {words.dismiss}
           </Button>
           <Button
             disabled={busy || blank}
-            title={draft.waiting ? CANCEL_WORK.pending : waiting ? CANCEL_WORK.switching : blank ? CANCEL_WORK.needReason : CANCEL_WORK.title}
+            title={draft.waiting ? words.pending : waiting ? words.switching : blank ? words.needReason : words.title}
             onClick={() => {
-              void draft.send((why) => act({ kind: 'cancel', why })).then((done) => {
+              void draft.send(send).then((done) => {
                 if (done !== null) setAsking(false);
               });
             }}
           >
-            {CANCEL_WORK.confirm}
+            {words.confirm}
           </Button>
         </div>
       ) : (
-        <Button ref={trigger} title={waiting ? CANCEL_WORK.switching : CANCEL_WORK.title} disabled={waiting} onClick={() => setAsking(true)}>
-          {CANCEL_WORK.trigger}
+        <Button ref={trigger} title={waiting ? words.switching : words.title} disabled={waiting} onClick={() => setAsking(true)}>
+          {words.trigger}
         </Button>
       )}
       {draft.refused !== null && <span className="failed small" role="status">{draft.refused}</span>}
@@ -2232,46 +2276,30 @@ function CancelForm({ cancel }: { cancel: ReturnType<typeof useCancelling> }) {
   );
 }
 
-/// Start or pause the work with one switch. An engine pause is let on from its card. Cancelling requires a reason and
-/// confirmation.
-function resumeFrom(work: Summary): string | null {
-  const waits = waitsOf(work);
-  if (waits.some((w) => w.ends.kind === 'itemAnswer' && w.ends.starts === true)) return OWNER_PAUSE_WORDS.resumeFromQuestion;
-  return waits.some((w) => w.ends.kind === 'ownerPause') ? OWNER_PAUSE_WORDS.resumeFromWait : null;
-}
-
-function Acts({ work, paused, resumeFromWait, act }: {
+/// What the owner does to the work and its item, each asking why: put the item on hold, or take its own hold off; and
+/// cancel the work. A hold that comes from the items that depend on this one is taken off the item it was put on, and
+/// a project's root is never put on hold, so neither offers it. An engine pause is let on from its card.
+function Acts({ work, item, hold, root, act, change }: {
   work: number;
-  paused: boolean;
-  resumeFromWait: string | null;
+  item: number;
+  hold: ItemHold | null;
+  root: boolean;
   act: (what: Act) => Promise<unknown>;
+  change: ((changes: ItemChanges) => Promise<unknown>) | undefined;
 }) {
-  const { waiting, refused, send } = useSending(act);
-  const cancel = useCancelling(work, act, waiting);
-  const { showing, busy, title } = cancel;
+  const own = hold !== null && hold.from === item;
+  const holdWords = own ? HOLD_WORDS.unhold : HOLD_WORDS.hold;
+  const holding = useReasoned(holdKey(item), false, holdWords);
+  const cancelling = useReasoned(cancelKey(work), holding.draft.waiting, cancelAsked(holdWords));
+  // The hold is a change of the item, kept with the reason given; a source that changes no items refuses it.
+  const sendHold = (why: string): Promise<unknown> =>
+    change === undefined
+      ? Promise.reject(new Error(HOLD_WORDS.cannot))
+      : change({ why, changes: [own ? { kind: 'unhold', item } : { kind: 'hold', item, why }] });
   return (
     <div className="acts cw-acts">
-      {/* Going on and paused exclude each other, so they are one switch that shows which the work is in: pressing the
-          other choice starts or pauses it. */}
-      <Switch<'on' | 'paused'>
-        label={WORK_PAUSE.label}
-        choices={[
-          {
-            value: 'on',
-            name: WORK_PAUSE.on.name,
-            disabled: showing || resumeFromWait !== null,
-            title: showing ? title : resumeFromWait === null ? WORK_PAUSE.on.title : resumeFromWait,
-          },
-          { value: 'paused', name: WORK_PAUSE.paused.name, disabled: showing, title: showing ? title : WORK_PAUSE.paused.title },
-        ]}
-        value={paused ? 'paused' : 'on'}
-        onChange={(to) => {
-          if (busy || (to === 'paused') === paused || (to === 'on' && resumeFromWait !== null)) return;
-          void send({ kind: to === 'paused' ? 'pause' : 'resume' });
-        }}
-      />
-      <CancelForm cancel={cancel} />
-      {refused !== null && <span className="failed small">{refused}</span>}
+      {!root && (hold === null || own) && <ReasonedForm asked={holding} send={sendHold} />}
+      <ReasonedForm asked={cancelling} send={(why) => act({ kind: 'cancel', why })} />
     </div>
   );
 }
@@ -2288,9 +2316,7 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
   const now = work.now;
   const stuck = now.kind === 'fault' || now.kind === 'broken' ? now.words : now.kind === 'stalled' ? now.why : null;
   const waits = waitsOf(work).filter((w) => !drawnInBody(w));
-  const identity = (wait: Wait) => wait.ends.kind === 'ownerPause' ? `${wait.key}/${wait.ends.pause}` : wait.key;
-  const ownsRelease = resumeFrom(work) !== null;
-  const stands = sent !== null && waits.some((w) => identity(w) === sent);
+  const stands = sent !== null && waits.some((w) => w.key === sent);
   useEffect(() => {
     if (sent !== null && !stands) setSent(null);
   }, [sent, stands]);
@@ -2309,10 +2335,8 @@ function StopCards({ work, act }: { work: Summary; act: (what: Act) => Promise<u
     <div className="cw-waits">
       {stuck !== null && <StopCard why={stuck} />}
       {waits.map((w) => (
-        <StopCard key={w.key} wait={w.key} why={w.why} who={waitMakersLine(w.architect, w.ends)}>
-          {!(ownsRelease && w.ends.kind === 'resume') && (
-            <WaitButton wait={w} waiting={stands} send={(what) => send(identity(w), what)} />
-          )}
+        <StopCard key={w.key} wait={w.key} why={w.why} who={waitMakersLine(w.architect)}>
+          <WaitButton wait={w} waiting={stands} send={(what) => send(w.key, what)} />
         </StopCard>
       ))}
       {refused !== null && <p className="failed small">{refused}</p>}
@@ -2348,34 +2372,6 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
   if (ends.kind === 'outside') return <p className="cw-stop-do">{ends.what}</p>;
   const todo = actOf(ends);
   const words = ENDS_WORDS[ends.kind];
-  if (ends.kind === 'ownerPause') {
-    const owner = ENDS_WORDS.ownerPause;
-    return (
-      <>
-        <p className="cw-stop-do">{OWNER_PAUSE_WORDS.consequences}</p>
-        {ends.canDeliver === true && (
-          <p className="cw-stop-do">{ENDS_WORDS.resume.delivery}</p>
-        )}
-        {ends.overlaidWhy !== undefined && (
-          <p className="cw-stop-do">{OWNER_PAUSE_WORDS.overlaidPause}. <Coded text={ends.overlaidWhy} /></p>
-        )}
-        <div className="cw-stop-acts">
-          <Button title={OWNER_PAUSE_WORDS.withdrawTitle} disabled={waiting} onClick={() => send({ kind: 'withdrawOwnerWait', pause: ends.pause })}>
-            {OWNER_PAUSE_WORDS.withdraw}
-          </Button>
-          <Button title={owner.title} disabled={waiting} onClick={() => send({ kind: 'resume', ownerWait: ends.pause })}>
-            {owner.label}
-          </Button>
-          <Button title={OWNER_PAUSE_WORDS.deferTitle} disabled={waiting} onClick={() => send({ kind: 'deferOwnerWait', pause: ends.pause })}>
-            {OWNER_PAUSE_WORDS.defer}
-          </Button>
-          <Button title={OWNER_PAUSE_WORDS.cancelTitle} disabled={waiting} onClick={() => send({ kind: 'cancelOwnerWait', pause: ends.pause })}>
-            {OWNER_PAUSE_WORDS.cancel}
-          </Button>
-        </div>
-      </>
-    );
-  }
   if (todo === null || !('label' in words)) return null;
   return (
     <>
@@ -2393,6 +2389,9 @@ function WaitButton({ wait, waiting, send }: { wait: Wait; waiting: boolean; sen
 
 /// Where why a work is to be cancelled is kept while it is typed.
 const cancelKey = (work: number) => `wf-agents.console-cancel.${work}`;
+
+/// Where the reason the owner types for a hold of the item, or for taking its hold off, is kept until it is sent.
+const holdKey = (item: number) => `wf-agents.console-hold.${item}`;
 
 function Section({
   title,

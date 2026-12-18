@@ -742,7 +742,7 @@ impl Part {
             }
             None => {
                 let runs = runs(kept, tally)?;
-                let (taking, running) = held_slots(kept, &runs);
+                let (taking, running) = held_slots(kept, &runs)?;
                 let part_runs = (runs.iter())
                     .map(|run| part_run(kept, tally, run, read.withdrawn))
                     .collect::<Vec<PartRun>>();
@@ -1038,7 +1038,7 @@ fn carried_on(kept: Kept<'_>, tally: &Tally, before: Part, withdrawn: bool) -> R
             None if kept.on.outline().is_none() => (None, None, Vec::new(), Vec::new()),
             // Stretches that cannot be carried on are worked out from every run, once for both.
             None => {
-                let (taking, running) = held_slots(kept, &crate::works::runs(kept, tally)?);
+                let (taking, running) = held_slots(kept, &crate::works::runs(kept, tally)?)?;
                 let (taking_reach, running_reach) =
                     (spans_reached(taking.as_deref()), spans_reached(running.as_deref()));
                 (taking, running, taking_reach, running_reach)
@@ -1110,10 +1110,11 @@ fn part_run(kept: Kept<'_>, tally: &Tally, run: &Run, withdrawn: bool) -> PartRu
 
 /// The stretches the work held a slot in, and those it ran in, carried on from those of the part before: all but the
 /// last of each stay, as each ended before anything added since began, and the last is worked out again with every
-/// round and call that reaches into it, from its start on; where the part before had none, from the time of its latest
-/// moment on. What reaches into either is read once, from the earlier of the two starts. Read so only where the records
-/// can be read from a time on ([`driver::time::reaching`]), and the version the work is on is known; else none, for its
-/// caller to work them out from every run.
+/// round and call that reaches into it, and every slot given and taken back ([`slot_stretches`]), from its start on;
+/// where the part before had none, from the time of its latest moment on. What reaches into either is read once, from
+/// the earlier of the two starts. Read so only where the records can be read from a time on
+/// ([`driver::time::reaching`]), and the version the work is on is known; else none, for its caller to work them out
+/// from every run.
 fn carried_spans(
     kept: Kept<'_>,
     tally: &Tally,
@@ -1159,7 +1160,7 @@ fn carried_spans(
             .map(|(from, until, _)| (*from, *until))
             .collect::<Vec<_>>()
     };
-    taking.extend(joined(from(since_taking, true)));
+    taking.extend(slot_stretches(kept, from(since_taking, true), since_taking)?);
     running.extend(joined(from(since_running, false)));
     Ok(Some((Some(taking), Some(running))))
 }
@@ -1291,7 +1292,9 @@ fn stops_in(
     let reason = |went| {
         use work::Went;
         Some(Cause::Wait(match went {
-            Went::Model | Went::Tools => return None,
+            // A hold and the running scope are what the owner and the architect chose not to run, not what the system
+            // was slow to give: counted as waits, they would drown the waits the view is for.
+            Went::Model | Went::Tools | Went::OnHold | Went::OutOfScope => return None,
             Went::Owner => WaitReason::Owner,
             Went::Items => WaitReason::Items,
             Went::Slot => WaitReason::Slot,
@@ -1339,12 +1342,12 @@ fn stops_in(
     stops
 }
 
-/// Each stretch the work held a slot, and each stretch a round or a call of a tool of it was under way, as the version
-/// the work is on says which of its cells an agent runs, and so takes a slot; none of both for a work on none kept, whose
-/// cells that version does not tell.
-fn held_slots(kept: Kept<'_>, runs: &[Run]) -> (Spans, Spans) {
+/// Each stretch the work held a slot ([`slot_stretches`]), and each stretch a round or a call of a tool of it was under
+/// way, as the version the work is on says which of its cells an agent runs; none of both for a work on none kept,
+/// whose cells that version does not tell.
+fn held_slots(kept: Kept<'_>, runs: &[Run]) -> Result<(Spans, Spans), Broken> {
     if kept.on.outline().is_none() {
-        return (None, None);
+        return Ok((None, None));
     }
     let mut taking: Vec<(u64, Option<u64>)> = Vec::new();
     let mut running: Vec<(u64, Option<u64>)> = Vec::new();
@@ -1364,7 +1367,45 @@ fn held_slots(kept: Kept<'_>, runs: &[Run]) -> (Spans, Spans) {
             }
         }
     }
-    (Some(joined(taking)), Some(joined(running)))
+    let taking = slot_stretches(kept, taking, 0)?;
+    Ok((Some(taking), Some(joined(running))))
+}
+
+/// The stretches the work held a slot in, joined, that end at `since` or after: from each slot the driver gave it to
+/// the take-back after it, or to the work's end, or on where it has neither, as its records keep them; and, before the
+/// first give or take-back they keep, the stretches of `agents`, those a round of an agent's cell was under way in, as
+/// a round under way held a slot then (principle `the-past-as-it-ran`).
+fn slot_stretches(
+    kept: Kept<'_>,
+    agents: Vec<(u64, Option<u64>)>,
+    since: u64,
+) -> Result<Vec<(u64, Option<u64>)>, Broken> {
+    let (work, holds) = (kept.work, kept.work.records.slot_holds.as_slice());
+    let first = holds.first().map(|hold| time(work, hold.at)).transpose()?;
+    let mut stretches: Vec<(u64, Option<u64>)> = (agents.into_iter())
+        .filter(|(from, _)| first.is_none_or(|first| *from < first))
+        .collect();
+    let mut given = None;
+    for hold in holds {
+        let at = time(work, hold.at)?;
+        match (hold.holds, given) {
+            (true, None) => given = Some(at),
+            (false, Some(from)) => {
+                stretches.push((from, Some(at)));
+                given = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = given {
+        // A work that ended gives its slot back as it ends, with no take-back kept but at a cancel, which a reopen
+        // undoes.
+        let end = decide::ended(kept.flow.flow.ending(), &work.records);
+        let at = end.and_then(|end| decide::ended_at(end, &work.records));
+        stretches.push((from, at.map(|at| time(work, at)).transpose()?));
+    }
+    stretches.retain(|(_, until)| until.is_none_or(|until| until >= since));
+    Ok(joined(stretches))
 }
 
 /// The stretches, joined where they overlap or touch, in order; an end of none is a stretch still going on.
@@ -1564,7 +1605,7 @@ mod tests {
     use super::*;
 
     use crate::system::fixtures::{OWNER, SLOT, stop};
-    use crate::works::tests::{Stored, earlier, flow, tally_of};
+    use crate::works::tests::{Stored, earlier, flow, running_written, scoped_flow, tally_of};
 
     /// A work of the plain writer ([`flow`]) built entry by entry, each entry at the next place with a moment of its own a
     /// second after the one before, as the engine records them, but where the clock stepped back by `behind`
@@ -2352,25 +2393,21 @@ mod tests {
         );
     }
 
-    // A work's time begins where the owner first let it on, and the stops are counted from the same stretches: the time
-    // the work stood paused before is no stop, and what it waited for between that and its first round is one. The
-    // owner paused the work at once, a request was written at 1000, the owner let it on at 3000, its first round began
-    // at 9000 and failed at 12_000; with nothing in the way, it waited for a slot from 3000 to 9000. Milliseconds.
-    // Fails where the stops begin at the first round, or the pause before the letting on is counted.
+    // A work's time begins where it first came to run, and the stops are counted from the same stretches: the time its
+    // item stood outside the running scope before is no stop, and what it waited for between that and its first round
+    // is one. The item stood outside the scope from the start, a request was written at 1000, the item came to run at
+    // 3000, the work's first round began at 9000 and failed at 12_000; with nothing in the way, it waited for a slot
+    // from 3000 to 9000. Milliseconds. Fails where the stops begin at the first round, or the time outside the scope
+    // before the work first came to run is counted.
     #[test]
-    fn a_wait_before_the_first_round_is_a_stop_from_the_time_the_work_was_first_let_on() {
+    fn a_wait_before_the_first_round_is_a_stop_from_the_time_the_work_first_came_to_run() {
         use engine::{Event, Gate};
-        let flow = flow();
+        let flow = scoped_flow();
         let mut work = Work::default();
         let free = decide::Room::FREE;
-        let paused = Event::Paused {
-            by: decide::Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        };
-        engine::handle_held(&flow, &mut work, Time(0).into(), paused, free, Gate::Open).expect("the owner pauses it");
+        let out = running_written(driver::OUT);
+        engine::handle_held(&flow, &mut work, Time(0).into(), out, free, Gate::Open)
+            .expect("the item is out of the scope");
         let wrote = Event::Wrote {
             block: "request".into(),
             by: decide::Outsider::Person,
@@ -2380,8 +2417,9 @@ mod tests {
         };
         engine::handle_held(&flow, &mut work, Time(1000).into(), wrote, free, Gate::Open)
             .expect("the request is taken");
-        engine::handle_held(&flow, &mut work, Time(3000).into(), Event::Resumed, free, Gate::Agents)
-            .expect("it is let on");
+        let runs = running_written(driver::RUNNING_NOW);
+        engine::handle_held(&flow, &mut work, Time(3000).into(), runs, free, Gate::Agents)
+            .expect("the item comes to run");
         let effects = engine::handle_held(&flow, &mut work, Time(9000).into(), Event::Look, free, Gate::Open)
             .expect("it is looked at");
         let run = effects
@@ -2450,31 +2488,24 @@ mod tests {
 
     // The stops of a work going on, carried on from the part before at each step, are the stops worked out whole at
     // every step of a work whose first round fails and waits on the owner, whom the owner lets on to wait for a slot,
-    // pauses and lets on inside that wait, that runs a round which fails and waits on the owner as writes come, and is
-    // let on again; while what holds
-    // every work changes between its records: a stop of the engine set and lifted, the agents' service held and let go,
-    // the retired pause of everything long before the latest moment, and another work's turn. Each part is read between
-    // two records. Most steps read the stops again from a time; the retired pause, set long before, has them read whole.
+    // whose item leaves the running scope and comes back inside that wait, that runs a round which fails and waits on
+    // the owner as writes come, and is let on again; while what holds every work changes between its records: a stop
+    // of the engine set and lifted, the agents' service held and let go, the retired pause of everything long before
+    // the latest moment, and another work's turn. Each part is read between two records. Most steps read the stops
+    // again from a time; the retired pause, set long before, has them read whole.
     // Fails where the stops before the time they are read again from are not those the whole reading gives, where a
     // stop that crosses that time is not one, or where a change of what holds every work is read from too late.
     #[test]
     fn the_stops_carried_on_from_the_part_before_are_the_stops_worked_out_whole_at_every_step() {
         use driver::{OutsideSpan, Service, Span, StopSpan};
         use engine::{Effect, Event, Gate};
-        let flow = flow();
+        let flow = scoped_flow();
         let wrote = || Event::Wrote {
             block: "request".into(),
             by: decide::Outsider::Person,
             content: "Greet.".to_string(),
             matters: true,
             value: None,
-        };
-        let paused = || Event::Paused {
-            by: decide::Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
         };
         // Each step: its time, and what happens then, with the gate of the agents' slots; `None` is the round's failure.
         let steps: Vec<(u64, Option<Event>, Gate)> = vec![
@@ -2483,8 +2514,8 @@ mod tests {
             (1_500, Some(wrote()), Gate::Open),
             (3_000, Some(Event::Resumed), Gate::Agents),
             (3_500, Some(wrote()), Gate::Agents),
-            (4_000, Some(paused()), Gate::Agents),
-            (4_500, Some(Event::Resumed), Gate::Agents),
+            (4_000, Some(running_written(driver::OUT)), Gate::Agents),
+            (4_500, Some(running_written(driver::RUNNING_NOW)), Gate::Agents),
             (5_000, Some(wrote()), Gate::Agents),
             (5_500, Some(wrote()), Gate::Agents),
             (6_000, Some(Event::Look), Gate::Open),
@@ -2711,7 +2742,7 @@ mod tests {
         let stored = Stored::new(&installed.name);
         let on = earlier(outline);
         assert_eq!(
-            held_slots(stored.kept(&installed, &on, &work), &runs),
+            held_slots(stored.kept(&installed, &on, &work), &runs).expect("the stretches are read"),
             (
                 Some(vec![(1_000, Some(9_000)), (20_000, None)]),
                 Some(vec![(1_000, Some(12_000)), (20_000, None)])
@@ -2719,12 +2750,46 @@ mod tests {
         );
         let now = driver::On::installed_flow(&installed);
         assert_eq!(
-            held_slots(stored.kept(&installed, &now, &work), &runs),
+            held_slots(stored.kept(&installed, &now, &work), &runs).expect("the stretches are read"),
             (Some(Vec::new()), Some(vec![(1_000, Some(12_000)), (20_000, None)])),
             "read by the version installed, where `old` is no cell"
         );
         let none = driver::On::NotKept { end: End::Merged };
-        assert_eq!(held_slots(stored.kept(&installed, &none, &work), &runs), (None, None));
+        assert_eq!(
+            held_slots(stored.kept(&installed, &none, &work), &runs).expect("the stretches are read"),
+            (None, None)
+        );
+    }
+
+    // A slot the driver gave a work is held from the give to the take-back after it, and on where none came after;
+    // before the first give or take-back the work's records keep, a round of an agent's cell under way held one, and
+    // after it no round does. Read from a time on, only the stretches that reach it are given. Fails where a round
+    // after the first give counts as a slot held, a round before it does not, a slot given is not held from its give to
+    // its take-back, or one still given has an end.
+    #[test]
+    fn a_slot_is_held_from_its_give_to_its_take_back_and_a_round_before_the_first_held_one() {
+        let installed = flow();
+        let mut built = Built::default();
+        let mut give = |holds: bool| {
+            let at = built.next();
+            built.work.records.push_slot_holds(decide::SlotHold { at, holds });
+            built.now()
+        };
+        let (first, back, again) = (give(true), give(false), give(true));
+        let work = built.work;
+        let stored = Stored::new(&installed.name);
+        let on = driver::On::installed_flow(&installed);
+        let kept = stored.kept(&installed, &on, &work);
+        let agents = vec![(500, Some(700)), (1_500, Some(2_500)), (4_000, None)];
+        assert_eq!(
+            slot_stretches(kept, agents, 0).expect("the stretches are read"),
+            vec![(500, Some(700)), (first, Some(back)), (again, None)]
+        );
+        assert_eq!(
+            slot_stretches(kept, Vec::new(), back + 1).expect("the stretches are read"),
+            vec![(again, None)],
+            "read from a time on"
+        );
     }
 
     /// Of a list a span reads from `read`, its last so many entries, `first` being where they begin: every entry before

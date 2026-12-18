@@ -387,8 +387,26 @@ describe('what a work does now, in words', () => {
     expect(at('idle', { kind: 'next', cell: 'plan' }).word).toBe(STATE.idle);
   });
 
-  // A work added to the engine is paused and has run no round: that is its state, which the page reads from the engine
-  // and does not work out from what else is shown (decision a-work-is-added-paused).
+  // Reference: decisions a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold and
+  // the-running-scope-is-the-owners: a work whose item is on hold, or that no open item reaches, is said so, in the
+  // quiet tone, at the cell it would begin its next round at. Fails where either is said as a pause, or names no cell.
+  it("says On hold of a work its item's hold keeps back and Out of scope of one no open item reaches", () => {
+    expect(stateOf(doing({ kind: 'onHold', ran: true, at: 'plan' }))).toEqual({
+      tone: 'quiet',
+      word: 'On hold',
+      which: 'onHold',
+      cell: 'plan',
+    });
+    expect(stateOf(doing({ kind: 'outOfScope', ran: false, at: 'plan' }))).toEqual({
+      tone: 'quiet',
+      word: 'Out of scope',
+      which: 'outOfScope',
+      cell: 'plan',
+    });
+  });
+
+  // A paused work that has run no round is not started: that is its state, which the page reads from the engine and
+  // does not work out from what else is shown.
   it('says Not started of a pause no round of the work has begun, and Paused of one after a round', () => {
     const owner = (ran: boolean) => doing({ kind: 'paused', ran, at: 'plan', by: 'owner', why: null });
     expect(stateOf(owner(false))).toEqual({ tone: 'quiet', word: STATE.notStarted, which: 'notStarted', cell: 'plan' });
@@ -428,10 +446,12 @@ describe('what a work does now, in words', () => {
     expect(held({ kind: 'cancelled', time: 5000 }, 'owner', reviewer)).toEqual(['Cancelled']);
   });
 
-  it('says when a round to be given again is given: after the pause is lifted where a pause holds it back', () => {
+  it('says when a round to be given again is given: once what holds it back is lifted, where something does', () => {
     expect(givenAgain({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null })).toBe(
       'to be given once the pause is lifted',
     );
+    expect(givenAgain({ kind: 'onHold', ran: true, at: 'plan' })).toBe('to be given once the hold is lifted');
+    expect(givenAgain({ kind: 'outOfScope', ran: true, at: 'plan' })).toBe('to be given once the engine is started');
     expect(givenAgain({ kind: 'next', cell: 'plan' })).toBe('to be given again');
   });
 

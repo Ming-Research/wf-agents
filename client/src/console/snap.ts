@@ -2015,14 +2015,14 @@ export class SnapScene {
     this.movesAt = Uint8Array.from(items, (i) => (this.tones.moves.has(i) ? 1 : 0));
     this.pulses = new Map();
     this.beat = beatOf();
-    // The way from each item whose own work moves up to its root, and from each the owner paused after it began, under
+    // The way from each item whose own work moves up to its root, and from each put on hold after its work began, under
     // a turning fold as well: there it is drawn with the cards as they draw in to the dot or grow out of it ([`ends`] in
-    // `draw`). Each length of it is in the tone of the item it leads to, the paused one's a plain grey line. The dot of
+    // `draw`). Each length of it is in the tone of the item it leads to, the held one's a plain grey line. The dot of
     // an item folded, or whose fold turns, with such an item under it ends the way: the way runs from the root through
     // the item's card to the dot, which comes and goes with the turn.
     const running = (s: Shown) =>
       this.tones.moves.has(s) ||
-      (!s.shadow && s.stands !== null && s.stands.now.kind === 'paused' && s.stands.now.ran && s.stands.now.by === 'owner');
+      (!s.shadow && s.stands !== null && s.stands.now.kind === 'onHold' && s.stands.now.ran);
     const turning = (k: number) => this.turns.has(items[k].id);
     const inside = new Uint8Array(items.length);
     items.forEach((_, k) => {

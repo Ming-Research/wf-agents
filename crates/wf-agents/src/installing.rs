@@ -75,8 +75,9 @@ pub(crate) struct Fetched {
 pub(crate) struct Started {
     /// The commit the program it runs as was built from.
     pub(crate) commit: String,
-    /// How many works the engine paused as it started, which Start all lets on.
-    pub(crate) paused: u64,
+    /// Whether no item is open in the running scope, as after a start the stop did not choose to go on from: nothing
+    /// runs until the owner opens something.
+    pub(crate) stopped: bool,
 }
 
 /// How long and how often the command waits for what it asks.
@@ -339,11 +340,8 @@ fn wait_for_the_engine(
         match outside.started() {
             Ok(started) if started.commit == build.commit => {
                 say(format!("the engine answers as the build of {}", short(&started.commit)));
-                if started.paused > 0 {
-                    say(format!(
-                        "it paused {} works as it started: `wf-agents resume --all` lets them on",
-                        started.paused
-                    ));
+                if started.stopped {
+                    say("nothing runs until the owner starts it: Start on the page, or `wf-agents open --all`".into());
                 }
                 return Ok(());
             }

@@ -97,28 +97,28 @@ fn with_no_slot_free_the_engines_own_act_runs() {
     assert_eq!(cell, "merge", "the merge, an act of the engine's own, takes no slot");
 }
 
-/// The owner pauses the work.
-fn owners_pause() -> Event {
+/// The engine pauses the work: the work's own pause, the one pause that holds a work since the running scope and the
+/// holds took the place of a person's.
+fn works_own_pause() -> Event {
     Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     }
 }
 
 #[test]
 fn under_the_works_own_pause_no_round_begins_but_of_a_run_for_a_note() {
     let mut w = W::new();
-    w.on(owners_pause());
+    w.on(works_own_pause());
     assert_eq!(w.on(wrote("request", Outsider::Person, true, None)), vec![]);
     assert_eq!(held(&w.flow, &w.work, Room::FREE), Some(Holder::Pause));
     let (write, ..) = round(&w.on(Event::Resumed));
     let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
     // The judge's round under way goes on, and what it hands in is taken; the writer, run again for the judge's
     // opinions, waits.
-    w.on(owners_pause());
+    w.on(works_own_pause());
     assert_eq!(
         w.on(Event::Returned {
             run: judge,
@@ -137,7 +137,7 @@ fn under_the_works_own_pause_no_round_begins_but_of_a_run_for_a_note() {
 #[test]
 fn the_works_own_pause_is_said_before_a_slot() {
     let mut w = W::new();
-    w.on(owners_pause());
+    w.on(works_own_pause());
     w.on(wrote("request", Outsider::Person, true, None));
     assert_eq!(held(&w.flow, &w.work, FULL), Some(Holder::Pause));
     let (write, ..) = round(&w.on(Event::Resumed));

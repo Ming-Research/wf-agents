@@ -42,15 +42,14 @@ impl W {
         handle(&self.flow, &mut self.work, Time(0).into(), event).expect("the loop takes it")
     }
 
-    /// A person writes these blocks while the work is paused, and the cell `write` is entered for them as it is let on:
-    /// gives the run.
+    /// A person writes these blocks while the engine's pause holds the work, and the cell `write` is entered for them
+    /// as it is let on: gives the run.
     fn written(&mut self, blocks: &[&str]) -> RunId {
         let mut effects = self.on(Event::Paused {
-            by: Pauser::Person,
+            by: Pauser::Engine,
             why: None,
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         });
         for block in blocks {
             effects.extend(self.on(Event::Wrote {

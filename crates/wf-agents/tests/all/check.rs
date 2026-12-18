@@ -83,7 +83,7 @@ fn a_definition_beside_what_cannot_be_read_does_not_pass_unchecked() {
 }
 
 #[test]
-fn a_misspelled_withdrawal_refusal_is_reported_as_unknown_and_missing_once() {
+fn a_misspelled_refusal_is_reported_as_unknown_and_missing_once() {
     let dir = tempfile::tempdir().expect("a directory");
     let flow = dir.path().join("small");
     copy_all(&small(), &flow);
@@ -91,14 +91,11 @@ fn a_misspelled_withdrawal_refusal_is_reported_as_unknown_and_missing_once() {
     copy_all(&agents, &dir.path().join("agents"));
     let waits = dir.path().join("agents/waits.toml");
     let text = fs::read_to_string(&waits).unwrap();
-    let missing = "cannot_withdraw_owner_wait";
-    let typo = "cannot_withdraw_owner_waait";
+    let missing = "not_paused";
+    let typo = "not_pausedd";
     assert!(text.contains(missing));
     let misspelled = text.replacen(missing, typo, 1);
-    let messages = [
-        format!("unknown field `{typo}`"),
-        format!("refused_why.{missing}: cannot be read: the required wording must not be empty"),
-    ];
+    let messages = [format!("unknown field `{typo}`"), format!("missing field `{missing}`")];
     let check_waits = |bad_file, act_has_unknown_key| {
         let out = check(&flow);
         assert!(!out.status.success(), "{out:?}");

@@ -62,7 +62,7 @@ use crate::records::{
     CallsLine, Cause, Ending, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, Returned, RunId,
     Seq, Who, Write, cancelled_of, merge_landed_of, merged_outside_of,
 };
-use crate::room::{Room, TurnWait};
+use crate::room::{Room, Stay, TurnWait, stays_before};
 use crate::run::{Asked, Hold, Standing, Told};
 use crate::shared::Part;
 
@@ -83,6 +83,14 @@ pub enum Decision {
     /// the work were not paused, and what begins no run is decided so too: a run at rest goes on, rests or is
     /// abandoned.
     Paused { cell: CellId },
+    /// The work's item is on hold or outside the running scope, as the block whose source holds back rounds says by
+    /// this value, which is not its default ([`crate::Outsiders::holds_rounds`]), and what it would do next is run this
+    /// cell, an agent's or any cell of a work that has begun no round of a cell that takes a slot, none of whose
+    /// reasons is a change of a note a person made or of the owner's words: that run waits for the work to run again,
+    /// an answer to the cell's questions among what it waits with. An act of the engine's of a work that has begun is
+    /// not held back, so that a check and a merge under way go on to their end; what begins no run is decided as if the
+    /// work were not held back.
+    Stopped { cell: CellId, value: String },
     /// The cell runs: why, and the version of each block it reads or may write that the run starts from. The engine
     /// records the run as started with exactly these.
     Run {
@@ -597,6 +605,14 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
         if walk.paused() && !walk.for_a_note(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
         }
+        // The item's hold or the running scope holds back the run in the same way, but for an act of the engine's of a
+        // work that has begun, which goes on to the end of a check and a merge.
+        if let Some(value) = walk.stopped_at(i, &because, None) {
+            return Decision::Stopped {
+                cell: cell.id.clone(),
+                value: value.to_string(),
+            };
+        }
         // A cell that gathers waits for more of what it gathers, or for the engine to find the earliest waited long
         // enough, before it takes the turn or a slot.
         if let Some(gathering) = walk.gathering(i, &because) {
@@ -1015,16 +1031,16 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
             (name.to_string(), asked)
         })
         .collect();
-    // Paused as the run began, and since, and run by the owner's messages to its line and by no note a person wrote,
-    // which is all a pause lets run then: the round replies to them and changes nothing (decision
-    // a-paused-work-holds-an-answer-and-answers-messages).
-    let paused_for_messages = began_while_paused(ix.paused_since(), r.started.at)
+    // Held back as the run began, and since, by the engine's pause, the item's hold or the running scope, and run by
+    // the owner's messages to its line and by no note a person wrote, which is all such a work lets run then: the round
+    // replies to them and changes nothing (decision a-held-back-work-holds-an-answer-and-answers-messages).
+    let held_back_for_messages = began_while_held_back(walk.held_back_since(), r.started.at)
         && ran_by.iter().any(|b| flow.is_words(b))
         && !ran_by.iter().any(|b| flow.is_note(b));
     Told {
         owner_messages: flow.line_input(&r.started.cell, true).cloned(),
         agent_messages: flow.line_input(&r.started.cell, false).cloned(),
-        paused_for_messages,
+        held_back_for_messages,
         ran_by,
         points,
         woken_to_judge,
@@ -1236,6 +1252,14 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
         if !room.slot && (flow.place(&r.started.cell)).is_none_or(|i| flow.cells()[i].slot) {
             return Hold::Rounds;
         }
+        // The item's hold or the running scope holds back every round of a run it would not let begin.
+        let stopped = match flow.place(&r.started.cell) {
+            Some(i) => (walk.stopped_at(i, &r.started.because, Some(r.started.at))).is_some(),
+            None => walk.stop_value().is_some(),
+        };
+        if stopped {
+            return Hold::Rounds;
+        }
         if !walk.paused() {
             return Hold::Nothing;
         }
@@ -1252,23 +1276,96 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
     })
 }
 
-/// Whether the work is paused: the latest of its pauses and lettings on is a pause.
+/// The value of the block whose source holds back the work's rounds, where it holds them back now: its value is not
+/// its default ([`crate::Outsiders::holds_rounds`]). None where the flow has no such block, or its value is its
+/// default. Whether it holds back a given run is [`Decision::Stopped`] and [`hold_in`].
+pub fn stop_value(flow: &Flow, records: &Records) -> Option<String> {
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        walk.stop_value().map(str::to_string)
+    })
+}
+
+/// Whether the work stood in its project's queue to check and merge as the block whose source holds back its rounds
+/// came to hold them back, which it holds them back still: such a work finishes in the queue, its cells that take the
+/// turn still beginning (decision `a-project-checks-and-merges-a-lot-at-a-time`).
+pub fn queued_as_stopped(flow: &Flow, records: &Records) -> bool {
+    records.with_index(|index, _, _| Walk::new(flow, Indexed::new(records, index)).queued_as_stopped())
+}
+
+/// The place of the first version of the block whose source holds back the work's rounds that lets them go on, its
+/// default ([`crate::Outsiders::holds_rounds`]): where the work first came to run. None where the flow has no such
+/// block, or no version of it has let the rounds go on.
+pub fn first_let_go_on(flow: &Flow, records: &Records) -> Option<Seq> {
+    let (block, default) = flow.holds_rounds()?;
+    let runs = default?;
+    records.with_index(|index, _, _| {
+        let ix = Indexed::new(records, index);
+        let versions = ix.block(block)?;
+        (0..versions.count())
+            .map(|k| ix.raw(versions, k))
+            .find(|version| version.value == Some(runs))
+            .map(|version| version.at)
+    })
+}
+
+/// The value of the block whose source holds back the work's rounds, where it held them back ([`stop_value`]), on the
+/// records as they stood before the place `before`, or as they stand where none is given: read through the index kept
+/// of them where it can read them so ([`read_then`]), else on a copy of them with only the entries before the place.
+pub fn stop_value_before(flow: &Flow, records: &Records, before: Option<Seq>) -> Option<String> {
+    let Some(place) = before else {
+        return stop_value(flow, records);
+    };
+    let read = read_then(records, Some(place), |ix| {
+        Walk::new(flow, ix).stop_value().map(str::to_string)
+    });
+    // default: records the index cannot read before a place are read as a copy of them, as the doc says.
+    read.unwrap_or_else(|| stop_value(flow, &records.before(place)))
+}
+
+/// The value that held back the rounds of the run, on the records as they stood before the place `before`, or as they
+/// stand where none is given, where it held them back ([`hold_in`]): the value of the block whose source holds back
+/// the work's rounds, which is not its default, and the run is one it does not let go on ([`Decision::Stopped`]).
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
+pub fn stopped_before(flow: &Flow, records: &Records, run: RunId, before: Option<Seq>) -> Option<String> {
+    read_then(records, before, |ix| {
+        let walk = Walk::new(flow, ix);
+        let r = walk.ix().run(run)?;
+        let value = match flow.place(&r.started.cell) {
+            Some(i) => walk.stopped_at(i, &r.started.because, Some(r.started.at)),
+            None => walk.stop_value(),
+        };
+        value.map(str::to_string)
+    })
+    .flatten()
+}
+
+/// Whether the work is paused: the latest of its pauses and lettings on that bears on it now ([`Pause::counts`]) is a
+/// pause.
 pub fn paused(records: &Records) -> bool {
     pause(records).is_some()
 }
 
-/// The pause that holds the work, with who paused it and why: the latest of its pauses and lettings on, where it is a
-/// pause.
+/// The pause that holds the work, with who paused it and why: the latest of its pauses and lettings on that bears on
+/// it now ([`Pause::counts`]), where it is a pause. A person's pause and a pause of a batch, kept from before the
+/// item's hold and the running scope held works back, hold nothing.
 pub fn pause(records: &Records) -> Option<&Pause> {
-    latest_pause(records).filter(|p| p.paused)
+    pause_before(records, None)
 }
 
-/// Whether a run that began at the place `began` began while the pause that stands now was already made, `since` being
-/// where the stretch of pauses that holds the work began ([`Records::paused_since`]): a pause made again while the work
-/// stays paused, as one that gives a new reason, leaves that place as it was. Such a run is there to reply to the
-/// owner's messages to its line, is told so, and changes nothing; a run begun before the pause finishes the work it
-/// began (decision a-paused-work-holds-an-answer-and-answers-messages).
-pub fn began_while_paused(since: Option<Seq>, began: Seq) -> bool {
+/// Where the work came to be held back as it is now: the earlier of where the stretch of pauses that holds it began
+/// ([`Records::paused_since`]) and where the block whose source holds back its rounds, the item's hold or the running
+/// scope, came to hold them back ([`stop_value`]). None where nothing holds the work back now.
+pub fn held_back_since(flow: &Flow, records: &Records) -> Option<Seq> {
+    records.with_index(|index, _, _| Walk::new(flow, Indexed::new(records, index)).held_back_since())
+}
+
+/// Whether a run that began at the place `began` began while what holds the work back now already held it, `since`
+/// being where the work came to be held back ([`held_back_since`]): a pause made again while the work stays paused, as
+/// one that gives a new reason, leaves that place as it was, and so does a hold of the item put on a work outside the
+/// running scope. Such a run is there to reply to the owner's messages to its line, is told so, and changes nothing; a
+/// run begun before finishes the work it began (decision a-held-back-work-holds-an-answer-and-answers-messages).
+pub fn began_while_held_back(since: Option<Seq>, began: Seq) -> bool {
     since.is_some_and(|since| since < began)
 }
 
@@ -1280,9 +1377,10 @@ pub fn latest_pause(records: &Records) -> Option<&Pause> {
 }
 
 /// The engine's pause that holds the work, beneath any pause made after it: of the pauses since the work was last let
-/// on, the latest the engine made. None where the engine made none since. A letting on lifts every pause that stands,
-/// and only a person lets a work on, so a person's pause over the engine's leaves the engine's hold in force. Read back
-/// from the latest through the index kept of the records, as far as the last letting on.
+/// on, the latest the engine made of the work alone ([`Pause::counts`]). None where the engine made none since. A
+/// letting on lifts every pause that stands, and only a person lets a work on, so a person's pause or a pause of a batch
+/// over the engine's, which holds nothing, leaves the engine's hold in force. Read back from the latest through the
+/// index kept of the records, as far as the last letting on.
 pub fn engine_hold(records: &Records) -> Option<&Pause> {
     engine_hold_before(records, None)
 }
@@ -1297,10 +1395,30 @@ pub fn latest_pause_before(records: &Records, before: Option<Seq>) -> Option<&Pa
 }
 
 /// The pause that holds the work ([`pause`]), on the records as they stood before the place `before`, or as they stand
-/// where none is given.
+/// where none is given: the latest pause or letting on before it that bears on whether the work is paused
+/// ([`Pause::counts`]), where it is a pause.
 /// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
 pub fn pause_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
-    latest_pause_before(records, before).filter(|p| p.paused)
+    let latest = records.with_index(|index, _, _| {
+        let read = pauses_read(records, index, before);
+        read.iter().rev().copied().find(|&i| records.pauses.at(i).counts())
+    })?;
+    Some(records.pauses.at(latest)).filter(|p| p.paused)
+}
+
+/// Whether a person's pause or a pause of a batch held the work before the place `before`, or now where none is given:
+/// the latest of its pauses and lettings on before it is such a pause, and the block whose source holds back the work's
+/// rounds ([`crate::Outsiders::holds_rounds`]) has no version before it. Such pauses held works until the engine first
+/// wrote that block of the work, and hold nothing since ([`Pause::counts`]); what a work waited for is read so.
+/// The place is one at which a step of the engine ended, as a moment's place is ([`read_then`]).
+pub fn retired_pause_before(flow: &Flow, records: &Records, before: Option<Seq>) -> bool {
+    let held = latest_pause_before(records, before).is_some_and(|p| p.paused && !p.counts());
+    let unwritten = read_then(records, before, |ix| {
+        flow.holds_rounds()
+            .is_none_or(|(block, _)| ix.block(block).is_none_or(|b| b.count() == 0))
+    });
+    // default: records the index cannot read are read as the walk reads them then, as holding no retired pause.
+    held && unwritten.unwrap_or(false)
 }
 
 /// The engine's pause that holds the work ([`engine_hold`]), on the records as they stood before the place `before`,
@@ -1310,108 +1428,9 @@ pub fn engine_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pau
     let held = records.with_index(|index, _, _| {
         let read = pauses_read(records, index, before);
         let mut since = (read.iter().rev().copied()).take_while(|&i| records.pauses.at(i).paused);
-        since.find(|&i| records.pauses.at(i).by == Pauser::Engine)
+        since.find(|&i| records.pauses.at(i).counts())
     })?;
     Some(records.pauses.at(held))
-}
-
-/// The latest marked pause since release. It reserves release to the owner or overseer, even after its request was
-/// withdrawn. For a request that still stands, use [`owner_wait_before`].
-pub fn owner_hold(records: &Records) -> Option<&Pause> {
-    owner_hold_before(records, None)
-}
-
-/// The marked pause that reserves release ([`owner_hold`]), as of a historical boundary or the latest entry. The index
-/// holds only marked pauses and releases for this lookup, so ordinary pauses over the mark are never read here.
-pub fn owner_hold_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
-    let position = records.with_index(|index, _, _| {
-        let changes = index.owner_pause_changes();
-        let end = match before {
-            Some(before) => changes.partition_point(|&i| records.pauses[i].at < before),
-            None => changes.len(),
-        };
-        changes.get(end.checked_sub(1)?).copied()
-    })?;
-    let latest = &records.pauses[position];
-    latest.paused.then_some(latest)
-}
-
-/// The marked pause containing the current request, read at a historical boundary when one is given.
-/// A cancellation ends that request even if the work was later reopened.
-pub fn owner_wait_before(records: &Records, before: Option<Seq>) -> Option<&Pause> {
-    let marked = owner_hold_before(records, before)?;
-    (last_owner_wait_withdrawal(records, before).is_none_or(|e| e.pause < marked.at)
-        && !cancelled_after_wait(records, marked.at, before))
-    .then_some(marked)
-}
-
-/// The recorded marked pause at this place, including a mark that no longer stands.
-pub fn owner_wait_at(records: &Records, at: Seq) -> Option<&Pause> {
-    let position = records.with_index(|index, _, _| {
-        let pauses = index.pauses();
-        pauses
-            .get(pauses.partition_point(|&i| records.pauses.at(i).at < at))
-            .copied()
-    })?;
-    let pause = records.pauses.at(position);
-    (pause.at == at && pause.waits_on_owner).then_some(pause)
-}
-
-/// Whether the recorded withdrawal names this particular request.
-pub fn owner_wait_was_withdrawn(records: &Records, at: Seq) -> bool {
-    owner_wait_disposition(records, at).is_some_and(|entry| entry.item_question.is_none())
-}
-
-/// The recorded disposition of the exact marked request, if it was withdrawn or replaced.
-pub fn owner_wait_disposition(records: &Records, at: Seq) -> Option<&crate::records::OwnerWaitWithdrawal> {
-    let entries = &records.owner_wait_withdrawals;
-    // Each withdrawal ends the current request. The next request must be marked at a later place.
-    entries
-        .get(entries.partition_point(|e| e.pause < at))
-        .filter(|e| e.pause == at)
-}
-
-/// Whether a marked request ended by resume, cancellation, replacement or withdrawal.
-pub fn owner_wait_ended(records: &Records, at: Seq) -> bool {
-    records.resumed_at().is_some_and(|resumed| resumed > at)
-        || owner_hold(records).is_some_and(|marked| marked.at > at)
-        || last_owner_wait_withdrawal(records, None).is_some_and(|e| e.pause >= at)
-        || cancelled_after_wait(records, at, None)
-}
-
-fn cancelled_after_wait(records: &Records, at: Seq, before: Option<Seq>) -> bool {
-    if records.cancels.is_empty() {
-        return false;
-    }
-    read_then(records, before, |ix| {
-        ix.last_read(&records.cancels, |place| *place)
-            .is_some_and(|cancel| *cancel > at)
-    })
-    // default: where the index cannot read the records in order, check the cancels within the same boundary.
-    .unwrap_or_else(|| {
-        records
-            .cancels
-            .iter()
-            .any(|cancel| *cancel > at && before.is_none_or(|boundary| *cancel < boundary))
-    })
-}
-
-fn last_owner_wait_withdrawal(records: &Records, before: Option<Seq>) -> Option<&crate::records::OwnerWaitWithdrawal> {
-    let entries = &records.owner_wait_withdrawals;
-    if entries.is_empty() {
-        return None;
-    }
-    if records.with_index(|index, _, _| index.orderly()) {
-        let end = match before {
-            Some(before) => entries.partition_point(|e| e.at < before),
-            None => entries.len(),
-        };
-        return entries.get(end.checked_sub(1)?);
-    }
-    entries
-        .iter()
-        .filter(|e| before.is_none_or(|before| e.at < before))
-        .max_by_key(|e| e.at)
 }
 
 /// The positions of the pauses and lettings on before the place `before`, or of them all where none is given, in the
@@ -1484,9 +1503,10 @@ fn guard_abandons_in(flow: &Flow, ix: &Indexed<'_>, run: RunId) -> bool {
 }
 
 /// The lettings on of the work's own pauses: each letting on that lifts a pause not written in a batch, or that lifts none
-/// (the first, of a work added paused). Start all, or the owner's switch of a work paused in a batch, lets on a pause of
-/// every work going on, which is no letting on of this work as it stood: a stop of every work and the start after it
-/// change nothing of what it failed, spent or waited (principle keep-what-was-paid-for).
+/// (the first, of a work added paused). Start all, or the owner's switch of a work paused in a batch, let on a pause of
+/// every work going on before the running scope held works back, which is no letting on of this work as it stood: a
+/// stop of every work and the start after it change nothing of what it failed, spent or waited (principle
+/// keep-what-was-paid-for).
 /// Read in the order of their places through the index kept of the records, with no sort.
 pub fn lettings_on(records: &Records) -> Vec<&Pause> {
     records.with_index(|index, _, _| {
@@ -2653,6 +2673,7 @@ impl<'a> Walk<'a> {
     fn stopping(&self, run: &RunView<'a>) -> Option<(CellId, BlockId, Seq)> {
         let place = self.flow.place(&run.started.cell)?;
         let paused = self.paused();
+        let stopped = |j: usize, because: &[Cause]| self.stopped_at(j, because, None).is_some();
         (0..place).filter(|&j| self.applies(j)).find_map(|j| {
             let cell = &self.flow.cells()[j];
             if self.ix().open().any(|r| r.started.cell == cell.id) {
@@ -2666,7 +2687,8 @@ impl<'a> Walk<'a> {
             let held = !self.unmet(j).0.is_empty()
                 || self.held_up_to(j)
                 || self.at_limit(cell, &because).is_some()
-                || (paused && !self.for_a_note(j, &because, None));
+                || (paused && !self.for_a_note(j, &because, None))
+                || stopped(j, &because);
             // The latest version of the block that the cell did not write itself: what the owner turned to it by.
             let b = self.ix().block(&block)?;
             let version = (0..b.count())
@@ -2684,9 +2706,9 @@ impl<'a> Walk<'a> {
     /// first run, after the version the cell consumed, and before `before`. A cell with no record and one with a record
     /// so both count it until a run of it finishes, whatever runs were abandoned since. A cell no run of which has
     /// started has not run, and answers no one: a work added paused begins nothing. Of the owner's messages to the
-    /// cell's line, one that a run of the cell that began during the pause that stands, and finished, was given counts
-    /// no more: such a run replied to it before its return was taken, and the line does what it asks once the work is
-    /// let on (decision a-paused-work-holds-an-answer-and-answers-messages).
+    /// cell's line, one that a run of the cell that began while what holds the work back now held it, and finished, was
+    /// given counts no more: such a run replied to it before its return was taken, and the line does what it asks once
+    /// the work goes on (decision a-held-back-work-holds-an-answer-and-answers-messages).
     fn for_a_note(&self, i: usize, because: &[Cause], before: Option<Seq>) -> bool {
         let cell = &self.flow.cells()[i];
         let earlier = |at: Seq| before.is_none_or(|before| at < before);
@@ -2702,14 +2724,15 @@ impl<'a> Walk<'a> {
                 _ => return false,
             },
         };
-        // The latest version of the owner's messages a run of the cell that began during the pause that stands and
-        // finished was given: the driver takes the return of such a run only once the line replied to what it was given.
-        // A run that ended asking for calls, as for the `conversation` that replies, was taken before any reply.
-        let paused_since = self.ix().paused_since();
+        // The latest version of the owner's messages a run of the cell that began while what holds the work back now
+        // held it, and finished, was given: the driver takes the return of such a run only once the line replied to
+        // what it was given. A run that ended asking for calls, as for the `conversation` that replies, was taken
+        // before any reply.
+        let held_back_since = self.held_back_since();
         let answered = |block: &BlockId| {
             (self.ix().finished_of(&cell.id).rev())
                 .take_while(|f| f.run.started.at > since)
-                .filter(|f| earlier(f.finish.at) && began_while_paused(paused_since, f.run.started.at))
+                .filter(|f| earlier(f.finish.at) && began_while_held_back(held_back_since, f.run.started.at))
                 .filter(|f| self.ix().halts_of(f.run.started.run).next().is_none())
                 .filter_map(|f| self.ix().told(&f.run, block))
                 .max()
@@ -2743,9 +2766,84 @@ impl<'a> Walk<'a> {
         })
     }
 
-    /// Whether the work is paused: the latest of its pauses and lettings on is a pause.
+    /// Whether the work is paused: the latest of its pauses and lettings on that bears on it now ([`Pause::counts`])
+    /// is a pause.
     fn paused(&self) -> bool {
-        self.ix().latest_pause().is_some_and(|p| p.paused)
+        self.ix().pauses_back().find(|p| p.counts()).is_some_and(|p| p.paused)
+    }
+
+    /// The value of the block whose source holds back the work's rounds, where it holds them back: its value now is
+    /// not its default ([`crate::Outsiders::holds_rounds`]). None where the flow has no such block, or its value now is
+    /// its default.
+    fn stop_value(&self) -> Option<&str> {
+        let (block, default) = self.flow.holds_rounds()?;
+        let value = self.value_now(block)?;
+        (Some(value) != default).then_some(value)
+    }
+
+    /// Where the block whose source holds back the work's rounds came to hold them back as it does now: its versions,
+    /// and the position of the first of those, read back from the latest, whose value is not its default. None where
+    /// the flow has no such block, or it lets the rounds go on now ([`Walk::stop_value`]).
+    fn came_to_stop(&self) -> Option<(Versions<'a>, usize)> {
+        let (block, default) = self.flow.holds_rounds()?;
+        let versions = self.ix().block(block)?;
+        let stops = |k: usize| (self.ix().raw(versions, k).value).is_some_and(|value| Some(value) != default);
+        let mut first = versions.count();
+        while first > 0 && stops(first - 1) {
+            first -= 1;
+        }
+        (first < versions.count()).then_some((versions, first))
+    }
+
+    /// Where the work came to be held back as it is now ([`held_back_since`]): the earlier of where the stretch of
+    /// pauses that holds it began and where the block whose source holds back its rounds came to hold them back.
+    fn held_back_since(&self) -> Option<Seq> {
+        let stopped = (self.came_to_stop()).map(|(versions, first)| self.ix().raw(versions, first).at);
+        [self.ix().paused_since(), stopped].into_iter().flatten().min()
+    }
+
+    /// The value that holds back the run of the cell at this place for these reasons ([`Walk::stop_value`]), where it
+    /// does: the run is no note a person made nor the owner's words to the cell, read before the place `before` (now
+    /// where `None`), nor of a cell that takes the turn of a work that stood in its project's queue to check and merge
+    /// as the value came to hold it back ([`Walk::queued_as_stopped`]), and the cell is an agent's, or the work has
+    /// begun no round of a cell that takes a slot.
+    fn stopped_at(&self, i: usize, because: &[Cause], before: Option<Seq>) -> Option<&str> {
+        let value = self.stop_value()?;
+        if self.for_a_note(i, because, before) {
+            return None;
+        }
+        let cell = &self.flow.cells()[i];
+        // A work already in its project's queue to check and merge finishes there: a cell that takes the turn still
+        // begins.
+        if cell.turn && self.queued_as_stopped() {
+            return None;
+        }
+        (cell.agent || !self.has_begun()).then_some(value)
+    }
+
+    /// Whether the work stood in its project's queue to check and merge as the block whose source holds back its rounds
+    /// came to hold them back: on the records before the first of the versions that hold them back now, after one that
+    /// let them go on since the latest reopen, the walk stood where a hold of the turn or a wait for it goes on. False
+    /// where the block lets the rounds go on, or never did since the latest reopen: a work that never ran was in no
+    /// queue.
+    fn queued_as_stopped(&self) -> bool {
+        let Some((versions, first)) = self.came_to_stop().filter(|&(_, first)| first > 0) else {
+            return false;
+        };
+        let ran = self.ix().raw(versions, first - 1).at;
+        let records = self.ix().records();
+        if (self.ix().last_read(&records.reopens, |at| *at)).is_some_and(|reopen| *reopen > ran) {
+            return false;
+        }
+        let stopped = self.ix().raw(versions, first).at;
+        stays_before(self.flow, records, Some(stopped), Stay::Want)
+    }
+
+    /// Whether a round of a cell that takes a slot began, of any run of the work.
+    fn has_begun(&self) -> bool {
+        (self.flow.cells().iter())
+            .filter(|cell| cell.slot)
+            .any(|cell| self.ix().runs_of(&cell.id).any(|run| run.began > 0))
     }
 
     /// Whether the engine paused the work since the run's last round, which has ended, began, and the work was not let

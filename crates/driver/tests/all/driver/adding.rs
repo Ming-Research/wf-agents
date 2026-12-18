@@ -214,8 +214,12 @@ fn a_first_write_the_flow_does_not_allow_is_refused_and_nothing_changes() {
     assert_eq!(h.add(new_item("b", &[], "judged")), (ItemNumber(6), WorkNumber(6)));
 }
 
+// A work whose item is added outside the running scope begins nothing and is not paused: its first entry says that its
+// item is outside the scope, the block of what it waits for comes next, and what people wrote follows, in order. Fails
+// where a work added is paused, where its block of whether it runs is not its first entry, or where it begins.
 #[test]
-fn the_work_is_paused_from_its_first_entry_and_holds_its_dependencies_block_and_the_first_writes() {
+fn a_work_added_outside_the_scope_begins_nothing_and_holds_its_blocks_of_running_and_dependencies_and_the_first_writes()
+{
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "judged"));
     let new = NewItem {
@@ -223,33 +227,25 @@ fn the_work_is_paused_from_its_first_entry_and_holds_its_dependencies_block_and_
         ..new_item("b", &[a], "judged")
     };
     let (_, wb) = h.add(new);
-    // Nothing is to be done for a work added paused.
+    // Nothing is to be done for a work outside the running scope.
     assert_eq!(h.d().pending(), vec![]);
     for (work, deps) in [(wa, MERGED), (wb, WAITING)] {
         let kept = h.d().work(work).expect("the work is there");
         let r = &kept.work.records;
         assert!(r.started.is_empty() && r.rounds.is_empty(), "work {} began", work.0);
-        let first = (r.pauses.first()).expect("the work has a pause");
-        assert!(first.paused, "the first pause is a letting on");
-        // The pause is the first entry, the dependencies block the next.
-        assert!(r.pauses.iter().all(|p| p.paused), "work {} was let on", work.0);
-        let earliest = (r.written.iter().map(|w| w.at))
-            .chain(r.pauses.iter().map(|p| p.at))
-            .min();
-        assert_eq!(
-            earliest,
-            Some(first.at),
-            "the pause is not the first entry of work {}",
-            work.0
-        );
-        let deps_write = (r.written.first()).expect("a write");
+        assert!(r.pauses.is_empty(), "work {} was paused", work.0);
+        // Whether it runs is the first entry, the dependencies block the next.
+        let (running, deps_write) = (&r.written[0], &r.written[1]);
+        assert_eq!(running.block, block(driver::RUNNING));
+        assert_eq!(running.by, Outsider::Outside);
+        assert_eq!(running.value.as_deref(), Some(driver::OUT));
         assert_eq!(deps_write.block, block("deps"));
         assert_eq!(deps_write.by, Outsider::Outside);
         assert_eq!(deps_write.value.as_deref(), Some(deps));
         assert_eq!(h.dependencies(work).as_deref(), Some(deps));
-        // With nothing written that runs its first cell, nothing is to be done, and its own pause holds it: the work
-        // waits at the merge for a new version of what runs it, which its owner may write; with the request written,
-        // it waits before its first cell for its dependencies.
+        // With nothing written that runs its first cell, nothing is to be done: the work waits at the merge for a new
+        // version of what runs it, which its owner may write; with the request written, it waits before its first cell
+        // for its dependencies.
         if deps == MERGED {
             assert_eq!(h.decision(work), waits_for_what_runs_the_merge());
         } else {
@@ -279,7 +275,11 @@ fn a_work_added_takes_what_people_write_and_begins_only_once_let_on() {
     let request = last_written(&h, w);
     assert_eq!(h.on(w, wrote("opinions", Outsider::Person, None)), vec![]);
     let opinions = last_written(&h, w);
-    assert!(matches!(h.decision(w), Decision::Paused { .. }));
+    assert!(
+        matches!(h.decision(w), Decision::Stopped { ref value, .. } if value == driver::OUT),
+        "{:?}",
+        h.decision(w)
+    );
     let todos = h.let_on(w);
     let (run, ..) = h.round(w);
     assert_eq!(
@@ -294,7 +294,7 @@ fn a_work_added_takes_what_people_write_and_begins_only_once_let_on() {
             },
         }]
     );
-    // Its first run starts from what people wrote while it was paused.
+    // Its first run starts from what people wrote while its item was outside the running scope.
     let kept = h.d().work(w).expect("the work is there");
     let started = (kept.work.records.started.iter())
         .find(|s| s.run == run)
@@ -313,7 +313,7 @@ fn held(db: &Db) -> (Vec<store::Item>, Vec<store::WorkHead>) {
 }
 
 #[test]
-fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_work_never_runs_unpaused() {
+fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_work_never_runs_outside_the_scope() {
     // How many calls of the store an add makes.
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "short"));
@@ -349,7 +349,11 @@ fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_wo
             let outcome = h.try_add(now, new.clone());
             assert!(h.failed() || h.dead(), "the store was never cut short at the call {at}");
             let todos = h.reopen();
-            assert_eq!(todos, vec![], "a work added paused has something to do");
+            assert_eq!(
+                todos,
+                vec![],
+                "a work added outside the running scope has something to do"
+            );
             let after = held(&h.db);
             if matches!(outcome, Outcome::Stopped { kept: true }) {
                 assert_ne!(
@@ -376,45 +380,23 @@ fn an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_wo
             let w = WorkNumber(5);
             assert_eq!(h.decision(w), waits_for_dependencies("write"));
             assert_eq!(h.dependencies(w).as_deref(), Some(WAITING));
-            assert!(decide::paused(&h.d().work(w).expect("the work is there").work.records));
             let kept = h.d().work(w).expect("the work is there");
+            assert_eq!(
+                decide::stop_value(&kept.flow.flow, &kept.work.records).as_deref(),
+                Some(driver::OUT)
+            );
             let people = (kept.work.records.written.iter())
                 .filter(|x| x.by == Outsider::Person)
                 .count();
             assert_eq!(people, 1, "the first write is not kept with the work");
-            assert!(kept.work.records.started.is_empty(), "the work ran though never let on");
+            assert!(
+                kept.work.records.started.is_empty(),
+                "the work ran though its item was never opened"
+            );
         }
     }
     assert!(
         nones > 0 && wholes > 0,
         "the cuts left none {nones} times and all {wholes} times"
     );
-}
-
-// The owner may say, as an item is added paused, why and the items its pause waits for: the work's first pause keeps
-// them, each once in the order of their numbers; an item the driver has none of, or no item at all but an existing
-// one, is refused, and the refusal changes nothing.
-#[test]
-fn an_item_is_added_paused_with_its_reason_and_the_items_the_pause_waits_for() {
-    let mut h = H::new();
-    let (a, _) = h.add(new_item("a", &[], "plain"));
-    let (b, _) = h.add(new_item("b", &[], "plain"));
-    let (_, wc) = h.add(NewItem {
-        why: Some("after a and b".to_string()),
-        waits_for: vec![b, a, b],
-        ..new_item("c", &[], "plain")
-    });
-    let kept = h.d().work(wc).expect("the work is there");
-    let pause = decide::pause(&kept.work.records).expect("the work is paused");
-    assert_eq!(
-        (pause.by, pause.why.as_deref(), pause.waits_for.clone()),
-        (Pauser::Person, Some("after a and b"), vec![a.0, b.0])
-    );
-    let nowhere = NewItem {
-        waits_for: vec![ItemNumber(9)],
-        ..new_item("d", &[], "plain")
-    };
-    let nowhere = h.in_place(nowhere);
-    let failed = h.refused(|d, now| d.add(now, nowhere, &work::Actor::Owner).map(|_| ()));
-    assert_eq!(failed, Failed::NoSuchItem(ItemNumber(9)));
 }

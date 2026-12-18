@@ -29,13 +29,7 @@ fn a_work_taken_at_a_time_set_back_stays_one_that_is_read_from_a_time_on() {
     assert!(ordered(&h, a));
     let last = *times(&h, a).last().expect("the work has a moment");
     let back = Time(last.0 - HOUR);
-    let pause = Event::Paused {
-        by: Pauser::Person,
-        why: None,
-        waits_for: Vec::new(),
-        batch: None,
-        waits_on_owner: false,
-    };
+    let pause = engine_pause("A round of another work failed.");
     assert!(matches!(h.try_on(back, a, pause), Outcome::Done(_)));
     assert!(matches!(
         h.try_on(Time(back.0 + 1), a, Event::Resumed),

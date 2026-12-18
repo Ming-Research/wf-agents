@@ -361,6 +361,7 @@ fn architect() -> Compiled {
             "owner_waits",
             "session",
             "start",
+            "running",
             "talks",
             "tree",
             "conversation",

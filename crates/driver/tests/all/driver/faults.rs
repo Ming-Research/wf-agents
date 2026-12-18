@@ -45,6 +45,7 @@ fn has() -> Has {
             DEPENDENCIES,
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",
@@ -188,14 +189,14 @@ fn a_cells_handed_in_that_gives_no_words_is_refused_with_a_fault_on_the_file_tha
     }
 }
 
-// A line's owner messages turn to the line, and give the header a message has while the work is paused and once the
+// A line's owner messages turn to the line, and give the header a message has while the work is held back and once the
 // line replied, which its other agents' messages, which do not turn to it, need not: where the owner messages' file
-// gives none for a paused work, each line's of them is refused, a fault on that file. Fails where the texts of a block
-// that turns to its cells are not required, or are required of every block of the source.
+// gives none for a held back work, each line's of them is refused, a fault on that file. Fails where the texts of a
+// block that turns to its cells are not required, or are required of every block of the source.
 #[test]
-fn a_lines_owner_messages_that_give_no_header_for_a_paused_work_are_refused_with_a_fault_on_the_file_that_holds_them() {
+fn a_lines_owner_messages_that_give_no_header_for_a_held_back_work_are_refused_with_a_fault_on_their_file() {
     let dir = copied();
-    without(dir.path(), "data/of_a_line/owner_messages.toml", "paused = ");
+    without(dir.path(), "data/of_a_line/owner_messages.toml", "held_back = ");
     let lacking = lacking(dir.path());
     let blocks = [
         "code_reviewer_owner_messages",
@@ -208,7 +209,7 @@ fn a_lines_owner_messages_that_give_no_header_for_a_paused_work_are_refused_with
     for ((file, block, keys), expected) in lacking.iter().zip(blocks) {
         assert!(file.ends_with("data/of_a_line/owner_messages.toml"), "{file}");
         assert_eq!(block, expected);
-        assert_eq!(keys, &["paused".to_string()]);
+        assert_eq!(keys, &["held_back".to_string()]);
     }
 }
 
@@ -356,57 +357,6 @@ fn emptied_in(text: &str, table: &str, key: &str) -> String {
 // and left out of the driver's list fails here. The flow is compiled once, with the file as it is; each emptied file is
 // read into the flow's words as the compiler reads the file, by its shape alone, so that a key costs no compile of the
 // whole flow.
-#[test]
-fn a_flow_kept_before_owner_wait_withdrawal_passes_the_driver_startup_checks() {
-    let flows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let mut source = flow::read(&flows.join("engineer")).unwrap();
-    let act = source.files.get_mut("../agents/tools/act.toml").unwrap();
-    *act = act
-        .lines()
-        .filter(|line| !line.starts_with("withdraw_owner_wait = ") && !line.starts_with("owner_wait_reference = "))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let waits = source.files.get_mut(&flow::waits_file()).unwrap();
-    *waits = waits
-        .lines()
-        .filter(|line| {
-            ![
-                "owner_wait_changed",
-                "cannot_withdraw_owner_wait",
-                "cannot_release_owner_pause",
-            ]
-            .iter()
-            .any(|key| line.starts_with(&format!("{key} = ")))
-        })
-        .map(|line| format!("{line}\n"))
-        .collect();
-    let compiled = flow::compile(&source, &has()).unwrap();
-    assert_eq!(driver::faults(&compiled), Vec::<String>::new());
-    flow::agents::keep_owner_wait_compatibility(&mut source).unwrap();
-    let path = "../agents/compat/owner-wait.toml";
-    let kept = flow::compile(&source, &has()).unwrap();
-    assert!(kept.files.iter().any(|(file, _)| file == path));
-    assert!(
-        kept.waits
-            .refused_why
-            .owner_wait_texts()
-            .iter()
-            .all(|(_, text)| text.is_some())
-    );
-    source
-        .files
-        .get_mut(path)
-        .unwrap()
-        .push_str("unknown_word = \"typo\"\n");
-    let refused = flow::compile(&source, &has()).unwrap_err();
-    assert!(
-        refused
-            .iter()
-            .any(|fault| fault.file == path && fault.field == "unknown_word"),
-        "{refused:?}"
-    );
-}
-
 #[test]
 fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
     let tables = ["refused_from", "refused_why", "stray_todo", "stray_why", "observed"];
@@ -645,7 +595,7 @@ fn each_refusal_is_told_by_a_clause_of_the_repository_s_words_that_says_what_it_
         (Refused::NotPaused, &["not paused", "changes nothing"]),
         (
             Refused::HasEnded(End::Cancelled),
-            &["cancelled", "reopening it pauses it again"],
+            &["cancelled", "reopen it to run it again"],
         ),
         (Refused::HasEnded(End::Merged), &["has merged", "no cell reads"]),
         (

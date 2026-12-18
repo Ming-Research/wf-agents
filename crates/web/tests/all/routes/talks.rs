@@ -325,15 +325,7 @@ async fn a_start_choice_kept_paused_stays_protected_after_two_concurrent_request
     }))
     .unwrap();
     driver
-        .happened(
-            work::Time(START),
-            number,
-            engine::Event::AskedAtPause {
-                question,
-                replaces: None,
-                by: work::Actor::Owner,
-            },
-        )
+        .happened(work::Time(START), number, engine::Event::AskedInTalk { question })
         .unwrap();
     drop(driver);
     let file = dir.path().join("store.sqlite");

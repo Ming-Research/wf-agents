@@ -17,6 +17,7 @@ import { cellRunState, pulses } from '../works/state-marks';
 import {
   BAR_WORDS,
   CANCELLED_WHY,
+  ENDS_WORDS,
   LOT_WORDS,
   NEW_WORD,
   PART_WORDS,
@@ -33,9 +34,9 @@ import {
 } from '../works/words';
 import type {
   Act,
-  Actor,
   CellNow,
   Item,
+  ItemChanges,
   Items,
   NewTalkMessage,
   Now,
@@ -66,7 +67,20 @@ afterEach(() => {
   document.body.innerHTML = '';
   localStorage.clear();
   vi.restoreAllMocks();
+  changed.length = 0;
 });
+
+/// The changes of items the panels drawn by `draw` sent, each answered as made.
+const changed: ItemChanges[] = [];
+
+/// The interface, but for the changes of items, which are kept in `changed`.
+const CHANGING: Source = {
+  ...INTERFACE,
+  changeItems: (changes) => {
+    changed.push(changes);
+    return Promise.resolve({ changed: changes.changes.map(() => true) });
+  },
+};
 
 const ITEMS = fixtureItems();
 
@@ -180,16 +194,18 @@ function draw(
   const r = root;
   act(() =>
     r.render(
-      <ItemTitlesProvider items={read}>
-        <ItemPanel
-          item={item}
-          page={page === undefined ? (asEngineer ? engineer(pageOf(item)) : pageOf(item)) : page}
-          act={send}
-          loadTalk={talk.loadTalk}
-          sayInTalk={talk.sayInTalk}
-          onTitle={() => undefined}
-        />
-      </ItemTitlesProvider>,
+      <SourceContext.Provider value={CHANGING}>
+        <ItemTitlesProvider items={read}>
+          <ItemPanel
+            item={item}
+            page={page === undefined ? (asEngineer ? engineer(pageOf(item)) : pageOf(item)) : page}
+            act={send}
+            loadTalk={talk.loadTalk}
+            sayInTalk={talk.sayInTalk}
+            onTitle={() => undefined}
+          />
+        </ItemTitlesProvider>
+      </SourceContext.Provider>,
     ),
   );
   return container;
@@ -337,31 +353,21 @@ describe('the panel of the item selected', () => {
     // The cell it is stopped at is filled in the stop's red in its strip, as on its card.
     const marks = [...el.querySelectorAll<HTMLElement>('.cw-item > .status-line .strip .state-mark')];
     expect(marks.filter((m) => m.style.background === 'var(--red)')).toHaveLength(1);
-    const pressed = text(el, '.cw-acts [aria-pressed="true"]');
-    expect(pressed).toEqual(['Start']);
+    // No control of the window but the card lets the pause off.
+    expect(text(el, '.cw-acts [aria-pressed="true"]')).toEqual([]);
     act(() => (card.querySelector('button') as HTMLButtonElement).click());
     expect(sent).toEqual([[4, { kind: 'resume' }]]);
     expect(card.querySelector('button')?.textContent).toBe('Resume');
   });
 
-  it('lifts a pause by a session or an architect with the work pause switch', async () => {
-    const actors: Actor[] = [
-      { Session: 'reviewer' },
-      { Architect: { project: 'wf-agents', work: 1, run: 2, call: 3 } },
-    ];
-    for (const actor of actors) {
-      const item = itemOf(12);
-      const work = { ...item.work, state: 'paused' as const, paused: 'owner' as const, pausedBy: actor };
-      const sent: Sent = [];
-      const el = draw({ ...item, work }, answered(sent));
-      const control = el.querySelector('.cw-acts [role="group"]');
-      const start = control?.querySelector<HTMLButtonElement>('button');
-      expect(control?.getAttribute('aria-label')).toBe('Work pause');
-      expect(text(el, '.cw-acts [aria-pressed="true"]')).toEqual(['Pause']);
-      expect(start?.title).toBe('Lift the pause and let the work go on');
-      await act(async () => start?.click());
-      expect(sent).toEqual([[12, { kind: 'resume' }]]);
-    }
+  it("says on the card of the engine's pause of a work that only delivers that letting it on can mark its item delivered, and nothing of it for another work", () => {
+    const i = itemOf(4);
+    const delivers = (w: Wait): Wait => (w.ends.kind === 'resume' ? { ...w, ends: { kind: 'resume', canDeliver: true } } : w);
+    const el = draw({ ...i, work: keyed({ ...i.work, waits: i.work.waits?.map(delivers) }) }, answered([]));
+    const card = () => el.querySelector('[data-wait="pause"]') as HTMLElement;
+    expect(text(card(), '.cw-stop-do')).toEqual([ENDS_WORDS.resume.delivery]);
+    draw(4, answered([]));
+    expect(text(card(), '.cw-stop-do')).toEqual([]);
   });
 
   it("shows the work's cells in the works page's strip, one mark per cell in the flow's order, each by its state", () => {
@@ -467,16 +473,9 @@ describe('the panel of the item selected', () => {
     ]);
   });
 
-  it('pauses a work that goes on, starts one that is paused, and cancels one once the owner confirms and says why', async () => {
+  it('cancels a work once the owner confirms and says why', async () => {
     const sent: Sent = [];
-    const el = draw(2, answered(sent));
-    await act(async () => button(el, 'Pause').click());
-    expect(sent).toEqual([[2, { kind: 'pause' }]]);
-
-    draw(3, answered(sent));
-    // Pressing the choice already pressed sends nothing.
-    await act(async () => button(el, 'Pause').click());
-    await act(async () => button(el, 'Start').click());
+    const el = draw(3, answered(sent));
     // Cancel asks first, with the page's own question: once let go, and once confirmed.
     await act(async () => button(el, 'Cancel').click());
     expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Cancel this work?');
@@ -487,10 +486,48 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Cancel the work').disabled).toBe(true);
     type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, ' Joined into #3 ');
     await act(async () => button(el, 'Cancel the work').click());
-    expect(sent.slice(1)).toEqual([
-      [3, { kind: 'resume' }],
-      [3, { kind: 'cancel', why: 'Joined into #3' }],
-    ]);
+    expect(sent).toEqual([[3, { kind: 'cancel', why: 'Joined into #3' }]]);
+  });
+
+  // Reference: decision a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold. The owner puts an
+  // item on hold, and takes its own hold off, from its window, each for a reason kept with the change, the hold's
+  // reason said on the work's line while it holds the work. An item held by the holds of every item that depends on it
+  // names the item it is on hold with, and offers no Unhold, which is that item's; a project's root is never put on
+  // hold. Fails where a hold is sent without a reason, an inherited hold offers Unhold or names no item, or a root
+  // offers Hold.
+  it('puts an item on hold and takes its own hold off, each for a reason, and names the item a hold it shares is on', async () => {
+    const i = itemOf(2);
+    const el = draw(i, answered([]));
+    expect(button(el, 'Unhold')).toBeUndefined();
+    await act(async () => button(el, 'Hold').click());
+    expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Put this item on hold?');
+    // Before it is made, the hold says it reaches the items only held items depend on, more than its name says.
+    expect(el.querySelector('.cw-acts .cw-cancel')?.textContent).toContain('only held items depend on are put on hold with it');
+    expect(button(el, 'Put on hold').disabled).toBe(true);
+    type(el.querySelector('.cw-acts .cw-cancel textarea') as HTMLTextAreaElement, ' Wait for the review ');
+    await act(async () => button(el, 'Put on hold').click());
+    expect(changed).toEqual([{ why: 'Wait for the review', changes: [{ kind: 'hold', item: 2, why: 'Wait for the review' }] }]);
+
+    const on: Now = { kind: 'onHold', at: 'implement', ran: true };
+    const own: Item = { ...i, hold: { from: 2, reason: 'Wait for the review' }, work: keyed({ ...i.work, now: on, waits: [] }) };
+    draw(own, answered([]));
+    expect(lines(el)[1]).toMatch(/^On hold implement .*Wait for the review/);
+    expect(button(el, 'Hold')).toBeUndefined();
+    await act(async () => button(el, 'Unhold').click());
+    expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Take this item off hold?');
+    type(el.querySelector('.cw-acts .cw-cancel textarea') as HTMLTextAreaElement, 'The review is done');
+    await act(async () => button(el, 'Take off hold').click());
+    expect(changed.slice(1)).toEqual([{ why: 'The review is done', changes: [{ kind: 'unhold', item: 2 }] }]);
+
+    draw({ ...own, hold: { from: 7, reason: 'Not this week' } }, answered([]));
+    expect(lines(el)[1]).toMatch(/^On hold \(#7\) implement .*Not this week/);
+    expect(el.querySelector('.cw-item > .status-line [title^="On hold with #7"]')).not.toBeNull();
+    expect(button(el, 'Hold')).toBeUndefined();
+    expect(button(el, 'Unhold')).toBeUndefined();
+
+    draw({ ...i, work: { ...i.work, root: true } }, answered([]));
+    expect(button(el, 'Hold')).toBeUndefined();
+    expect(button(el, 'Cancel')).toBeDefined();
   });
 
   // Reference: principle typed-words-are-kept: why a work is to be cancelled is kept as it is typed, by the work, so
@@ -511,43 +548,28 @@ describe('the panel of the item selected', () => {
     expect((el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement).value).toBe('');
   });
 
-  // A pause written in a batch has no card of its own to let the work on by: whoever pressed the batch, the work's
-  // switch shows it paused and starts it, as the owner's own pause of the work is. A pause the engine wrote for a failure
-  // is let on by its card, and the switch does not show it. Fails where the switch ignores the batch.
-  it('shows a work paused in a batch as paused, whoever pressed it, and starts it with its own switch', async () => {
-    const sent: Sent = [];
-    const i = itemOf(2);
-    const batched: Item = { ...i, work: { ...i.work, paused: 'engine', batch: 1, waits: [] } };
-    const el = draw(batched, answered(sent));
-    await act(async () => button(el, 'Pause').click());
-    expect(sent).toEqual([]);
-    await act(async () => button(el, 'Start').click());
-    expect(sent).toEqual([[2, { kind: 'resume' }]]);
-
-    const alone: Item = { ...i, work: { ...i.work, paused: 'engine', batch: null, waits: [] } };
-    const el2 = draw(alone, answered(sent));
-    await act(async () => button(el2, 'Start').click());
-    expect(sent).toEqual([[2, { kind: 'resume' }]]);
-  });
-
   it('sends what the owner does once: its buttons wait while it is under way', async () => {
     const { sent, answers, send } = held();
     const el = draw(2, send);
-    act(() => button(el, 'Pause').click());
-    act(() => button(el, 'Pause').click());
-    expect(sent).toEqual([[2, { kind: 'pause' }]]);
-    expect(button(el, 'Cancel').disabled).toBe(true);
+    act(() => button(el, 'Cancel').click());
+    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, 'Joined into #3');
+    act(() => button(el, 'Cancel the work').click());
+    act(() => button(el, 'Cancel the work').click());
+    expect(sent).toEqual([[2, { kind: 'cancel', why: 'Joined into #3' }]]);
+    expect(button(el, 'Cancel the work').disabled).toBe(true);
     await act(async () => answers[0].yes());
-    expect(button(el, 'Cancel').disabled).toBe(false);
+    expect(el.querySelector('.cw-cancel')).toBeNull();
   });
 
   it('says why what the owner did was refused, under the item it was for and only there', async () => {
     const { answers, send } = held();
     const el = draw(2, send);
-    act(() => button(el, 'Pause').click());
+    act(() => button(el, 'Cancel').click());
+    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, 'Joined into #3');
+    act(() => button(el, 'Cancel the work').click());
     await act(async () => answers[0].no('The work has ended'));
     expect(text(el, '.cw-acts .failed')).toEqual(['The work has ended']);
-    expect(button(el, 'Cancel').disabled).toBe(false);
+    expect(button(el, 'Cancel the work').disabled).toBe(false);
     // Another item: nothing refused there.
     draw(5, send);
     expect(text(el, '.failed')).toEqual([]);
@@ -731,11 +753,10 @@ describe("the work's state line, one part for every state", () => {
     }
   });
 
-  it("says a round under way as running, in one line, with the work's pause named beside it and pressed on the switch", () => {
+  it("says a round under way as running, in one line, with the work's pause named beside it", () => {
     const el = at({ kind: 'round', cell: 'implement', run: 9, round: 2, since, at: null }, cellsAt('implement', 'running'), true);
     expect(lines(el)[1]).toBe('Running · Paused by someone who was not kept implement Implement W25');
     expect(noKeys(el)).toBe(true);
-    expect(text(el, '.cw-acts [aria-pressed="true"]')).toEqual(['Pause']);
   });
 
   it("says a call of a tool its agent asked for as waiting for that tool where it runs and how long, in the yellow of a call, and no raw input", () => {

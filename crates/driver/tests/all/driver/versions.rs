@@ -132,6 +132,7 @@ fn staged(table: &str, lines: &[&str], blocks: &[&str], cells: &[(&str, &str)]) 
         ("blocks/request.toml", "from = \"owner\"\n"),
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
+        RUNNING_BLOCK,
     ];
     parts.extend(lines.iter().chain(&blocks).map(|(path, text)| (path.as_str(), *text)));
     compiled(&flow, &parts, cells)
@@ -365,11 +366,6 @@ fn a_work_that_merged_stays_ended_on_its_version_when_a_cell_follows_its_last_an
     let todos = h.install(vec![followed()]);
     assert!(todos.is_empty(), "{todos:?}");
     assert_eq!(h.decision(work), Decision::Ended(End::Merged));
-    assert_eq!(
-        h.d().paused_together(),
-        driver::PausedTogether::default(),
-        "no work goes on"
-    );
     let kept = h.d().work(work).expect("the work is there");
     assert!(!kept.on.installed());
     assert_eq!(version_of(&h, work), version);
@@ -460,7 +456,7 @@ fn a_work_going_on_is_put_on_the_version_installed_its_runs_read_as_the_cells_th
     // The round under way is given again at the cell it is at now.
     let at = |t: &Todo| matches!(&t.effect, Effect::Round { cell, .. } if cell.as_str() == "T3");
     assert!(todos.iter().any(at), "{todos:?}");
-    h.lift_the_starts_pause();
+    h.open_what_the_start_closed();
     h.hands_in(work, &[("reviewed", None)]);
     // The new T2 has no record, and runs.
     assert_eq!(h.round(work).1, "T2");
@@ -816,7 +812,7 @@ fn a_datum_made_for_a_cell_follows_its_cell_through_the_renumbering_and_its_cond
     // The store keeps the datum as it was written.
     let stored = h.reader.load(work).expect("the work loads");
     assert!((stored.records.written.iter()).any(|w| w.block == BlockId::from("t2_handed_in")));
-    h.lift_the_starts_pause();
+    h.open_what_the_start_closed();
     h.hands_in(work, &[("text", None)]);
     // The check, which has no record, runs on the new text.
     assert_eq!(h.round(work).1, "T2");
@@ -837,7 +833,7 @@ fn a_work_moved_at_two_starts_reads_what_it_recorded_on_each_version_through_the
     h.hands_in(work, &[("text", None)]);
     assert_eq!(h.round(work).1, "T2");
     h.install(vec![renumbered()]);
-    h.lift_the_starts_pause();
+    h.open_what_the_start_closed();
     h.hands_in(work, &[("reviewed", None)]);
     // The check, new on the second version, runs at its T2.
     assert_eq!(h.round(work).1, "T2");
@@ -853,7 +849,7 @@ fn a_work_moved_at_two_starts_reads_what_it_recorded_on_each_version_through_the
     // The check's round under way is given again at the cell it is at now.
     let at = |t: &Todo| matches!(&t.effect, Effect::Round { cell, .. } if cell.as_str() == "T2");
     assert!(todos.iter().any(at), "{todos:?}");
-    h.lift_the_starts_pause();
+    h.open_what_the_start_closed();
     h.hands_in(work, &[("checked", None)]);
     // The proofing, new at T3, has no record and runs on what the check wrote.
     assert_eq!(h.round(work).1, "T3");
@@ -907,7 +903,7 @@ fn moved_to_the_renumbered_version() -> (H, WorkNumber) {
     h.hands_in(work, &[("text", None)]);
     assert_eq!(h.round(work).1, "T2");
     h.install(vec![renumbered()]);
-    h.lift_the_starts_pause();
+    h.open_what_the_start_closed();
     assert_eq!(ran_at(&h, work), ["T1", "T3"]);
     (h, work)
 }
@@ -927,7 +923,6 @@ fn a_save_the_store_did_not_take_leaves_a_moved_work_read_through_its_moves() {
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     let got = h
         .dm()
@@ -990,7 +985,6 @@ fn a_work_that_ended_on_an_earlier_version_before_it_was_let_go_of_is_asked_to_b
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     let got = h.refused(|d, now| d.happened(now, work, owner).map(drop));
     assert_eq!(refusal(got), engine::Refused::HasEnded(End::Cancelled));
@@ -999,7 +993,6 @@ fn a_work_that_ended_on_an_earlier_version_before_it_was_let_go_of_is_asked_to_b
         why: Some("The engine says.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     assert_eq!(h.on(work, engine), Vec::<Todo>::new());
     assert!(h.on(work, Event::Released).is_empty());
@@ -1167,7 +1160,7 @@ fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_
     let writes = |op: &Op| {
         matches!(
             op,
-            Op::Add | Op::Change | Op::Save | Op::PauseBatch | Op::EndRetiredPause | Op::PullClosing
+            Op::Add | Op::Change | Op::Save | Op::Scope | Op::EndRetiredPause | Op::PullClosing
         )
     };
     let cuts: Vec<usize> = (ops.iter().enumerate())

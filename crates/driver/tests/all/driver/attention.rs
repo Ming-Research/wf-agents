@@ -1,7 +1,8 @@
 //! What needs whoever plans the work (`driver::attention`): a work that ended, one that waits on the owner, one that is
-//! stalled, one that waits for items none of which is going on, and one the owner paused for items that have all ended,
-//! each since the time it came to stand so; never a work going on; the same lines, a restart between or not. The
-//! interface gives a line as new where it came to stand at or after the time it last read them, as these tests read it.
+//! stalled, and one that waits for items none of which is going on, each since the time it came to stand so; never a
+//! work going on, nor one its item's hold or the running scope holds back but for the questions it asked; the same
+//! lines, a restart between or not. The interface gives a line as new where it came to stand at or after the time it
+//! last read them, as these tests read it.
 
 use driver::attention::{Heed, Line, NotGoingOn, Stuck};
 use driver::{Asked, NewItem};
@@ -76,20 +77,10 @@ fn a_call_for_the_owner_comes_once_since_it_was_made_and_a_restart_adds_only_its
         vec![],
         "what was given is given again from the mark after it"
     );
-    // Opened again on a work going on, the driver paused it until the owner lets it on: that is given first.
+    // Opened again, the driver closed the running scope: a work outside it is no line, and the same lines stand.
     h.reopen();
-    let held = Line {
-        heed: Heed::Together {
-            by_owner: 0,
-            by_engine: 1,
-        },
-        since: Time(h.clock),
-    };
-    let mut lines = vec![held];
-    lines.extend(answer.lines.clone());
-    assert_eq!(since(&h, Some(&first.mark)).lines, lines);
-    // The lines are read from the records: once the work is let on, the driver gives the same lines to each mark.
-    h.lift_the_starts_pause();
+    assert_eq!(since(&h, Some(&first.mark)).lines, answer.lines);
+    h.open_what_the_start_closed();
     assert_eq!(since(&h, Some(&first.mark)).lines, answer.lines);
     assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![]);
     assert_eq!(
@@ -135,8 +126,11 @@ fn a_work_going_on_from_cell_to_cell_is_nothing_and_its_merge_is_a_line() {
     );
 }
 
+// The engine's pause of a work holds it once its round ends, and it is a line for a person since then; a person's
+// pause, which no one makes now and which records kept before may hold, stops nothing and is no line. Fails where a
+// person's pause holds the work, or where the engine's is no line.
 #[test]
-fn the_engine_pausing_a_work_for_its_reason_is_a_line_and_the_owner_pausing_one_is_not() {
+fn the_engine_pausing_a_work_for_its_reason_is_a_line_and_a_persons_pause_stops_nothing_and_is_not() {
     let mut h = H::new();
     let (_, by_engine) = h.add(new_item("a", &[], "plain"));
     let (_, by_owner) = h.add(new_item("b", &[], "plain"));
@@ -154,15 +148,18 @@ fn the_engine_pausing_a_work_for_its_reason_is_a_line_and_the_owner_pausing_one_
                 why,
                 waits_for: Vec::new(),
                 batch: None,
-                waits_on_owner: false,
             },
         );
         // Its round under way, the work goes on until the round ends.
         let heeds = heeds(&since(&h, Some(&mark)));
         assert!(!heeds.contains(&Heed::ForAPerson { work }), "{heeds:?}");
         h.hands_in(work, &[("text", None)]);
-        assert!(matches!(h.decision(work), Decision::Paused { .. }));
-        rested.push(Time(h.clock));
+        if by == Pauser::Engine {
+            assert!(matches!(h.decision(work), Decision::Paused { .. }));
+            rested.push(Time(h.clock));
+        } else {
+            assert_eq!(h.round(work).1, "merge", "a person's pause holds nothing");
+        }
     }
     assert_eq!(
         since(&h, Some(&mark)).lines,
@@ -257,6 +254,7 @@ fn a_work_waiting_for_an_item_added_after_its_own_is_a_line_as_one_waiting_for_a
     let (b, _) = h.add(new_item("b", &[], "short"));
     assert!(a < b);
     assert!(h.change(a, ItemChange::DependsOn(b)).0);
+    hold(&mut h, b);
     h.let_on(wa);
     assert_eq!(h.decision(wa), waits_for_dependencies("draft"));
     assert_eq!(
@@ -265,17 +263,24 @@ fn a_work_waiting_for_an_item_added_after_its_own_is_a_line_as_one_waiting_for_a
             work: wa,
             items: vec![NotGoingOn {
                 item: b,
-                why: Stuck::Paused
+                why: Stuck::OnHold
             }],
         })
     );
 }
 
+/// The owner puts the item on hold, which the driver must take.
+fn hold(h: &mut H, item: ItemNumber) {
+    assert!(h.change(item, ItemChange::Hold(Some("Not yet.".to_string()))).0);
+}
+
 #[test]
-fn a_work_waiting_for_an_item_nobody_lets_on_is_a_line_and_again_when_that_item_stops_again() {
+fn a_work_waiting_for_an_item_on_hold_is_a_line_and_again_when_that_item_stops_again() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
-    // Added paused, the work waits for the item from the start: the walk reaches the precondition before the pause.
+    hold(&mut h, a);
+    // Added outside the running scope, the work waits for the item from the start: the walk reaches the precondition
+    // before what holds it back.
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
     let waits = Time(h.clock);
     h.let_on(wb);
@@ -288,28 +293,20 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_a_line_and_again_when_that_item_
                 work: wb,
                 items: vec![NotGoingOn {
                     item: a,
-                    why: Stuck::Paused
+                    why: Stuck::OnHold
                 }],
             },
             since: waits,
         }]
     );
-    h.let_on(wa);
+    assert!(h.change(a, ItemChange::Hold(None)).0);
+    assert_eq!(h.round(wa).1, "draft");
     let going = since(&h, Some(&first.mark));
     assert_eq!(heeds(&going), vec![], "a work waiting for an item going on is no line");
-    h.on(
-        wa,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    // Its round under way, the item goes on until the round ends.
+    hold(&mut h, a);
+    // Its round under way, the item goes on until the round ends, which is sent back.
     assert_eq!(heeds(&since(&h, Some(&going.mark))), vec![]);
-    h.hands_in(wa, &[("plan", None)]);
+    h.returns(wa, hands_in(&[("merged", None)]));
     let stopped = Time(h.clock);
     let again = since(&h, Some(&going.mark));
     assert_eq!(
@@ -319,7 +316,7 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_a_line_and_again_when_that_item_
                 work: wb,
                 items: vec![NotGoingOn {
                     item: a,
-                    why: Stuck::Paused
+                    why: Stuck::OnHold
                 }],
             },
             since: stopped,
@@ -331,12 +328,13 @@ fn a_work_waiting_for_an_item_nobody_lets_on_is_a_line_and_again_when_that_item_
 #[test]
 fn a_started_work_waiting_where_it_stands_for_an_item_it_came_to_depend_on_is_a_line_as_one_not_begun_is() {
     let mut h = H::new();
-    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    hold(&mut h, a);
     let (b, wb) = h.add(new_item("b", &[], "judged"));
     h.let_on(wb);
     assert_eq!(h.round(wb).1, "write");
     assert!(h.change(b, ItemChange::DependsOn(a)).0);
-    // Its round ends as it would, the work waits at the cell it would run, and nobody lets the item on.
+    // Its round ends as it would, the work waits at the cell it would run, and the item stays on hold.
     let kept = h.d().work(wb).expect("the work is there");
     let came = proper(kept.flow, "write");
     h.returns(wb, came);
@@ -347,19 +345,20 @@ fn a_started_work_waiting_where_it_stands_for_an_item_it_came_to_depend_on_is_a_
             work: wb,
             items: vec![NotGoingOn {
                 item: a,
-                why: Stuck::Paused
+                why: Stuck::OnHold
             }],
         }]
     );
     // The item goes on, and the work waiting for it is a line no more.
-    h.let_on(wa);
+    assert!(h.change(a, ItemChange::Hold(None)).0);
     assert_eq!(heeds(&since(&h, None)), vec![]);
 }
 
 #[test]
-fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_nobody_lets_on_is_a_line_too() {
+fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_on_hold_is_a_line_too() {
     let mut h = H::new();
     let (a, _) = h.add(new_item("a", &[], "short"));
+    hold(&mut h, a);
     let (b, wb) = h.add(new_item("b", &[a], "short"));
     let (_, wc) = h.add(new_item("c", &[b], "judged"));
     h.let_on(wb);
@@ -372,7 +371,7 @@ fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_nobody_lets_on_is_a_lin
                 work: wb,
                 items: vec![NotGoingOn {
                     item: a,
-                    why: Stuck::Paused
+                    why: Stuck::OnHold
                 }],
             },
             Heed::ItemsNotGoingOn {
@@ -422,11 +421,12 @@ fn an_item_cancelled_lets_the_work_waiting_for_it_go_on_and_is_a_line_as_it_ends
 fn a_work_left_waiting_for_items_not_going_on_by_the_merge_of_one_is_a_line_since_that_merge() {
     let mut h = H::new();
     // The calls that add the items and let them on are checked after each by other tests, as at the work waiting for
-    // an item nobody lets on; here what follows is.
+    // an item on hold; here what follows is.
     h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "short"));
-    // Added paused and never let on, so that it stands still from before the mark.
+    // On hold from before the mark, so that it stands still.
     let (b, _) = h.add(new_item("b", &[], "short"));
+    hold(&mut h, b);
     let (_, ww) = h.add(new_item("w", &[a, b], "judged"));
     h.let_on(wa);
     h.let_on(ww);
@@ -443,7 +443,7 @@ fn a_work_left_waiting_for_items_not_going_on_by_the_merge_of_one_is_a_line_sinc
                     work: ww,
                     items: vec![NotGoingOn {
                         item: b,
-                        why: Stuck::Paused
+                        why: Stuck::OnHold
                     }],
                 },
                 since: merged,
@@ -463,11 +463,12 @@ fn a_work_left_waiting_for_items_not_going_on_by_the_merge_of_one_is_a_line_sinc
 fn a_work_left_waiting_for_items_not_going_on_by_the_cancel_of_one_is_a_line_since_that_cancel() {
     let mut h = H::new();
     // The calls that add the items and let them on are checked after each by other tests, as at the work waiting for
-    // an item nobody lets on; here what follows is.
+    // an item on hold; here what follows is.
     h.checking = false;
     let (a, wa) = h.add(new_item("a", &[], "short"));
-    // Added paused and never let on, so that it stands still from before the mark.
+    // On hold from before the mark, so that it stands still.
     let (b, _) = h.add(new_item("b", &[], "short"));
+    hold(&mut h, b);
     let (_, ww) = h.add(new_item("w", &[a, b], "judged"));
     h.let_on(wa);
     h.let_on(ww);
@@ -491,7 +492,7 @@ fn a_work_left_waiting_for_items_not_going_on_by_the_cancel_of_one_is_a_line_sin
                 work: ww,
                 items: vec![NotGoingOn {
                     item: b,
-                    why: Stuck::Paused
+                    why: Stuck::OnHold
                 }],
             },
             since: cancelled,
@@ -729,6 +730,7 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
     .to_string();
     if after_items {
         parts.push(DEPENDENCIES_BLOCK);
+        parts.push(RUNNING_BLOCK);
         parts.push(READY_TEST);
         write = write.replace(
             "effort = \"high\"",
@@ -1093,7 +1095,6 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
             why: Some("it spent more than it may".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     );
     assert!(matches!(h.decision(w), Decision::Wait { .. }), "{:?}", h.decision(w));
@@ -1104,222 +1105,6 @@ fn a_work_the_engine_paused_while_it_waits_for_a_tool_rests_for_a_person_from_th
             since: Time(h.clock),
         }]
     );
-}
-
-#[test]
-fn the_owners_pause_all_is_one_line_about_no_work_and_no_line_of_a_work_waiting_for_another() {
-    let mut h = H::new();
-    let (a, wa) = h.add(new_item("a", &[], "short"));
-    let (_, wb) = h.add(new_item("b", &[a], "judged"));
-    h.let_on(wa);
-    h.let_on(wb);
-    let mark = since(&h, None).mark;
-    h.pause_all();
-    let paused = Time(h.clock);
-    // The item waited for ends its round under way, and is held back by the pause of its work in the batch alone.
-    h.hands_in(wa, &[("plan", None)]);
-    let answer = since(&h, Some(&mark));
-    assert_eq!(
-        answer.lines,
-        vec![Line {
-            heed: Heed::Together {
-                by_owner: 2,
-                by_engine: 0
-            },
-            since: paused,
-        }]
-    );
-    assert_eq!(heeds(&since(&h, Some(&answer.mark))), vec![], "the pause is new once");
-    h.start_all();
-    h.pause_all();
-    assert_eq!(
-        heeds(&since(&h, Some(&answer.mark))),
-        vec![Heed::Together {
-            by_owner: 2,
-            by_engine: 0
-        }],
-        "a later pause is new again"
-    );
-}
-
-/// The heeds of the answer's lines that say a pause is over.
-fn over(answer: &Answer) -> Vec<Heed> {
-    (answer.lines.iter())
-        .map(|line| line.heed.clone())
-        .filter(|heed| matches!(heed, Heed::PauseOver { .. }))
-        .collect()
-}
-
-// The owner's pause that waited for items is a line once each has merged or been cancelled, since the time the last did:
-// not while one has not, not again from the mark after it, and not once the owner lets the work on.
-#[test]
-fn the_owners_pause_that_waited_for_items_is_a_line_once_each_has_ended_and_never_again_or_after_it_is_lifted() {
-    let mut h = H::new();
-    let (a, _) = h.add(new_item("a", &[], "plain"));
-    let (b, _) = h.add(new_item("b", &[], "plain"));
-    let (_, wc) = h.add(new_item("c", &[], "plain"));
-    h.on(
-        wc,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("after a and b".to_string()),
-            waits_for: vec![a.0, b.0],
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    let first = since(&h, None);
-    assert_eq!(over(&first), vec![], "nothing it waits for has ended");
-    h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
-    let one = since(&h, Some(&first.mark));
-    assert_eq!(over(&one), vec![], "one of the two has ended");
-    h.changes(vec![(b, Asked::Cancel)]).expect("b is cancelled");
-    let ended = Time(h.clock);
-    let both = since(&h, Some(&one.mark));
-    assert_eq!(
-        over(&both),
-        vec![Heed::PauseOver {
-            work: wc,
-            items: vec![a, b]
-        }]
-    );
-    let line = both
-        .lines
-        .iter()
-        .find(|line| matches!(line.heed, Heed::PauseOver { .. }));
-    assert_eq!(line.map(|line| line.since), Some(ended));
-    assert_eq!(over(&since(&h, Some(&both.mark))), vec![], "it is new once");
-    assert_eq!(
-        over(&since(&h, None)).len(),
-        1,
-        "with no mark, what stands now is given"
-    );
-    h.let_on(wc);
-    assert_eq!(over(&since(&h, None)), vec![], "let on, its pause waits for nothing");
-}
-
-// The owner's pause that waited for an item is a line once the item was ended as merged outside the engine, since the
-// time it was: the item an item done in a session is ended as is no open item, as a merge or a cancel leaves none.
-#[test]
-fn the_owners_pause_that_waited_for_an_item_is_a_line_once_it_is_merged_outside_the_engine_since_that_time() {
-    let mut h = H::new();
-    let (a, _) = h.add(new_item("a", &[], "plain"));
-    let (_, wb) = h.add(new_item("b", &[], "plain"));
-    h.on(
-        wb,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("after a".to_string()),
-            waits_for: vec![a.0],
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    let first = since(&h, None);
-    assert_eq!(over(&first), vec![], "a has not ended");
-    h.changes(vec![(a, Asked::MergedOutside(559))]).expect("a is ended");
-    let ended = Time(h.clock);
-    let answer = since(&h, Some(&first.mark));
-    assert_eq!(
-        over(&answer),
-        vec![Heed::PauseOver {
-            work: wb,
-            items: vec![a]
-        }]
-    );
-    let line = (answer.lines.iter()).find(|line| matches!(line.heed, Heed::PauseOver { .. }));
-    assert_eq!(line.map(|line| line.since), Some(ended));
-    assert_eq!(over(&since(&h, Some(&answer.mark))), vec![], "it is new once");
-}
-
-// A pause that is over is given again to the same mark after the driver is opened again: the line is read from the
-// records, since the time the item it waited for was cancelled.
-#[test]
-fn a_pause_that_is_over_is_given_again_to_the_same_mark_after_a_restart() {
-    let mut h = H::new();
-    let (a, _) = h.add(new_item("a", &[], "plain"));
-    let waiting: Vec<WorkNumber> = (0..3)
-        .map(|i| {
-            let (_, work) = h.add(new_item(&format!("item {i}"), &[], "plain"));
-            h.on(
-                work,
-                Event::Paused {
-                    by: Pauser::Person,
-                    why: None,
-                    waits_for: vec![a.0],
-                    batch: None,
-                    waits_on_owner: false,
-                },
-            );
-            work
-        })
-        .collect();
-    let mark = since(&h, None).mark;
-    h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
-    let works = |answer: &Answer| -> Vec<WorkNumber> {
-        over(answer)
-            .into_iter()
-            .filter_map(|heed| match heed {
-                Heed::PauseOver { work, .. } => Some(work),
-                _ => None,
-            })
-            .collect()
-    };
-    let first = since(&h, Some(&mark));
-    assert_eq!(works(&first), waiting);
-    h.restart();
-    let again = since(&h, Some(&mark));
-    assert_eq!(
-        again.lines, first.lines,
-        "the same mark gives the same lines after a restart"
-    );
-    assert_eq!(over(&since(&h, Some(&first.mark))), vec![]);
-}
-
-// A pause for items that have ended already is over as it is made: it is a line at once, as is a pause that names none
-// but is given again, which is no line.
-#[test]
-fn a_pause_for_items_that_ended_already_is_a_line_at_once_and_one_that_waits_for_none_is_not() {
-    let mut h = H::new();
-    let (a, _) = h.add(new_item("a", &[], "plain"));
-    let (_, wb) = h.add(new_item("b", &[], "plain"));
-    let (_, wc) = h.add(new_item("c", &[], "plain"));
-    h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
-    let mark = since(&h, None).mark;
-    h.on(
-        wb,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: vec![a.0],
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    let paused = Time(h.clock);
-    h.on(
-        wc,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("for a reason alone".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    let answer = since(&h, Some(&mark));
-    assert_eq!(
-        over(&answer),
-        vec![Heed::PauseOver {
-            work: wb,
-            items: vec![a]
-        }]
-    );
-    let line = answer
-        .lines
-        .iter()
-        .find(|line| matches!(line.heed, Heed::PauseOver { .. }));
-    assert_eq!(line.map(|line| line.since), Some(paused));
 }
 
 /// What a run of the CI said of each of these tests, `carry`/the name, for the check of a work in its round.
@@ -1592,7 +1377,6 @@ fn a_red_main_stands_when_the_work_waiting_for_it_is_paused_and_then_cancelled()
             why: None,
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     );
     assert!(is_red(&h), "the work that waits for main is paused");
@@ -2022,4 +1806,47 @@ fn an_account_the_engine_moved_to_is_a_move_and_no_line_and_one_the_owner_took_i
         1,
         "the owner's take adds no move of the engine's, and takes none away"
     );
+}
+
+/// The works the lines say wait for a person, in their order.
+fn for_a_person(h: &H) -> Vec<WorkNumber> {
+    (standing(h).into_iter())
+        .filter_map(|line| match line.heed {
+            Heed::ForAPerson { work } => Some(work),
+            _ => None,
+        })
+        .collect()
+}
+
+// A work its item's hold or the running scope holds back waits on no person and has no card for the owner: whoever
+// keeps the items lets it go on. A question it asked the owner is still a wait of its own, with its card, and makes
+// the work one that waits for a person. Fails where a work held back with nothing asked is a line or a card for a
+// person, or where a held work's question is left out.
+#[test]
+fn a_work_on_hold_or_outside_the_scope_waits_on_no_person_but_for_the_questions_it_asked() {
+    let mut h = H::with_slots(vec![plain(), super::happened::asking()], 2);
+    let (quiet_item, quiet) = h.add_let_on(new_item("quiet", &[], "plain"));
+    let (asked_item, asks) = h.add_let_on(new_item("asks", &[], "asking"));
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![super::happened::question("scope", true)];
+    h.returns(asks, came);
+    hold(&mut h, asked_item);
+    hold(&mut h, quiet_item);
+    assert_eq!(rounds(&h.returns(quiet, hands_in(&[("merged", None)]))), []);
+    assert_eq!(h.d().held(quiet), Some(decide::Holder::Stopped));
+    let cards = |h: &H, work: WorkNumber| -> Vec<String> {
+        (super::happened::waits_on_owner(h, work).into_iter())
+            .map(|wait| wait.why)
+            .collect()
+    };
+    assert_eq!(for_a_person(&h), [asks]);
+    assert_eq!(cards(&h, quiet), Vec::<String>::new());
+    assert_eq!(cards(&h, asks).len(), 1, "{:?}", cards(&h, asks));
+    // Off hold and then outside the running scope, the quiet work waits on no person either.
+    assert!(h.change(quiet_item, ItemChange::Hold(None)).0);
+    h.close(quiet_item);
+    assert_eq!(rounds(&h.returns(quiet, hands_in(&[("merged", None)]))), []);
+    assert_eq!(h.d().held(quiet), Some(decide::Holder::Stopped));
+    assert_eq!(for_a_person(&h), [asks]);
+    assert_eq!(cards(&h, quiet), Vec::<String>::new());
 }

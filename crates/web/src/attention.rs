@@ -1,24 +1,22 @@
 //! `GET /api/v1/attention`: what needs whoever plans the work, for the command `wf-agents wait`, as one answer to one
 //! request.
 //!
-//! What it gives is everything the owner's page shows as needing someone, read from the same items the page counts
-//! from ([`ItemsCache`]), so that the two never disagree: each thing a work waits on the owner for, as the page counts
-//! them in red, and each question of a work that has not ended the owner may answer ahead, as the page counts them in
+//! What it gives is everything the owner's page shows as needing someone, read from the same items the page counts from
+//! ([`ItemsCache`]), so that the two never disagree: each thing a work waits on the owner for, as the page counts them
+//! in red, and each question of a work that has not ended the owner may answer ahead, as the page counts them in
 //! orange; a work at fault, stalled, or whose state cannot be worked out, which the page marks stuck; and, from the
-//! records of every work ([`driver::attention`]), the works paused together, the wait every work shares, a project's red
-//! main (its tests, or a nightly workflow that failed), a nightly workflow that has not run on main as it usually does,
-//! and a pause of the owner's whose items have all ended. Beside them, what holds work back without anyone being
-//! asked: a project's turn to check and merge, held by a work whose round or call has been under way longer than
-//! [`Times::turn`] while other works wait for it; a round or call that has waited for a runner longer than
-//! [`Times::queued`]; a measurement that has waited for its turn on its machine longer than [`Times::machine`], read
-//! from the same summary the page draws the wait from, so that it is never one the page counts as waiting on the owner;
-//! slots of a project free while items of the project could be let on, as `wf-agents candidates` counts them, a line for
-//! each such project; the items that stand at a root, with no parent of their own project and on no flow whose items
-//! stand at one ([`driver::parentless`]), those that ended among them, in one line that holds at most [`ROOTS`] of them
-//! and says how many more there are; and a work the owner paused without
-//! saying why; and what the owner waits on the architect for: from the talks between the two ([`Talks`]), an item whose
-//! owner's words the architect has not answered, and, of a work that has not ended, the questions the owner may answer
-//! whose latest version has no remark of the architect's. Neither is the owner's to end, and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
+//! records of every work ([`driver::attention`]), the wait every work shares, a project's red main (its tests, or a
+//! nightly workflow that failed), and a nightly workflow that has not run on main as it usually does. Beside them, what
+//! holds work back without anyone being asked: a project's turn to check and merge, held by a work whose round or call
+//! has been under way longer than [`Times::turn`] while other works wait for it; a round or call that has waited for a
+//! runner longer than [`Times::queued`]; a measurement that has waited for its turn on its machine longer than
+//! [`Times::machine`], read from the same summary the page draws the wait from, so that it is never one the page counts
+//! as waiting on the owner; the items that stand at a root, with no parent of their own project and on no flow whose
+//! items stand at one ([`driver::parentless`]), those that ended among them, in one line that holds at most [`ROOTS`]
+//! of them and says how many more there are; and what the owner waits on the architect for: from the talks between the
+//! two ([`Talks`]), an item whose owner's words the architect has not answered, and, of a work that has not ended, the
+//! questions the owner may answer whose latest version has no remark of the architect's. Neither is the owner's to end,
+//! and the page counts neither. Two things are said once, as they come, and never again: a work that ended, and a work
 //! that came to wait for items none of which is going on.
 //! Beside them, what a project's architect asked the overseer and the overseer has not answered, from the overseer's
 //! messages ([`OverseerMessages`]): a line for each such project, which stands until the overseer answers or the
@@ -111,10 +109,6 @@ pub struct Attention {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Line {
-    /// Works stand paused in a batch, the earliest pressed at this time, by the owner's Pause all or by the engine as it
-    /// started with works going on, so many of each: none begins a round but to answer a person's words to its cell,
-    /// until the owner lets it on, which Start all does for them all. It is about no work.
-    Together { since: u64, by_owner: u64, by_engine: u64 },
     /// Work is waiting because this account reached an owner's usage ceiling.
     UsageCeiling {
         account: String,
@@ -242,32 +236,6 @@ pub enum Line {
     },
     /// The owner may answer these questions of the work ahead, as the page counts them, since the oldest was asked.
     Ahead { of: Of, since: u64, questions: Vec<Asked> },
-    /// The owner's pause of the work waited for these items to merge or be cancelled, and each has: the work is paused
-    /// still, and only the owner lets it on. `now` is the pause, which has the reason it was made for.
-    PauseOver {
-        of: Of,
-        since: u64,
-        items: Vec<u64>,
-        now: Now,
-    },
-    /// A person paused the work, at this time, and said no reason. `actor` is who paused it, where it was kept; `now` is
-    /// what the work does now, which may be a round under way.
-    Unexplained {
-        of: Of,
-        since: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        actor: Option<work::Actor>,
-        now: Now,
-    },
-    /// Of so many slots of the project, so many are free, while so many items of the project could be let on, the first
-    /// of them since this time.
-    Slots {
-        since: u64,
-        project: String,
-        slots: u64,
-        free: u64,
-        items: usize,
-    },
     /// These items stand at a root, with no parent of their own project, and are on no flow whose items stand at one
     /// ([`driver::parentless`]): of an item that has not ended, no item of its project that depends on it has not
     /// ended. The line is as new as the newest of them, and holds at
@@ -366,8 +334,10 @@ pub struct NotGoingOn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Stuck {
-    /// A person paused its work, or it was added paused and not let on.
+    /// The engine paused its work, as after a round that failed, and a person lets it on.
     Paused,
+    /// It is on hold, by its own hold or by the holds of every item that depends on it.
+    OnHold,
     /// Its work waits on the owner.
     ForAPerson,
     /// Its work is stalled.
@@ -382,6 +352,7 @@ impl Stuck {
     fn of(why: of::Stuck) -> Stuck {
         match why {
             of::Stuck::Paused => Stuck::Paused,
+            of::Stuck::OnHold => Stuck::OnHold,
             of::Stuck::ForAPerson => Stuck::ForAPerson,
             of::Stuck::Stalled => Stuck::Stalled,
             of::Stuck::ItemsNotGoingOn => Stuck::ItemsNotGoingOn,
@@ -573,7 +544,6 @@ impl Line {
     pub fn key(&self) -> u32 {
         let joined: String;
         let (kind, work, name): (u8, u64, &str) = match self {
-            Line::Together { .. } => (0, 0, ""),
             Line::UsageCeiling { account, .. } | Line::ProviderLimit { account, .. } => (24, 0, account.as_str()),
             Line::Agents { outage, .. } => (1, outage.work, ""),
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
@@ -590,9 +560,6 @@ impl Line {
             Line::Turn { holder, project, .. } => (7, holder.work, project.as_deref().unwrap_or_default()),
             Line::Queued { of, runner, .. } => (8, of.work, runner.as_str()),
             Line::Ahead { of, .. } => (9, of.work, ""),
-            Line::PauseOver { of, .. } => (10, of.work, ""),
-            Line::Unexplained { of, .. } => (11, of.work, ""),
-            Line::Slots { project, .. } => (12, 0, project.as_str()),
             Line::Roots { .. } => (13, 0, ""),
             Line::ItemsNotGoingOn { of, .. } => (14, of.work, ""),
             Line::Ended { of, .. } => (15, of.work, ""),
@@ -623,11 +590,6 @@ impl Line {
         let mut hash = Hash::new();
         let hash = hash.num(u64::from(self.key())).num(self.since());
         match self {
-            Line::Together {
-                by_owner, by_engine, ..
-            } => {
-                hash.num(*by_owner).num(*by_engine);
-            }
             Line::Agents { outage, .. } => {
                 hash.kind(&outage.service).kind(&outage.failure).num(outage.work);
             }
@@ -686,11 +648,7 @@ impl Line {
                     hash.text(&ceiling.window).text(&ceiling.percent);
                 }
             }
-            Line::Fault { .. }
-            | Line::Broken { .. }
-            | Line::Stalled { .. }
-            | Line::Unexplained { .. }
-            | Line::Ended { .. } => {}
+            Line::Fault { .. } | Line::Broken { .. } | Line::Stalled { .. } | Line::Ended { .. } => {}
             // Whether the step is the overseer's alone is what the overseer acts on: how the items it waits for stand, and
             // which of them have merged short of the last, is the engine's own progress.
             Line::ForTheOverseer { blocks, behind, .. } => {
@@ -704,10 +662,7 @@ impl Line {
                 hash.num(waits.len() as u64);
                 for wait in waits {
                     hash.text(&wait.key);
-                    match &wait.ends {
-                        crate::works::Ends::OwnerPause { pause, .. } => hash.text("ownerPause").num(*pause),
-                        ends => hash.kind(ends),
-                    };
+                    hash.kind(&wait.ends);
                     if let Some(project) = &wait.architect {
                         hash.text(project);
                     }
@@ -731,15 +686,6 @@ impl Line {
                 for asked in questions {
                     hash.text(&asked.name).num(asked.since);
                 }
-            }
-            Line::PauseOver { items, .. } => {
-                hash.num(items.len() as u64);
-                for item in items {
-                    hash.num(*item);
-                }
-            }
-            Line::Slots { slots, free, items, .. } => {
-                hash.num(*slots).num(*free).num(*items as u64);
             }
             Line::Roots {
                 items, more, others, ..
@@ -779,8 +725,7 @@ impl Line {
     /// Since when it stands.
     pub fn since(&self) -> u64 {
         match self {
-            Line::Together { since, .. }
-            | Line::UsageCeiling { since, .. }
+            Line::UsageCeiling { since, .. }
             | Line::ProviderLimit { since, .. }
             | Line::Agents { since, .. }
             | Line::MainRed { since, .. }
@@ -796,9 +741,6 @@ impl Line {
             | Line::Queued { since, .. }
             | Line::Machine { since, .. }
             | Line::Ahead { since, .. }
-            | Line::PauseOver { since, .. }
-            | Line::Unexplained { since, .. }
-            | Line::Slots { since, .. }
             | Line::Roots { since, .. }
             | Line::ItemsNotGoingOn { since, .. }
             | Line::Talk { since, .. }
@@ -972,15 +914,6 @@ pub(crate) fn gather(
     for heeded in heeds {
         let since = heeded.since;
         match heeded.heed {
-            Heed::Together { by_owner, by_engine } => things.push(thing(
-                Line::Together {
-                    since: since.0,
-                    by_owner: by_owner as u64,
-                    by_engine: by_engine as u64,
-                },
-                0,
-                0,
-            )),
             Heed::Agents { outage } => {
                 let mend = (outage.down().0 == decide::run::Failure::CannotRun)
                     .then(|| driver.work(outage.work))
@@ -1103,16 +1036,6 @@ pub(crate) fn gather(
                 };
                 things.push(thing(line, 2, work.0));
             }
-            Heed::PauseOver { work, items } => {
-                let item = item_of(&by_work, work.0)?;
-                let line = Line::PauseOver {
-                    of: of_item(item),
-                    since: since.0,
-                    items: items.iter().map(|item| item.0).collect(),
-                    now: item.work.now.clone(),
-                };
-                things.push(thing(line, 5, work.0));
-            }
             Heed::ItemsNotGoingOn { work, items } => {
                 let item = item_of(&by_work, work.0)?;
                 let line = Line::ItemsNotGoingOn {
@@ -1207,15 +1130,6 @@ pub(crate) fn gather(
                 };
                 things.push(thing(line, 2, work));
             }
-        }
-        if let Some((since, actor)) = unexplained(driver, work) {
-            let line = Line::Unexplained {
-                of: of_item(item),
-                since: since.0,
-                actor,
-                now: s.now.clone(),
-            };
-            things.push(thing(line, 5, work));
         }
         if let Now::Waits { on, .. } = &s.now {
             for waited in on {
@@ -1351,32 +1265,6 @@ pub(crate) fn gather(
         };
         things.push(thing(line, 3, holder));
     }
-    // Each project's free slots against the items of that project that could be let on: a slot of one project is no
-    // room for another's items.
-    let candidates = crate::plan::could_be_let_on(driver);
-    for slots in crate::works::ProjectSlots::of(driver) {
-        let free = slots.free();
-        let ours: Vec<u64> = (candidates.iter())
-            .filter(|(_, project)| project.as_deref() == Some(slots.project.as_str()))
-            .map(|(item, _)| *item)
-            .collect();
-        if free == 0 || ours.is_empty() {
-            continue;
-        }
-        let ready = (ours.iter())
-            .map(|item| ready_since(driver, *item, &by_item, &ended))
-            .collect::<Result<Vec<Time>, Failed>>()?;
-        if let Some(first) = ready.iter().min() {
-            let line = Line::Slots {
-                since: first.0,
-                project: slots.project.clone(),
-                slots: slots.slots,
-                free,
-                items: ours.len(),
-            };
-            things.push(thing(line, 6, 0));
-        }
-    }
     Ok(Gathered { things, told, next })
 }
 
@@ -1486,20 +1374,6 @@ fn unremarked(driver: &Driver, item: &Item) -> Result<Vec<Unremarked>, Failed> {
         .collect())
 }
 
-/// When a person paused the work and said no reason, where that is its pause, and who paused it, where it was kept.
-fn unexplained(driver: &Driver, work: u64) -> Option<(Time, Option<work::Actor>)> {
-    let kept = driver.work(WorkNumber(work))?;
-    let pause = decide::pause(&kept.work.records)?;
-    let said = pause.why.as_deref().is_some_and(|why| !why.trim().is_empty());
-    (pause.by == decide::Pauser::Person && !said)
-        .then(|| {
-            kept.work
-                .time_of(pause.at)
-                .map(|at| (at, crate::works::person_actor(kept.work, pause.by, pause.at)))
-        })
-        .flatten()
-}
-
 /// Since when what the work does now has been under way, where it is a round, or the calls of tools the engine carries
 /// out that it waits for, from the first made.
 fn under_way(now: &Now) -> Option<Time> {
@@ -1589,31 +1463,6 @@ fn root_since<'p>(
     count_root_read(1);
     let ended = ended_under.get(&(item, project)).copied();
     [ended, released].into_iter().flatten().fold(added, Time::max)
-}
-
-/// Since when the item could be let on: the latest of when its work came to be paused, as it is now, and when each item
-/// it depends on, and each its pause waits for, ended.
-fn ready_since(
-    driver: &Driver,
-    item: u64,
-    by_item: &BTreeMap<u64, &Item>,
-    ended: &BTreeMap<u64, Time>,
-) -> Result<Time, Failed> {
-    let of = (by_item.get(&item)).ok_or_else(|| {
-        let item = store::ItemNumber(item);
-        Failed::Broken(Broken(format!("there is no item {item}")))
-    })?;
-    let kept = driver.work(WorkNumber(of.work.number));
-    let pause = kept.as_ref().and_then(|kept| decide::pause(&kept.work.records));
-    let paused = (kept.as_ref()).and_then(|kept| kept.work.records.paused_since().and_then(|at| kept.work.time_of(at)));
-    // default: a work that is not paused waits for none.
-    let waits_for = pause.map(|pause| pause.waits_for.clone()).unwrap_or_default();
-    Ok((of.depends_on.iter().chain(waits_for.iter()))
-        .filter_map(|on| by_item.get(on))
-        .filter_map(|on| ended.get(&on.work.number))
-        .copied()
-        .chain(paused)
-        .fold(Time(of.added), Time::max))
 }
 
 /// What the request asks.
@@ -1781,7 +1630,7 @@ mod tests {
             records.push_pauses(decide::Pause {
                 paused: at > 64 || at % 2 != 0,
                 at: decide::Seq(at),
-                by: decide::Pauser::Person,
+                by: decide::Pauser::Engine,
                 why: None,
                 waits_for: Vec::new(),
                 batch: None,
@@ -2035,9 +1884,8 @@ mod tests {
 
     // A thing that changed in what the architect acts on is given again, though it has stood since the same time, and
     // one that went away, with an answer made while it was gone, and came back is given again; one that went away and
-    // came back with no answer between is not, since the mark never saw it gone. The line of the slots free is such a
-    // thing: it comes back with the time its candidates were ready, which is older than the mark, when a slot frees.
-    // Fails where only the time a thing came to stand makes it new. Milliseconds.
+    // came back with no answer between is not, since the mark never saw it gone. Fails where only the time a thing came
+    // to stand makes it new. Milliseconds.
     #[test]
     fn a_thing_that_changed_or_went_away_and_came_back_is_given_again() {
         let line = |things: Vec<Thing>, mark: Option<&Mark>, at: u64| answer(things, Vec::new(), mark, Time(at));
@@ -2062,41 +1910,6 @@ mod tests {
         );
         let unseen = line(vec![one(&["a", "b"])], Some(&changed.mark), 6_000);
         assert!(unseen.lines.is_empty(), "no answer was made without it");
-        // The free slots: the line stands from the time its candidates were ready, and has none while no slot is free.
-        let slots = |free: u64| Thing {
-            line: Line::Slots {
-                since: 100,
-                project: "trial".to_string(),
-                slots: 3,
-                free,
-                items: 2,
-            },
-            rank: 6,
-            work: 0,
-        };
-        let none = line(Vec::new(), None, 10_000);
-        let freed = line(vec![slots(1)], Some(&none.mark), 20_000);
-        assert_eq!(
-            freed.lines.len(),
-            1,
-            "a slot freed, though its candidates were ready long before"
-        );
-        let more = line(vec![slots(2)], Some(&freed.mark), 30_000);
-        assert_eq!(more.lines.len(), 1, "a second slot freed");
-        // Works paused together: a later batch changes the count and not the time of the earliest.
-        let together = |by_owner: u64| Thing {
-            line: Line::Together {
-                since: 100,
-                by_owner,
-                by_engine: 0,
-            },
-            rank: 0,
-            work: 0,
-        };
-        let batch = line(vec![together(2)], None, 40_000);
-        assert_eq!(batch.lines.len(), 1);
-        let later_batch = line(vec![together(5)], Some(&batch.mark), 50_000);
-        assert_eq!(later_batch.lines.len(), 1, "a second batch of works paused together");
     }
 
     // An answer holds at most `LINES` lines: where what stands is more, the next answer, at once, gives the rest and no
@@ -2714,20 +2527,6 @@ mod tests {
         };
         vec![
             (
-                "together",
-                Line::Together {
-                    since: 100,
-                    by_owner: 1,
-                    by_engine: 0,
-                },
-                None,
-                Line::Together {
-                    since: 100,
-                    by_owner: 2,
-                    by_engine: 0,
-                },
-            ),
-            (
                 "agents",
                 Line::Agents {
                     since: 100,
@@ -2936,66 +2735,6 @@ mod tests {
             ),
             ("ahead", ahead(3, 100, &["a"]), None, ahead(3, 100, &["a", "b"])),
             (
-                "pause over",
-                Line::PauseOver {
-                    of: of(3, "Greet"),
-                    since: 100,
-                    items: vec![4],
-                    now: merged(1),
-                },
-                Some(Line::PauseOver {
-                    of: of(3, "Greeted"),
-                    since: 100,
-                    items: vec![4],
-                    now: merged(2),
-                }),
-                Line::PauseOver {
-                    of: of(3, "Greet"),
-                    since: 100,
-                    items: vec![4, 5],
-                    now: merged(1),
-                },
-            ),
-            (
-                "unexplained",
-                Line::Unexplained {
-                    of: of(3, "Greet"),
-                    since: 100,
-                    now: merged(1),
-                    actor: None,
-                },
-                Some(Line::Unexplained {
-                    of: of(3, "Greeted"),
-                    since: 100,
-                    now: merged(2),
-                    actor: None,
-                }),
-                Line::Unexplained {
-                    of: of(3, "Greet"),
-                    since: 101,
-                    now: merged(1),
-                    actor: None,
-                },
-            ),
-            (
-                "slots",
-                Line::Slots {
-                    since: 100,
-                    project: "trial".to_string(),
-                    slots: 3,
-                    free: 1,
-                    items: 2,
-                },
-                None,
-                Line::Slots {
-                    since: 100,
-                    project: "trial".to_string(),
-                    slots: 3,
-                    free: 2,
-                    items: 2,
-                },
-            ),
-            (
                 "roots",
                 Line::Roots {
                     since: 100,
@@ -3168,7 +2907,7 @@ mod tests {
         let kinds = each_kind();
         assert_eq!(
             kinds.len(),
-            24,
+            20,
             "a kind of line was added or taken away: say here what it takes"
         );
         for (name, line, ignored, acted) in kinds {

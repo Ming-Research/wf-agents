@@ -3,7 +3,6 @@
 
 use decide::run::Unmet;
 use decide::{BlockId, Seq};
-use service::Act;
 use work::{Back, Given};
 
 use crate::real::{EXPECTED_FILE, Fake, On, Real};
@@ -20,7 +19,7 @@ async fn a_build_that_changes_an_expected_value_is_sent_back_until_it_says_why_a
     };
     let mut real = Real::open(On::Expected, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     // The datum is written as the build's run takes the return that says why, which is all this looks at.
     let written = |real: &Real| {
         let kept = real.work(work);
@@ -73,7 +72,7 @@ async fn a_reason_given_in_a_return_sent_back_for_something_else_stands_in_the_r
     };
     let mut real = Real::open(On::Expected, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     let returns = |real: &Real| -> Vec<Back> {
         let kept = real.work(work);
         let Some(started) = kept.records.started.iter().find(|s| s.cell.as_str() == "build") else {

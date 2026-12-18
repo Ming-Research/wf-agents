@@ -1,5 +1,5 @@
-//! Edges of who makes a request: a header that is no text, an act the engine refuses, a name of odd characters, a cancel
-//! and a reopen by sessions, and Pause all beside a work paused by itself. The reference of each is the contract the
+//! Edges of who makes a request: a header that is no text, an act the engine refuses, a name of odd characters, and a
+//! cancel and a reopen by sessions. The reference of each is the contract the
 //! guard's own words give (a request that names an actor that cannot be is refused, and a refused act changes nothing),
 //! and the HTTP rule that a header value may carry bytes that are no text (RFC 9110, section 5.5).
 
@@ -14,8 +14,8 @@ use store::{Storage, Store, WorkNumber};
 use tower::ServiceExt;
 use work::Actor;
 
-use crate::routes::engine::{add_let_on, item};
-use crate::routes::{Running, add_item, get_json, home, post, post_as, running, running_on};
+use crate::routes::engine::add_let_on;
+use crate::routes::{Running, get_json, post_as, running, running_on};
 
 const ENGINE_ACTS: &str = "/api/v1/engine/acts";
 const CHANGES: &str = "/api/v1/items/changes";
@@ -54,13 +54,9 @@ async fn actors_of(router: &Router, work: u64, kind: &str) -> Vec<Value> {
         .collect()
 }
 
-async fn paused_by(router: &Router, work: u64) -> Value {
-    get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["pausedBy"].clone()
-}
-
-/// Who the state of the work names as its pause: the `actor` of its `now`, where the state is paused.
-async fn state_pauser(router: &Router, work: u64) -> Value {
-    get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["now"]["actor"].clone()
+/// What the work does now, by its kind, as its summary says.
+async fn now(router: &Router, work: u64) -> Value {
+    get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["now"]["kind"].clone()
 }
 
 /// A running engine over a store at a path of its own, so that a test can read the file again once the acts are done.
@@ -89,13 +85,13 @@ async fn a_header_that_is_no_text_is_refused_on_the_engines_switches_as_on_every
     add_let_on(router, "First", 2).await;
     let no_text: &[u8] = b"session:caf\xe9";
     let asked = [
-        ("/api/v1/works/2/acts", json!({ "kind": "pause" }), "a work's act"),
+        ("/api/v1/works/2/acts", json!({ "kind": "cancel" }), "a work's act"),
         (
             ENGINE_ACTS,
             json!({ "kind": "keepWarm", "on": false }),
             "a switch of the engine",
         ),
-        (ENGINE_ACTS, json!({ "kind": "pause" }), "Pause all"),
+        (ENGINE_ACTS, json!({ "kind": "close" }), "a close of the running scope"),
     ];
     for (path, body, what) in asked {
         let (status, words) = post_with_actor_bytes(router, path, &body, no_text).await;
@@ -105,42 +101,25 @@ async fn a_header_that_is_no_text_is_refused_on_the_engines_switches_as_on_every
             "{what}: {words}"
         );
     }
-    assert_eq!(paused_by(router, 2).await, Value::Null);
+    assert_ne!(now(router, 2).await, "cancelled");
 }
 
-// An act the engine refuses changes nothing, and so not who made the thing it would have changed: a letting on of a
-// work going on is refused and adds no step, and the pause before it stays the assistant's.
-// Fails where a refused act is kept with its session.
+// An act the engine refuses changes nothing, and so keeps no one: a letting on of a work no pause holds is refused and
+// adds no step. Fails where a refused act is kept with its session.
 #[tokio::test(start_paused = true)]
-async fn an_act_the_engine_refuses_leaves_who_made_the_thing_it_would_have_changed() {
-    let running = running();
+async fn an_act_the_engine_refuses_keeps_no_one() {
+    let (running, path) = running_over_a_file();
     let router = &running.router;
     add_let_on(router, "First", 2).await;
+    let makers = kept_makers(&path);
     let acts = "/api/v1/works/2/acts";
-    let done = (StatusCode::NO_CONTENT, Value::Null);
-    assert_eq!(
-        post_as(router, acts, &json!({ "kind": "pause" }), Some("session:assistant")).await,
-        done
-    );
-    assert_eq!(paused_by(router, 2).await, json!({ "Session": "assistant" }));
-    assert_eq!(
-        post_as(router, acts, &json!({ "kind": "resume" }), Some("session:architect")).await,
-        done
-    );
     let (status, _) = post_as(router, acts, &json!({ "kind": "resume" }), Some("session:late")).await;
     assert!(
         status.is_client_error(),
-        "a letting on of a work going on is refused: {status}"
+        "a letting on of a work no pause holds is refused: {status}"
     );
-    assert_eq!(
-        actors_of(router, 2, "resumed").await,
-        [json!("Owner"), json!({ "Session": "architect" })]
-    );
-    assert_eq!(
-        actors_of(router, 2, "paused").await.len(),
-        2,
-        "no pause was added by the refused one"
-    );
+    assert_eq!(actors_of(router, 2, "resumed").await, Vec::<Value>::new());
+    assert_eq!(kept_makers(&path), makers, "the refused act is kept with no one");
 }
 
 // A session's name is kept as it was given, whatever its characters: quotes, a backslash and brackets in a name, and
@@ -157,18 +136,18 @@ async fn a_session_name_of_odd_characters_is_kept_as_it_was_given() {
         post_as(
             router,
             "/api/v1/works/2/acts",
-            &json!({ "kind": "pause" }),
+            &json!({ "kind": "cancel" }),
             Some(&format!("session:{name}"))
         )
         .await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
-    assert_eq!(paused_by(router, 2).await, json!({ "Session": name }));
+    assert_eq!(actors_of(router, 2, "cancelled").await, [json!({ "Session": name })]);
     assert_eq!(kept_makers(&path).last(), Some(&Actor::Session(name.to_string())));
 }
 
-// A cancel and a reopen by sessions are kept with them, each its own, and the pause that comes with the reopen is the
-// reopen's maker's. Fails where either is read as the owner's, as no one's, or as the other session's.
+// A cancel and a reopen by sessions are kept with them, each its own. Fails where either is read as the owner's, as no
+// one's, or as the other session's.
 #[tokio::test(start_paused = true)]
 async fn a_cancel_and_a_reopen_by_sessions_are_kept_with_who_made_each() {
     let running = running();
@@ -197,86 +176,10 @@ async fn a_cancel_and_a_reopen_by_sessions_are_kept_with_who_made_each() {
         actors_of(router, 2, "reopened").await,
         [json!({ "Session": "assistant" })]
     );
-    assert_eq!(
-        actors_of(router, 2, "paused").await.last().cloned(),
-        Some(json!({ "Session": "assistant" })),
-        "the pause that comes with the reopen"
-    );
-}
-
-// Pause all pauses the works going on and Start all lets on those it paused: a work its owner paused by itself is
-// neither paused again by the batch nor let on by it, and stays the owner's. Fails where the batch takes it, or where it
-// puts a session's name on it.
-#[tokio::test(start_paused = true)]
-async fn a_batch_of_sessions_leaves_a_work_the_owner_paused_by_itself_as_the_owners() {
-    let running = running();
-    let router = &running.router;
-    add_let_on(router, "First", 2).await;
-    add_let_on(router, "Second", 4).await;
-    assert_eq!(
-        post(router, "/api/v1/works/4/acts", &json!({ "kind": "pause" })).await,
-        (StatusCode::NO_CONTENT, Value::Null)
-    );
-    let done = (StatusCode::NO_CONTENT, Value::Null);
-    assert_eq!(
-        post_as(
-            router,
-            ENGINE_ACTS,
-            &json!({ "kind": "pause" }),
-            Some("session:assistant")
-        )
-        .await,
-        done
-    );
-    assert_eq!(paused_by(router, 2).await, json!({ "Session": "assistant" }));
-    assert_eq!(paused_by(router, 4).await, json!("Owner"));
-    assert_eq!(
-        post_as(
-            router,
-            ENGINE_ACTS,
-            &json!({ "kind": "resume" }),
-            Some("session:architect")
-        )
-        .await,
-        done
-    );
-    assert_eq!(
-        actors_of(router, 2, "resumed").await.last().cloned(),
-        Some(json!({ "Session": "architect" }))
-    );
-    assert_eq!(
-        paused_by(router, 4).await,
-        json!("Owner"),
-        "Start all does not let on a work paused by itself"
-    );
-    assert_eq!(actors_of(router, 4, "resumed").await, [json!("Owner")]);
-}
-
-// The state of a paused work names who paused it as its summary does: a work a session adds paused is paused by that
-// session, and one the owner adds paused by the owner, each read from the same record. A round under way has no pause
-// in its state, so the works here are added paused and nothing is let on. Fails where the state names no one, or names
-// another than the summary.
-#[tokio::test(start_paused = true)]
-async fn a_paused_work_states_who_paused_it_as_its_summary_does() {
-    let running = running();
-    let router = &running.router;
-    let mut placed = item("First");
-    placed["under"] = json!([home(router, "trial").await]);
-    assert_eq!(
-        post_as(router, "/api/v1/items", &placed, Some("session:assistant"))
-            .await
-            .0,
-        StatusCode::OK
-    );
-    assert_eq!(state_pauser(router, 2).await, json!({ "Session": "assistant" }));
-    assert_eq!(state_pauser(router, 2).await, paused_by(router, 2).await);
-    assert_eq!(add_item(router, &item("Second")).await.0, StatusCode::OK);
-    assert_eq!(state_pauser(router, 4).await, json!("Owner"));
-    assert_eq!(state_pauser(router, 4).await, paused_by(router, 4).await);
 }
 
 // A follow, a word in the item's talk, a mark of the message read, a clear and an unfollow are each kept with the
-// session that made them, read back from the store's file: the owner's page made the add and the let-on, and the five
+// session that made them, read back from the store's file: the owner's page made the add and the opening, and the five
 // that follow are the five sessions', in the order they were made. Fails where one of the five keeps no one, keeps the
 // owner, or keeps another session.
 #[tokio::test(start_paused = true)]

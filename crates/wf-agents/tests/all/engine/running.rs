@@ -1,22 +1,14 @@
-//! Pause all and Start all from the command line: pressed, said with the slots by `list`; a work going on is paused with
-//! the others in the batch and goes on again once `resume --all` lets it on. And the stop of the engine, which is asked
-//! for on the command line alone.
+//! Whether the engine runs, from the command line: the running scope opened and closed, each said with the slots as
+//! `list` says it first, and a work that begins its rounds only while its item is open. And the stop of the engine,
+//! which is asked for on the command line alone.
 
-use crate::engine::{Engine, Place, SCRIPT, launches, plain, unstamped};
+use crate::engine::{Engine, Place, SCRIPT, STOPPED, launches, plain, plain_line, unstamped};
 
+// Fails where an open or a close leaves another scope than it says, or where a work runs while no open item reaches it.
 #[test]
-fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_command_line() {
+fn open_and_close_set_what_runs_and_say_how_the_engine_stands_after_them() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    // No work is going on, so nothing is paused and nothing stands paused together to start.
-    assert_eq!(
-        engine.says(&["pause", "--all"]),
-        "No work was going on, so none was paused.\n"
-    );
-    assert_eq!(
-        engine.says(&["resume", "--all"]),
-        "No work stood paused together, so none was started.\n"
-    );
     engine.add(&[
         "add",
         "--title",
@@ -28,28 +20,37 @@ fn pause_all_pauses_the_work_going_on_and_resume_all_lets_it_on_again_from_the_c
         "--write",
         "request=Greet the user, please.",
     ]);
-    assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
-    let paused = "1 paused together by the owner, a session or an architect of a project; each is let on by \
-                  `wf-agents resume --all` or by itself; ";
-    let said = engine.says(&["pause", "--all"]);
+    // Opened whole, the project runs: the greeting runs its plan until the plan reaches its limit of returns.
+    let said = engine.says(&["open", "--all"]);
     assert!(
-        said.starts_with(&format!("Paused 1 work together.\n{paused}")),
+        said.starts_with("Running: every project is open; slots held: script "),
         "{said}"
     );
-    assert!(plain(&engine.says(&["list"])).starts_with(paused));
-    let said = engine.says(&["resume", "--all"]);
-    assert!(said.starts_with("Started 1 work.\nWorks go on; "), "{said}");
+    assert!(plain(&engine.says(&["list"])).starts_with("Running: every project is open; "));
+    engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
+    // Closed whole, nothing runs, and the work waiting for the owner gives back its slot.
+    assert_eq!(engine.says(&["close", "--all"]), format!("{STOPPED}\n"));
+    engine.says(&["let-go", "3", "--halt", "2"]);
     engine.until(&["list"], |line| {
-        line.starts_with("#3 (project script) \"Greet the user\" at level 1, W3 on trial: waits at plan")
+        plain_line(line).ends_with("W3 on trial: out of scope at plan")
+    });
+    // Opened alone, the greeting goes on to its end.
+    let said = engine.says(&["open", "3"]);
+    assert!(
+        said.starts_with("Running in part: open are #3 and what they depend on; "),
+        "{said}"
+    );
+    engine.until(&["list", "--all"], |line| {
+        plain_line(line) == "#3 (project script) \"Greet the user\" at level 1, W3 on trial: merged"
     });
 }
 
 #[test]
-fn pause_and_resume_take_a_work_or_all_and_not_both() {
+fn open_and_close_take_an_item_or_all_and_not_both() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    assert!(!engine.refuses(&["pause"]).is_empty());
-    assert!(!engine.refuses(&["resume", "2", "--all"]).is_empty());
+    assert!(!engine.refuses(&["open"]).is_empty());
+    assert!(!engine.refuses(&["close", "2", "--all"]).is_empty());
 }
 
 // A stop at once is not done without --yes, which it says, the engine still answering after it; a stop with nothing
@@ -69,7 +70,7 @@ fn a_stop_at_once_waits_for_its_yes_and_a_stop_with_nothing_under_way_ends_the_e
         "Nothing is stopped: no round is under way, and `wf-agents stop --now --yes` stops the engine at once.\n"
     );
     assert!(
-        plain(&engine.says(&["list"])).starts_with("Works go on; "),
+        plain(&engine.says(&["list"])).starts_with(STOPPED),
         "the engine still answers"
     );
     assert_eq!(
@@ -82,7 +83,7 @@ fn a_stop_at_once_waits_for_its_yes_and_a_stop_with_nothing_under_way_ends_the_e
     assert_eq!(first.len(), 1, "{first:?}");
     assert_eq!(first[0].1.as_deref(), Some("Stopped"), "{first:?}");
     let again = Engine::start(&place);
-    assert!(plain(&again.says(&["list"])).starts_with("Works go on; "));
+    assert!(plain(&again.says(&["list"])).starts_with(STOPPED));
 }
 
 // A signal that would end the program ends the engine in order instead, with status 0, and the launch's end is kept as

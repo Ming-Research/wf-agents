@@ -1,4 +1,4 @@
-//! The commands on the engine as a whole: `system`, `pause --all`, `resume --all` and `stop`.
+//! The commands on the engine as a whole: `system`, `open`, `close` and `stop`.
 
 use std::net::SocketAddr;
 
@@ -141,42 +141,11 @@ pub(crate) async fn rounds_under_way(address: SocketAddr) -> Result<Vec<String>,
         .collect())
 }
 
-/// Presses Pause all, or Start all, and says what it did.
-pub(super) async fn together(address: SocketAddr, pausing: bool) -> Result<String, String> {
-    let before: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
-    let act = if pausing {
-        EngineAct::Pause {}
-    } else {
-        EngineAct::Resume {}
-    };
+/// Opens or closes items in the running scope, and says how the engine stands after it.
+pub(super) async fn scope(address: SocketAddr, act: EngineAct) -> Result<String, String> {
     send::<(), _>(address, Method::POST, "/api/v1/engine/acts", Some(&act)).await?;
     let after: Engine = send(address, Method::GET, "/api/v1/engine", None::<&()>).await?;
-    Ok(pressed(pausing, &before, &after))
-}
-
-/// What Pause all or Start all did, from the engine before and after it: how many works it paused or let on, and where it
-/// moved none, that none was going on or none stood paused together, said alone; else the engine as it stands.
-fn pressed(pausing: bool, before: &Engine, after: &Engine) -> String {
-    let together = |engine: &Engine| engine.paused_together.by_owner + engine.paused_together.by_engine;
-    let (moved, none) = match pausing {
-        true => (
-            together(after).saturating_sub(together(before)),
-            "No work was going on, so none was paused.",
-        ),
-        false => (
-            together(before).saturating_sub(together(after)),
-            "No work stood paused together, so none was started.",
-        ),
-    };
-    if moved == 0 {
-        return none.to_string();
-    }
-    let works = if moved == 1 { "work" } else { "works" };
-    let said = match pausing {
-        true => format!("Paused {moved} {works} together."),
-        false => format!("Started {moved} {works}."),
-    };
-    format!("{said}\n{}", standing(after))
+    Ok(standing(&after))
 }
 
 /// A measure of a round under way, in words: what it is, and whether it is past the line it is judged by, with what

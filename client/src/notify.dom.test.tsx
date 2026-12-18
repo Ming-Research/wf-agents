@@ -16,9 +16,9 @@ import {
   waitList,
 } from './notify';
 import { keyed } from './testing';
-import type { InstallationWait, Item, Items, Now, Runout, Wait } from './works-api';
+import type { Item, Items, Now, Runout, Wait } from './works-api';
 import { fixtureItems } from './works/fixtures';
-import { NOTIFY, waitCount } from './works/words';
+import { waitCount } from './works/words';
 
 /// The browser's notifications, as a test sees them: each one made, and the leave the page was given.
 class Told {
@@ -201,6 +201,8 @@ describe("the browser's notifications", () => {
     };
     draw(at({ kind: 'stalled', at: 'M2', on: [], by: [], why: 'Nothing new runs `M2`.' }));
     draw(at({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }));
+    draw(at({ kind: 'onHold', ran: true, at: 'plan' }));
+    draw(at({ kind: 'outOfScope', ran: false, at: 'plan' }));
     draw(at({ kind: 'fault', words: 'Two entries at 3' }));
     draw(at({ kind: 'waits', at: 'M1', on: [{ kind: 'outside', source: 'main', cell: 'M1', why: 'w' }] }));
     expect(Told.made).toEqual([]);
@@ -218,50 +220,6 @@ describe("the browser's notifications", () => {
     expect(Told.made).toEqual([]);
   });
 
-  it("tell once of the engine's batch of pauses each time it begins, which no work waits on the owner for, and open the console", () => {
-    const engineStopped = (since: number): InstallationWait => ({
-      key: 'batch',
-      why: 'The engine paused 2 works when it started, and waits for the owner to let them go on.',
-      ends: { kind: 'resume' },
-      since,
-    });
-    const draw = drawn({ items: [], outage: null });
-    // What is there at the first reading is old, and the same pause read again is no new one.
-    draw({ items: [], outage: null, waits: [engineStopped(5000)] });
-    expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag, n.options.renotify])).toEqual([
-      [
-        'Let the paused works go on',
-        'The engine paused 2 works when it started, and waits for the owner to let them go on.',
-        'wf-agents-batch',
-        true,
-      ],
-    ]);
-    draw({ items: [], outage: null, waits: [engineStopped(5000)] });
-    expect(Told.made).toHaveLength(1);
-    act(() => Told.made[0].onclick?.());
-    expect(window.location.hash).toBe('#/console');
-    expect(Told.made[0].closed).toBe(true);
-    // The owner let them on, and the engine paused works again as it started again: a new batch, told again.
-    draw({ items: [], outage: null, waits: [] });
-    draw({ items: [], outage: null, waits: [engineStopped(9000)] });
-    expect(Told.made).toHaveLength(2);
-  });
-
-  it("count the engine's batch of pauses among what is left in the reminder each hour, and tell nothing of one the page found at its first reading", () => {
-    vi.useFakeTimers();
-    const waits: InstallationWait[] = [{ key: 'batch', why: 'The engine paused 2 works.', ends: { kind: 'resume' }, since: 5000 }];
-    drawn({ items: [], outage: null, waits });
-    expect(Told.made).toEqual([]);
-    act(() => {
-      vi.advanceTimersByTime(AGAIN_MS);
-    });
-    expect(Told.made.map((n) => [n.title, n.options.body, n.options.tag])).toEqual([
-      [waitCount(1), 'Let the paused works go on', 'wf-agents-waits'],
-    ]);
-    act(() => Told.made[0].onclick?.());
-    expect(window.location.hash).toBe('#/console');
-  });
-
   it('tell again each hour how many things are left, while any is, listing the first three by item and what to do', () => {
     vi.useFakeTimers();
     const left = [...heldByWork(fixtureItems().items).values()].reduce((a, b) => a + b, 0);
@@ -271,7 +229,7 @@ describe("the browser's notifications", () => {
       vi.advanceTimersByTime(AGAIN_MS);
     });
     // In the words of the bar's count, and the body lists what waits in the order the bar counts it.
-    const listed = waitList(fixtureItems().items, []);
+    const listed = waitList(fixtureItems().items);
     expect(listed).toHaveLength(left);
     expect(Told.made.map((n) => [n.title, n.options.tag, n.options.renotify])).toEqual([
       [waitCount(left), 'wf-agents-waits', true],
@@ -296,16 +254,6 @@ describe("the browser's notifications", () => {
     });
     expect(Told.made.map((n) => n.title)).toEqual([waitCount(5)]);
     expect(Told.made[0].options.body).toBe(['#142 · pick an answer', '#142 · pick an answer', '#142 · pick an answer'].join('\n'));
-  });
-
-  it('name each wait of the installation in the hourly list by what to do, without a number, after the works', () => {
-    const waits: InstallationWait[] = [{ key: 'batch', why: 'The engine paused 2 works.', ends: { kind: 'resume' }, since: 5000 }];
-    const items = withWaits(142, [question(9), wait('pause', 'The engine paused the work.')]).items.map(
-      (i): Item => (i.number === 142 ? i : { ...i, work: keyed({ ...i.work, waits: [] }) }),
-    );
-    const listed = waitList(items, waits);
-    expect(listed.map((l) => l.line)).toEqual(['#142 · pick an answer', "#142 · lift the engine's pause", NOTIFY.installation]);
-    expect(listed[listed.length - 1].opens).toBe('#/console');
   });
 
   it('tell once of an item the owner follows as its work merges, by its item, opening it in the console, and of none not followed, of no cancel and of nothing at the first reading', () => {

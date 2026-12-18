@@ -1,41 +1,51 @@
 # Scheduling
 
-What lets works go on and what holds them back: each work's own pause, which Pause all and the engine's pause at start write for many works together, the slots of its project their agents' rounds take, and the turn of a project to check and merge.
+What starts a work and what holds it back: the order of the items, holds, the running scope, the engine's pause of a work after a fault, the slots its started works hold, and the turn of a project to check and merge.
 
-### decision a-work-is-added-paused
-An item and its one work are added in one transaction, with the work paused, and the work starts nothing until the owner lets it go on.
+### decision a-work-starts-by-order-within-the-running-scope
+A work starts by itself as a slot of its project comes free, where its item comes first in the order of those open in the running scope, not on hold and waiting for nothing.
+- replaced: An item's work added paused, let on by the owner, or by the architect at a notice of a free slot, was on main; the owner changed it, because letting on and pausing were the only way to say what goes first, one paused state held eight meanings, and no one came back to a stopped work.
 - replaced: A work that started by itself once its item was added, within the free slots, was on main; the owner changed it, because starting by itself is a defect: starting and pausing stay manual, so that an urgent work can be put first.
 - rejected: an agent proposed starting an item as it is added when whoever adds it says so; the owner rejected it, because a work that starts by itself is a defect.
 
-### decision pause-all-is-a-pause-of-each-work
-Pause all and the usual pause at start each use one batch, but Pause all and a normal stop first let queued works check and merge until they need an agent or a person.
+### decision the-running-scope-is-the-owners
+The owner opens items, each with what it depends on, and only what is open runs; a start opens nothing unless the stop chose to keep it, and a close lets works in line check and merge.
+- replaced: Pause all and the engine's pause at start, each a batch of pauses of every work going on, was on main; the owner changed it, because a batch said no reason, nothing said who was to end it, and to test the engine or think of a new direction the owner needs only to narrow what runs.
+- rejected: an agent proposed one switch for every project with no scope of one item and what it depends on; the owner rejected it, because a test of the engine or a new direction would then be held back item by item with holds, which carry a reason and which the architect looks at again.
 - replaced: Stopping the queue between a check and its merge and leaving the turn with a work paused in a batch was on main; the owner changed it, because letting another work on alone left it waiting indefinitely for a work still paused.
 - replaced: A pause of every work kept as one record of the installation, apart from each work's own pause, was on main; the owner changed it, because two stops laid over each other had arrangements no one could state or check, and he could not let one work go on without letting all go.
 - replaced: The engine's pause of every work going on at every start, whatever the stop before it, was on main; the owner changed it, because an owner who restarts the engine on the page and chooses there that the works go on has seen the state.
 - rejected: an agent proposed letting one work through the pause of everything as a third mechanism, with its own record, button and command; the owner rejected it, because a mechanism added for one case is too much when letting one work on by hand does it.
 
-### decision a-pause-may-say-it-waits-on-the-owner
-A person's pause may say it waits on the owner, its reason saying what to decide: it counts while the request stands, and only the owner or overseer can let the work on.
-- rejected: an agent proposed letting the architect lift such a pause as it lifts the engine's, while the owner's switch is on; the architect rejected it for the owner, because it could then let on at once the work it paused for the owner, which only rules text would hold back.
-- rejected: an agent proposed an item on the flow `outside` for each decision a pause waits for, with no engine change; the architect rejected it for the owner, because each decision needs one more item, which the overseer must hand over before it counts, and the pause shows no wait on the owner.
+### decision a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold
+A hold, with its reason, is kept on its item and lifted only there; an item is on hold with it while every item that depends on it is on hold, and a project's root is never put on hold.
+- replaced: A person's pause of a work, with a reason or none, was on main; the owner changed it, because one paused state held eight meanings, a pause of many works said no reason, and nothing said who was to end a pause or come back to it.
+- replaced: A person's pause that waited on the owner, which only the owner or the overseer could lift and its maker could withdraw, was on main; the owner changed it, because what waits for the owner's decision is a question, and a hold says only what is not done now and why.
 
-### decision withdrawing-an-owner-wait-keeps-release-protected
-The maker, owner or overseer may withdraw the marked pause's request, and only the owner or overseer can then release the pause.
-- rejected: an agent proposed applying ordinary pause permissions after withdrawal; the architect rejected it for the owner, because the owner or overseer still needs to decide when work may start, especially when a deliverable's follow-up work is not in place.
+### decision only-the-engines-pause-holds-a-work
+Only the engine's own pause of a work holds it back; a person's pause and a batch of pauses, kept from before holds and the running scope, are read only as the work's history.
+- rejected: an agent proposed turning each work a person paused into a hold of its item as the change is installed, with the pause's reason; the owner rejected it, because it needs migration code used once and puts holds on about 15 items, which the owner or the architect would lift one by one.
 
-### decision a-paused-work-holds-an-answer-and-answers-messages
-A paused work runs a cell that has run for the owner's message to it, only to reply and change nothing; a question is done then, a change once it is let on; all else waits till then.
+### decision the-order-is-each-items-order-of-what-it-depends-on
+Each item keeps the order of the items it depends on, a new one last; free slots go depth first from the root by it, an item that several depend on taking its first place.
+- replaced: Free slots given, after the works that had begun, by the item's number was on main; the owner changed it, because the number says only when an item was added, so nothing said what goes first.
+
+### decision a-held-back-work-holds-an-answer-and-answers-messages
+A work the engine paused, on hold or out of the scope runs a cell that has run for the owner's message to it; the round only replies, a change waits till the work goes on, and all else waits.
 - replaced: An answer to a question running its cell while the work was paused, as the owner's words do, was on main; the owner changed it, because each answer ran a paid round of a work that could do nothing, and the cell asked again.
 - rejected: the owner proposed telling whoever answers that the work is paused and that the answer runs a round at once, and letting them decide; the owner rejected it, because the answerer still could not answer without a round, and the page and the command line would each need a notice.
 
 ### decision slots-in-the-scheduler
-A round of a cell that takes a slot, an agent's unless its file says `takes_slot = false`, starts only when a slot of its project is free, else the walk says it waits for one; carriers set no limit.
+A work holds a slot of its project from its first round of a cell that takes one until it ends, waits for an item it depends on, or is put on hold or leaves the running scope outside its merge queue.
+- replaced: A slot taken only by a round under way, given at once to the next work while the work waited for a review, a check, an answer or a pause, was on main; the owner changed it, because the works begun and not done had no bound: 55 in Whitefoot on 14 slots, and 16 in wf-agents on 6.
+- rejected: an agent proposed that a work the engine paused after a fault give back its slot and wait for a free one once let on; the owner rejected it, because such works could pile up, and the works begun and not done would again outnumber the slots, the fault this design mends.
 - replaced: Every agent's round taking a slot was on main; the owner changed it, because a project's architect keeps the project's items while every slot of the project is taken, and lets the next item on as one comes free.
 - replaced: Each step of a work counting the free slots by itself was on main; the owner changed it, because two steps that count at the same time see the same free slot, and either use more than the slots or hold each other back.
 - replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 
 ### decision a-project-checks-and-merges-a-lot-at-a-time
-A project checks and merges up to `lot_most` works together in order of waiting, and a pause releases a work's turn once its round ends.
+A project checks and merges up to `lot_most` works together in order of waiting; one held or closed once in the queue goes on to merge, and one the engine paused gives up its turn.
+- rejected: an agent proposed that a work put on hold leave the check and merge queue at once, while one out of the running scope merges; the owner rejected it, because the two rules would differ, and the other works of its lot would be listed and checked again, one more check of 8 to 9 minutes.
 - replaced: One work of a project at a time at the cells that take the turn was on main; the owner changed it, because each check and merge takes 8 to 9 minutes, so a project merged at most about 7 works an hour however many slots ran.
 - rejected: an agent proposed naming the works checked together a train, as GitLab's merge train; the owner rejected it, because a merge train usually means a queue run ahead of time, which was decided against, and it would be taken for one.
 - rejected: an agent proposed naming them a batch, and the batch of Pause all something else; the owner rejected it, because the tables and records named for that batch would need renaming, a migration outside this work.

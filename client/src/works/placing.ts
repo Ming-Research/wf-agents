@@ -318,9 +318,9 @@ export function placeSteps(
   for (const step of steps) {
     const row = rowOf(step);
     if (row === null) continue;
-    // A line before the first run divides nothing: a work is added paused, and let on to begin. The end as merged
-    // outside the engine is the exception: it is the one record of how an item done in a session ended, as such an item
-    // may never have run, and no later line takes it back.
+    // A line before the first run divides nothing: a work kept before the running scope was added paused, and let on
+    // to begin. The end as merged outside the engine is the exception: it is the one record of how an item done in a
+    // session ended, as such an item may never have run, and no later line takes it back.
     const first = !ranBefore && !rows.some((r) => r.divider === null);
     if (row.divider !== null && row.divider !== MERGED_OUTSIDE && first) continue;
     rows.push({ key: `${step.kind}:${step.at}`, at: step.at, step, ...row });
@@ -368,7 +368,7 @@ export const wayOf = (order: Order): Way =>
   (FIRST_WAY[order.by] === 'ascending') !== order.turned ? 'ascending' : 'descending';
 
 /// Where a work's state stands in the order of states: waiting for the owner, stuck, running, waiting for another,
-/// idle, paused, not started, merged, cancelled (`LISTED_STATES`).
+/// idle, paused, on hold, out of scope, not started, merged, cancelled (`LISTED_STATES`).
 const stateRank = (work: Summary): number => LISTED_STATES.indexOf(listedState(work));
 
 /// A level as the engine orders the levels: by number where it is one, by name otherwise, a name below every number;

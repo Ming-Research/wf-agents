@@ -139,6 +139,11 @@ pub struct Lists {
     pub gathered: List<Gathered>,
     #[serde(default)]
     pub call_progress: List<CallProgress>,
+    /// Each time the engine gave the work a slot of its project, or took it back, in order: the latest says whether the
+    /// work holds one. A work that has ended holds none, whatever the latest says. Records kept before the engine gave
+    /// slots to works have none, and read so.
+    #[serde(default)]
+    pub slot_holds: List<SlotHold>,
 }
 
 /// Records are read as their lists. No `DerefMut`: a list is changed only by the methods of [`Records`].
@@ -213,6 +218,7 @@ adding! {
     merge_settled: MergeSettled => push_merge_settled, extend_merge_settled;
     gathered: Gathered => push_gathered, extend_gathered;
     call_progress: CallProgress => push_call_progress, extend_call_progress;
+    slot_holds: SlotHold => push_slot_holds, extend_slot_holds;
 }
 
 impl Records {
@@ -281,6 +287,7 @@ impl Records {
         hold(&mut l.merge_settled, place, |e| e.at);
         hold(&mut l.gathered, place, |e| e.at);
         hold(&mut l.call_progress, place, |e| e.at);
+        hold(&mut l.slot_holds, place, |e| e.at);
         true
     }
 
@@ -316,6 +323,7 @@ impl Records {
             && l.merge_settled.held_from() == 0
             && l.gathered.held_from() == 0
             && l.call_progress.held_from() == 0
+            && l.slot_holds.held_from() == 0
     }
 
     /// The index kept of the records, which a reading takes out and puts back ([`Records::with_index`]).
@@ -418,6 +426,7 @@ impl Records {
             merge_settled: kept(&self.merge_settled, |e| e.at, place),
             gathered: kept(&self.gathered, |e| e.at, place),
             call_progress: kept(&self.call_progress, |e| e.at, place),
+            slot_holds: kept(&self.slot_holds, |e| e.at, place),
         })
     }
 
@@ -451,6 +460,7 @@ impl Records {
             .chain(self.gathered.tail_from(0).iter().map(|e| e.at))
             .chain(self.call_progress.tail_from(0).iter().map(|e| e.at))
             .chain(self.owner_wait_withdrawals.tail_from(0).iter().map(|e| e.at))
+            .chain(self.slot_holds.tail_from(0).iter().map(|e| e.at))
             .chain(self.exchange_releases.tail_from(0).iter().map(|e| e.at))
     }
 
@@ -1052,14 +1062,34 @@ pub struct Pause {
     /// work, and for a letting on.
     #[serde(default)]
     pub batch: Option<u64>,
-    /// Whether the person who made this pause requested an owner decision in `why`. Withdrawal leaves this original
-    /// mark in the record. [`crate::owner_wait_before`] reads the request that still stands. Always false for an
-    /// engine pause or a release.
+    /// Whether the person who made this pause asked for the owner's decision in `why`: a wait on the owner, kept as
+    /// what happened, which holds nothing back since a work is held back by its item's hold instead. Always false for
+    /// an engine pause or a release.
     #[serde(default)]
     pub waits_on_owner: bool,
 }
 
-/// A marked pause's request was withdrawn or replaced by an item question without lifting the pause.
+impl Pause {
+    /// Whether this entry bears on whether the work is paused now: a letting on, or the engine's own pause of the work
+    /// alone, as after a round that failed. A person's pause, and a pause written in a batch for every work going on,
+    /// were made before a work was held back by its item's hold and the running scope instead; they stay as what
+    /// happened, which the time bar draws, and hold nothing back (decision `only-the-engines-pause-holds-a-work`).
+    pub fn counts(&self) -> bool {
+        !self.paused || (self.by == Pauser::Engine && self.batch.is_none())
+    }
+}
+
+/// The engine gave the work a slot of its project, or took it back: a work that has begun holds its slot while it waits
+/// for a review, a check, the owner's answer or the owner's let-on after a fault, and gives it back only as its item is
+/// put on hold, leaves the running scope, or comes to wait for an item it depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotHold {
+    pub at: Seq,
+    pub holds: bool,
+}
+
+/// A wait on the owner's pause that was withdrawn, or replaced by a question in the item's talk, without lifting the
+/// pause: kept as what happened, which bears on nothing since such a pause holds nothing back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnerWaitWithdrawal {
     pub at: Seq,

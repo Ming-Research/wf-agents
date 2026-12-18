@@ -24,7 +24,7 @@ use super::entries::entries;
 use super::*;
 
 /// The flow of a project's root: one agent's cell, which keeps the items and asks for calls, on a flow whose items
-/// stand at a root and that has no cell that ends its work.
+/// stand at a root and that has no cell that ends its work, which runs while the root is open in the running scope.
 fn keeper() -> Compiled {
     keeper_with_slot(true)
 }
@@ -40,7 +40,12 @@ fn keeper_with_slot(slot: bool) -> Compiled {
         calls = 8
         leaves = 3
     "#;
-    let parts = [("lines/main.toml", ""), ("blocks/notes.toml", ""), START_BLOCK];
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/notes.toml", ""),
+        START_BLOCK,
+        RUNNING_BLOCK,
+    ];
     let keep = r#"
         title = "Keep"
         kind = "agent"
@@ -129,7 +134,6 @@ fn harness() -> H {
 fn root(h: &mut H) -> (ItemNumber, WorkNumber) {
     let (item, work) = h.add(NewItem {
         root: true,
-        why: Some("The root of the project.".to_string()),
         ..new_item("Keep the project", &[], "keeper")
     });
     h.let_on(work);
@@ -152,7 +156,7 @@ fn asks_many(h: &mut H, root: WorkNumber, many: usize) -> Vec<HaltId> {
     halted[halted.len() - many..].iter().map(|halted| halted.halt).collect()
 }
 
-/// An item of the project, standing under the item `under`, added paused by the owner.
+/// An item of the project, standing under the item `under`, added by the owner: it runs where `under` runs.
 fn under(h: &mut H, title: &str, under: ItemNumber) -> (ItemNumber, WorkNumber) {
     h.add(NewItem {
         under: vec![under],
@@ -167,14 +171,7 @@ fn an_act_batch_leaves_a_reissued_read_waiting_for_its_answer() {
     let mut h = H::with_db(db, vec![keeper(), plain()], slots_of(SLOTS), None);
     let (root, keeper) = root(&mut h);
     let (_, work) = under(&mut h, "Read the project", root);
-    let pause = || Event::Paused {
-        by: Pauser::Person,
-        why: None,
-        waits_for: Vec::new(),
-        batch: None,
-        waits_on_owner: false,
-    };
-    h.let_on(work);
+    let pause = || engine_pause("A round of it failed.");
     let calls = h.returns(work, Came::asks(vec![tool("look")]));
     let [
         Todo {
@@ -205,7 +202,7 @@ fn an_act_batch_leaves_a_reissued_read_waiting_for_its_answer() {
 fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     let flow = compiled(
         "name = 'slotless'\norder = ['write']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3",
-        &[("lines/main.toml", ""), START_BLOCK],
+        &[("lines/main.toml", ""), START_BLOCK, RUNNING_BLOCK],
         &[(
             "write",
             r#"
@@ -225,7 +222,17 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     h.add_account("ready");
     h.take_account("ready");
     let (root, keeper) = root(&mut h);
-    let (source, source_work) = under(&mut h, "Meet the limit", root);
+    // The item that meets the limit stands under an item on hold until it is pinned, so that its round begins pinned:
+    // the limit is then the pinned account's alone, and holds no round of an item pinned to none.
+    let (pinning, _) = under(&mut h, "Pin first", root);
+    h.change(
+        pinning,
+        ItemChange::Hold(Some("The account is not pinned yet.".to_string())),
+    );
+    let (source, source_work) = h.add(NewItem {
+        under: vec![pinning],
+        ..new_item("Meet the limit", &[], "plain")
+    });
     h.change(
         source,
         ItemChange::Account(Some(store::Pin {
@@ -233,15 +240,18 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
             program: String::new(),
         })),
     );
-    h.let_on(source_work);
+    h.change(pinning, ItemChange::Hold(None));
     h.ran_under(source_work, "limited");
     let resets = Time(h.clock + 3_600_000);
     super::outage::fails(&mut h, source_work, decide::run::Failure::UsageLimit, Some(resets));
     assert!(h.d().pinned_waits()["limited"].holds());
 
+    // The comparisons stand under an item on hold, which they inherit, so that nothing of them begins before the batch.
+    let (compare, _) = under(&mut h, "Compare", root);
+    h.change(compare, ItemChange::Hold(Some("The accounts are not set.".to_string())));
     let add_comparison = |h: &mut H, title| {
         h.add(NewItem {
-            under: vec![root],
+            under: vec![compare],
             ..new_item(title, &[], "slotless")
         })
         .0
@@ -250,11 +260,13 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     let ready = add_comparison(&mut h, "Ready comparison");
     h.set_architect_answers(true);
     let calls = asks_many(&mut h, keeper, 2);
-    let mut acts = Vec::new();
+    let mut acts = vec![BatchAct::Change {
+        item: Named::Item(compare),
+        change: Changing::Hold(None),
+    }];
     for (number, account) in [(limited, "limited"), (ready, "ready")] {
         let item = Named::Item(number);
         acts.extend([
-            BatchAct::Resume { item },
             BatchAct::Change {
                 item,
                 change: Changing::Account(Some(account.into())),
@@ -268,8 +280,28 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     let batched = h.act_batch(keeper, calls[0], "Compare under the registered accounts.", acts);
     assert!(batched.made(), "{batched:?}");
     let admitted = |h: &H, item| h.d().work(work_of(h, item)).unwrap().work.records.rounds.len();
+    // How the work stands, said where a round it should have begun did not: its item's standing, what the walk decides,
+    // the blocks written to it and how many runs it started.
+    let stands = |h: &H, item| {
+        let kept = h.d().work(work_of(h, item)).unwrap();
+        let records = &kept.work.records;
+        let written: Vec<_> = (records.written.iter())
+            .map(|w| (w.block.clone(), w.value.clone()))
+            .collect();
+        let decided = decide::decide(&kept.flow.flow, records);
+        let started = records.started.len();
+        format!(
+            "{:?}; {decided:?}; {written:?}; started {started}",
+            h.d().standing_of(item)
+        )
+    };
     assert_eq!(admitted(&h, limited), 0, "the pinned account is at its limit");
-    assert_eq!(admitted(&h, ready), 1, "the slotless cell starts on the ready account");
+    assert_eq!(
+        admitted(&h, ready),
+        1,
+        "the slotless cell starts on the ready account: {}",
+        stands(&h, ready)
+    );
     assert!(item(&h, ready).holds_before_merge);
 
     let batched = h.act_batch(
@@ -439,8 +471,9 @@ fn an_architect_can_clear_its_merge_hold_until_the_first_check_round_starts() {
             ..new_item(title, &[], "lots")
         })
     };
-    let (queued, queued_work) = add(&mut h, "Clear the queued hold");
+    // The lot holds one work, and the first in the root's order comes to check first: the others wait for the turn.
     let (checking, checking_work) = add(&mut h, "Keep the check's hold");
+    let (queued, queued_work) = add(&mut h, "Clear the queued hold");
     let (owner, _) = add(&mut h, "Keep the owner's hold");
     h.change(owner, ItemChange::HoldsBeforeMerge(true));
     h.set_architect_answers(true);
@@ -469,7 +502,6 @@ fn an_architect_can_clear_its_merge_hold_until_the_first_check_round_starts() {
     );
     assert!(!item(&h, queued).holds_before_merge);
     assert!(h.d().work(queued_work).unwrap().work.records.rounds.is_empty());
-    h.let_on(checking_work);
     h.outside("main", "Main is at 1.");
     assert_eq!(h.round(checking_work).1, "check");
     let batched = h.act_batch(
@@ -563,9 +595,10 @@ fn run_of(h: &H, root: WorkNumber, call: HaltId) -> RunId {
 }
 
 // An add names its item by its place among the batch's adds (`as` in the request), and a later act of the batch names
-// the item by it: here a deliver item under the root, a work under the deliver item, and the deliver item let on, all
-// in one batch. The result says the number each add got, which is the number the store gave; the call's result is kept
-// with the work that asked, and each change the batch made is kept as the architect's, with the run and the call.
+// the item by it: here a deliver item under the root and a work under the deliver item, in one batch. The result says
+// the number each add got, which is the number the store gave; the call's result is kept with the work that asked, and
+// each change the batch made and each item it added are kept as the architect's, with the run and the call. The works
+// added run, their items under the root, which runs, and none of them is paused.
 #[test]
 fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     let mut h = harness();
@@ -575,7 +608,6 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     let acts = vec![
         adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
         adding("Greet the user", "plain", vec![Named::Added(0)]),
-        BatchAct::Resume { item: Named::Added(0) },
     ];
     let batched = h.act_batch(keeper, call, "The greeting is the next thing to deliver.", acts);
     assert!(batched.made(), "{batched:?}");
@@ -584,20 +616,13 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
     assert!(item(&h, root).depends_on.contains(&deliver));
     assert_eq!(item(&h, deliver).depends_on, [greet]);
     assert_eq!(item(&h, greet).project.as_deref(), Some(PROJECT));
-    let delivering = h.d().work(work_of(&h, deliver)).expect("the deliver item's work");
-    assert!(!decide::paused(&delivering.work.records), "the deliver item is let on");
-    assert_eq!(
-        batched.resumed,
-        [work_of(&h, deliver)],
-        "the batch says which work it let on"
-    );
-    let greeting = h.d().work(work_of(&h, greet)).expect("the work's");
-    let pause = decide::pause(&greeting.work.records).expect("a work added is paused");
-    assert_eq!(
-        pause.why.as_deref(),
-        Some("The greeting is the next thing to deliver."),
-        "an add with no words of its pause is paused for the batch's reason"
-    );
+    for added in [deliver, greet] {
+        let kept = h.d().work(work_of(&h, added)).expect("the work added");
+        assert!(!decide::paused(&kept.work.records), "a work added is not paused");
+        assert_eq!(h.d().standing_of(added), Some(store::standing::ItemStanding::Running));
+    }
+    assert_eq!(h.dependencies(work_of(&h, deliver)).as_deref(), Some("waiting"));
+    assert_eq!(h.round(work_of(&h, greet)).1, "write");
     let architect = Actor::Architect {
         project: PROJECT.to_string(),
         work: keeper.0,
@@ -609,10 +634,16 @@ fn a_batch_adds_items_named_by_their_place_and_says_the_number_each_got() {
         .find(|change| change.what == ItemChange::DependsOn(deliver))
         .expect("the root came to depend on the deliver item");
     assert_eq!(added_under.by.as_ref(), Some(&architect));
-    let resumed = (delivering.work.acted.values())
-        .find(|acted| acted.why.as_deref() == Some("The greeting is the next thing to deliver."))
-        .expect("the letting on keeps the batch's reason");
-    assert_eq!(resumed.by, architect);
+    // Who added each item is kept with its work's first moment, the add's, which the page reads it from.
+    for added in [deliver, greet] {
+        let kept = h.d().work(work_of(&h, added)).expect("the work added").work;
+        let first = kept.moments.first().expect("the add's moment").from;
+        assert_eq!(
+            kept.acted_for(first).map(|acted| &acted.by),
+            Some(&architect),
+            "{added}"
+        );
+    }
     let kept = h.d().work(keeper).expect("the root").work;
     assert_eq!(
         kept.results.get(&call).map(|r| r.to_string()),
@@ -629,32 +660,12 @@ fn open_runs(h: &H, work: WorkNumber) -> Vec<RunId> {
         .collect()
 }
 
-// A deliver item is let on in a batch before the item under it is added: its cell runs at once, as the item is made of
-// nothing, and it merges as that run finishes, so an item added under it is refused as it is when the run is open
-// outside a batch (`Unchangeable::Merging`). Fails where the batch does not see the run its own letting on began, takes
-// the add, and the run, which began on the version of `dependencies` from before, hands in delivered.
+// A deliver item added in a batch begins nothing before the batch is kept, though it is made of nothing as it is added
+// and its item runs: an item added under it later in the batch is taken, and the deliver item waits for it, no run of
+// its cell open. Fails where the deliver item's act begins as it is added, which delivers it made of nothing and
+// refuses the add under it as merging (`Unchangeable::Merging`).
 #[test]
-fn a_deliver_item_let_on_in_a_batch_takes_no_item_added_under_it_after_in_the_batch() {
-    let mut h = harness();
-    let (root, keeper) = root(&mut h);
-    let call = asks(&mut h, keeper);
-    let acts = vec![
-        adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
-        BatchAct::Resume { item: Named::Added(0) },
-        adding("Greet the user", "plain", vec![Named::Added(0)]),
-    ];
-    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
-    assert!(!batched.made(), "{batched:?}");
-    assert_eq!(
-        refusals(&batched).iter().map(|(at, _)| *at).collect::<Vec<_>>(),
-        [Some(2)]
-    );
-}
-
-// A deliver item is let on in the batch after the item under it is added: its dependencies say it waits as it is let
-// on, so no run of its cell is open and it is delivered once the item has merged.
-#[test]
-fn a_deliver_item_let_on_in_a_batch_after_the_item_under_it_is_added_waits_for_it() {
+fn a_deliver_item_added_in_a_batch_begins_nothing_before_the_batch_is_kept_and_waits_for_the_item_added_under_it() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
     let call = asks(&mut h, keeper);
@@ -662,62 +673,10 @@ fn a_deliver_item_let_on_in_a_batch_after_the_item_under_it_is_added_waits_for_i
     let acts = vec![
         adding("Deliver the greeting", "deliver", vec![Named::Item(root)]),
         adding("Greet the user", "plain", vec![Named::Added(0)]),
-        BatchAct::Resume { item: Named::Added(0) },
     ];
     let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
     assert!(batched.made(), "{batched:?}");
     let delivering = work_of(&h, first);
-    assert_eq!(h.dependencies(delivering).as_deref(), Some("waiting"));
-    assert_eq!(open_runs(&h, delivering), vec![]);
-}
-
-/// A deliver item under the root, paused, made of nothing: its work and the item.
-fn deliver_under(h: &mut H, root: ItemNumber) -> (ItemNumber, WorkNumber) {
-    h.add(NewItem {
-        under: vec![root],
-        ..new_item("Deliver the greeting", &[], "deliver")
-    })
-}
-
-// A deliver item that stood paused before the batch is let on in it and made of nothing then, so that its cell runs
-// at once: an item added under it after, in the same batch, is refused as it would be outside a batch. Fails where
-// the batch judges the item by the work as the driver holds it, which has no run open.
-#[test]
-fn an_existing_deliver_item_let_on_in_a_batch_takes_no_item_added_under_it_after_in_the_batch() {
-    let mut h = harness();
-    let (root, keeper) = root(&mut h);
-    let (deliver, delivering) = deliver_under(&mut h, root);
-    let call = asks(&mut h, keeper);
-    let acts = vec![
-        BatchAct::Resume {
-            item: Named::Item(deliver),
-        },
-        adding("Greet the user", "plain", vec![Named::Item(deliver)]),
-    ];
-    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
-    assert!(!batched.made(), "{batched:?}");
-    assert_eq!(
-        refusals(&batched).iter().map(|(at, _)| *at).collect::<Vec<_>>(),
-        [Some(1)]
-    );
-    assert_eq!(open_runs(&h, delivering), vec![], "the refused batch began no run");
-}
-
-// The same deliver item, the item added under it first and the letting on after: it waits for the item.
-#[test]
-fn an_existing_deliver_item_let_on_in_a_batch_after_an_item_is_added_under_it_waits_for_it() {
-    let mut h = harness();
-    let (root, keeper) = root(&mut h);
-    let (deliver, delivering) = deliver_under(&mut h, root);
-    let call = asks(&mut h, keeper);
-    let acts = vec![
-        adding("Greet the user", "plain", vec![Named::Item(deliver)]),
-        BatchAct::Resume {
-            item: Named::Item(deliver),
-        },
-    ];
-    let batched = h.act_batch(keeper, call, "The greeting comes next.", acts);
-    assert!(batched.made(), "{batched:?}");
     assert_eq!(h.dependencies(delivering).as_deref(), Some("waiting"));
     assert_eq!(open_runs(&h, delivering), vec![]);
 }
@@ -803,11 +762,9 @@ fn a_refused_batch_makes_nothing_and_says_every_refusal() {
             item: Named::Item(ItemNumber(999)),
             change: Changing::Title("Nothing".to_string()),
         },
-        BatchAct::Pause {
+        BatchAct::Change {
             item: Named::Item(other),
-            why: "Wait.".to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: false,
+            change: Changing::Hold(Some("Wait.".to_string())),
         },
     ];
     let batched = h.act_batch(keeper, call, "Tidy the items.", acts);
@@ -918,7 +875,6 @@ fn a_direction_question_belongs_to_the_architects_project_and_can_be_asked_as_th
     assert!(!decide::paused(&before));
     let ask = |item| BatchAct::AskItem {
         item: Named::Item(item),
-        replaces: None,
         question: work::talk::ItemQuestion {
             version: 1,
             ask: "Which case should the follow-up study?".to_string(),
@@ -981,17 +937,49 @@ fn a_direction_question_belongs_to_the_architects_project_and_can_be_asked_as_th
     assert!(work::talk::pending(kept.work).next().is_none());
 }
 
+// A question of whether an item starts is asked only of an item on hold, and choosing to start it lifts the item's
+// hold. Fails where it is asked of an item that is not on hold, or the answer leaves the hold in place.
+#[test]
+fn a_start_question_is_asked_only_of_an_item_on_hold_and_choosing_to_start_lifts_the_hold() {
+    let mut h = harness();
+    let (home, keeping) = root(&mut h);
+    let (item, work) = under(&mut h, "Study the first case", home);
+    let ask = || BatchAct::AskItem {
+        item: Named::Item(item),
+        question: start_choice(),
+    };
+    let call = asks(&mut h, keeping);
+    let result = h.act_batch(keeping, call, "Ask whether it starts.", vec![ask()]);
+    assert_eq!(refusals(&result), [out(0, OutOfReach::NotOnHold(item))]);
+    assert!(h.d().work(work).unwrap().work.talked.is_empty());
+
+    h.change(
+        item,
+        ItemChange::Hold(Some("The owner decides whether it starts.".to_string())),
+    );
+    let call = asks(&mut h, keeping);
+    let result = h.act_batch(keeping, call, "Ask whether it starts.", vec![ask()]);
+    assert!(result.made(), "{result:?}");
+    let answer = |option| Event::AnsweredInTalk {
+        message: 1,
+        version: 1,
+        option,
+    };
+    h.on(work, answer(1));
+    assert_eq!(h.d().work(work).unwrap().item.hold, None);
+}
+
 pub(super) fn start_choice() -> work::talk::ItemQuestion {
     use work::talk::{ChoiceAction, ItemOption, ItemQuestion};
     ItemQuestion {
         version: 1,
         ask: "Should the item start?".to_string(),
         options: [
-            ("Start", "The work begins.", ChoiceAction::Resume),
+            ("Start", "The work begins.", ChoiceAction::Unhold),
             (
-                "Keep paused",
-                "The work waits for a later release.",
-                ChoiceAction::KeepPaused,
+                "Keep on hold",
+                "The work waits until the hold is lifted.",
+                ChoiceAction::KeepOnHold,
             ),
             (
                 "Cancel",
@@ -1014,224 +1002,6 @@ pub(super) fn start_choice() -> work::talk::ItemQuestion {
     }
 }
 
-#[test]
-fn a_start_choice_reserves_the_pause_from_the_add_and_only_its_resume_option_starts_the_work() {
-    let mut h = harness();
-    let (root, keeping) = root(&mut h);
-    h.set_architect_answers(true);
-    let call = asks(&mut h, keeping);
-    let result = h.act_batch(
-        keeping,
-        call,
-        "Ask before starting.",
-        vec![
-            adding("Prepare the user's greeting", "plain", vec![Named::Item(root)]),
-            BatchAct::AskItem {
-                item: Named::Added(0),
-                question: start_choice(),
-                replaces: None,
-            },
-        ],
-    );
-    assert!(result.made(), "{result:?}");
-    let item = result.added[0];
-    let work = h.d().work_of_item(item).unwrap();
-    assert_eq!(
-        owner_waits(&h, work).iter().map(|wait| &wait.ends).collect::<Vec<_>>(),
-        [&driver::owner::Ends::ItemAnswer {
-            message: 1,
-            starts: true
-        }]
-    );
-    let kept = h.d().work(work).unwrap();
-    let pause = decide::owner_hold(&kept.work.records).unwrap().at;
-    assert!(kept.planning_pause().is_none());
-    let call = asks(&mut h, keeping);
-    let refused = h.act_batch(
-        keeping,
-        call,
-        "Fill a free slot.",
-        vec![BatchAct::Resume {
-            item: Named::Item(item),
-        }],
-    );
-    assert_eq!(refusals(&refused), [out(0, OutOfReach::HeldForOwner(item))]);
-    h.refused(|driver, now| driver.happened(now, work, Event::Resumed).map(|_| ()));
-    let call = asks(&mut h, keeping);
-    let refused = h.act_batch(
-        keeping,
-        call,
-        "Ask the owner to let it on another way.",
-        vec![BatchAct::Pause {
-            item: Named::Item(item),
-            why: "Let the work on.".to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: true,
-        }],
-    );
-    assert!(!refused.made(), "{refused:?}");
-    let kept = h.d().work(work).unwrap();
-    assert_eq!(decide::owner_hold(&kept.work.records).unwrap().at, pause);
-    assert_eq!(work::talk::start_question(kept.work), Some(1));
-    h.on(
-        work,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("While the owner checks.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    let choose = || Event::AnsweredInTalk {
-        message: 1,
-        version: 1,
-        option: 1,
-    };
-    assert_eq!(rounds(&h.on(work, choose())).len(), 1);
-    assert!(h.on(work, choose()).is_empty());
-    let kept = h.d().work(work).unwrap();
-    assert!(owner_waits(&h, work).is_empty());
-    assert_eq!(kept.work.item_answers.len(), 1);
-    assert_eq!(
-        kept.work
-            .records
-            .pauses
-            .iter()
-            .filter(|p| !p.paused && p.at > pause)
-            .count(),
-        1
-    );
-}
-
-#[test]
-fn the_nonrecommended_direction_replaces_only_its_mark_and_keeps_delivery_paused() {
-    let mut h = H::with(vec![plain(), short(), deliver(), keeper()]);
-    let (root, keeping) = root(&mut h);
-    let (study, studied) = h.add(NewItem {
-        under: vec![root],
-        ..new_item("Study the examples", &[], "short")
-    });
-    // Set up the completed dependency through the engine's existing path for work finished outside it.
-    h.on(studied, Event::MergedOutside { pull: 1, why: None });
-    assert_eq!(h.decision(studied), Decision::Ended(End::MergedOutside));
-    let (delivery, work) = h.add(NewItem {
-        under: vec![root],
-        ..new_item("Deliver what we learned", &[study], "deliver")
-    });
-    let call = asks(&mut h, keeping);
-    let marked = h.act_batch(
-        keeping,
-        call,
-        "Wait for the owner.",
-        vec![BatchAct::Pause {
-            item: Named::Item(delivery),
-            why: "Choose what to study next.".to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: true,
-        }],
-    );
-    assert!(marked.made(), "{marked:?}");
-    let before = &h.d().work(work).unwrap().work.records;
-    let mark = decide::owner_wait_before(before, None).unwrap().at;
-    let original = before.pauses.clone();
-    let mut question = start_choice();
-    question.ask = "Which example should we study next?".to_string();
-    question.options = vec![
-        Way {
-            does: "Study one example".to_string(),
-            follows: "The next study is shorter.".to_string(),
-        }
-        .into(),
-        Way {
-            does: "Study all examples".to_string(),
-            follows: "The next study compares them.".to_string(),
-        }
-        .into(),
-    ];
-    question.recommends = 1;
-    let asked = |by| Event::AskedAtPause {
-        question: question.clone(),
-        replaces: Some(mark),
-        by,
-    };
-    h.refused(|driver, now| {
-        driver
-            .happened(now, work, asked(Actor::Session("planner".to_string())))
-            .map(|_| ())
-    });
-    let call = asks(&mut h, keeping);
-    let replaced = h.act_batch(
-        keeping,
-        call,
-        "Show the owner the directions.",
-        vec![BatchAct::AskItem {
-            item: Named::Item(delivery),
-            question,
-            replaces: Some(mark),
-        }],
-    );
-    assert!(replaced.made(), "{replaced:?}");
-    h.refused(|driver, now| {
-        let let_on_by_another_question = driver.happened(
-            now,
-            work,
-            Event::AskedAtPause {
-                question: start_choice(),
-                replaces: None,
-                by: Actor::Owner,
-            },
-        );
-        assert_eq!(
-            refusal(let_on_by_another_question.unwrap_err()),
-            engine::Refused::OwnerWaitChanged
-        );
-        driver
-            .happened(now, work, Event::ResumeOwnerWait { pause: mark })
-            .map(|_| ())
-    });
-    assert_eq!(
-        owner_waits(&h, work).iter().map(|wait| &wait.ends).collect::<Vec<_>>(),
-        [&driver::owner::Ends::ItemAnswer {
-            message: 1,
-            starts: false
-        }]
-    );
-    h.on(
-        work,
-        Event::AnsweredInTalk {
-            message: 1,
-            version: 1,
-            option: 2,
-        },
-    );
-    let kept = h.d().work(work).unwrap();
-    assert_eq!(kept.item.number, delivery);
-    assert_eq!(work::talk::answer(kept.work, 1, 1).unwrap().option, 2);
-    assert!(owner_waits(&h, work).is_empty());
-    assert_eq!(kept.work.records.pauses, original);
-    assert_eq!(decide::owner_hold(&kept.work.records).unwrap().at, mark);
-    assert_eq!(
-        decide::owner_wait_disposition(&kept.work.records, mark)
-            .unwrap()
-            .item_question,
-        Some(1)
-    );
-    assert!(kept.work.records.started.is_empty());
-    assert!(matches!(h.decision(work), Decision::Paused { .. }));
-    assert!(kept.planning_pause().is_none());
-    let call = asks(&mut h, keeping);
-    let refused = h.act_batch(
-        keeping,
-        call,
-        "Fill a free slot.",
-        vec![BatchAct::Resume {
-            item: Named::Item(delivery),
-        }],
-    );
-    assert_eq!(refusals(&refused), [out(0, OutOfReach::HeldForOwner(delivery))]);
-}
-
 // On the project's root the architect only says something in its talk and changes which items it depends on: a pause,
 // a letting on, a cancel, a change of its title, a text written and a follow are each refused, all said at once; a
 // talk and a dependency are made.
@@ -1239,15 +1009,18 @@ fn the_nonrecommended_direction_replaces_only_its_mark_and_keeps_delivery_paused
 fn on_the_root_only_a_talk_and_its_dependencies_are_taken() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
-    let (elsewhere, _) = h.add(new_item("Greet the user", &[], "plain"));
+    // The greeting stands under an item the root depends on, not under the root itself.
+    let (parked, _) = under(&mut h, "Park the greeting", root);
+    let (elsewhere, _) = h.add(NewItem {
+        under: vec![parked],
+        ..new_item("Greet the user", &[], "plain")
+    });
     let call = asks(&mut h, keeper);
     let on_root = Named::Item(root);
     let acts = vec![
-        BatchAct::Pause {
+        BatchAct::Change {
             item: on_root,
-            why: "Wait.".to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: false,
+            change: Changing::Hold(Some("Wait.".to_string())),
         },
         BatchAct::Resume { item: on_root },
         BatchAct::Change {
@@ -1362,7 +1135,11 @@ fn a_batch_does_not_reopen_an_item_cancelled_with_its_round_under_way() {
         under: vec![root],
         ..new_item("Greet the user", &[], "short")
     });
-    assert_eq!(rounds(&h.let_on(x_work)).len(), 1, "the round of x begins");
+    let begun = h.d().work(x_work).expect("x's work").work.records.rounds.len();
+    assert_eq!(
+        begun, 1,
+        "the round of x begins as x is added under the root, which runs"
+    );
     h.changes(vec![(x, Asked::Cancel)]).expect("x is cancelled");
     let call = asks(&mut h, keeper);
     h.checking = true;
@@ -1467,261 +1244,20 @@ fn no_item_is_added_on_a_flow_whose_items_stand_at_a_root() {
     );
 }
 
-// A work the engine paused, as it does each work going on as it starts again, is let on by the owner alone: the
-// architect's letting on is refused.
+// A work the engine paused, as it does a work a round of which failed, is let on by the owner alone: the architect's
+// letting on is refused.
 #[test]
 fn a_work_the_engine_paused_is_let_on_by_the_owner_alone() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
     let (own, work) = under(&mut h, "Greet the user", root);
-    h.let_on(work);
     let call = asks(&mut h, keeper);
-    h.reopen();
+    h.on(work, engine_pause("A round of it failed."));
     let held = decide::pause(&h.d().work(work).expect("the work").work.records).expect("the work is paused");
     assert_eq!(held.by, Pauser::Engine);
-    let given = (h.d().pending().into_iter())
-        .any(|todo| todo.work == keeper && matches!(todo.effect, Effect::Halt { halt, .. } if halt == call));
-    assert!(given, "the root's call is given again");
     let acts = vec![BatchAct::Resume { item: Named::Item(own) }];
     let batched = h.act_batch(keeper, call, "Go on.", acts);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
-}
-
-// A work the engine paused stays the owner's to let on whatever pause the architect makes over the engine's: a pause
-// and a letting on in one batch, a pause in one batch and a letting on in the next, and a cancel then a reopen, are
-// each refused at the letting on or at the reopen. Fails where only the latest pause is read, which let the architect
-// lift the engine's hold by pausing the work first, or by cancelling and reopening it.
-#[test]
-fn a_pause_or_a_cancel_over_the_engines_pause_does_not_let_the_architect_let_the_work_on() {
-    let mut h = harness();
-    // The calls that make the items and the engine's pause are checked after each by other tests: the root, the item
-    // under it and its letting on by the test of a work the engine paused let on by the owner alone, the engine's pause
-    // by the attention's test of a work the engine paused while it waits for a tool, and the root's call for a batch by
-    // every test of a batch. Here the batches are.
-    h.checking = false;
-    let (root, keeper) = root(&mut h);
-    let (own, work) = under(&mut h, "Greet the user", root);
-    h.let_on(work);
-    h.on(
-        work,
-        Event::Paused {
-            by: Pauser::Engine,
-            why: Some("A round failed.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    h.checking = true;
-    let pause = || BatchAct::Pause {
-        item: Named::Item(own),
-        why: "Wait for the goodbye.".to_string(),
-        waits_for: Vec::new(),
-        waits_on_owner: false,
-    };
-    let resume = || BatchAct::Resume { item: Named::Item(own) };
-    // The root's call for a batch, made with the checks off.
-    let call_for_a_batch = |h: &mut H| {
-        h.checking = false;
-        let call = asks(h, keeper);
-        h.checking = true;
-        call
-    };
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Go on.", vec![pause(), resume()]);
-    assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldByEngine(own))]);
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Wait.", vec![pause()]);
-    assert!(batched.made(), "{batched:?}");
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Go on.", vec![resume()]);
-    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
-    let change = |change: Changing| BatchAct::Change {
-        item: Named::Item(own),
-        change,
-    };
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Drop it.", vec![change(Changing::Cancel)]);
-    assert!(batched.made(), "{batched:?}");
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Take it up again.", vec![change(Changing::Reopen)]);
-    assert_eq!(refusals(&batched), [out(0, OutOfReach::HeldByEngine(own))]);
-    let held = decide::engine_hold(&h.d().work(work).expect("the work").work.records).expect("the engine's hold");
-    assert_eq!(held.why.as_deref(), Some("A round failed."));
-}
-
-// A work paused for the owner to decide is let on by the owner alone, with the owner's switch on or off: a letting on
-// lifts every pause that holds the work, so it lifts the one made for the owner too. A pause for the owner and a letting
-// on in one batch, and a letting on in a batch after, are each refused; the owner's own letting on lifts it. Fails where
-// the switch lets the architect lift it, as it lifts the engine's, or only the latest pause is read.
-#[test]
-fn a_work_paused_for_the_owner_to_decide_is_let_on_by_the_owner_alone_whatever_the_switch_says() {
-    let mut h = harness();
-    h.checking = false;
-    let (root, keeper) = root(&mut h);
-    let (own, work) = under(&mut h, "Greet the user", root);
-    h.let_on(work);
-    h.checking = true;
-    let pause = |for_owner: bool| BatchAct::Pause {
-        item: Named::Item(own),
-        why: "The owner decides which account runs it.".to_string(),
-        waits_for: Vec::new(),
-        waits_on_owner: for_owner,
-    };
-    let resume = || BatchAct::Resume { item: Named::Item(own) };
-    let call_for_a_batch = |h: &mut H| {
-        h.checking = false;
-        let call = asks(h, keeper);
-        h.checking = true;
-        call
-    };
-    h.set_architect_answers(true);
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Wait.", vec![pause(true), resume()]);
-    assert_eq!(refusals(&batched), [out(1, OutOfReach::HeldForOwner(own))]);
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Wait.", vec![pause(true)]);
-    assert!(batched.made(), "{batched:?}");
-    let held = decide::owner_hold(&h.d().work(work).expect("the work").work.records).expect("a pause for the owner");
-    assert_eq!(held.why.as_deref(), Some("The owner decides which account runs it."));
-    for answers in [true, false] {
-        h.set_architect_answers(answers);
-        let call = call_for_a_batch(&mut h);
-        let batched = h.act_batch(keeper, call, "Go on.", vec![resume()]);
-        assert_eq!(
-            refusals(&batched),
-            [out(0, OutOfReach::HeldForOwner(own))],
-            "answering {answers}"
-        );
-    }
-    // A pause the architect makes over it does not lift it, and the owner's letting on does.
-    h.set_architect_answers(true);
-    let call = call_for_a_batch(&mut h);
-    let batched = h.act_batch(keeper, call, "Wait.", vec![pause(false)]);
-    assert!(batched.made(), "{batched:?}");
-    assert!(decide::owner_hold(&h.d().work(work).expect("the work").work.records).is_some());
-    h.let_on(work);
-    assert!(decide::owner_hold(&h.d().work(work).expect("the work").work.records).is_none());
-    assert!(!decide::paused(&h.d().work(work).expect("the work").work.records));
-}
-
-#[test]
-fn an_architects_own_wait_stays_with_the_owner_when_the_act_tool_lacks_withdrawal() {
-    let mut h = harness();
-    h.checking = false;
-    let (root, keeper) = root(&mut h);
-    let (item, work) = under(&mut h, "Wait for the design", root);
-    let call = asks(&mut h, keeper);
-    let mark = BatchAct::Pause {
-        item: Named::Item(item),
-        why: "Choose a design.".to_string(),
-        waits_for: Vec::new(),
-        waits_on_owner: true,
-    };
-    assert!(h.act_batch(keeper, call, "Wait for a choice.", vec![mark]).made());
-    let kept = h.d().work(work).unwrap();
-    let pause = decide::owner_hold(&kept.work.records).unwrap().at;
-    assert_eq!(
-        h.d()
-            .architect_for_wait(kept, &driver::owner::Ends::OwnerPause { pause }),
-        None
-    );
-}
-
-#[test]
-fn an_architect_withdraws_its_own_wait_without_starting_or_delivering_the_work() {
-    let mut h = H::with_tools(
-        vec![plain(), deliver(), keeper(), super::delivering::engineer()],
-        driver::ToolWords {
-            withdraw_owner_wait: true,
-            ..Default::default()
-        },
-    );
-    h.checking = false;
-    let (root, keeper) = root(&mut h);
-    let ready = h.add(NewItem {
-        under: vec![root],
-        ..new_item("Ready to prepare the worktree", &[], "engineer")
-    });
-    let deliverable = h.add(NewItem {
-        under: vec![root],
-        ..new_item("Ready to deliver", &[], "deliver")
-    });
-    let (foreign_item, foreign) = under(&mut h, "The owner marked this", root);
-    let why = "The owner decides whether to start.";
-    h.on_by(
-        foreign,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some(why.to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: true,
-        },
-        &work::Actor::Owner,
-    );
-    let at = |h: &H, work| decide::owner_hold(&h.d().work(work).unwrap().work.records).unwrap().at;
-    let can_withdraw = |h: &H, work| {
-        let kept = h.d().work(work).unwrap();
-        let ends = driver::owner::Ends::OwnerPause { pause: at(h, work) };
-        h.d().architect_for_wait(kept, &ends) == Some(PROJECT)
-    };
-    let withdraw = |item, pause| BatchAct::WithdrawOwnerWait(driver::owner::OwnerPauseRef { item, pause });
-    let call = asks(&mut h, keeper);
-    let other_pause = at(&h, foreign);
-    assert!(!can_withdraw(&h, foreign));
-    assert!(
-        !h.act_batch(
-            keeper,
-            call,
-            "Drop the mark.",
-            vec![withdraw(foreign_item, other_pause)]
-        )
-        .made()
-    );
-
-    for (item, work) in [ready, deliverable] {
-        let call = asks(&mut h, keeper);
-        let pause = BatchAct::Pause {
-            item: Named::Item(item),
-            why: why.to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: true,
-        };
-        assert!(h.act_batch(keeper, call, "Wait.", vec![pause]).made());
-        let mark = at(&h, work);
-        assert!(
-            can_withdraw(&h, work),
-            "the architect can withdraw its own mark with answering off"
-        );
-        let call = asks(&mut h, keeper);
-        let both = vec![
-            withdraw(item, mark),
-            BatchAct::Resume {
-                item: Named::Item(item),
-            },
-        ];
-        let rejected = h.act_batch(keeper, call, "Drop the mark and start.", both);
-        assert_eq!(refusals(&rejected), [out(1, OutOfReach::HeldForOwner(item))]);
-        assert_eq!(at(&h, work), mark);
-        let call = asks(&mut h, keeper);
-        let withdrawn = h.act_batch(keeper, call, "The decision is obsolete.", vec![withdraw(item, mark)]);
-        assert!(withdrawn.made(), "{withdrawn:?}");
-        let kept = h.d().work(work).unwrap();
-        assert!(decide::paused(&kept.work.records));
-        assert!(kept.work.records.started.is_empty());
-        assert!(decide::owner_wait_before(&kept.work.records, None).is_none());
-        assert_eq!(at(&h, work), mark);
-        assert!(kept.planning_pause().is_none());
-        assert!(kept.on.end().is_none());
-    }
-    let (.., work) = ready;
-    let todos = h.let_on(work);
-    assert_eq!(
-        rounds(&todos),
-        [(work, "S1".to_string(), 1)],
-        "an explicit release starts worktree preparation"
-    );
 }
 
 // An item of another project that no item of its own project depends on, as that project's root, would be drawn under
@@ -2217,7 +1753,6 @@ fn root_of_two(h: &mut H) -> WorkNumber {
     let (_, work) = h.add(NewItem {
         root: true,
         project: "two".to_string(),
-        why: Some("The root of the project two.".to_string()),
         ..new_item("Keep the project two", &[], "keeper")
     });
     work
@@ -2856,8 +2391,11 @@ fn close_pull_is_refused_for_a_works_own_pull_request_and_for_one_closed_twice()
 fn close_pull_is_refused_for_a_pull_request_an_item_not_ended_continues() {
     let mut h = H::with(vec![plain(), deliver(), keeper(), splitting(), placing()]);
     let (root, keeper) = root(&mut h);
+    // The item stands under one on hold, so that its work begins nothing and the pull request is not yet its own.
+    let (parked, _) = under(&mut h, "Wait for the greeting", root);
+    h.change(parked, ItemChange::Hold(Some("Not yet.".to_string())));
     let (continuing, _) = h.add(NewItem {
-        under: vec![root],
+        under: vec![parked],
         continues: Some(store::Continues::Pull(7)),
         ..new_item("Finish the greeting", &[], "placing")
     });
@@ -2988,6 +2526,7 @@ fn limited_flow() -> Compiled {
         OWNER_MESSAGES,
         START_BLOCK,
         DEPENDENCIES_BLOCK,
+        RUNNING_BLOCK,
     ];
     let prepare = r#"
         title = "Prepare"
@@ -3259,6 +2798,7 @@ fn limited_writers(closing: bool) -> Compiled {
         ("blocks/revise.toml", "from = \"owner\"\nvalues = [\"yes\", \"no\"]\n"),
         START_BLOCK,
         DEPENDENCIES_BLOCK,
+        RUNNING_BLOCK,
     ];
     let mut files = files.to_vec();
     if closing {
@@ -3490,19 +3030,18 @@ fn a_go_on_that_writes_the_last_dependency_removal_names_only_that_removal() {
     assert_eq!(item(&h, target).depends_on, [first, second]);
 }
 
-// With the owner's switch on, a work the engine paused, as it does each work going on as it starts again, is let on by
-// the architect for the batch's reason, and the work keeps that the architect of the project did it. Fails where the
+// With the owner's switch on, a work the engine paused, as it does a work a round of which failed, is let on by the
+// architect for the batch's reason, and the work keeps that the architect of the project did it. Fails where the
 // letting on is refused whatever the switch says, keeps no reason, or is kept as the owner's.
 #[test]
 fn with_the_switch_on_resume_lets_on_a_work_the_engine_paused_for_the_batchs_reason_as_the_architects() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
     let (own, work) = under(&mut h, "Greet the user", root);
-    h.let_on(work);
     let call = asks(&mut h, keeper);
-    h.reopen();
+    h.on(work, engine_pause("A round of it failed."));
     h.set_architect_answers(true);
-    let why = "The restart held it, and it lost nothing.";
+    let why = "The round failed in passing, and it lost nothing.";
     let batched = h.act_batch(keeper, call, why, vec![BatchAct::Resume { item: Named::Item(own) }]);
     assert!(batched.made(), "{batched:?}");
     let kept = h.d().work(work).expect("the work");
@@ -3577,7 +3116,7 @@ fn with_the_switch_on_go_on_gives_a_run_at_its_limit_the_result_that_lets_it_go_
 // waited on the owner for the engine's pause. Fails where the work still waits on the owner after the batch, or the
 // batch is refused.
 #[test]
-fn with_the_switch_on_a_let_on_and_a_pause_in_one_batch_take_the_engines_hold_off_what_waits_on_the_owner() {
+fn with_the_switch_on_a_let_on_and_a_hold_in_one_batch_take_the_engines_pause_off_what_waits_on_the_owner() {
     let mut h = harness();
     // The engine's pause is made by hand, apart from a restart's batch, which is no one work's wait on the owner.
     h.checking = false;
@@ -3595,7 +3134,6 @@ fn with_the_switch_on_a_let_on_and_a_pause_in_one_batch_take_the_engines_hold_of
             why: Some("A round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     );
     h.checking = true;
@@ -3609,16 +3147,14 @@ fn with_the_switch_on_a_let_on_and_a_pause_in_one_batch_take_the_engines_hold_of
     assert_eq!(waits(&h).len(), 1, "the engine's pause waits on the owner");
     let acts = vec![
         BatchAct::Resume { item: Named::Item(own) },
-        BatchAct::Pause {
+        BatchAct::Change {
             item: Named::Item(own),
-            why: "Wait for the overseer to mend the engine.".to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: false,
+            change: Changing::Hold(Some("Wait for the overseer to mend the engine.".to_string())),
         },
     ];
     let batched = h.act_batch(keeper, call, "The engine failed the round.", acts);
     assert!(batched.made(), "{batched:?}");
-    assert!(decide::paused(&h.d().work(work).expect("the work").work.records));
+    assert!(on_hold(&h, own));
     assert_eq!(waits(&h), []);
 }
 
@@ -3702,7 +3238,6 @@ fn resume_lifts_the_engines_pause_and_leaves_a_limit_the_work_waits_at() {
             why: Some("A round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     );
     h.set_architect_answers(true);
@@ -3732,7 +3267,7 @@ fn owner_waits(h: &H, work: WorkNumber) -> Vec<driver::owner::Waiting> {
 // limit is lifted, the pause holds the work, and it waits on nothing of the owner. Fails where the batch is refused, the
 // limit stands, or the work is not paused.
 #[test]
-fn go_on_and_a_pause_in_one_batch_take_a_limit_off_what_waits_on_the_owner() {
+fn go_on_and_a_hold_in_one_batch_take_a_limit_off_what_waits_on_the_owner() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
     let (own, work) = at_the_limit_of_calls(&mut h, root);
@@ -3741,26 +3276,24 @@ fn go_on_and_a_pause_in_one_batch_take_a_limit_off_what_waits_on_the_owner() {
     let call = asks(&mut h, keeper);
     let acts = vec![
         BatchAct::GoOn { item: Named::Item(own) },
-        BatchAct::Pause {
+        BatchAct::Change {
             item: Named::Item(own),
-            why: "Wait for the overseer to mend the engine.".to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: false,
+            change: Changing::Hold(Some("Wait for the overseer to mend the engine.".to_string())),
         },
     ];
     let batched = h.act_batch(keeper, call, "The engine failed.", acts);
     assert!(batched.made(), "{batched:?}");
     let records = &h.d().work(work).expect("the work").work.records;
-    assert!(decide::paused(records), "the work is paused");
+    assert!(on_hold(&h, own), "the item is on hold");
     assert!(!records.let_go.is_empty(), "the cell was let go on");
     assert_eq!(owner_waits(&h, work), []);
 }
 
 // With the switch on, a work that the engine paused and that waits at the limit of a cell takes one batch of `resume`,
-// `go_on` and `pause`: each act lifts its own hold, and the architect's pause is all that is left. Fails where the batch
-// is refused, either hold stands, or the work waits on the owner afterwards.
+// `go_on` and `hold`: each of the first two lifts what holds the work, and the architect's hold is all that is left.
+// Fails where the batch is refused, either stands, or the work waits on the owner afterwards.
 #[test]
-fn resume_go_on_and_a_pause_in_one_batch_take_both_holds_off_what_waits_on_the_owner() {
+fn resume_go_on_and_a_hold_in_one_batch_take_the_pause_and_the_limit_off_what_waits_on_the_owner() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
     let (own, work) = at_the_limit_of_calls(&mut h, root);
@@ -3771,7 +3304,6 @@ fn resume_go_on_and_a_pause_in_one_batch_take_both_holds_off_what_waits_on_the_o
             why: Some("A round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     );
     h.set_architect_answers(true);
@@ -3784,17 +3316,15 @@ fn resume_go_on_and_a_pause_in_one_batch_take_both_holds_off_what_waits_on_the_o
     let acts = vec![
         BatchAct::Resume { item: Named::Item(own) },
         BatchAct::GoOn { item: Named::Item(own) },
-        BatchAct::Pause {
+        BatchAct::Change {
             item: Named::Item(own),
-            why: "Wait for the overseer to mend the engine.".to_string(),
-            waits_for: Vec::new(),
-            waits_on_owner: false,
+            change: Changing::Hold(Some("Wait for the overseer to mend the engine.".to_string())),
         },
     ];
     let batched = h.act_batch(keeper, call, "The engine failed.", acts);
     assert!(batched.made(), "{batched:?}");
     let records = &h.d().work(work).expect("the work").work.records;
-    assert!(decide::paused(records), "the architect's pause stands");
+    assert!(on_hold(&h, own), "the architect's hold stands");
     assert!(!records.let_go.is_empty(), "the cell was let go on");
     assert_eq!(owner_waits(&h, work), []);
 }
@@ -3875,6 +3405,11 @@ fn an_architect_can_link_a_repair_only_to_a_current_failure_of_its_project() {
     let cleared = h.act_batch(keeper, calls[3], "Drop the repair link.", change(None));
     assert!(cleared.made(), "{cleared:?}");
     assert_eq!(item(&h, own).repairs_main, None);
+}
+
+/// Whether the item is on hold, by its own hold or by the holds of the items that depend on it.
+fn on_hold(h: &H, item: ItemNumber) -> bool {
+    matches!(h.d().standing_of(item), Some(store::standing::ItemStanding::OnHold(_)))
 }
 
 /// The last tool result and the next agent message would enter the same cell.

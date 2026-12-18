@@ -1,10 +1,11 @@
 //! Changing items after they were added, several at once and all or none, each change saying why: an item's title,
 //! level, tags and what it depends on until its work ends, each kept as the item's own record, after which the work's
 //! dependencies block says what it now waits for; its cancel, which takes away no dependency on it, so that what
-//! depends on it waits for it no more; and the reopening of a cancelled item, whose work is paused, and once let on
-//! makes its place again, and which what depends on it waits for again. A change that would close a circle of
-//! dependencies, that its work has gone too far for, or that would leave a work that merges as its last run finishes
-//! depending on an item that has not ended, is refused and changes nothing, nor do the changes asked with it.
+//! depends on it waits for it no more; and the reopening of a cancelled item, which makes its place again where it
+//! runs, and which what depends on it waits for again. A change that would close a circle of dependencies, that its
+//! work has gone too far for, that would leave a work that merges as its last run finishes depending on an item that
+//! has not ended, or that would put the root of a project on hold, is refused and changes nothing, nor do the changes
+//! asked with it.
 
 use driver::attention::Heed;
 use driver::changes::Refused;
@@ -124,10 +125,13 @@ fn an_item_may_come_to_depend_on_one_added_after_it_but_never_in_a_circle() {
 fn a_started_work_takes_a_dependency_gives_it_up_and_takes_another_title_level_and_tags() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
-    let (b, _) = h.add(new_item("b", &[], "short"));
+    let (b, wb) = h.add(new_item("b", &[], "short"));
     h.let_on(wa);
     h.round(wa);
-    assert_eq!(h.change(a, ItemChange::DependsOn(b)), (true, vec![]));
+    // The item it comes to depend on comes into the running scope with it, and begins.
+    let (made, todos) = h.change(a, ItemChange::DependsOn(b));
+    assert!(made);
+    assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
     assert_eq!(h.dependencies(wa).as_deref(), Some(WAITING));
     assert_eq!(h.change(a, ItemChange::NoLongerDependsOn(b)), (true, vec![]));
     assert_eq!(h.dependencies(wa).as_deref(), Some(MERGED));
@@ -418,10 +422,7 @@ fn a_work_whose_merge_landed_and_whose_round_failed_for_good_after_it_is_read_as
         end: End::Merged
     }));
     let of_work = |heed: &Heed| match heed {
-        Heed::ForAPerson { work }
-        | Heed::Stalled { work }
-        | Heed::PauseOver { work, .. }
-        | Heed::ItemsNotGoingOn { work, .. } => *work == wa,
+        Heed::ForAPerson { work } | Heed::Stalled { work } | Heed::ItemsNotGoingOn { work, .. } => *work == wa,
         _ => false,
     };
     assert!(!heeds.iter().any(of_work), "{heeds:?}");
@@ -591,6 +592,8 @@ fn an_item_whose_work_ended_takes_no_change_until_it_is_reopened() {
 fn an_item_merged_outside_the_engine_ends_as_that_and_those_that_depend_on_it_wait_for_it_no_more() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
+    // On hold, it begins nothing though the item that depends on it runs.
+    assert!(h.change(a, ItemChange::Hold(Some("Merged elsewhere.".to_string()))).0);
     let (_, wb) = h.add(new_item("b", &[a], "short"));
     h.let_on(wb);
     assert_eq!(h.decision(wb), waits_for_dependencies("draft"));
@@ -721,6 +724,8 @@ fn an_item_is_not_reopened_under_an_item_that_was_merged_outside_the_engine() {
 fn an_item_is_cancelled_under_the_items_that_depend_on_it_and_they_keep_their_dependency_and_wait_no_more() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
+    // On hold, it begins nothing though the item that depends on it runs.
+    assert!(h.change(a, ItemChange::Hold(Some("Not needed.".to_string()))).0);
     let (b, wb) = h.add(new_item("b", &[a], "short"));
     let (_, wc) = h.add(new_item("c", &[b], "short"));
     h.let_on(wb);
@@ -840,7 +845,7 @@ fn changes_asked_together_that_a_stop_cuts_short_are_kept_all_or_none_as_the_dri
 }
 
 #[test]
-fn a_cancelled_item_is_reopened_paused_and_let_on_makes_its_place_again() {
+fn a_cancelled_item_is_reopened_and_where_it_runs_makes_its_place_again() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "plain"));
     let starts = |h: &H| {
@@ -879,21 +884,18 @@ fn a_cancelled_item_is_reopened_paused_and_let_on_makes_its_place_again() {
         unchangeable(a, Unchangeable::LettingGo)
     );
     h.released(todos);
-    // Reopened, it is paused, as an item added is, and nothing of it begins.
+    // Reopened with its item in the running scope, as an item added is, the start is written again, and the first cell
+    // runs again, in the place made again.
     let (changed, todos) = h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
-    assert_eq!((changed, todos), (vec![true], vec![]));
-    assert!(matches!(h.decision(wa), Decision::Paused { .. }));
+    assert_eq!(changed, vec![true]);
+    assert_eq!(rounds(&todos), [(wa, "write".to_string(), 1)]);
     let kept = h.d().work(wa).expect("the work is there");
     assert_eq!(kept.work.records.reopens.len(), 1);
     assert_eq!(
         kept.work.why_reopened.values().collect::<Vec<_>>(),
         ["the planner says why"]
     );
-    assert_eq!(starts(&h), 1, "the start is not written before the work is let on");
-    // Let on, the start is written again, and the first cell runs again, in the place made again.
-    let todos = h.let_on(wa);
     assert_eq!(starts(&h), 2);
-    assert_eq!(rounds(&todos), [(wa, "write".to_string(), 1)]);
     // Cancelled again, it lets go again.
     let (run, ..) = h.round(wa);
     h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled again");
@@ -963,19 +965,24 @@ fn an_item_reopened_is_waited_for_again_by_those_that_depend_on_it_and_have_not_
     let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
     h.released(todos);
     assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
-    // Reopened, a is waited for again, in the words the block says it with, and b let on waits for it.
+    // Reopened outside the running scope, a begins nothing; it is waited for again, in the words the block says it
+    // with, and b let on waits for it, while a, which opening b brought into the running scope, begins.
     let (changed, todos) = h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
     assert_eq!((changed, todos), (vec![true], vec![]));
+    let kept = h.d().work(wa).expect("the work is there");
+    assert_eq!(
+        decide::stop_value(&kept.flow.flow, &kept.work.records).as_deref(),
+        Some(driver::OUT)
+    );
     assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
     let kept = h.d().work(wb).expect("the work is there");
     assert_eq!(
         dependencies_text(kept.flow, kept.work).as_deref(),
         Some("Waits for the items #3 to merge.")
     );
-    assert_eq!(h.let_on(wb), vec![]);
+    assert_eq!(rounds(&h.let_on(wb)), [(wa, "draft".to_string(), 1)]);
     assert_eq!(h.decision(wb), waits_for_dependencies("draft"));
     // a merges: b begins.
-    h.let_on(wa);
     let todos = h.through(wa);
     assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
 }
@@ -987,18 +994,19 @@ fn an_item_is_reopened_under_a_started_work_which_waits_for_it_where_it_stands()
     let (_, wb) = h.add(new_item("b", &[a], "short"));
     let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
     h.released(todos);
-    // b begins past a, cancelled, and a is reopened under it: b waits for a again, once its round has ended.
+    // b begins past a, cancelled, and a is reopened under it: a, in the running scope by b, begins at once, and b
+    // waits for a again, once its round has ended.
     let todos = h.let_on(wb);
     assert_eq!(rounds(&todos), [(wb, "draft".to_string(), 1)]);
     let (changed, todos) = h.changes(vec![(a, Asked::Reopen)]).expect("a is reopened");
-    assert_eq!((changed, todos), (vec![true], vec![]));
+    assert_eq!(changed, vec![true]);
+    assert_eq!(rounds(&todos), [(wa, "draft".to_string(), 1)]);
     assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
     let kept = h.d().work(wb).expect("the work is there");
     let came = proper(kept.flow, "draft");
     assert_eq!(h.returns(wb, came), vec![]);
     assert_eq!(h.decision(wb), waits_for_dependencies("merge"));
-    // a goes on and merges: b goes on at its merge, with nothing before it run again.
-    h.let_on(wa);
+    // a merges: b goes on at its merge, with nothing before it run again.
     let todos = h.through(wa);
     assert_eq!(rounds(&todos), [(wb, "merge".to_string(), 1)]);
     assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
@@ -1045,4 +1053,21 @@ fn an_item_is_added_with_tags_and_a_tag_that_is_no_name_is_refused() {
     bad.tags = vec!["a,b".into()];
     let refused = h.refused(|driver, now| driver.add(now, bad, &work::Actor::Owner).map(drop));
     assert_eq!(refused, Failed::BadTag("a,b".into()));
+}
+
+// The root of a project is never put on hold: every item of the project would be on hold with it, which is what closing
+// the project's running scope does. Its hold is refused and changes nothing, while the hold of an item under it is
+// taken. Fails where the root's hold is taken.
+#[test]
+fn the_root_of_a_project_cannot_be_put_on_hold() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let root = h.d().root_of(PROJECT).expect("the project's root");
+    let hold = || item(ItemChange::Hold(Some("Not now.".to_string())));
+    assert_eq!(
+        refused(&mut h, vec![(root, hold())]),
+        unchangeable(root, Unchangeable::RootHold)
+    );
+    let (made, _) = h.changes(vec![(a, hold())]).expect("the hold is taken");
+    assert_eq!(made, [true]);
 }

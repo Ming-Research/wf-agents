@@ -21,9 +21,9 @@ async fn steps(router: &Router, work: u64, kind: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Who paused the work, as its summary says.
-async fn paused_by(router: &Router, work: u64) -> Value {
-    get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["pausedBy"].clone()
+/// What the work does now, by its kind, as its summary says.
+async fn now(router: &Router, work: u64) -> Value {
+    get_json(router, &format!("/api/v1/works/{work}")).await["summary"]["now"]["kind"].clone()
 }
 
 // Each route that changes an item or a work needs the request to say who makes it: with none, nothing is kept and the
@@ -43,11 +43,10 @@ async fn a_request_that_changes_an_item_or_a_work_and_names_nobody_is_refused_wi
         "project": "trial",
         "flow": "trial",
         "writes": [],
-        "why": "A test adds it.",
     });
     let asked = [
-        (ACTS, json!({ "kind": "pause" })),
-        (ENGINE_ACTS, json!({ "kind": "pause" })),
+        (ACTS, json!({ "kind": "cancel" })),
+        (ENGINE_ACTS, json!({ "kind": "close" })),
         ("/api/v1/items", new_item),
         ("/api/v1/items/changes", json!({ "why": "A test.", "changes": [] })),
         (
@@ -64,7 +63,7 @@ async fn a_request_that_changes_an_item_or_a_work_and_names_nobody_is_refused_wi
             "{path}: {words}"
         );
     }
-    assert_eq!(paused_by(router, 2).await, Value::Null);
+    assert_ne!(now(router, 2).await, "cancelled");
     assert_eq!(
         get_json(router, "/api/v1/items").await["items"]
             .as_array()
@@ -73,14 +72,14 @@ async fn a_request_that_changes_an_item_or_a_work_and_names_nobody_is_refused_wi
         items
     );
     assert_eq!(get_json(router, "/api/v1/items/2/talk").await["messages"], json!([]));
-    assert_eq!(get_json(router, "/api/v1/engine").await["pausedTogether"]["byOwner"], 0);
+    assert_eq!(get_json(router, "/api/v1/engine").await["scope"]["open"], json!([2]));
 }
 
 // A switch of the engine keeps no one, so a request for it needs no name, while one that names an actor that cannot be
-// is refused all the same; Pause all keeps who pressed it and still needs one. Fails where the switch is refused for want
-// of a name, where a name that cannot be is taken, or where Pause all is taken with none.
+// is refused all the same; a close of the running scope keeps who asked and still needs one. Fails where the switch is
+// refused for want of a name, where a name that cannot be is taken, or where a close is taken with none.
 #[tokio::test(start_paused = true)]
-async fn a_switch_of_the_engine_needs_no_name_as_it_keeps_no_one_and_pause_all_does() {
+async fn a_switch_of_the_engine_needs_no_name_as_it_keeps_no_one_and_a_close_of_the_scope_does() {
     let running = running();
     let router = &running.router;
     add_let_on(router, "First", 2).await;
@@ -91,7 +90,7 @@ async fn a_switch_of_the_engine_needs_no_name_as_it_keeps_no_one_and_pause_all_d
     );
     let (status, _) = post_as(router, ENGINE_ACTS, &off, Some("session:owner")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    let (status, _) = post_as(router, ENGINE_ACTS, &json!({ "kind": "pause" }), None).await;
+    let (status, _) = post_as(router, ENGINE_ACTS, &json!({ "kind": "close" }), None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -113,7 +112,7 @@ async fn a_name_that_cannot_be_a_session_or_the_owner_is_refused() {
         "architect",
         "session",
     ] {
-        let (status, answer) = post_as(router, ACTS, &json!({ "kind": "pause" }), Some(actor)).await;
+        let (status, answer) = post_as(router, ACTS, &json!({ "kind": "cancel" }), Some(actor)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{actor:?}: {answer}");
         let words = answer["error"].as_str().unwrap();
         assert!(
@@ -121,94 +120,42 @@ async fn a_name_that_cannot_be_a_session_or_the_owner_is_refused() {
             "{actor:?}: {words}"
         );
     }
-    assert_eq!(paused_by(router, 2).await, Value::Null);
+    assert_ne!(now(router, 2).await, "cancelled");
 }
 
-// What a person does to a work is kept with who did it, the owner or the session by its name, and the work's page says
-// so; what the page's own add wrote is the owner's. Fails where a session's act reads as the owner's or as no one's.
+// An open and a close of the running scope are kept with who asked, the owner or the session by its name. Fails where
+// one is kept with no one, or with another than who asked.
 #[tokio::test(start_paused = true)]
-async fn what_a_person_does_to_a_work_is_kept_with_who_did_it() {
-    let running = running();
+async fn an_open_and_a_close_of_the_running_scope_are_kept_with_who_asked() {
+    use store::Storage;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let running = crate::routes::running_on(Box::new(store::Store::open(&path).unwrap()), dir);
     let router = &running.router;
     add_let_on(router, "First", 2).await;
     let done = (StatusCode::NO_CONTENT, Value::Null);
+    let close = json!({ "kind": "close" });
     assert_eq!(
-        post_as(router, ACTS, &json!({ "kind": "pause" }), Some("session:assistant")).await,
+        post_as(router, ENGINE_ACTS, &close, Some("session:assistant")).await,
         done
     );
-    assert_eq!(paused_by(router, 2).await, json!({ "Session": "assistant" }));
+    let open = json!({ "kind": "open", "item": 2 });
     assert_eq!(
-        post_as(router, ACTS, &json!({ "kind": "resume" }), Some("session:architect")).await,
+        post_as(router, ENGINE_ACTS, &open, Some("session:architect")).await,
         done
     );
-    assert_eq!(
-        post_as(router, ACTS, &json!({ "kind": "pause" }), Some("owner")).await,
-        done
-    );
-    assert_eq!(paused_by(router, 2).await, json!("Owner"));
-    let pauses: Vec<Value> = steps(router, 2, "paused")
-        .await
-        .iter()
-        .map(|step| step["actor"].clone())
-        .collect();
-    // The add's own pause and the owner's let-on are the page's, the owner's; the others are the sessions'.
-    assert_eq!(
-        pauses,
-        [json!("Owner"), json!({ "Session": "assistant" }), json!("Owner")],
-        "{pauses:?}"
-    );
-    let resumes: Vec<Value> = steps(router, 2, "resumed")
-        .await
-        .iter()
-        .map(|step| step["actor"].clone())
+    let records = store::Store::open(&path).unwrap().scope_since_cleared().unwrap();
+    let kept: Vec<_> = (records.into_iter())
+        .map(|record| (record.item.map(|item| item.0), record.open, record.by))
         .collect();
     assert_eq!(
-        resumes,
-        [json!("Owner"), json!({ "Session": "architect" })],
-        "{resumes:?}"
+        kept,
+        [
+            (None, false, Some(work::Actor::Session("assistant".to_string()))),
+            (Some(2), true, Some(work::Actor::Session("architect".to_string()))),
+        ]
     );
-}
-
-// Pause all and Start all pause and let on each work by its own entry, so each is kept with who pressed it.
-#[tokio::test(start_paused = true)]
-async fn pause_all_and_start_all_are_kept_for_each_work_with_who_pressed_them() {
-    let running = running();
-    let router = &running.router;
-    add_let_on(router, "First", 2).await;
-    add_let_on(router, "Second", 4).await;
-    let done = (StatusCode::NO_CONTENT, Value::Null);
-    assert_eq!(
-        post_as(
-            router,
-            ENGINE_ACTS,
-            &json!({ "kind": "pause" }),
-            Some("session:assistant")
-        )
-        .await,
-        done
-    );
-    for work in [2, 4] {
-        assert_eq!(
-            paused_by(router, work).await,
-            json!({ "Session": "assistant" }),
-            "W{work}"
-        );
-    }
-    assert_eq!(
-        post_as(
-            router,
-            ENGINE_ACTS,
-            &json!({ "kind": "resume" }),
-            Some("session:architect")
-        )
-        .await,
-        done
-    );
-    for work in [2, 4] {
-        let resumes = steps(router, work, "resumed").await;
-        let last = resumes.last().unwrap_or_else(|| panic!("W{work} was let on"));
-        assert_eq!(last["actor"], json!({ "Session": "architect" }), "W{work}");
-    }
 }
 
 // A text written to an item says why, and the reason is kept with who wrote it; a choice written by its value alone

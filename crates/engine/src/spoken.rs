@@ -21,8 +21,8 @@ use work::talk::{Talked, Who};
 
 use crate::event::{Effect, Refused};
 
-/// The text of the owner's messages to a line that heads one the work gives while it is paused.
-pub const PAUSED: &str = "paused";
+/// The text of the owner's messages to a line that heads one the work gives while it is held back.
+pub const HELD_BACK: &str = "held_back";
 /// The text of the owner's messages to a line that heads one the line's replies cover already.
 pub const REPLIED: &str = "replied";
 /// The text of a line's input that heads a message as it is given, where neither of the above does.
@@ -292,9 +292,9 @@ fn line_of<'f>(flow: &'f Compiled, block: &BlockId) -> Option<&'f String> {
 /// A version of a line's input as the line is given it, through a hook or in its next round: the block's text, with the
 /// header that says what to do with it. `began` is where the run it is given to began, none where it is given to no
 /// run, as the tool `version` gives it. Of the owner's messages, the header is `replied` where the line's replies cover
-/// the version already, else `paused` where that run began while the pause that stands was made
-/// ([`decide::began_while_paused`]), else `header`: a run begun before the pause finishes the work it began. Of an
-/// agent's, `header`.
+/// the version already, else `held_back` where that run began while what holds the work back now held it, the engine's
+/// pause, the item's hold or the running scope ([`decide::began_while_held_back`]), else `header`: a run begun before
+/// finishes the work it began. Of an agent's, `header`.
 pub fn render(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, began: Option<Seq>) -> Result<String, String> {
     let writes = &flow.blocks[block].writes;
     let owner = flow.flow.is_words(block);
@@ -309,9 +309,10 @@ pub fn render(flow: &Compiled, work: &Work, block: &BlockId, at: Seq, began: Opt
             (m.who.clone(), m.n.to_string(), m.text.as_str())
         }
     };
+    let held_back = |began| decide::began_while_held_back(decide::held_back_since(&flow.flow, &work.records), began);
     let key = match owner {
         true if replied_through(work, block, line) >= Some(at) => REPLIED,
-        true if began.is_some_and(|began| decide::began_while_paused(work.records.paused_since(), began)) => PAUSED,
+        true if began.is_some_and(held_back) => HELD_BACK,
         _ => HEADER,
     };
     let header = writes

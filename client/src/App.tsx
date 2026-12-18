@@ -13,7 +13,7 @@ import { LazyConsolePage } from './console/lazy';
 import { type BarItems, Engine, useBarItems } from './Engine';
 import { FlowsList, InstalledVersion } from './FlowsList';
 import { ItemTitlesProvider } from './itemNumbers';
-import { aheadCount, installationWaits, unreadTotal, waitingCount } from './works/waiting';
+import { aheadCount, unreadTotal, waitingCount } from './works/waiting';
 import { BACK, READ_WORDS, aheadCount as aheadWords, agentSentUnreadable, unreadCount, waitCount } from './works/words';
 import { LazyFlowChart } from './graph/lazy';
 import { FLOWCHART_OWN, chartOf } from './graph/model';
@@ -244,9 +244,8 @@ export function Shell({ route, serves = 'all', children }: {
   // default: before the items are read the bar counts no works, and the engine's part beside the bar says a failed read
   // of them.
   const works = bar.items?.items.map((i) => i.work) ?? [];
-  // The red count is what each work waits on the owner for and what the installation does, which no work does: the works
-  // the engine paused together as it started, which the engine says in the items it gives.
-  const waiting = waitingCount(works) + installationWaits(bar.items).length;
+  // The red count is what each work waits on the owner for.
+  const waiting = waitingCount(works);
   const ahead = aheadCount(works);
   const unread = unreadTotal(works);
   // Each tab leads back to where it was last, kept in this browser, as a work open in the works or an item selected in

@@ -49,6 +49,7 @@ fn compiled(source: &flow::Source) -> Result<Compiled, Vec<flow::Fault>> {
             "main",
             "session",
             "start",
+            "running",
             "talks",
             "tree",
             "conversation",
@@ -656,11 +657,10 @@ fn what_was_gathered_waits_out_a_pause_and_runs_k1_once_the_work_is_let_on() {
     let came = w.clock;
     assert_eq!(w.on(outside("happened")), [], "the entry began a round");
     let paused = Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     assert_eq!(w.on(paused), []);
     w.clock = came + GATHERS_FOR + 1_000;

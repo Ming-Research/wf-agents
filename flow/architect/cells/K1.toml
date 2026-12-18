@@ -11,7 +11,8 @@ line = "project_architect"
 # As L1's. It runs for each batch of what happens in the project, and at once for anyone's words and a new policy, so
 # each step up of its effort is paid many times a day.
 effort = "high"
-# As L1's: the architect lets on the next item when a slot comes free, which it could not do waiting for one itself.
+# As L1's: the architect keeps the items' order and holds while every slot is held, which it could not do waiting for
+# one itself.
 takes_slot = false
 task = '''
 Keep the project's items as the architect's rules say: their dependencies, their order, their content, and whether each
@@ -41,7 +42,7 @@ happened = """Deal with each new entry as the architect's rules say for it."""
 talks = """For a choice of the owner's, use the question and the option taken given with the entry, then arrange what follows."""
 p1_questions = """The owner answered whether to follow the draft of the policy. Where the answer is not to follow it, write in `policy_change` what the answer, or the owner's messages in the root's talk since the draft, say to change, marking any reason you add as yours. Where they say nothing of it, ask the owner what to change with a `talk` in `act` on the root and write no `policy_change`; asking deals with the answer."""
 architects = """Another project's architect or the overseer wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."""
-policy = """The policy changed: look at the items the change touches, and pause, let on or move them as the policy now says."""
+policy = """The policy changed: look at the items the change touches, and hold, unhold or move them as the policy now says."""
 owner_waits = """Clear each current wait you can by the architect's rules before marking the entries dealt with."""
 
 # A record of entries is given as the entries new to the cell since it last worked from it, the earliest first, up to

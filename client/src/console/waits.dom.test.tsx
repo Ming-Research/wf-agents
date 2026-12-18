@@ -520,17 +520,6 @@ describe('the cards of what waits for the owner', () => {
     }
   });
 
-  it("let the engine's pause on from its card alone: the work pause switch stays on Start", () => {
-    const pressed = (el: HTMLElement) => el.querySelector('.cw-acts [aria-pressed="true"], .cw-acts [aria-checked="true"]')?.textContent;
-    const [, now, w] = OWNERS[2];
-    const engine = draw(now, [w], undefined, none, { paused: 'engine' });
-    expect(engine.querySelector('.cw-acts .switch')?.getAttribute('aria-label')).toBe('Work pause');
-    expect(pressed(engine)).toBe('Start');
-    unmount();
-    const own = draw({ kind: 'paused', ran: true, at: 'plan', by: 'owner', why: null }, [], undefined, none, { paused: 'owner' });
-    expect(pressed(own)).toBe('Pause');
-  });
-
   it('offer a ruling\'s values as options drawn as choices, the one that makes it hold picked, and write the one picked', async () => {
     const sent: Act[] = [];
     const [, now, w] = OWNERS[5];

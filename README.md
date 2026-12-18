@@ -64,16 +64,18 @@ wf-agents runs coding agents through a defined flow.
   has its root), the root first:
   `wf-agents add --title "Home" --flow home --project script --root`, then
   `wf-agents add --title "Greet the user" --flow trial --project script --under 1 --write "request=Greet the user."` and
-  `wf-agents resume 2`,
+  `wf-agents open --all`, which opens the running scope, so that each item not on hold starts in its project's order as
+  slots come free,
   and `wf-agents list` or the pages to follow it; a work starts from the head of main, or from the head of a branch or a
   pull request its item continues (`wf-agents add ... --continue-branch <name>` or `--continue-pull <number>`, changed
   until the work's branch is made with the kinds `continue-branch=<name>`, `continue-pull=<number>` and
   `no-longer-continues`);
-  `wf-agents pause --all` pauses each work that is going on, together as one batch, and `wf-agents resume --all` lets on the works that stand paused in a batch; `wf-agents pause <work>` and `add`
-  take `--why <sentence>` and `--waits-for <item>`, which say why the work is paused and which items it waits for to
-  merge or be cancelled, and `wf-agents wait` says when each has; with `--waits-on-owner` (which needs `--why`, the
-  words of what the owner is to decide) the pause counts among what waits on the owner, and only the owner or the
-  overseer lets the work on. Whoever plans the work waits
+  `wf-agents close --all` closes the running scope, so that nothing runs, and `wf-agents open <item>` or
+  `close <item>` opens or closes one item with what it depends on; `wf-agents hold <item> --why <sentence>` puts an item
+  on hold, so that its work begins no round, nor does any item only items on hold depend on, `wf-agents unhold <item>`
+  lifts that hold, and `wf-agents order <item> --under <item> --before <item>` (or `--first`, `--last`) moves an item
+  among what the item it stands under depends on; `wf-agents resume <work>` lets a work on from the engine's pause, as
+  after a round that failed. Whoever plans the work waits
   with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: each thing the mark has
   not seen at once, once as it comes and again only where what is to be done about it changed, and never again for the
   time that passes; a call with no mark gives everything that stands (`wait --for 0` does not wait), and one with the

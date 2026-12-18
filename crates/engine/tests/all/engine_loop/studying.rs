@@ -25,6 +25,7 @@ fn study() -> Compiled {
             "asked",
             "dependencies",
             "handed_in",
+            "running",
             "start",
             "tree",
             "conversation",

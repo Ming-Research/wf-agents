@@ -746,6 +746,10 @@ pub enum What {
         block: String,
         key: String,
     },
+    /// The block holds back the work's rounds while its value is not its default, and has no default.
+    HoldsRoundsWithoutDefault {
+        block: String,
+    },
     /// The block is a note, and a choice.
     NoteIsAChoice {
         block: String,
@@ -1359,6 +1363,7 @@ impl What {
             F::NoteNotByPeople { block } => What::NoteNotByPeople { block },
             F::ChangedByWithoutSource { block } => What::ChangedByWithoutSource { block },
             F::KeyWithoutSource { block, key } => What::KeyWithoutSource { block, key },
+            F::HoldsRoundsWithoutDefault { block } => What::HoldsRoundsWithoutDefault { block },
             F::NoteIsAChoice { block } => What::NoteIsAChoice { block },
             F::NoSuchBlock { block } => What::NoSuchBlock { block },
             F::NotAnOutput { block } => What::NotAnOutput { block },

@@ -298,6 +298,7 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "main",
             "session",
             "start",
+            "running",
             "head",
             "overseer",
             "talks",

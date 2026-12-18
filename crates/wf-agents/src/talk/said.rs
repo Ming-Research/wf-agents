@@ -44,6 +44,15 @@ pub(super) fn item_changed(what: &ItemChanged) -> String {
         }
         ItemChanged::RepairsMain { failure: Some(_) } => "linked to a failure on main".to_string(),
         ItemChanged::RepairsMain { failure: None } => "unlinked from the failure on main".to_string(),
+        ItemChanged::Hold { reason: Some(reason) } => format!("put on hold: {reason}"),
+        ItemChanged::Hold { reason: None } => "taken off hold".to_string(),
+        ItemChanged::Order {
+            item,
+            before: Some(before),
+            ..
+        } => format!("moved {} before {}", item_number(*item), item_number(*before)),
+        ItemChanged::Order { item, first: true, .. } => format!("moved {} first", item_number(*item)),
+        ItemChanged::Order { item, .. } => format!("moved {} last", item_number(*item)),
     }
 }
 

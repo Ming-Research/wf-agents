@@ -108,7 +108,7 @@ fn a_store_that_fails_from_some_call_on_stops_the_driver_at_the_first() {
         on: true,
     });
     let now = h.now();
-    let got = h.dm().happened(now, w, Event::Resumed);
+    let got = h.dm().happened(now, w, engine_pause("A round of it failed."));
     assert_eq!(
         got,
         Err(Failed::Stopped {
@@ -117,9 +117,15 @@ fn a_store_that_fails_from_some_call_on_stops_the_driver_at_the_first() {
         })
     );
     refuses_everything(&mut h, w);
-    // What was not kept did not happen: opened anew, the work is still paused, and was never started.
+    // What was not kept did not happen: opened anew, the work is not paused, was never started, and stands outside the
+    // running scope.
     h.reopen();
-    assert!(decide::paused(&h.d().work(w).expect("the work is there").work.records));
-    assert_eq!(h.decision(w), waits_for_what_runs_the_merge());
+    let kept = h.d().work(w).expect("the work is there");
+    assert!(!decide::paused(&kept.work.records));
+    assert!(kept.work.records.started.is_empty());
+    assert_eq!(
+        decide::stop_value(&kept.flow.flow, &kept.work.records).as_deref(),
+        Some(driver::OUT)
+    );
     assert_eq!(h.d().pending(), vec![]);
 }

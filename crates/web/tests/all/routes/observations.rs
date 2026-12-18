@@ -36,7 +36,12 @@ async fn planned() -> Running {
     });
     assert_eq!(add_item(&running.router, &item).await.0, StatusCode::OK);
     pass(1000).await;
-    let resumed = post(&running.router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    let resumed = post(
+        &running.router,
+        "/api/v1/engine/acts",
+        &json!({ "kind": "open", "item": 2 }),
+    )
+    .await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     pass(2000).await;
     running

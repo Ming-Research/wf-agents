@@ -666,6 +666,7 @@ fn the_architects_test_of_an_answer_gives_the_words_the_engine_asks_follow_in() 
             "main",
             "session",
             "start",
+            "running",
             "talks",
             "tree",
             "conversation",

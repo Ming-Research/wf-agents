@@ -30,11 +30,15 @@ fn acting() -> Arc<service::Acting> {
 /// The trial's script, with the keeper's build asking for these calls in its first round, as the trial's build asks
 /// for the CI.
 fn script_asking(asks: &str) -> Script {
-    let text = format!(
+    Script::read(&script_text_asking(asks)).expect("the script reads")
+}
+
+/// The text of [`script_asking`].
+fn script_text_asking(asks: &str) -> String {
+    format!(
         "{}\n[[flows.{KEEPER}.rounds]]\ncell = \"build\"\nasks = [{asks}]\n",
         trial_script_text()
-    );
-    Script::read(&text).expect("the script reads")
+    )
 }
 
 /// A call of the tool `act` as the script asks for it, of this batch.
@@ -97,7 +101,6 @@ fn add_root(trial: &mut Trial) -> WorkNumber {
     let (item, work) = trial.add_placed(NewItem {
         flow: KEEPER.to_string(),
         root: true,
-        why: Some("The root of the project.".to_string()),
         ..new_item("Keep the project", &[])
     });
     assert_eq!(item, ItemNumber(1), "the requests name the root as #1");
@@ -107,7 +110,7 @@ fn add_root(trial: &mut Trial) -> WorkNumber {
 /// The project's root on the keeper's flow, #1, let on.
 fn root(trial: &mut Trial) -> WorkNumber {
     let work = add_root(trial);
-    trial.act(work, Act::Resume { why: None }).expect("the root is let on");
+    trial.let_on(work);
     work
 }
 
@@ -260,6 +263,8 @@ async fn the_architect_can_set_a_merge_hold_in_the_batch_that_adds_the_item() {
     assert!(matches!(&change.by, Some(work::Actor::Architect { work: 1, .. })));
 }
 
+// A new session the architect asks for is kept with its line and the architect's call across a restart, and begins
+// nothing: an item added under the open root runs at once, so the batch puts it on hold, and the request leaves it so.
 #[tokio::test(start_paused = true)]
 async fn the_architects_session_request_keeps_its_line_and_attribution_across_restart() {
     let why = "The next round should read the updated project rules.";
@@ -267,6 +272,7 @@ async fn the_architects_session_request_keeps_its_line_and_attribution_across_re
         concat!(
             r##"{{"why": "{}", "acts": ["##,
             r##"{{"add": "Compare the greeting", "as": "comparison", "flow": "trial", "under": ["#1"]}}, "##,
+            r##"{{"hold": "comparison", "reason": "Read the rules first."}}, "##,
             r##"{{"new_session": "comparison", "line": "engineer"}}]}}"##
         ),
         why
@@ -294,7 +300,12 @@ async fn the_architects_session_request_keeps_its_line_and_attribution_across_re
         panic!("one session request was recorded: {sessions:?}");
     };
     assert_eq!(session.line, "engineer");
-    assert!(decide::paused(&work.records), "the session request preserves the pause");
+    let kept = trial
+        .service
+        .driver()
+        .work(WorkNumber(2))
+        .expect("the comparison work is kept");
+    assert!(kept.item.hold.is_some(), "the session request leaves the item on hold");
     assert!(work.records.rounds.is_empty(), "the request begins no round");
     assert_eq!(
         work.acted_for(session.at),
@@ -347,7 +358,8 @@ async fn a_second_batch_in_one_return_is_refused_and_makes_nothing() {
 async fn a_request_that_cannot_be_read_says_each_fault_and_makes_nothing() {
     let batch = concat!(
         r##"{"why": "Tidy.", "acts": [{"add": "Greet the user", "flow": "trial", "under": ["#1"]}, "##,
-        r##"{"pause": "b", "until": "Wait."}, {"resume": "#1", "follow": "#1"}, {"talk": "#1", "to": "owner", "text": "Hello."}]}"##,
+        r##"{"hold": "b", "reason": "Wait."}, {"resume": "#1", "follow": "#1"}, "##,
+        r##"{"talk": "#1", "to": "owner", "text": "Hello."}]}"##,
     );
     let mut trial = trial(script_asking(&act(batch)), None);
     let work = root(&mut trial);
@@ -356,7 +368,7 @@ async fn a_request_that_cannot_be_read_says_each_fault_and_makes_nothing() {
     assert_eq!(
         results,
         ["Nothing was done, as the batch was refused:\n\
-             - act 2, `pause`: \"b\" names no item: write an item as \"#721\", or as the `as` of an earlier `add`.\n\
+             - act 2, `hold`: \"b\" names no item: write an item as \"#721\", or as the `as` of an earlier `add`.\n\
              - act 3, `?`: it names more than one act: `resume`, `follow`.\n\
              - act 4, `talk`: `talk` needs `after`."]
     );
@@ -365,12 +377,12 @@ async fn a_request_that_cannot_be_read_says_each_fault_and_makes_nothing() {
 }
 
 // A batch the driver refuses is answered with every refusal at once, in the tool's words, and makes nothing: here a
-// change of an item of another project, #2, and a pause of the root.
+// change of an item of another project, #2, and a hold of the root.
 #[tokio::test(start_paused = true)]
 async fn a_batch_the_driver_refuses_says_every_refusal_in_the_tools_words() {
     let batch = concat!(
         r##"{"why": "Tidy.", "acts": [{"change": "#2", "title": "Say goodbye politely"}, "##,
-        r##"{"pause": "#1", "until": "Wait."}]}"##,
+        r##"{"hold": "#1", "reason": "Wait."}]}"##,
     );
     let mut trial = trial(script_asking(&act(batch)), None);
     let work = root(&mut trial);
@@ -384,7 +396,7 @@ async fn a_batch_the_driver_refuses_says_every_refusal_in_the_tools_words() {
         results,
         ["Nothing was done, as the batch was refused:\n\
              - act 1, `change`: #2 is of another project, or of none: you reach only your project's items.\n\
-             - act 2, `pause`: #1 is your root: on it you only `talk` and change which items it depends on.\n\
+             - act 2, `hold`: #1 is your root: on it you only `talk` and change which items it depends on.\n\
              Each reason is judged on the items as this batch's acts would leave them, not as they stand now."]
     );
     let title = (trial.service.driver().works())
@@ -395,6 +407,8 @@ async fn a_batch_the_driver_refuses_says_every_refusal_in_the_tools_words() {
 
 // A fresh opinion from a person takes a build past its send-back limit while the batch is checked. The refusal names
 // the request act that wrote it even when an earlier request act expanded to two, and the refusal keeps neither change.
+// The root runs from its add, so its first round fails, which the engine pauses it for: its batch is made only once the
+// owner lets it on, with #2 waiting at its limit.
 #[tokio::test(start_paused = true)]
 async fn a_refused_go_on_names_the_earlier_act_that_removed_the_limit() {
     let batch = concat!(
@@ -402,7 +416,11 @@ async fn a_refused_go_on_names_the_earlier_act_that_removed_the_limit() {
         r##"{"change": "#2", "write": {"opinions": "Use a shorter greeting."}}, "##,
         r##"{"go_on": "#2"}, {"go_on": "#3"}]}"##,
     );
-    let mut script = script_asking(&act(batch));
+    let text = format!(
+        "{}[[flows.{KEEPER}.rounds]]\ncell = \"plan\"\nfails = \"The command line program could not start.\"\n",
+        script_text_asking(&act(batch))
+    );
+    let mut script = Script::read(&text).expect("the script reads");
     script.flows.extend(super::acts::objecting().flows);
     let mut trial = trial(script, None);
     let keeper = add_root(&mut trial);
@@ -413,7 +431,7 @@ async fn a_refused_go_on_names_the_earlier_act_that_removed_the_limit() {
     let (item, work) = trial.add_placed(under_root("Greet the user"));
     let (idle, _) = trial.add_placed(under_root("Say goodbye"));
     assert_eq!((item, idle), (ItemNumber(2), ItemNumber(3)));
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     let at_limit = |decision: &decide::Decision| {
@@ -422,7 +440,11 @@ async fn a_refused_go_on_names_the_earlier_act_that_removed_the_limit() {
     };
     trial.until(work, at_limit).await;
     let before = trial.work(work).records.written.len();
-    trial.act(keeper, Act::Resume { why: None }).unwrap();
+    assert!(
+        decide::paused(&trial.work(keeper).records),
+        "the root's failed round paused it"
+    );
+    trial.let_on(keeper);
     let results = until_acted(&mut trial, keeper, 1).await;
     assert!(at_limit(&trial.decision(work)));
     assert_eq!(trial.work(work).records.written.len(), before);
@@ -481,7 +503,7 @@ async fn an_architect_batch_tells_the_page_when_its_observations_change() {
             false,
         ),
         (
-            r##"{"why":"Tidy.","acts":[{"observations":["O1"],"delete":true},{"pause":"#1","until":"Wait."}]}"##,
+            r##"{"why":"Tidy.","acts":[{"observations":["O1"],"delete":true},{"hold":"#1","reason":"Wait."}]}"##,
             true,
             false,
             true,
@@ -671,7 +693,7 @@ async fn sent_by_a_line(inputs: &[&str]) -> (Trial, WorkNumber, Vec<String>) {
     };
     trial.act(root, write("A different item.")).expect("root message");
     trial.act(work, write("Guidance for this item.")).expect("item message");
-    trial.act(work, Act::Resume { why: None }).expect("start the build");
+    trial.let_on(work);
     loop {
         let calls = calls_of(&trial.work(work), "conversation");
         if calls.len() == inputs.len() && calls.iter().all(|(_, result)| result.is_some()) {

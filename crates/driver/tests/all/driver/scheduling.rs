@@ -1,18 +1,26 @@
-//! The driver as the scheduler: a work is added paused and goes on once the owner lets it on; no more rounds of
-//! agents of a project's works go on at once than the project has slots, a work taking a slot of its own project and
-//! no project's works waiting for another's, a work whose round ends keeping its slot for its next round, and a slot of
-//! a project that comes free going to the project's works that wait for one in the engine's order; a deliver item
-//! takes none; the slots the owner sets of a project take effect at once, those added given away as they are and none
-//! begun while more are under way than the project's slots allow; and the owner's Pause all, a pause of each work going
-//! on kept in the store, holds back what the work's own pause would until it is let on, Start all letting on every work
-//! of a batch.
+//! The driver as the scheduler: a work goes on once an open item of the running scope reaches it; no more rounds of
+//! agents of a project's works go on at once than the project has slots, a work taking a slot of its own project and no
+//! project's works waiting for another's, a work whose round ends keeping its slot for its next round, and a slot of a
+//! project that comes free going first to the project's works that have begun and then to those that wait for one, in
+//! the engine's order, which a move among the items an item depends on changes; a work that has begun keeping its slot
+//! while it waits for a tool, its review, the owner's answer or its merge, or while the engine's pause holds it, until
+//! it ends, its item stops running or it waits for items, the slots held being read back as the driver opens, and the
+//! engine's pause lifted by a let-on alone, never by an open of the scope; a deliver item takes none; the slots the
+//! owner sets of a project take effect at once, those added given away as they are and none begun while more are under
+//! way than the project's slots allow; a close of the scope or a hold, which let the round under way end and then take
+//! the work's slot back, each writing whether the item runs into the works it changes alone, the architect changing the
+//! scope never, and an answer to a work held back running no cell; and the time a work keeps, which has its hold and
+//! its time outside the scope as kinds of its own.
 
 use std::collections::BTreeMap;
 
 use decide::Holder;
 use driver::{Asked, NewItem, Slots};
 use store::Storage;
+use store::standing::{Hold, ItemStanding};
+use store::{ItemChange, Place};
 
+use super::happened::{asking, question};
 use super::*;
 
 /// A second project, beside the tests' own ([`PROJECT`]).
@@ -73,10 +81,11 @@ fn a_work_is_added_paused_and_begins_once_the_owner_lets_it_on() {
 #[test]
 fn a_work_let_on_still_waits_for_the_items_its_item_depends_on() {
     let mut h = H::with_slots(flows(), 2);
-    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (a, first) = h.add(new_item("a", &[], "short"));
     let (_, b) = h.add_let_on(new_item("b", &[a], "short"));
     assert_eq!(h.decision(b), waits_for_dependencies("draft"));
-    assert_eq!(rounds(&h.d().pending()), []);
+    // The item it depends on, which opening it brought into the running scope, begins.
+    assert_eq!(rounds(&h.d().pending()), [(first, "draft".to_string(), 1)]);
 }
 
 #[test]
@@ -92,9 +101,16 @@ fn no_more_rounds_of_agents_go_on_than_there_are_slots_and_the_others_wait_for_o
     assert_eq!(h.decision(works[2]), waits_for_a_slot());
     assert_eq!(h.d().held(works[2]), Some(Holder::Slot));
     assert_eq!(slots(&h), Slots { slots: 2, taken: 2 });
-    // The first writer's round rests at a call: its slot goes to the third work.
-    asks_a_tool(&mut h, works[0]);
-    assert_eq!(h.round(works[2]).1, "write");
+    // The first writer's round rests at a call: the work keeps its slot as its tool runs, and the third still waits.
+    let call = asks_a_tool(&mut h, works[0]);
+    assert_eq!(h.decision(works[2]), waits_for_a_slot());
+    assert_eq!(slots(&h).taken, 2);
+    // Its tool done, it hands in and merges, holding its slot to its end, which gives the slot to the third.
+    h.answer(works[0], call);
+    h.hands_in(works[0], &[("text", None)]);
+    assert_eq!(h.decision(works[2]), waits_for_a_slot(), "the merge holds the slot");
+    let todos = h.hands_in(works[0], &[("merged", None)]);
+    assert_eq!(rounds(&h.released(todos)), [(works[2], "write".to_string(), 1)]);
     assert_eq!(slots(&h).taken, 2);
 }
 
@@ -103,64 +119,63 @@ fn a_work_whose_round_ends_keeps_its_slot_for_the_round_it_begins_next() {
     let mut h = H::with_slots(flows(), 1);
     let (_, first) = h.add_let_on(new_item("first", &[], "plain"));
     let (_, second) = h.add_let_on(new_item("second", &[], "plain"));
-    // The first work's round rests at a call, and the second takes the slot; the first's tool is done, and it waits.
+    // The first work's round rests at a call: it keeps its slot, and the second waits; its tool done, it goes on.
     let call = asks_a_tool(&mut h, first);
-    assert_eq!(h.round(second).1, "write");
+    assert_eq!(h.decision(second), waits_for_a_slot());
     h.answer(first, call);
-    assert_eq!(h.d().held(first), Some(Holder::Slot));
-    // What the second hands in is sent back, and its next round begins at once in the slot it held, though a work
-    // that began before it, and comes before it by number, waits for one.
-    let todos = h.returns(second, hands_in(&[("merged", None)]));
-    assert_eq!(rounds(&todos), [(second, "write".to_string(), 2)]);
-    assert_eq!(h.d().held(first), Some(Holder::Slot));
+    assert_eq!(h.round(first).1, "write");
+    // What it hands in is sent back, and its next round begins at once in the slot it held, while the second waits.
+    let todos = h.returns(first, hands_in(&[("merged", None)]));
+    assert_eq!(rounds(&todos), [(first, "write".to_string(), 2)]);
+    assert_eq!(h.d().held(second), Some(Holder::Slot));
+}
+
+/// With one slot, three works of the tests' project, by the order of their items: the first holds the slot with its
+/// round under way; the second has not begun and waits for a slot; the third has begun, gave its slot back while its
+/// item was closed, and waits for one again. The slot was the second of two until the third gave it back, then the
+/// project's slots were made one. Gives the three works.
+fn one_begun_and_one_not_waiting_for_a_slot(h: &mut H) -> (WorkNumber, WorkNumber, WorkNumber) {
+    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
+    let (_, two) = h.add(new_item("two", &[], "plain"));
+    let (third, three) = h.add_let_on(new_item("three", &[], "plain"));
+    assert_eq!(h.round(three).1, "write");
+    // The third's round rests at a call; closed, it gives back its slot, which is then taken away.
+    let call = asks_a_tool(h, three);
+    h.close(third);
+    assert_eq!(slots(h), Slots { slots: 2, taken: 1 });
+    h.set_slots(1);
+    h.answer(three, call);
+    // Opened again, it waits for a slot; and the second, let on, waits for one too.
+    h.open(third);
+    h.let_on(two);
+    assert_eq!(h.d().held(three), Some(Holder::Slot));
+    assert_eq!(h.decision(two), waits_for_a_slot());
+    assert_eq!(slots(h), Slots { slots: 1, taken: 1 });
+    (one, two, three)
 }
 
 #[test]
 fn a_slot_that_comes_free_goes_to_a_work_that_has_begun_before_one_that_has_not() {
-    let mut h = H::with_slots(flows(), 1);
-    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
-    let (_, two) = h.add(new_item("two", &[], "plain"));
-    let (_, three) = h.add_let_on(new_item("three", &[], "plain"));
-    let one_call = asks_a_tool(&mut h, one);
+    let mut h = H::with_slots(flows(), 2);
+    let (one, two, three) = one_begun_and_one_not_waiting_for_a_slot(&mut h);
+    // The first work hands in and merges, holding its slot to its end.
     assert_eq!(
-        h.round(three).1,
-        "write",
-        "the slot goes to the only work that waits for one"
+        rounds(&h.hands_in(one, &[("text", None)])),
+        [(one, "merge".to_string(), 1)]
     );
-    let three_call = asks_a_tool(&mut h, three);
-    h.answer(one, one_call);
-    assert_eq!(h.round(one).2, 1, "the slot goes to the first work, whose tool is done");
-    // Now the second work is let on, and waits; the third's tool is done, and it waits too.
-    h.let_on(two);
-    assert_eq!(h.decision(two), waits_for_a_slot());
-    h.answer(three, three_call);
     assert_eq!(h.d().held(three), Some(Holder::Slot));
-    // The slot the first work frees goes to the third, which has begun, before the second, which has not.
-    let todos = h.returns(one, hands_in(&[("text", None)]));
-    assert_eq!(
-        rounds(&todos),
-        [(one, "merge".to_string(), 1), (three, "write".to_string(), 1)],
-        "the merge, an act of the engine's own, takes no slot"
-    );
+    // The slot it frees goes to the third, which has begun, before the second, which has not, though it comes first.
+    let todos = h.hands_in(one, &[("merged", None)]);
+    assert_eq!(rounds(&h.released(todos)), [(three, "write".to_string(), 1)]);
     assert_eq!(h.decision(two), waits_for_a_slot());
 }
 
 #[test]
 fn slots_added_go_at_once_to_the_works_that_wait_for_one_in_the_engines_order() {
-    let mut h = H::with_slots(flows(), 1);
-    let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
-    let (_, two) = h.add(new_item("two", &[], "plain"));
-    let (_, three) = h.add_let_on(new_item("three", &[], "plain"));
-    let one_call = asks_a_tool(&mut h, one);
-    assert_eq!(h.round(three).1, "write");
-    h.answer(one, one_call);
-    let three_call = asks_a_tool(&mut h, three);
-    assert_eq!(h.round(one).1, "write");
-    // The second work, let on, has not begun; the third, whose tool is done, has; both wait for the one slot.
-    h.let_on(two);
-    h.answer(three, three_call);
+    let mut h = H::with_slots(flows(), 2);
+    // The second work has not begun; the third has; both wait for a slot, the first holding the one there is.
+    let (_, two, three) = one_begun_and_one_not_waiting_for_a_slot(&mut h);
     assert_eq!(h.d().held(two), Some(Holder::Slot));
-    assert_eq!(h.d().held(three), Some(Holder::Slot));
     // A second slot goes at once to the third, which has begun, before the second; a third slot to the second.
     assert_eq!(rounds(&h.set_slots(2)), [(three, "write".to_string(), 1)]);
     assert_eq!(h.decision(two), waits_for_a_slot());
@@ -217,9 +232,9 @@ fn the_slots_are_kept_as_the_driver_opens_with_them_and_each_time_they_are_set_a
 }
 
 // The invariant the time a work waited for a slot is read by: no work waits for a slot while one is free (module
-// `driver`). A work is let on while the one slot is taken, and from then until the first work's round ends the walk,
-// asked in a room with every slot free, says it would begin a round (`Decision::Run`), which the driver has not begun;
-// once the slot is free the round begins at once. Fails where a free slot is left to a work that waits for one.
+// `driver`). A work is let on while the one slot is taken, and from then until the first work ends the walk, asked in a
+// room with every slot free, says it would begin a round (`Decision::Run`), which the driver has not begun; once the
+// slot is free the round begins at once. Fails where a free slot is left to a work that waits for one.
 #[test]
 fn no_work_waits_for_a_slot_while_one_is_free_which_is_what_a_wait_for_a_slot_is_read_by() {
     let mut h = H::with_slots(flows(), 1);
@@ -231,8 +246,11 @@ fn no_work_waits_for_a_slot_while_one_is_free_which_is_what_a_wait_for_a_slot_is
     let kept = h.d().work(two).expect("the work is there");
     let would = decide::decide_in(&kept.flow.flow, &kept.work.records, decide::Room::FREE);
     assert!(matches!(would, Decision::Run { .. }), "{would:?}");
-    // The first work hands in, its next cell an act that takes no slot, and the slot goes to the second at once.
-    let todos = h.returns(one, hands_in(&[("text", None)]));
+    // The first work hands in and merges, holding its slot to its end, and the slot goes to the second at once.
+    h.returns(one, hands_in(&[("text", None)]));
+    assert_eq!(h.d().held(two), Some(Holder::Slot), "the merge holds the slot");
+    let todos = h.hands_in(one, &[("merged", None)]);
+    let todos = h.released(todos);
     assert!(
         rounds(&todos).contains(&(two, "write".to_string(), 1)),
         "the freed slot goes to the work that waited for it: {todos:?}"
@@ -240,29 +258,28 @@ fn no_work_waits_for_a_slot_while_one_is_free_which_is_what_a_wait_for_a_slot_is
     assert_eq!(h.d().held(two), None);
 }
 
-// What a work's time went to, read as it stands: the time its writer's tool took is the tools', and from when the tool
-// was answered, with the one slot taken by the other work's round, to when its next round began, the work waited for a
-// slot. A slot the other work's round took is no wait of the first work's before it has a round, nor of any other kind
-// than the slot's. Fails where the wait for a slot is read as anything else, or the tool's time is.
+// What a work's time went to, read as it stands: from when the work was let on, with the one slot held by the other
+// work, its tool's time and its merge among it, to when its first round began, the work waited for a slot. Fails where
+// the wait for a slot is read as anything else, or the other work's tool or merge is read as a wait of this one's.
 #[test]
 fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one() {
     let mut h = H::with_slots(flows(), 1);
     let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
-    let call = asks_a_tool(&mut h, one);
     let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
-    assert_eq!(h.round(two).1, "write", "the slot the tool left goes to the other work");
+    let waited = Time(h.clock);
+    assert_eq!(h.d().held(two), Some(Holder::Slot));
+    let call = asks_a_tool(&mut h, one);
     h.answer(one, call);
-    let answered = Time(h.clock);
-    assert_eq!(h.d().held(one), Some(Holder::Slot));
-    h.returns(two, hands_in(&[("text", None)]));
+    h.hands_in(one, &[("text", None)]);
+    h.hands_in(one, &[("merged", None)]);
     let began = Time(h.clock);
     assert_eq!(
-        h.round(one).1,
+        h.round(two).1,
         "write",
-        "the slot the other work's round freed goes to the first"
+        "the slot the other work freed as it ended goes to the second"
     );
     let d = h.d();
-    let kept = d.work(one).expect("the work is there");
+    let kept = d.work(two).expect("the work is there");
     let stretches = driver::time::stretches(
         &kept,
         d.retired_spans(),
@@ -277,48 +294,51 @@ fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one(
             .map(|s| (s.from, s.until))
             .collect()
     };
-    assert_eq!(of(work::Went::Slot), [(answered, began)]);
+    assert_eq!(of(work::Went::Slot), [(waited, began)]);
 }
 
-// A pause of everything that stood as the installation kept one before the batches is turned into a batch of pauses as
-// the driver opens, and the stretch it held ends in the driver's memory as in the store: the work that waited for a slot
-// is drawn paused from when the old pause was set until Start all lets it on, and waiting for the slot from then. Fails
-// where the stretch stays open in memory, which draws the wait for the slot after the letting on as a pause, and where
-// the stretch the old pause held is not read, which draws the time before the opening as a wait for the slot.
+// A pause of everything that stood as the installation kept one before the pauses of works were kept alone ends as the
+// driver opens, and the stretch it held ends in the driver's memory as in the store: the work that waited for a slot is
+// drawn paused from when the old pause was set until the driver opens and the owner opens what the start closed, and
+// waiting for the slot from then. Fails where the stretch stays open in memory, which draws the wait for the slot after
+// the opening as a pause, and where the stretch the old pause held is not read, which draws the time before the opening
+// as a wait for the slot.
 #[test]
-fn a_work_let_on_in_the_run_that_turned_the_standing_pause_of_everything_into_a_batch_is_drawn_paused_only_until_then()
-{
+fn a_work_waiting_for_a_slot_as_a_standing_pause_of_everything_ends_at_the_opening_is_drawn_paused_only_until_then() {
     let mut h = H::with_slots(flows(), 1);
     let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
     let call = asks_a_tool(&mut h, one);
     let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
-    assert_eq!(h.round(two).1, "write", "the slot the tool left goes to the other work");
-    h.answer(one, call);
-    let answered = Time(h.clock);
-    assert_eq!(h.d().held(one), Some(Holder::Slot));
+    let waited = Time(h.clock);
+    assert_eq!(
+        h.d().held(two),
+        Some(Holder::Slot),
+        "the first work keeps its slot as its tool runs"
+    );
     // The installation kept a pause of everything, set now, which stands as the engine starts again.
     let set = h.now();
     h.keep_retired_pause(true, Pauser::Person, set.0);
     h.now();
     h.reopen();
-    h.now();
-    h.start_all();
+    h.open_what_the_start_closed();
     let let_on = Time(h.clock);
     assert_eq!(
-        h.d().held(one),
+        h.d().held(two),
         Some(Holder::Slot),
-        "the other work's round holds the slot"
+        "the first work, which has begun, takes the slot first"
     );
     h.now();
-    h.returns(two, hands_in(&[("text", None)]));
+    h.answer(one, call);
+    h.hands_in(one, &[("text", None)]);
+    h.hands_in(one, &[("merged", None)]);
     let began = Time(h.clock);
     assert_eq!(
-        h.round(one).1,
+        h.round(two).1,
         "write",
-        "the slot the other work's round freed goes to the first"
+        "the slot the other work freed as it ended goes to the second"
     );
     let d = h.d();
-    let kept = d.work(one).expect("the work is there");
+    let kept = d.work(two).expect("the work is there");
     let stretches = driver::time::stretches(
         &kept,
         d.retired_spans(),
@@ -338,7 +358,7 @@ fn a_work_let_on_in_the_run_that_turned_the_standing_pause_of_everything_into_a_
         }
         found
     };
-    assert_eq!(of(work::Went::Slot), [(answered, set), (let_on, began)]);
+    assert_eq!(of(work::Went::Slot), [(waited, set), (let_on, began)]);
     assert_eq!(of(work::Went::Paused), [(set, let_on)]);
 }
 
@@ -352,26 +372,33 @@ fn with_fewer_slots_no_round_under_way_is_stopped_and_none_begins_until_fewer_ar
         panic!("four works were added: {works:?}")
     };
     assert_eq!(h.decision(d), waits_for_a_slot());
-    // Three rounds go on under one slot: none is stopped, and the driver says three are taken of one.
+    // Three rounds go on under one slot: none is stopped, each work keeps its slot, and the driver says three are taken
+    // of one.
     assert_eq!(h.set_slots(1), []);
     assert_eq!(slots(&h), Slots { slots: 1, taken: 3 });
     assert_eq!(rounds(&h.d().pending()).len(), 3);
-    // One rests at a call and two go on: nothing begins.
+    // One rests at a call and keeps its slot: nothing begins.
     let call = asks_a_tool(&mut h, a);
-    assert_eq!(slots(&h).taken, 2);
+    assert_eq!(slots(&h).taken, 3);
     assert_eq!(h.decision(d), waits_for_a_slot());
-    // What one of those two hands in is sent back, and its next round waits while the other goes on, as does the first
-    // work's once its tool is done: a work whose round ends keeps its slot only where the others leave one free.
-    assert_eq!(rounds(&h.returns(b, hands_in(&[("merged", None)]))), []);
-    assert_eq!(h.d().held(b), Some(Holder::Slot));
-    assert_eq!(rounds(&h.answer(a, call)), []);
-    assert_eq!(h.d().held(a), Some(Holder::Slot));
-    // The last round under way rests at a call: the one slot goes to the first work, in the engine's order.
-    asks_a_tool(&mut h, c);
-    assert_eq!(h.round(a).1, "write");
+    // What another hands in is sent back, and its next round begins at once in the slot it keeps.
+    assert_eq!(
+        rounds(&h.returns(b, hands_in(&[("merged", None)]))),
+        [(b, "write".to_string(), 2)]
+    );
+    // Two of them end, and nothing begins while as many works hold a slot as the project has.
+    for work in [b, c] {
+        h.hands_in(work, &[("text", None)]);
+        h.hands_in(work, &[("merged", None)]);
+        assert_eq!(h.decision(d), waits_for_a_slot());
+    }
     assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
-    assert_eq!(h.d().held(b), Some(Holder::Slot));
-    assert_eq!(h.decision(d), waits_for_a_slot());
+    // The last ends, and the one slot goes to the work that waits.
+    h.answer(a, call);
+    h.hands_in(a, &[("text", None)]);
+    let todos = h.hands_in(a, &[("merged", None)]);
+    assert_eq!(rounds(&h.released(todos)), [(d, "write".to_string(), 1)]);
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
 }
 
 // Reference: the design `the-architect-in-the-flow`, "Slots", and decision slots-in-the-scheduler: each project has its
@@ -428,8 +455,9 @@ fn a_slot_of_a_project_that_comes_free_goes_to_its_own_waiting_work_and_none_of_
     );
     assert_eq!(h.d().held(other_waits), Some(Holder::Slot));
     assert_eq!(h.d().held(two), Some(Holder::Slot));
-    // The tests' project's work rests at a call: its slot goes to the project's own waiting work.
-    asks_a_tool(&mut h, one);
+    // The tests' project's work ends: its slot goes to the project's own waiting work.
+    h.hands_in(one, &[("text", None)]);
+    h.hands_in(one, &[("merged", None)]);
     assert_eq!(h.round(two).1, "write");
     assert_eq!(h.d().held(other_waits), Some(Holder::Slot));
     // A slot added to the other project goes to its waiting work at once, and to none of the tests' project's.
@@ -543,6 +571,7 @@ fn started() -> flow::Compiled {
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
         DEPENDENCIES_BLOCK,
+        RUNNING_BLOCK,
         START_BLOCK,
         READY_TEST,
     ];
@@ -603,25 +632,28 @@ fn what_the_driver_writes_as_the_owner_starts_a_work_is_the_flow_s_words() {
 fn a_work_that_only_ran_the_engines_own_act_has_not_begun_and_waits_behind_one_whose_agent_did() {
     let mut h = H::with_slots(vec![started()], 1);
     let (_, one) = h.add(new_item("one", &[], "started"));
-    let (_, two) = h.add_let_on(new_item("two", &[], "started"));
+    let (second, two) = h.add_let_on(new_item("two", &[], "started"));
     started_place(&mut h, two);
     let (_, three) = h.add_let_on(new_item("three", &[], "started"));
     started_place(&mut h, three);
     assert_eq!(h.d().held(three), Some(Holder::Slot));
+    // The second's round rests at a call, and closed it gives back its slot, which the third takes.
     let call = asks_a_tool(&mut h, two);
+    h.close(second);
     assert_eq!(h.round(three).1, "write");
-    // The first work is let on midway: its act runs at once, and it waits for a slot, with the second.
+    // The first work is let on midway: its act runs at once, and it waits for a slot, as the second does, opened again
+    // with its tool done.
     h.let_on(one);
     started_place(&mut h, one);
     h.answer(two, call);
+    h.open(second);
     assert_eq!(h.d().held(one), Some(Holder::Slot));
     assert_eq!(h.d().held(two), Some(Holder::Slot));
-    // The slot the third frees goes to the second, whose agent began, before the first, which ran only the act.
-    let todos = h.hands_in(three, &[("text", None)]);
-    assert_eq!(
-        rounds(&todos),
-        [(three, "merge".to_string(), 1), (two, "write".to_string(), 1)]
-    );
+    // The slot the third frees as it ends goes to the second, whose agent began, before the first, which ran only the
+    // act and comes first.
+    h.hands_in(three, &[("text", None)]);
+    let todos = h.hands_in(three, &[("merged", None)]);
+    assert_eq!(rounds(&h.released(todos)), [(two, "write".to_string(), 1)]);
     assert_eq!(h.d().held(one), Some(Holder::Slot));
 }
 
@@ -648,230 +680,42 @@ fn a_work_let_on_begins_on_what_people_wrote_for_it_as_it_was_added() {
     assert_eq!(rounds(&h.d().pending()), [(work, "draft".to_string(), 1)]);
 }
 
-// A pause that waited for an item is not lifted by the item's end, which also meets the dependency of the work on it:
-// the work begins nothing, whatever a person writes to it since, until the owner lets it on.
-#[test]
-fn a_work_whose_pause_waited_for_an_item_that_ended_begins_nothing_until_it_is_let_on() {
-    // The base's end sets its own work free, which is no round; what is counted is the rounds the driver has to give.
-    let begun = |h: &H| {
-        (h.d().pending().iter())
-            .filter(|todo| matches!(todo.effect, Effect::Round { .. }))
-            .count()
-    };
-    let mut h = H::with_slots(flows(), 2);
-    let (base, _) = h.add(new_item("base", &[], "short"));
-    let (_, after) = h.add(NewItem {
-        why: Some("Built in the session once the base is in.".to_string()),
-        waits_for: vec![base],
-        ..new_item("after", &[base], "short")
-    });
-    h.changes(vec![(base, Asked::Cancel)]).expect("the base is cancelled");
-    assert_eq!(begun(&h), 0);
-    h.on(after, wrote("request", Outsider::Person, None));
-    assert_eq!(begun(&h), 0);
-    assert!(
-        matches!(h.decision(after), Decision::Paused { .. }),
-        "{:?}",
-        h.decision(after)
-    );
-    assert_eq!(rounds(&h.let_on(after)), [(after, "draft".to_string(), 1)]);
-}
-
-#[test]
-fn pause_all_pauses_each_work_going_on_and_start_all_lets_on_all_but_those_let_on_or_paused_by_hand() {
-    let mut h = H::with_slots(flows(), 3);
-    let (_, a) = h.add_let_on(new_item("a", &[], "judged"));
-    let (_, b) = h.add_let_on(new_item("b", &[], "judged"));
-    let (_, never) = h.add(new_item("never let on", &[], "plain"));
-    let (_, theirs) = h.add_let_on(new_item("paused by hand", &[], "judged"));
-    h.on(
-        theirs,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    assert_eq!(rounds(&h.hands_in(theirs, &[("text", None)])), []);
-    // The rounds under way go on; each work going on, and only those, is paused, in one batch.
-    assert_eq!(h.pause_all(), []);
-    assert_eq!(h.d().paused_together().by_owner, 2);
-    assert_eq!(h.d().held(never), None, "never started, it would begin no round");
-    // What the rounds hand in is taken, and the next round of each work begins when it is let on.
-    assert_eq!(rounds(&h.hands_in(a, &[("text", None)])), []);
-    assert_eq!(h.d().held(a), Some(Holder::Pause));
-    // A work let on by hand since is no longer one of the batch's.
-    assert_eq!(h.let_on(b), []);
-    assert_eq!(h.d().paused_together().by_owner, 1);
-    assert_eq!(rounds(&h.hands_in(b, &[("text", None)])), [(b, "judge".to_string(), 1)]);
-    let todos = h.start_all();
-    assert_eq!(rounds(&todos), [(a, "judge".to_string(), 1)]);
-    assert_eq!(h.d().paused_together(), driver::PausedTogether::default());
-    assert!(
-        matches!(h.decision(never), Decision::Stalled { .. }),
-        "{:?}",
-        h.decision(never)
-    );
-    assert!(
-        matches!(h.decision(theirs), Decision::Paused { .. }),
-        "{:?}",
-        h.decision(theirs)
-    );
-}
-
-#[test]
-fn a_round_under_way_goes_on_under_pause_all_and_what_it_hands_in_is_taken() {
-    let mut h = H::with_slots(flows(), 2);
-    let (_, work) = h.add_let_on(new_item("work", &[], "judged"));
-    assert_eq!(h.pause_all(), []);
-    let todos = h.hands_in(work, &[("text", None)]);
-    assert_eq!(rounds(&todos), []);
-    assert!(h.d().work(work).expect("the work").work.records.finished.len() == 1);
-    assert_eq!(h.d().held(work), Some(Holder::Pause));
-    assert_eq!(rounds(&h.start_all()), [(work, "judge".to_string(), 1)]);
-}
-
-#[test]
-fn a_batch_of_the_owner_holds_across_a_stop_and_the_store_keeps_it() {
-    let mut h = H::with_slots(flows(), 2);
-    let (_, work) = h.add_let_on(new_item("work", &[], "plain"));
-    h.pause_all();
-    let paused = h.d().paused_together();
-    assert_eq!(paused.by_owner, 1);
-    let pending = h.d().pending();
-    assert_eq!(h.reopen(), pending);
-    assert_eq!(h.d().paused_together(), paused, "the owner's batch is kept as it was");
-    h.hands_in(work, &[("text", None)]);
-    assert!(matches!(h.decision(work), Decision::Paused { .. }));
-    let todos = h.start_all();
-    assert_eq!(todos.len(), 1, "the merge is carried out once the work is let on");
-    // Opened again with no work paused together, the driver pauses nothing.
-    h.on(
-        work,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    h.reopen();
-    assert_eq!(h.d().paused_together(), driver::PausedTogether::default());
-    assert!(!h.ops().contains(&Op::PauseBatch));
-}
-
-#[test]
-fn start_all_gives_the_free_slots_in_the_engines_order() {
-    let mut h = H::with_slots(flows(), 3);
-    let works: Vec<WorkNumber> = (0..3)
-        .map(|i| h.add_let_on(new_item(&format!("{i}"), &[], "judged")).1)
-        .collect();
-    h.pause_all();
-    // Each round ends and none begins the next, so no work holds a slot; then there is one slot to give.
-    for work in &works {
-        assert_eq!(rounds(&h.hands_in(*work, &[("text", None)])), []);
-    }
-    h.set_slots(1);
-    h.reopen();
-    let todos = h.start_all();
-    assert_eq!(rounds(&todos), [(works[0], "judge".to_string(), 1)]);
-    // The others wait for the slot at the judge, the cell their writer's round was followed by.
-    let at_the_judge = Decision::Wait {
-        at: "judge".into(),
-        on: vec![Waited::Slot],
-    };
-    assert_eq!(h.decision(works[1]), at_the_judge);
-    assert_eq!(h.decision(works[2]), at_the_judge);
-}
-
-#[test]
-fn a_pause_all_the_store_fails_to_keep_stops_the_driver_and_is_not_kept() {
-    let mut h = H::with_slots(flows(), 2);
-    h.add_let_on(new_item("work", &[], "plain"));
-    h.arm(Plan::Fail {
-        op: Some(Op::PauseBatch),
-        n: 1,
-        on: false,
-    });
-    let now = h.now();
-    assert!(matches!(h.try_pause_all(now), Outcome::Stopped { kept: false }));
-    h.reopen();
-    let together = h.d().paused_together();
-    assert_eq!(
-        (together.by_owner, together.by_engine),
-        (0, 1),
-        "the engine paused it as it opened"
-    );
-}
-
-#[test]
-fn a_pause_all_the_store_fails_to_keep_whole_is_kept_as_far_as_it_got() {
-    let mut h = H::with_slots(flows(), 2);
-    let (_, first) = h.add_let_on(new_item("first", &[], "plain"));
-    let (_, second) = h.add_let_on(new_item("second", &[], "plain"));
-    // The batch and the first work's pause are kept; the second work's is not.
-    h.arm(Plan::Fail {
-        op: Some(Op::Save),
-        n: 2,
-        on: false,
-    });
-    let now = h.now();
-    assert!(matches!(h.try_pause_all(now), Outcome::Stopped { kept: true }));
-    h.reopen();
-    let by_hand = |h: &H, work| {
-        h.d()
-            .work(work)
-            .and_then(|kept| decide::pause(&kept.work.records).map(|p| (p.by, p.batch)))
-    };
-    assert_eq!(by_hand(&h, first), Some((Pauser::Person, Some(1))));
-    assert_eq!(
-        by_hand(&h, second),
-        Some((Pauser::Engine, Some(2))),
-        "the engine paused the rest as it opened"
-    );
-}
-
-// A work that waits for a slot and is paused by the owner meanwhile waited for the slot until the pause and again from
-// the end of the pause, and for the pause in between, though a slot may be free then: what the work waited for is read
-// from the records of the pause and of the owner's letting it on, and the pause comes before the slot (acceptance: the
-// stretch is a wait for a slot only where nothing else holds the work). Here the pause begins and ends while the other
-// work's round still holds the one slot. Reference: the definition of the wait kinds in `driver/src/time.rs`
-// (module comment: a pause holds a work that would run, whatever the slots are).
+// A work that waits for a slot and is paused by the engine meanwhile waited for the slot until the pause and again from
+// the end of the pause, and for the owner, who lets on what the engine paused, in between, though a slot may be free
+// then: what the work waited for is read from the records of the pause and of the owner's letting it on, and the pause
+// comes before the slot (acceptance: the stretch is a wait for a slot only where nothing else holds the work). Here the
+// pause begins and ends while the other work still holds the one slot. Reference: the definition of the wait kinds in
+// `driver/src/time.rs` (module comment: a pause holds a work that would run, whatever the slots are).
 #[test]
 fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_and_the_slot_again() {
     let mut h = H::with_slots(flows(), 1);
     let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
-    let call = asks_a_tool(&mut h, one);
     let (_, two) = h.add_let_on(new_item("two", &[], "plain"));
-    assert_eq!(h.round(two).1, "write", "the slot the tool left goes to the other work");
-    h.answer(one, call);
     let answered = Time(h.clock);
+    assert_eq!(h.d().held(two), Some(Holder::Slot));
     h.on(
-        one,
+        two,
         Event::Paused {
-            by: Pauser::Person,
-            why: None,
+            by: Pauser::Engine,
+            why: Some("A round of it failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     );
     let paused = Time(h.clock);
-    h.let_on(one);
+    h.let_on(two);
     let resumed = Time(h.clock);
     assert_eq!(
-        h.d().held(one),
+        h.d().held(two),
         Some(Holder::Slot),
-        "the other work's round still holds the slot"
+        "the other work still holds the slot"
     );
-    h.returns(two, hands_in(&[("text", None)]));
+    h.hands_in(one, &[("text", None)]);
+    h.hands_in(one, &[("merged", None)]);
     let began = Time(h.clock);
-    assert_eq!(h.round(one).1, "write");
+    assert_eq!(h.round(two).1, "write");
     let d = h.d();
-    let kept = d.work(one).expect("the work is there");
+    let kept = d.work(two).expect("the work is there");
     let stretches = driver::time::stretches(
         &kept,
         d.retired_spans(),
@@ -891,5 +735,457 @@ fn a_pause_in_the_middle_of_a_wait_for_a_slot_splits_it_into_the_slot_the_pause_
         joined
     };
     assert_eq!(of(work::Went::Slot), [(answered, paused), (resumed, began)]);
-    assert_eq!(of(work::Went::Paused), [(paused, resumed)]);
+    assert_eq!(of(work::Went::Owner), [(paused, resumed)]);
+}
+
+// A close of the running scope lets the round under way end; the work then begins no round and gives back its slot,
+// which goes to a work that waits for one; opened again, it waits for a slot as any work that has begun. Fails where a
+// close stops a round under way, or a work outside the scope keeps a slot.
+#[test]
+fn a_close_lets_the_round_under_way_end_and_then_the_work_gives_back_its_slot() {
+    let mut h = H::with_slots(flows(), 1);
+    let (item, first) = h.add_let_on(new_item("first", &[], "plain"));
+    let (_, second) = h.add_let_on(new_item("second", &[], "plain"));
+    assert_eq!(h.round(first).1, "write");
+    assert_eq!(h.decision(second), waits_for_a_slot());
+    assert_eq!(rounds(&h.close(item)), []);
+    assert_eq!(h.round(first).1, "write", "the round under way goes on");
+    assert_eq!(slots(&h).taken, 1);
+    // Its return sent back, no round of it begins, and its slot goes to the second.
+    let todos = h.returns(first, hands_in(&[("merged", None)]));
+    assert_eq!(rounds(&todos), [(second, "write".to_string(), 1)]);
+    assert_eq!(h.d().held(first), Some(Holder::Stopped));
+    assert_eq!(slots(&h).taken, 1);
+    h.open(item);
+    assert_eq!(h.d().held(first), Some(Holder::Slot));
+}
+
+// A hold stops its item's work and, as every item that depends on it is on hold, the item it depends on: the round
+// under way ends, no round begins after it and no slot is held, and once the hold is lifted the work goes on. Fails
+// where a hold is not handed down to an item only held items wait for, or stops a round under way.
+#[test]
+fn a_hold_stops_the_items_only_held_items_wait_for_until_it_is_lifted() {
+    let mut h = H::with_slots(flows(), 2);
+    // The item the top depends on is added under it, so that no other item depends on it.
+    let (top, above) = h.add(new_item("top", &[], "plain"));
+    let (base, below) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("base", &[], "plain")
+    });
+    let sorted = |mut rounds: Vec<(WorkNumber, String, usize)>| {
+        rounds.sort();
+        rounds
+    };
+    assert_eq!(
+        sorted(rounds(&h.open(top))),
+        sorted(vec![(below, "write".to_string(), 1), (above, "write".to_string(), 1)])
+    );
+    let (made, _) = h.change(top, ItemChange::Hold(Some("Not yet.".to_string())));
+    assert!(made);
+    assert_eq!(
+        h.d().standing_of(base),
+        Some(ItemStanding::OnHold(Hold {
+            from: top,
+            reason: "Not yet.".to_string()
+        }))
+    );
+    assert_eq!(h.round(below).1, "write", "the round under way goes on");
+    for work in [below, above] {
+        let todos = h.returns(work, hands_in(&[("merged", None)]));
+        assert_eq!(rounds(&todos), []);
+        assert_eq!(h.d().held(work), Some(Holder::Stopped));
+    }
+    assert_eq!(slots(&h).taken, 0);
+    let (made, todos) = h.change(top, ItemChange::Hold(None));
+    assert!(made);
+    assert_eq!(
+        sorted(rounds(&todos)),
+        sorted(vec![(below, "write".to_string(), 2), (above, "write".to_string(), 2)])
+    );
+}
+
+/// The writer of the asking flow hands in its text with a question to the owner that it waits for: the work has begun
+/// and, its round ended, waits for the owner's answer.
+fn asks_the_owner(h: &mut H, work: WorkNumber) {
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true)];
+    h.returns(work, came);
+    assert!(
+        matches!(h.decision(work), Decision::Wait { on, .. }
+            if on.iter().any(|wait| matches!(wait, Waited::Answer { question } if question == "scope"))),
+        "{:?}",
+        h.decision(work)
+    );
+}
+
+/// Each give of a slot to the work and each take back, in their order: true for a give.
+fn slot_holds(h: &H, work: WorkNumber) -> Vec<bool> {
+    let kept = h.d().work(work).expect("the work is there");
+    (kept.work.records.slot_holds.iter()).map(|hold| hold.holds).collect()
+}
+
+/// The work of the plain flow ends: its writer hands in its text, and its merge merges it. Gives the rounds that begin
+/// as its slot comes free.
+fn ends(h: &mut H, work: WorkNumber) -> Vec<(WorkNumber, String, usize)> {
+    assert_eq!(
+        rounds(&h.hands_in(work, &[("text", None)])),
+        [(work, "merge".to_string(), 1)]
+    );
+    let todos = h.hands_in(work, &[("merged", None)]);
+    rounds(&h.released(todos))
+}
+
+// A work that has begun keeps its slot while it waits for the owner's answer, as it does while it waits for a tool, its
+// review or its merge. Put on hold, it gives the slot back, which goes to the work that waits for one; taken off hold,
+// it waits for a slot again, and the next that comes free goes to it before a work that has not begun, though that one
+// comes first in the project's order. Fails where a work waiting for an answer gives back its slot, where a hold keeps
+// it, or where a free slot goes by the order alone.
+#[test]
+fn a_work_waiting_for_the_owners_answer_keeps_its_slot_and_after_a_hold_takes_one_before_a_work_not_begun() {
+    let mut h = H::with_slots(vec![plain(), asking()], 1);
+    // Added first, the work that has not begun comes first in the project's order.
+    let (_, unbegun) = h.add(new_item("not begun", &[], "plain"));
+    let (asked, asks) = h.add_let_on(new_item("asks", &[], "asking"));
+    asks_the_owner(&mut h, asks);
+    let (_, other) = h.add_let_on(new_item("other", &[], "plain"));
+    assert_eq!(h.decision(other), waits_for_a_slot());
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    // On hold, it gives its slot back to the work that waits for one.
+    let (made, todos) = h.change(asked, ItemChange::Hold(Some("Later.".to_string())));
+    assert!(made);
+    assert_eq!(rounds(&todos), [(other, "write".to_string(), 1)]);
+    assert!(h.let_on(unbegun).is_empty());
+    assert_eq!(h.decision(unbegun), waits_for_a_slot());
+    // Off hold, it has no slot until one comes free, and then it takes it, though it begins no round.
+    let (made, todos) = h.change(asked, ItemChange::Hold(None));
+    assert!(made);
+    assert_eq!(rounds(&todos), []);
+    assert_eq!(ends(&mut h, other), []);
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    assert_eq!(h.decision(unbegun), waits_for_a_slot());
+    assert_eq!(slot_holds(&h, asks), [true, false, true]);
+}
+
+// The engine's pause of a work, as after a round of it that failed, stops the work and keeps its slot, which the store
+// keeps and the driver reads back as it opens again: the work that waits for a slot goes on waiting, and once the owner
+// lets the paused work on, its round begins again in the slot it kept. Fails where the pause gives the slot back, or
+// where the slots held are not read back as the driver opens, which leaves the paused work's slot free for the other.
+#[test]
+fn a_work_the_engine_paused_keeps_its_slot_through_a_restart_until_it_is_let_on() {
+    let mut h = H::with_slots(flows(), 1);
+    let (_, first) = h.add_let_on(new_item("first", &[], "plain"));
+    let (_, second) = h.add_let_on(new_item("second", &[], "plain"));
+    fails(&mut h, first);
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    assert_eq!(h.decision(second), waits_for_a_slot());
+    let now = h.now();
+    (h.dm().ask_to_stop(now, false, store::OnRestart::GoOn)).expect("the next start lets works go on");
+    assert_eq!(rounds(&h.reopen_with_the_works_going_on()), []);
+    assert_eq!(h.d().held(first), Some(Holder::Pause));
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    assert_eq!(h.decision(second), waits_for_a_slot());
+    let begun: Vec<(WorkNumber, String)> = (rounds(&h.let_on(first)).into_iter())
+        .map(|(work, cell, _)| (work, cell))
+        .collect();
+    assert_eq!(begun, [(first, "write".to_string())]);
+    assert_eq!(h.decision(second), waits_for_a_slot());
+    assert_eq!(slot_holds(&h, first), [true]);
+}
+
+// A work cancelled as it holds a slot holds none once it has ended, and reopened it holds none until one is given to it:
+// while the project's one slot is held by the work that took it at the cancel, the reopened work begins no round and
+// the slots held stay within the project's. Reference: decision `slots-in-the-scheduler` (a work holds a slot until it
+// ends) and the comment of the table `slot_holds` in `db/schema.sql` (a work that has ended holds none; one given its
+// slot back is given a free slot again), with the project's slots bounding the works that hold one. Fails where the
+// reopened work holds again the slot it held as it was cancelled, which puts more works on the slots than there are.
+#[test]
+fn a_work_cancelled_as_it_holds_a_slot_and_reopened_holds_none_until_one_is_given_to_it() {
+    let mut h = H::with_slots(vec![plain(), asking()], 1);
+    let (asked, asks) = h.add_let_on(new_item("asks", &[], "asking"));
+    asks_the_owner(&mut h, asks);
+    let (_, other) = h.add_let_on(new_item("other", &[], "plain"));
+    assert_eq!(h.decision(other), waits_for_a_slot());
+    let (_, todos) = h.changes(vec![(asked, Asked::Cancel)]).expect("the work is cancelled");
+    h.released(todos);
+    assert_eq!(
+        h.round(other).1,
+        "write",
+        "the slot of the work cancelled goes to the other"
+    );
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    let (changed, todos) = h.changes(vec![(asked, Asked::Reopen)]).expect("the work is reopened");
+    assert_eq!(changed, [true]);
+    assert_eq!(rounds(&todos), [], "the one slot is the other's");
+    assert_eq!(
+        slots(&h),
+        Slots { slots: 1, taken: 1 },
+        "the work reopened holds no slot beside the other's"
+    );
+    assert_eq!(h.round(other).1, "write");
+}
+
+// A work that has begun and comes to wait for an item it depends on gives its slot back as its round ends, and the item
+// added under it takes that slot; once that item has merged, the work takes a slot again. Reference: decision
+// `slots-in-the-scheduler` (a work holds its slot until it ends, is put on hold, leaves the running scope or waits for an
+// item it depends on). Fails where a work waiting for items keeps its slot, which in a project of one slot holds it
+// against the very item the work waits for, so that neither goes on.
+#[test]
+fn a_work_that_comes_to_wait_for_an_item_it_depends_on_gives_its_slot_to_that_item() {
+    let mut h = H::with_slots(flows(), 1);
+    let (judged_item, judged) = h.add_let_on(new_item("judged", &[], "judged"));
+    assert_eq!(
+        rounds(&h.hands_in(judged, &[("text", None)])),
+        [(judged, "judge".to_string(), 1)]
+    );
+    let (_, under) = h.add(NewItem {
+        under: vec![judged_item],
+        ..new_item("under", &[], "short")
+    });
+    assert_eq!(h.decision(under), waits_for_a_slot_at("draft"));
+    // The judge sends the text back: the writer waits for the item added, and the slot goes to it.
+    let todos = h.hands_in(judged, &[("opinions", None), ("verdict", Some("no"))]);
+    assert_eq!(rounds(&todos), [(under, "draft".to_string(), 1)]);
+    assert_eq!(h.decision(judged), waits_for_dependencies("write"));
+    assert_eq!(slot_holds(&h, judged), [true, false]);
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    // The item merged, the work takes the slot again and writes anew, in the first round of a new run.
+    assert_eq!(
+        rounds(&h.hands_in(under, &[("plan", None)])),
+        [(under, "merge".to_string(), 1)]
+    );
+    let todos = h.hands_in(under, &[("merged", None)]);
+    assert_eq!(rounds(&h.released(todos)), [(judged, "write".to_string(), 1)]);
+    assert_eq!(slot_holds(&h, judged), [true, false, true]);
+}
+
+/// A work waits at this cell for a slot.
+fn waits_for_a_slot_at(cell: &str) -> Decision {
+    Decision::Wait {
+        at: cell.into(),
+        on: vec![Waited::Slot],
+    }
+}
+
+/// The writer's round under way of the work fails, as when the agent's program stops: the engine pauses the work.
+fn fails(h: &mut H, work: WorkNumber) {
+    let (run, ..) = h.round(work);
+    let spent = h.spent();
+    let failed = Event::Failed {
+        run,
+        why: "the agent's program stopped".to_string(),
+        failure: decide::run::Failure::Other,
+        resets: None,
+        hindrance: None,
+        spent,
+    };
+    assert_eq!(rounds(&h.on(work, failed)), []);
+    assert_eq!(h.d().held(work), Some(Holder::Pause));
+}
+
+// Opening every item, as the owner's Start does, lifts no pause of the engine's: a work the engine paused after a round
+// of it failed stays paused through a close and an open of the whole running scope, and only the owner's letting it on
+// lifts the pause. Fails where an open of the scope lets on a work the engine paused.
+#[test]
+fn opening_every_item_lifts_no_pause_of_the_engines() {
+    let mut h = H::with_slots(flows(), 1);
+    let (_, work) = h.add_let_on(new_item("work", &[], "plain"));
+    fails(&mut h, work);
+    assert_eq!(rounds(&h.close_all()), []);
+    assert_eq!(rounds(&h.open_all()), []);
+    assert_eq!(h.d().held(work), Some(Holder::Pause));
+    let begun: Vec<(WorkNumber, String)> = (rounds(&h.let_on(work)).into_iter())
+        .map(|(work, cell, _)| (work, cell))
+        .collect();
+    assert_eq!(begun, [(work, "write".to_string())]);
+}
+
+// The order of the items an item depends on is the order in which free slots go to their works: an item moved first,
+// last or before another takes its turn from there, and a move stops no work that holds a slot, whose next round begins
+// in it. Fails where a slot goes by the items' numbers, or where a move takes a slot from a work that holds one.
+#[test]
+fn a_move_among_the_items_an_item_depends_on_changes_which_takes_the_next_slot_and_stops_no_work() {
+    let mut h = H::with_slots(flows(), 1);
+    let (top, _) = h.add(new_item("top", &[], "deliver"));
+    let (items, works): (Vec<ItemNumber>, Vec<WorkNumber>) = (1..=5)
+        .map(|i| {
+            h.add(NewItem {
+                under: vec![top],
+                ..new_item(&format!("{i}"), &[], "plain")
+            })
+        })
+        .unzip();
+    assert_eq!(rounds(&h.open(top)), [(works[0], "write".to_string(), 1)]);
+    let moved = |h: &mut H, item: ItemNumber, to: Place| {
+        let (made, todos) = h.change(top, ItemChange::Order { item, to });
+        assert!(made);
+        assert_eq!(rounds(&todos), [], "a move begins no round");
+    };
+    moved(&mut h, items[2], Place::First);
+    assert_eq!(h.round(works[0]).1, "write", "the round under way goes on");
+    assert_eq!(slots(&h).taken, 1);
+    assert_eq!(ends(&mut h, works[0]), [(works[2], "write".to_string(), 1)]);
+    moved(&mut h, items[1], Place::Last);
+    assert_eq!(ends(&mut h, works[2]), [(works[3], "write".to_string(), 1)]);
+    moved(&mut h, items[1], Place::Before(items[4]));
+    assert_eq!(ends(&mut h, works[3]), [(works[1], "write".to_string(), 1)]);
+}
+
+/// How many times whether its item runs was written into each of the works, and its latest value.
+fn running_writes(h: &H, works: &[WorkNumber]) -> Vec<(usize, Option<String>)> {
+    let running: decide::BlockId = "running".into();
+    (works.iter())
+        .map(|work| {
+            let kept = h.d().work(*work).expect("the work is there");
+            let values: Vec<Option<String>> = (kept.work.records.written.iter())
+                .filter(|written| written.block == running)
+                .map(|written| written.value.clone())
+                .collect();
+            (values.len(), values.last().cloned().flatten())
+        })
+        .collect()
+}
+
+// Each hold, lift of a hold, open and close writes whether its item runs into each work whose item it changes, and into
+// no other: a hold reaches the item that only the held item depends on, and no item apart from them. Fails where a
+// change of the scope or a hold writes into a work whose item stands as it stood, or leaves one it changed unwritten.
+#[test]
+fn a_hold_and_a_change_of_the_scope_write_whether_the_item_runs_into_the_works_they_change_alone() {
+    let mut h = H::with_slots(flows(), 3);
+    let (top, above) = h.add(new_item("top", &[], "plain"));
+    let (_, below) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("base", &[], "plain")
+    });
+    let (apart, other) = h.add(new_item("apart", &[], "plain"));
+    h.open(top);
+    h.open(apart);
+    let works = [above, below, other];
+    let mut was = running_writes(&h, &works);
+    let mut wrote = |h: &H, values: [Option<&str>; 3]| {
+        let expected: Vec<(usize, Option<String>)> = (was.iter().zip(values))
+            .map(|((count, latest), value)| match value {
+                Some(value) => (count + 1, Some(value.to_string())),
+                None => (*count, latest.clone()),
+            })
+            .collect();
+        assert_eq!(running_writes(h, &works), expected);
+        was = expected;
+    };
+    h.change(top, ItemChange::Hold(Some("Not yet.".to_string())));
+    wrote(&h, [Some("on_hold"), Some("on_hold"), None]);
+    h.change(top, ItemChange::Hold(None));
+    wrote(&h, [Some("running"), Some("running"), None]);
+    h.close(apart);
+    wrote(&h, [None, None, Some("out")]);
+    h.open(apart);
+    wrote(&h, [None, None, Some("running")]);
+    h.close(top);
+    wrote(&h, [Some("out"), Some("out"), None]);
+    h.open(top);
+    wrote(&h, [Some("running"), Some("running"), None]);
+}
+
+// What a work's time went to, kept as it ends, has the stretches in which its item was on hold and outside the running
+// scope as kinds of their own: on hold from the end of the round under way as it was held to the lift of the hold, and
+// outside the scope from the end of the round under way as it was closed to its open again; its time begins as it first
+// comes to run, so the time before its first open is none of it; and nothing of it is a pause or anything else. Fails
+// where either is kept as a pause or as anything else.
+#[test]
+fn the_time_a_work_keeps_has_its_hold_and_its_time_outside_the_scope_as_kinds_of_their_own() {
+    let mut h = H::with_slots(flows(), 1);
+    let (item, work) = h.add_let_on(new_item("work", &[], "plain"));
+    h.change(item, ItemChange::Hold(Some("Not yet.".to_string())));
+    assert_eq!(rounds(&h.returns(work, hands_in(&[("merged", None)]))), []);
+    let held = Time(h.clock);
+    h.change(item, ItemChange::Hold(None));
+    let lifted = Time(h.clock);
+    h.close(item);
+    assert_eq!(rounds(&h.returns(work, hands_in(&[("merged", None)]))), []);
+    let closed = Time(h.clock);
+    h.open(item);
+    let opened_again = Time(h.clock);
+    assert_eq!(ends(&mut h, work), []);
+    let kept = h.d().work(work).expect("the work is there").work.kept_time.clone();
+    assert_eq!(kept.len(), 1);
+    let of = |went: work::Went| -> Vec<(Time, Time)> {
+        let mut joined: Vec<(Time, Time)> = Vec::new();
+        for s in kept[0].stretches.iter().filter(|s| s.went == went) {
+            match joined.last_mut() {
+                Some(last) if last.1 == s.from => last.1 = s.until,
+                _ => joined.push((s.from, s.until)),
+            }
+        }
+        joined
+    };
+    assert_eq!(of(work::Went::OnHold), [(held, lifted)]);
+    assert_eq!(of(work::Went::OutOfScope), [(closed, opened_again)]);
+    for went in [work::Went::Paused, work::Went::Other] {
+        assert_eq!(of(went), [], "{went:?}");
+    }
+}
+
+// The running scope is the owner's to change: an open or a close the architect asks is refused, and leaves the driver
+// and the store as they were, while a session's is taken. Fails where the architect's change of the scope is taken.
+#[test]
+fn the_architects_open_and_close_of_the_running_scope_are_refused_and_a_sessions_are_taken() {
+    let mut h = H::with_slots(flows(), 1);
+    let (item, _) = h.add(new_item("a", &[], "plain"));
+    let architect = work::Actor::Architect {
+        project: PROJECT.to_string(),
+        work: 1,
+        run: RunId(1),
+        call: HaltId(1),
+    };
+    let refused = |h: &mut H, open: bool, one: bool| {
+        h.refused(|driver, now| {
+            let changed = match (open, one) {
+                (true, true) => driver.open_item(now, item, &architect),
+                (true, false) => driver.open_all(now, &architect),
+                (false, true) => driver.close_item(now, item, &architect),
+                (false, false) => driver.close_all(now, &architect),
+            };
+            changed.map(drop)
+        })
+    };
+    assert_eq!(refused(&mut h, true, true), Failed::ScopeIsTheOwners);
+    assert_eq!(refused(&mut h, true, false), Failed::ScopeIsTheOwners);
+    assert_eq!(h.d().standing_of(item), Some(ItemStanding::Out));
+    let session = work::Actor::Session("planner".to_string());
+    let now = h.now();
+    let todos = (h.dm().open_item(now, item, &session)).expect("a session's open is taken");
+    h.given(&todos);
+    h.check();
+    assert_eq!(h.d().standing_of(item), Some(ItemStanding::Running));
+    assert_eq!(refused(&mut h, false, true), Failed::ScopeIsTheOwners);
+    assert_eq!(refused(&mut h, false, false), Failed::ScopeIsTheOwners);
+    assert_eq!(h.d().standing_of(item), Some(ItemStanding::Running));
+}
+
+// The owner's answer to a question of a work its item's hold holds back runs no cell: it is kept, and the cell that
+// asked runs for it once the hold is lifted. Fails where an answer passes the hold.
+#[test]
+fn an_answer_to_a_work_on_hold_runs_no_cell_until_the_hold_is_lifted() {
+    let mut h = H::with_slots(vec![plain(), asking()], 1);
+    let (asked, asks) = h.add_let_on(new_item("asks", &[], "asking"));
+    asks_the_owner(&mut h, asks);
+    let version = (super::happened::waits_on_owner(&h, asks).into_iter())
+        .find_map(|wait| match wait.ends {
+            driver::owner::Ends::Answer {
+                question,
+                version: Some(version),
+            } if question == "scope" => Some(version),
+            _ => None,
+        })
+        .expect("the scope question waits");
+    assert!(h.change(asked, ItemChange::Hold(Some("Later.".to_string()))).0);
+    let answer = Event::Answer {
+        question: "scope".to_string(),
+        version,
+        option: 1,
+        why: None,
+    };
+    assert_eq!(rounds(&h.on(asks, answer)), []);
+    let (made, todos) = h.change(asked, ItemChange::Hold(None));
+    assert!(made);
+    assert_eq!(rounds(&todos), [(asks, "write".to_string(), 1)]);
 }

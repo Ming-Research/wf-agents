@@ -94,7 +94,7 @@ fn spec() -> Spec {
             waits: false,
             hurried: false,
             questions: BTreeMap::new(),
-            paused_for_messages: false,
+            held_back_for_messages: false,
         },
         answered_by: BTreeMap::new(),
         dialogues: BTreeMap::new(),

@@ -1,28 +1,28 @@
-//! A stop changes nothing but that the driver, opened again on works going on, pauses everything until the owner lifts
-//! it (property a-stop-changes-nothing; principle state-from-records): one history of seven items, some depending on
-//! others, is played to its end with no stop; then again, for each `n` up to the most calls a step of it makes of the
-//! store, once with the store failing at the `n`th call of every step that makes that many, and once with the process
-//! stopping right after it. So every call of every step is cut once in each way. Where many steps make that many
-//! calls, a play cuts only some of them, every few-th, so that each play cuts steps after the cuts of earlier steps
-//! and none takes long; the plays are dealt out to the tests of the module
+//! A stop changes nothing but that the driver, opened again on works going on, closes the running scope until the owner
+//! opens it again (property a-stop-changes-nothing; principle state-from-records): one history of seven items, some
+//! depending on others, is played to its end with no stop; then again, for each `n` up to the most calls a step of it
+//! makes of the store, once with the store failing at the `n`th call of every step that makes that many, and once with
+//! the process stopping right after it. So every call of every step is cut once in each way. Where many steps make that
+//! many calls, a play cuts only some of them, every few-th, so that each play cuts steps after the cuts of earlier
+//! steps and none takes long; the plays are dealt out to the tests of the module
 //! `a_history_stopped_at_any_call_of_the_store_ends_as_it_does_with_no_stop` ([`cases`], [`share`]). Each time the
-//! driver is opened anew on the same file, giving nothing that was not pending and beginning nothing; the owner lifts
-//! at once the pause it made, what it said was not kept is told again, what it gives is answered, and the history goes
-//! on. Each ends with the same works, each entry added at the same time, the same decisions, and the same rounds and
-//! calls given and answered, each once, as the history with no stop; and the driver says it kept what it was told
+//! driver is opened anew on the same file, giving nothing that was not pending and beginning nothing; the owner opens
+//! again at once what it closed, what it said was not kept is told again, what it gives is answered, and the history
+//! goes on. Each ends with the same works, each entry added at the same time, the same decisions, and the same rounds
+//! and calls given and answered, each once, as the history with no stop; and the driver says it kept what it was told
 //! exactly when the store holds it.
 //!
 //! A store that fails from a call on stops the driver at that call, as one that fails there alone does, and is called
 //! no more (test `a_store_that_fails_from_some_call_on_stops_the_driver_at_the_first` of the module `stopped`); the
 //! driver is then opened anew on a store that works, so such a store needs no play of its own.
 //!
-//! The history: seven items are added (one with a first write), six let on and one later; the work of one is cancelled
-//! with its round under way; one asks the owner a question, a person writes what ran it while it waits, and the owner
-//! answers; another asks the owner a question and is cancelled while it waits, its question withdrawn; a person writes
-//! an opinion for a writer while its round is under way. Every other step answers one of the things given to be done,
-//! chosen by the step's number among them in a fixed order: a round hands in what its cell may write, or, in its first
-//! round of a run given its task at some steps, asks for a tool, or in a first round hands in what it may not write; a
-//! call has its result; a call withdrawn is said to be; a round stopped ends.
+//! The history: seven items are added (one with a first write), six opened in the running scope and one later; the work
+//! of one is cancelled with its round under way; one asks the owner a question, a person writes what ran it while it
+//! waits, and the owner answers; another asks the owner a question and is cancelled while it waits, its question
+//! withdrawn; a person writes an opinion for a writer while its round is under way. Every other step answers one of the
+//! things given to be done, chosen by the step's number among them in a fixed order: a round hands in what its cell may
+//! write, or, in its first round of a run given its task at some steps, asks for a tool, or in a first round hands in
+//! what it may not write; a call has its result; a call withdrawn is said to be; a round stopped ends.
 //!
 //! The history is played on flows whose cells have ids a table of earlier ids may renumber, and at one step, before
 //! the step's act, the engine is stopped and started again on a later version of them that renumbers the judge and the
@@ -68,12 +68,12 @@ fn act(h: &H, s: usize) -> Option<Act> {
         3 => Act::Add(new_item("d", &[item(2), item(3)], "judged")),
         4 => Act::Add(new_item("e", &[], "short")),
         5 => Act::Add(new_item("f", &[], "judged")),
-        6 => Act::On(w(1), Event::Resumed),
-        7 => Act::On(w(2), Event::Resumed),
-        8 => Act::On(w(4), Event::Resumed),
-        9 => Act::On(w(5), Event::Resumed),
+        6 => Act::Open(item(1)),
+        7 => Act::Open(item(2)),
+        8 => Act::Open(item(3)),
+        9 => Act::Open(item(5)),
         10 => Act::On(w(5), Event::Cancelled { why: None }),
-        11 => Act::On(w(6), Event::Resumed),
+        11 => Act::Open(item(6)),
         12 => {
             let (run, ..) = h.round(w(6));
             let came = Came::asks(vec![tool("search")]);
@@ -106,7 +106,7 @@ fn act(h: &H, s: usize) -> Option<Act> {
         }
         // The seventh asks for a tool and is cancelled while it waits: the call is withdrawn.
         16 => Act::Add(new_item("g", &[], "short")),
-        17 => Act::On(w(7), Event::Resumed),
+        17 => Act::Open(item(7)),
         18 => {
             let (run, ..) = h.round(w(7));
             let came = Came::asks(vec![tool("search")]);
@@ -120,7 +120,7 @@ fn act(h: &H, s: usize) -> Option<Act> {
             )
         }
         19 => Act::On(w(7), Event::Cancelled { why: None }),
-        20 => Act::On(w(3), Event::Resumed),
+        20 => Act::Open(item(4)),
         _ => return answer(h, s),
     };
     Some(scripted)
@@ -196,13 +196,13 @@ struct Standing {
     put_on: usize,
 }
 
-/// Stops the engine and starts it again on the renumbered flows, at this time, and lets the works it paused go on.
+/// Stops the engine and starts it again on the renumbered flows, at this time, and opens again what it closed.
 fn move_the_works(h: &mut H, at: Time) -> Standing {
     h.clock = at.0;
     h.arm(Plan::Never);
     let given = h.install(renumbered_flows());
     h.given_again(&given);
-    h.lift_the_starts_pause();
+    h.open_what_the_start_closed();
     if h.checking {
         h.check();
     }

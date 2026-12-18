@@ -8,13 +8,15 @@
 //! here, as a request of the page is before it reaches the loop; what the driver refuses it says in its own refusals.
 //! The words said on a pull request as it is closed are made here, of the tool's text and the act's `comment`, or else
 //! the batch's reason, and the result of a batch that closes pull requests ends with what the host said of each
-//! ([`closed`]). No key of an act is named `why`, which is the batch's reason alone: what a pause waits for is its
-//! `until`, and what is said on a pull request is its `comment`.
+//! ([`closed`]). No key of an act is named `why`, which is the batch's reason alone: why an item is on hold is its
+//! `reason`, and what is said on a pull request is its `comment`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::BlockId;
-use driver::batch::{Adding, BatchAct, BatchRefused, Batched, Changing, Hearer, Named, Observing, OutOfReach, Twice};
+use driver::batch::{
+    Adding, BatchAct, BatchRefused, Batched, Changing, Hearer, Named, Observing, OutOfReach, Spot, Twice,
+};
 use driver::{Crowded, Failed, FirstWrite};
 use flow::agents::{Tool, fill};
 use serde::Deserialize;
@@ -24,22 +26,8 @@ use store::{Continues, ItemNumber, PullClosing};
 use crate::{Levels, PullClosed, PullClosedSaid};
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 18] = [
-    (
-        "add",
-        &[
-            "as",
-            "level",
-            "flow",
-            "under",
-            "write",
-            "tags",
-            "continues",
-            "until",
-            "waits_for",
-            "waits_on_owner",
-        ],
-    ),
+pub const ACTS: [(&str, &[&str]); 19] = [
+    ("add", &["as", "level", "flow", "under", "write", "tags", "continues"]),
     (
         "change",
         &[
@@ -59,9 +47,10 @@ pub const ACTS: [(&str, &[&str]); 18] = [
         ],
     ),
     ("new_session", &["line"]),
-    ("pause", &["until", "waits_for", "waits_on_owner"]),
+    ("hold", &["reason"]),
+    ("unhold", &[]),
+    ("order", &["parent", "before", "first", "last"]),
     ("resume", &[]),
-    ("withdraw_owner_wait", &[]),
     ("go_on", &[]),
     ("cancel", &[]),
     ("reopen", &[]),
@@ -99,7 +88,6 @@ struct ItemChoice {
     options: Vec<work::talk::ItemOption>,
     recommends: u64,
     why: String,
-    replaces: Option<String>,
     #[serde(flatten)]
     unknown: Map<String, Value>,
 }
@@ -249,10 +237,7 @@ impl Reader<'_> {
     fn act(&self) -> (&'static str, Result<Vec<BatchAct>, Vec<String>>) {
         let named: Vec<&'static str> = (ACTS.iter())
             .filter(|(name, _)| self.act.contains_key(*name))
-            .filter(|(name, _)| {
-                !matches!(*name, "new_session" | "withdraw_owner_wait" | "ask_item")
-                    || self.acting.tool.act_property(name)
-            })
+            .filter(|(name, _)| !matches!(*name, "new_session" | "ask_item") || self.acting.tool.act_property(name))
             .map(|(name, _)| *name)
             .collect();
         let name = match named.as_slice() {
@@ -334,16 +319,6 @@ impl Reader<'_> {
                         value: None,
                     })
                     .collect();
-                // default: a key left out is a pause that waits on no one in particular; a value of another kind is said
-                // as a fault, and no act is made of it.
-                let waits_on_owner = self.flag("waits_on_owner", faults).unwrap_or(false);
-                // What the owner is to decide is the pause's reason, so it is asked for, as the pause of an item is: the
-                // batch's own reason says nothing of it.
-                let why = if waits_on_owner {
-                    self.required_text(name, "until", faults)
-                } else {
-                    self.optional_text("until", faults)
-                };
                 let adding = Adding {
                     // default: a title that is missing is said as a fault, and no act is made of it.
                     title: title.unwrap_or_default(),
@@ -355,9 +330,6 @@ impl Reader<'_> {
                     tags: self.texts("tags", faults),
                     continues: self.continues(faults).flatten(),
                     writes,
-                    why,
-                    waits_for: self.items("waits_for", faults),
-                    waits_on_owner,
                     // The items the architect adds are followed for the owner, as the architect's rules say.
                     follow: true,
                 };
@@ -429,30 +401,48 @@ impl Reader<'_> {
                     acts.push(BatchAct::NewSession { item, line });
                 }
             }
-            "pause" => {
-                let Some(item) = self.item(name, faults) else {
-                    return acts;
-                };
-                let why = self.required_text(name, "until", faults);
-                let waits_for = self.items("waits_for", faults);
-                // default: a key left out is a pause that waits on no one in particular; a value of another kind is said
-                // as a fault, and no act is made of it.
-                let waits_on_owner = self.flag("waits_on_owner", faults).unwrap_or(false);
-                if let Some(why) = why {
-                    acts.push(BatchAct::Pause {
+            "hold" => {
+                // What the hold waits for is its own reason, which the items on hold from it show: the batch's reason
+                // says why the batch is made.
+                let (item, reason) = (self.item(name, faults), self.required_text(name, "reason", faults));
+                if let (Some(item), Some(reason)) = (item, reason) {
+                    acts.push(BatchAct::Change {
                         item,
-                        why,
-                        waits_for,
-                        waits_on_owner,
+                        change: Changing::Hold(Some(reason)),
                     });
                 }
             }
-            "withdraw_owner_wait" => {
-                if let Some(text) = self.text(name, faults) {
-                    match driver::owner::OwnerPauseRef::read(&text) {
-                        Some(reference) => acts.push(BatchAct::WithdrawOwnerWait(reference)),
-                        None => faults.push(self.said("owner_wait_reference", &[("act", name)])),
+            "unhold" => {
+                if let Some(item) = self.item(name, faults) {
+                    acts.push(BatchAct::Change {
+                        item,
+                        change: Changing::Hold(None),
+                    });
+                }
+            }
+            "order" => {
+                let moved = self.item(name, faults);
+                let parent = self.item("parent", faults);
+                if !self.act.contains_key("parent") {
+                    faults.push(self.said("missing", &[("act", name), ("key", "parent")]));
+                }
+                let before = self.item("before", faults);
+                let first = self.flag("first", faults) == Some(true);
+                let last = self.flag("last", faults) == Some(true);
+                let to = match (self.act.contains_key("before"), first, last) {
+                    (true, false, false) => before.map(Spot::Before),
+                    (false, true, false) => Some(Spot::First),
+                    (false, false, true) => Some(Spot::Last),
+                    _ => {
+                        faults.push(self.said("order_place", &[]));
+                        None
                     }
+                };
+                if let (Some(moved), Some(parent), Some(to)) = (moved, parent, to) {
+                    acts.push(BatchAct::Change {
+                        item: parent,
+                        change: Changing::Order { moved, to },
+                    });
                 }
             }
             "resume" | "go_on" | "cancel" | "reopen" | "follow" => {
@@ -523,21 +513,8 @@ impl Reader<'_> {
                     }
                     Ok(choice) => {
                         if let Some(item) = item {
-                            let replaces = match choice.replaces {
-                                None => None,
-                                Some(text) => {
-                                    let Some(reference) = driver::owner::OwnerPauseRef::read(&text)
-                                        .filter(|reference| item == Named::Item(reference.item))
-                                    else {
-                                        faults.push(self.said("owner_wait_reference", &[("act", name)]));
-                                        return acts;
-                                    };
-                                    Some(reference.pause)
-                                }
-                            };
                             acts.push(BatchAct::AskItem {
                                 item,
-                                replaces,
                                 question: work::talk::ItemQuestion {
                                     version: 1,
                                     ask: choice.ask,
@@ -972,7 +949,7 @@ impl Words<'_> {
             OutOfReach::RootFlow(flow) => self.said("root_flow", &[("flow", flow)]),
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
-            OutOfReach::HeldForOwner(item) => at_item("held_for_owner", item),
+            OutOfReach::NotOnHold(item) => at_item("not_on_hold", item),
             OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
             OutOfReach::LimitRemovedInBatch { item, cell, acts } => {
                 let mut positions: Vec<usize> = acts

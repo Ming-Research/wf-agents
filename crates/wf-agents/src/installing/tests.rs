@@ -47,10 +47,10 @@ fn build(commit: &str, standing: Standing) -> Build {
     }
 }
 
-fn started(commit: &str, paused: u64) -> Started {
+fn started(commit: &str, stopped: bool) -> Started {
     Started {
         commit: commit.to_string(),
-        paused,
+        stopped,
     }
 }
 
@@ -64,7 +64,7 @@ fn fake(data: &Path) -> Fake {
         stop_refusals: AtomicUsize::new(0),
         put_fails: false,
         rounds: Mutex::new(vec![Vec::new()]),
-        started: Mutex::new(vec![Ok(started("bbbbbbbbbbbb", 0))]),
+        started: Mutex::new(vec![Ok(started("bbbbbbbbbbbb", false))]),
         calls: Mutex::new(Vec::new()),
         looked: Arc::new(AtomicUsize::new(0)),
         released: None,
@@ -358,8 +358,8 @@ fn a_process_that_holds_the_directory_and_does_not_answer_changes_nothing() {
     assert!(outside.did("stop") && !outside.did("put"), "{:?}", outside.called());
 }
 
-// The install ends by the engine's own answer: it is the build installed, and it says how many works it paused as it
-// started; one that answers as another build, or none that answers in time, is a fault that says where the program it
+// The install ends by the engine's own answer: it is the build installed, and it says that nothing runs until the owner
+// starts it, where no item is open; one that answers as another build, or none that answers in time, is a fault that says where the program it
 // replaced is.
 #[test]
 fn the_install_ends_by_the_answer_of_an_engine_that_is_the_build_installed() {
@@ -367,7 +367,7 @@ fn the_install_ends_by_the_answer_of_an_engine_that_is_the_build_installed() {
     outside.started = Mutex::new(vec![
         Err("no engine answers".to_string()),
         Err("no engine answers".to_string()),
-        Ok(started("bbbbbbbbbbbb", 3)),
+        Ok(started("bbbbbbbbbbbb", true)),
     ]);
     let (done, said, outside) = run_with(outside, none);
     done.expect("the engine answers as the build installed");
@@ -378,13 +378,13 @@ fn the_install_ends_by_the_answer_of_an_engine_that_is_the_build_installed() {
     );
     assert!(
         said.iter()
-            .any(|line| line.contains("paused 3 works") && line.contains("resume --all")),
+            .any(|line| line.contains("nothing runs") && line.contains("open --all")),
         "{said:?}"
     );
     assert!(outside.called().iter().filter(|call| *call == "started").count() >= 3);
 
     let mut other = fake(Path::new("unused"));
-    other.started = Mutex::new(vec![Ok(started("dddddddddddd", 0))]);
+    other.started = Mutex::new(vec![Ok(started("dddddddddddd", false))]);
     let (done, _, _) = run_with(other, none);
     let why = done.expect_err("another build answers");
     assert!(why.contains("not of bbbbbbbbb") && why.contains("ddddddddd"), "{why}");

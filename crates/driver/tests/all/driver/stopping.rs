@@ -133,37 +133,33 @@ fn the_start_after_a_stop_ends_it_and_keeps_where_it_ended() {
     );
 }
 
-// What the owner chose for the works going on, kept with the stop, decides the next start alone: after a stop that chose
-// `GoOn` the works are not paused as the driver opens, after any other stop they are, and a start that follows another
-// start, whatever the stop before it chose, pauses them. Fails where a choice outlasts the start that read it, or where
-// `Held` leaves the works going on. Milliseconds.
+// What the owner chose for the running scope, kept with the stop, decides the next start alone: after a stop that chose
+// `GoOn` the scope stands as it was as the driver opens, a start that follows that start closes it, and after a stop
+// that chose `Held` it is closed. One driver takes the three starts, the item opened again before the last stop. Fails
+// where a choice outlasts the start that read it, or where `Held` leaves the scope open. Milliseconds.
 #[test]
-fn the_works_going_on_are_paused_at_a_start_unless_the_stop_before_it_chose_that_they_go_on() {
-    for (works, paused_at_first) in [(OnRestart::GoOn, 0), (OnRestart::Held, 1)] {
-        let mut h = H::new();
-        h.checking_held = true;
-        let (_, a) = h.add(new_item("a", &[], "plain"));
-        h.let_on(a);
-        let asked = h.now();
-        h.dm().ask_to_stop(asked, false, works).expect("kept");
-        h.hands_in(a, &[("text", None)]);
-        if works == OnRestart::GoOn {
-            h.reopen_with_the_works_going_on();
-        } else {
-            h.reopen();
-        }
-        assert_eq!(
-            h.d().paused_together().by_engine,
-            paused_at_first,
-            "after a stop that chose {works:?}"
-        );
-        h.reopen();
-        assert_eq!(
-            h.d().paused_together().by_engine,
-            1,
-            "a start after a start holds the work"
-        );
-    }
+fn the_running_scope_is_closed_at_a_start_unless_the_stop_before_it_chose_that_the_works_go_on() {
+    let mut h = H::new();
+    h.checking_held = true;
+    let (item, a) = h.add(new_item("a", &[], "plain"));
+    h.let_on(a);
+    let asked = h.now();
+    h.dm().ask_to_stop(asked, false, OnRestart::GoOn).expect("kept");
+    h.hands_in(a, &[("text", None)]);
+    h.reopen_with_the_works_going_on();
+    assert_eq!(
+        h.d().scope(),
+        &std::collections::BTreeSet::from([item]),
+        "after a stop that chose to go on"
+    );
+    h.reopen();
+    assert!(h.d().scope().is_empty(), "a start after a start closes the scope");
+    h.let_on(a);
+    assert_eq!(h.d().scope(), &std::collections::BTreeSet::from([item]));
+    let asked = h.now();
+    h.dm().ask_to_stop(asked, false, OnRestart::Held).expect("kept");
+    h.reopen();
+    assert!(h.d().scope().is_empty(), "after a stop that chose to hold the works");
 }
 
 // A request to stop never makes a stop that stands weaker, and the choice of the latest request is the one kept: a stop
@@ -208,39 +204,37 @@ fn a_later_request_never_lowers_a_stop_and_its_choice_for_the_works_is_the_one_k
     );
 }
 
-// A stop that chose that the works go on lets them go on and lifts no pause that stood: of two works the engine held at
-// an earlier start, the one the owner let on goes on, with the round it had under way given again, and the one the owner
-// did not let on stays held by that batch; a work the owner paused with Pause all stays paused by the owner. The
-// reference is the choice's meaning in the schema's comment of `stops.works`: `GoOn` "leaves them going on", not
-// "lets every work on". Fails where a go-on start lifts a pause, or where the work going on is held. Milliseconds.
+// A start after a stop that chose `GoOn` leaves the running scope and every pause as they stood: the engine's pause of
+// a work stands, and a work that went on is given its round again. The reference is the choice's meaning in the
+// schema's comment of `stops.works`: `GoOn` "leaves the scope as it stood". Fails where a go-on start lifts a pause, or
+// closes an item. Milliseconds.
 #[test]
-fn a_start_after_a_stop_that_chose_go_on_lifts_no_pause_that_stood() {
+fn a_start_after_a_stop_that_chose_go_on_lifts_no_pause_and_keeps_the_scope() {
     let mut h = H::new();
     h.checking_held = true;
-    let (_, a) = h.add(new_item("a", &[], "plain"));
-    let (_, b) = h.add(new_item("b", &[], "plain"));
-    let (_, c) = h.add(new_item("c", &[], "plain"));
+    let (ia, a) = h.add(new_item("a", &[], "plain"));
+    let (ib, b) = h.add(new_item("b", &[], "plain"));
     h.let_on(a);
     h.let_on(b);
-    // The start holds a and b; c is let on after it and held by Pause all, and the owner lets b on.
-    h.reopen();
-    h.let_on(c);
-    h.pause_all();
-    h.let_on(b);
-    let held = |h: &H, work| pause_of(h, work).map(|(by, _)| by);
-    assert_eq!(
-        (held(&h, a), held(&h, b), held(&h, c)),
-        (Some(Pauser::Engine), None, Some(Pauser::Person)),
-        "before the stop"
+    h.on(
+        a,
+        Event::Paused {
+            by: Pauser::Engine,
+            why: Some("a round of it failed".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
     );
+    let held = |h: &H, work| pause_of(h, work).map(|(by, _)| by);
     let asked = h.now();
     h.dm().ask_to_stop(asked, true, OnRestart::GoOn).expect("kept");
     let todos = h.reopen_with_the_works_going_on();
     assert_eq!(
-        (held(&h, a), held(&h, b), held(&h, c)),
-        (Some(Pauser::Engine), None, Some(Pauser::Person)),
+        (held(&h, a), held(&h, b)),
+        (Some(Pauser::Engine), None),
         "a go-on start lifts no pause that stood and pauses no work that went on"
     );
+    assert_eq!(h.d().scope(), &std::collections::BTreeSet::from([ia, ib]));
     let given: Vec<WorkNumber> = begun(&todos).into_iter().map(|(work, ..)| work).collect();
     assert!(
         given.contains(&b),
@@ -249,9 +243,9 @@ fn a_start_after_a_stop_that_chose_go_on_lifts_no_pause_that_stood() {
 }
 
 // What the owner chose is the latest request's, from whoever asks: the owner's restart that chose `GoOn`, then a stop as
-// the command line asks it (an install's), which holds the works going on as every start does, leaves the next start
-// holding them. The reference is the doc of `Driver::ask_to_stop` ("the latest request's choice is the one that holds")
-// and of `EngineAct::Stop` ("holds the works going on as every start does"). Fails where a later stop keeps the earlier
+// the command line asks it (an install's), which closes the running scope as every start does, leaves the next start
+// closing it. The reference is the doc of `Driver::ask_to_stop` ("the latest request's choice is the one that holds")
+// and of `EngineAct::Stop` ("closes the running scope as every start does"). Fails where a later stop keeps the earlier
 // `GoOn`, so that an install's stop would let the works go on unseen. Milliseconds.
 #[test]
 fn a_stop_asked_for_with_the_works_held_after_one_that_chose_go_on_holds_them_at_the_next_start() {
@@ -269,7 +263,7 @@ fn a_stop_asked_for_with_the_works_held_after_one_that_chose_go_on_holds_them_at
         Some((first, false, OnRestart::Held))
     );
     h.reopen();
-    assert_eq!(h.d().paused_together().by_engine, 1, "the works are held");
+    assert!(h.d().scope().is_empty(), "the scope is closed");
 }
 
 // The end of a stop that chose `GoOn` is kept as `Over` with the works held, and no stop stands after it: the next start

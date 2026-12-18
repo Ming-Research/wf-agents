@@ -25,10 +25,10 @@ import { DID_WORDS, NEW_WORD, PART_WORDS, VERSION_WORDS, WINDOW_SECTIONS } from 
 import {
   BATCH_ANSWER,
   CONTENTS,
+  HELD,
   LET_ON,
   NEW_DRAFT,
   P1_REPLIED,
-  PAUSED,
   ROOT,
   UNDER,
   architectDid,
@@ -271,20 +271,19 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect(kept.querySelector('.cell-id')).toBeNull();
     expect(words(kept.querySelector('.cw-did-woke'))).toBe('#41 merged.');
     expect([...kept.querySelectorAll('.cw-did li')].map(words)).toEqual([
-      `Let on #${LET_ON}`,
-      `Paused #${PAUSED}, waiting for #${LET_ON}, until #${LET_ON} merges.`,
+      `Took off hold #${LET_ON}`,
+      `Put on hold #${HELD}: The owner chooses the colours first.`,
       `Added #45 Show the policy on the page, under #${UNDER}`,
     ]);
-    expect([...kept.querySelectorAll('.cw-did li .cw-did-big')].map(words)).toEqual(['Paused', 'Added']);
+    expect([...kept.querySelectorAll('.cw-did li .cw-did-big')].map(words)).toEqual(['Put on hold', 'Added']);
     expect([...kept.querySelectorAll('.cw-did li a.link')].map((a) => a.getAttribute('href'))).toEqual([
       `#/console/items/${LET_ON}`,
-      `#/console/items/${PAUSED}`,
-      `#/console/items/${LET_ON}`,
+      `#/console/items/${HELD}`,
       '#/console/items/45',
       `#/console/items/${UNDER}`,
     ]);
     expect(words(kept.querySelector('.cw-batch p.cw-round-line'))).toBe(
-      `${PART_WORDS.why} #41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
+      `${PART_WORDS.why} #41 merged, so #${LET_ON} can start, and #${HELD} waits for the owner's word.`,
     );
     expect(kept.textContent).not.toContain('Every act was made.');
     expect(words(drafted.querySelector('.cw-did-woke'))).toBe('Asked for a change of the policy');
@@ -420,8 +419,8 @@ describe("the window of a project's root, whose card names the parts of every wo
     ]);
   });
 
-  // A block draws every batch of its run, the latest first: K1 added #9 and paused #8 in its first round, both made, and
-  // asked for a talk the engine refused in its second; the block says the refusal and both acts made, each act's item
+  // A block draws every batch of its run, the latest first: K1 added #9 and put #8 on hold in its first round, both
+  // made, and asked for a talk the engine refused in its second; the block says the refusal and both acts made, each act's item
   // with its title as the page holds it. Fails where a run whose last batch was refused reads as having done nothing,
   // or an item is named by its number alone where the page holds its title.
   it("draws every batch of a run, the latest first, each act's item with its title", async () => {
@@ -445,7 +444,7 @@ describe("the window of a project's root, whose card names the parts of every wo
           why: cut('#8 is only looks.'),
           acts: [
             { act: cut('add'), names: cut('Give beta a counting entry'), item: 9, own: null, sets: [] },
-            { act: cut('pause'), names: cut('#8'), item: 8, own: null, sets: [] },
+            { act: cut('hold'), names: cut('#8'), item: 8, own: null, sets: [] },
           ],
           actsMore: 0,
           answer: cut('Every act was made.'),
@@ -459,7 +458,7 @@ describe("the window of a project's root, whose card names the parts of every wo
     expect([...block.querySelectorAll('.cw-did li')].map(words)).toEqual([
       'Said in #1: Done.',
       'Added #9 Give beta a counting entry',
-      'Paused #8 Colour the output',
+      'Put on hold #8 Colour the output',
     ]);
     // Pointing at a title says whose it is: the item's today, or the one the add gave it.
     const said = [...block.querySelectorAll('.cw-did li span[title]')].map((t) => [words(t), t.getAttribute('title')]);
@@ -819,7 +818,7 @@ describe("the window of another item, whose record of changes the engine keeps",
     const by = rows[0].querySelector('a.status-word') as HTMLAnchorElement;
     expect(by.getAttribute('href')).toBe(`#/works/${ROOT}/runs/7`);
     expect(words(rows[0].querySelector('p.small'))).toBe(
-      `${PART_WORDS.why} #41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
+      `${PART_WORDS.why} #41 merged, so #${LET_ON} can start, and #${HELD} waits for the owner's word.`,
     );
     // What the engine did to the work is the work's history, not the item's record.
     expect(words(changes)).not.toContain('The engine stopped');

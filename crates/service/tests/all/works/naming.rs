@@ -21,11 +21,12 @@ use store::{ItemNumber, Store, WorkNumber};
 use work::talk::Who;
 use work::{Spent, Time};
 
-use crate::works::{START, act_on, add_to, new_item, slots, trial_flow};
+use crate::works::{START, act_on, add_to, let_on, new_item, slots, trial_flow};
 
-/// The flow of a project's architect, as far as these tests need it: its items stand at a root, and its one cell, an
-/// agent's, watches the owner's words in the talks of the project's items, defined by the repository's file beside the
-/// flows, whose entries each name an item, and takes them as their latest twenty entries.
+/// The flow of a project's architect, as far as these tests need it: its items stand at a root, it runs while its root is
+/// open in the running scope, and its one cell, an agent's, watches the owner's words in the talks of the project's
+/// items, defined by the repository's file beside the flows, whose entries each name an item, and takes them as their
+/// latest twenty entries.
 fn keeper() -> Compiled {
     keeper_taking("{ latest_entries = 20 }")
 }
@@ -36,7 +37,7 @@ fn keeper_taking(kind: &str) -> Compiled {
         name = "keeper"
         root = true
         order = ["keep"]
-        data = ["talks"]
+        data = ["talks", "running"]
         [limits]
         runs = 3
         returns = 2
@@ -49,6 +50,10 @@ fn keeper_taking(kind: &str) -> Compiled {
         (
             "../data/talks.toml",
             include_str!("../../../../../flow/data/talks.toml"),
+        ),
+        (
+            "../data/running.toml",
+            include_str!("../../../../../flow/data/running.toml"),
         ),
     ];
     let keep = format!(
@@ -71,7 +76,7 @@ fn keeper_taking(kind: &str) -> Compiled {
         files: test_support::texts(&parts),
     };
     let has = Has {
-        sources: [TALKS.to_string()].into(),
+        sources: [TALKS.to_string(), driver::RUNNING.to_string()].into(),
         texts: driver::texts(),
         ..Default::default()
     };
@@ -243,9 +248,9 @@ fn says(service: &mut Service, work: WorkNumber, after: u64, text: &str) {
     assert!(acted.is_ok() && taken.is_ok(), "the owner's words are taken");
 }
 
-/// The owner lets the work on.
+/// The owner lets the work on: for the architect's, opens its root, and with it every item of the project.
 fn lets_on(service: &mut Service, work: WorkNumber) {
-    let (acted, taken) = act_on(service, work, Act::Resume { why: None });
+    let (acted, taken) = let_on(service, work);
     assert!(acted.is_ok() && taken.is_ok(), "the work is let on");
 }
 
@@ -258,7 +263,7 @@ fn entries(service: &Service, work: WorkNumber) -> Vec<Seq> {
         .collect()
 }
 
-// Reads: the owner speaks twice in an item's talk and once in the root's while the architect's work is paused; let on,
+// Reads: the owner speaks twice in an item's talk and once in the root's while no item is open; the root opened,
 // its round is given each item whole after the latest entry that names it, as the views gave it to the architect's
 // work and its project at the moment the round was handed out, with the item's talk as the driver held it then; the
 // item two entries name is given once. Once the round dealt with them, the owner speaks again, and the next round is
@@ -289,7 +294,7 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     says(service, greeting, 0, "Is this the right order?");
     says(service, greeting, 1, "And the title?");
     says(service, keeping, 0, "What comes first?");
-    assert_eq!(opened.rounds.count(), 0, "the architect's work is paused");
+    assert_eq!(opened.rounds.count(), 0, "no item of the project is open");
     tokio::time::advance(Duration::from_secs(60)).await;
     let handed = opened.clock.now().expect("the clock reads");
     lets_on(service, keeping);
@@ -350,7 +355,7 @@ async fn a_round_given_new_entries_that_name_items_is_given_each_item_once_as_it
     )]);
     assert_eq!(round.named_items, expected);
 
-    lets_on(service, greeting);
+    // The greeting's work runs since the root was opened, and its round is given no item.
     let (round, _reply) = opened.rounds.take(greeting);
     assert!(round.named_items.is_empty(), "{:?}", round.named_items);
 }
@@ -380,23 +385,7 @@ async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the
             ..new_item("Study one of the cases", &[])
         },
     );
-    let (marked, taken) = act_on(
-        service,
-        study,
-        Act::Pause {
-            why: Some("Choose what the study covers.".to_string()),
-            waits_for: Vec::new(),
-            waits_on_owner: true,
-        },
-    );
-    assert!(marked.is_ok() && taken.is_ok());
-    let mark = decide::owner_hold(&service.driver().work(study).unwrap().work.records)
-        .unwrap()
-        .at;
-    for (position, ask) in ["Which case comes first?", "Which result goes into the report?"]
-        .into_iter()
-        .enumerate()
-    {
+    for ask in ["Which case comes first?", "Which result goes into the report?"] {
         let question = work::talk::ItemQuestion {
             version: 1,
             ask: ask.to_string(),
@@ -419,15 +408,7 @@ async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the
         service
             .take(Message::Happened {
                 work: study,
-                event: if position == 0 {
-                    Event::AskedAtPause {
-                        question,
-                        replaces: Some(mark),
-                        by: work::Actor::Owner,
-                    }
-                } else {
-                    Event::AskedInTalk { question }
-                },
+                event: Event::AskedInTalk { question },
             })
             .unwrap();
     }
@@ -478,78 +459,10 @@ async fn a_round_gets_each_exact_item_choice_beside_a_single_current_view_of_the
             ),
         ])
     );
-    let kept = service.driver().work(study).unwrap();
-    assert!(decide::paused(&kept.work.records));
-    assert!(kept.work.records.started.is_empty());
-    assert_eq!(decide::owner_hold(&kept.work.records).unwrap().at, mark);
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_start_answer_tells_the_architect_the_effect_that_was_kept() {
-    let mut opened = opened();
-    let service = &mut opened.service;
-    let (root, keeping) = add_to(
-        service,
-        NewItem {
-            title: "Keep the items".to_string(),
-            level: Some("1".to_string()),
-            default_level: "1".to_string(),
-            flow: "keeper".to_string(),
-            project: "trial".to_string(),
-            root: true,
-            ..NewItem::default()
-        },
-    );
-    let (_, work) = add_to(
-        service,
-        NewItem {
-            under: vec![root],
-            ..new_item("Greet the user", &[])
-        },
-    );
-    let question = serde_json::from_value(serde_json::json!({
-        "version": 1,
-        "ask": "Should work start?",
-        "options": [
-            { "does": "Start", "follows": "Begin preparing the greeting.", "action": "resume" },
-            { "does": "Keep paused", "follows": "Wait for the owner to release it.", "action": "keep_paused" }
-        ],
-        "recommends": 2,
-        "why": "The owner still has to review the greeting."
-    }))
-    .unwrap();
-    service
-        .take(Message::Happened {
-            work,
-            event: Event::AskedAtPause {
-                question,
-                replaces: None,
-                by: work::Actor::Owner,
-            },
-        })
-        .unwrap();
-    let (acted, taken) = act_on(
-        service,
-        work,
-        Act::AnswerItemQuestion {
-            message: 1,
-            version: 1,
-            option: 2,
-        },
-    );
-    assert!(acted.is_ok() && taken.is_ok(), "{acted:?} {taken:?}");
-    assert!(decide::paused(&service.driver().work(work).unwrap().work.records));
-    lets_on(service, keeping);
-    let (round, _reply) = opened.rounds.take(keeping);
-    assert_eq!(round.named_items.len(), 1, "{:?}", round.named_items);
-    let material = round.named_items.values().next().unwrap();
-    assert!(material.starts_with(
-        "Question: Should work start?\nThe owner chose: Keep paused\nWhat follows from this choice: Wait for the owner to release it.\nThe work stayed paused.\n"
-    ), "{material}");
-}
-
-// Reads: the owner speaks once in the talks of three items and of the root while the architect's work is paused, and
-// its cell takes the owner's words as a queue of three; let on, its first round is given the three earliest entries,
+// Reads: the owner speaks once in the talks of three items and of the root while no item is open, and the architect's
+// cell takes the owner's words as a queue of three; the root opened, its first round is given the three earliest entries,
 // each with its item, and not the root, whose entry is the fourth. Once the round dealt with them, the next is given
 // the fourth with the root, though nothing new was said. Fails where the first round is given the latest three, or
 // four items, or where the fourth waits for something new to be said.

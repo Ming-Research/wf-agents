@@ -150,11 +150,47 @@ impl Hub {
     }
 }
 
-// A measurement call given again while its work is paused can look for a run it already dispatched. When there is
+// A measurement call given again while its work is held back can look for a run it already dispatched. When there is
 // none, its fresh slice leaves the machine open to other work and dispatches nothing. The placed job makes the
 // distinction between reserving the machine and dispatching the measurement visible without waiting for a job.
 #[tokio::test]
 async fn a_paused_measurement_with_no_dispatched_run_leaves_its_machine_open() {
+    held_back_with_no_dispatched_run(|records| {
+        records.push_pauses(decide::Pause {
+            at: decide::Seq(2),
+            paused: true,
+            by: decide::Pauser::Engine,
+            why: None,
+            waits_for: Vec::new(),
+            batch: None,
+            waits_on_owner: false,
+        })
+    })
+    .await;
+}
+
+// So does one whose work is outside the running scope, as every work is after the engine starts again until the owner
+// opens its item: no pause holds it, and the block that holds back its rounds says so.
+#[tokio::test]
+async fn a_measurement_outside_the_running_scope_with_no_dispatched_run_leaves_its_machine_open() {
+    held_back_with_no_dispatched_run(|records| {
+        records.push_written(decide::Written {
+            block: "running".into(),
+            by: decide::Outsider::Outside,
+            matters: true,
+            value: Some("out".to_string()),
+            empty: false,
+            said_to: None,
+            exchange: None,
+            at: decide::Seq(2),
+        })
+    })
+    .await;
+}
+
+/// Gives again a measurement call that dispatched no run, its work held back as `hold` writes in its records after the
+/// call, and asserts that it leaves its engine-only machine open and dispatches nothing.
+async fn held_back_with_no_dispatched_run(hold: impl FnOnce(&mut decide::Records)) {
     let machine = "14900k".to_string();
     let machines = Arc::new(Machines::new(Arc::new(service::SystemClock)).engine_only([machine.clone()]));
     let hub = Hub::new()
@@ -174,15 +210,7 @@ async fn a_paused_measurement_with_no_dispatched_run_leaves_its_machine_open() {
         on: None,
         at: decide::Seq(1),
     });
-    records.push_pauses(decide::Pause {
-        at: decide::Seq(2),
-        paused: true,
-        by: decide::Pauser::Person,
-        why: None,
-        waits_for: Vec::new(),
-        batch: None,
-        waits_on_owner: false,
-    });
+    hold(records);
     let tools = Tools::new(
         hub.host.clone(),
         hub.repo.project.clone(),
@@ -199,18 +227,18 @@ async fn a_paused_measurement_with_no_dispatched_run_leaves_its_machine_open() {
         () = async {
             while let Some(message) = heard.recv().await {
                 if let service::Message::Happened { event, .. } = message {
-                    panic!("the paused measurement should still be waiting: {event:?}");
+                    panic!("the held back measurement should still be waiting: {event:?}");
                 }
             }
         } => panic!("the carrier stopped reporting"),
     }
     assert!(
         machines.place(&declared, None, &idle).is_ok(),
-        "the paused measurement closed its engine-only machine"
+        "the held back measurement closed its engine-only machine"
     );
     assert!(
         hub.dispatched().is_empty(),
-        "the paused measurement dispatched a workflow"
+        "the held back measurement dispatched a workflow"
     );
     let reply = service::CallReply::new(call.work, call.call, to);
     tools.withdraw(call, reply);

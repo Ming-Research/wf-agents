@@ -135,7 +135,8 @@ fn a_pinned_account_at_its_usage_limit_holds_the_rounds_of_its_items_and_no_othe
 
 #[test]
 fn the_time_of_a_work_waiting_for_a_slot_excludes_another_accounts_usage_limit() {
-    let mut h = H::with_slots_of(flows(), [(PROJECT.to_string(), 1), ("other".to_string(), 1)].into());
+    // The other project has a slot for each of its works, as the work at its account's limit keeps the one it holds.
+    let mut h = H::with_slots_of(flows(), [(PROJECT.to_string(), 1), ("other".to_string(), 2)].into());
     h.add_account("first");
     h.add_account("second");
     h.take_account("second");

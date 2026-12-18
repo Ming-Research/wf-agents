@@ -28,7 +28,7 @@ describe('a request the page makes to act on an item or a work', () => {
 
   it('names the owner in the header, whatever it sends', async () => {
     const sent = stubbed();
-    await send('/api/v1/works/1/acts', { kind: 'pause' });
+    await send('/api/v1/works/1/acts', { kind: 'cancel', why: 'Joined into #2' });
     await send('/api/v1/items', { title: 'x' });
     expect(sent.map((request) => request.headers['x-wf-actor'])).toEqual(['owner', 'owner']);
   });

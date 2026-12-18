@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use decide::HaltId;
 use service::{
-    Act, BranchesSaid, HostBranch, HostRead, OpenPull, PullClosed, PullClosedSaid, PullsSaid, Release, ReleaseReply,
-    Round, RoundReply, Rounds, Script, Scripted,
+    BranchesSaid, HostBranch, HostRead, OpenPull, PullClosed, PullClosedSaid, PullsSaid, Release, ReleaseReply, Round,
+    RoundReply, Rounds, Script, Scripted,
 };
 use store::{Storage, Store, WorkNumber};
 use work::{Ask, Halt, Time, Work};
@@ -226,7 +226,7 @@ async fn a_cells_call_of_look_is_answered_by_the_loop_through_the_views_for_the_
     };
     let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.drive(work).await;
     let (_, result) = look_call(&trial.work(work));
     let project = (trial.service.driver().work(work))
@@ -280,7 +280,7 @@ async fn a_call_of_look_whose_views_read_the_host_reads_it_once_for_the_asking_p
     };
     let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.drive(work).await;
     let project = (trial.service.driver().work(work))
         .and_then(|kept| kept.item.project.clone())
@@ -334,7 +334,7 @@ async fn stopped_after_the_answer(request: &str) -> Stopped {
     };
     let mut trial = Trial::opened_by(script_asking(request), (None, None), Scripted::halts(), forks);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     let (call, first) = loop {
         if let Some((call, Some(result))) = look_made(&trial.work(work)) {
             break (call, result);

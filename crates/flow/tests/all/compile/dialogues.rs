@@ -25,6 +25,7 @@ pub(super) fn has() -> Has {
             "handed_in",
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",

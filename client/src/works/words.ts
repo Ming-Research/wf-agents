@@ -29,6 +29,7 @@ import type {
   Person,
   RanOn,
   Run,
+  RunningScope,
   Scope,
   SessionWhy,
   Spent,
@@ -658,8 +659,12 @@ export const STATE = {
   /// The engine could not work the state out; the engine goes on with the work.
   broken: 'Broken',
   paused: 'Paused',
-  /// The work is paused and no round of it has begun: it is what a work is as it is added, and until it is let on.
+  /// The engine paused the work before any round of it began.
   notStarted: 'Not started',
+  /// The work's item is on hold, by its own hold or by the holds of every item that depends on it.
+  onHold: 'On hold',
+  /// The work's item is outside the running scope: no open item reaches it.
+  outOfScope: 'Out of scope',
   running: 'Running',
   merged: 'Merged',
   cancelled: 'Cancelled',
@@ -674,16 +679,23 @@ export const STATE = {
   idle: 'Idle',
 } as const;
 
-/// When a round that is to be given again is given: once the work is let on, or, while its pause holds it, once that
-/// pause is lifted.
+/// When a round that is to be given again is given: as the work goes on; while its pause holds it, once that pause is
+/// lifted; while its item's hold holds it, once the hold is lifted; while it is out of the running scope, once the
+/// engine is started.
 export const givenAgain = (now: Now): string =>
-  now.kind === 'paused' ? 'to be given once the pause is lifted' : 'to be given again';
+  now.kind === 'paused'
+    ? 'to be given once the pause is lifted'
+    : now.kind === 'onHold'
+      ? 'to be given once the hold is lifted'
+      : now.kind === 'outOfScope'
+        ? 'to be given once the engine is started'
+        : 'to be given again';
 
 /// What pointing at a work's card says where the engine has its run's last round to be given again and a pause holds
 /// it back, after the state's own words; none otherwise. The card does not tell whether the round failed or what it
 /// returned was sent back, and says what is true of both.
 function heldRoundWords(s: Pick<Summary, 'now' | 'cells'>): string | null {
-  const held = s.now.kind === 'paused';
+  const held = s.now.kind === 'paused' || s.now.kind === 'onHold' || s.now.kind === 'outOfScope';
   const again = s.cells.some((c) => c.open !== null && c.state === 'failed');
   return held && again ? `its last round is ${givenAgain(s.now)}` : null;
 }
@@ -730,34 +742,15 @@ export const ENDS_WORDS = {
     title: 'Lift the pause',
     delivery: 'If its dependencies are complete, resuming can mark this item as delivered.',
   },
-  ownerPause: {
-    action: 'read the owner wait',
-    label: 'Resume work',
-    title: 'Release the pause so the work can continue',
-  },
   outside: { action: "mend the agents' command line" },
 } as const satisfies Record<
   Ends['kind'],
   { action: string | ((block: string) => string); label?: string; title?: string; delivery?: string }
 >;
 
-export const OWNER_PAUSE_WORDS = {
-  withdraw: 'Withdraw wait',
-  withdrawTitle: 'Remove this wait and keep the work paused',
-  defer: 'Keep paused',
-  deferTitle: 'End this wait and leave the work paused',
-  cancel: 'Cancel item',
-  cancelTitle: 'Cancel the item while its work is paused',
-  consequences: 'Withdrawal keeps the work paused. Resume lets the work continue.',
-  overlaidPause: 'Resume also lifts this pause',
-  resumeFromWait: 'Use Resume work beside the owner wait',
-  resumeFromQuestion: 'Choose whether to start in the item’s talk',
-} as const;
-
-/// What a browser's notification says besides the action of a wait: the title of the installation's wait, which no work
-/// owns; the title of a followed item that merged; and a title that puts the action after the item's number.
+/// What a browser's notification says besides the action of a wait: the title of a followed item that merged; and a
+/// title that puts the action after the item's number.
 export const NOTIFY = {
-  installation: 'Let the paused works go on',
   merged: (number: number): string => `${itemName(number)} merged`,
   titled: (number: number, action: string): string => `${itemName(number)}: ${action}`,
   /// An account whose window runs out before it resets: the title names the account and the window, the body when it
@@ -797,11 +790,42 @@ export const ARCHITECT_ANSWERS_WORDS = {
     "Each project's architect can still answer how to split the work and leave remarks. Other questions and works held by the engine wait for the owner.",
 } as const;
 
-/// The control for the work's pause, apart from the engine's hold card.
-export const WORK_PAUSE = {
-  label: 'Work pause',
-  on: { name: 'Start', title: 'Lift the pause and let the work go on' },
-  paused: { name: 'Pause', title: 'Nothing of the work goes on by itself; what you write to it is still answered' },
+/// What the item window says of an item's hold: the two acts, each asking why (decision
+/// a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold), in the words of every act that asks why;
+/// where the hold is that of the items that depend on the item, the item it was put on; and what refuses a hold where
+/// the page has no way to change an item.
+export const HOLD_WORDS = {
+  hold: {
+    trigger: 'Hold',
+    title: 'Put the item on hold: its work begins no round, nor does the work of any item only held items depend on',
+    question: 'Put this item on hold?',
+    does: 'The items only held items depend on are put on hold with it. A round under way ends as it would; a check or merge under way goes on to its end',
+    reason: 'Why it is put on hold',
+    why: 'Why it is put on hold, in a sentence',
+    dismiss: 'Keep it going',
+    confirm: 'Put on hold',
+    needReason: 'Write a reason to put the item on hold',
+    pending: 'Waiting for the engine to put the item on hold',
+    switching: 'Waiting for the engine to cancel the work',
+  },
+  unhold: {
+    trigger: 'Unhold',
+    title: "Take the item off hold: its work goes on where it stands, in its project's order, as slots come free",
+    question: 'Take this item off hold?',
+    does: 'The items it depends on are let go on with it, unless another hold keeps them',
+    reason: 'Why it is taken off hold',
+    why: 'Why it is taken off hold, in a sentence',
+    dismiss: 'Keep it on hold',
+    confirm: 'Take off hold',
+    needReason: 'Write a reason to take the item off hold',
+    pending: 'Waiting for the engine to take the item off hold',
+    switching: 'Waiting for the engine to cancel the work',
+  },
+  from: (item: number): string => `(${itemName(item)})`,
+  fromTitle: (item: number): string =>
+    `On hold with ${itemName(item)}: every item that depends on this one is on hold. Take ${itemName(item)} off hold to let it go on.`,
+  reasonTitle: 'Why the item was put on hold',
+  cannot: 'This page cannot change items.',
 } as const;
 
 /// What a count of the things that wait for the owner counts, after the number.
@@ -891,6 +915,8 @@ export const DID_WORDS = {
     ['depends_on', 'depending on'],
     ['no_longer_depends_on', 'no longer depending on'],
     ['waits_for', 'waiting for'],
+    ['parent', 'among the items under'],
+    ['before', 'before'],
     ['title', 'titled'],
     ['account', 'pinned to account'],
     ['line', 'on line'],
@@ -908,9 +934,10 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['add', 'Added'],
   ['change', 'Changed'],
   ['new_session', 'Requested a new session for'],
-  ['pause', 'Paused'],
+  ['hold', 'Put on hold'],
+  ['unhold', 'Took off hold'],
+  ['order', 'Moved'],
   ['resume', 'Let on'],
-  ['withdraw_owner_wait', 'Withdrew the owner wait for'],
   ['go_on', 'Let go on past the limit of'],
   ['cancel', 'Cancelled'],
   ['reopen', 'Reopened'],
@@ -927,8 +954,13 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
 
 /// What each act the engine no longer takes was called, which the rounds of the past that made it still show it by
 /// (principle the-past-as-it-ran): the act that answered how a work is split, before an answer was one act for every
-/// question.
-export const RETIRED_ACT_WORDS: ReadonlyMap<string, string> = new Map([['answer_split', 'Answered how to split']]);
+/// question; and the pause of an item and the withdrawal of a wait marked on the owner, before an item's hold took
+/// their place.
+export const RETIRED_ACT_WORDS: ReadonlyMap<string, string> = new Map([
+  ['answer_split', 'Answered how to split'],
+  ['pause', 'Paused'],
+  ['withdraw_owner_wait', 'Withdrew the owner wait for'],
+]);
 
 /// The verb a past act is told by: the engine's act's, or a retired act's; none of a name the page does not know.
 export const actVerb = (name: string): string | undefined => {
@@ -941,7 +973,7 @@ export const actVerb = (name: string): string | undefined => {
 export const OVERSEER = 'overseer';
 
 /// The acts drawn as the big things a work did, their verbs semibold: those that change which items are to be done.
-export const ACT_BIG: ReadonlySet<string> = new Set(['add', 'cancel', 'pause']);
+export const ACT_BIG: ReadonlySet<string> = new Set(['add', 'cancel', 'hold']);
 
 /// The acts whose names are words, the title of the item an add makes or of the observation an act reports, set in
 /// the page's font; what any other act names is an item, a number or a name, set in the monospace.
@@ -1014,10 +1046,7 @@ export const projectArchitect = (project: string | null | undefined): string =>
 export const waitMakers = (architect: string | null | undefined): string =>
   architect == null ? actorSaid('Owner') : `${actorSaid('Owner')} or ${projectArchitect(architect)}`;
 
-export const waitMakersLine = (architect: string | null | undefined, ends?: Ends): string =>
-  ends?.kind === 'ownerPause' && architect != null
-    ? `Waiting for the owner. ${actorSaid({ Architect: { project: architect } }, true)} can withdraw this wait.`
-    : `Waiting for ${waitMakers(architect)}.`;
+export const waitMakersLine = (architect: string | null | undefined): string => `Waiting for ${waitMakers(architect)}.`;
 
 /// A person's pause, said with who paused it as the record keeps it, or as someone who was not kept where it kept none.
 /// Only a pause by a person is said so: the engine's pause is what waits on the owner, and names no one.
@@ -1060,6 +1089,12 @@ export function changedPieces(what: ItemChanged): ChangePiece[] {
         : ['Made it no longer stop before the check that precedes the merge'];
     case 'repairsMain':
       return what.failure === null ? ['Unlinked it from the failure on main'] : ['Linked it to a failure on main'];
+    case 'hold':
+      return what.reason === null ? ['Took it off hold'] : ['Put it on hold: ', what.reason];
+    case 'order':
+      return what.before !== null
+        ? ['Moved ', { item: what.item }, ' before ', { item: what.before }]
+        : ['Moved ', { item: what.item }, what.first ? ' first' : ' last'];
   }
 }
 
@@ -1382,15 +1417,20 @@ export type StateKey = keyof typeof STATE | 'calling';
 /// The state of a work, which the engine works out once and gives as `state` (`State::of` of the engine): the page
 /// takes the tone and the word of the catalogue for the key, and the cell from what the work does now. Of the engine's
 /// states, a wait on the owner is waiting for the owner; a fault and a stalled work are stuck; a state the engine could not
-/// work out is broken; a pause of the work, by itself or in a batch, is a pause, or not started where no round of
-/// the work has begun; an agent's round under way is running; the calls of tools the engine carries out for a
-/// cell, and the act of an engine cell under way, which the engine carries out as it does a call and marks its cell so,
-/// are waited for, each by its tool and where it runs, in the yellow of a call, and are neither running nor done; a
-/// work at its last cell that nothing new runs is idle; anything else waits for whoever gives it.
+/// work out is broken; the engine's pause of the work is a pause, or not started where no round of the work has begun;
+/// an item's hold is on hold, and the running scope that does not reach the item out of scope; an agent's round under
+/// way is running; the calls of tools the engine carries out for a cell, and the act of an engine cell under way, which
+/// the engine carries out as it does a call and marks its cell so, are waited for, each by its tool and where it runs,
+/// in the yellow of a call, and are neither running nor done; a work at its last cell that nothing new runs is idle;
+/// anything else waits for whoever gives it.
 export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): WorkState {
   const now = s.now;
   const cell =
-    now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused'
+    now.kind === 'waits' ||
+    now.kind === 'stalled' ||
+    now.kind === 'paused' ||
+    now.kind === 'onHold' ||
+    now.kind === 'outOfScope'
       ? now.at
       : now.kind === 'round' || now.kind === 'next'
         ? now.cell
@@ -1423,6 +1463,10 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | '
       };
     case 'notStarted':
       return { tone: 'quiet', word: STATE.notStarted, which, cell };
+    case 'onHold':
+      return { tone: 'quiet', word: STATE.onHold, which, cell };
+    case 'outOfScope':
+      return { tone: 'quiet', word: STATE.outOfScope, which, cell };
     case 'stuck':
       return { tone: 'failed', word: STATE.stuck, which, cell };
     case 'broken':
@@ -1436,7 +1480,8 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | '
 
 /// The states the list of works tells apart, in the order of its column of states and of the buttons that filter it:
 /// waiting for the owner, stuck (a state that cannot be worked out with it), running, waiting for another (the calls
-/// of tools among it), idle, paused, not started, merged and cancelled. Each is a key of the catalogue, which names it.
+/// of tools among it), idle, paused, on hold, out of scope, not started, merged and cancelled. Each is a key of the
+/// catalogue, which names it.
 export const LISTED_STATES = [
   'owner',
   'stuck',
@@ -1444,6 +1489,8 @@ export const LISTED_STATES = [
   'waiting',
   'idle',
   'paused',
+  'onHold',
+  'outOfScope',
   'notStarted',
   'merged',
   'cancelled',
@@ -1458,7 +1505,16 @@ export function listedState(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'
   if (tone === 'failed') return 'stuck';
   if (tone === 'running') return 'running';
   if (tone === 'done') return 'merged';
-  if (which === 'cancelled' || which === 'notStarted' || which === 'paused' || which === 'idle') return which;
+  if (
+    which === 'cancelled' ||
+    which === 'notStarted' ||
+    which === 'paused' ||
+    which === 'onHold' ||
+    which === 'outOfScope' ||
+    which === 'idle'
+  ) {
+    return which;
+  }
   return 'waiting';
 }
 
@@ -1471,6 +1527,8 @@ export const LISTED_TONES: Record<ListedState, Tone> = {
   waiting: 'quiet',
   idle: 'quiet',
   paused: 'quiet',
+  onHold: 'quiet',
+  outOfScope: 'quiet',
   notStarted: 'quiet',
   merged: 'done',
   cancelled: 'quiet',
@@ -1505,7 +1563,13 @@ export function stoppedAt(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'>)
   if (tone !== 'owner' && tone !== 'failed') return null;
   const now = s.now;
   if (now.kind === 'round' || now.kind === 'next') return now.cell;
-  if (now.kind === 'waits' || now.kind === 'stalled' || now.kind === 'paused') {
+  if (
+    now.kind === 'waits' ||
+    now.kind === 'stalled' ||
+    now.kind === 'paused' ||
+    now.kind === 'onHold' ||
+    now.kind === 'outOfScope'
+  ) {
     return now.at;
   }
   // default: where no cell is open the work stops at no cell.
@@ -1593,7 +1657,7 @@ export function stateWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' 
 export function nowWords(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'pausedBy'>, time = Date.now()): string {
   const now = s.now;
   const waits = waitsOf(s);
-  const asked = waits.map((w) => `${sentence(firstLine(w.why))} ${waitMakersLine(w.architect, w.ends)}`.trim()).join(' ');
+  const asked = waits.map((w) => `${sentence(firstLine(w.why))} ${waitMakersLine(w.architect)}`.trim()).join(' ');
   const why =
     // A state that cannot be worked out is said whatever else the work waits for.
     now.kind === 'broken'
@@ -1718,7 +1782,6 @@ export const CANCEL_WORK = {
   confirm: 'Cancel the work',
   needReason: 'Write a reason to cancel the work',
   pending: 'Waiting for the engine to cancel the work',
-  switching: 'Waiting for the engine to confirm the pause or resume',
 } as const;
 
 /// The reason a cancel was given, as a work's state line and the System view's list of cancels say it: on pointing at
@@ -1757,7 +1820,7 @@ export const SYSTEM_WORDS = {
 export const SYSTEM_SHARED_WORDS = {
   longest: 'longest',
   notKept: 'not kept',
-  slotsTaken: 'Slots taken',
+  slotsHeld: 'Slots held',
   worksRunning: 'Works running',
   theEarliest: 'the earliest',
 } as const;
@@ -1773,12 +1836,12 @@ export const NOW_WORDS = {
   engine: 'Engine',
   notGiven: 'not given',
   slots: 'Slots',
-  slotsTitle: "Rounds of agents under way of each project's works, of how many may be at once: projects.<name>.slots",
+  slotsTitle: "Slots held by the started works of each project, of how many it has: projects.<name>.slots",
   noProjectSlots: 'no project has slots',
   slotsOf: (project: string): string => `Slots of ${project}`,
   slotsOfTitle: (project: string): string =>
-    `Rounds of agents under way of the works of ${project}, of how many may be at once: projects.${project}.slots`,
-  slotsTaken: (taken: number, slots: number, free: number): string => `${taken} taken of ${slots}, ${free} free`,
+    `Slots held by the started works of ${project}, of how many it has: projects.${project}.slots`,
+  slotsHeld: (held: number, slots: number, free: number): string => `${held} held of ${slots}, ${free} free`,
   shared: 'The wait every work shares',
   mainOf: (project: string): string => `Main of ${project}`,
   nightlyOf: (workflow: string, project: string): string => `Nightly ${workflow} of ${project}`,
@@ -1801,13 +1864,12 @@ export const NOW_WORDS = {
       : `Stopping since ${clock(since)}. Queued works can still merge. Current rounds${ends}`,
   endsExpected: (ms: number): string => ` expected to finish in about ${duration(ms)}`,
   endsLonger: ' include one that has taken longer than any round of its cell before',
-  engineSaid: (going: number, paused: number, byEngine: number, since: number | null): string => {
-    const goes = `${going} ${going === 1 ? 'work goes' : 'works go'} on`;
-    if (paused === 0) return goes;
-    const byEngineWords = byEngine > 0 ? `, ${byEngine} of them by the engine as it started again` : '';
-    const sinceWords = since === null ? '' : `, the earliest batch since ${clock(since)}`;
-    return `${goes}, ${paused} paused together${byEngineWords}${sinceWords}: none of those begins a round but to answer a note`;
-  },
+  engineSaid: (scope: RunningScope): string =>
+    scope.whole
+      ? 'Running: every project is open, and each item not on hold runs as slots come free'
+      : scope.open.length > 0
+        ? `Running (part): only ${scope.open.map((n) => `#${n}`).join(', ')} and what they depend on are open`
+        : 'Stopped: no item is open, and no work begins a round',
   calls: ['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost'],
   contextTitle: "The whole prompt of the round's latest call, in tokens",
   noneYet: 'none yet',
@@ -1902,7 +1964,8 @@ export const WAITED_WORDS = {
   ciTitle: "A call or a round of the work waited for a run of the project's CI to end",
   queued: 'Job in the queue',
   queuedTitle: 'How long a job of those runs waited for a runner before it started',
-  takingTitle: 'How many works held a slot, on average over the span and at most at once, of the most slots there were',
+  takingTitle:
+    'How many works held a slot, on average over the span and at most at once, of the most slots there were. A work holds its slot from its first round until it ends, or until it is put on hold, closed or waits for an item; before the engine kept the slots works hold, a round of an agent under way held one',
   runningTitle: 'How many works had a round or a tool running, on average over the span and at most at once',
   week: 'Week of',
   keptInPart: 'kept in part',
@@ -2150,13 +2213,10 @@ export const OUTSIDE_WORDS = {
   pulls: (pulls: number[]): string => (pulls.length === 0 ? 'none' : pulls.map((pull) => `pull request ${pull}`).join(', ')),
 };
 
-/// The kind of person who can pause or let on a work or press a batch, as the page and the command line say it.
-export const PERSON_KINDS = 'the owner, a session or an architect of a project';
-
 /// The words of a standing: the tile's name and what it counts, for each standing the view draws a tile of. The running
 /// standing has none: the view draws no tile for the rounds under way, which are in their own list.
 export const STANDING_WORDS: Record<
-  'stuck' | 'broken' | 'owner' | 'due' | 'others' | 'idle' | 'paused' | 'notStarted',
+  'stuck' | 'broken' | 'owner' | 'due' | 'others' | 'idle' | 'paused' | 'onHold' | 'outOfScope' | 'notStarted',
   { name: string; title: string }
 > = {
   stuck: { name: STATE.stuck, title: 'At a fault, or stalled: no cell can move it on' },
@@ -2164,17 +2224,25 @@ export const STANDING_WORDS: Record<
   owner: { name: STATE.owner, title: 'Each has a card on its item in the console, where you act on it' },
   due: {
     name: 'Due',
-    title: 'Its next round begins once a slot is free, or once its pause is lifted',
+    title: 'Its next round begins once a slot is free',
   },
   others: { name: waitingFor('others'), title: 'Waits for what another gives: a tool, a source outside the work, or the engine' },
   idle: { name: STATE.idle, title: 'Nothing new to do: the work stands at its last cell until something new comes' },
   paused: {
     name: STATE.paused,
-    title: `Paused by ${PERSON_KINDS}, or together with the others: only a note to a cell is answered until it is let on`,
+    title: 'Paused by the engine, as after a fault: only a note to a cell is answered until it is let on',
+  },
+  onHold: {
+    name: STATE.onHold,
+    title: 'Its item is on hold, or every item that depends on it is: it begins no round until the hold is lifted',
+  },
+  outOfScope: {
+    name: STATE.outOfScope,
+    title: 'No open item reaches its item: it begins no round until the engine is started',
   },
   notStarted: {
     name: STATE.notStarted,
-    title: 'Paused, and no round of it has begun: it begins once you let it on',
+    title: 'Paused by the engine before any round of it began: it begins once you let it on',
   },
 };
 
@@ -2651,10 +2719,10 @@ export const SETTINGS_BAR_WORDS = {
   hide: 'Hide changes',
   show: 'Show changes',
   refused: (why: string): string => `Refused: ${why}`,
-  /// The question of what the works going on do after the restart, and its choices.
-  worksAfter: 'The works running now, after the restart:',
-  goOn: 'go on',
-  wait: 'wait for the owner to let them on',
+  /// The question of what stays open after the restart, and its choices: what is open now, or nothing.
+  worksAfter: 'After the restart:',
+  goOn: 'keep open what is open now',
+  wait: 'open nothing until the owner starts the engine',
   cancel: 'Cancel',
   saveAndRestart: 'Save and restart',
   undoAll: 'Undo all',
@@ -2687,8 +2755,8 @@ export const SETTINGS_VIEW_WORDS = {
   saved: 'Saved:',
   andCommitted: ', and committed',
   toldToRestart: 'The engine was told to restart;',
-  worksGoOn: 'the works running now go on',
-  worksWait: 'the works running now wait for the owner to let them on',
+  worksGoOn: 'what is open now stays open',
+  worksWait: 'nothing is open until the owner starts the engine',
   notRestarted: (why: string): string =>
     `The engine was not restarted: ${why}. What was saved stands, and the engine takes it as it starts again.`,
   wouldHold: (held: string[]): string =>
@@ -2965,7 +3033,7 @@ export const STEP_WORDS = {
   actMergedOutside: (why: string): string =>
     `The work's item was ended as merged by a pull request outside the engine: its round under way was stopped, its calls withdrawn, and its runs abandoned. ${why}`,
   actReopened: (why: string): string =>
-    `The work was reopened, paused until it is let on, when it makes its place again and goes on from its records. ${why}`,
+    `The work was reopened: it makes its place again and goes on from its records where its item runs. ${why}`,
   pausedBy: (who: string): string => `Paused by ${who}`,
   theEngine: 'the engine',
   letOnBy: (who: string): string => `Let on by ${who}`,
@@ -3010,6 +3078,8 @@ export const TRACK_WORDS: Record<BarKind, string> = {
   tool: "The tools or the engine's acts ran",
   owner: STATE.owner,
   paused: STATE.paused,
+  onHold: STATE.onHold,
+  outOfScope: STATE.outOfScope,
   items: STATE.items,
   turn: STATE.turn,
   slot: 'Waiting for a slot: the engine would have begun a round, and every slot was taken',
@@ -3122,10 +3192,10 @@ export const ITEM_WINDOW_WORDS = {
   flow: 'Flow',
 } as const;
 
-/// The words of the engine's part of the bar: how the engine stands, the works paused together, what its two buttons and
-/// its keep-warm switch do, and the slots.
+/// The words of the engine's part of the bar: how the engine stands, what is open of the items, what its two buttons
+/// and its keep-warm switch do, and the slots.
 export const ENGINE_BAR_WORDS = {
-  slotsTogether: 'Rounds of agents under way / how many may go on at once, of every project together.',
+  slotsTogether: 'Slots held by started works / slots, of every project together.',
   slotsEach: (together: string, each: string): string =>
     `${together} Each project has its own, and its works wait for none of another's: ${each}.`,
   cannotReach: 'The page cannot reach the engine; it reconnects by itself. What it shows is from before.',
@@ -3133,26 +3203,27 @@ export const ENGINE_BAR_WORDS = {
   rounds: (n: number): string => `${n} ${n === 1 ? 'round' : 'rounds'}`,
   stoppingRounds: (rounds: string): string => `Stopping: ${rounds} finishing`,
   stopping: 'Stopping',
-  running: 'Running',
-  runningRounds: (rounds: string): string => `Running: ${rounds}`,
-  pausedTogether: (base: string, together: number): string => `${base}, ${together} paused together`,
-  byOwner: (n: number, who: string): string => `${n} by ${who} with Pause all`,
-  byEngine: (n: number): string => `${n} by the engine as it started again on works that were going on`,
-  togetherTitle: (together: number, parts: string, earliest: string | null): string =>
-    `${together} ${together === 1 ? 'work stands' : 'works stand'} paused together: ${parts}.${earliest === null ? '' : ` The earliest batch was pressed at ${earliest}.`} None goes on by itself until you start it, all at once with Start all or one by one with its own switch.`,
+  running: (held: number, slots: number): string => `Running: ${held}/${slots}`,
+  runningPart: (held: number, slots: number): string => `Running (part): ${held}/${slots}`,
+  partTitle: (open: number[], slots: string): string =>
+    `Only part of the items is open: ${open.map((n) => `#${n}`).join(', ')}, with what they depend on. Start opens every project. ${slots}`,
+  readingTitle: 'The page is reading how the engine stands.',
+  scopeUnknown: 'Not known which items run',
+  scopeUnknownTitle:
+    'The engine does not say which items are open: it runs a version older than this page. Start and Stop come back once it says.',
+  stopped: 'Stopped',
+  stoppedTitle: 'No item is open, and no work begins a round. Start opens every project.',
   stoppingTitle: 'The engine is stopping. Rounds in progress finish and queued works can still merge into main.',
-  pauseAllTitle:
-    'Pauses all active works. Rounds in progress finish. Works already in the merge queue can still check and merge into main until they need an agent or a person.',
-  pauseAll: 'Pause all',
-  startAllTitle:
-    'Lets on each work that stands paused together, those of an earlier batch too; a work paused or let on by itself since stays as it is.',
-  startAll: 'Start all',
+  start: 'Start',
+  startTitle: "Opens every project: each item not on hold runs, in its project's order, as slots come free.",
+  stop: 'Stop',
+  stopTitle:
+    'Closes every item: no new round begins. Rounds in progress finish, and checks and merges in progress go on to their end.',
   on: 'On',
   off: 'Off',
   keepWarm: 'Keep warm',
   warmOnTitle: 'A waiting session gets a keep-warm ping before its cache runs out, so that its next round reads the cache.',
   warmOffTitle: 'No keep-warm ping goes out, and a round after an hour writes its cache again whole.',
-  slots: 'Slots',
 } as const;
 
 /// What the pointer says on an edge that is dragged to change the width of a column, in any list.
@@ -3185,8 +3256,7 @@ export const SYSTEM_CHARTS = {
   sections: 'System sections',
   jump: (part: string) => `Go to ${part}`,
   details: 'Show or hide the engine, project slots, shared waits and database copies',
-  active: (going: number) => `${going} active ${going === 1 ? 'work' : 'works'}`,
-  paused: (paused: number) => `${paused} paused together`,
+  scope: (scope: RunningScope) => (scope.whole ? 'Running' : scope.open.length > 0 ? 'Running (part)' : 'Stopped'),
   occupied: (taken: number, slots: number) => `${taken} / ${slots}`,
   span: (name: string) => `Results · ${name}`,
   merged: 'Merged',

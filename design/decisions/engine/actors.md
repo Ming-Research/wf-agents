@@ -29,6 +29,5 @@ A cell and the page name a person's version by its recorded writer, and a sessio
 - replaced: Telling every version a person wrote as written by the owner was on main; the owner changed it, because the architect answers most questions for the owner, and a cell told only the owner wrote the architect's choices into the design tree as the owner's.
 
 ### decision who-paused-or-let-on-a-work-is-named-as-the-record-keeps-it
-A pause or let-on names its maker as the record keeps it; a batch's count names only the kind of person who pressed it.
+A pause or let-on names its maker as the record keeps it.
 - replaced: The step panel said The owner for a person's pause and a cell let on past its limit, none for a let-on; wait said the owner for a pause with no reason; was on main; the owner changed it, because a session's or the architect's act read as the owner's, so the reader waited for the owner.
-- rejected: an agent proposed naming individuals for batches paused by one kind of actor; the architect rejected it for the owner, because one batch can include several people and the count only needs their kind.

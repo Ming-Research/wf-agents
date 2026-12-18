@@ -382,11 +382,11 @@
             ]
           ],
           [
-            "paused",
+            "held_back",
             [
               {
                 "piece": "text",
-                "text": "Reply now with `conversation`. The work is paused: change nothing."
+                "text": "Reply now with `conversation`. The work is held back: change nothing."
               }
             ]
           ],
@@ -887,11 +887,11 @@
             ]
           ],
           [
-            "paused",
+            "held_back",
             [
               {
                 "piece": "text",
-                "text": "Reply now with `conversation`. The work is paused: change nothing."
+                "text": "Reply now with `conversation`. The work is held back: change nothing."
               }
             ]
           ],
@@ -1158,11 +1158,11 @@
             ]
           ],
           [
-            "paused",
+            "held_back",
             [
               {
                 "piece": "text",
-                "text": "Reply now with `conversation`. The work is paused: change nothing."
+                "text": "Reply now with `conversation`. The work is held back: change nothing."
               }
             ]
           ],
@@ -2193,11 +2193,11 @@
             ]
           ],
           [
-            "paused",
+            "held_back",
             [
               {
                 "piece": "text",
-                "text": "Reply now with `conversation`. The work is paused: change nothing."
+                "text": "Reply now with `conversation`. The work is held back: change nothing."
               }
             ]
           ],
@@ -3146,6 +3146,69 @@
         }
       },
       {
+        "default": "running",
+        "name": "running",
+        "readBy": {
+          "cells": [],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": [
+          "running",
+          "on_hold",
+          "out"
+        ],
+        "what": "Whether the work's item runs: `running` while it is in the running scope and not on hold; `on_hold` while it or every item that depends on it is on hold; `out` while no open item reaches it.",
+        "writes": [
+          [
+            "running",
+            [
+              {
+                "piece": "text",
+                "text": "The item is in the running scope and not on hold."
+              }
+            ]
+          ],
+          [
+            "on_hold",
+            [
+              {
+                "piece": "text",
+                "text": "The item is on hold, by the hold of "
+              },
+              {
+                "name": "item",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ": "
+              },
+              {
+                "name": "reason",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "out",
+            [
+              {
+                "piece": "text",
+                "text": "The item is outside the running scope."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "running",
+          "people": false
+        }
+      },
+      {
         "default": null,
         "name": "start",
         "readBy": {
@@ -3157,14 +3220,14 @@
           "tests": []
         },
         "values": null,
-        "what": "That the owner started the work.",
+        "what": "That the work started.",
         "writes": [
           [
             "text",
             [
               {
                 "piece": "text",
-                "text": "The owner started the work."
+                "text": "The work started."
               }
             ]
           ]
@@ -3629,11 +3692,11 @@
             ]
           ],
           [
-            "paused",
+            "held_back",
             [
               {
                 "piece": "text",
-                "text": "Reply now with `conversation`. The work is paused: change nothing."
+                "text": "Reply now with `conversation`. The work is held back: change nothing."
               }
             ]
           ],

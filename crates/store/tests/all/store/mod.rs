@@ -492,9 +492,9 @@ fn tool(name: &str) -> Ask {
 
 /// A history that leaves an entry of every kind: writes by a person and the outside with values and without, runs
 /// finished, sent back and abandoned, calls for a tool and recorded as for a person, done and withdrawn, a question asked and the
-/// owner's answer to it, a run's limit of returns let go by the owner, a pause and a resume, a round that failed and
-/// the engine's pause for it, a cell let go at its limit of runs that only ask, and a cancel with a run at rest at the
-/// owner's call.
+/// owner's answer to it, a run's limit of returns let go by the owner, the engine's pause with a person's over it and
+/// the letting on, a round that failed and the engine's pause for it, a cell let go at its limit of runs that only ask,
+/// and a cancel with a run at rest at the owner's call.
 fn history(d: &mut Driver) {
     d.wrote("request", Outsider::Person, None);
     // The outside writes while the writer's first round is under way: its return deals with the request it was told
@@ -587,14 +587,20 @@ fn history(d: &mut Driver) {
     });
     let text = d.work.records.finished.last().expect("the text was handed in").at;
     d.on(Event::Cleared { upto: text });
-    // The judge asks for a tool during a pause that says why and the items it waits for: the call is made, and entering
-    // it again waits for the resume.
+    // The judge asks for a tool during the engine's pause: the call is made, and entering it again waits for the
+    // letting on. A person's pause over it, as records kept before the item's hold hold one, says why and the items it
+    // waits for, and holds nothing more.
+    d.on(Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The account is at its limit.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    });
     d.on(Event::Paused {
         by: Pauser::Person,
         why: Some("After the base.".to_string()),
         waits_for: vec![12, 14],
         batch: None,
-        waits_on_owner: false,
     });
     d.end(Came::asks(vec![tool("f")]));
     // The host could not carry the call out for now: it is held until a wait of the engine's, and asked for again.
@@ -749,8 +755,8 @@ fn history_before_reaches(d: &mut Driver) {
     });
 }
 
-/// The [`history`], and then the work reopened, cancelled again and letting go again: what no store before items were
-/// reopened could hold.
+/// The [`history`], and then the work reopened, which runs again as nothing holds it, cancelled again with what it
+/// began stopped, and letting go again: what no store before items were reopened could hold.
 fn reopened_after(d: &mut Driver) {
     history(d);
     d.on(Event::Reopened {
@@ -760,9 +766,13 @@ fn reopened_after(d: &mut Driver) {
         d.work.records.released().is_none(),
         "a work reopened holds its place again"
     );
+    // A round of it is under way.
+    d.under_way();
     d.on(Event::Cancelled {
         why: Some("joined after all".into()),
     });
+    d.stopped();
+    d.withdraw();
     d.on(Event::Released);
     assert!(
         d.work.records.released().is_some(),

@@ -13,10 +13,9 @@ use store::Store;
 use crate::routes::{START, edit, get_json, running_flow, trial_flow, trial_has, trial_script};
 
 /// Keeps in the store at this path two works on the trial flow as it is, before the loop's clock starts, each under a home
-/// of its own, so that they are W2 and W4: the first ran
-/// its plan, the owner pausing it as the plan ran, was let on a second after the plan ended, and was cancelled a second
-/// into its build, so that its time went to a model, the owner's pause and a model again, a second each; the second
-/// added and not let on.
+/// of its own, so that they are W2 and W4: the first ran its plan, the owner closing its item as the plan ran, was opened
+/// again a second after the plan ended, and was cancelled a second into its build, so that its time went to a model, the
+/// stretch out of the running scope and a model again, a second each; the second added and never opened.
 fn kept(path: &Path) {
     let at = |ms: u64| work::Time(START - 10_000 + ms);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
@@ -46,12 +45,9 @@ fn kept(path: &Path) {
                 content: "Please.".to_string(),
                 value: None,
             }],
-            why: None,
-            waits_for: Vec::new(),
             follow: false,
             under: Vec::new(),
             root: false,
-            waits_on_owner: false,
         };
         crate::routes::add_under_home(&mut driver, at(0), new).unwrap();
     }
@@ -64,15 +60,9 @@ fn kept(path: &Path) {
             })
             .expect("a round is given")
     };
-    let plan = round(&driver.happened(at(1000), first, Event::Resumed).unwrap());
-    let paused = Event::Paused {
-        by: decide::Pauser::Person,
-        why: None,
-        waits_for: Vec::new(),
-        batch: None,
-        waits_on_owner: false,
-    };
-    driver.happened(at(1500), first, paused).unwrap();
+    let plan = round(&crate::routes::open_work(&mut driver, at(1000), first));
+    let item = store::ItemNumber(2);
+    driver.close_item(at(1500), item, &work::Actor::Owner).unwrap();
     let handed = engine::Handed {
         block: decide::BlockId("plan".to_string()),
         content: "The plan.".to_string(),
@@ -84,7 +74,7 @@ fn kept(path: &Path) {
     driver
         .happened(at(2000), first, Event::Returned { run: plan, came, spent })
         .unwrap();
-    let build = round(&driver.happened(at(3000), first, Event::Resumed).unwrap());
+    let build = round(&driver.open_item(at(3000), item, &work::Actor::Owner).unwrap());
     let cancel = vec![(store::ItemNumber(2), driver::Asked::Cancel)];
     driver
         .change(at(4000), Some("Not wanted"), &work::Actor::Owner, cancel)
@@ -142,8 +132,9 @@ async fn the_page_of_a_work_that_ended_reads_the_version_it_ended_on_and_of_one_
         .map(|c| &c["state"])
         .collect();
     assert_eq!(states, ["done", "notRun", "notRun", "notRun"], "{}", ended["summary"]);
-    // Its time is drawn from what it kept as it ended: a model's second, the owner's pause, and a model's again.
-    let bar = ["m", "p", "m"].map(|mark| mark.repeat(32)).concat();
+    // Its time is drawn from what it kept as it ended: a model's second, the second out of the running scope, and a
+    // model's again.
+    let bar = ["m", "x", "m"].map(|mark| mark.repeat(32)).concat();
     assert_eq!(ended["summary"]["bar"], bar.as_str());
 
     let going = get_json(router, "/api/v1/works/4").await;

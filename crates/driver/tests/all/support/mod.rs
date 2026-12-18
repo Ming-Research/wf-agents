@@ -57,8 +57,8 @@ use tempfile::TempDir;
 /// The time of the first thing a test does.
 pub const START: u64 = 1_800_000_000_000;
 
-/// What a home added for an item a test adds with no place says of itself.
-const HOME_WHY: &str = "the home of an item a test adds with no place";
+/// The title of a home added for an item a test adds with no place, and of a project's root.
+const HOME_TITLE: &str = "home";
 
 /// What the engine has: the driver's own sources outside a work, the owner's answers and the item's conversation; the
 /// owner's words to a cell of its own, which the flows of works kept before a line took the owner's messages have, so
@@ -67,6 +67,7 @@ pub fn has() -> Has {
     Has {
         sources: [
             DEPENDENCIES.to_string(),
+            driver::RUNNING.to_string(),
             driver::START.to_string(),
             "main".to_string(),
             flow::ANSWER.to_string(),
@@ -143,6 +144,15 @@ pub const DEPENDENCIES_BLOCK: (&str, &str) = (
      waiting = \"Waits for the items {items} to merge.\", between = \", \" }\n",
 );
 
+/// The block the driver writes as the item of a work comes to run or stops running, which holds back the work's rounds
+/// while it says the item does not run.
+pub const RUNNING_BLOCK: (&str, &str) = (
+    "blocks/running.toml",
+    "values = [\"running\", \"on_hold\", \"out\"]\ndefault = \"running\"\nfrom = \"running\"\nholds_rounds = true\n\
+     writes = { running = \"The item runs.\", on_hold = \"On hold by the hold of {item}: {reason}\", \
+     out = \"The item is outside the running scope.\" }\n",
+);
+
 /// The named test the first cell of a flow waits on: that every item the work's item depends on has merged or was
 /// cancelled.
 pub const READY_TEST: (&str, &str) = (
@@ -187,6 +197,7 @@ pub fn judged_as(ids: [&str; 3], earlier: &str) -> Compiled {
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
         DEPENDENCIES_BLOCK,
+        RUNNING_BLOCK,
         READY_TEST,
     ];
     let write = r#"
@@ -255,6 +266,7 @@ pub fn short_as(ids: [&str; 2], earlier: &str) -> Compiled {
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
         DEPENDENCIES_BLOCK,
+        RUNNING_BLOCK,
         READY_TEST,
     ];
     let draft = r#"
@@ -282,7 +294,7 @@ pub fn short_as(ids: [&str; 2], earlier: &str) -> Compiled {
 }
 
 /// A writer, run by the owner's start and a request, and the merge, with no dependencies block: a work on it does not
-/// wait for other items.
+/// wait for other items, and runs while its item is in the running scope and not on hold, as a work of every flow does.
 pub fn plain() -> Compiled {
     plain_as(["write", "merge"], "")
 }
@@ -309,6 +321,7 @@ pub fn plain_as(ids: [&str; 2], earlier: &str) -> Compiled {
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
+        RUNNING_BLOCK,
     ];
     let write = r#"
         title = "Write"
@@ -351,6 +364,7 @@ pub fn placing() -> Compiled {
         ("blocks/place.toml", "shown = true\n"),
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
+        RUNNING_BLOCK,
     ];
     let place = r#"
         title = "Place"
@@ -391,6 +405,7 @@ pub fn choosing() -> Compiled {
             "values = [\"go\", \"stay\"]\ndefault = \"go\"\nfrom = \"start\"\n\
              writes = { text = \"The owner started the work.\" }\n",
         ),
+        RUNNING_BLOCK,
     ];
     let place = r#"
         title = "Place"
@@ -435,7 +450,12 @@ pub fn outside() -> Compiled {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/outside");
     let source = flow::read(&dir).expect("the outside flow is read");
     let has = Has {
-        sources: [DEPENDENCIES.to_string(), "overseer".to_string()].into(),
+        sources: [
+            DEPENDENCIES.to_string(),
+            driver::RUNNING.to_string(),
+            "overseer".to_string(),
+        ]
+        .into(),
         texts: driver::texts(),
         acts: ["complete".to_string()].into(),
         ..Default::default()
@@ -556,12 +576,10 @@ pub enum Op {
     Works,
     Load,
     Save,
-    /// The keeping of a slot notice or of what happened to its follow-up.
-    SlotNotice,
-    /// The keeping of a batch of pauses.
-    PauseBatch,
     /// The turning off of the retired pause of everything.
     EndRetiredPause,
+    /// The keeping of a change of the running scope.
+    Scope,
     /// The keeping of a batch of the tool `act` that closes pull requests.
     PullClosing,
     /// The keeping of a request a batch of the tool `act` makes of the overseer.
@@ -742,20 +760,6 @@ impl Storage for Failing {
         self.store.results_not_kept()
     }
 
-    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<store::SlotNotice>, store::Fault> {
-        self.store.latest_slot_notice(work)
-    }
-
-    fn keep_slot_notice(
-        &mut self,
-        work: WorkNumber,
-        notice: decide::Seq,
-        change: store::SlotNoticeChange<'_>,
-    ) -> Result<(), store::Fault> {
-        self.call(Op::SlotNotice)?;
-        self.store.keep_slot_notice(work, notice, change)
-    }
-
     fn open_scope(&mut self) -> Result<(), store::Fault> {
         self.store.open_scope()
     }
@@ -766,15 +770,6 @@ impl Storage for Failing {
 
     fn roll_back_scope(&mut self) -> Result<(), store::Fault> {
         self.store.roll_back_scope()
-    }
-
-    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
-        self.call(Op::PauseBatch)?;
-        self.store.keep_pause_batch(at)
-    }
-
-    fn pause_batches(&self) -> Result<Vec<store::PauseBatch>, store::Fault> {
-        self.store.pause_batches()
     }
 
     fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
@@ -906,6 +901,15 @@ impl Storage for Failing {
             }
         }
         self.store.keep_slots(record)
+    }
+
+    fn scope_since_cleared(&self) -> Result<Vec<store::ScopeRecord>, store::Fault> {
+        self.store.scope_since_cleared()
+    }
+
+    fn keep_scope(&mut self, record: &store::ScopeRecord) -> Result<(), store::Fault> {
+        self.call(Op::Scope)?;
+        self.store.keep_scope(record)
     }
 
     fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
@@ -1228,7 +1232,8 @@ pub fn assert_check_fails(expected: &str, check: impl FnOnce()) {
 /// The project the tests' items belong to where a test names none.
 pub const PROJECT: &str = "one";
 
-/// An item to add with no first writes, of [`PROJECT`], paused: its work begins nothing until it is let on.
+/// An item to add with no first writes, of [`PROJECT`]: its work begins nothing until it is let on, its item opened in
+/// the running scope ([`H::let_on`]).
 pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
     NewItem {
         title: title.to_string(),
@@ -1240,12 +1245,9 @@ pub fn new_item(title: &str, depends_on: &[ItemNumber], flow: &str) -> NewItem {
         continues: None,
         flow: flow.to_string(),
         writes: Vec::new(),
-        why: None,
-        waits_for: Vec::new(),
         follow: false,
         under: Vec::new(),
         root: false,
-        waits_on_owner: false,
     }
 }
 
@@ -1292,8 +1294,6 @@ pub struct H {
     pub answered: BTreeSet<String>,
     /// Every stop of a round and withdrawal of a call the driver ever gave.
     pub undone: BTreeSet<String>,
-    /// The works that were ever let on.
-    pub let_on: BTreeSet<WorkNumber>,
     /// Whether every call is followed by the checks; a long run of histories checks only where it says.
     pub checking: bool,
     /// Whether the checks also hold what the driver keeps of every work at once, and the times it says that changed, to
@@ -1303,12 +1303,15 @@ pub struct H {
     pub checking_held: bool,
     /// The works a test made faulty behind the driver's back, whose decisions are not checked.
     pub faulty: BTreeSet<WorkNumber>,
+    /// The items open as the driver was last opened again ([`H::reopen`]), which its opening closed.
+    pub closed_at_start: BTreeSet<ItemNumber>,
     /// The flows the driver is opened with, each time.
     pub flows: Vec<Compiled>,
     /// The slots of each project the driver is opened with, each time, and was last given.
     pub slots: BTreeMap<String, usize>,
-    /// How many rounds that take a slot the driver's last call began, by the project of the work of each.
-    pub begun: BTreeMap<Option<String>, usize>,
+    /// The works that held a slot as the last check saw them, by the project of each: none where a call was made
+    /// unchecked since, after which who came to hold a slot by the last call is not known.
+    pub slot_holders: std::cell::RefCell<Option<BTreeMap<Option<String>, BTreeSet<WorkNumber>>>>,
     /// What makes the policy of the lines' sessions the driver is opened with, each time; none for no policy.
     pub policy: Option<fn() -> driver::Policy>,
     /// The tool `run_tests` the driver is opened with, by which a result of it is given, each time; none for a result
@@ -1317,7 +1320,6 @@ pub struct H {
     /// The tool `fork` the driver is told of after it is opened, each time, by which a result of it is given in the
     /// datum of its calls; none for a result whole.
     pub fork_tool: Option<flow::agents::Tool>,
-    withdraw_owner_wait: bool,
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
@@ -1422,11 +1424,6 @@ impl H {
         Self::with_slots(flows, SLOTS)
     }
 
-    /// Opens an empty store with the given tool configuration.
-    pub fn with_tools(flows: Vec<Compiled>, tools: driver::ToolWords) -> Self {
-        Self::with_db_and_tools(Db::new(), flows, slots_of(SLOTS), None, tools)
-    }
-
     /// The driver opened on an empty store, with these flows and this many slots of the tests' project: it has nothing to
     /// do.
     pub fn with_slots(flows: Vec<Compiled>, slots: usize) -> Self {
@@ -1499,17 +1496,16 @@ impl H {
             ever: BTreeSet::new(),
             answered: BTreeSet::new(),
             undone: BTreeSet::new(),
-            let_on: BTreeSet::new(),
             checking: true,
             checking_held: false,
             faulty: BTreeSet::new(),
+            closed_at_start: BTreeSet::new(),
             flows,
             slots,
-            begun: BTreeMap::new(),
+            slot_holders: std::cell::RefCell::new(Some(BTreeMap::new())),
             policy,
             tests_tool: tools.tests,
             fork_tool: tools.fork,
-            withdraw_owner_wait: tools.withdraw_owner_wait,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             held_before: std::cell::RefCell::new(None),
             verified: std::cell::RefCell::new(BTreeMap::new()),
@@ -1575,7 +1571,7 @@ impl H {
         }
     }
 
-    /// Adds an item, whose work is added paused, and has the owner let its work on at once.
+    /// Adds an item, whose work begins nothing until its item is opened, and has the owner let its work on at once.
     pub fn add_let_on(&mut self, new: NewItem) -> (ItemNumber, WorkNumber) {
         let (item, work) = self.add(new);
         self.let_on(work);
@@ -1583,26 +1579,25 @@ impl H {
     }
 
     /// The root of a project, for the homes of the items of it that a test adds with no place to stand under: the one
-    /// root of the project (decision `a-project-has-one-root`), paused for good with a reason.
+    /// root of the project (decision `a-project-has-one-root`), which no test opens unless it lets the root's work on.
     pub fn root_new(project: &str) -> NewItem {
         NewItem {
             root: true,
-            why: Some(HOME_WHY.to_string()),
             project: project.to_string(),
-            ..new_item("home", &[], HOME)
+            ..new_item(HOME_TITLE, &[], HOME)
         }
     }
 
     /// The home of an item of this project that a test adds with no place to stand under: an item of its own under the
-    /// root, on the deliver flow, paused for good with a reason so that its work, which waits for the item, never ends.
+    /// root, on the deliver flow, outside the running scope unless the root is opened, so that its work, which waits
+    /// for the item, never ends.
     /// No item stands under a home that another item of the test reaches it through, and no item stands directly under
     /// the root, which would then reach every item that depends on it through the homes of the others.
     pub fn home_new(project: &str, root: ItemNumber) -> NewItem {
         NewItem {
             under: vec![root],
-            why: Some(HOME_WHY.to_string()),
             project: project.to_string(),
-            ..new_item("home", &[], "deliver")
+            ..new_item(HOME_TITLE, &[], "deliver")
         }
     }
 
@@ -1664,7 +1659,7 @@ impl H {
         let (new, home) = self.placed(now, new);
         let before = self.reader.items().expect("the items are read").len();
         // A home is added only to be stood under by the item added next, whose check holds the home to the same.
-        let is_home = new.why.as_deref() == Some(HOME_WHY);
+        let is_home = new.title == HOME_TITLE;
         match self.dm().add(now, new, &work::Actor::Owner) {
             Ok((item, work, todos, _)) => {
                 if let Some(home) = home {
@@ -1708,23 +1703,8 @@ impl H {
         // kept or not by what it holds after.
         let armed = self.plan() != Plan::Never;
         let before = if armed { self.reader.load(work).ok() } else { None };
-        let resumes = match &event {
-            Event::Resumed | Event::ResumeOwnerWait { .. } => true,
-            Event::AnsweredInTalk {
-                message,
-                version,
-                option,
-            } => self.d().work(work).is_some_and(|kept| {
-                ::work::talk::action_of_answer(kept.work, *message, *version, *option)
-                    == Some(::work::talk::ChoiceAction::Resume)
-            }),
-            _ => false,
-        };
         match self.dm().happened(now, work, event.clone()) {
             Ok(todos) => {
-                if resumes {
-                    self.let_on.insert(work);
-                }
                 self.answered(work, &event);
                 self.given(&todos);
                 if self.checking {
@@ -1744,9 +1724,6 @@ impl H {
                     "the driver said kept: {kept} of {event:?}, and the store says otherwise"
                 );
                 if kept {
-                    if resumes {
-                        self.let_on.insert(work);
-                    }
                     self.answered(work, &event);
                 }
                 Outcome::Stopped { kept }
@@ -1755,43 +1732,61 @@ impl H {
         }
     }
 
-    /// The owner presses Pause all, which the driver must take; and gives what is to be done.
-    pub fn pause_all(&mut self) -> Vec<Todo> {
+    /// The owner opens the item in the running scope, which the driver must take; and gives what is to be done.
+    pub fn open(&mut self, item: ItemNumber) -> Vec<Todo> {
         let now = self.now();
-        match self.try_pause_all(now) {
+        match self.try_scope(|driver| driver.open_item(now, item, &work::Actor::Owner)) {
             Outcome::Done(todos) => todos,
             Outcome::Stopped { .. } => panic!("the driver stopped"),
         }
     }
 
-    /// The owner presses Pause all at this time, which the driver must take unless its store stops it.
-    pub fn try_pause_all(&mut self, now: Time) -> Outcome<Vec<Todo>> {
-        self.try_all(|driver| driver.pause_all(now, &work::Actor::Owner))
-    }
-
-    /// The owner presses Start all, which the driver must take; and gives what is to be done.
-    pub fn start_all(&mut self) -> Vec<Todo> {
+    /// The owner closes the item in the running scope, which the driver must take; and gives what is to be done.
+    pub fn close(&mut self, item: ItemNumber) -> Vec<Todo> {
         let now = self.now();
-        match self.try_start_all(now) {
+        match self.try_scope(|driver| driver.close_item(now, item, &work::Actor::Owner)) {
             Outcome::Done(todos) => todos,
             Outcome::Stopped { .. } => panic!("the driver stopped"),
         }
     }
 
-    /// The owner presses Start all at this time, which the driver must take unless its store stops it.
-    pub fn try_start_all(&mut self, now: Time) -> Outcome<Vec<Todo>> {
-        self.try_all(|driver| driver.start_all(now, &work::Actor::Owner))
+    /// The owner presses Start, which opens every project's root, which the driver must take; and gives what is to be
+    /// done.
+    pub fn open_all(&mut self) -> Vec<Todo> {
+        let now = self.now();
+        match self.try_open_all(now) {
+            Outcome::Done(todos) => todos,
+            Outcome::Stopped { .. } => panic!("the driver stopped"),
+        }
     }
 
-    /// A press of Pause all or of Start all, which the driver must take unless its store stops it: what it says it kept
-    /// is what the file holds, and each work it let on is let on for the checks.
-    fn try_all(&mut self, press: impl FnOnce(&mut Driver) -> Result<Vec<Todo>, Failed>) -> Outcome<Vec<Todo>> {
+    /// The owner presses Stop, which closes every item, which the driver must take; and gives what is to be done.
+    pub fn close_all(&mut self) -> Vec<Todo> {
+        let now = self.now();
+        match self.try_close_all(now) {
+            Outcome::Done(todos) => todos,
+            Outcome::Stopped { .. } => panic!("the driver stopped"),
+        }
+    }
+
+    /// The owner presses Start, which opens every project's root, at this time, which the driver must take unless its
+    /// store stops it.
+    pub fn try_open_all(&mut self, now: Time) -> Outcome<Vec<Todo>> {
+        self.try_scope(|driver| driver.open_all(now, &work::Actor::Owner))
+    }
+
+    /// The owner presses Stop, which closes every item, at this time, which the driver must take unless its store stops
+    /// it.
+    pub fn try_close_all(&mut self, now: Time) -> Outcome<Vec<Todo>> {
+        self.try_scope(|driver| driver.close_all(now, &work::Actor::Owner))
+    }
+
+    /// A change of the running scope, which the driver must take unless its store stops it: what it says it kept is
+    /// what the file holds.
+    fn try_scope(&mut self, change: impl FnOnce(&mut Driver) -> Result<Vec<Todo>, Failed>) -> Outcome<Vec<Todo>> {
         let before = dump(&self.db.path);
-        let paused_before = self.works_paused();
-        match press(self.dm()) {
+        match change(self.dm()) {
             Ok(todos) => {
-                let paused_after = self.works_paused();
-                self.let_on.extend(paused_before.difference(&paused_after).copied());
                 self.given(&todos);
                 if self.checking {
                     self.check();
@@ -1804,11 +1799,11 @@ impl H {
                 assert_eq!(
                     kept,
                     after != before,
-                    "the driver said kept: {kept} of a press of Pause all or Start all, and the store says otherwise"
+                    "the driver said kept: {kept} of a change of the running scope, and the store says otherwise"
                 );
                 Outcome::Stopped { kept }
             }
-            Err(other) => panic!("the press was refused: {other:?}"),
+            Err(other) => panic!("the change of the running scope was refused: {other:?}"),
         }
     }
 
@@ -1833,14 +1828,6 @@ impl H {
                 }
                 (head.number, (head, work))
             })
-            .collect()
-    }
-
-    /// The works the store holds paused, by whoever.
-    fn works_paused(&self) -> BTreeSet<WorkNumber> {
-        (self.reader.works().expect("the works are read").into_iter())
-            .filter(|head| decide::paused(&self.reader.load(head.number).expect("the work loads").records))
-            .map(|head| head.number)
             .collect()
     }
 
@@ -1915,27 +1902,21 @@ impl H {
         }
     }
 
-    /// The process stops and starts again, and the owner, having looked, lets on at once, at the time it opened, each
-    /// work the driver paused as it opened ([`H::reopen`]): gives what opening gave, then what letting them on gave.
+    /// The process stops and starts again, and the owner, having looked, opens again at once, at the time it opened,
+    /// each item the driver closed as it opened ([`H::reopen`]): gives what opening gave, then what opening them gave.
     pub fn restart(&mut self) -> Vec<Todo> {
         let mut todos = self.reopen();
-        todos.extend(self.lift_the_starts_pause());
+        todos.extend(self.open_what_the_start_closed());
         todos
     }
 
-    /// The owner lets on, at the time the driver opened, each work whose pause is the engine's, written in a batch as it
-    /// opened and standing now; gives what letting them on gave. Works another batch holds, or paused by hand or for
-    /// another cause, stay paused.
-    pub fn lift_the_starts_pause(&mut self) -> Vec<Todo> {
-        let held: Vec<WorkNumber> = (self.d().works())
-            .filter(|kept| {
-                decide::pause(&kept.work.records).is_some_and(|p| p.by == Pauser::Engine && p.batch.is_some())
-            })
-            .map(|kept| kept.head.number)
-            .collect();
+    /// The owner opens again, at the time the driver opened, each item that was open as it was last opened again and
+    /// that it closed; gives what opening them gave.
+    pub fn open_what_the_start_closed(&mut self) -> Vec<Todo> {
+        let (closed, now) = (std::mem::take(&mut self.closed_at_start), Time(self.clock));
         let mut todos = Vec::new();
-        for work in held {
-            match self.try_on(Time(self.clock), work, Event::Resumed) {
+        for item in closed {
+            match self.try_scope(|driver| driver.open_item(now, item, &work::Actor::Owner)) {
                 Outcome::Done(more) => todos.extend(more),
                 Outcome::Stopped { .. } => panic!("the driver stopped"),
             }
@@ -1945,11 +1926,15 @@ impl H {
 
     /// The process stops and starts again with these flows installed: the driver is dropped and opened anew on the same
     /// file with them. What it gives as it opens is what is outstanding from then on: a round under way is given again
-    /// as its work reads on the version it is on now (decision a-move-is-read-through-the-renumberings). Gives what
-    /// opening gave.
+    /// as its work reads on the version it is on now (decision a-move-is-read-through-the-renumberings). It closes
+    /// every item of the running scope as it opens, as [`H::reopen`] does, and the owner may open them again
+    /// ([`H::open_what_the_start_closed`]). Gives what opening gave.
     pub fn install(&mut self, flows: Vec<Compiled>) -> Vec<Todo> {
         let flows = with_homes(flows);
         self.flows = flows;
+        if let Some(driver) = &self.driver {
+            self.closed_at_start = driver.scope().clone();
+        }
         self.driver = None;
         let policy = self.policy.map(|make| make());
         let (opened, calls) = open_with_policy(
@@ -1961,7 +1946,6 @@ impl H {
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
                 fork: self.fork_tool.clone(),
-                withdraw_owner_wait: self.withdraw_owner_wait,
             },
             Time(self.clock),
         );
@@ -1975,9 +1959,9 @@ impl H {
         todos
     }
 
-    /// Opens the driver again on the store after a stop whose choice was that the works going on go on: the works are
-    /// not paused as it opens, so what it gives is what its works go on with, and the checks of [`H::reopen`], which
-    /// hold that each work was paused, do not apply.
+    /// Opens the driver again on the store after a stop whose choice was that the works going on go on: the running
+    /// scope is left as it stood, so what it gives is what its works go on with, and the checks of [`H::reopen`],
+    /// which hold that the scope was closed, do not apply.
     pub fn reopen_with_the_works_going_on(&mut self) -> Vec<Todo> {
         self.driver = None;
         let policy = self.policy.map(|make| make());
@@ -1990,7 +1974,6 @@ impl H {
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
                 fork: self.fork_tool.clone(),
-                withdraw_owner_wait: self.withdraw_owner_wait,
             },
             Time(self.clock),
         );
@@ -2006,33 +1989,15 @@ impl H {
 
     /// The process stops and starts again: the driver is dropped and opened anew on a new store on the same file. It
     /// gives what was pending, with reads for results lost at the stop in place of any round already under way that
-    /// needs them. It pauses each work that was going on as it opens, all in one batch. Where the installation kept a
-    /// pause of everything that stands, the batch is that pause, by whoever set it and at the time it was set, and the
-    /// pause is turned off.
+    /// needs them. It closes every item of the running scope as it opens, and pauses no work. Where the installation
+    /// kept a pause of everything that stands, the pause is turned off.
     pub fn reopen(&mut self) -> Vec<Todo> {
         let whole = self.d().fault().is_none() && !self.dead();
         let before = self.d().pending();
-        let standing = (self.reader.retired_pauses().expect("the retired pauses are read"))
-            .last()
-            .copied()
-            .filter(|pause| pause.paused);
-        let batches = self.reader.pause_batches().expect("the batches are read").len();
+        self.closed_at_start = self.d().scope().clone();
         let kept = self.kept_by_number();
         let pauses: BTreeMap<WorkNumber, decide::List<decide::Pause>> = (kept.iter())
             .map(|(number, (_, work))| (*number, work.records.pauses.clone()))
-            .collect();
-        let going_on: Vec<WorkNumber> = (kept.iter())
-            .filter(|(_, (head, work))| {
-                let flow = (self.flows.iter())
-                    .find(|f| f.name == head.flow)
-                    .expect("the work's flow");
-                let decision = decide::decide(&flow.flow, &work.records);
-                // A work whose round is being stopped has nothing to hold back, and is not paused as the driver opens.
-                !matches!(decision, Decision::Ended(_) | Decision::Fault(_))
-                    && decide::stopping(&work.records).is_none()
-                    && !decide::paused(&work.records)
-            })
-            .map(|(number, _)| *number)
             .collect();
         self.driver = None;
         let policy = self.policy.map(|make| make());
@@ -2045,7 +2010,6 @@ impl H {
             driver::ToolWords {
                 tests: self.tests_tool.clone(),
                 fork: self.fork_tool.clone(),
-                withdraw_owner_wait: self.withdraw_owner_wait,
             },
             Time(self.clock),
         );
@@ -2101,55 +2065,35 @@ impl H {
                     }
                 })
                 .collect();
+            // What was pending is given again first; besides it, the opening begins only what the running scope it
+            // closed does not hold back: an act of the engine's of a work that has begun, as a check or a merge that a
+            // stop held.
+            let (again, begun) = todos.split_at(pending.len().min(todos.len()));
             assert_eq!(
-                todos, pending,
+                again,
+                pending.as_slice(),
                 "opened again, the driver gives other than what was pending"
             );
-        }
-        // Where works were going on, the driver paused each as it opened, in one batch, and nothing else: no other work
-        // was paused or let on, and where none was going on no batch was written. A pause of everything that stood is
-        // that batch's, by whoever set it and when, and is off now.
-        let after = self.reader.pause_batches().expect("the batches are read");
-        assert_eq!(
-            after.len(),
-            batches + usize::from(!going_on.is_empty()),
-            "opened again, the driver wrote another number of batches than it is to"
-        );
-        let (by, at) = standing.map_or((Pauser::Engine, Time(self.clock)), |pause| (pause.by, pause.at));
-        for (number, (_, work)) in &opened {
-            let kept = &work.records.pauses;
-            if !going_on.contains(number) {
-                assert_eq!(
-                    Some(kept),
-                    pauses.get(number),
-                    "opened again, the driver changed the pauses of work {}",
-                    number.0
+            for todo in begun {
+                let Effect::Round { cell, .. } = &todo.effect else {
+                    panic!("opened again, the driver gives {todo:?}, which was not pending");
+                };
+                let kept = self.d().work(todo.work).expect("the work is there");
+                let act = (kept.flow.cells.iter()).any(|spec| spec.id == *cell && spec.kind == flow::Kind::Engine);
+                assert!(
+                    act && decide::begun(&kept.flow.flow, &opened[&todo.work].1.records),
+                    "opened again, the driver begins {todo:?}, which the running scope it closed holds back"
                 );
-                continue;
             }
-            let pause = decide::pause(&work.records).expect("a work that was going on is paused as the driver opens");
-            assert_eq!(
-                pause.by, by,
-                "work {} was paused as the driver opened by another",
-                number.0
-            );
-            assert_eq!(
-                pause.batch,
-                after.last().map(|batch| batch.n),
-                "work {} was paused as the driver opened in another batch than the one it wrote",
-                number.0
-            );
-            assert_eq!(
-                kept.len(),
-                pauses[number].len() + 1,
-                "work {} was paused twice",
-                number.0
-            );
         }
-        if let (Some(batch), false) = (after.last(), going_on.is_empty()) {
+        // The driver closed the running scope as it opened, and paused or let on no work.
+        assert!(self.d().scope().is_empty(), "opened again, the driver left items open");
+        for (number, (_, work)) in &opened {
             assert_eq!(
-                batch.time, at,
-                "the batch the driver wrote as it opened is of another time"
+                Some(&work.records.pauses),
+                pauses.get(number),
+                "opened again, the driver changed the pauses of work {}",
+                number.0
             );
         }
         assert!(
@@ -2241,7 +2185,6 @@ impl H {
                 }
             }
         }
-        self.begun = self.beginning(todos);
         self.reissued = reissued;
         self.rounds_waiting_for_reads = waiting;
         self.outstanding = todos
@@ -2399,27 +2342,6 @@ impl H {
         }
     }
 
-    /// How many of these todos begin a round of a cell that takes a slot ([`takes_slot`]): one never given before.
-    fn beginning(&self, todos: &[Todo]) -> BTreeMap<Option<String>, usize> {
-        let mut begun = BTreeMap::new();
-        for todo in todos {
-            let Effect::Round { cell, run, number, .. } = &todo.effect else {
-                continue;
-            };
-            if self.ever.contains(&self.once(todo))
-                || self.rounds_waiting_for_reads.get(&(todo.work, *run)) == Some(number)
-            {
-                continue;
-            }
-            if let Some(kept) = self.d().work(todo.work)
-                && takes_slot(kept.flow, cell.as_str())
-            {
-                *begun.entry(kept.item.project.clone()).or_default() += 1;
-            }
-        }
-        begun
-    }
-
     /// Abandoning the last run that needed a reissued result ends the harness's wait for it. The original call was
     /// already answered, so the driver has no new withdrawal to give for it.
     fn retire_reissues(&mut self) {
@@ -2445,8 +2367,11 @@ impl H {
     /// Takes what the driver gave to be done. A call for a lost result can be given again between batches while the
     /// result is still needed. A stop replaces the round it stops, and a withdrawal the call it withdraws.
     pub fn given(&mut self, todos: &[Todo]) {
+        // A call no check follows leaves who holds a slot unknown to the next check.
+        if !self.checking {
+            self.slot_holders.borrow_mut().take();
+        }
         self.retire_reissues();
-        self.begun = self.beginning(todos);
         let mut reissued = BTreeSet::new();
         for todo in todos {
             match &todo.effect {
@@ -2546,44 +2471,6 @@ impl H {
             self.reader.works().expect("the works are read"),
             heads,
             "the store holds other works"
-        );
-        // The works that stand paused in a batch, by who pressed it, are counted from the records of the works: each
-        // of them is the store's, found equal to it below or at a check before (`verified`). A work is decided only
-        // where it stands paused in a batch.
-        let batches: BTreeMap<u64, Time> = (self.reader.pause_batches().expect("the batches are read").into_iter())
-            .map(|batch| (batch.n, batch.time))
-            .collect();
-        let mut together = driver::PausedTogether::default();
-        for kept in d.works() {
-            let Some(pause) = decide::pause(&kept.work.records) else {
-                continue;
-            };
-            let Some(batch) = pause.batch else {
-                continue;
-            };
-            let flow = (self.flows.iter())
-                .find(|f| f.name == kept.head.flow)
-                .expect("the work's flow");
-            if matches!(
-                decide::decide(&flow.flow, &kept.work.records),
-                Decision::Ended(_) | Decision::Fault(_)
-            ) {
-                continue;
-            }
-            let at = *batches
-                .get(&batch)
-                .expect("a pause of a batch is of a batch the store holds");
-            let (count, since) = match pause.by {
-                Pauser::Person => (&mut together.by_owner, &mut together.owner_since),
-                Pauser::Engine => (&mut together.by_engine, &mut together.engine_since),
-            };
-            *count += 1;
-            *since = Some((*since).map_or(at, |earlier: Time| earlier.min(at)));
-        }
-        assert_eq!(
-            together,
-            d.paused_together(),
-            "the store holds other works paused together than the driver"
         );
         let items: Vec<Item> = d.works().map(|k| k.item.clone()).collect();
         assert_eq!(
@@ -2778,10 +2665,12 @@ impl H {
             if !self.faulty.contains(&number) {
                 self.agrees_with_what_is_pending(&mut pending, number, (kept.flow, kept.work), &shown);
             }
-            if !kept.work.records.started.is_empty() {
+            // A work begins its first run only while its item runs, in the running scope and not on hold, or as it
+            // finishes in its project's queue to check and merge, where it stood as its item stopped running.
+            if let Some(first) = kept.work.records.started.first() {
                 assert!(
-                    self.let_on.contains(&number),
-                    "work {} ran though it was never let on",
+                    ran_from_its_start(kept.flow, kept.work, first.at),
+                    "work {} began though its item did not run",
                     number.0
                 );
             }
@@ -2857,9 +2746,10 @@ impl H {
             sorted(&outstanding),
             "what is pending is not what was given and not yet answered"
         );
-        // Count rounds from what was given, including those stopped or waiting to recover reads after opening.
-        // A work at fault takes no slot, as nothing more is decided of it.
-        let mut taking: BTreeMap<Option<String>, usize> = BTreeMap::new();
+        // A work holds a slot from the give its records keep until the take that gives it back, while it has not
+        // ended; and a round given that takes a slot holds one, including one stopped or waiting to recover reads
+        // after opening. A work at fault holds none, as nothing more is decided of it.
+        let mut holding: BTreeMap<Option<String>, BTreeSet<WorkNumber>> = BTreeMap::new();
         let rounds = self.outstanding.iter().filter_map(|todo| match todo.effect {
             Effect::Round { run, .. } | Effect::Stop { run } => Some((todo.work, run)),
             _ => None,
@@ -2871,7 +2761,17 @@ impl H {
             let started = kept.work.records.started_of(run).expect("the round's run was recorded");
             let at_fault = matches!(decide::decide(&kept.flow.flow, &kept.work.records), Decision::Fault(_));
             if takes_slot(kept.flow, started.cell.as_str()) && !at_fault {
-                *taking.entry(kept.item.project.clone()).or_default() += 1;
+                holding.entry(kept.item.project.clone()).or_default().insert(number);
+            }
+        }
+        for kept in d.works().filter(|kept| kept.on.installed()) {
+            let given = kept.work.records.slot_holds.last().is_some_and(|hold| hold.holds);
+            let shown = decide::decide(&kept.flow.flow, &kept.work.records);
+            if given && !matches!(shown, Decision::Ended(_) | Decision::Fault(_)) {
+                holding
+                    .entry(kept.item.project.clone())
+                    .or_default()
+                    .insert(kept.head.number);
             }
         }
         let slots = d.slots();
@@ -2881,15 +2781,19 @@ impl H {
         assert_eq!(given, self.slots, "the driver has other slots than it was last given");
         for (project, &number) in &self.slots {
             let of = Some(project.clone());
-            let taken = taking.get(&of).copied().unwrap_or(0);
+            let holders = holding.get(&of).cloned().unwrap_or_default();
+            let taken = holders.len();
             let said = slots[project].taken;
             assert_eq!(said, taken, "the driver says {said} slots of {project} are taken");
-            // More are under way than the project has slots only where its slots were made fewer under them, and then
-            // no round of the project's that takes one begins until fewer are under way.
-            let begun = self.begun.get(&of).copied().unwrap_or(0);
+            // More hold a slot than the project has only where its slots were made fewer under them, who keep theirs,
+            // and then no other work comes to hold one until fewer hold one.
+            // default: a project none of whose works held a slot at the last check had none holding one.
+            let before =
+                (self.slot_holders.borrow().as_ref()).map(|before| before.get(&of).cloned().unwrap_or_default());
             assert!(
-                taken <= number || begun == 0,
-                "{taken} rounds take a slot of {project}, of {number} slots, {begun} of them begun by the last call"
+                taken <= number || before.as_ref().is_none_or(|before| holders.is_subset(before)),
+                "{taken} works hold a slot of {project}, of {number} slots, some of whom came to hold one by the last \
+                 call: {holders:?} where {before:?} held one"
             );
             if taken < number {
                 for kept in d.works().filter(|kept| kept.item.project == of) {
@@ -2902,6 +2806,7 @@ impl H {
                 }
             }
         }
+        *self.slot_holders.borrow_mut() = Some(holding);
     }
 
     /// What needs the planner, read from what the reads before kept of each work, is what working it out afresh gives.
@@ -3010,7 +2915,8 @@ impl H {
                     number.0
                 );
             }
-            Decision::Wait { .. } | Decision::Ended(_) | Decision::Stalled { .. } => {}
+            // A work its item's hold or the running scope stops begins no round, and is left so.
+            Decision::Wait { .. } | Decision::Ended(_) | Decision::Stalled { .. } | Decision::Stopped { .. } => {}
         }
         if !matches!(shown, Decision::Busy { .. }) {
             assert_eq!(
@@ -3073,7 +2979,10 @@ impl H {
                          abandoned {abandoned:?}; pauses {pauses:?}"
                     )
                 });
-                panic!("a round of the work is under way: {decision:?}; {runs:?}")
+                panic!(
+                    "a round of the work is under way: {decision:?}, held by {:?}; {runs:?}",
+                    self.d().held(work)
+                )
             })
     }
 
@@ -3092,7 +3001,13 @@ impl H {
                 Effect::Stop { run } if todo.work == work => Some(run),
                 _ => None,
             })
-            .expect("a round of the work is being stopped");
+            .unwrap_or_else(|| {
+                panic!(
+                    "a round of the work is being stopped: it decides {:?}, and {:?} is pending",
+                    self.decision(work),
+                    self.d().pending()
+                )
+            });
         let spent = self.spent();
         self.on(
             work,
@@ -3329,9 +3244,23 @@ impl H {
         todos
     }
 
-    /// The work is let on.
+    /// The work is let on: its item is opened in the running scope where it stands outside it and its flow's block of
+    /// whether it runs holds it back for that, as the owner starts a work; and the engine's pause of it is lifted where
+    /// one holds it. A work neither holds back goes on as it was, and nothing is given.
     pub fn let_on(&mut self, work: WorkNumber) -> Vec<Todo> {
-        self.on(work, Event::Resumed)
+        let kept = self.d().work(work).expect("the work");
+        let item = kept.head.item;
+        let scoped = (kept.flow.blocks.values()).any(|block| block.writers.outside.as_deref() == Some(driver::RUNNING));
+        let paused = decide::paused(&kept.work.records);
+        let out = self.d().standing_of(item) == Some(store::standing::ItemStanding::Out);
+        let mut todos = Vec::new();
+        if scoped && out {
+            todos.extend(self.open(item));
+        }
+        if paused {
+            todos.extend(self.on(work, Event::Resumed));
+        }
+        todos
     }
 
     /// The work's call of the tool `act` has the driver make this batch, for this reason, which the driver must take,
@@ -3346,14 +3275,9 @@ impl H {
         acts: Vec<driver::batch::BatchAct>,
     ) -> driver::batch::Batched {
         let now = self.now();
-        let paused_before = self.works_paused();
         let result = |batched: &driver::batch::Batched| format!("{batched:?}");
         match self.dm().act_batch(now, (work, call), why, acts, result) {
             Ok((batched, todos)) => {
-                let paused_after = self.works_paused();
-                self.let_on.extend(paused_before.difference(&paused_after).copied());
-                // A work the batch added and let on was paused in no work's records before it.
-                self.let_on.extend(batched.resumed.iter().copied());
                 if !batched.closing {
                     let done = Event::Done {
                         halt: call,
@@ -3537,9 +3461,6 @@ impl H {
         let now = self.now();
         let acted = work::Acted::by(by.clone());
         let todos = (self.dm().happened_by(now, work, Some(&acted), event.clone())).expect("what happened is taken");
-        if matches!(event, Event::Resumed) {
-            self.let_on.insert(work);
-        }
         self.answered(work, &event);
         self.given(&todos);
         if self.checking {
@@ -3620,6 +3541,8 @@ impl H {
 pub enum Act {
     Add(NewItem),
     On(WorkNumber, Event),
+    /// The owner opens the item in the running scope.
+    Open(ItemNumber),
 }
 
 /// How a history cuts the store short, at a call of a step.
@@ -3653,7 +3576,7 @@ pub struct Stops {
 }
 
 /// Does the act at this time, which the driver must take unless its store stops it. Where the driver stops, or the
-/// process stops, it is opened anew, the owner letting on at once the works it paused as it opened
+/// process stops, it is opened anew, the owner opening again at once what it closed of the running scope as it opened
 /// ([`H::restart`]), and what it said was not kept is told again; gives what the driver gave where it did what it was
 /// asked and the process went on. Opened anew, the driver's store fails no more: an act it does not keep a second time
 /// fails the test, with the act, the time, the plan the store failed by and why each stop was, rather than being told
@@ -3698,6 +3621,10 @@ pub fn perform(h: &mut H, now: Time, act: &Act, stops: &mut Stops) -> Option<Vec
                 Outcome::Stopped { kept } => (Some(kept), None),
             },
             Act::On(work, event) => match h.try_on(now, *work, event.clone()) {
+                Outcome::Done(todos) => (None, Some(todos)),
+                Outcome::Stopped { kept } => (Some(kept), None),
+            },
+            Act::Open(item) => match h.try_scope(|driver| driver.open_item(now, *item, &work::Actor::Owner)) {
                 Outcome::Done(todos) => (None, Some(todos)),
                 Outcome::Stopped { kept } => (Some(kept), None),
             },
@@ -3902,6 +3829,17 @@ pub fn wrote(block: &str, by: Outsider, value: Option<&str>) -> Event {
     }
 }
 
+/// The engine's pause of a work for this reason, as after a round of it failed: what holds a work that would run until
+/// a person lets it on, whatever its item's standing.
+pub fn engine_pause(why: &str) -> Event {
+    Event::Paused {
+        by: Pauser::Engine,
+        why: Some(why.to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    }
+}
+
 /// A block handed in, its content naming it.
 pub fn handed(block: &str, value: Option<&str>) -> Handed {
     Handed {
@@ -3987,6 +3925,22 @@ pub fn block(name: &str) -> BlockId {
     BlockId::from(name)
 }
 
+/// Whether the work's item ran at this place, where its first run began: its block of the engine's running datum, where
+/// its flow has one, said so then; or the work stood in its project's queue to check and merge as the block came to
+/// hold it back, which it finishes in ([`decide::queued_as_stopped`]), on the records before the place.
+fn ran_from_its_start(flow: &Compiled, work: &Work, at: Seq) -> bool {
+    let Some((block, _)) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(driver::RUNNING))
+    else {
+        return true;
+    };
+    let Some(version) = decide::latest_version(&work.records, block, Some(at)) else {
+        return false;
+    };
+    let view = decide::version_view(&work.records, block, version);
+    view.and_then(|view| view.value).as_deref() == Some(driver::RUNNING_NOW)
+        || decide::queued_as_stopped(&flow.flow, &work.records.before(at))
+}
+
 /// Whether the run's round of this number failed and the engine paused the work for it, which was not let on since:
 /// the engine paused it after the round began, as for its failure or its going over the budget, and no letting on came
 /// after the round's beginning.
@@ -4027,28 +3981,48 @@ pub fn by_time(work: &Work) -> Work {
 }
 
 /// Everything kept of the work, told as a text that says the same whether or not the driver was opened again on the work
-/// going on and the owner let it on at once: the pause the driver wrote as it opened, in a batch, and the letting on
-/// after it, are left out, and so are the numbers of the batches, which the pauses of such openings count among those
-/// of the owner. Each place in the records is told by its rank among the places the text names and by the time of the
-/// thing it belongs to, so that what the left-out pauses took of the places changes nothing.
+/// going on and the owner opened at once what it closed: what the opening and the owner's opening at that same time
+/// wrote is left out, the version of the work's block of whether it runs that says it is outside the running scope
+/// with the version after it that says it runs, and the slot taken back with the slot given again. Each place in the
+/// records is told by its rank among the places the text names and by the time of the thing it belongs to, so that
+/// what the left-out entries took of the places changes nothing.
 pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
-    let mut letting_on_follows = false;
+    let at_once = |a: Seq, b: Seq| work.time_of(a).is_some() && work.time_of(a) == work.time_of(b);
+    // The versions of the block of whether the work runs that a closing and an opening at one time wrote, and that
+    // time.
+    let running = BlockId::from(driver::RUNNING);
+    let versions: Vec<&decide::Written> = (work.records.written.iter()).filter(|w| w.block == running).collect();
+    let mut reopened: BTreeSet<Seq> = BTreeSet::new();
+    for pair in versions.windows(2) {
+        let (out, back) = (pair[0], pair[1]);
+        if out.value.as_deref() == Some(driver::OUT)
+            && back.value.as_deref() == Some(driver::RUNNING_NOW)
+            && at_once(out.at, back.at)
+        {
+            reopened.extend([out.at, back.at]);
+        }
+    }
+    let times: BTreeSet<Option<Time>> = reopened.iter().map(|at| work.time_of(*at)).collect();
+    let holds: Vec<&decide::SlotHold> = work.records.slot_holds.iter().collect();
+    let mut regiven: BTreeSet<Seq> = BTreeSet::new();
+    for pair in holds.windows(2) {
+        let (back, given) = (pair[0], pair[1]);
+        if !back.holds && given.holds && at_once(back.at, given.at) && times.contains(&work.time_of(back.at)) {
+            regiven.extend([back.at, given.at]);
+        }
+    }
+    kept.contents
+        .retain(|(block, at), _| !(*block == running && reopened.contains(at)));
     kept.records.change_in_place(|r| {
-        r.pauses = (work.records.pauses.iter())
-            .filter(|pause| {
-                if pause.paused && pause.by == Pauser::Engine && pause.batch.is_some() {
-                    letting_on_follows = true;
-                    false
-                } else if !pause.paused && letting_on_follows {
-                    letting_on_follows = false;
-                    false
-                } else {
-                    true
-                }
-            })
+        r.written = (work.records.written.iter())
+            .filter(|w| !(w.block == running && reopened.contains(&w.at)))
             .cloned()
-            .collect()
+            .collect();
+        r.slot_holds = (work.records.slot_holds.iter())
+            .filter(|hold| !regiven.contains(&hold.at))
+            .cloned()
+            .collect();
     });
     // What time each place belongs to is read from the moments of the work as it was kept; they are left out of the text.
     kept.moments = Vec::new().into();

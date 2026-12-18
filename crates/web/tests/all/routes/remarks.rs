@@ -102,7 +102,13 @@ async fn asking(rounds: Vec<Vec<Question>>) -> Running {
     });
     assert_eq!(add_item(&running.router, &item).await.0, StatusCode::OK);
     pass(1000).await;
-    act(&running.router, json!({ "kind": "resume" })).await;
+    let (status, body) = post(
+        &running.router,
+        "/api/v1/engine/acts",
+        &json!({ "kind": "open", "item": 2 }),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
     running
 }
 

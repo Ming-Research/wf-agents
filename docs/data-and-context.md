@@ -380,8 +380,8 @@ new session lacks it.
     - Each message is given as its title, which names its sender and recipient and ends with a header that says what
       to do with it, then a blank line and its words (decision a-message-says-what-to-do-with-it). Of the owner's, the header asks for a reply now and, where it asks for work,
       the work and a report of its result; where the line's replies cover it already, it says so and asks only for the
-      work and its result; where the run it is given to began while the work was paused, it asks for a reply and says
-      to change nothing. Of an agent's, it says to act on it, and to reply only where it asks for an answer or the line
+      work and its result; where the run it is given to began while the work was held back, it asks for a reply and
+      says to change nothing. Of an agent's, it says to act on it, and to reply only where it asks for an answer or the line
       objects or cannot. No cell's task says how to handle a message.
     - The owner's message is replied to by a message of the line to the owner, sent with `conversation`. The reply
       covers the owner's messages its run was given before it sent it, and no later one (decision
@@ -390,10 +390,11 @@ new session lacks it.
     - A round that only messages to its line ran is held to no block its cell hands in every time, and is told to hand
       one in only where a message shows it must change; a judge that hands in a verdict there judges again, and its
       verdict is taken as any is. A round also run by any other input keeps every obligation.
-    - While the work is paused, a cell that has run is run for the owner's message to it, only to reply: its return is
-      taken once the line has replied, one that writes anything is sent back, and a message that only asks is dealt
-      with there. A message that asks for a change runs the line once the work is let on, as one it replied to; agent
-      messages wait until then (decision a-paused-work-holds-an-answer-and-answers-messages).
+    - While the work is held back, by the engine's own pause, the item's hold or the running scope, a cell that has run
+      is run for the owner's message to it, only to reply: its return is taken once the line has replied, one that
+      writes anything is sent back, and a message that only asks is dealt with there. A message that asks for a change
+      runs the line once the work goes on, as one it replied to; agent messages wait until then (decision
+      a-held-back-work-holds-an-answer-and-answers-messages).
     - From the last step that can end the work until a failed merge is settled, the lines refuse messages, and only
       the architect takes them.
     - A line whose cells cease to apply while it holds messages it accepted handles them before the work ends, in a

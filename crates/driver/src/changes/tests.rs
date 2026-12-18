@@ -55,6 +55,7 @@ fn planned(number: u64, on: &[u64], gone: Gone) -> Planned {
         placed: false,
         starts: true,
         root_level: None,
+        root: false,
         main_dependent: None,
     }
 }

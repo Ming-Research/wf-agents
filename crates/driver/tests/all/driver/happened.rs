@@ -19,10 +19,10 @@ use work::{Actor, Handed, Question, Way, Work};
 use super::entries::{entries, keeper, root};
 use super::*;
 
-/// The flow of an item that a writer, which may ask the owner, does and the merge ends: the writer's questions are a
-/// datum of its own, made from the file every flow of the repository takes them from, and it asks how its work is to be
-/// split in the question named `split`.
-fn asking() -> flow::Compiled {
+/// The flow of an item that a writer, which may ask the owner, does and the merge ends, while its item runs: the
+/// writer's questions are a datum of its own, made from the file every flow of the repository takes them from, and it
+/// asks how its work is to be split in the question named `split`.
+pub(super) fn asking() -> flow::Compiled {
     asking_with_merge_gate(false)
 }
 
@@ -42,6 +42,7 @@ fn asking_with_merge_gate(merge_gate: bool) -> flow::Compiled {
         ("blocks/text.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
+        RUNNING_BLOCK,
         (
             "../data/of_a_cell/questions.toml",
             include_str!("../../../../../flow/data/of_a_cell/questions.toml"),
@@ -117,7 +118,7 @@ fn harness(slots: usize) -> H {
     H::with_slots(vec![keeper(), plain(), asking()], slots)
 }
 
-/// The architect of the project, the work of its root: added by the owner, paused, and kept so.
+/// The architect of the project, the work of its root: added by the owner and never opened, so that it runs no round.
 fn architect(h: &mut H) -> (ItemNumber, WorkNumber, Actor) {
     let (item, work) = h.add(root(PROJECT));
     let actor = Actor::Architect {
@@ -137,6 +138,15 @@ fn under(root: ItemNumber, title: &str, flow: &str) -> NewItem {
     }
 }
 
+/// An item of the project on the flow, standing under its root, added with its request written: its first run reads
+/// both what starts it and the request, as the root runs and the item begins as it is added.
+fn requested(root: ItemNumber, title: &str, flow: &str) -> NewItem {
+    NewItem {
+        writes: vec![first_write("request", None)],
+        ..under(root, title, flow)
+    }
+}
+
 /// What the record of what happened of the work says, each entry in order.
 fn told(h: &H, work: WorkNumber) -> Vec<String> {
     entries(h, work, "happened")
@@ -147,16 +157,12 @@ fn ended(item: ItemNumber, title: &str, cell: &str) -> String {
     format!("{item} \"{title}\" ended: its cell {cell} finished.")
 }
 
-fn free_slot(count: usize, item: ItemNumber, title: &str) -> String {
-    format!("The project has a free slot and {count} of its items could start, including {item} \"{title}\".")
-}
-
 fn cancelled(item: ItemNumber, title: &str, who: &str, why: &str) -> String {
     format!("{item} \"{title}\" was cancelled by {who}. Why: {why}")
 }
 
 /// A question the cell asks, which it waits for or not.
-fn question(name: &str, waits: bool) -> Question {
+pub(super) fn question(name: &str, waits: bool) -> Question {
     Question::Asked {
         name: name.to_string(),
         waits,
@@ -179,15 +185,15 @@ fn question(name: &str, waits: bool) -> Question {
 
 // The engine merges a work of the project: the root of the project is told once, naming the item and the cell that
 // ended its work, and the root of another project, and the item's own work, are told nothing. What the architect did
-// itself, adding the item and letting it on, is told nothing either. Fails where the merge is not told, told twice, or
-// told to another project.
+// itself, adding the item, is told nothing either, nor is the owner's opening it. Fails where the merge is not told,
+// told twice, or told to another project.
 #[test]
 fn an_engine_merge_tells_the_projects_architect_once_and_no_other_project() {
     let mut h = harness(SLOTS);
     let (top, ours, by) = architect(&mut h);
     let (_, theirs) = h.add(root("two"));
     let (a, wa) = h.add_by(under(top, "a", "plain"), &by);
-    h.on_by(wa, Event::Resumed, &by);
+    h.open(a);
     assert_eq!(told(&h, ours), Vec::<String>::new(), "the architect's own acts");
     h.through(wa);
     assert_eq!(told(&h, ours), [ended(a, "a", "Merge")]);
@@ -210,7 +216,7 @@ fn the_owners_cancel_tells_the_architect_who_cancelled_and_why() {
 
 // The owner cancels an item of the project, its work lets go of what it held and the owner says something in its talk,
 // which change its records and not its end, the engine starts again, then the owner reopens it and cancels it again:
-// the architect is told of each cancel once, and of nothing between them but the slot free that the reopening leaves.
+// the architect is told of each cancel once, and of nothing between them.
 // Fails where the words in the talk of an item whose end was told tell its end again, or where the second cancel, after
 // the reopening, is not told.
 #[test]
@@ -241,13 +247,11 @@ fn an_item_cancelled_reopened_and_cancelled_again_tells_the_architect_of_each_ca
     // The engine starts again: the end stands for what stood before, and is kept apart as the driver opens.
     h.restart();
     assert_eq!(told(&h, ours), std::slice::from_ref(&first), "opened again");
-    // Reopened, the item is paused, and could start: the slot free is told, as what followed from the reopening.
     h.changes_by(vec![(a, Asked::Reopen)], "It is needed after all.", &Actor::Owner);
-    let free = free_slot(1, a, "a");
-    assert_eq!(told(&h, ours), [first.clone(), free.clone()], "a reopening is no entry");
+    assert_eq!(told(&h, ours), std::slice::from_ref(&first), "a reopening is no entry");
     h.changes_by(vec![(a, Asked::Cancel)], "Not needed again.", &Actor::Owner);
     let second = cancelled(a, "a", "the owner", "Not needed again.");
-    assert_eq!(told(&h, ours), [first, free, second]);
+    assert_eq!(told(&h, ours), [first, second]);
 }
 
 // The architect cancels an item of its own project: it is told nothing of it, then or at a later call of another,
@@ -263,32 +267,6 @@ fn the_architects_own_cancel_tells_it_nothing() {
     assert_eq!(told(&h, ours), Vec::<String>::new(), "a later call tells it nothing");
 }
 
-// An item paused to wait for another, which the owner then cancels: the architect is told of the cancel and that the
-// pause is over. The end makes the waiting item a new candidate while a slot is free, so that is told once too.
-// Fails where the pause over or the new opportunity is lost or repeated.
-#[test]
-fn a_pause_over_tells_the_architect_once() {
-    let mut h = harness(SLOTS);
-    let (top, ours, by) = architect(&mut h);
-    let (b, _) = h.add_by(under(top, "b", "plain"), &by);
-    let waiting = NewItem {
-        waits_for: vec![b],
-        why: Some("It waits for b.".to_string()),
-        ..under(top, "c", "plain")
-    };
-    let (c, _) = h.add_by(waiting, &by);
-    h.changes_by(vec![(b, Asked::Cancel)], "Done another way.", &Actor::Owner);
-    let over = format!("Every item the pause of {c} \"c\" waited for has merged or was cancelled: {b} \"b\".");
-    let wanted = [
-        cancelled(b, "b", "the owner", "Done another way."),
-        over,
-        free_slot(1, c, "c"),
-    ];
-    assert_eq!(told(&h, ours), wanted);
-    h.outside("main", "Main is at 2.");
-    assert_eq!(told(&h, ours), wanted, "told once");
-}
-
 // A work of the project reaches the limit of its returns, where its run waits for the owner to let it go on: the
 // architect is told once, naming the item and the cell, and not again while the work waits or as it goes on. Fails
 // where the stop is not told, or is told again at another call.
@@ -298,7 +276,7 @@ fn a_work_that_reaches_a_limit_tells_the_architect_once() {
     let (top, ours, by) = architect(&mut h);
     let (a, wa) = h.add_by(under(top, "a", "plain"), &by);
     h.on(wa, wrote("request", Outsider::Person, None));
-    h.on_by(wa, Event::Resumed, &by);
+    h.open(a);
     assert_eq!(told(&h, ours), Vec::<String>::new(), "nothing is at a limit yet");
     let limit = h.at_limit(wa);
     let stop = format!("{a} \"a\" waits at the limit of write.");
@@ -322,7 +300,7 @@ fn a_question_asked_tells_the_architect_and_the_split_question_says_so() {
     let mut h = harness(SLOTS);
     let (top, ours, by) = architect(&mut h);
     let (a, wa) = h.add_by(under(top, "a", "asking"), &by);
-    h.on_by(wa, Event::Resumed, &by);
+    h.open(a);
     let mut came = hands_in(&[("text", None)]);
     came.said.questions = vec![question("scope", false), question("split", true)];
     h.returns(wa, came);
@@ -374,6 +352,7 @@ fn compile_architect(source: &Source) -> flow::Compiled {
             "owner_waits",
             "session",
             "start",
+            "running",
             "talks",
             "tree",
             "conversation",
@@ -442,7 +421,7 @@ fn was_told_wait(h: &H, ours: WorkNumber, item: ItemNumber, detail: &str) {
     );
 }
 
-fn waits_on_owner(h: &H, work: WorkNumber) -> Vec<driver::owner::Waiting> {
+pub(super) fn waits_on_owner(h: &H, work: WorkNumber) -> Vec<driver::owner::Waiting> {
     let driver = h.d();
     let at = driver.at_once();
     let view = driver.view_at(work, &at).expect("the work is shown");
@@ -975,9 +954,7 @@ fn a_report_repeated_in_a_later_run_reaches_the_architect_once_per_work() {
     let (mut h, top, ours) = with_project_architect();
     let report = "The reader accepts a truncated file.";
     for title in ["the first reporter", "the second reporter"] {
-        let (item, work) = h.add(under(top, title, "judged"));
-        h.on(work, wrote("request", Outsider::Person, None));
-        h.let_on(work);
+        let (item, work) = h.add(requested(top, title, "judged"));
         let (writer, _, _, _) = h.round(work);
         let mut draft = hands_in(&[("text", None)]);
         draft.said.observations = vec![report.into()];
@@ -1002,9 +979,7 @@ fn a_report_repeated_in_a_later_run_reaches_the_architect_once_per_work() {
 fn a_work_with_old_duplicate_rows_tells_its_architect_only_the_new_report_after_restart() {
     let (mut h, top, ours) = with_project_architect();
     let title = "a work with old observations";
-    let (item, work) = h.add(under(top, title, "judged"));
-    h.on(work, wrote("request", Outsider::Person, None));
-    h.let_on(work);
+    let (item, work) = h.add(requested(top, title, "judged"));
     let (writer, _, _, _) = h.round(work);
     let repeated = "The reader accepts a truncated file.";
     let new = "The reader drops the last record.";
@@ -1136,9 +1111,7 @@ fn a_run_at_its_return_limit_runs_the_architect_without_gathering() {
 #[test]
 fn consecutive_send_backs_wake_the_architect_without_gathering() {
     let (mut h, top, ours) = with_project_architect();
-    let (item, work) = h.add(under(top, "a cell sent back by its judge", "judged"));
-    h.on(work, wrote("request", Outsider::Person, None));
-    h.let_on(work);
+    let (item, work) = h.add(requested(top, "a cell sent back by its judge", "judged"));
     h.set_architect_answers(true);
     h.hands_in(ours, &[]);
     let mut todos = Vec::new();
@@ -1232,7 +1205,10 @@ fn a_cell_limit_is_cleared_by_its_own_release_after_another_cells_release() {
     assert!(matches!(status(&h), driver::OwnerWaitStatus::Waiting(_)));
 
     h.checking = true;
-    h.set_slots(0);
+    // The item is put on hold, so that no round of the work begins as a cell is let go: each wait stands as the walk
+    // says it.
+    let hold = store::ItemChange::Hold(Some("Held while its limits are looked at.".to_string()));
+    assert!(h.change(item, hold).0);
     h.on(work, wrote("revise", Outsider::Person, Some("no")));
     h.on(work, Event::LetGo { cell: "write".into() });
     assert!(matches!(status(&h), driver::OwnerWaitStatus::Undetermined(_)));
@@ -1359,7 +1335,6 @@ fn an_engine_pause_of_one_work_runs_the_architect_without_gathering() {
             why: Some("The round failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
     );
     assert!(
@@ -1369,16 +1344,6 @@ fn an_engine_pause_of_one_work_runs_the_architect_without_gathering() {
     );
     assert_eq!(rounds(&todos), [(ours, "K1".to_string(), 1)]);
     was_told_wait(&h, ours, item, "paused");
-}
-
-fn engine_pause(why: &str) -> Event {
-    Event::Paused {
-        by: Pauser::Engine,
-        why: Some(why.to_string()),
-        waits_for: Vec::new(),
-        batch: None,
-        waits_on_owner: false,
-    }
 }
 
 /// A project architect that answers, told of a work the engine paused while its round was under way, as it does when the
@@ -2004,17 +1969,16 @@ fn an_approval_for_an_earlier_cell_cannot_clear_the_delivered_wait_at_a_later_ce
     ));
 }
 
-// A work with two questions has one answered, so that its cell runs; a person pauses the work and the cell's round is
-// sent back, the pause holding the next; the work is let on and hands in. The question that stands again is the same
-// wait and is not told again, though the work waited for no one while its cell ran and for the one who lifts the pause
-// in between. Fails where the architect is told of the question a second time.
+// A work with two questions has one answered, so that its cell runs; the owner puts the item on hold and the cell's
+// round is sent back, the hold holding the next; the hold is lifted and the work hands in. The question that stands
+// again is the same wait and is not told again, though the work waited for no one while its cell ran and while it was
+// held. Fails where the architect is told of the question a second time.
 #[test]
-fn a_question_that_stands_again_after_a_person_paused_the_work_is_not_told_again() {
+fn a_question_that_stands_again_after_the_item_was_held_is_not_told_again() {
     let (mut h, top, ours) = with_project_architect();
     h.set_architect_answers(true);
     h.hands_in(ours, &[]);
-    let (_, work) = h.add(under(top, "Two decisions for the owner", "asking"));
-    h.let_on(work);
+    let (item, work) = h.add(under(top, "Two decisions for the owner", "asking"));
     let mut came = hands_in(&[("text", None)]);
     came.said.questions = vec![question("scope", true), question("timing", true)];
     h.returns(work, came);
@@ -2039,23 +2003,18 @@ fn a_question_that_stands_again_after_a_person_paused_the_work_is_not_told_again
             why: None,
         },
     );
-    h.on(
-        work,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
+    assert!(
+        h.change(item, store::ItemChange::Hold(Some("Held a while.".to_string())))
+            .0
     );
     h.returns(work, writes_unasked("text"));
     assert!(
         matches!(h.decision(work), Decision::GoOn { .. }),
-        "the pause holds the sent-back round: {:?}",
+        "the hold holds the sent-back round: {:?}",
         h.decision(work)
     );
-    h.let_on(work);
+    assert_eq!(h.d().held(work), Some(decide::Holder::Stopped));
+    assert!(h.change(item, store::ItemChange::Hold(None)).0);
     h.hands_in(work, &[]);
     assert_eq!(waits_on_owner(&h, work).len(), 1, "the other question stands");
     assert_eq!(
@@ -2136,6 +2095,10 @@ fn a_batch_reopen_reads_the_limits_of_the_flow_it_reopens_on() {
     assert_eq!(h.d().work(work).unwrap().work.flows.len(), 2);
     let (_, release) = h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");
     h.released(release);
+    // Its round under way, which began as it was added under the root that runs, ends as it was stopped, and the work
+    // lets go of what it held.
+    let stopped = h.stops(work);
+    h.released(stopped);
     stop_with_the_works_going_on(&mut h);
     h.install(vec![
         architect,
@@ -2244,6 +2207,7 @@ fn short_gated(gate: &[(&str, &str)]) -> flow::Compiled {
         ("blocks/merged.toml", "shown = true\n"),
         START_BLOCK,
         DEPENDENCIES_BLOCK,
+        RUNNING_BLOCK,
     ];
     let parts: Vec<(&str, &str)> = parts.iter().chain(gate).copied().collect();
     let draft = r#"
@@ -2282,9 +2246,15 @@ fn moving_a_work_to_a_flow_that_waits_on_the_owner_tells_the_existing_architect_
         project: "two".to_string(),
         ..new_item("an unfinished dependency", &[], "plain")
     });
-    let (item, work) = h.add(under(top, "a work that will need approval", "short"));
-    assert!(h.change(item, store::ItemChange::DependsOn(dependency)).0);
-    h.let_on(work);
+    // On hold, it begins nothing though the item that depends on it runs.
+    assert!(
+        h.change(dependency, store::ItemChange::Hold(Some("Not yet.".to_string())))
+            .0
+    );
+    let (item, work) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("a work that will need approval", &[dependency], "short")
+    });
     assert_eq!(h.decision(work), waits_for_dependencies("draft"));
     assert!(waits_on_owner(&h, work).is_empty());
     assert!(entries(&h, ours, "owner_waits").is_empty());
@@ -2301,645 +2271,6 @@ fn moving_a_work_to_a_flow_that_waits_on_the_owner_tells_the_existing_architect_
     stop_with_the_works_going_on(&mut h);
     assert!(h.install(upgraded()).is_empty());
     assert_eq!(entries(&h, ours, "owner_waits").len(), 1);
-}
-
-// With one slot, taken by a work's round, and an item that could start: the architect is told once the slot comes
-// free, as the round's cell hands on to the merge, which takes none, and then that the work merged. Fails where the
-// slot come free is not told, is told again while it stays free, or counts an owner hold under a later pause.
-#[test]
-fn a_slot_come_free_while_an_item_could_start_tells_the_architect() {
-    let mut h = harness(1);
-    let (top, ours, by) = architect(&mut h);
-    let (a, wa) = h.add_by(under(top, "a", "plain"), &by);
-    h.on_by(wa, Event::Resumed, &by);
-    let (_, held) = h.add_by(
-        NewItem {
-            why: Some("The owner chooses the account.".to_string()),
-            waits_on_owner: true,
-            ..under(top, "owner decision", "plain")
-        },
-        &by,
-    );
-    h.on_by(
-        held,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("Leave it paused for now.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-        &by,
-    );
-    let (b, _) = h.add_by(under(top, "b", "plain"), &by);
-    assert_eq!(told(&h, ours), Vec::<String>::new(), "the slot is taken");
-    h.through(wa);
-    let free = free_slot(1, b, "b");
-    assert_eq!(told(&h, ours), [free, ended(a, "a", "Merge")]);
-}
-
-/// A project with one slot, a work using it, and another item that could be let on.
-fn busy_slot(db: Db) -> (H, WorkNumber, WorkNumber) {
-    let mut h = H::with_db(db, vec![project_architect(true), plain()], slots_of(1), None);
-    let (top, ours) = start_architect(&mut h);
-    let by = Actor::Architect {
-        project: PROJECT.to_string(),
-        work: ours.0,
-        run: RunId(1),
-        call: HaltId(1),
-    };
-    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
-    h.let_on(busy);
-    h.add(under(top, "candidate", "plain"));
-    (h, ours, busy)
-}
-
-fn slot_entries(h: &H, ours: WorkNumber) -> Vec<String> {
-    told(h, ours)
-        .into_iter()
-        .filter(|entry| entry.starts_with("The project has a free slot"))
-        .collect()
-}
-
-fn frees_the_slot(h: &mut H, busy: WorkNumber) -> HaltId {
-    let todos = h.returns(busy, Came::asks(vec![tool("ci")]));
-    todos
-        .iter()
-        .find_map(|todo| match &todo.effect {
-            Effect::Halt { halt, .. } if todo.work == busy => Some(*halt),
-            _ => None,
-        })
-        .expect("the work's tool call")
-}
-
-fn deliver_slot_entries(h: &mut H, ours: WorkNumber) {
-    let after = Time(h.clock + 10 * 60 * 1000);
-    assert_eq!(rounds(&h.tick(after, None)), [(ours, "K1".to_string(), 1)]);
-}
-
-// The same work could be let on at both openings before delivery. Acknowledging the first notice while the slot
-// stays free must leave one notice, even though the other work freed the slot twice.
-#[test]
-fn the_same_item_with_a_free_slot_needs_only_one_pending_notice() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let call = frees_the_slot(&mut h, busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-    h.answer(busy, call);
-    assert_eq!(h.d().slots()[PROJECT].taken, 1);
-    let next = frees_the_slot(&mut h, busy);
-    h.answer(busy, next);
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1, "still gathering the first notice");
-    deliver_slot_entries(&mut h, ours);
-    deals_with_everything(&mut h, ours);
-    assert_eq!(slot_entries(&h, ours).len(), 1, "no reopening followed delivery");
-}
-
-// The architect saw the first notice, then missed a reopening before it acknowledged the notice. The reopening
-// survives a restart and is told once, after acknowledgment.
-#[test]
-fn a_slot_reopened_after_delivery_is_told_after_acknowledgment_even_across_restart() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let call = frees_the_slot(&mut h, busy);
-    deliver_slot_entries(&mut h, ours);
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-
-    h.answer(busy, call);
-    assert_eq!(h.d().slots()[PROJECT].taken, 1);
-    let next = frees_the_slot(&mut h, busy);
-    h.answer(busy, next);
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1, "the first notice is pending");
-
-    stop_with_the_works_going_on(&mut h);
-    h.reopen_with_the_works_going_on();
-    assert_eq!(
-        slot_entries(&h, ours).len(),
-        1,
-        "opening the driver is not acknowledgment"
-    );
-    deals_with_everything(&mut h, ours);
-    assert_eq!(slot_entries(&h, ours).len(), 2, "the slot is still available");
-    stop_with_the_works_going_on(&mut h);
-    h.reopen_with_the_works_going_on();
-    assert_eq!(slot_entries(&h, ours).len(), 2, "the follow-up was kept");
-}
-
-// The architect guide starts the batch wait when the follow-up is written, even when the opening was earlier.
-#[test]
-fn the_slot_follow_up_is_gathered_from_acknowledgment_time() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let first = frees_the_slot(&mut h, busy);
-    deliver_slot_entries(&mut h, ours);
-    let notice = told(&h, ours);
-    assert_eq!(notice.len(), 1);
-
-    h.answer(busy, first);
-    frees_the_slot(&mut h, busy);
-    let reopened = h.clock;
-    assert_eq!(told(&h, ours), notice, "the opening itself writes nothing");
-    assert!(rounds(&h.tick(Time(reopened + 60_000), None)).is_empty());
-    assert!(rounds(&deals_with_everything(&mut h, ours)).is_empty());
-    let acknowledged = h.clock;
-    assert_eq!(told(&h, ours), [notice[0].clone(), notice[0].clone()]);
-
-    let wait = 10 * 60 * 1000;
-    assert!(rounds(&h.tick(Time(reopened + wait), None)).is_empty());
-    assert_eq!(
-        rounds(&h.tick(Time(acknowledged + wait), None)),
-        [(ours, "K1".to_string(), 1)]
-    );
-}
-
-// Only the installed flow's inputs can reach a cell. A notice in a retired datum cannot cover the next opening.
-#[test]
-fn a_slot_notice_in_a_retired_datum_does_not_cover_a_new_opening() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let first = frees_the_slot(&mut h, busy);
-    let notice = told(&h, ours);
-    assert_eq!(notice.len(), 1);
-    h.answer(busy, first);
-    assert_eq!(h.d().slots()[PROJECT].taken, 1);
-
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/architect");
-    let mut source = flow::read(&dir).expect("the architect's flow is read");
-    source.flow = source.flow.replace("\"happened\"", "\"project_events\"");
-    let k1 = source.cells.get_mut("K1").expect("K1 has a file");
-    *k1 = k1.replace("happened", "project_events");
-    let datum = source.files.remove("../data/happened.toml").expect("the old datum");
-    source.files.insert("../data/project_events.toml".to_string(), datum);
-
-    stop_with_the_works_going_on(&mut h);
-    h.install(vec![compile_architect(&source), plain()]);
-    assert!(
-        entries(&h, ours, "project_events").is_empty(),
-        "the project is still full"
-    );
-    frees_the_slot(&mut h, busy);
-    assert_eq!(
-        entries(&h, ours, "project_events"),
-        notice,
-        "the installed flow's watcher can receive the opening"
-    );
-}
-
-// A new notice supersedes the old follow-up: the old notice is the only one acknowledged, and the candidates returning
-// to the old notice's list does not bring the old follow-up back.
-#[test]
-fn a_new_slot_notice_supersedes_a_deferred_opening() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let call = frees_the_slot(&mut h, busy);
-    deliver_slot_entries(&mut h, ours);
-    let (old_run, cell, ..) = h.round(ours);
-    let old_notice = h.reader.latest_slot_notice(ours).unwrap().unwrap().version;
-
-    h.answer(busy, call);
-    h.through(busy);
-    assert!(h.reader.latest_slot_notice(ours).unwrap().unwrap().deferred);
-    let before = slot_entries(&h, ours);
-    assert_eq!(before.len(), 1);
-
-    let top = h.d().work(ours).unwrap().head.item;
-    let (extra, _) = h.add(under(top, "another candidate", "plain"));
-    let changed = slot_entries(&h, ours);
-    assert_eq!(changed.len(), 2, "the new candidate writes a notice");
-    h.changes_by(vec![(extra, Asked::Cancel)], "It is no longer needed.", &Actor::Owner);
-    assert_eq!(
-        slot_entries(&h, ours),
-        changed,
-        "the list is the old one again and writes no notice"
-    );
-
-    stop_with_the_works_going_on(&mut h);
-    h.reopen_with_the_works_going_on();
-    assert_eq!(h.round(ours).0, old_run);
-    assert_eq!(slot_entries(&h, ours), changed, "restart adds no notice");
-    deals_with_everything(&mut h, ours);
-    let stored = h.reader.load(ours).expect("the architect's work reloads");
-    let consumed = decide::view::consumed_version(&stored.records, &cell.as_str().into(), &block("happened"));
-    assert_eq!(consumed, Some(old_notice), "only the old notice was acknowledged");
-    assert_eq!(slot_entries(&h, ours), changed, "the old follow-up was superseded");
-}
-
-// A candidate the last notice held, lost while the slot stays free and back, gives the architect nothing new. Fails
-// where the loss or the return writes a notice.
-#[test]
-fn a_told_candidate_lost_and_back_writes_no_second_notice() {
-    let mut h = harness(2);
-    let (top, ours, by) = architect(&mut h);
-    let (blocker, blocking) = h.add_by(under(top, "blocker", "plain"), &by);
-    h.let_on(blocking);
-    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
-    h.let_on(busy);
-    h.add_by(under(top, "first", "plain"), &by);
-    let (second, _) = h.add_by(under(top, "second", "plain"), &by);
-    h.through(busy);
-    let told = slot_entries(&h, ours);
-    assert_eq!(told.len(), 1);
-
-    h.changes_by(
-        vec![(second, Asked::Item(store::ItemChange::DependsOn(blocker)))],
-        "It waits for the blocker.",
-        &Actor::Owner,
-    );
-    assert_eq!(slot_entries(&h, ours), told, "a candidate gone is no notice");
-    h.changes_by(
-        vec![(second, Asked::Item(store::ItemChange::NoLongerDependsOn(blocker)))],
-        "It no longer waits for the blocker.",
-        &Actor::Owner,
-    );
-    assert_eq!(
-        slot_entries(&h, ours),
-        told,
-        "a candidate the notice held, back, is no notice"
-    );
-}
-
-/// A project of two slots, one held by a running blocker, and one candidate besides `others` more: the architect is
-/// told, and acknowledges. Then the candidate depends on the blocker, which it is no candidate for, and no longer does.
-fn lost_and_back_after_acknowledgment(others: usize) {
-    let mut h = H::with_slots(vec![project_architect(true), plain()], 2);
-    let (top, ours) = start_architect(&mut h);
-    let (blocker, blocking) = h.add(under(top, "blocker", "plain"));
-    h.let_on(blocking);
-    let (candidate, _) = h.add(under(top, "candidate", "plain"));
-    for n in 0..others {
-        h.add(under(top, &format!("other candidate {n}"), "plain"));
-    }
-    deliver_slot_entries(&mut h, ours);
-    deals_with_everything(&mut h, ours);
-    let told = slot_entries(&h, ours);
-    assert!(!told.is_empty(), "the architect was told");
-
-    h.changes_by(
-        vec![(candidate, Asked::Item(store::ItemChange::DependsOn(blocker)))],
-        "It waits for the blocker.",
-        &Actor::Owner,
-    );
-    assert_eq!(slot_entries(&h, ours), told, "a candidate gone is no notice");
-    h.changes_by(
-        vec![(candidate, Asked::Item(store::ItemChange::NoLongerDependsOn(blocker)))],
-        "It no longer waits for the blocker.",
-        &Actor::Owner,
-    );
-    assert_eq!(
-        slot_entries(&h, ours),
-        told,
-        "a candidate the acknowledged notice held, back, is no notice"
-    );
-}
-
-// The notice is acknowledged, and one of two candidates it held is lost and back: nothing is new. Fails where an
-// acknowledged notice lets any change of the list write.
-#[test]
-fn a_candidate_of_an_acknowledged_notice_lost_and_back_writes_no_notice() {
-    lost_and_back_after_acknowledgment(1);
-}
-
-// The only candidate of an acknowledged notice is lost and back: the project had nothing to let on, which is not full.
-// Fails where a project with no candidate before it is read as full.
-#[test]
-fn the_only_candidate_of_an_acknowledged_notice_lost_and_back_writes_no_notice() {
-    lost_and_back_after_acknowledgment(0);
-}
-
-// While the project is full a candidate of the pending notice is lost. The reopening has no candidate the notice
-// lacked and no more usable slots, so it stays with the pending notice and is told once at acknowledgment. Fails
-// where the reopening writes a notice of its own.
-#[test]
-fn a_candidate_lost_while_full_leaves_the_reopening_to_the_pending_notice() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let top = h.d().work(ours).unwrap().head.item;
-    let (extra, _) = h.add(under(top, "another candidate", "plain"));
-    let call = frees_the_slot(&mut h, busy);
-    deliver_slot_entries(&mut h, ours);
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-
-    h.answer(busy, call);
-    assert_eq!(h.d().slots()[PROJECT].taken, 1);
-    h.changes_by(vec![(extra, Asked::Cancel)], "It is no longer needed.", &Actor::Owner);
-    let next = frees_the_slot(&mut h, busy);
-    assert_eq!(
-        slot_entries(&h, ours).len(),
-        1,
-        "the reopening shares the pending notice"
-    );
-    h.answer(busy, next);
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1, "the first notice is still pending");
-
-    deals_with_everything(&mut h, ours);
-    assert_eq!(
-        slot_entries(&h, ours).len(),
-        2,
-        "the follow-up is told at acknowledgment"
-    );
-}
-
-#[test]
-fn a_failed_slot_notice_save_keeps_neither_the_acknowledgment_nor_its_follow_up() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let call = frees_the_slot(&mut h, busy);
-    deliver_slot_entries(&mut h, ours);
-    h.answer(busy, call);
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-
-    stop_with_the_works_going_on(&mut h);
-    let (run, ..) = h.round(ours);
-    let came = Came::works(vec![block("happened")], Vec::new());
-    let spent = h.spent();
-    let returned = Event::Returned { run, came, spent };
-    h.arm(Plan::Fail {
-        op: Some(Op::SlotNotice),
-        n: 1,
-        on: true,
-    });
-    let now = h.now();
-    assert!(matches!(
-        h.try_on(now, ours, returned.clone()),
-        Outcome::Stopped { kept: false }
-    ));
-    assert_eq!(
-        h.reader.latest_slot_notice(ours).unwrap().map(|notice| notice.deferred),
-        Some(true)
-    );
-    h.reopen_with_the_works_going_on();
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-    h.on(ours, returned);
-    assert_eq!(slot_entries(&h, ours).len(), 2);
-}
-
-#[test]
-fn acknowledging_the_old_slot_notice_while_full_leaves_the_next_opening_to_be_told() {
-    let (mut h, ours, busy) = busy_slot(Db::new());
-    let first = frees_the_slot(&mut h, busy);
-    deliver_slot_entries(&mut h, ours);
-    h.answer(busy, first);
-    let second = frees_the_slot(&mut h, busy);
-    h.answer(busy, second);
-    assert_eq!(h.d().slots()[PROJECT].taken, 1);
-
-    deals_with_everything(&mut h, ours);
-    assert_eq!(slot_entries(&h, ours).len(), 1, "the slot is no longer available");
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 2, "the next opening is told");
-}
-
-// More usable slots with the same candidates give the architect nothing new to let on, so no notice is written for
-// them, while another is pending. Fails where the rise from one to two slots writes a notice.
-#[test]
-fn usable_slots_increasing_without_filling_the_project_tell_nothing() {
-    let mut h = H::with_slots(vec![project_architect(true), plain()], 1);
-    let (top, ours) = start_architect(&mut h);
-    h.add(under(top, "first", "plain"));
-    h.add(under(top, "second", "plain"));
-    h.set_slots(2);
-    deliver_slot_entries(&mut h, ours);
-    let before = slot_entries(&h, ours).len();
-
-    h.set_slots(1);
-    assert_eq!(slot_entries(&h, ours).len(), before);
-    h.set_slots(2);
-    assert_eq!(
-        slot_entries(&h, ours).len(),
-        before,
-        "the project can again use two slots, for the candidates it was told of"
-    );
-}
-
-#[test]
-fn a_run_waiting_for_a_lost_look_result_has_not_received_the_slot_notice() {
-    let mut db = Db::new();
-    db.results_not_kept.insert("look".to_string());
-    let (mut h, ours, busy) = busy_slot(db);
-    h.set_architect_answers(true);
-    let asks = h.returns(ours, Came::asks(vec![tool("look")]));
-    let (look, asked) = asks
-        .iter()
-        .find_map(|todo| match &todo.effect {
-            Effect::Halt { halt, .. } if todo.work == ours => Some((*halt, todo.clone())),
-            _ => None,
-        })
-        .expect("the architect asked to look");
-    h.on(
-        ours,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("Wait for the owner to let it on.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    h.answer(ours, look);
-    let busy_call = frees_the_slot(&mut h, busy);
-    h.answer(busy, busy_call);
-    stop_with_the_works_going_on(&mut h);
-    h.reopen_with_the_works_going_on();
-
-    let stored = h.reader.load(ours).expect("the architect's work reloads");
-    assert!(stored.records.done_at(look).is_some(), "the first answer was recorded");
-    assert!(!stored.results.contains_key(&look), "its text was lost at restart");
-    assert_eq!(h.let_on(ours), [asked], "only the same call is reissued");
-    let kept = h.d().work(ours).unwrap();
-    let start = kept.work.records.started.last().unwrap();
-    let version = start.basis[&block("happened")].expect("the run includes the notice");
-    assert!(kept.work.contents[&(block("happened"), version)].starts_with("The project has a free slot"));
-    assert_eq!(
-        kept.work.records.rounds_of(start.run).0,
-        0,
-        "the round is still waiting"
-    );
-
-    let reopened = h.set_slots(2);
-    assert!(
-        rounds(&reopened).is_empty(),
-        "the architect still waits for the look result"
-    );
-    assert_eq!(h.d().slots()[PROJECT].taken, 1);
-    let notice = h.reader.latest_slot_notice(ours).unwrap().unwrap();
-    assert!(!notice.deferred, "the first notice has not reached a round");
-    let ready = h.on(
-        ours,
-        Event::Done {
-            halt: look,
-            result: "New startable list.".to_string(),
-        },
-    );
-    assert_eq!(rounds(&ready), [(ours, "K1".to_string(), 1)]);
-    let Effect::Round { cell, given, .. } = &ready[0].effect else {
-        panic!("the architect's first round was expected");
-    };
-    assert_eq!(given, &Given::Results(vec![look]));
-    let kept = h.d().work(ours).expect("the architect's work is held");
-    assert_eq!(kept.work.result_text(look).as_deref(), Some("New startable list."));
-    let consumed = |h: &H| {
-        let stored = h.reader.load(ours).expect("the architect's work reloads");
-        decide::view::consumed_version(&stored.records, cell, &block("happened"))
-    };
-    assert!(
-        consumed(&h).is_none_or(|seen| seen < version),
-        "the round has not acknowledged the notice yet"
-    );
-    h.returns(ours, Came::works(vec![block("happened")], Vec::new()));
-    assert_eq!(consumed(&h), Some(version));
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-}
-
-#[test]
-fn an_unsaved_slot_notice_does_not_attach_to_an_earlier_project_entry() {
-    let mut h = harness(0);
-    let (top, ours, by) = architect(&mut h);
-    let (first, _) = h.add_by(under(top, "first", "plain"), &by);
-    h.add_by(under(top, "second", "plain"), &by);
-    let (cancel, _) = h.add_by(
-        NewItem {
-            depends_on: vec![first],
-            ..under(top, "cancelled", "plain")
-        },
-        &by,
-    );
-    h.changes_by(
-        vec![(cancel, Asked::Cancel)],
-        "There is no more work here.",
-        &Actor::Owner,
-    );
-    let before = told(&h, ours);
-    assert_eq!(before.len(), 1, "only the cancel is recorded");
-    h.arm(Plan::Diverge { n: 1 });
-    h.set_slots(1);
-    assert!(h.failed(), "the store refused the slot notice write");
-    assert_eq!(told(&h, ours), before);
-    assert!(
-        h.reader.latest_slot_notice(ours).unwrap().is_none(),
-        "the cancel is no slot notice"
-    );
-}
-
-#[test]
-fn changing_a_candidate_behind_the_first_is_told_while_the_slot_stays_free() {
-    let mut h = harness(2);
-    let (top, ours, by) = architect(&mut h);
-    let (blocker, blocking) = h.add_by(under(top, "blocker", "plain"), &by);
-    h.let_on(blocking);
-    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
-    h.let_on(busy);
-    let (first, _) = h.add_by(under(top, "first", "plain"), &by);
-    let (before, _) = h.add_by(under(top, "before", "plain"), &by);
-    let (after, _) = h.add_by(
-        NewItem {
-            depends_on: vec![blocker],
-            ..under(top, "after", "plain")
-        },
-        &by,
-    );
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-
-    h.changes_by(
-        vec![
-            (before, Asked::Item(store::ItemChange::DependsOn(blocker))),
-            (after, Asked::Item(store::ItemChange::NoLongerDependsOn(blocker))),
-        ],
-        "The dependency is for the earlier item.",
-        &Actor::Owner,
-    );
-    let notices = slot_entries(&h, ours);
-    let pair = free_slot(2, first, "first");
-    assert_eq!(
-        notices,
-        [pair.clone(), pair],
-        "a different pair can start while the slot stays free"
-    );
-}
-
-#[test]
-fn a_new_candidate_is_told_but_more_usable_slots_are_not() {
-    let mut h = harness(1);
-    let (top, ours, by) = architect(&mut h);
-    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
-    h.let_on(busy);
-    h.add_by(under(top, "first", "plain"), &by);
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-
-    h.add(under(top, "second", "plain"));
-    assert_eq!(slot_entries(&h, ours).len(), 2, "the candidate list grew");
-    h.set_slots(2);
-    assert_eq!(slot_entries(&h, ours).len(), 2, "the two candidates were told of");
-    h.set_slots(3);
-    assert_eq!(slot_entries(&h, ours).len(), 2, "more slots tell nothing new");
-}
-
-#[test]
-fn another_pause_of_the_same_candidate_is_told_while_the_slot_stays_free() {
-    let mut h = harness(1);
-    let (top, ours, by) = architect(&mut h);
-    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
-    h.let_on(busy);
-    let (_, candidate) = h.add_by(under(top, "candidate", "plain"), &by);
-    h.through(busy);
-    assert_eq!(slot_entries(&h, ours).len(), 1);
-
-    h.on(
-        candidate,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("The candidate can now be considered for a different project need.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    assert_eq!(slot_entries(&h, ours).len(), 2, "the release condition changed");
-}
-
-#[test]
-fn a_pause_for_the_owner_beneath_another_pause_is_no_slot_candidate() {
-    let mut h = harness(1);
-    let (top, ours, by) = architect(&mut h);
-    let (_, busy) = h.add_by(under(top, "busy", "plain"), &by);
-    h.let_on(busy);
-    let (_, held) = h.add_by(
-        NewItem {
-            why: Some("The owner decides whether to start.".to_string()),
-            waits_on_owner: true,
-            ..under(top, "held for the owner", "plain")
-        },
-        &by,
-    );
-    h.on(
-        held,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("It can wait until later.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
-    h.through(busy);
-    assert!(slot_entries(&h, ours).is_empty());
-}
-
-#[test]
-fn no_vacancy_notice_when_the_owner_alone_can_let_work_on() {
-    let mut h = harness(1);
-    let (top, ours, by) = architect(&mut h);
-    let (running, work) = h.add_by(under(top, "write the draft", "plain"), &by);
-    h.on_by(work, Event::Resumed, &by);
-    h.add_by(
-        NewItem {
-            why: Some("The owner decides whether to publish.".to_string()),
-            waits_on_owner: true,
-            ..under(top, "publish the draft", "plain")
-        },
-        &by,
-    );
-    assert!(told(&h, ours).is_empty(), "the slot is taken");
-    h.through(work);
-    assert_eq!(told(&h, ours), [ended(running, "write the draft", "Merge")]);
 }
 
 // A stop between what a call keeps and the entries it causes keeps neither: the owner's cancel is written, and the
@@ -3003,7 +2334,7 @@ fn opening_the_driver_again_tells_the_architect_nothing() {
     let mut h = harness(SLOTS);
     let (top, ours, by) = architect(&mut h);
     let (a, wa) = h.add_by(under(top, "a", "plain"), &by);
-    h.on_by(wa, Event::Resumed, &by);
+    h.open(a);
     h.through(wa);
     let (b, _) = h.add_by(under(top, "b", "plain"), &by);
     h.changes_by(vec![(b, Asked::Cancel)], "Done another way.", &Actor::Owner);
@@ -3265,34 +2596,6 @@ fn a_stop_after_a_batchs_write_keeps_neither_the_batch_nor_its_entries() {
     a_stop_in_a_batchs_call_keeps_nothing(plan, vec![Op::Add, Op::Change, Op::Save]);
 }
 
-// The architect cancels in a batch an item that another item's pause waits for, the owner having added both: the
-// architect is told that the pause is over and another item could use the free slot. The cancel itself is its own
-// act. Fails where the architect's own call loses either consequence or tells it of the cancel.
-#[test]
-fn the_architects_own_batch_tells_it_what_followed_from_its_acts() {
-    let mut h = H::with(vec![acting_keeper(), plain()]);
-    let (top, ours) = h.add(root(PROJECT));
-    let (b, _) = h.add(under(top, "b", "plain"));
-    let waiting = NewItem {
-        waits_for: vec![b],
-        why: Some("It waits for b.".to_string()),
-        ..under(top, "c", "plain")
-    };
-    let (c, _) = h.add(waiting);
-    h.let_on(ours);
-    let call = asks_a_batch(&mut h, ours);
-    let mut wanted = told(&h, ours);
-    let batched = h.act_batch(ours, call, "Done another way.", vec![cancelling(b)]);
-    assert!(batched.made(), "{batched:?}");
-    wanted.push(format!(
-        "Every item the pause of {c} \"c\" waited for has merged or was cancelled: {b} \"b\"."
-    ));
-    wanted.push(free_slot(1, c, "c"));
-    assert_eq!(told(&h, ours), wanted);
-    h.outside("main", "Main is at 2.");
-    assert_eq!(told(&h, ours), wanted, "a later call tells it again");
-}
-
 /// What the record of what happened of the work says, each entry in order, as this driver holds it.
 fn told_by(driver: &Driver, work: WorkNumber) -> Vec<String> {
     let kept = driver.work(work).expect("the work is there");
@@ -3399,21 +2702,16 @@ fn adding_a_root_reissues_a_query_once_when_two_notices_reach_the_architect() {
     else {
         panic!("the architect asked one query: {calls:?}");
     };
-    h.on(
-        ours,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
+    h.on(ours, engine_pause("A round of it failed."));
 
     // The result is held in memory. Inspect the driver's replay batches directly.
     h.checking = false;
     assert!(h.answer(ours, *halt).is_empty());
     assert!(h.reopen().is_empty());
+    assert!(
+        h.open_what_the_start_closed().is_empty(),
+        "the engine's pause holds the run"
+    );
     let now = h.now();
     let resumed = h
         .dm()
@@ -3935,6 +3233,98 @@ fn a_return_that_names_a_group_of_the_block_of_waits_is_sent_back_by_the_groups_
             .any(|name| name.as_str() == "owner_waits"),
         "the run dealt with the waits that stand: {finished:?}"
     );
+}
+
+/// An hour, in the milliseconds of the driver's clock.
+const HOUR: u64 = 3_600_000;
+
+/// The entry that tells the items on hold, as the repository's file of the record gives it, each item put on hold
+/// itself said as given.
+fn holds(said: &[String]) -> String {
+    format!(
+        "Items of the project are on hold; look again at whether each should stay so, as the policy stands: {}",
+        said.join(" ")
+    )
+}
+
+// The owner puts an item of the project on hold, and the item under it is on hold with it: the architect is told
+// nothing as they are put on hold, and as the next review of the holds begins, four hours on from the start of the
+// clock as its work has put no policy in force, it is told which item was put on hold, by whom and why, and which item
+// is on hold with it; the driver asks to be told that time. A policy put in force begins a review at once, and the next
+// one four hours after it. Once the hold is lifted, a review that begins tells nothing. Fails where the holds are told
+// as the item is put on hold, before or not at the review's time, not as a policy is put in force, or once no item is
+// on hold.
+#[test]
+fn the_items_on_hold_are_told_at_each_review_and_as_a_policy_is_put_in_force() {
+    let (mut h, top, ours) = with_project_architect();
+    let (a, _) = h.add(under(top, "a", "plain"));
+    let (b, _) = h.add(NewItem {
+        under: vec![a],
+        ..new_item("b", &[], "plain")
+    });
+    let reason = "Not before the release.";
+    let before = told(&h, ours).len();
+    h.change(a, store::ItemChange::Hold(Some(reason.to_string())));
+    assert_eq!(
+        told(&h, ours).len(),
+        before,
+        "nothing is told as the item is put on hold"
+    );
+    let review = Time((h.clock / (4 * HOUR) + 1) * (4 * HOUR));
+    h.tick(Time(review.0 - 1), None);
+    assert_eq!(told(&h, ours).len(), before, "no review has begun");
+    assert_eq!(
+        h.d().wake().map(|wake| wake.at),
+        Some(review),
+        "the driver asks to be told the time the review begins"
+    );
+    h.tick(review, None);
+    let said = holds(&[format!(
+        "{a} \"a\" was put on hold by the owner. Why: {reason} On hold with it, as only items on hold depend on them: \
+         {b} \"b\"."
+    )]);
+    assert_eq!(
+        told(&h, ours)[before..],
+        *std::slice::from_ref(&said),
+        "the review tells the holds"
+    );
+    // The architect, run by the entry once K1 has gathered it for ten minutes, as every entry of what happened is,
+    // asks for a change of the policy and drafts it; the owner says to follow the draft, and the engine puts it in force.
+    h.tick(Time(review.0 + 10 * 60 * 1000), None);
+    assert_eq!(h.round(ours).1, "K1", "the entry runs the architect");
+    h.hands_in(ours, &[("policy_change", None)]);
+    assert_eq!(h.round(ours).1, "P1");
+    h.hands_in(ours, &[("policy_draft", None)]);
+    let follow = Event::Answer {
+        question: "follow".to_string(),
+        version: 1,
+        option: 1,
+        why: None,
+    };
+    h.on(ours, follow);
+    assert_eq!(h.round(ours).1, "P2", "the owner's answer puts the draft in force");
+    h.hands_in(ours, &[("policy", None)]);
+    let in_force = h.clock;
+    assert_eq!(
+        told(&h, ours)[before..],
+        [said.clone(), said.clone()],
+        "a policy put in force begins a review"
+    );
+    h.tick(Time(in_force + 4 * HOUR - 1), None);
+    assert_eq!(
+        told(&h, ours).len(),
+        before + 2,
+        "the next review counts from the policy"
+    );
+    h.tick(Time(in_force + 4 * HOUR), None);
+    assert_eq!(
+        told(&h, ours)[before..],
+        [said.clone(), said.clone(), said],
+        "the next review"
+    );
+    h.change(a, store::ItemChange::Hold(None));
+    h.tick(Time(in_force + 8 * HOUR), None);
+    assert_eq!(told(&h, ours).len(), before + 3, "no item is on hold");
 }
 
 fn message_to_architect(h: &mut H, work: WorkNumber, text: &str) {

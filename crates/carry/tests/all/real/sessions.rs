@@ -1,8 +1,6 @@
 //! Rounds use the compaction override unless a line starts fresh at its own limit.
 //! A compaction is counted and adds only the tools' reminder.
 
-use service::Act;
-
 use crate::real::levels::{kept, kept_of, on, runs_of};
 use crate::real::{Call, Fake, On, Real, ended};
 
@@ -14,7 +12,7 @@ async fn a_round_ending_with_more_context_than_the_installations_number_has_its_
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(calls.len(), 3);
@@ -57,7 +55,7 @@ async fn a_line_without_a_session_limit_keeps_its_session_and_the_model_default(
         }
     });
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(calls.len(), 3);
@@ -85,7 +83,7 @@ async fn a_line_that_starts_fresh_defers_compaction_and_uses_its_own_limit() {
         }
     });
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(calls.len(), 3);
@@ -125,7 +123,7 @@ async fn a_compaction_within_a_round_is_counted_and_prints_only_the_tools_remind
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(calls[1].of("Build"), "{}", calls[1].stdin);
@@ -162,7 +160,7 @@ async fn a_run_waiting_as_its_line_begins_a_new_session_is_told_its_task_and_its
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.waited_question(work).is_some()).await;
     // The settings give level 1 another model while the build waits for the owner's answer: the engineer's line
     // begins a new session with its next round, and no cell runs for it.

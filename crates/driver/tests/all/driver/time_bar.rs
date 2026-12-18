@@ -71,8 +71,8 @@ fn work_writing(flow: &Compiled, writes: &[u64]) -> Work {
     work_paused_writing(flow, writes, None)
 }
 
-/// The same work, the owner pausing it and letting it on again at the two times `paused` gives, between 3000 and
-/// 6000, while the agents' wait holds its round back.
+/// The same work, the engine pausing it and the owner letting it on again at the two times `paused` gives, between
+/// 3000 and 6000, while the agents' wait holds its round back.
 fn work_paused_writing(flow: &Compiled, writes: &[u64], paused: Option<(u64, u64)>) -> Work {
     let mut work = Work::default();
     let wrote = |content: String| Event::Wrote {
@@ -119,14 +119,13 @@ fn work_paused_writing(flow: &Compiled, writes: &[u64], paused: Option<(u64, u64
     held(&mut work, 3000, Event::Resumed, Gate::Agents);
     if let Some((pause, let_on)) = paused {
         write_before(&mut work, pause);
-        let by_owner = Event::Paused {
-            by: decide::Pauser::Person,
-            why: None,
+        let by_engine = Event::Paused {
+            by: decide::Pauser::Engine,
+            why: Some("A round of another work failed.".to_string()),
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         };
-        held(&mut work, pause, by_owner, Gate::Agents);
+        held(&mut work, pause, by_engine, Gate::Agents);
         write_before(&mut work, let_on);
         held(&mut work, let_on, Event::Resumed, Gate::Agents);
     }
@@ -465,13 +464,13 @@ fn the_stretches_read_by_runs_are_what_reading_every_time_gives_whatever_holds_t
     }
 }
 
-// The owner's pause and letting on inside a wait for a slot, nothing of the work running between, cut the wait: the
-// work waits for a slot, is paused from 4000 to 4500, and waits for a slot again. Read at every time, the waits are a
-// slot, the pause and a slot; read by runs, the pause and the letting on break the run, though the same wait stands
-// on both sides. Fails where the work's own pauses break no run, so that the wait is one run whose two ends are alike,
-// filled as a wait for a slot.
+// The engine's pause and the owner's letting on inside a wait for a slot, nothing of the work running between, cut the
+// wait: the work waits for a slot, is paused from 4000 to 4500, and waits for a slot again. Read at every time, the
+// waits are a slot, the owner, who lets on what the engine paused, and a slot; read by runs, the pause and the letting
+// on break the run, though the same wait stands on both sides. Fails where the work's own pauses break no run, so that
+// the wait is one run whose two ends are alike, filled as a wait for a slot.
 #[test]
-fn the_owners_pause_inside_a_wait_for_a_slot_breaks_the_run_read_by_runs() {
+fn the_engines_pause_inside_a_wait_for_a_slot_breaks_the_run_read_by_runs() {
     let flow = flow();
     let work = work_paused_writing(&flow, &writes(), Some((4000, 4500)));
     let case = Case::bare();
@@ -487,7 +486,7 @@ fn the_owners_pause_inside_a_wait_for_a_slot_breaks_the_run_read_by_runs() {
         };
         assert_eq!(
             [went_at(3900), went_at(4200), went_at(4600)],
-            [Some(Went::Slot), Some(Went::Paused), Some(Went::Slot)],
+            [Some(Went::Slot), Some(Went::Owner), Some(Went::Slot)],
             "{expected:?}"
         );
         let mut by_runs = case.waits(*kept);

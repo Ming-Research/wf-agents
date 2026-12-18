@@ -33,9 +33,6 @@ export type ShownWork = {
   paused: Pauser | null;
   /// Who paused it, where a person did and the engine kept who it was.
   pausedBy?: Actor | null;
-  /// The batch its pause was written in, where it is one of a press of Pause all or of the engine's pause as it started
-  /// again with works going on; whoever pressed it, the work's own switch lets it on.
-  batch?: number | null;
   cells: CellNow[];
   /// What it waits on the owner for, as the engine's one list of it says.
   waits: Wait[];
@@ -281,7 +278,9 @@ export function findItems(data: Items, query: string, most = 8): Item[] {
 /// The tree of the items that stand as one of `shown` stands, the items the owner follows however they stand, and what
 /// stands over them; each item the owner folded or unfolded in `folds` as he last chose, the others folded where neither
 /// they nor anything under them is open and nothing under them is followed. Given `project`, the tree of that project's
-/// items alone.
+/// items alone. The items under an item and the shadows beside it stand in its order of what it depends on, the first
+/// to be done first (`Item.order`, decision the-order-is-each-items-order-of-what-it-depends-on); of an item an engine
+/// too old to say its order gives, the items under it by number, then the shadows by number.
 export function shownTree(
   data: Items,
   shown: ReadonlySet<ItemStanding> = new Set(['open']),
@@ -337,15 +336,21 @@ export function shownTree(
       !started(w) &&
       // default: an item with no items under it has none.
       (under.get(id) ?? []).some((c) => keep(c) && !making.has(c));
+    // The place of each item it depends on in its order; none where the engine gives no order, every item then taking
+    // the same place and so standing by its number.
+    const placed = i?.order === undefined ? null : new Map(i.order.map((n, k) => [n, k]));
+    // default: an item the order does not hold, or of an item with no order, stands after those it holds.
+    const rank = (n: number): number => placed?.get(n) ?? Number.MAX_SAFE_INTEGER;
+    const byPlace = (a: number, b: number) => rank(a) - rank(b) || a - b;
     // default: an item with no items under it has none.
     const children = [...(under.get(id) ?? [])]
       .filter((c) => keep(c) && !making.has(c))
-      .sort((a, b) => a - b)
+      .sort(byPlace)
       .map(make);
     // default: an item with no shadows beside it has none.
     const shadows = [...(besides.get(id) ?? [])]
       .filter(keep)
-      .sort((a, b) => a - b)
+      .sort(byPlace)
       .map(shadow);
     const shown: Shown = {
       id,
@@ -370,8 +375,6 @@ export function shownTree(
               state: w.state,
               paused: w.paused,
               pausedBy: w.pausedBy,
-              // default: `batch` is an optional wire field: none when absent.
-              batch: w.batch ?? null,
               cells: w.cells,
               waits: waitsOf(w),
               // default: `from` is an optional wire field: none when absent.
@@ -399,7 +402,7 @@ export function shownTree(
       // A work whose flow never ends, which the engine gives a spend over the last 24 hours of, goes on for good: how long
       // it has gone on tells nothing, and its card writes that spend in its place.
       went: w !== undefined && !deliverable && !w.delivers && w.lately == null ? wentOf(w) : null,
-      children: [...children, ...shadows],
+      children: placed === null ? [...children, ...shadows] : [...children, ...shadows].sort((a, b) => byPlace(a.id, b.id)),
       fold:
         children.length + shadows.length === 0 ? null : foldOf(standing(id), children, shadows.length, folds.get(id)),
     };

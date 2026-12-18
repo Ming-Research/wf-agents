@@ -9,7 +9,7 @@ order = ["S1", "R0", "R1", "C1"]
 # The engine's own data this flow uses, each defined once in `../data/`; a datum each cell has its own of, in
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`, its lines in `lines/` and
 # its cells in `cells/`, one file each.
-data = ["start", "background", "dependencies", "asked", "tree"]
+data = ["start", "background", "dependencies", "running", "asked", "tree"]
 
 # What the item's card shows the owner of the work, in this order: the page shows what this names, and names no datum
 # of its own.

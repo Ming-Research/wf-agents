@@ -29,12 +29,9 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
         why: Some("Wait for the review.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     d.take(person);
     let paused = d.work.moments.last().expect("the pause has a moment").from;
-    d.take(Event::Resumed);
-    let resumed = d.work.moments.last().expect("the let-on has a moment").from;
     d.take(Event::Wrote {
         block: "request".into(),
         by: Outsider::Person,
@@ -48,9 +45,10 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
         why: Some("A round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     let engine = d.work.moments.last().expect("the engine's pause has a moment").from;
+    d.take(Event::Resumed);
+    let resumed = d.work.moments.last().expect("the let-on has a moment").from;
     d.work.acted.insert(paused, Acted::by(session("assistant")));
     d.work.acted.insert(
         wrote,
@@ -72,7 +70,7 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
             why: Some("The request left out the language.".to_string()),
         })
     );
-    // The owner's let-on, which no one is kept for, and the engine's pause have no maker.
+    // The let-on of the engine's pause, which no one is kept for, and the engine's pause have no maker.
     assert_eq!(at(resumed), None);
     assert_eq!(at(engine), None);
     let pauser = |place: Seq| {
@@ -97,33 +95,41 @@ fn what_a_person_did_to_a_work_is_read_back_with_who_did_it_and_what_the_engine_
     ));
 }
 
-// A pause that waits on the owner is read back as one, and a pause that does not is read back as none, each with its
-// reason: the work saved is the work loaded. Fails where whether a pause waits on the owner is left unkept, which a
-// work read back would then hold as a pause of no one's to decide.
+// A pause kept as waiting on the owner, from before the item's hold took the place of such pauses, is read back as
+// one, and a pause that does not as none, each with its reason: the work saved is the work loaded. Fails where whether
+// a pause waited on the owner is left unkept, which the history of an older work would then lose.
 #[test]
-fn a_pause_that_waits_on_the_owner_is_read_back_as_one_and_one_that_does_not_as_none() {
+fn a_pause_that_waited_on_the_owner_is_read_back_as_one_and_one_that_did_not_as_none() {
     let db = Db::new();
     let mut store = db.open();
     let work = first_work(&mut store);
-    let mut d = Driver::new();
-    for waits_on_owner in [true, false] {
-        d.take(Event::Paused {
+    let mut w = Work::default();
+    for (paused, waits_on_owner) in [(true, true), (false, false), (true, false), (false, false)] {
+        let at = w.tick();
+        w.records.push_pauses(decide::Pause {
+            paused,
+            at,
             by: Pauser::Person,
-            why: Some("Release it after the review?".to_string()),
+            why: paused.then(|| "Release it after the review?".to_string()),
             waits_for: Vec::new(),
             batch: None,
             waits_on_owner,
         });
-        d.take(Event::Resumed);
+        w.acted.insert(at, Acted::by(Actor::Owner));
+        w.moments.push(work::Moment {
+            from: at,
+            at: Time(10 * at.0),
+            launch: None,
+        });
     }
-    store.save(work, &d.work).expect("the work is saved");
+    store.save(work, &w).expect("the work is saved");
 
     let loaded = db.open().load(work).expect("the work loads");
     let pauses: Vec<(bool, bool)> = (loaded.records.pauses.iter())
         .map(|pause| (pause.paused, pause.waits_on_owner))
         .collect();
     assert_eq!(pauses, [(true, true), (false, false), (true, false), (false, false)]);
-    assert_eq!(loaded, d.work);
+    assert_eq!(loaded, w);
 }
 
 // Each change of an item is kept with who made it, one maker for the changes made together, and the item is read with

@@ -7,8 +7,7 @@ use decide::{BlockId, CellId, End, HaltId, Heard, Hindrance, Obstacle, Outsider,
 use flow::{Compiled, Kind};
 
 use work::{
-    Actor, Ask, Fill, Given, Halt, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took,
-    Why,
+    Ask, Fill, Given, Halt, Handed, Left, Measures, Question, RanOn, Reading, Said, Short, Spent, Time, Took, Why,
 };
 
 use crate::remark::NoRemark;
@@ -56,10 +55,11 @@ pub enum Event {
         waits_for: Vec<u64>,
         /// The batch the pause is one of, where it is a pause of every work going on ([`decide::Pause::batch`]).
         batch: Option<u64>,
-        /// Whether the pause waits on the owner ([`decide::Pause::waits_on_owner`]). A person's pause only, and one that
-        /// says why: any other is refused ([`Refused::NoReasonForTheOwner`]).
-        waits_on_owner: bool,
     },
+    /// The driver gave the work a slot of its project (`holds`), which it holds from then on whatever it waits for, or
+    /// took back the one it held, as its item came to be on hold or out of the running scope, or it came to wait for
+    /// items. What says what the work holds already adds nothing, and a work that has ended is given and taken nothing.
+    SlotHeld { holds: bool },
     /// The work's item came to be followed: by the command line as it was added (`added`), or because someone asked,
     /// who may say why. One already followed adds nothing. A work that has ended takes it too.
     Followed { added: bool, why: Option<String> },
@@ -86,24 +86,16 @@ pub enum Event {
         after: u64,
         text: String,
     },
-    /// The architect puts a choice to the owner in the item's talk.
+    /// The architect puts a choice to the owner in the item's talk: one that asks whether the item, on hold, is to
+    /// start among the rest, the driver having held it to that ([`work::talk::ItemQuestion::controls_start`]).
     AskedInTalk { question: work::talk::ItemQuestion },
-    /// Asks a question that controls start or takes over an exact marked request, preserving its pause.
-    AskedAtPause {
-        question: work::talk::ItemQuestion,
-        replaces: Option<Seq>,
-        by: Actor,
-    },
-    /// The owner chooses an option of this exact question version.
+    /// The owner chooses an option of this exact question version: the work keeps the choice, and is cancelled where
+    /// the option does that ([`work::talk::ChoiceAction::Cancel`]); what it does to the item's hold the driver does.
     AnsweredInTalk { message: u64, version: u64, option: u64 },
     /// The work was let on again. Where no pause holds it, it is refused ([`Refused::NotPaused`]); so is a work that has
     /// ended, but where letting go of what it holds failed and waits for the owner, which this lets go of again
     /// ([`Refused::HasEnded`]).
     Resumed,
-    /// The work was let on from the card of this particular owner wait.
-    ResumeOwnerWait { pause: Seq },
-    /// A marked pause's request was withdrawn while the pause continues to hold the work.
-    WithdrewOwnerWait { pause: Seq, by: Actor },
     /// The work's item was cancelled, for this reason where whoever cancelled it gave one.
     Cancelled { why: Option<String> },
     /// The work's item was ended as merged by this pull request, outside the engine, for this reason where whoever
@@ -532,15 +524,6 @@ pub enum Refused {
     NotToRelease,
     /// No pause holds the work, so letting it on changes nothing.
     NotPaused,
-    /// A pause that waits on the owner is a person's and says what the owner is to decide, in its reason: this one is
-    /// the engine's, or says nothing.
-    NoReasonForTheOwner,
-    /// The requested occurrence is no longer the current owner wait.
-    OwnerWaitChanged,
-    /// Only its maker, the owner or the overseer can withdraw the owner wait.
-    CannotWithdrawOwnerWait,
-    /// Only the owner or the overseer can release this pause.
-    CannotReleaseOwnerPause,
     /// The work has ended, so a pause of it holds nothing back, a letting on of it lets nothing on, and (where it
     /// merged) a block a person writes to it is read by no cell, ever: what is asked changes nothing.
     HasEnded(decide::End),

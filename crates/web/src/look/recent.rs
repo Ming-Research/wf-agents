@@ -13,7 +13,7 @@ use driver::{Driver, Kept};
 use serde_json::json;
 
 use super::{Said, item};
-use crate::works::{ItemChanged, actor_of, added_by};
+use crate::works::{ItemChanged, actor_of, add_pause, added_by};
 
 /// One day, in milliseconds.
 const DAY_MS: u64 = 86_400_000;
@@ -209,15 +209,15 @@ impl Found<'_, '_> {
         self.kept.work.time_of(at).map(|time| time.0)
     }
 
-    /// Its adding: under which items, by whom, and the reason given, which its first pause keeps.
+    /// Its adding: under which items, by whom, and the reason given, which the pause its adding wrote keeps where it
+    /// wrote one.
     fn added(&mut self, parents: &[u64]) {
         let said = self.said;
         let what = match parents {
             [] => said.text("recent_root", &[]),
             parents => said.text("recent_added", &[("items", &said.items(parents))]),
         };
-        let first = self.kept.work.records.pauses.first();
-        let why = first.and_then(|pause| pause.why.clone());
+        let why = add_pause(self.kept.work).and_then(|pause| pause.why.clone());
         let by = said.actor(added_by(self.kept.work).as_ref());
         self.push(self.kept.item.added.0, what, by, why.as_deref());
     }
@@ -232,7 +232,7 @@ impl Found<'_, '_> {
         let engine = said.text("engine", &[]);
         // An entry whose time the records do not keep was kept before times were, long before the days the view looks
         // back over, and is no line of it.
-        for pause in records.pauses.iter().skip(1) {
+        for pause in records.pauses.iter().skip(usize::from(add_pause(work).is_some())) {
             let Some(time) = self.time(pause.at) else { continue };
             let acted = work.acted_for(pause.at);
             let (what, by, why) = match (pause.paused, pause.by) {

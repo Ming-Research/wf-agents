@@ -15,7 +15,7 @@ fn compiled_as_a_root(name: &str) -> Compiled {
         .flow
         .replacen(named, &format!("name = \"{name}\"\nroot = true"), 1);
     let has = Has {
-        sources: ["dependencies".to_string()].into(),
+        sources: ["dependencies".to_string(), "running".to_string()].into(),
         acts: ["deliver".to_string()].into(),
         ..Has::default()
     };

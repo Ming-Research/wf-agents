@@ -24,7 +24,7 @@ fn a_failed_round_and_the_engines_pause_are_said_with_the_reason() {
         "--write",
         "request=Greet the user, please.",
     ]);
-    assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
+    engine.says(&["open", "3"]);
     // The engine's pause and its reason, each a sentence.
     let paused = format!(
         "#3 (project script) \"Greet the user\" at level 1, W3 on trial: paused at plan by the engine. The round failed. The cause: {WHY}."

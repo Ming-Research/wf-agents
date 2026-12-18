@@ -27,7 +27,6 @@ pub struct CheckedOwnerWait {
 pub enum OwnerWaitStatus {
     Waiting(String),
     Gone(WaitDisposition),
-    Withdrawn(WaitDisposition),
     Unrecognized,
     Undetermined(UncheckedWait),
 }
@@ -55,33 +54,10 @@ impl Driver {
             delivered: false,
             current: None,
         };
-        let named = self.wait_named(work, halt, reference);
-        let delivered = named.is_some();
-        let (asking, item, key) = match named {
-            Some(named) => named,
-            None => {
-                let Some(own) = owner::OwnerPauseRef::read(reference) else {
-                    return unrecognized();
-                };
-                let Some(asking) = self.works.get(&work).filter(|held| held.on.stands_at_root()) else {
-                    return unrecognized();
-                };
-                let made_here = self.held_of(own.item).is_some_and(|source| {
-                    asking.item.project == source.item.project
-                        && decide::owner_wait_at(&source.work.records, own.pause).is_some()
-                        && asking.item.project.as_deref().is_some_and(|project| {
-                            source
-                                .work
-                                .acted_for(own.pause)
-                                .is_some_and(|acted| acted.by.is_architect_of(project))
-                        })
-                });
-                if !made_here {
-                    return unrecognized();
-                }
-                (asking, own.item, WaitKey::Decides(own.pause))
-            }
+        let Some((asking, item, key)) = self.wait_named(work, halt, reference) else {
+            return unrecognized();
         };
+        let delivered = true;
         let unavailable = || CheckedOwnerWait {
             status: OwnerWaitStatus::Undetermined(UncheckedWait::NoState),
             delivered,
@@ -144,7 +120,6 @@ impl WaitKey {
             // default: a malformed message number is an unrecognized reference.
             "item-question" => Some(Self::ItemQuestion(value.parse().ok()?)),
             "pause" => Some(Self::Paused(seq(value)?)),
-            "decide" => Some(Self::Decides(seq(value)?)),
             // default: a malformed halt number is an unrecognized reference.
             "run-limit" => Some(Self::RunLimit(HaltId(value.parse().ok()?))),
             "exchange" => {
@@ -285,11 +260,6 @@ pub(super) fn status(
         work: kept.head.number.0,
         reference: reference.to_owned(),
     };
-    if let WaitKey::Decides(at) = key
-        && decide::owner_wait_was_withdrawn(&kept.work.records, at)
-    {
-        return OwnerWaitStatus::Withdrawn(proof());
-    }
     if matches!(decision, Decision::Fault(_)) {
         return OwnerWaitStatus::Undetermined(UncheckedWait::NoState);
     }
@@ -326,7 +296,6 @@ fn cleared(kept: Kept<'_>, key: &WaitKey) -> Result<bool, UncheckedWait> {
     let records = &kept.work.records;
     Ok(match key {
         WaitKey::Paused(at) => records.resumed_at().is_some_and(|resumed| resumed > *at),
-        WaitKey::Decides(at) => decide::owner_wait_ended(records, *at),
         WaitKey::RunLimit(halt) => records.halted_of(*halt).is_some_and(|entry| {
             records.done_at(*halt).is_some() || records.run_finished(entry.run) || records.run_abandoned(entry.run)
         }),

@@ -162,16 +162,16 @@ fn a_step_that_waits_for_the_overseer_is_the_overseers_with_the_items_it_still_w
     );
 }
 
-// Fails where a step whose item is paused with every work going on, together, is left out of what the overseer is told,
-// as the engine's pause stands as going on to the planner.
+// Fails where a step whose item is outside the running scope, as every item is once the owner stops everything, is left
+// out of what the overseer is told: a stopped work waits on no person, and the step still does.
 #[test]
-fn a_step_behind_an_item_paused_together_with_the_works_going_on_is_told_to_the_overseer_with_it() {
+fn a_step_behind_an_item_outside_the_running_scope_is_told_to_the_overseer_with_it() {
     let mut h = harness();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, w) = h.add(new_item("step", &[a], "outside"));
     h.let_on(wa);
     h.let_on(w);
-    h.pause_all();
+    h.close_all();
     assert_eq!(
         heeds(&h, w),
         vec![Heed::ForTheOverseer {

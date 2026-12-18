@@ -61,12 +61,14 @@ describe('where a work stands', () => {
     expect(standingOf(work({ kind: 'waits', at: 'plan', on: [{ kind: 'slot' }] }))).toBe('due');
     // What the engine's list does not hold is not the owner's, whatever the work does.
     expect(standingOf(work({ kind: 'paused', ran: true, at: 'plan', by: 'engine', why: 'failed' }))).toBe('paused');
-    // A work the engine paused together with the others as it started stands in that tile too, so its words do not say
-    // that the owner paused it.
-    expect(STANDING_WORDS.paused.title).not.toContain('Paused by you');
-    // A batch a person pressed is said in the words the command line uses, whichever person pressed it.
+    // Only the engine pauses a work: the tile's words say so, and not that the owner paused it.
     expect(STANDING_WORDS.paused.title).not.toContain('by you');
-    expect(STANDING_WORDS.paused.title).toContain('by the owner, a session or an architect of a project');
+    expect(STANDING_WORDS.paused.title).toContain('Paused by the engine');
+    // An item on hold and one out of the running scope each stand in a tile of its own, named as the state is.
+    expect(standingOf(work({ kind: 'onHold', ran: true, at: 'plan' }))).toBe('onHold');
+    expect(standingOf(work({ kind: 'outOfScope', ran: false, at: 'plan' }))).toBe('outOfScope');
+    expect(STANDING_WORDS.onHold.name).toBe('On hold');
+    expect(STANDING_WORDS.outOfScope.name).toBe('Out of scope');
     expect(standingOf(work({ kind: 'next', cell: 'plan' }))).toBe('due');
     const tool = { kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'ci', input: '' } } as const;
     expect(standingOf(work({ kind: 'waits', at: 'build', on: [tool] }))).toBe('others');

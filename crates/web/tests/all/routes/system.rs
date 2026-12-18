@@ -28,7 +28,7 @@ async fn merged() -> crate::routes::Running {
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
-    let resumed = post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    let resumed = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     pass(60_000).await;
     // It merged when the merge's run finished, the last finish of all its runs.
@@ -173,7 +173,7 @@ async fn the_system_says_which_commits_of_main_came_in_outside_the_flow() {
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
-    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
     pass(60_000).await;
     let page = get_json(router, "/api/v1/works/2").await;
     let merged = page["summary"]["now"]["time"].as_u64().expect("it merged");
@@ -310,7 +310,7 @@ async fn a_work_with_two_pull_requests_is_the_work_of_the_latest_alone() {
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
-    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
     pass(60_000).await;
     let page = get_json(router, "/api/v1/works/2").await;
     let merged = page["summary"]["now"]["time"].as_u64().expect("it merged");
@@ -426,9 +426,12 @@ async fn the_system_says_what_the_works_waited_for_and_how_many_slots_they_held(
     let occupancy = &waited["occupancy"];
     assert!(
         occupancy["takingPeak"].as_u64().unwrap() >= 1,
-        "an agent's round held a slot: {occupancy}"
+        "the work held a slot: {occupancy}"
     );
-    assert!(occupancy["runningPeak"].as_u64().unwrap() >= occupancy["takingPeak"].as_u64().unwrap());
+    assert!(
+        occupancy["runningPeak"].as_u64().unwrap() >= 1,
+        "the work ran: {occupancy}"
+    );
     assert!(
         occupancy["slots"].as_u64().unwrap() >= 1,
         "the engine kept its slots: {occupancy}"
@@ -618,7 +621,7 @@ fn planned_on(
     usd: u64,
 ) -> store::WorkNumber {
     let work = add_trial_work(driver, project, at);
-    happened(driver, at, work, engine::Event::Resumed);
+    crate::routes::open_work(driver, work::Time(at), work);
     let run = round_of(driver, work);
     if let Some(on) = &on {
         let ran = engine::Event::Ran {
@@ -684,12 +687,9 @@ pub(super) fn add_trial_work(driver: &mut driver::Driver, project: &str, at: u64
             content: "Please.".to_string(),
             value: None,
         }],
-        why: None,
-        waits_for: Vec::new(),
         follow: false,
         under: Vec::new(),
         root: false,
-        waits_on_owner: false,
     };
     let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
     work
@@ -1126,15 +1126,12 @@ fn asking_for(
             content: request.to_string(),
             value: None,
         }],
-        why: None,
-        waits_for: Vec::new(),
         follow: false,
         under: Vec::new(),
         root: false,
-        waits_on_owner: false,
     };
     let (_, work, _, _) = crate::routes::add_under_home(driver, work::Time(at), new).unwrap();
-    happened(driver, at, work, engine::Event::Resumed);
+    crate::routes::open_work(driver, work::Time(at), work);
     let run = round_of(driver, work);
     let ran = engine::Event::Ran {
         run,
@@ -1400,17 +1397,12 @@ fn a_stop_is_given_with_the_rests_of_what_is_under_way_and_holds_a_work_that_wou
             content: "Please.".to_string(),
             value: None,
         }],
-        why: None,
-        waits_for: Vec::new(),
         follow: false,
         under: Vec::new(),
         root: false,
-        waits_on_owner: false,
     };
     let (_, held, _, _) = crate::routes::add_under_home(&mut driver, work::Time(START + 55 * S), new).unwrap();
-    let todos = driver
-        .happened(work::Time(START + 55 * S), held, engine::Event::Resumed)
-        .unwrap();
+    let todos = crate::routes::open_work(&mut driver, work::Time(START + 55 * S), held);
     assert!(
         !todos
             .iter()
@@ -1726,21 +1718,18 @@ fn wait_figures(system: &Value, reason: &str) -> (u64, u64) {
     (by["totalMs"].as_u64().unwrap(), by["stops"].as_u64().unwrap())
 }
 
+// A wait that begins at the time of a read is kept by the parts the read kept, and goes on in the next read as a read
+// of every work gives it. The project has one slot, which the running work holds from its first round as a work begun
+// holds it; the waiting work, opened later, waits for it from then. The network then fails the running work's round, a
+// wait every work shares, which holds both works from that time: an outside wait comes before a slot wait. Fails where
+// the kept parts give other waits than a whole read, or work a work out again.
 #[test]
 fn system_keeps_the_wait_started_at_the_read_time() {
     let (mut driver, _dir) = one_slot_driver();
-    let (waiting, call) = asking(&mut driver, START);
     let running = planned(&mut driver, START + 1_000, 1_000, 1_000);
+    let waiting = add_trial_work(&mut driver, "trial", START + 2_000);
     let queued = START + 3_000;
-    happened(
-        &mut driver,
-        queued,
-        waiting,
-        engine::Event::Done {
-            halt: call,
-            result: "ok".to_string(),
-        },
-    );
+    crate::routes::open_work(&mut driver, work::Time(queued), waiting);
     let switched = START + 6_000;
     let run = round_of(&driver, running);
     happened(
@@ -1774,7 +1763,7 @@ fn system_keeps_the_first_slot_wait_from_release_through_cancellation() {
     planned(&mut driver, START, 1_000, 1_000);
     let waiting = add_trial_work(&mut driver, "trial", START + 2_000);
     let released = START + 3_000;
-    happened(&mut driver, released, waiting, engine::Event::Resumed);
+    crate::routes::open_work(&mut driver, work::Time(released), waiting);
     let mut parts = web::system::Parts::default();
     let weeks = [START];
     let first = read_waits(&driver, &mut parts, released, &weeks);
@@ -2245,7 +2234,7 @@ async fn what_works_spent_leaves_out_a_work_whose_flow_never_ends() {
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
-    post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
     pass(60_000).await;
     let system = get_json(router, "/api/v1/system").await;
     let rounds = (system["byWork"].as_array().unwrap().iter())

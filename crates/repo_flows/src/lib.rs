@@ -34,7 +34,7 @@ static BESIDE: OnceLock<Agents> = OnceLock::new();
 static READS: AtomicUsize = AtomicUsize::new(0);
 
 /// The flow of a deliverable item as the repository defines it (`flow/deliver`), compiled against what the engine has
-/// for it: the driver's source of the dependencies and the act `deliver`.
+/// for it: the driver's sources of the dependencies and of whether the item runs, and the act `deliver`.
 pub fn deliver() -> Compiled {
     DELIVER
         .get_or_init(|| {
@@ -42,7 +42,7 @@ pub fn deliver() -> Compiled {
             let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver");
             let source = read(&dir).expect("the deliver flow is read");
             let has = Has {
-                sources: ["dependencies".to_string()].into(),
+                sources: ["dependencies".to_string(), "running".to_string()].into(),
                 acts: ["deliver".to_string()].into(),
                 ..Has::default()
             };

@@ -66,8 +66,8 @@ pub const TALKS_WORDS: [&str; 13] = [
     TALK_ANSWER,
     TALK_ANSWER_DETAILS,
     TALK_ANSWER_UNAVAILABLE,
-    "answer_resume",
-    "answer_keep_paused",
+    "answer_unhold",
+    "answer_keep_on_hold",
     "answer_cancel",
 ];
 

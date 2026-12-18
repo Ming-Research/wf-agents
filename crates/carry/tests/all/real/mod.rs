@@ -468,6 +468,8 @@ pub struct Real {
     pub program: String,
     /// The clock the loop reads, which [`Real::pass_the_wait`] moves.
     clock: Arc<Moved>,
+    /// The items the owner opened ([`Real::let_on`]), which [`Real::restart`] opens again.
+    opened: Vec<ItemNumber>,
 }
 
 /// Runs git in the directory, which must pass, and gives its output.
@@ -648,6 +650,7 @@ fn compiled(on: On) -> Compiled {
         sources: names(&[
             driver::DEPENDENCIES,
             driver::START,
+            driver::RUNNING,
             carry::tree::TREE,
             carry::head::HEAD,
             driver::EXPECTED_FILES,
@@ -1431,6 +1434,7 @@ impl Real {
             programs,
             program,
             clock,
+            opened: Vec::new(),
         }
     }
 
@@ -1448,8 +1452,8 @@ impl Real {
     }
 
     /// Stops the loop and its carriers and starts them again on the same store, as a new process of the engine
-    /// would, the owner lifting at once the pause of everything it makes as it starts on works going on. What the old
-    /// carriers run goes on running.
+    /// would, the owner opening again at once the items they had opened, as the running scope is empty after every
+    /// start. What the old carriers run goes on running.
     pub fn restart(&mut self) {
         let (service, inbox) = open(
             &self.settings,
@@ -1462,23 +1466,36 @@ impl Real {
         );
         self.service = service;
         self.inbox = inbox;
-        self.lift_the_starts_pause();
+        for item in self.opened.clone() {
+            self.open_item(item);
+        }
     }
 
-    /// The owner presses Start all where the loop paused the works going on as it started.
-    fn lift_the_starts_pause(&mut self) {
-        if self.service.driver().paused_together().by_engine == 0 {
-            return;
-        }
+    /// The owner opens the item: it and every item it depends on run where they are not on hold.
+    fn open_item(&mut self, item: ItemNumber) {
         let (reply, mut answer) = oneshot::channel();
         self.service
-            .take(Message::Together {
-                pause: false,
+            .take(Message::Scope {
+                act: service::ScopeAct::Open(item),
                 by: service::Actor::Owner,
                 reply,
             })
             .expect("the loop takes it");
-        answer.try_recv().expect("answered").expect("the works are let on");
+        answer.try_recv().expect("answered").expect("the item is opened");
+    }
+
+    /// The owner lets the work go on: opens its item where the running scope holds the work back, as it does every item
+    /// a test adds until then, and lifts the engine's pause where one holds it.
+    pub fn let_on(&mut self, work: WorkNumber) {
+        let kept = self.service.driver().work(work).expect("the work");
+        let item = kept.head.item;
+        if decide::stop_value(&kept.flow.flow, &kept.work.records).is_some() {
+            self.open_item(item);
+            self.opened.push(item);
+        }
+        if decide::paused(&self.service.driver().work(work).expect("the work").work.records) {
+            self.act(work, Act::Resume { why: None });
+        }
     }
 
     /// The question the work waits for the owner's answer to, by its name, with the version to answer by its number
@@ -1553,7 +1570,6 @@ impl Real {
             default_level: self.level.clone(),
             project: self.project.clone(),
             flow: flow.to_string(),
-            why: Some("The home of an item a test adds.".to_string()),
             root,
             under,
             ..NewItem::default()
@@ -1581,11 +1597,12 @@ impl Real {
         self.add_placed("deliver", false, vec![root])
     }
 
-    /// Adds an item that depends on these items, under a home of its own, with a request where its flow has one, paused
-    /// so that its work begins once the test lets it on, and makes its work's place where the flow has agents to run in
-    /// it and no cell that makes it, of the act `start` or `place`. There it stands in for the start's act, which the
-    /// trial flows have no cell of, so that the tests of what the carriers do for its agents need none. The first item
-    /// added is #3, its home being #2 and the root of the project #1, the second #5.
+    /// Adds an item that depends on these items, under a home of its own, with a request where its flow has one,
+    /// outside the running scope so that its work begins once the test lets it on ([`Real::let_on`]), and makes its
+    /// work's place where the flow has agents to run in it and no cell that makes it, of the act `start` or `place`.
+    /// There it stands in for the start's act, which the trial flows have no cell of, so that the tests of what the
+    /// carriers do for its agents need none. The first item added is #3, its home being #2 and the root of the project
+    /// #1, the second #5.
     pub async fn add_made_of(&mut self, depends_on: &[ItemNumber]) -> WorkNumber {
         let home = self.add_home();
         let request = (self.flow.blocks.contains_key(&"request".into())).then(|| FirstWrite {
@@ -1603,12 +1620,9 @@ impl Real {
             continues: None,
             flow: self.flow.name.clone(),
             writes: request.into_iter().collect(),
-            why: None,
-            waits_for: Vec::new(),
             follow: false,
             under: vec![home],
             root: false,
-            waits_on_owner: false,
         };
         let (reply, mut answer) = oneshot::channel();
         self.service

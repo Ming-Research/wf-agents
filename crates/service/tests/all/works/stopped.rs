@@ -14,7 +14,7 @@ use store::{AccountKind, Item, ItemChange, ItemNumber, Observations, Storage, St
 use tokio::sync::oneshot;
 use work::{Time, Took, Work};
 
-use crate::works::{START, act_on, add_to, new_item, trial_flow};
+use crate::works::{START, act_on, add_to, let_on, new_item, trial_flow};
 
 /// The store of these tests: a store on a file, whose saves fail once a set number of them have been made.
 struct Failing {
@@ -24,6 +24,8 @@ struct Failing {
     /// Whether the next save is refused as the store refuses a work that differs from the rows it keeps, saving nothing;
     /// the one after it is made.
     diverge: Arc<AtomicBool>,
+    /// The work whose next save is refused so, whatever other works are saved before it; none where none is.
+    diverge_of: Arc<Mutex<Option<WorkNumber>>>,
     /// Whether every observation the engine adds fails to be written.
     observations: Arc<AtomicBool>,
     /// Whether every record of what the owner did to an account fails to be kept.
@@ -44,6 +46,7 @@ struct Failing {
 struct Rigs {
     saves: Arc<Mutex<Option<usize>>>,
     diverge: Arc<AtomicBool>,
+    diverge_of: Arc<Mutex<Option<WorkNumber>>>,
     observations: Arc<AtomicBool>,
     accounts: Arc<AtomicBool>,
     commit: Arc<AtomicBool>,
@@ -109,14 +112,6 @@ impl Storage for Failing {
             loaded.moments.clear();
         }
         Ok(loaded)
-    }
-
-    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
-        self.store.keep_pause_batch(at)
-    }
-
-    fn pause_batches(&self) -> Result<Vec<store::PauseBatch>, store::Fault> {
-        self.store.pause_batches()
     }
 
     fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
@@ -267,6 +262,14 @@ impl Storage for Failing {
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
         self.store.keep_slots(record)
+    }
+
+    fn scope_since_cleared(&self) -> Result<Vec<store::ScopeRecord>, store::Fault> {
+        self.store.scope_since_cleared()
+    }
+
+    fn keep_scope(&mut self, record: &store::ScopeRecord) -> Result<(), store::Fault> {
+        self.store.keep_scope(record)
     }
 
     fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
@@ -466,6 +469,12 @@ impl Storage for Failing {
         if self.diverge.swap(false, Ordering::SeqCst) {
             return Err(divergence());
         }
+        let mut diverge_of = self.diverge_of.lock().expect("the work whose save diverges");
+        if *diverge_of == Some(work) {
+            *diverge_of = None;
+            return Err(divergence());
+        }
+        drop(diverge_of);
         let mut saves = self.saves.lock().expect("the count of saves");
         match saves.as_mut() {
             Some(0) => return Err(full()),
@@ -477,19 +486,6 @@ impl Storage for Failing {
 
     fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
         self.store.results_not_kept()
-    }
-
-    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<store::SlotNotice>, store::Fault> {
-        self.store.latest_slot_notice(work)
-    }
-
-    fn keep_slot_notice(
-        &mut self,
-        work: WorkNumber,
-        notice: decide::Seq,
-        change: store::SlotNoticeChange<'_>,
-    ) -> Result<(), store::Fault> {
-        self.store.keep_slot_notice(work, notice, change)
     }
 }
 
@@ -509,6 +505,7 @@ fn rigged_with_rounds(rounds: Option<Arc<dyn service::Rounds>>) -> (Service, Inb
     let rigs = Rigs {
         saves: Arc::new(Mutex::new(None)),
         diverge: Arc::new(AtomicBool::new(false)),
+        diverge_of: Arc::default(),
         observations: Arc::new(AtomicBool::new(false)),
         accounts: Arc::new(AtomicBool::new(false)),
         commit: Arc::new(AtomicBool::new(false)),
@@ -534,6 +531,7 @@ fn opened_with_rounds(
         store: Store::open(dir.path().join("store.sqlite")).expect("the store opens"),
         saves: rigs.saves.clone(),
         diverge: rigs.diverge.clone(),
+        diverge_of: rigs.diverge_of.clone(),
         observations: rigs.observations.clone(),
         accounts: rigs.accounts.clone(),
         commit: rigs.commit.clone(),
@@ -573,7 +571,7 @@ async fn an_act_the_engine_stopped_before_keeping_is_to_be_given_again() {
     let (mut service, saves, _dir) = failing();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     *saves.lock().unwrap() = Some(0);
-    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (answer, taken) = act_on(&mut service, work, Act::Follow { why: None });
     assert_eq!(answer, Err(stopped(false)));
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
     assert_eq!(
@@ -616,7 +614,7 @@ async fn a_change_kept_before_the_engine_stopped_is_not_to_be_given_again() {
 async fn what_a_wait_says_of_a_machine_reaches_the_driver_and_the_turn_that_ended_is_kept() {
     let (mut service, _rigs, dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     let turn = store::MachineHold {
         work,
         asking: "call/1".to_string(),
@@ -695,15 +693,14 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
     let (mut service, rigs, _dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     let (_, other) = add_to(&mut service, new_item("Say goodbye", &[]));
-    // A work let on is held by no pause: the owner's pause is what the store does not take.
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
-    rigs.diverge.store(true, Ordering::SeqCst);
-    let pause = Act::Pause {
-        why: Some("Wait for me.".to_string()),
-        waits_for: Vec::new(),
-        waits_on_owner: false,
+    // A work let on is held by no pause: the owner's follow, which is saved with the work, is what the store does not
+    // take. (A cancel is a change of the item, saved with it.)
+    assert!(let_on(&mut service, work).0.is_ok());
+    *rigs.diverge_of.lock().unwrap() = Some(work);
+    let follow = Act::Follow {
+        why: Some("I want to see it.".to_string()),
     };
-    let (answer, taken) = act_on(&mut service, work, pause);
+    let (answer, taken) = act_on(&mut service, work, follow);
     let refused = Refusal::Failed(Failed::Unsaved(divergence()));
     assert_eq!(answer, Err(refused.clone()));
     assert_eq!(taken, Ok(()), "the loop goes on");
@@ -719,9 +716,13 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
         "{why}"
     );
     assert!(why.contains("holds something else"), "{why}");
-    assert!(!why.contains("Wait for me"), "the owner's pause was not kept: {why}");
+    assert!(
+        !why.contains("I want to see it"),
+        "the owner's follow was not kept: {why}"
+    );
+    assert!(!service.driver().work(work).unwrap().work.records.followed());
     // The other work is let on as before.
-    let (answer, taken) = act_on(&mut service, other, Act::Resume { why: None });
+    let (answer, taken) = let_on(&mut service, other);
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(pause_of(&service, other), None);
     assert!(service.driver().fault().is_none());
@@ -733,7 +734,7 @@ async fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and
 async fn what_a_carrier_gave_that_the_store_did_not_take_is_given_again_once_the_owner_lets_the_work_on() {
     let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     let returned = |work: WorkNumber, service: &Service| {
         service
             .driver()
@@ -770,7 +771,7 @@ async fn what_a_carrier_gave_that_the_store_did_not_take_is_given_again_once_the
     assert!(why.contains("did not match what the store keeps"), "{why}");
     assert_eq!(returned(work, &service), 0, "the end of the round was not kept");
     // Let on, the work is given the end of the round again, and keeps it.
-    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (answer, taken) = let_on(&mut service, work);
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(pause_of(&service, work), None);
     assert_eq!(
@@ -790,7 +791,7 @@ async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_a
  {
     let (mut service, rigs, _dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     let asks = |service: &mut Service| {
         let (kept, answer) = oneshot::channel();
         let event = Event::MergeSent {
@@ -824,7 +825,7 @@ async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_a
     assert_eq!(by, decide::Pauser::Engine);
     assert!(service.driver().fault().is_none());
     // Let on, the work is not given the request again: the carrier was told it was not kept, and sent nothing.
-    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (answer, taken) = let_on(&mut service, work);
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(
         sent(&service),
@@ -837,7 +838,7 @@ async fn a_carrier_waiting_to_see_a_merge_request_kept_is_answered_that_it_was_a
 async fn only_a_new_workflow_cancellation_intent_the_store_kept_gets_a_positive_reply() {
     let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     let call = loop {
         let kept = service.driver().work(work).expect("the work").work;
         let awaiting = kept
@@ -904,7 +905,7 @@ async fn a_carrier_waiting_to_see_the_head_a_round_began_on_kept_is_answered_tha
  {
     let (mut service, _rigs, _dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     let (run, round) = {
         let kept = service.driver().work(work).expect("the work");
         let last = kept.work.records.rounds.last().expect("a round began");
@@ -942,7 +943,7 @@ async fn a_carrier_waiting_to_see_the_head_a_round_began_on_kept_is_answered_tha
 async fn what_the_store_did_not_take_is_given_again_in_the_order_it_came_and_none_before_one_that_came_earlier() {
     let (mut service, rigs, _dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     let says = |content: &str| Message::Happened {
         work,
         event: Event::Wrote {
@@ -972,7 +973,7 @@ async fn what_the_store_did_not_take_is_given_again_in_the_order_it_came_and_non
     assert_eq!(opinions(&service), Vec::<String>::new());
     // Let on, the first is given again and the store still does not take it: the second is not given before it.
     refuse(&["one"]);
-    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (answer, taken) = let_on(&mut service, work);
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
     assert_eq!(
@@ -982,7 +983,7 @@ async fn what_the_store_did_not_take_is_given_again_in_the_order_it_came_and_non
     );
     // Let on again, both are kept, the first first.
     refuse(&[]);
-    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (answer, taken) = let_on(&mut service, work);
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(pause_of(&service, work), None);
     assert_eq!(opinions(&service), ["one".to_string(), "two".to_string()]);
@@ -994,7 +995,7 @@ async fn what_the_store_did_not_take_is_given_again_in_the_order_it_came_and_non
 async fn what_the_store_did_not_take_of_a_work_that_had_ended_is_an_observation_of_the_engine() {
     let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     assert!(act_on(&mut service, work, Act::Cancel { why: None }).0.is_ok());
     // What the work held is let go once it ended: that is what the store does not take.
     loop {
@@ -1038,7 +1039,7 @@ async fn what_the_store_did_not_take_of_a_work_that_had_ended_is_an_observation_
 async fn a_work_whose_records_the_engine_cannot_read_as_it_starts_is_an_observation_of_the_engine_and_the_loop_opens() {
     let (mut service, rigs, dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     drop(service);
     *rigs.untimed.lock().unwrap() = Some(work);
     let (service, _inbox) =
@@ -1065,7 +1066,10 @@ async fn a_save_the_store_failed_to_make_still_stops_the_engine() {
     let (mut service, rigs, _dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
     *rigs.saves.lock().unwrap() = Some(0);
-    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let follow = Act::Follow {
+        why: Some("I want to see it.".to_string()),
+    };
+    let (answer, taken) = act_on(&mut service, work, follow);
     assert_eq!(answer, Err(stopped(false)));
     assert_eq!(taken, Err(service::Fault::Driver(Fault::Store(full()))));
 }
@@ -1093,7 +1097,7 @@ async fn an_observation_of_the_engine_the_store_fails_to_keep_stops_the_engine()
 async fn an_opening_of_the_loop_that_fails_after_the_driver_opened_ends_its_launch_as_a_fault() {
     let (mut service, rigs, dir) = rigged();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     drop(service);
     *rigs.untimed.lock().unwrap() = Some(work);
     rigs.observations.store(true, Ordering::SeqCst);
@@ -1129,7 +1133,7 @@ async fn a_loop_that_stops_on_a_store_that_fails_under_it_ends_its_launch_as_a_f
     let ran = tokio::spawn(service.run(inbox));
     *rigs.saves.lock().unwrap() = Some(0);
     assert_eq!(
-        handle.act(work, Act::Resume { why: None }, service::Actor::Owner).await,
+        handle.act(work, Act::Follow { why: None }, service::Actor::Owner).await,
         Err(stopped(false))
     );
     let ended = ran.await.expect("the loop ends");
@@ -1147,7 +1151,7 @@ async fn a_loop_that_stops_on_a_store_that_fails_under_it_ends_its_launch_as_a_f
 async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_store_ends_its_launch_as_a_fault() {
     let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     // A round of the work runs, and a fork of it begins that the engine ends on.
     let run = loop {
         let kept = service.driver().work(work).expect("the work");
@@ -1187,7 +1191,7 @@ async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_sto
 async fn a_refused_recovery_save_stops_before_recording_the_next_fork() {
     let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     let run = loop {
         let kept = service.driver().work(work).expect("the work");
         if let Some(round) = kept.work.records.rounds.first() {
@@ -1352,7 +1356,7 @@ fn during_a_ceiling_move() -> (Service, Rigs, tempfile::TempDir, WorkNumber) {
     assert_eq!(account_change(&mut service, "first", ceiling(90.0)), (Ok(()), Ok(())));
     assert_eq!(account_change(&mut service, "third", ceiling(95.0)), (Ok(()), Ok(())));
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert_eq!(act_on(&mut service, work, Act::Resume { why: None }).1, Ok(()));
+    assert_eq!(let_on(&mut service, work).1, Ok(()));
     let (reply, mut answer) = oneshot::channel();
     service.take(Message::SetMovingOn { moving: true, reply }).unwrap();
     assert_eq!(answer.try_recv().unwrap(), Ok(()));
@@ -1464,7 +1468,7 @@ async fn a_settings_check_rolls_back_its_reading_when_the_refusal_fails_to_save(
         .unwrap();
     assert_eq!(account_change(&mut service, &account, ceiling(95.0)), (Ok(()), Ok(())));
     let (_, work) = add_to(&mut service, new_item("Wait under the ceiling", &[]));
-    assert_eq!(act_on(&mut service, work, Act::Resume { why: None }).1, Ok(()));
+    assert_eq!(let_on(&mut service, work).1, Ok(()));
     assert!(service.driver().work(work).unwrap().work.records.rounds.is_empty());
 
     let addition = service.driver().accounts().addition(&account);
@@ -1504,7 +1508,7 @@ async fn a_settings_check_rolls_back_its_reading_when_the_refusal_fails_to_save(
 async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork_at_its_number_is_alone() {
     let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert!(act_on(&mut service, work, Act::Resume { why: None }).0.is_ok());
+    assert!(let_on(&mut service, work).0.is_ok());
     // A round of the work that began, which a fork is asked of.
     let run = loop {
         if let Some(began) = service
@@ -1542,7 +1546,7 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
     assert_eq!(kept_begun(&service), 0);
     assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
     // Let on, what the store did not keep is given again: this is not.
-    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (answer, taken) = let_on(&mut service, work);
     assert!(answer.is_ok() && taken.is_ok());
     assert_eq!(kept_begun(&service), 0, "no fork began, and none is kept as begun");
     // The fork asked next, at the same number, begins and is ended by its own entry, and none is left unended.

@@ -445,7 +445,7 @@ async fn a_cancel_says_why_and_keeps_what_depends_on_its_item_and_a_cancelled_it
         post(router, CHANGES, &reopen_first).await,
         (StatusCode::OK, json!({ "changed": [true] }))
     );
-    // Reopened, it is paused, and its history says why.
+    // Reopened, it runs as its item stands in the running scope, and its history says why.
     let reopen = changes("Item 3 turned out too big", json!([{ "kind": "reopen", "item": 5 }]));
     assert_eq!(
         post(router, CHANGES, &reopen).await,
@@ -455,27 +455,21 @@ async fn a_cancel_says_why_and_keeps_what_depends_on_its_item_and_a_cancelled_it
     let steps = page["steps"].as_array().unwrap();
     let reopened = steps.iter().find(|s| s["kind"] == "reopened").expect("a reopen");
     assert_eq!(reopened["why"], "Item 3 turned out too big");
-    // Paused by the owner, it waits besides for the item it depends on, reopened before it.
-    assert_eq!(page["summary"]["paused"], "owner");
+    // Paused by no one, it waits for the item it depends on, reopened before it.
+    assert_eq!(page["summary"]["paused"], Value::Null);
     assert_eq!(page["summary"]["now"]["kind"], "waits");
     assert_eq!(
         post(router, CHANGES, &reopen).await,
         refused("#5 is not cancelled: only a cancelled item is reopened.")
     );
-    // Its item's record says the add's pause and request, the cancel and the reopen, and not the pause the reopen made,
-    // which is the reopen's.
+    // Its item's record says the request written as it was added, the cancel and the reopen.
     let record = get_json(router, "/api/v1/works/5/record").await;
     let kinds: Vec<&Value> = (record["steps"].as_array().unwrap().iter())
         .map(|step| &step["kind"])
         .collect();
     assert_eq!(
         kinds,
-        [
-            &json!("paused"),
-            &json!("wrote"),
-            &json!("cancelled"),
-            &json!("reopened")
-        ],
+        [&json!("wrote"), &json!("cancelled"), &json!("reopened")],
         "{record}"
     );
 }

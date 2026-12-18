@@ -30,11 +30,12 @@ use crate::carried;
 const HELD: &str = "engine.lock";
 
 /// What a flow run here may name: what every definition is compiled against. Of the sources, this process writes the
-/// driver's, whether the items an item depends on have merged or were cancelled, that the owner started the work, the
-/// records of entries of a project's architect, whether the architects answer the owner's questions, and `session`, as a
-/// line one of whose cells is given it begins a new session; a carrier writes `tree`, as it reads the design tree on the work's branch after a round that committed to
-/// it, and, with the real carriers, `main`, through the acts' watch of main. A block of a source that nothing has
-/// written yet stays unwritten, and a cell that reads one starts from no version of it.
+/// driver's, whether the items an item depends on have merged or were cancelled, that the work started, whether its
+/// item runs, the records of entries of a project's architect, whether the architects answer the owner's questions, and
+/// `session`, as a line one of whose cells is given it begins a new session; a carrier writes `tree`, as it reads the
+/// design tree on the work's branch after a round that committed to it, and, with the real carriers, `main`, through
+/// the acts' watch of main. A block of a source that nothing has written yet stays unwritten, and a cell that reads one
+/// starts from no version of it.
 fn has(dir: &Path, source: &Source) -> Has {
     crate::has_of(dir, source)
 }
@@ -503,10 +504,10 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         engine_log::say!("The owner's pages are at {}", works_page(address));
         let launched = service.driver().launched().clone();
         engine_log::say!("wf-agents {} launch {} began", launched.program, launched.id.0);
-        if web::works::Engine::of(service.driver()).paused_together.by_engine > 0 {
+        if service.driver().scope().is_empty() {
             engine_log::say!(
-                "Works were going on when the engine stopped: each is paused until the owner has looked and lets them \
-                 go on with `wf-agents resume --all`."
+                "No item is open: nothing runs until the owner starts it, with Start on the page or `wf-agents open \
+                 --all`."
             );
         }
         let server_ended = service.handle();
@@ -1303,17 +1304,13 @@ fn read(dirs: &[PathBuf], with: &With, data: &Path) -> Reading {
     let waits_file = flow::waits_file();
     let mut waits_faults = BTreeSet::new();
     for dir in dirs {
-        let mut source = match flow::read(dir) {
+        let source = match flow::read(dir) {
             Ok(source) => source,
             Err(e) => {
                 faults.push(format!("{}: {e}", dir.display()));
                 continue;
             }
         };
-        if let Err(why) = flow::agents::keep_owner_wait_compatibility(&mut source) {
-            faults.push(format!("{}: {why}", dir.display()));
-            continue;
-        }
         // What is beside the flows is read from the files the source holds, once for the flows that hold the same, and
         // kept for the start's checks of it ([`beside`]).
         let words = parsed.of_source(dir, &source);
@@ -2036,7 +2033,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_reports_a_misspelled_withdrawal_refusal_once_for_shared_files() {
+    fn startup_reports_a_misspelled_refusal_once_for_shared_files() {
         let dir = tempfile::tempdir().expect("a directory");
         let files: Vec<_> = carried::FLOWS
             .iter()
@@ -2053,8 +2050,8 @@ mod tests {
         std::fs::write(&settings, format!("start_check_typo = true\n{SAMPLE}")).unwrap();
         let waits = dir.path().join(carried::TAKEN_INTO).join("agents/waits.toml");
         let text = std::fs::read_to_string(&waits).unwrap();
-        let key = "cannot_withdraw_owner_wait";
-        let typo = "cannot_withdraw_owner_waait";
+        let key = "not_paused";
+        let typo = "not_pausedd";
         assert!(text.contains(key));
         std::fs::write(&waits, text.replacen(key, typo, 1)).unwrap();
 
@@ -2074,14 +2071,7 @@ mod tests {
                 "{said}"
             );
             assert_eq!(said.matches(&format!("unknown field `{typo}`")).count(), 1, "{said}");
-            assert_eq!(
-                said.matches(&format!(
-                    "refused_why.{key}: cannot be read: the required wording must not be empty"
-                ))
-                .count(),
-                1,
-                "{said}"
-            );
+            assert_eq!(said.matches(&format!("missing field `{key}`")).count(), 1, "{said}");
             assert_eq!(said.matches("unknown field `start_check_typo`").count(), 1, "{said}");
             assert!(reading.ready().is_none());
         };

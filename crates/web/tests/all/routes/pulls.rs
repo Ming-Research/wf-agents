@@ -102,7 +102,7 @@ async fn hosted(trial: Said, other: Said) -> Running {
         (StatusCode::OK, json!({ "item": 4, "work": 4 }))
     );
     assert_eq!(
-        post(router, "/api/v1/works/4/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 4 }))
             .await
             .0,
         StatusCode::NO_CONTENT

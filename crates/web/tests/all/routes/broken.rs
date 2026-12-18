@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use service::{OpenPull, Round, RoundReply, Rounds, Scripted};
 use store::{
     AccountRecord, Fault, First, Item, ItemChange, ItemNumber, KeptFlow, KeptOutline, NewObservation, Observation,
-    PauseBatch, RetiredPause, StopRecord, Storage, Store, WorkHead, WorkNumber,
+    RetiredPause, StopRecord, Storage, Store, WorkHead, WorkNumber,
 };
 use work::{Time, Work};
 
@@ -87,27 +87,6 @@ impl Storage for Unreadable {
 
     fn results_not_kept(&self) -> &std::collections::BTreeSet<String> {
         self.store.results_not_kept()
-    }
-
-    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<store::SlotNotice>, Fault> {
-        self.store.latest_slot_notice(work)
-    }
-
-    fn keep_slot_notice(
-        &mut self,
-        work: WorkNumber,
-        notice: decide::Seq,
-        change: store::SlotNoticeChange<'_>,
-    ) -> Result<(), Fault> {
-        self.store.keep_slot_notice(work, notice, change)
-    }
-
-    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
-        self.store.keep_pause_batch(at)
-    }
-
-    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault> {
-        self.store.pause_batches()
     }
 
     fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault> {
@@ -233,6 +212,14 @@ impl Storage for Unreadable {
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), Fault> {
         self.store.keep_slots(record)
+    }
+
+    fn scope_since_cleared(&self) -> Result<Vec<store::ScopeRecord>, Fault> {
+        self.store.scope_since_cleared()
+    }
+
+    fn keep_scope(&mut self, record: &store::ScopeRecord) -> Result<(), Fault> {
+        self.store.keep_scope(record)
     }
 
     fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, Fault> {
@@ -413,8 +400,8 @@ impl Storage for Unreadable {
 }
 
 /// Keeps in the store at this path two works on the trial flow before the loop's clock starts, each under a home of its
-/// own: the first, W2, ran its plan as the owner paused it, and stands paused at the next cell; the second, W4, was added
-/// and not let on.
+/// own: the first, W2, ran its plan as the engine paused it, and stands paused at the next cell, its item closed; the
+/// second, W4, was added and not opened.
 fn kept(path: &Path) {
     let at = |ms: u64| Time(START - 10_000 + ms);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
@@ -444,17 +431,14 @@ fn kept(path: &Path) {
                 content: "Please.".to_string(),
                 value: None,
             }],
-            why: None,
-            waits_for: Vec::new(),
             follow: false,
             under: Vec::new(),
             root: false,
-            waits_on_owner: false,
         };
         crate::routes::add_under_home(&mut driver, at(0), new).unwrap();
     }
     let first = WorkNumber(2);
-    let todos = driver.happened(at(1000), first, Event::Resumed).unwrap();
+    let todos = crate::routes::open_work(&mut driver, at(1000), first);
     let plan = (todos.iter())
         .find_map(|todo| match todo.effect {
             Effect::Round { run, .. } => Some(run),
@@ -466,7 +450,6 @@ fn kept(path: &Path) {
         why: Some("The round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     driver.happened(at(1500), first, paused).unwrap();
     let handed = engine::Handed {
@@ -485,6 +468,10 @@ fn kept(path: &Path) {
         url: "https://github.com/o/r/pull/12".to_string(),
     };
     driver.happened(at(2500), first, pulled).unwrap();
+    // Its item is closed before the engine stops, so that a start, which closes the running scope, writes nothing to
+    // it: what is certain of it is then what was kept here, whether or not its rounds can be read.
+    let item = driver.work(first).expect("the driver has the work").head.item;
+    driver.close_item(at(3000), item, &work::Actor::Owner).unwrap();
 }
 
 /// A store with the two works kept, as it is or as the one that cannot give the first work's rounds gives it.

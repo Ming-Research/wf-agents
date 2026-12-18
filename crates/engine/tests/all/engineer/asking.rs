@@ -268,11 +268,10 @@ fn a_work_past_its_plans_reviews_as_the_flow_is_installed_is_asked_about_once_an
     w.hands_in("P2", &[("tree_ok", Some("yes"))], Vec::new());
     w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.on(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
     w.flow = engineer();

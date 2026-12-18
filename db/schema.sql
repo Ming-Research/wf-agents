@@ -588,13 +588,28 @@ CREATE TABLE switches (
     time INTEGER NOT NULL
 );
 
+-- The running scope changed at `time`, `n` counting from one: the item `item` was opened (`open` 1), so that it and
+-- every item it depends on, directly or not, run, or closed (`open` 0); a row with no item closes every item, as the
+-- engine writes as it starts after a stop whose `works` is `Held`. The items open are those opened since the latest row
+-- with no item and not closed since; nothing of an item outside them runs. `by` is who changed it (JSON, as an actor is
+-- kept in `item_changes`); none for the engine. It is the installation's, not a work's.
+CREATE TABLE run_scope (
+    n INTEGER PRIMARY KEY,
+    time INTEGER NOT NULL,
+    item INTEGER REFERENCES items (number),
+    open INTEGER NOT NULL CHECK (open IN (0, 1)),
+    by TEXT,
+    CHECK (item IS NOT NULL OR open = 0)
+);
+
 -- The engine was asked to stop at `time` (`what`: `Asked`, once what is under way has ended, or `Now`, at once), or
 -- started again after a stop (`Over`), `n` counting from one: the latest row says whether a stop stands, which it does
 -- while that row is `Asked` or `Now`, and none that none does. While a stop stands no new agent round begins. It is
--- the installation's, not a work's. `works` is what the owner chose for the works going on when the engine starts again:
--- `Held`, which the start does for every start that follows no such choice, pauses them in a batch of the engine's for
--- the owner to let on, and `GoOn` leaves them going on; the latest row's choice is the one the next start reads, a row
--- kept before the choice existed reads as `Held`.
+-- the installation's, not a work's. `works` is what the owner chose for the running scope when the engine starts again:
+-- `Held`, which the start does for every start that follows no such choice, closes every item (`run_scope`), so that
+-- nothing runs until the owner opens it again, and `GoOn` leaves the scope as it stood; the latest row's choice is the
+-- one the next start reads, a row kept before the choice existed reads as `Held`. Before the running scope, `Held`
+-- paused the works going on in a batch of the engine's for the owner to let on.
 CREATE TABLE stops (
     n INTEGER PRIMARY KEY,
     what TEXT NOT NULL CHECK (what IN ('Asked', 'Now', 'Over')),
@@ -1530,6 +1545,19 @@ CREATE TABLE merge_settled (
     landed INTEGER NOT NULL CHECK (landed IN (0, 1)),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, sent) REFERENCES merge_sent (work, at)
+);
+
+-- The engine gave the work a slot of its project (`holds` 1) or took it back (0), at this place of its records: the
+-- latest row says whether the work holds one, and a work that has ended holds none. A work holds its slot from its first
+-- round of an agent's cell that takes one until it ends, and gives it back only as its item is put on hold, leaves the
+-- running scope or comes to wait for an item it depends on; given back, it is given a free slot again before any work
+-- that has not begun. A work with no row, as every work kept before the engine gave slots so, held a slot only while
+-- such a round of it was under way.
+CREATE TABLE slot_holds (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    holds INTEGER NOT NULL CHECK (holds IN (0, 1)),
+    PRIMARY KEY (work, at)
 );
 
 -- What a verdict on the lot a work was checked in came to, kept as the work's round of the check took its share of it:

@@ -48,8 +48,7 @@ afterEach(async () => {
 /// The engine as it stands when the page is drawn: it runs the first fixture project with one slot of two taken.
 const ENGINE: Engine = {
   slots: [{ project: 'wf-agents', slots: 2, taken: 1 }],
-  going: 1,
-  pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+  scope: { open: [], whole: true },
   keepWarm: true,
   architectAnswers: false,
 };

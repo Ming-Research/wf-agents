@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use decide::{
     Answered, Cleared, Finished, Follow, FollowCause, Gathered, Halted, Heard, Held, Hurried, LetGo, Lists, MergeSent,
-    MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, Started,
+    MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Questioned, Reach, ReadMark, Records, SlotHold, Started,
 };
 
 use super::*;
@@ -15,7 +15,8 @@ use super::*;
 /// way, then finished naming what it dealt with; the outside's write; one run abandoned; a cell let go; a pause and a
 /// letting on; a cancel; a question the finished run asked and the owner's answer to it; the release of what the work
 /// held; a round told to hand in what it has; a call held until a wait of the engine's; a reopen; the end of the
-/// work's item as merged outside the engine; an exchange release; a merge request and its answer; and a cell's gathering found long enough.
+/// work's item as merged outside the engine; an exchange release; a merge request and its answer; a cell's gathering
+/// found long enough; and a slot given.
 pub(super) fn every_kind() -> Records {
     let (a, b) = (RunId(1), RunId(2));
     let pair = decide::Exchange {
@@ -84,6 +85,11 @@ pub(super) fn every_kind() -> Records {
         }]
         .into(),
         call_progress: Default::default(),
+        slot_holds: vec![SlotHold {
+            at: Seq(LAST - 8),
+            holds: true,
+        }]
+        .into(),
         finished: vec![Finished {
             run: a,
             at: Seq(11),
@@ -254,7 +260,7 @@ pub(super) fn every_kind() -> Records {
 }
 
 /// The place of the last entry of [`every_kind`].
-const LAST: u64 = 34;
+const LAST: u64 = 35;
 
 /// The place of every entry of the records, with the list that holds it.
 fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
@@ -288,6 +294,7 @@ fn places(r: &Records) -> BTreeSet<(&'static str, Seq)> {
         .chain(of("merge_sent", &r.merge_sent, |e| e.at))
         .chain(of("merge_settled", &r.merge_settled, |e| e.at))
         .chain(of("gathered", &r.gathered, |e| e.at))
+        .chain(of("slot_holds", &r.slot_holds, |e| e.at))
         .collect()
 }
 
@@ -328,6 +335,7 @@ pub(super) fn reversed(r: &Records) -> Records {
             merge_settled,
             gathered,
             call_progress,
+            slot_holds,
         } = lists;
         started.reverse();
         rounds.reverse();
@@ -360,6 +368,7 @@ pub(super) fn reversed(r: &Records) -> Records {
         merge_settled.reverse();
         gathered.reverse();
         call_progress.reverse();
+        slot_holds.reverse();
     });
     r
 }

@@ -304,11 +304,10 @@ fn entered(flow: &Compiled, spoken: bool) -> (Work, RunId) {
     let mut effects = Vec::new();
     for event in [
         Event::Paused {
-            by: Pauser::Person,
+            by: Pauser::Engine,
             why: None,
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         },
         Event::Wrote {
             block: "request".into(),

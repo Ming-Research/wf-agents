@@ -21,6 +21,7 @@ mod directories;
 mod engine;
 mod failing;
 mod given;
+mod holding;
 mod items;
 mod kept;
 mod listing;
@@ -34,7 +35,6 @@ mod observations;
 mod other_sites;
 mod overseer_messages;
 mod page;
-mod pausing;
 mod planning;
 mod pulls;
 mod record;
@@ -262,6 +262,7 @@ pub(crate) fn trial_has(_: &Source) -> flow::Has {
         sources: BTreeSet::from([
             driver::DEPENDENCIES.to_string(),
             driver::START.to_string(),
+            driver::RUNNING.to_string(),
             flow::ANSWER.to_string(),
         ]),
         acts: BTreeSet::from(["merge".to_string(), "start".to_string()]),
@@ -590,7 +591,6 @@ async fn add_root(router: &Router, project: &str) -> u64 {
         "flow": "home",
         "writes": [],
         "root": true,
-        "why": "The root of the items a test adds.",
     });
     let (status, answer) = post(router, "/api/v1/items", &root).await;
     assert_eq!(status, StatusCode::OK, "the root of the project is added: {answer}");
@@ -624,7 +624,6 @@ pub async fn home(router: &Router, project: &str) -> u64 {
         "flow": "deliver",
         "writes": [],
         "under": [root],
-        "why": "The home of an item a test adds.",
     });
     let (status, answer) = post(router, "/api/v1/items", &home).await;
     assert_eq!(status, StatusCode::OK, "the home of the item is added: {answer}");
@@ -670,7 +669,6 @@ pub fn add_under_home(
                 default_level: new.default_level.clone(),
                 project: new.project.clone(),
                 flow: "deliver".to_string(),
-                why: Some("The home of an item a test adds.".to_string()),
                 under: vec![root],
                 ..driver::NewItem::default()
             };
@@ -683,7 +681,6 @@ pub fn add_under_home(
                 default_level: new.default_level.clone(),
                 project: new.project.clone(),
                 flow: "home".to_string(),
-                why: Some("The root of the items a test adds.".to_string()),
                 root: true,
                 ..driver::NewItem::default()
             };
@@ -698,6 +695,15 @@ pub fn add_under_home(
         },
         &work::Actor::Owner,
     )
+}
+
+/// The owner opens the work's item in the running scope through the driver at this time, as the page's opening does:
+/// what is to be done then.
+pub fn open_work(driver: &mut driver::Driver, at: work::Time, work: store::WorkNumber) -> Vec<driver::Todo> {
+    let item = driver.work(work).expect("the driver has the work").head.item;
+    driver
+        .open_item(at, item, &work::Actor::Owner)
+        .expect("the item is opened")
 }
 
 /// The items of a read of them that are no home: each item a test adds with [`add_item`] stands under a home of its own.
@@ -757,7 +763,7 @@ pub async fn next(body: &mut Body) -> String {
     }
 }
 
-/// The trial item, standing under its home, added held at the start and let on a second later: by 5.5 seconds its plan's
+/// The trial item, standing under its home, added at the start and opened a second later: by 5.5 seconds its plan's
 /// run has had three returns sent back, each a second and a half, and reached its limit of returns, and the work waits
 /// for the owner to let it go on (call 2). It is #2 under the root of the project, #1, as the first item of a test is, and
 /// #3 where the test added the root first ([`rooted`]).
@@ -775,12 +781,7 @@ pub async fn greeted(router: &Router) {
     assert_eq!(answer["item"], answer["work"]);
     pass(1000).await;
     assert_eq!(
-        post(
-            router,
-            &format!("/api/v1/works/{work}/acts"),
-            &json!({ "kind": "resume" })
-        )
-        .await,
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work })).await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     pass(5000).await;

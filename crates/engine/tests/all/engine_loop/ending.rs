@@ -86,7 +86,6 @@ fn a_work_paused_as_it_was_cancelled_lets_go_all_the_same() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     w.on(Event::Cancelled { why: None });
     assert_eq!(w.returns(write, hands_in(&[("text", None)])), vec![CANCELLED]);
@@ -103,7 +102,6 @@ fn what_holds_back_nothing_of_a_work_whose_round_is_being_stopped_is_not_added_a
         why: Some("A round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     assert_eq!(w.on(engine), vec![]);
     assert_eq!(w.work, before);
@@ -113,7 +111,6 @@ fn what_holds_back_nothing_of_a_work_whose_round_is_being_stopped_is_not_added_a
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     assert_eq!(w.refused(owner), Refused::HasEnded(decide::End::Cancelled));
     assert_eq!(w.returns(write, hands_in(&[("text", None)])), vec![CANCELLED]);

@@ -76,7 +76,7 @@ mod nightly_starts;
 mod observations;
 mod overseer_messages;
 mod samples;
-mod slot_notices;
+pub mod standing;
 mod tables;
 mod talks;
 
@@ -101,7 +101,7 @@ pub use backups::{Backups, Failure, Kept, Records};
 pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{
-    Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, Pin, TAG_CHARS, WorkHead, WorkNumber,
+    Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, Pin, Place, TAG_CHARS, WorkHead, WorkNumber,
     tag_is_bad,
 };
 pub use launches::{EndHow, LaunchEnd, LaunchRecord};
@@ -122,7 +122,6 @@ pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
 };
 pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
-pub use slot_notices::{SlotCandidate, SlotNotice, SlotNoticeChange};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
 /// How a measurement's turn on a machine ended, as the table `machine_holds` says it.
@@ -306,14 +305,6 @@ impl Switch {
             Switch::MovingOn | Switch::ArchitectAnswers => false,
         }
     }
-}
-
-/// A batch of pauses: a press of Pause all, or the engine's pause of the works going on as it started, at this time.
-/// The pauses it wrote name its number in their records ([`decide::Pause::batch`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PauseBatch {
-    pub n: u64,
-    pub time: Time,
 }
 
 /// A pause of everything, which the installation kept before Pause all became a batch of pauses of the works, set or
@@ -508,13 +499,43 @@ pub struct SlotsRecord {
     pub at: Time,
 }
 
-/// What the owner chose for the works going on when the engine starts again after a stop: that they are paused in a
-/// batch of the engine's, for the owner to let on once they have seen how things stand, or that they go on.
+/// An item was opened, so that it and every item it depends on, directly or not, run; or closed, so that they no longer
+/// run unless another open item reaches them: what the store keeps of a change of the running scope, every one in order.
+/// A record with no item closes every item, as the engine does as it starts after a stop the owner did not choose to go
+/// on from. `by` is who changed it; none for the engine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeRecord {
+    pub item: Option<ItemNumber>,
+    pub open: bool,
+    pub at: Time,
+    pub by: Option<Actor>,
+}
+
+/// The items open in the running scope, as these records, in order, leave them: each opened since the last record that
+/// closes everything and not closed since.
+pub fn open_items(records: &[ScopeRecord]) -> BTreeSet<ItemNumber> {
+    let mut open = BTreeSet::new();
+    for record in records {
+        match (record.item, record.open) {
+            (None, _) => open.clear(),
+            (Some(item), true) => {
+                open.insert(item);
+            }
+            (Some(item), false) => {
+                open.remove(&item);
+            }
+        }
+    }
+    open
+}
+
+/// What the owner chose for the works going on when the engine starts again after a stop: that the running scope is
+/// closed, so that nothing runs until the owner opens it again, or that it stays as it stood.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OnRestart {
-    /// Paused as the engine starts: the choice of every stop that is not asked for with another.
+    /// The running scope closed as the engine starts: the choice of every stop that is not asked for with another.
     Held,
-    /// Left going on.
+    /// The running scope left as it stood.
     GoOn,
 }
 
@@ -755,12 +776,6 @@ pub trait Storage {
     /// says where. Saving a work the store holds whole keeps nothing.
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), Fault>;
 
-    /// The last slot notice kept for this work, with its outstanding follow-up if any.
-    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<SlotNotice>, Fault>;
-
-    /// Keeps an effect of the slot watch in the same scope as the call and any notice it wrote.
-    fn keep_slot_notice(&mut self, work: WorkNumber, notice: Seq, change: SlotNoticeChange<'_>) -> Result<(), Fault>;
-
     /// The tools whose results the store keeps no text of, by name ([`Store::not_keeping_results_of`]), but of a call
     /// whose result brought in what the records hold nowhere else (`work::Work::brought`): whoever holds a work in
     /// memory holds the text of such a result alone.
@@ -783,12 +798,6 @@ pub trait Storage {
     /// within another, where the database ended the transaction by itself, which lost the writes of the scopes around
     /// it too; the scope is closed in every case.
     fn roll_back_scope(&mut self) -> Result<(), Fault>;
-
-    /// Keeps a new batch of pauses at this time, and gives its number, one more than the latest's.
-    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault>;
-
-    /// Every batch of pauses, in the order of their numbers.
-    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault>;
 
     /// Every pause of everything the store kept before the batches, set or lifted, in the order they were kept; none in
     /// a store that never kept one, and none that was kept since the retired pause was turned off.
@@ -976,6 +985,13 @@ pub trait Storage {
 
     /// Keeps that the slots of the record's project were set to this number at this time.
     fn keep_slots(&mut self, record: &SlotsRecord) -> Result<(), Fault>;
+
+    /// Every change of the running scope since the latest that closed everything, that one first, in the order they
+    /// were kept: what [`open_items`] reads the open items from. None in a store that kept none.
+    fn scope_since_cleared(&self) -> Result<Vec<ScopeRecord>, Fault>;
+
+    /// Keeps a change of the running scope.
+    fn keep_scope(&mut self, record: &ScopeRecord) -> Result<(), Fault>;
 
     /// Keeps that the engine runs on the store from this time, with the program, the settings text and the flow versions
     /// it runs with, in one transaction, and gives the launch its number, counting from one in the order they were kept.
@@ -1496,14 +1512,6 @@ impl Storage for Store {
         tables::load(&self.db, work)
     }
 
-    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<SlotNotice>, Fault> {
-        slot_notices::latest(&self.db, work)
-    }
-
-    fn keep_slot_notice(&mut self, work: WorkNumber, notice: Seq, change: SlotNoticeChange<'_>) -> Result<(), Fault> {
-        self.write(|db| slot_notices::keep(db, work, notice, change))
-    }
-
     fn part(&self, work: WorkNumber, from: Seq, to: Seq) -> Result<Work, Fault> {
         items::known(&self.db, work)?;
         tables::part(&self.db, work, from, to)
@@ -1580,24 +1588,6 @@ impl Storage for Store {
                 .execute_batch(&format!("ROLLBACK TO scope_{around}; RELEASE scope_{around}"))?;
         }
         Ok(())
-    }
-
-    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, Fault> {
-        self.write(|db| {
-            execute(db, "INSERT INTO pause_batches (time) VALUES (?1)", [at.0])?;
-            Ok(db.last_insert_rowid() as u64)
-        })
-    }
-
-    fn pause_batches(&self) -> Result<Vec<PauseBatch>, Fault> {
-        let mut query = cached(&self.db, "SELECT n, time FROM pause_batches ORDER BY n")?;
-        let rows = query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))?;
-        let mut batches = Vec::new();
-        for row in rows {
-            let (n, time) = row?;
-            batches.push(PauseBatch { n, time: Time(time) });
-        }
-        Ok(batches)
     }
 
     fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault> {
@@ -2124,6 +2114,62 @@ impl Storage for Store {
                 db,
                 "INSERT INTO slots_set (project, slots, time) VALUES (?1, ?2, ?3)",
                 rusqlite::params![record.project, record.slots, record.at.0],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn scope_since_cleared(&self) -> Result<Vec<ScopeRecord>, Fault> {
+        let mut query = cached(
+            &self.db,
+            "SELECT item, open, time, by FROM run_scope \
+             WHERE n >= coalesce((SELECT max(n) FROM run_scope WHERE item IS NULL), 0) ORDER BY n",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                row.get::<_, Option<u64>>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, u64>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+        let mut records = Vec::new();
+        for row in rows {
+            let (item, open, time, by) = row?;
+            let by = by
+                .map(|by| {
+                    serde_json::from_str(&by).map_err(|e| Fault::Value {
+                        table: "run_scope",
+                        message: e.to_string(),
+                    })
+                })
+                .transpose()?;
+            records.push(ScopeRecord {
+                item: item.map(ItemNumber),
+                open,
+                at: Time(time),
+                by,
+            });
+        }
+        Ok(records)
+    }
+
+    fn keep_scope(&mut self, record: &ScopeRecord) -> Result<(), Fault> {
+        let by = record
+            .by
+            .as_ref()
+            .map(|by| {
+                serde_json::to_string(by).map_err(|e| Fault::Value {
+                    table: "run_scope",
+                    message: e.to_string(),
+                })
+            })
+            .transpose()?;
+        self.write(|db| {
+            execute(
+                db,
+                "INSERT INTO run_scope (time, item, open, by) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![record.at.0, record.item.map(|item| item.0), record.open, by],
             )?;
             Ok(())
         })

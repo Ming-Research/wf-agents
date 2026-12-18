@@ -12,9 +12,6 @@ fn split(said: &str) -> (&str, &str) {
     (lines, mark)
 }
 
-/// The first line of an answer that gives what stands whole.
-const WHOLE: &str = "Everything that stands to be handled, most pressing first:";
-
 #[test]
 fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_then_nothing_from_its_mark_then_the_merge()
  {
@@ -36,23 +33,15 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
         "--write",
         "request=Greet the user, please.",
     ]);
-    // With no mark, what stands: the session architect paused the item with no reason, and the work's state follows it.
-    let said = engine.says(&["wait"]);
-    let (lines, _) = split(&said);
-    let mut stands = lines.lines();
-    assert_eq!(stands.next(), Some(WHOLE), "{said}");
-    let stands: Vec<&str> = stands.collect();
-    assert!(
-        stands.iter().any(|line| line
-            .starts_with("Item #3 \"Greet the user\", work W3: the session architect paused it ")
-            && line.contains(" ago and said no reason; now not started, paused at plan.")),
+    // With no mark, what stands: nothing, as a work out of the running scope waits on no one; the scope is the owner's
+    // to open, and an item that waits for one out of it is not said to wait for an item that does not go on.
+    let said = engine.says(&["wait", "--for", "0"]);
+    assert_eq!(
+        split(&said).0,
+        "Nothing stands to be handled; what comes is given as it comes.",
         "{said}"
     );
-    assert!(
-        !stands.iter().any(|line| line.contains("stand at a root")),
-        "no item stands at a root: {said}"
-    );
-    engine.says(&["resume", "3"]);
+    engine.says(&["open", "3"]);
     // With no time to wait, it waits from the mark until the plan's run has reached its limit of returns.
     let said = engine.says(&["wait", "--since", start]);
     let (lines, mark) = split(&said);
@@ -88,146 +77,6 @@ fn wait_gives_what_stands_then_the_owners_call_once_the_plan_reaches_its_limit_t
             .any(|line| line.starts_with("Item #3 \"Greet the user\", work W3: merged, ") && line.ends_with(" ago.")),
         "{said}"
     );
-}
-
-#[test]
-fn show_finds_the_marked_wait_under_an_ordinary_pause_and_the_cli_withdraws_it() {
-    let place = Place::new(SCRIPT);
-    let engine = Engine::start(&place);
-    engine.add(&[
-        "add",
-        "--title",
-        "Greet the user",
-        "--flow",
-        "trial",
-        "--project",
-        "script",
-        "--write",
-        "request=Greet the user, please.",
-    ]);
-    engine.says(&["pause", "3", "--why", "Choose the wording.", "--waits-on-owner"]);
-    engine.says(&["pause", "3", "--why", "Keep it paused until the draft is ready."]);
-    let shown = engine.says(&["show", "3"]);
-    let reference = shown
-        .split_whitespace()
-        .find_map(|word| {
-            word.strip_prefix('(')?
-                .strip_suffix("):")
-                .filter(|value| value.starts_with("#3/decide/"))
-        })
-        .expect("show gives the current wait reference");
-    assert!(
-        engine
-            .says(&["withdraw-owner-wait", "3", reference])
-            .contains("Work W3 stays paused.")
-    );
-    let after = engine.says(&["show", "3"]);
-    assert!(after.contains("Keep it paused until the draft is ready."), "{after}");
-    assert!(after.contains("withdrew the owner wait"), "{after}");
-    assert!(!engine.says(&["wait", "--for", "0"]).contains("Choose the wording."));
-    let refusal = engine.refuses(&["resume", "3"]);
-    assert!(
-        refusal
-            .to_ascii_lowercase()
-            .contains("owner or the overseer can release this pause"),
-        "{refusal:?}"
-    );
-    assert!(
-        engine
-            .says(&["show", "3"])
-            .contains("Keep it paused until the draft is ready.")
-    );
-}
-
-// A pause that waits for an item says why and for what; its work is none of the items to let on while the item has not
-// ended; when the item has merged, `wait` says so, the work stays paused until the owner lets it on, and letting it on
-// takes the line away.
-#[test]
-fn a_pause_that_waits_for_an_item_is_said_with_its_reason_and_wait_says_that_the_item_has_merged() {
-    let place = Place::new(SCRIPT);
-    let engine = Engine::start(&place);
-    engine.add(&[
-        "add",
-        "--title",
-        "Greet the user",
-        "--flow",
-        "trial",
-        "--project",
-        "script",
-        "--write",
-        "request=Greet the user, please.",
-    ]);
-    engine.add(&[
-        "add",
-        "--title",
-        "Say goodbye",
-        "--flow",
-        "trial",
-        "--project",
-        "script",
-        "--write",
-        "request=Bye.",
-        "--why",
-        "After the greeting.",
-        "--waits-for",
-        "3",
-    ]);
-    let shown = engine.says(&["show", "5"]);
-    assert!(
-        shown.contains(
-            "\nNow: not started, paused at plan until #3 merges or is cancelled: After the greeting.\nPaused: by the session architect.\n"
-        ),
-        "{shown}"
-    );
-    let candidates = engine.says(&["candidates"]);
-    assert!(
-        candidates.contains("1 item could be let on now")
-            && candidates.contains("wf-agents resume 3")
-            && !candidates.contains("wf-agents resume 5")
-            && candidates.contains("1 paused item is not among them: its pause waits for items"),
-        "{candidates}"
-    );
-    assert!(
-        engine
-            .refuses(&["pause", "3", "--waits-for", "3"])
-            .contains("A pause cannot wait for item #3 of its own work"),
-    );
-    assert!(
-        engine
-            .refuses(&["pause", "5", "--waits-for", "9"])
-            .contains("There is no item #9")
-    );
-
-    engine.says(&["resume", "3"]);
-    engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
-    engine.says(&["let-go", "3", "--halt", "2"]);
-    let line = engine.until(&["wait", "--for", "0"], |line| {
-        line.starts_with("Item #5 ") && line.contains("its pause waited for")
-    });
-    assert!(
-        line.starts_with(
-            "Item #5 \"Say goodbye\", work W5: its pause waited for #3, which has merged or been cancelled, "
-        ) && line.ends_with(
-            ": it is paused still, and only `wf-agents resume 5` lets it on; its reason: After the greeting."
-        ),
-        "{line}"
-    );
-    let shown = engine.says(&["show", "5"]);
-    assert!(
-        shown.contains(
-            "paused at plan, and what it waited for is over: #3 merged or was cancelled: After the greeting.\nPaused: by the session architect.\n"
-        ),
-        "{shown}"
-    );
-    let candidates = engine.says(&["candidates"]);
-    assert!(
-        candidates.contains("wf-agents resume 5") && !candidates.contains("paused item"),
-        "{candidates}"
-    );
-
-    engine.says(&["resume", "5"]);
-    let said = engine.says(&["wait", "--for", "0"]);
-    assert!(!said.contains("its pause waited for"), "{said}");
 }
 
 #[test]

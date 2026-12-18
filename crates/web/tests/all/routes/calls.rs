@@ -103,18 +103,19 @@ async fn a_stretch_of_the_bar_nothing_ran_in_says_what_the_work_waited_for() {
     let running = running();
     let router = &running.router;
     greeted(router).await;
-    // The plan's run waits at its limit for the owner half a minute; let go on, its next round begins, and the work is
-    // paused under it, which holds the build half a minute more.
+    // The plan's run waits at its limit for the owner half a minute; let go on, its next round begins, and the item is
+    // closed in the running scope under it, which holds the build half a minute more.
     pass(30_000).await;
     let answer = json!({ "kind": "goOn", "halt": 2 });
     assert_eq!(post(router, ACTS, &answer).await.0, StatusCode::NO_CONTENT);
+    let scope = |kind: &str| json!({ "kind": kind, "item": 2 });
     assert_eq!(
-        post(router, ACTS, &json!({ "kind": "pause" })).await.0,
+        post(router, "/api/v1/engine/acts", &scope("close")).await.0,
         StatusCode::NO_CONTENT
     );
     pass(30_000).await;
     assert_eq!(
-        post(router, ACTS, &json!({ "kind": "resume" })).await.0,
+        post(router, "/api/v1/engine/acts", &scope("open")).await.0,
         StatusCode::NO_CONTENT
     );
     pass(1000).await;
@@ -123,6 +124,7 @@ async fn a_stretch_of_the_bar_nothing_ran_in_says_what_the_work_waited_for() {
         .unwrap()
         .to_string();
     assert_eq!(bar.chars().count(), 96, "{bar}");
-    // A model's rounds, the wait for the owner, the plan's next round, the pause, and the build's round.
-    assert_eq!(runs_of(&bar), "mompm", "{bar}");
+    // A model's rounds, the wait for the owner, the plan's next round, the stretch out of the scope, and the build's
+    // round.
+    assert_eq!(runs_of(&bar), "momxm", "{bar}");
 }

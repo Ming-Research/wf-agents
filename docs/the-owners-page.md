@@ -35,10 +35,6 @@ and those of its look.
 6. A picture the owner sent is shown small and opens in a new tab, the simplest way to see a picture whole and at its
    own size, which the browser can also scale and save; opening it in a dialog was turned down.
 
-A pause that asks the owner for a decision shows Withdraw wait and Resume work beside its reason. Withdraw wait
-clears that request and leaves the work paused. Resume work releases the pause. The card acts on the decision it
-shows. If a newer decision replaces it, the old action is refused. The item's record shows who withdrew a wait.
-
 ## The lists
 
 7. One button opens the list's state filters on pointing at it or focusing it. The panel shows each state's sign,
@@ -132,8 +128,8 @@ shows. If a newer decision replaces it, the old action is refused. The item's re
     the engine runs are taken at once; every other key as the engine starts again). Show changes opens the list, one line for each
     change in the order of the page: its name, what it was and is to be, when it takes effect, and an Undo; Undo all
     takes them all back. Save writes what changed. Save and restart, held back with its reason where no change waits for
-    a restart, asks in place of the buttons what the works running now do after the restart, to go on or to wait for the
-    owner to let them on, then saves, and restarts only where the save was taken. What is still to be given before a
+    a restart, asks in place of the buttons what is open after the restart: what is open now, or nothing until the owner
+    starts the engine, then saves, and restarts only where the save was taken. What is still to be given before a
     save, a value no one can guess, is said in red in the bar and holds both saves back, as do changes not committed in
     the file's directory; what the engine refuses of a save is said in the bar in its words, and the changes stay.
 

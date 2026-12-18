@@ -21,23 +21,22 @@ afterEach(() => {
   forgetServed();
 });
 
-/// An engine with works going on and none paused together, with these parts of it changed.
+/// An engine with every project open, with these parts of it changed.
 function engineWith(part: Partial<EngineState> = {}): EngineState {
   return {
     slots: [{ project: 'wf', slots: 3, taken: 1 }],
-    going: 5,
-    pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+    scope: { open: [], whole: true },
     keepWarm: true,
     architectAnswers: false,
     ...part,
   };
 }
 
-/// The bar's engine part, on an engine that stands so, and the fixtures' items; the acts the owner does on it are given
-/// to `acts`.
-async function drawn(engine: EngineState, acts: EngineAct[] = []): Promise<HTMLElement> {
+/// The bar's engine part, on an engine that stands so, or one never read where `null`, and the fixtures' items; the
+/// acts the owner does on it are given to `acts`.
+async function drawn(engine: EngineState | null, acts: EngineAct[] = []): Promise<HTMLElement> {
   const source = {
-    loadEngine: async () => engine,
+    loadEngine: () => (engine === null ? new Promise<EngineState>(() => undefined) : Promise.resolve(engine)),
     actOnEngine: async (what: EngineAct) => {
       acts.push(what);
       return null;
@@ -80,10 +79,11 @@ describe("the bar's engine part", () => {
     expect(said?.getAttribute('title')).toBe(SERVED_WORDS.why);
   });
 
-  // Reference: the design `the-architect-in-the-flow`, "Slots": each project has its own number of slots. The bar says
-  // the slots of every project together, and each project's own on pointing at them, so that a project whose slots are
-  // all taken is not hidden by another's that are free.
-  it("says the slots of every project together, and each project's own on pointing at them", async () => {
+  // Reference: the design `the-architect-in-the-flow`, "Slots": each project has its own number of slots, and a work
+  // that has begun holds one until it ends or stops running. The bar says the slots held of every project's together
+  // in how the engine stands, and each project's own on pointing at them, so that a project whose slots are all held is
+  // not hidden by another's that are free.
+  it("says the slots held of every project together as it runs, and each project's own on pointing at them", async () => {
     const drawnEngine = await drawn(
       engineWith({
         slots: [
@@ -92,14 +92,15 @@ describe("the bar's engine part", () => {
         ],
       }),
     );
-    const slots = [...drawnEngine.querySelectorAll('.engine span.muted')].find((s) => s.textContent?.startsWith('Slots'));
-    expect(slots?.textContent).toBe('Slots 1/4');
-    expect(slots?.getAttribute('title')).toContain('firn 1/1, wf 0/3');
+    expect(drawnEngine.querySelector('.engine-words')?.textContent).toBe('Running: 1/4');
+    expect(drawnEngine.querySelector('.engine-dot-run')).not.toBeNull();
+    expect(drawnEngine.querySelector('.engine-state')?.getAttribute('title')).toContain('firn 1/1, wf 0/3');
   });
 
   // The stop is asked for on the command line or by a restart on the Settings view: the bar only says that it stands,
-  // where the engine's state is said, drawn as a pause the rounds finish under, and offers nothing to stop with.
-  it('says the engine is stopping while a stop stands, with the rounds it waits for, and offers no stop', async () => {
+  // where the engine's state is said, drawn as a pause the rounds finish under, and offers neither Start nor Stop while
+  // it does.
+  it('says the engine is stopping while a stop stands, with the rounds it waits for, and offers neither Start nor Stop', async () => {
     const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
     expect(running).toBeGreaterThan(0);
     const stopping = await drawn(engineWith({ stopping: { since: Date.now(), atOnce: false } }));
@@ -108,79 +109,68 @@ describe("the bar's engine part", () => {
     expect(stopping.querySelector('.engine-dot-pausing')).not.toBeNull();
     expect(stopping.querySelector('.engine-state')?.getAttribute('title')).toContain('can still merge into main');
     const controls = [...stopping.querySelectorAll('button')].map((b) => b.textContent ?? '');
-    expect(controls).toContain('Pause all');
-    expect(controls.filter((c) => /stop/i.test(c))).toEqual([]);
+    expect(controls.filter((c) => c === 'Start' || c === 'Stop')).toEqual([]);
 
     const going = await drawn(engineWith());
     expect(going.querySelector('.engine-words')?.textContent).toMatch(/^Running/);
   });
 
-  const buttons = (bar: HTMLElement) => [...bar.querySelectorAll('button')].map((b) => b.textContent ?? '');
+  const buttons = (bar: HTMLElement) =>
+    [...bar.querySelectorAll('button')].map((b) => b.textContent ?? '').filter((b) => b === 'Start' || b === 'Stop');
   const press = (bar: HTMLElement, name: string) =>
     act(() => [...bar.querySelectorAll('button')].find((b) => b.textContent === name)?.click());
 
-  // Pause all and Start all each stand on their own condition, so that after one work is let on from a batch both are
-  // there: Pause all while a work goes on, Start all while a work stands paused together. Fails where one is the other's
-  // switch, and the owner can press only one of them.
-  it('offers Pause all while a work goes on and Start all while a work stands paused together, each by its own condition', async () => {
-    const none = await drawn(engineWith());
-    expect(buttons(none).filter((b) => /all$/.test(b))).toEqual(['Pause all']);
-    expect(none.querySelector('.engine-words')?.textContent).not.toContain('paused together');
-    expect(none.querySelector('.engine-dot-run')).not.toBeNull();
+  // Reference: decision the-running-scope-is-the-owners. Start and Stop each stand on their own condition: Stop while
+  // any item is open, Start while not every project is. With every project open the bar says Running and offers Stop;
+  // with none, Stopped in the grey of a pause and offers Start; with only some items open, as the command line leaves
+  // it, Running (part), naming the open items on pointing, and offers both. Fails where one button is the other's
+  // switch, or where a part of the items open reads as all of them.
+  it('offers Stop while an item is open and Start while not every project is, and says when only part runs', async () => {
+    const whole = await drawn(engineWith());
+    expect(buttons(whole)).toEqual(['Stop']);
 
-    const stopped = await drawn(
-      engineWith({ going: 0, pausedTogether: { byOwner: 3, byEngine: 0, since: Date.now() } }),
-    );
-    expect(buttons(stopped).filter((b) => /all$/.test(b))).toEqual(['Start all']);
+    const none = await drawn(engineWith({ scope: { open: [], whole: false } }));
+    expect(buttons(none)).toEqual(['Start']);
+    expect(none.querySelector('.engine-words')?.textContent).toBe('Stopped');
+    expect(none.querySelector('.engine-dot-paused')).not.toBeNull();
 
-    const both = await drawn(
-      engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 93, since: Date.now() } }),
-    );
-    expect(buttons(both).filter((b) => /all$/.test(b))).toEqual(['Pause all', 'Start all']);
+    const part = await drawn(engineWith({ scope: { open: [12, 40], whole: false } }));
+    expect(buttons(part)).toEqual(['Start', 'Stop']);
+    expect(part.querySelector('.engine-words')?.textContent).toBe('Running (part): 1/3');
+    expect(part.querySelector('.engine-state')?.getAttribute('title')).toContain('#12, #40');
+
   });
 
-  // The bar says how many works stand paused together after how the engine stands, and what colour the dot is follows who
-  // pressed it: the red of the engine's own pause while any work it paused as it started again stands, whoever pressed
-  // the latest batch, the grey of the owner's own where only theirs stand. Fails where the dot follows the latest batch.
-  it('says how many works stand paused together, by who, and its dot is red while the engine\'s batch stands', async () => {
-    const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
-    const base = `Running: ${running} ${running === 1 ? 'round' : 'rounds'}`;
-    const owners = await drawn(engineWith({ going: 0, pausedTogether: { byOwner: 3, byEngine: 0, since: Date.now() } }));
-    expect(owners.querySelector('.engine-words')?.textContent).toBe(`${base}, 3 paused together`);
-    expect(owners.querySelector('.engine-dot-paused')).not.toBeNull();
-    expect(owners.querySelector('.engine-dot-held')).toBeNull();
-    expect(owners.querySelector('.engine-state')?.getAttribute('title')).toContain(
-      '3 works stand paused together: 3 by the owner, a session or an architect of a project',
-    );
+  // Reference: principle nothing-passes-for-normal. An engine not read yet, or too old to say which items are open, may
+  // be running: the bar says it is being read, or that it is not known, never Stopped or Running, and offers neither
+  // Start nor Stop. Fails where a scope that is not known reads as one with nothing open.
+  it('says the engine is being read, or that what runs is not known, where it gives no running scope', async () => {
+    const unread = await drawn(null);
+    expect(unread.querySelector('.engine-words')?.textContent).toBe('Reading');
+    expect(buttons(unread)).toEqual([]);
 
-    const engines = await drawn(engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 } }));
-    expect(engines.querySelector('.engine-words')?.textContent).toMatch(/, 93 paused together$/);
-    expect(engines.querySelector('.engine-dot-held')).not.toBeNull();
-    expect(engines.querySelector('.engine-state')?.getAttribute('title')).toContain('93 by the engine as it started again');
-
-    // The owner pressed Pause all after the engine's batch, and the engine's works still stand: the dot stays red.
-    const mixed = await drawn(engineWith({ going: 0, pausedTogether: { byOwner: 2, byEngine: 90, since: 1_700_000_000_000 } }));
-    expect(mixed.querySelector('.engine-words')?.textContent).toBe(`${base}, 92 paused together`);
-    expect(mixed.querySelector('.engine-dot-held')).not.toBeNull();
-    const title = mixed.querySelector('.engine-state')?.getAttribute('title') ?? '';
-    expect(title).toContain('2 by the owner, a session or an architect of a project');
-    expect(title).toContain('90 by the engine');
+    const older = engineWith();
+    delete older.scope;
+    const unsaid = await drawn(older);
+    expect(unsaid.querySelector('.engine-words')?.textContent).toBe('Not known which items run');
+    expect(unsaid.querySelector('.engine-state')?.getAttribute('title')).toContain('older than this page');
+    expect(buttons(unsaid)).toEqual([]);
   });
 
-  // Each button does what its name says to the engine, through the one interface: the pause of each work going on, and
-  // the letting on of each work that stands paused together.
-  it('sends Pause all as a pause and Start all as a resume', async () => {
+  // Each button does what its name says to the engine, through the one interface: Stop closes every item, and Start
+  // opens every project.
+  it('sends Stop as a close of every item and Start as an open of every project', async () => {
     const acts: EngineAct[] = [];
-    const bar = await drawn(engineWith({ going: 1, pausedTogether: { byOwner: 0, byEngine: 2, since: Date.now() } }), acts);
-    press(bar, 'Pause all');
+    const bar = await drawn(engineWith({ scope: { open: [12], whole: false } }), acts);
+    press(bar, 'Stop');
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    press(bar, 'Start all');
+    press(bar, 'Start');
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(acts).toEqual([{ kind: 'pause' }, { kind: 'resume' }]);
+    expect(acts).toEqual([{ kind: 'close' }, { kind: 'open' }]);
   });
 
   // The architects' answers are a switch of the bar's own, off until the owner turns it on. Its name stays the same in
@@ -251,11 +241,11 @@ describe("the bar's engine part", () => {
 
   // An act the engine refuses is told where the owner sent it, beside the buttons, and the next act clears it. Fails
   // where the rejection is dropped by reading the engine again, as the owner would see the button do nothing.
-  it('says why the engine refused a pause the owner sent, and clears it once another act is sent', async () => {
+  it('says why the engine refused a stop the owner sent, and clears it once another act is sent', async () => {
     let refusing = true;
     const acts: unknown[] = [];
     const source = {
-      loadEngine: async () => engineWith({ going: 5 }),
+      loadEngine: async () => engineWith(),
       changes: () => () => undefined,
       actOnEngine: async (what: unknown) => {
         acts.push(what);
@@ -279,16 +269,16 @@ describe("the bar's engine part", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     await settle();
-    const pause = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Pause all');
+    const stop = () => [...container.querySelectorAll('button')].find((b) => b.textContent === 'Stop');
     expect(container.querySelector('.failed')).toBeNull();
-    act(() => pause()?.click());
+    act(() => stop()?.click());
     await settle();
-    expect(acts).toEqual([{ kind: 'pause' }]);
+    expect(acts).toEqual([{ kind: 'close' }]);
     expect(container.querySelector('.failed')?.textContent).toBe('the engine refused: it is going down');
     refusing = false;
-    act(() => pause()?.click());
+    act(() => stop()?.click());
     await settle();
-    expect(acts).toEqual([{ kind: 'pause' }, { kind: 'pause' }]);
+    expect(acts).toEqual([{ kind: 'close' }, { kind: 'close' }]);
     expect(container.querySelector('.failed')).toBeNull();
   });
 });

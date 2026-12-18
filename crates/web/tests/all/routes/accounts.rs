@@ -986,9 +986,7 @@ fn settings_reads_the_latest_failure_for_the_accounts_limit() {
 
     let (mut driver, _dir) = one_slot_driver();
     let number = add_trial_work(&mut driver, "trial", START);
-    driver
-        .happened(Time(START), number, Event::Resumed)
-        .expect("the work resumes");
+    crate::routes::open_work(&mut driver, Time(START), number);
     let run = round_of(&driver, number);
     let on = RanOn {
         program: "claude".to_string(),
@@ -1321,7 +1319,12 @@ async fn the_page_lists_every_account_taken_in_the_last_seven_days_newest_first_
     let work = item["work"].as_u64().unwrap();
     let route = format!("/api/v1/works/{work}");
     assert_eq!(
-        post(&running.router, &format!("{route}/acts"), &json!({ "kind": "resume" })).await,
+        post(
+            &running.router,
+            "/api/v1/engine/acts",
+            &json!({ "kind": "open", "item": work })
+        )
+        .await,
         (StatusCode::NO_CONTENT, Value::Null)
     );
     let work = get_json(&running.router, &route).await;

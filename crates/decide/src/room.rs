@@ -81,8 +81,10 @@ impl Default for Room {
 /// What holds back the round a work would begin next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Holder {
-    /// The work's own pause, by the owner or by the engine.
+    /// The engine's own pause of the work, as after a round that failed, which a person lets on.
     Pause,
+    /// The work's item is on hold or outside the running scope ([`crate::Decision::Stopped`]).
+    Stopped,
     /// No slot is free.
     Slot,
     /// It is not the work's turn: another work of its project holds the turn, or has wanted it longer.
@@ -184,7 +186,7 @@ pub fn keeps_wanting_before(flow: &Flow, records: &Records, before: Option<Seq>)
 
 /// What a walk stays at the cells of the turn for.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Stay {
+pub(crate) enum Stay {
     /// A hold of the turn goes on ([`keeps_turn`]).
     Hold,
     /// A wait for the turn goes on ([`keeps_wanting`]).
@@ -195,7 +197,7 @@ enum Stay {
 /// the place `before`, or as they stand where none is given: read through the index kept of them where it can read them
 /// so (`walk::read_then`), the latest round and the run's returns and pauses found through it, and else on the records
 /// whole or a copy of them with only the entries before the place.
-fn stays_before(flow: &Flow, records: &Records, before: Option<Seq>, stay: Stay) -> bool {
+pub(crate) fn stays_before(flow: &Flow, records: &Records, before: Option<Seq>, stay: Stay) -> bool {
     let read = read_then(records, before, |ix| stays_on(flow, &Walk::new(flow, ix), stay));
     // default: records the index cannot read so are read whole, or as a copy of them before the place, as the doc says.
     read.unwrap_or_else(|| match before {
@@ -232,7 +234,7 @@ fn stays_on(flow: &Flow, walk: &Walk<'_>, stay: Stay) -> bool {
                 // A pause counts if it held the work as the round ended or began afterwards.
                 let mut after = false;
                 let mut before = false;
-                for pause in ix.pauses_back() {
+                for pause in ix.pauses_back().filter(|pause| pause.counts()) {
                     if pause.at < end {
                         before = pause.paused;
                         break;
@@ -281,7 +283,7 @@ fn stays_whole(flow: &Flow, records: &Records, stay: Stay) -> bool {
                 let Some(end) = returned.get(began - 1).copied() else {
                     return false;
                 };
-                let pauses = || records.pauses.iter();
+                let pauses = || records.pauses.iter().filter(|pause| pause.counts());
                 let before = pauses()
                     .filter(|pause| pause.at < end)
                     .max_by_key(|pause| pause.at)
@@ -309,12 +311,16 @@ fn turn_held_by(flow: &Flow, decision: &Decision, stay: Stay, waits_for_a_list: 
     match decision {
         // A check that left its lot runs again where main moved, but still waits for a list of its own: it holds no
         // turn, and wants it.
-        Decision::Run { cell, .. } | Decision::Paused { cell }
+        Decision::Run { cell, .. } | Decision::Paused { cell } | Decision::Stopped { cell, .. }
             if stay == Stay::Hold && takes_turn(flow, cell) && waits_for_a_list() =>
         {
             false
         }
-        Decision::Run { cell, .. } | Decision::GoOn { cell, .. } | Decision::Paused { cell } => within_turn(flow, cell),
+        // A work its item's hold or the running scope holds back stands in the queue as a paused one does.
+        Decision::Run { cell, .. }
+        | Decision::GoOn { cell, .. }
+        | Decision::Paused { cell }
+        | Decision::Stopped { cell, .. } => within_turn(flow, cell),
         Decision::Wait { at, on } => {
             within_turn(flow, at)
                 && !on.is_empty()

@@ -1,6 +1,6 @@
 // The bar at the foot of the Settings view, there only while something is not saved: how many changes wait and how many of
 // them the engine takes only as it starts again, the list of them (each with its Undo), Undo all, Save, and Save and
-// restart, which asks what the works going on do after the restart in place of its own buttons, beside them. What stops a
+// restart, which asks what stays open after the restart in place of its own buttons, beside them. What stops a
 // save is said in red, or on pointing at the button that cannot be pressed.
 
 import { useState } from 'react';

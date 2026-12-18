@@ -22,8 +22,8 @@ pub enum Source {
     Dependencies,
     /// The engine's look at the work as it gave out the turn to check and merge, or a slot.
     Slot,
-    /// The engine's pause or letting on of every work going on, together.
-    Together,
+    /// The engine's write of whether the work's item runs: in the running scope and not on hold.
+    Running,
     /// The engine's reading of the work's records as it started.
     Start,
     /// The write of what a source outside the works says, to this block.
@@ -84,7 +84,7 @@ impl Source {
             Source::Look => from.look.clone(),
             Source::Dependencies => from.dependencies.clone(),
             Source::Slot => from.slot.clone(),
-            Source::Together => from.together.clone(),
+            Source::Running => from.running.clone(),
             Source::Start => from.start.clone(),
             Source::OutsideWrite { block } => fill(&from.outside_write, &[("block", &block.to_string())]),
             Source::Round { run } => fill(&from.round, &[("run", &run.0.to_string())]),
@@ -105,10 +105,6 @@ impl Source {
 pub fn clause(waits: &Waits, refused: &Refused) -> String {
     let w = &waits.refused_why;
     let block = |block: &BlockId| block.to_string();
-    let owner_wait = |text: &Option<String>, key: &str| match text {
-        Some(text) => text.clone(),
-        None => format!("the flow has no refusal wording for {key}"),
-    };
     match refused {
         Refused::WithoutEnd(decision) => fill(&w.without_end, &[("decision", &format!("{decision:?}"))]),
         Refused::NoSuchBlock(b) => fill(&w.no_such_block, &[("block", &block(b))]),
@@ -137,10 +133,6 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
         Refused::NotToRelease => w.not_to_release.clone(),
         Refused::NotPaused => w.not_paused.clone(),
-        Refused::OwnerWaitChanged => owner_wait(&w.owner_wait_changed, "owner_wait_changed"),
-        Refused::CannotWithdrawOwnerWait => owner_wait(&w.cannot_withdraw_owner_wait, "cannot_withdraw_owner_wait"),
-        Refused::CannotReleaseOwnerPause => owner_wait(&w.cannot_release_owner_pause, "cannot_release_owner_pause"),
-        Refused::NoReasonForTheOwner => w.no_reason_for_the_owner.clone(),
         Refused::HasEnded(End::Cancelled) => w.has_ended_cancelled.clone(),
         Refused::HasEnded(End::Merged | End::MergedOutside) => w.has_ended_merged.clone(),
         Refused::NoSuchQuestion(question) => fill(&w.no_such_question, &[("question", question)]),

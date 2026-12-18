@@ -1012,21 +1012,21 @@ describe('the tree', () => {
     expect(unworked?.rows).toBe(1);
   });
 
-  it("lights the way to every work that moves, the owner's as the system's, and draws a grey way to a work the owner paused after it began", () => {
+  it("lights the way to every work that moves, the owner's as the system's, and draws a grey way to a work put on hold after it began", () => {
     const call: Now = {
       kind: 'waits',
       at: 'implement',
       on: [{ kind: 'halt', halt: 1, who: null, what: { kind: 'tool', name: 'ci', input: 'the tests' } }],
     };
-    const paused: Now = { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null };
+    const held: Now = { kind: 'onHold', ran: true, at: 'implement' };
     const asks = [{ key: 'answer-which', why: 'Which?', ends: { kind: 'resume' as const } }];
     const under = (k: number, work: ShownWork) => worked(k, work);
-    // Under 1: 2 runs a round, 3 waits for the engine's call, 4 waits for the owner, and 5 is paused after it began.
+    // Under 1: 2 runs a round, 3 waits for the engine's call, 4 waits for the owner, and 5 is on hold after it began.
     const kids = [
       under(2, running(2)),
       under(3, { ...running(3), now: call }),
       under(4, { ...running(4), waits: asks }),
-      under(5, { ...running(5), now: paused, paused: 'owner' }),
+      under(5, { ...running(5), now: held }),
     ];
     scene.show([card(1, kids)]);
     settle(scene);
@@ -2144,14 +2144,14 @@ describe('the console page', () => {
 
   it('reads again what changed, without moving the tree or closing the panel', async () => {
     const scene = await drawn();
-    scene.select(2);
-    await expect.poll(() => button('Pause')).not.toBeNull();
+    scene.select(4);
+    await expect.poll(() => button('Resume')).not.toBeNull();
     settle(scene);
     const before = scene.place();
-    (button('Pause') as HTMLButtonElement).click();
-    // The work's switch now shows it paused.
-    await expect.poll(() => button('Pause')?.getAttribute('aria-pressed')).toBe('true');
-    expect(title()).toBe('See every work at one glance');
+    (button('Resume') as HTMLButtonElement).click();
+    // The work, let on from the engine's pause, waits on the owner no more: its card is gone.
+    await expect.poll(() => button('Resume')).toBeNull();
+    expect(title()).toBe('Let the owner write to any cell');
     expect(folded()).toBe(false);
     const after = scene.place();
     expect(after.left).toBe(before.left);

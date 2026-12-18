@@ -28,18 +28,6 @@ fn workflow(name: &str, since: u64) -> (String, Time) {
     (name.to_string(), Time(since))
 }
 
-fn opening(candidate: u64, pause: u64, waits_for: Vec<(ItemNumber, End)>) -> SlotOpening {
-    SlotOpening {
-        candidates: vec![SlotCandidate {
-            item: item(candidate),
-            pause: Seq(pause),
-            waits_for,
-            dependencies: Vec::new(),
-        }],
-        usable: 1,
-    }
-}
-
 /// A set that holds one thing of each kind, which the cases change one thing of; main is not red in it.
 fn one_of_each() -> Watched {
     Watched {
@@ -49,7 +37,6 @@ fn one_of_each() -> Watched {
         engine_observed: [12].into(),
         past_lines: [((item(10), RunId(1), 1), (true, false))].into(),
         ended: [(item(1), End::Merged)].into(),
-        pauses_over: [(item(2), Seq(4))].into(),
         held: [(item(3), Seq(5))].into(),
         at_limit: [(item(8), "write".to_string(), 0)].into(),
         stuck: [(item(4), false)].into(),
@@ -58,7 +45,17 @@ fn one_of_each() -> Watched {
         questions: [question(5, "scope", 6, false)].into(),
         observed: [(item(6), 1)].into(),
         cancelled_elsewhere: [(item(7), item(70))].into(),
-        slots: opening(11, 10, Vec::new()),
+        on_hold: true,
+        review: Some(review(0, 1)),
+    }
+}
+
+/// The review of the holds that began `passed` reviews of four hours after the time `from`.
+fn review(from: u64, passed: u64) -> Review {
+    Review {
+        from: Time(from),
+        every: 4 * HOUR,
+        passed,
     }
 }
 
@@ -66,8 +63,9 @@ fn one_of_each() -> Watched {
 // what `before` held that `now` does not is none, but main, which is told as it goes red and as it is red no more. A
 // question asked anew is a new version of it; an observation is told once for each the work kept past those counted
 // before; a work that ended otherwise than before, as an item reopened and cancelled between two calls, is told again;
-// a nightly workflow that fails again after it passed is told again. Fails where a thing that came is not told, is
-// told twice, or a thing that went is told.
+// a nightly workflow that fails again after it passed is told again. A review of the holds that begins, at its time or
+// as a policy is adopted, is told while an item is on hold, and an item put on hold within a review is told at the
+// next. Fails where a thing that came is not told, is told twice, or a thing that went is told.
 #[test]
 fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
     let base = one_of_each();
@@ -178,27 +176,6 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
             "an item was reopened",
             with(&|w| {
                 w.ended.clear();
-            }),
-            vec![],
-        ),
-        (
-            "a pause came to be over",
-            with(&|w| {
-                w.pauses_over.insert((item(9), Seq(3)));
-            }),
-            vec![Happened::PauseOver { item: item(9) }],
-        ),
-        (
-            "a later pause of the same item came to be over",
-            with(&|w| {
-                w.pauses_over = [(item(2), Seq(9))].into();
-            }),
-            vec![Happened::PauseOver { item: item(2) }],
-        ),
-        (
-            "a pause that was over was let on",
-            with(&|w| {
-                w.pauses_over.clear();
             }),
             vec![],
         ),
@@ -334,100 +311,42 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
             vec![],
         ),
         (
-            "the slot that was free was taken",
+            "the next review of the holds began",
+            with(&|w| w.review = Some(review(0, 2))),
+            vec![Happened::Holds],
+        ),
+        (
+            "a policy was adopted",
+            with(&|w| w.review = Some(review(5 * HOUR, 0))),
+            vec![Happened::Holds],
+        ),
+        (
+            "the next review began with no item on hold",
             with(&|w| {
-                w.slots.usable = 0;
+                w.on_hold = false;
+                w.review = Some(review(0, 2));
             }),
             vec![],
         ),
+        ("the review lost its period", with(&|w| w.review = None), vec![]),
     ];
     for (case, now, wanted) in cases {
         assert_eq!(happened(&base, &now), wanted, "{case}");
     }
-    let taken = with(&|w| w.slots.usable = 0);
-    assert_eq!(
-        happened(&taken, &base),
-        vec![Happened::SlotFree(base.slots.clone())],
-        "a slot came free while an item could start"
-    );
     let red = with(&|w| w.main_red = true);
     assert_eq!(happened(&red, &base), vec![Happened::MainGreen], "main is red no more");
-}
-
-/// A candidate to let on: the item, under the pause at this place, with nothing it waits for.
-fn candidate(n: u64, pause: u64) -> SlotCandidate {
-    SlotCandidate {
-        item: item(n),
-        pause: Seq(pause),
-        waits_for: Vec::new(),
-        dependencies: Vec::new(),
-    }
-}
-
-/// The slots of a project that could let on these candidates, this many of them at once.
-fn room(candidates: Vec<SlotCandidate>, usable: usize) -> Watched {
-    Watched {
-        slots: SlotOpening { candidates, usable },
-        ..Watched::default()
-    }
-}
-
-// A free slot is told where the project had none and has room, or where a candidate `before` did not hold appears
-// while there is room, the same item under another pause included. More usable slots and a candidate gone are told
-// to no one: the architect has nothing new to let on. Fails where a rise of usable slots or a lost candidate is told,
-// or a new candidate, a new pause or a slot come free is not.
-#[test]
-fn a_free_slot_is_told_for_a_slot_come_free_or_a_new_candidate_alone() {
-    let two = vec![candidate(1, 10), candidate(2, 11)];
-    let cases = [
-        (
-            "more usable slots, the same candidates",
-            room(two.clone(), 1),
-            room(two.clone(), 2),
-            false,
-        ),
-        (
-            "a candidate gone while there is room",
-            room(two.clone(), 1),
-            room(vec![candidate(1, 10)], 1),
-            false,
-        ),
-        ("fewer usable slots", room(two.clone(), 2), room(two.clone(), 1), false),
-        (
-            "a new candidate",
-            room(vec![candidate(1, 10)], 1),
-            room(two.clone(), 1),
-            true,
-        ),
-        (
-            "the same item under a new pause",
-            room(two.clone(), 1),
-            room(vec![candidate(1, 10), candidate(2, 12)], 1),
-            true,
-        ),
-        ("a slot come free", room(two.clone(), 0), room(two.clone(), 1), true),
-        (
-            "a slot come free where a candidate is gone",
-            room(two.clone(), 0),
-            room(vec![candidate(1, 10)], 1),
-            true,
-        ),
-        ("the slots taken", room(two.clone(), 1), room(two.clone(), 0), false),
-    ];
-    for (case, before, now, told) in cases {
-        let wanted = if told {
-            vec![Happened::SlotFree(now.slots.clone())]
-        } else {
-            vec![]
-        };
-        assert_eq!(happened(&before, &now), wanted, "{case}");
-    }
+    let unheld = with(&|w| w.on_hold = false);
+    assert_eq!(
+        happened(&unheld, &base),
+        vec![],
+        "an item came to be on hold within a review"
+    );
 }
 
 // Several things that came to be in one call are each told, in the order the entries are written: main red, nightly
-// workflows failed and not run, what ended, an item of another project cancelled, pauses over, pauses of the engine,
-// works waiting at a limit, works stuck, questions, observations of the works and of the engine, rounds past their
-// lines, and a slot come free last. Fails where one is left out or they come in another order.
+// workflows failed and not run, what ended, an item of another project cancelled, pauses of the engine, works waiting
+// at a limit, works stuck, questions, observations of the works and of the engine, rounds past their lines, and the
+// items on hold. Fails where one is left out or they come in another order.
 #[test]
 fn several_things_that_came_to_be_together_are_told_in_one_order() {
     let now = Watched {
@@ -453,7 +372,6 @@ fn several_things_that_came_to_be_together_are_told_in_one_order() {
                 item: item(7),
                 other: item(70),
             },
-            Happened::PauseOver { item: item(2) },
             Happened::Held { item: item(3) },
             Happened::AtLimit {
                 item: item(8),
@@ -473,7 +391,7 @@ fn several_things_that_came_to_be_together_are_told_in_one_order() {
                 cost: true,
                 time: false,
             },
-            Happened::SlotFree(now.slots),
+            Happened::Holds,
         ]
     );
 }
@@ -884,7 +802,8 @@ fn a_write_wait_with_unordered_history_does_not_copy_the_work() {
     ));
 }
 
-/// A work's records with the pause of a person that holds it, waiting for these items.
+/// A work's records with a pause a person made, waiting for these items: kept from before the item's hold, it holds
+/// nothing.
 fn paused(waits_for: Vec<u64>) -> Work {
     let mut work = Work::default();
     work.records.push_pauses(decide::Pause {
@@ -933,8 +852,7 @@ fn hold(driver: &mut Driver, works: Vec<Held>) {
 
 // A thing that happened whose parts the records do not give is told all the same, the words for what was not found
 // standing in each such part: an observation of a work whose runs kept none, a question whose entry is not in the
-// work's records, an item of another project the driver does not hold, and a slot free where no item is found that
-// could start. Fails where the entry is dropped, as it was where a lookup failed, or a part is left empty.
+// work's records, and an item of another project the driver does not hold. Fails where the entry is dropped, as it was where a lookup failed, or a part is left empty.
 #[test]
 fn a_thing_whose_parts_the_records_do_not_give_is_told_all_the_same() {
     let dir = tempfile::tempdir().expect("a directory for the store");
@@ -965,10 +883,6 @@ fn a_thing_whose_parts_the_records_do_not_give_is_told_all_the_same() {
                 "{} of the project {not_found}, which {two} depends on, was cancelled by {not_found}.",
                 item(99)
             ),
-        ),
-        (
-            Happened::SlotFree(SlotOpening::default()),
-            format!("The project has a free slot and 0 of its items could start, including {not_found}."),
         ),
         (
             Happened::EngineObserved { number: 7 },
@@ -1198,9 +1112,8 @@ fn call(driver: &mut Driver, now: Time) -> Vec<Happened> {
 
 // A work whose end was told is kept apart from the works the sets are worked out of, and is read for whether it ended
 // alone: its records changing while it ends as it did, as by words in its talk, tells nothing; reopened and ended
-// again, it is told again, with the pause over and the slot free that follow, and what was told of it before, its
-// observation, is not; while it is kept apart, an item of the project paused to wait for it reads it as ended, and one
-// of another project that depends on it reads it as cancelled. Fails where an end is told twice with no reopening
+// again, it is told again, and what was told of it before, its observation, is not; while it is kept apart, an item of
+// another project that depends on it reads it as cancelled. Fails where an end is told twice with no reopening
 // between, is not told after a reopening, an observation told before is told again, an end kept apart is not read as
 // an end, or a change of its records that the sets do not read works it out again.
 #[test]
@@ -1231,14 +1144,10 @@ fn a_work_whose_end_was_told_is_kept_apart_and_told_again_only_once_it_ended_aga
     hold(&mut driver, works);
     assert_eq!(call(&mut driver, now), [], "a project watched for the first time");
     stands(&mut driver, WorkNumber(2), Standing::Ended(End::Cancelled));
-    let cancel = vec![
-        Happened::Ended {
-            item: item(2),
-            end: End::Cancelled,
-        },
-        Happened::PauseOver { item: item(3) },
-        Happened::SlotFree(opening(3, 1, vec![(item(2), End::Cancelled)])),
-    ];
+    let cancel = vec![Happened::Ended {
+        item: item(2),
+        end: End::Cancelled,
+    }];
     assert_eq!(call(&mut driver, now), cancel);
     assert!(driver.beside_watched.told_ended.contains_key(&WorkNumber(2)));
     assert!(
@@ -1262,8 +1171,8 @@ fn a_work_whose_end_was_told_is_kept_apart_and_told_again_only_once_it_ended_aga
         BTreeSet::from([(item(4), item(2))]),
         "an item of another project reads it as cancelled"
     );
-    // Its records change, as by words in its talk, and it ends as it did: its pause over stands, nothing is new, and
-    // nothing of it is worked out again.
+    // Its records change, as by words in its talk, and it ends as it did: nothing is new, and nothing of it is worked
+    // out again.
     stands(&mut driver, WorkNumber(2), Standing::Ended(End::Cancelled));
     WORKED_OUT.with(|worked_out| worked_out.set(0));
     assert_eq!(call(&mut driver, now), [], "nothing new");
@@ -1272,7 +1181,6 @@ fn a_work_whose_end_was_told_is_kept_apart_and_told_again_only_once_it_ended_aga
         0,
         "a change the sets do not read"
     );
-    assert!(driver.watched["one"].pauses_over.iter().any(|(of, _)| *of == item(3)));
     // Reopened, it comes back, its observation told before; ended again, it is told again.
     stands(&mut driver, WorkNumber(2), Standing::Going);
     assert_eq!(
@@ -1434,12 +1342,10 @@ fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone
     );
 }
 
-// A pause a person made for the owner to decide is a wait the architect is told of under a reference of its own,
-// `decide/`, though the engine paused the work never: the reference of an engine pause says `pause/`, which the
-// architect's rules let on, and a wait that stands with no engine pause was dropped for its lack. Fails where the wait
-// is not told, or is told as a pause.
+// A pause a person made for the owner to decide, kept from before the item's hold held works back, holds nothing and
+// is no wait the architect is told of. Fails where such a pause is still told as a wait on the owner.
 #[test]
-fn a_pause_for_the_owner_is_a_wait_under_a_reference_of_its_own_with_no_engine_pause_beside_it() {
+fn a_pause_a_person_made_for_the_owner_is_no_wait() {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let driver = opened(&dir, Time(1_800_000_000_000));
     let items = installed(&driver, "plain");
@@ -1456,5 +1362,5 @@ fn a_pause_for_the_owner_is_a_wait_under_a_reference_of_its_own_with_no_engine_p
     let work = held(&items, 2, Vec::new(), work, None);
     let waits = current_waits(&work, decide::Room::FREE).expect("the work is decided");
     let references: Vec<String> = waits.iter().map(|(key, _)| key.reference(item(2))).collect();
-    assert_eq!(references, ["#2/decide/1"]);
+    assert_eq!(references, Vec::<String>::new());
 }

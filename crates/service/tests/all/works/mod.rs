@@ -52,8 +52,8 @@ use store::{ItemNumber, Storage, Store, WorkNumber};
 use tokio::sync::oneshot;
 use work::{Ask, Halt, RanOn, Spent, Time, Took, Work};
 
-/// An item of the trial flow with a request, depending on these items, added paused: its work begins nothing until it is
-/// let on.
+/// An item of the trial flow with a request, depending on these items: its work begins nothing until its item is opened in
+/// the running scope ([`Trial::let_on`]).
 pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
     NewItem {
         title: title.to_string(),
@@ -69,12 +69,9 @@ pub fn new_item(title: &str, depends_on: &[u64]) -> NewItem {
             content: format!("{title}, please."),
             value: None,
         }],
-        why: None,
-        waits_for: Vec::new(),
         follow: false,
         under: Vec::new(),
         root: false,
-        waits_on_owner: false,
     }
 }
 
@@ -92,6 +89,32 @@ pub fn act_on(
         reply,
     });
     (answer.try_recv().expect("the loop answers at once"), taken)
+}
+
+/// Lets the work on through the loop, as the owner does: opens its item in the running scope where no open item reaches
+/// it, then lifts the engine's pause of it where one holds it; a work neither holds back runs already. Gives what the
+/// loop answered and what came of its taking it, of the last thing done.
+pub fn let_on(service: &mut Service, work: WorkNumber) -> (Result<(), Refusal>, Result<(), service::Fault>) {
+    let kept = service.driver().work(work).expect("the driver has the work");
+    if decide::stop_value(&kept.flow.flow, &kept.work.records).is_some() {
+        let item = kept.head.item;
+        let (reply, mut answer) = oneshot::channel();
+        let taken = service.take(Message::Scope {
+            act: service::ScopeAct::Open(item),
+            by: service::Actor::Owner,
+            reply,
+        });
+        let answer = answer.try_recv().expect("the loop answers at once");
+        if answer.is_err() || taken.is_err() {
+            return (answer, taken);
+        }
+    }
+    let kept = service.driver().work(work).expect("the driver has the work");
+    if !decide::paused(&kept.work.records) {
+        return (Ok(()), Ok(()));
+    }
+    let (answer, taken) = act_on(service, work, Act::Resume { why: None });
+    (answer.map(|_| ()), taken)
 }
 
 /// Adds the item through the loop, which must take it. An item with no place, under an item or as a root, stands under
@@ -164,7 +187,6 @@ pub fn home() -> NewItem {
         default_level: "1".to_string(),
         project: "trial".to_string(),
         flow: "home".to_string(),
-        why: Some("The home of the items a test adds with no place.".to_string()),
         root: true,
         ..NewItem::default()
     }
@@ -195,7 +217,11 @@ pub fn trial_dir() -> PathBuf {
 static TRIAL_FLOW: LazyLock<Compiled> = LazyLock::new(|| {
     let source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
     let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
+        sources: BTreeSet::from([
+            driver::DEPENDENCIES.to_string(),
+            driver::RUNNING.to_string(),
+            flow::ANSWER.to_string(),
+        ]),
         acts: BTreeSet::from(["merge".to_string()]),
         ..Default::default()
     };
@@ -211,8 +237,8 @@ pub fn trial_flow() -> Compiled {
 pub const KEEPER: &str = "keeper";
 
 /// The flow of a project's root in the tests: the trial flow, named [`KEEPER`], whose items stand at a root
-/// (`root = true`), so that its work is a project's architect, and its build may ask for the tool `act`.
-/// Its plan runs while its items are open, so it can act on them.
+/// (`root = true`), so that its work is a project's architect, and its build may ask for the tool `act`. It reads no
+/// dependencies and no running scope, so that it runs at once and opening its root opens none of the trial's items.
 pub fn keeper_flow() -> Compiled {
     let mut source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
     let named = "name = \"trial\"";
@@ -224,8 +250,13 @@ pub fn keeper_flow() -> Compiled {
     *plan = plan.replace("requires = { test = \"ready\" }\n", "");
     source.files.remove("tests/ready.toml");
     source.files.remove("blocks/dependencies.toml");
+    source.files.remove("blocks/running.toml");
     let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
+        sources: BTreeSet::from([
+            driver::DEPENDENCIES.to_string(),
+            driver::RUNNING.to_string(),
+            flow::ANSWER.to_string(),
+        ]),
         acts: BTreeSet::from(["merge".to_string()]),
         ..Default::default()
     };
@@ -277,6 +308,9 @@ pub struct Trial {
     outside: Option<Arc<dyn service::Outside>>,
     /// The result a halt the engine ends itself has, in the carriers' words.
     halts: flow::agents::Halts,
+    /// The items open in the running scope as the process last stopped, which its start closed: none where the start
+    /// closed nothing.
+    closed_at_start: BTreeSet<ItemNumber>,
 }
 
 /// The keep-warm pings handed out and not yet answered, each with its reply.
@@ -493,6 +527,7 @@ impl Trial {
             forks,
             outside,
             halts,
+            closed_at_start: BTreeSet::new(),
         };
         trial.check();
         trial
@@ -528,8 +563,9 @@ impl Trial {
     }
 
     /// Stops the process and starts it again on the same store: what was under way is lost with it, and the loop
-    /// hands out again what is to be done.
+    /// hands out again what is to be done. What the start closes of the running scope is kept to be opened again.
     pub fn restart(&mut self) {
+        let was_open = self.service.driver().scope().clone();
         self.handed = Arc::new(Mutex::new(BTreeSet::new()));
         if let Some(pings) = &self.pings {
             pings.lock().expect("the pings").clear();
@@ -545,36 +581,57 @@ impl Trial {
         );
         self.service = service;
         self.inbox = inbox;
+        self.closed_at_start = match self.service.driver().scope().is_empty() {
+            true => was_open,
+            false => BTreeSet::new(),
+        };
         self.check();
     }
 
-    /// Stops the process and starts it again, and the owner, having looked, presses Start all at once where the engine
-    /// paused the works going on as it started again.
+    /// Stops the process and starts it again, and the owner, having looked, opens again at once what the start closed.
     pub fn restart_and_lift(&mut self) {
         self.restart();
-        if self.held_by_its_start() {
-            self.together(false);
+        self.open_what_the_start_closed();
+    }
+
+    /// Whether the process's last start closed the running scope, and the works it reached stand still until the owner
+    /// opens their items again.
+    pub fn held_by_its_start(&self) -> bool {
+        !self.closed_at_start.is_empty()
+    }
+
+    /// The owner opens again each item the process's last start closed.
+    pub fn open_what_the_start_closed(&mut self) {
+        for item in std::mem::take(&mut self.closed_at_start) {
+            self.scope(service::ScopeAct::Open(item));
         }
     }
 
-    /// Whether the engine paused the works going on since it started again, and they stand paused until the owner lets
-    /// them on.
-    pub fn held_by_its_start(&self) -> bool {
-        self.service.driver().paused_together().by_engine > 0
-    }
-
-    /// The owner presses Pause all (`pause`) or Start all.
-    pub fn together(&mut self, pause: bool) {
+    /// The owner opens or closes items in the running scope.
+    pub fn scope(&mut self, act: service::ScopeAct) {
         let (reply, mut answer) = oneshot::channel();
-        self.take(Message::Together {
-            pause,
+        self.take(Message::Scope {
+            act,
             by: service::Actor::Owner,
             reply,
         });
         self.steps += 1;
         (answer.try_recv())
             .expect("the loop answers at once")
-            .expect("the press is taken");
+            .expect("the scope's change is taken");
+    }
+
+    /// The owner lets the work on: opens its item in the running scope where no open item reaches it, then lifts the
+    /// engine's pause of it where one holds it; a work neither holds back runs already.
+    pub fn let_on(&mut self, work: WorkNumber) {
+        let kept = self.service.driver().work(work).expect("the driver has the work");
+        if decide::stop_value(&kept.flow.flow, &kept.work.records).is_some() {
+            let item = kept.head.item;
+            self.scope(service::ScopeAct::Open(item));
+        }
+        if decide::paused(&self.work(work).records) {
+            self.act(work, Act::Resume { why: None }).expect("the work is let on");
+        }
     }
 
     /// Takes the next thing that comes, once it comes, and checks what must always hold; says what it was, or none
@@ -1208,32 +1265,58 @@ impl Tools for Recording {
 }
 
 /// Everything kept of the work, told as a text that says the same whether or not the process stopped and started again
-/// while the work went on and the owner let it on at once: the pause the engine wrote as it started, in a batch, and the
-/// letting on after it, are left out together with who did them, and the places of the other entries are told by their
-/// order and time.
+/// while the work went on and the owner opened again at once what the start closed: the versions of the block of the
+/// running scope that say the start closed it, each after one that says the work ran, and the version after each that
+/// says it runs again, are left out together with who wrote them; so are the slot the work gave back between the two
+/// and the slot it was given again first after the second. The places of the other entries are told by their order and
+/// time.
 pub fn as_kept_by_time(work: &Work) -> String {
     let mut kept = work.clone();
-    let mut letting_on_follows = false;
+    let running = decide::BlockId::from("running");
+    let (mut ran, mut opening_follows) = (false, false);
     let mut left_out = Vec::new();
     kept.records.change_in_place(|r| {
-        r.pauses = (work.records.pauses.iter())
-            .filter(|pause| {
-                if pause.paused && pause.by == decide::Pauser::Engine && pause.batch.is_some() {
-                    letting_on_follows = true;
-                    left_out.push(pause.at);
-                    false
-                } else if !pause.paused && letting_on_follows {
-                    letting_on_follows = false;
-                    left_out.push(pause.at);
-                    false
-                } else {
-                    true
+        r.written = (work.records.written.iter())
+            .filter(|written| {
+                if written.block != running {
+                    return true;
                 }
+                let runs = written.value.as_deref() == Some("running");
+                if !runs && ran {
+                    opening_follows = true;
+                } else if runs && opening_follows {
+                    opening_follows = false;
+                } else {
+                    ran |= runs;
+                    return true;
+                }
+                left_out.push(written.at);
+                false
             })
             .cloned()
             .collect()
     });
-    // The owner's Start all is kept with the owner, in a moment of its own: it goes with the letting on it made.
+    for at in &left_out {
+        kept.contents.remove(&(running.clone(), *at));
+    }
+    // The versions left out come in pairs, the closing and the opening after it.
+    let mut slots_left_out = std::collections::BTreeSet::new();
+    for pair in left_out.chunks(2) {
+        let [closed, opened] = pair else { continue };
+        let given_back =
+            (work.records.slot_holds.iter()).find(|hold| !hold.holds && hold.at > *closed && hold.at < *opened);
+        let given_again = (work.records.slot_holds.iter()).find(|hold| hold.holds && hold.at > *opened);
+        if let (Some(back), Some(again)) = (given_back, given_again) {
+            slots_left_out.extend([back.at, again.at]);
+        }
+    }
+    kept.records.change_in_place(|r| {
+        r.slot_holds = (work.records.slot_holds.iter())
+            .filter(|hold| !slots_left_out.contains(&hold.at))
+            .cloned()
+            .collect()
+    });
+    // The owner's opening is kept with the owner, in a moment of its own: it goes with the version it wrote.
     let moments_left_out: std::collections::BTreeSet<decide::Seq> = (left_out.iter())
         .filter_map(|at| {
             let after = work.moments.partition_point(|moment| moment.from <= *at);

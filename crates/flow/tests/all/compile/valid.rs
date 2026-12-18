@@ -349,3 +349,24 @@ fn faults_in_several_files_are_all_reported_flow_toml_first_then_the_cells_in_th
         ]
     );
 }
+
+// The hours between the reviews of the items on hold that `flow.toml` says (`holds_review_hours`) are compiled with the
+// flow, a flow that says none has none, and hours below one are a fault at the key. Fails where the hours are lost, a
+// flow that says none is given some, or a review every zero hours compiles.
+#[test]
+fn the_hours_between_reviews_of_the_holds_are_compiled_and_none_below_one_is_taken() {
+    assert_eq!(compiled(&valid()).holds_review_hours, None, "the flow says none");
+    let every = |hours: &str| {
+        edit(
+            valid(),
+            FLOW_FILE,
+            "name = \"small\"",
+            &format!("name = \"small\"\nholds_review_hours = {hours}"),
+        )
+    };
+    assert_eq!(compiled(&every("4")).holds_review_hours, Some(4));
+    assert_eq!(
+        faults(&every("0")),
+        [at(FLOW_FILE, "holds_review_hours", LimitOutOfRange { value: 0 })]
+    );
+}

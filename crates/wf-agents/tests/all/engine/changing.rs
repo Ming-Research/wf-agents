@@ -1,7 +1,7 @@
 //! The commands that change items after they were added, against a running engine: each change saying why, several at
 //! once all or none, tags, a cancel that keeps the dependencies on the item, a reopen, and an end as merged outside the
-//! engine; and the commands whoever plans the work reads the plan with: what changed since a mark, the candidates, a
-//! search, a walk of dependencies, the tags and the text of an item in short.
+//! engine; a hold and a move among siblings; and the commands whoever plans the work reads the plan with: what changed
+//! since a mark, a search, a walk of dependencies, the tags and the text of an item in short.
 
 use crate::engine::{Engine, Place, SCRIPT, plain_line};
 
@@ -100,7 +100,7 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
     );
     assert_eq!(
         engine.says(&["reopen", "5", "--why", "Not joined after all."]),
-        "#5 is reopened, paused: let it on with `wf-agents resume 5`.\n"
+        "#5 is reopened: it runs again while an open item reaches it and it is not on hold.\n"
     );
     let shown = engine.until(&["show", "5"], |line| {
         line.contains(": reopened, by the session architect, because ")
@@ -261,13 +261,13 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
     );
     assert_eq!(
         engine.says(&["graph", "3", "--down"]),
-        "#3 (project script) \"Greet the user\" at level 1, paused\nWhat depends on it:\n  #2 (project script) \"Home\" \
-         at level 1, paused\n    #1 (project script) \"Home\" at level 1, paused, by the main dependency\n  #5 \
-         (project script) \"Say goodbye\" at level 1, paused\n    #4 (project script) \"Home\" at level 1, paused, by \
-         the main dependency\n      #1 (project script) \"Home\" at level 1, paused, by the main dependency, shown \
-         above\n  #7 (project script) \"Wave\" at level 1, paused, by the main dependency\n    #6 (project script) \
-         \"Home\" at level 1, paused, by the main dependency\n      #1 (project script) \"Home\" at level 1, paused, by \
-         the main dependency, shown above\n"
+        "#3 (project script) \"Greet the user\" at level 1, out of scope\nWhat depends on it:\n  #2 (project script) \
+         \"Home\" at level 1, going on\n    #1 (project script) \"Home\" at level 1, going on, by the main \
+         dependency\n  #5 (project script) \"Say goodbye\" at level 1, going on\n    #4 (project script) \"Home\" at \
+         level 1, going on, by the main dependency\n      #1 (project script) \"Home\" at level 1, going on, by the \
+         main dependency, shown above\n  #7 (project script) \"Wave\" at level 1, going on, by the main dependency\n    \
+         #6 (project script) \"Home\" at level 1, going on, by the main dependency\n      #1 (project script) \
+         \"Home\" at level 1, going on, by the main dependency, shown above\n"
     );
     // Its item cancelled, the main one goes to the earliest made of those left, and `change` makes it the main one
     // again once the item is reopened.
@@ -313,7 +313,7 @@ fn a_work_that_has_begun_waits_for_an_item_it_comes_to_depend_on_and_goes_on_whe
     engine.add(&add("Greet the user", "request=Please."));
     engine.add(&add("Say goodbye", "request=Please."));
     // The first work begins, and its plan's run rests at the owner's call, which it made at its limit of returns.
-    assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
+    engine.says(&["open", "3"]);
     engine.until(&["show", "3"], |line| line.starts_with("  limit: "));
     // It comes to depend on an item whose work never begins, and is said to wait for it, in the list and as shown.
     assert_eq!(
@@ -407,7 +407,7 @@ fn several_changes_are_made_at_once_or_none_and_tags_classify_items() {
 }
 
 #[test]
-fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_of_an_item() {
+fn the_plan_is_read_by_what_changed_a_search_a_walk_and_the_text_of_an_item() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     engine.add(&add(
@@ -426,12 +426,6 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
         "3",
     ]);
     engine.add(&add("Lone", "request=Please."));
-    assert_eq!(
-        engine.says(&["candidates"]),
-        "slots taken: script 0 of 2; 2 items could be let on now, those more items wait for first:\n  #3 (project script) \
-         \"Base\" at level 1, paused; 4 open items wait for it; let on, it begins: wf-agents resume 3\n  #7 (project \
-         script) \"Lone\" at level 1, paused; 2 open items wait for it; let on, it begins: wf-agents resume 7\n"
-    );
     // The text around a mention is cut to about 80 characters, each run of white space one space.
     assert_eq!(
         engine.says(&["search", "HEADER"]),
@@ -440,22 +434,22 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
     assert_eq!(engine.says(&["search", "nowhere"]), "Nothing mentions \"nowhere\".\n");
     assert_eq!(
         engine.says(&["graph", "3"]),
-        "#3 (project script) \"Base\" at level 1, paused\nIt depends on no item.\nWhat depends on it:\n  #2 (project \
-         script) \"Home\" at level 1, paused, by the main dependency\n    #1 (project script) \"Home\" at level 1, \
-         paused, by the main dependency\n  #5 (project script) \"On base\" at level 1, paused\n    #4 (project \
-         script) \"Home\" at level 1, paused, by the main dependency\n      #1 (project script) \"Home\" at level 1, \
-         paused, by the main dependency, shown above\n"
+        "#3 (project script) \"Base\" at level 1, out of scope\nIt depends on no item.\nWhat depends on it:\n  #2 \
+         (project script) \"Home\" at level 1, going on, by the main dependency\n    #1 (project script) \"Home\" at \
+         level 1, going on, by the main dependency\n  #5 (project script) \"On base\" at level 1, going on\n    #4 \
+         (project script) \"Home\" at level 1, going on, by the main dependency\n      #1 (project script) \"Home\" at \
+         level 1, going on, by the main dependency, shown above\n"
     );
     assert_eq!(
         engine.says(&["graph", "5", "--down"]),
-        "#5 (project script) \"On base\" at level 1, paused\nWhat depends on it:\n  #4 (project script) \"Home\" at \
-         level 1, paused, by the main dependency\n    #1 (project script) \"Home\" at level 1, paused, by the main \
-         dependency\n"
+        "#5 (project script) \"On base\" at level 1, going on\nWhat depends on it:\n  #4 (project script) \"Home\" \
+         at level 1, going on, by the main dependency\n    #1 (project script) \"Home\" at level 1, going on, by the \
+         main dependency\n"
     );
     assert_eq!(
         engine.says(&["graph", "5", "--up"]),
-        "#5 (project script) \"On base\" at level 1, paused\nIt depends on:\n  #3 (project script) \"Base\" at level 1, \
-         paused\n"
+        "#5 (project script) \"On base\" at level 1, going on\nIt depends on:\n  #3 (project script) \"Base\" at level \
+         1, out of scope\n"
     );
     let text = engine.says(&["text", "3"]);
     assert!(
@@ -506,7 +500,7 @@ fn the_plan_is_read_by_what_changed_the_candidates_a_search_a_walk_and_the_text_
 
 // A list counts the items of each project by state, from the state the engine gives, and is asked of one project alone;
 // a project the installation does not name is refused with the names it knows. A work added and not let on has begun no
-// round: it is not started, as the page says it.
+// round: it is not started, and out of the running scope until an open item reaches it.
 #[test]
 fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknown_one() {
     let place = Place::new(SCRIPT);
@@ -516,12 +510,12 @@ fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknow
     let list = engine.says(&["list"]);
     assert!(
         list.lines()
-            .any(|line| line == "script: 5 not ended (3 waiting for items, 2 not started)."),
+            .any(|line| line == "script: 5 not ended (3 waiting for items, 2 out of scope)."),
         "{list}"
     );
     let by = engine.says(&["list", "--project", "script"]);
     assert!(
-        by.contains("\nscript: 5 not ended (3 waiting for items, 2 not started).\n"),
+        by.contains("\nscript: 5 not ended (3 waiting for items, 2 out of scope).\n"),
         "{by}"
     );
     assert!(by.contains("\n#3 (project script) \"A\""), "{by}");
@@ -530,44 +524,64 @@ fn a_list_counts_each_project_by_state_is_asked_by_project_and_refuses_an_unknow
         unknown.starts_with("There is no project nowhere; the projects are: ") && unknown.contains("script"),
         "{unknown}"
     );
-    // What a paused work with no round says is the same in the other commands that say what it does now.
+    // What a work out of the scope with no round says is the same in the other commands that say what it does now.
     let shown = engine.says(&["show", "3"]);
-    assert!(shown.contains("\nNow: not started, paused at "), "{shown}");
+    assert!(shown.contains("\nNow: not started, out of scope at "), "{shown}");
 }
 
-// The reason of a pause that is 5,001 characters long is cut to its first line in `list`, which says where more is; `show`
-// gives 2,000 characters of it and says how many it left out and the command that gives the whole; and `show --whole`
-// gives the whole, which a part of the work does not take.
+// An item is put on hold and taken off it, and moved among what its parent depends on, from the command line, each
+// saying what it did, and the walk of the plan says the hold; a hold of a project's root and a move under an item that
+// is not the parent are refused. Fails where a command is sent as another change than it names, or says another.
 #[test]
-fn show_gives_a_long_reason_within_a_bound_and_whole_where_asked_for_it() {
+fn an_item_is_put_on_hold_taken_off_it_and_moved_among_its_siblings_from_the_command_line() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    engine.add(&add("A", "request=Please."));
-    let why = format!("{}\n{}", "a".repeat(300), "b".repeat(4_700));
-    let mut waiting = add("B", "request=Please.");
-    waiting.extend(["--why", &why, "--waits-for", "3"]);
-    engine.add(&waiting);
-    let list = engine.says(&["list"]);
-    assert!(list.contains("(cut; more in `wf-agents show 5`)"), "{list}");
-    assert!(!list.contains(&"b".repeat(10)), "{list}");
-    let shown = engine.says(&["show", "5"]);
+    engine.add(&add("Greet the user", "request=Please."));
+    engine.add(&add("Say goodbye", "request=Please."));
+    assert_eq!(
+        engine.says(&["hold", "3", "--why", "Not yet."]),
+        "#3 is put on hold: its work begins no round until it is taken off hold.\n"
+    );
+    let walked = engine.says(&["graph", "2", "--up"]);
     assert!(
-        shown.contains("(cut: 2000 of 5001 characters; the whole: `wf-agents show 5 --whole`)"),
-        "{shown}"
+        walked.contains("\n  #3 (project script) \"Greet the user\" at level 1, on hold"),
+        "{walked}"
+    );
+    assert_eq!(
+        engine.says(&["hold", "3", "--why", "Not yet."]),
+        "#3 was on hold for that reason already.\n"
+    );
+    assert_eq!(
+        engine.says(&["unhold", "3", "--why", "Its turn came."]),
+        "#3 is taken off hold: its work runs while an open item reaches it and no other hold stops it.\n"
+    );
+    assert!(!engine.refuses(&["unhold", "3", "--why", "Again."]).is_empty());
+    assert!(!engine.refuses(&["hold", "1", "--why", "The root."]).is_empty());
+    // The homes, #2 and #4, stand under the root, #1, in the order they were added.
+    assert_eq!(
+        engine.says(&["order", "4", "--under", "1", "--first", "--why", "Goodbye first."]),
+        "#4 is moved first among what #1 depends on.\n"
+    );
+    assert_eq!(
+        engine.says(&["order", "4", "--under", "1", "--before", "2", "--why", "Goodbye first."]),
+        "#4 stood there among what #1 depends on already.\n"
+    );
+    assert_eq!(
+        engine.says(&["order", "4", "--under", "1", "--last", "--why", "Greeting first."]),
+        "#4 is moved last among what #1 depends on.\n"
     );
     assert!(
-        shown.contains(&"b".repeat(1_699)) && !shown.contains(&"b".repeat(1_700)),
-        "{shown}"
+        !engine
+            .refuses(&["order", "3", "--under", "1", "--first", "--why", "Not its parent."])
+            .is_empty()
     );
-    let whole = engine.says(&["show", "5", "--whole"]);
-    assert!(whole.contains(&why) && !whole.contains("(cut"), "{whole}");
-    assert!(!engine.refuses(&["show", "5", "history", "--whole"]).is_empty());
 }
 
 // What happened to an item is given a hundred entries at a time, the latest first, with how many came before them and
 // the command that gives those: an item tagged a hundred and twenty times in three batches, of twenty, fifty and fifty,
-// gives the latest hundred, then the twenty-two before them, its adding said by `show` alone. A page also takes what
-// was made at the time of its oldest entry, so the hundred end where a batch begins. Fails where `show history` gives
+// gives the latest hundred, then the twenty-one before them, the first batch and the request written as it was added,
+// its adding said by `show` alone. A page also takes what was made at the time of its oldest entry, so the hundred end
+// where a batch begins. Fails where `show history` gives
 // more than a hundred at once, loses or repeats an entry between two answers, or says a command that does not give the
 // rest.
 #[test]
@@ -588,16 +602,16 @@ fn what_happened_to_an_item_is_given_a_hundred_entries_at_a_time_the_latest_firs
         "{latest}"
     );
     assert_eq!(lines.len(), 102, "{latest}");
-    let more = (lines[1].strip_prefix("  And 22 earlier: wf-agents "))
+    let more = (lines[1].strip_prefix("  And 21 earlier: wf-agents "))
         .unwrap_or_else(|| panic!("no command gives the earlier: {latest}"));
     let args: Vec<&str> = more.split_whitespace().collect();
     let earlier = engine.says(&args);
     let head = earlier.lines().next().unwrap_or_default();
     assert!(
-        head.starts_with("Work W3, what happened to its item before ") && head.ends_with(", the latest 22:"),
+        head.starts_with("Work W3, what happened to its item before ") && head.ends_with(", the latest 21:"),
         "{earlier}"
     );
-    assert_eq!(earlier.lines().count(), 23, "{earlier}");
+    assert_eq!(earlier.lines().count(), 22, "{earlier}");
     // Every tagging is said once across the two answers.
     let mut tagged: Vec<&str> = (latest.lines().chain(earlier.lines()))
         .filter_map(|line| line.split_once(": tagged ").map(|(_, rest)| rest))

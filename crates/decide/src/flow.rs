@@ -90,8 +90,8 @@ pub struct Outsiders {
     /// A new version of it is put into a round under way of a cell it runs, where the round holds every version before
     /// it (design document `data-and-context`, 45).
     pub put_in: bool,
-    /// It is the owner's words to a cell, which a paused work answers as it answers a note, while it holds an answer
-    /// back until it is let on (decision a-paused-work-holds-an-answer-and-answers-messages).
+    /// It is the owner's words to a cell, which a work held back answers as it answers a note, while it holds an answer
+    /// back until it runs again (decision a-held-back-work-holds-an-answer-and-answers-messages).
     pub words: bool,
     /// It is a dialogue its source adds to: a cell's words or its questions. A version of it, a cell's as much as its
     /// source's, is an entry added beside those before it, and replaces none.
@@ -100,6 +100,11 @@ pub struct Outsiders {
     /// one it is new to, and the act begins again on it: what the act was doing was for what the version before said,
     /// as a check and a merge are for the works the list of a lot names.
     pub stops_acts: bool,
+    /// While its latest value is not the value it counts as before anyone writes it (its default), the work begins no
+    /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but for a
+    /// note a person made or the owner's words to a cell that has run: as the item's hold and the running scope hold
+    /// a work back ([`Decision::Stopped`](crate::Decision::Stopped)).
+    pub holds_rounds: bool,
 }
 
 /// A named test: a test of the blocks of the work itself, which the walk works out from the versions it reads. What
@@ -306,6 +311,13 @@ impl Flow {
     /// Whether a new version of the block stops an act of the engine's under way ([`Outsiders::stops_acts`]).
     pub fn stops_acts(&self, block: &BlockId) -> bool {
         self.outsiders.get(block).is_some_and(|o| o.stops_acts)
+    }
+
+    /// The block whose latest value, where it is not its default, holds back the work's rounds
+    /// ([`Outsiders::holds_rounds`]), with that default; none where the flow has no such block.
+    pub fn holds_rounds(&self) -> Option<(&BlockId, Option<&str>)> {
+        let (block, _) = (self.outsiders.iter()).find(|(_, o)| o.holds_rounds)?;
+        Some((block, self.defaults.get(block).map(String::as_str)))
     }
 
     /// Whether the blocks this source outside the work writes stop the engine's acts ([`Outsiders::stops_acts`]): a wait

@@ -31,7 +31,8 @@ fn turning_with(written: bool, task: &str, noted: bool) -> Compiled {
 
 /// The same, where `prepared` says so with the writer an act of the engine, which takes no slot and ends nothing, in
 /// the place of an agent's round. The merge is the engine's act `merge`, which ends the work, as its file beside the
-/// repository's flows says.
+/// repository's flows says. The work's item runs as the block of the running scope says, as in every flow of the
+/// repository, so that a hold and the running scope reach the queue.
 fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Compiled {
     let flow = format!(
         r#"
@@ -54,6 +55,7 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         ("blocks/main.toml", "from = \"main\"\n"),
         ("blocks/verdict.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
+        RUNNING_BLOCK,
     ];
     if written {
         parts.push(("blocks/text.toml", ""));
@@ -126,7 +128,12 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         files: support::beside_with(&parts),
     };
     let has = Has {
-        sources: ["dependencies".to_string(), "main".to_string()].into(),
+        sources: [
+            "dependencies".to_string(),
+            driver::RUNNING.to_string(),
+            "main".to_string(),
+        ]
+        .into(),
         acts: ["check".to_string(), "merge".to_string()].into(),
         ..Default::default()
     };
@@ -192,18 +199,10 @@ fn call_made(todos: &[Todo]) -> HaltId {
     calls[0]
 }
 
-/// The work's own pause, by the owner.
+/// The work's own pause, by the engine, as a round of it failed: the only pause that holds a work, which the owner
+/// lifts by letting it on.
 fn pauses(h: &mut H, work: WorkNumber) {
-    h.on(
-        work,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
+    h.on(work, engine_pause("A round of it failed."));
 }
 
 #[test]
@@ -266,11 +265,9 @@ fn a_work_waits_for_the_turn_of_the_work_first_to_want_it_that_has_begun_no_roun
         }
     );
     assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
-    // The slot comes free, and the first begins its check.
-    assert_eq!(
-        finishes(&mut h, c, "text"),
-        [(c, "merge".to_string(), 1), (a, "check".to_string(), 1)]
-    );
+    // The plain work keeps its slot through its merge; the slot comes free as it ends, and the first begins its check.
+    assert_eq!(finishes(&mut h, c, "text"), [(c, "merge".to_string(), 1)]);
+    assert_eq!(finishes(&mut h, c, "merged"), [(a, "check".to_string(), 1)]);
     assert_eq!(h.decision(b), waits_for_the_turn("check", a, wanted));
 }
 
@@ -330,11 +327,11 @@ fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait
     assert_eq!(waited, [(b_came, now, work::Went::Turn)]);
 }
 
-// A work its own pause holds, to which a person writes a note at a cell that takes the turn that has run, still waits
-// for the turn: a pause does not hold back a run for a note. The walk says whose turn it is and since when the work has
-// wanted it (the time its pause did not break), which the page reads, and the bar draws the wait for the turn there and
-// not the pause. Fails where the driver, which read only the stretch the work wanted the turn and was not paused, says
-// of it neither.
+// A work the engine paused, to which a person writes a note at a cell that takes the turn that has run, still waits for
+// the turn: a pause does not hold back a run for a note. The walk says whose turn it is and since when the work has
+// wanted it (the time its pause did not break), which the page reads; the bar draws the wait on the owner, who lets on
+// what the engine paused, the whole time. Fails where the driver, which read only the stretch the work wanted the turn
+// and was not paused, says of it neither.
 #[test]
 fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() {
     let mut h = H::with_slots(vec![turning_with(false, "Check main.", true)], 8);
@@ -383,8 +380,7 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
             None
         )
     );
-    // And the bar draws what the walk said at each time: the pause, then the wait for the turn once the note ran the
-    // cell, which the pause does not hold back.
+    // And the bar draws the engine's pause as a wait on the owner, before the note ran the cell and after.
     let now = Time(h.clock + 1000);
     let kept = driver.work(a).expect("the work is there");
     let turns: Vec<(WorkNumber, Vec<work::TurnSpan>)> = (driver.turn_spans().into_iter())
@@ -404,13 +400,8 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
         .filter(|s| s.from >= wanted && !matches!(s.went, work::Went::Model | work::Went::Tools))
         .map(|s| (s.from, s.until, s.went))
         .collect();
-    assert_eq!(
-        waited,
-        [
-            (wanted, noted_at, work::Went::Paused),
-            (noted_at, now, work::Went::Turn),
-        ]
-    );
+    assert!(noted_at > wanted, "the note came after the work came to want the turn");
+    assert_eq!(waited, [(wanted, now, work::Went::Owner)]);
 }
 
 // The clock may be set back between two moments of a work. The stretches each work held or wanted the turn stay in
@@ -529,15 +520,110 @@ fn a_work_of_another_project_is_not_held_by_the_turn_of_this_one() {
     assert_eq!(h.d().held(b), None);
 }
 
+// Every item closed, the works in the project's queue to check and merge finish there: the one that holds the turn
+// merges, and the one that waits for it begins its check once the first has merged, though nothing is open. Reference:
+// the owner's answer to the plan's question `stop-in-merge-queue` (a work in the queue checks and merges as it would).
+// Fails where the closing holds back the check of the work that waits in the queue.
 #[test]
-fn pause_all_allows_the_merge_but_starts_no_new_agent_check() {
+fn closing_every_item_lets_the_works_in_the_queue_check_and_merge() {
     let (mut h, works, _) = due(2);
     let (a, b) = (works[0], works[1]);
-    h.pause_all();
+    h.close_all();
     assert_eq!(finishes(&mut h, a, "verdict"), [(a, "land".to_string(), 1)]);
-    assert_eq!(finishes(&mut h, a, "merged"), []);
-    assert_eq!(h.d().held(b), Some(Holder::Pause));
-    assert_eq!(begun(&h.start_all()), [(b, "check".to_string(), 1)]);
+    assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
+    assert_eq!(h.d().held(b), None);
+    assert_eq!(finishes(&mut h, b, "verdict"), [(b, "land".to_string(), 1)]);
+}
+
+// A work in its project's queue keeps its slot as its item is closed, as it would while its item runs: with the
+// project's two slots held by the work that checks and by the one that waits for the turn, closing the one that waits
+// gives no slot to the work that waits for one, though that work comes before it in the project's order; and once the
+// first has merged, the closed work checks in the slot it kept. The work waiting for a slot is added before the closed
+// one, so that a slot given back would go to it: a work given back its slot that comes first in the order takes it
+// again at once (run 50256908964). Reference: decision `slots-in-the-scheduler` (a work in its merge queue keeps its
+// slot as its item is put on hold or leaves the running scope) and the owner's answer to the plan's question
+// `stop-in-merge-queue`. Fails where a closed work in the queue gives its slot back, which the work waiting for one
+// then takes.
+#[test]
+fn a_work_in_the_queue_keeps_its_slot_as_its_item_is_closed() {
+    let mut h = H::with_slots(vec![turning_of(true, "Check main.")], 2);
+    let (_, first) = h.add_let_on(new_item("first", &[], "turning"));
+    let (waiting_item, waiting) = h.add(new_item("waiting", &[], "turning"));
+    let (item, second) = h.add_let_on(new_item("second", &[], "turning"));
+    assert_eq!(
+        begun(&h.outside("main", "Main is at 1.")),
+        [(first, "write".to_string(), 1), (second, "write".to_string(), 1)]
+    );
+    assert_eq!(finishes(&mut h, first, "text"), [(first, "check".to_string(), 1)]);
+    assert_eq!(finishes(&mut h, second, "text"), [], "the second waits for the turn");
+    assert_eq!(begun(&h.open(waiting_item)), [], "the slots are full");
+    assert_eq!(h.d().held(waiting), Some(Holder::Slot));
+    assert_eq!(begun(&h.close(item)), [], "the work that waits for a slot still waits");
+    assert_eq!(h.d().held(waiting), Some(Holder::Slot));
+    assert_eq!(finishes(&mut h, first, "verdict"), [(first, "land".to_string(), 1)]);
+    let after_the_merge = finishes(&mut h, first, "merged");
+    assert!(
+        after_the_merge.contains(&(second, "check".to_string(), 1)),
+        "the closed work checks once the first has merged: {after_the_merge:?}"
+    );
+}
+
+// A work comes into its project's queue to check and merge only while its item runs: one whose item is closed as its
+// writer runs stops at its check once the writer has handed in, though it stands at a cell that takes the turn, gives
+// its slot back, and checks once its item is opened again. Reference: the owner's answer to the plan's question
+// `stop-in-merge-queue` (a work already in the queue as it is put on hold or leaves the running scope checks and merges
+// as it would; a hold otherwise stops it once its round has ended). Fails where every work that stands at a cell of the
+// turn goes on while its item does not run.
+#[test]
+fn a_work_whose_item_is_closed_before_it_comes_to_its_check_does_not_begin_it() {
+    let mut h = H::with_slots(vec![turning_of(true, "Check main.")], 1);
+    let (item, work) = h.add_let_on(new_item("work", &[], "turning"));
+    assert_eq!(
+        begun(&h.outside("main", "Main is at 1.")),
+        [(work, "write".to_string(), 1)]
+    );
+    assert_eq!(begun(&h.close(item)), []);
+    assert_eq!(finishes(&mut h, work, "text"), [], "its check does not begin");
+    assert!(
+        matches!(h.decision(work), Decision::Stopped { ref cell, .. } if cell.0 == "check"),
+        "it stops at its check: {:?}",
+        h.decision(work)
+    );
+    assert_eq!(h.d().slots()[PROJECT], driver::Slots { slots: 1, taken: 0 });
+    assert_eq!(begun(&h.open(item)), [(work, "check".to_string(), 1)]);
+}
+
+// A work reopened comes into its project's queue only as a work added does: one closed as it waited in the queue, then
+// cancelled and reopened with its item still closed, stops at its check, as the place it held before its cancel is not
+// its own any more. Reference: the comment of the engine's reopen in `crates/engine/src/handle.rs` (reopened, the work
+// runs again as its item stands in the running scope, as a work added does) and the owner's answer to the plan's
+// question `stop-in-merge-queue`. Fails where the queue the work stood in before its cancel lets it go on after the
+// reopen.
+#[test]
+fn a_work_closed_in_the_queue_then_cancelled_and_reopened_stops_at_its_check() {
+    let (mut h, works, _) = due(2);
+    let (a, b) = (works[0], works[1]);
+    let item = h.d().work(b).expect("the work is there").item.number;
+    assert_eq!(begun(&h.close(item)), []);
+    assert_eq!(
+        kept_from(&h, b),
+        Some(a),
+        "closed in the queue, it still waits for the turn"
+    );
+    let (_, todos) = h
+        .changes(vec![(item, driver::Asked::Cancel)])
+        .expect("the work is cancelled");
+    h.released(todos);
+    let (changed, todos) = h
+        .changes(vec![(item, driver::Asked::Reopen)])
+        .expect("the work is reopened");
+    assert_eq!(changed, [true]);
+    assert_eq!(begun(&todos), []);
+    assert!(
+        matches!(h.decision(b), Decision::Stopped { ref cell, .. } if cell.0 == "check"),
+        "it stops at its check: {:?}",
+        h.decision(b)
+    );
 }
 
 // Main moves while a check runs, and the act of the engine's own before the check (the look at whether the work merges)
@@ -717,19 +803,18 @@ fn a_work_that_waits_for_the_turn_keeps_its_place_through_the_engines_look_and_g
     assert_eq!(cells(&finishes(&mut h, a, "merged")), [(c, "check")]);
 }
 
-// A check finished after a restart pause. The owner lets another work on alone.
+// The engine started again closes every item, and the turn it reads again from the records still holds the queue to
+// check and merge: the check under way as it started goes on to its merge, and the work that waits for the turn checks
+// after it. Fails where the start's closing holds the merge back or hands the turn to the work that waits for it.
 #[test]
-fn a_check_that_finished_under_a_batch_pause_cannot_block_the_next_work() {
+fn a_check_that_finished_after_a_start_goes_on_to_its_merge_before_the_next_work_checks() {
     let (mut h, works, _) = due(2);
     let (a, b) = (works[0], works[1]);
     h.reopen();
-    assert_eq!(finishes(&mut h, a, "verdict"), []);
-    assert_eq!(begun(&h.let_on(b)), [(b, "check".to_string(), 1)]);
-    assert_eq!(h.d().held(a), Some(Holder::Pause));
-    assert_eq!(begun(&h.let_on(a)), []);
-    assert_eq!(kept_from(&h, a), Some(b));
-    assert_eq!(finishes(&mut h, b, "verdict"), [(b, "land".to_string(), 1)]);
-    assert_eq!(finishes(&mut h, b, "merged"), [(a, "land".to_string(), 1)]);
+    assert!(h.d().scope().is_empty());
+    assert_eq!(finishes(&mut h, a, "verdict"), [(a, "land".to_string(), 1)]);
+    assert_eq!(kept_from(&h, b), Some(a));
+    assert_eq!(finishes(&mut h, a, "merged"), [(b, "check".to_string(), 1)]);
 }
 
 #[test]
@@ -895,13 +980,13 @@ fn turn_spans_of(h: &H, number: WorkNumber) -> Vec<work::TurnSpan> {
         .expect("the work has stretches")
 }
 
-// A work's own pause, set and lifted while it waits for the turn, does not break the time it has wanted it: the walk
-// says the same holder and the same time before the pause and after it and after the driver is opened again, the bar
-// draws the wait for the turn, the pause, and the wait for the turn again, and the work, the first to want it of those
-// waiting, begins once the holder has merged. Reference: the document of `turn.rs` of the driver and decision
-// `a-project-checks-and-merges-a-lot-at-a-time`, which say a pause passes a work over and does not take its place.
-// Fails where the pause breaks the stretch and the work waits since it was let on again, or the bar draws either end of the pause
-// as anything but the wait for the turn.
+// A work's own pause, set by the engine and lifted by the owner while it waits for the turn, does not break the time it
+// has wanted it: the walk says the same holder and the same time before the pause and after it and after the driver is
+// opened again, the bar draws the wait for the turn, the wait on the owner the engine's pause is, and the wait for the
+// turn again, and the work, the first to want it of those waiting, begins once the holder has merged. Reference: the
+// document of `turn.rs` of the driver and decision `a-project-checks-and-merges-a-lot-at-a-time`, which say a pause
+// passes a work over and does not take its place. Fails where the pause breaks the stretch and the work waits since it
+// was let on again, or the bar draws either end of the pause as anything but the wait for the turn.
 #[test]
 fn a_work_whose_own_pause_is_set_and_lifted_while_it_waits_for_the_turn_keeps_since_when_it_wanted_it() {
     let (mut h, works, _) = due(3);
@@ -925,7 +1010,7 @@ fn a_work_whose_own_pause_is_set_and_lifted_while_it_waits_for_the_turn_keeps_si
             waits_from(&h, b, wanted, live),
             [
                 (wanted, paused_at, work::Went::Turn),
-                (paused_at, let_on_at, work::Went::Paused),
+                (paused_at, let_on_at, work::Went::Owner),
                 (let_on_at, began, work::Went::Turn),
             ],
             "live: {live}"

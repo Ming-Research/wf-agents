@@ -6,9 +6,9 @@ use flow::agents::sentence;
 use hyper::Method;
 use web::attention::{Asked as AskedAhead, Attention, Behind, Line, Mark, Of, Stuck, Unremarked};
 use web::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
-use web::works::{Ends, Now, Pauser, Wait};
+use web::works::{Now, Wait};
 
-use super::present::{self, reason_clause, shared_wait};
+use super::present::{self, shared_wait};
 use super::said::{Fit, architect_name, cut_title, duration, excerpt, numbers, utc, who};
 use super::{clock, item_number, send, work_number};
 
@@ -44,14 +44,6 @@ pub(super) async fn ask_wait(
 /// How many seconds a request of `wait` with no time of its own is held open before it is asked again with the mark
 /// it was answered with: long enough to cost nothing, short enough that an engine gone unanswering is found out.
 const HOLD: u64 = 3600;
-
-/// What the engine's own pause of the works going on, as it started, is, in words, with how many it still holds.
-fn started_held(works: u64) -> String {
-    format!(
-        "The engine started with works going on and paused them together until the owner has looked: {works} still wait, \
-         and none begins a round but to answer a note, until `wf-agents resume --all` or each is let on"
-    )
-}
 
 /// What needs the planner, a line each, then how many more there are, and how to ask again from here. An answer to a
 /// call with no mark says that what it gives is everything that stands.
@@ -97,22 +89,6 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 ),
                 None => format!("New rounds wait for the provider to lift {account}'s usage limit."),
             };
-        }
-        Line::Together {
-            since,
-            by_owner,
-            by_engine,
-        } => {
-            let mut said = Vec::new();
-            if *by_engine > 0 {
-                said.push(format!("{}.", started_held(*by_engine)));
-            }
-            if *by_owner > 0 {
-                said.push(format!(
-                    "The owner, a session or an architect of a project paused {by_owner} works together: none begins a round but to answer a person's words to its cell."
-                ));
-            }
-            return format!("{} For {}.", said.join(" "), duration(now.saturating_sub(*since)));
         }
         Line::MainRed {
             since,
@@ -274,41 +250,6 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 format!("has {them} the owner may answer ahead: {}", asked.join(", ")),
             )
         }
-        Line::Unexplained {
-            of,
-            since,
-            actor,
-            now: is,
-        } => (
-            of,
-            format!(
-                "{} paused it {} ago and said no reason; now {}",
-                who(actor.as_ref()),
-                duration(now.saturating_sub(*since)),
-                if matches!(is, Now::Paused { by: Pauser::Owner, .. }) {
-                    present::now_after_the_pauser(is, Fit::Excerpt(of.work))
-                } else {
-                    present::now(is, Fit::Excerpt(of.work))
-                }
-            ),
-        ),
-        Line::Slots {
-            since,
-            project,
-            slots,
-            free,
-            items,
-        } => {
-            let items = match *items {
-                1 => "1 item of it could".to_string(),
-                n => format!("{n} items of it could"),
-            };
-            return format!(
-                "{free} of {slots} slots of the project {project} are free while {items} be let on, the first of them \
-                 for {} (`wf-agents candidates` lists them).",
-                duration(now.saturating_sub(*since))
-            );
-        }
         Line::Roots {
             items, more, others, ..
         } => {
@@ -356,18 +297,17 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 _ => String::new(),
             };
             let waited = duration(now.saturating_sub(*since));
-            let project = waits.first().and_then(deciding_architect);
-            let same = waits.iter().all(|wait| deciding_architect(wait) == project);
+            let project = waits.first().and_then(|wait| wait.architect.as_deref());
+            let same = waits.iter().all(|wait| wait.architect.as_deref() == project);
             let why = waits
                 .iter()
                 .map(|wait| {
                     let reason = excerpt(&wait.why, of.work);
-                    let said = if same {
+                    if same {
                         sentence(&reason)
                     } else {
-                        format!("{} ({})", sentence(&reason), wait_makers(deciding_architect(wait)))
-                    };
-                    with_withdrawal_notice(said, wait)
+                        format!("{} ({})", sentence(&reason), wait_makers(wait.architect.as_deref()))
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
@@ -416,29 +356,6 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             (
                 of,
                 format!("waits{at} for {items}, {none} ({}), for {waited}", why.join(", ")),
-            )
-        }
-        Line::PauseOver {
-            of,
-            since,
-            items,
-            now: is,
-        } => {
-            let has = if items.len() == 1 {
-                "which has"
-            } else {
-                "each of which has"
-            };
-            (
-                of,
-                format!(
-                    "its pause waited for {}, {has} merged or been cancelled, {} ago: it is paused still, and only \
-                     `wf-agents resume {}` lets it on{}",
-                    numbers(items),
-                    duration(now.saturating_sub(*since)),
-                    of.work,
-                    pause_reason(is, Fit::Excerpt(of.work))
-                ),
             )
         }
         Line::Talk { of, since, messages } => (
@@ -707,26 +624,9 @@ fn nightly_unknown(project: &str, workflow: &str, reason: &NightlyReason, since:
     }
 }
 
-/// The architect who can handle a decision, where the engine gives it. An owner pause reserves the decision.
-fn deciding_architect(wait: &Wait) -> Option<&str> {
-    match wait.ends {
-        Ends::OwnerPause { .. } => None,
-        _ => wait.architect.as_deref(),
-    }
-}
-
-/// Who the work waits for, and whether the architect can withdraw the request.
+/// Who the work waits for: the owner, and the architect where the engine gives one that can end the wait.
 pub(super) fn wait_makers_line(wait: &Wait) -> String {
-    with_withdrawal_notice(format!("Waiting for {}.", wait_makers(deciding_architect(wait))), wait)
-}
-
-fn with_withdrawal_notice(mut said: String, wait: &Wait) -> String {
-    if matches!(wait.ends, Ends::OwnerPause { .. })
-        && let Some(project) = wait.architect.as_deref()
-    {
-        said.push_str(&format!(" The architect of {project} can withdraw this wait."));
-    }
-    said
+    format!("Waiting for {}.", wait_makers(wait.architect.as_deref()))
 }
 
 fn wait_makers(project: Option<&str>) -> String {
@@ -741,22 +641,11 @@ fn wait_makers(project: Option<&str>) -> String {
 fn stuck(why: Stuck) -> &'static str {
     match why {
         Stuck::Paused => "paused",
+        Stuck::OnHold => "on hold",
         Stuck::ForAPerson => "waiting for the owner",
         Stuck::Stalled => "stalled",
         Stuck::ItemsNotGoingOn => "waiting in turn for items none of which is going on",
         Stuck::Fault => "unable to go on",
-    }
-}
-
-/// The reason of the owner's pause, as the end of the line of a pause that is over.
-fn pause_reason(pause: &Now, fit: Fit) -> String {
-    match pause {
-        Now::Paused {
-            by: Pauser::Owner,
-            why: Some(why),
-            ..
-        } if !why.trim().is_empty() => format!("; its reason{}", reason_clause(Some(why), fit)),
-        _ => String::new(),
     }
 }
 
@@ -765,47 +654,7 @@ mod tests {
     use super::*;
     use web::works::{Checked, Failure, Found, Outage, Until};
 
-    use crate::talk::fixtures::{item, long_text, paused_for};
-    use crate::talk::said::PARAGRAPH;
-
-    // A pause that is over says the reason it was made for, so that whoever lets the work on reads it first: its first
-    // line, and where more is left out, that and where the whole is; with no reason it says none.
-    #[test]
-    fn a_pause_that_is_over_says_its_reason_and_that_it_was_cut_and_where_more_is() {
-        let said = |why: Option<&str>| {
-            let line = Line::PauseOver {
-                of: web::attention::Of {
-                    work: 5,
-                    item: 40,
-                    title: "Greet".to_string(),
-                },
-                since: 0,
-                items: vec![12],
-                now: paused_for(why),
-            };
-            heed(&line, 3_600_000)
-        };
-        let head = "Item #40 \"Greet\", work W5: its pause waited for #12, which has merged or been cancelled, 1h 00m ago: \
-                    it is paused still, and only `wf-agents resume 5` lets it on";
-        assert_eq!(said(None), format!("{head}."));
-        assert_eq!(said(Some("  ")), format!("{head}."));
-        assert_eq!(
-            said(Some("Built in the session, after #553.")),
-            format!("{head}; its reason: Built in the session, after #553.")
-        );
-        assert_eq!(
-            said(Some("Built in the session.\nThen the page is tuned.")),
-            format!("{head}; its reason: Built in the session. (cut; more in `wf-agents show 5`).")
-        );
-        let long = "x".repeat(PARAGRAPH + 1);
-        assert_eq!(
-            said(Some(&long)),
-            format!(
-                "{head}; its reason: {}… (cut; more in `wf-agents show 5`).",
-                "x".repeat(PARAGRAPH)
-            )
-        );
-    }
+    use crate::talk::fixtures::{item, long_text};
 
     // `wait` says what the owner does about the agents' command line once, on the line of the wait every work shares,
     // in the words beside the flows; a work's own line says its reasons alone.
@@ -846,79 +695,6 @@ mod tests {
             "{said}"
         );
         assert_eq!(said.matches("Choose an account").count(), 1, "{said}");
-    }
-
-    // A pause with no reason names its maker in the line's lead, whatever the work is doing, a round under way included:
-    // the state it is in follows after. Fails where the lead says the owner, or names no one.
-    #[test]
-    fn a_pause_with_no_reason_names_its_maker_whatever_the_work_is_doing() {
-        let hour = 3_600_000;
-        let of = |work| web::attention::Of {
-            work,
-            item: work,
-            title: format!("item {work}"),
-        };
-        let said = |now: Now| {
-            heed(
-                &Line::Unexplained {
-                    of: of(4),
-                    since: hour,
-                    actor: Some(service::Actor::Session("architect".to_string())),
-                    now,
-                },
-                3 * hour,
-            )
-        };
-        let round = Now::Round {
-            cell: "plan".to_string(),
-            run: 5,
-            round: 2,
-            since: hour,
-            at: None,
-            queued_for: None,
-        };
-        assert!(
-            said(round).starts_with(
-                "Item #4 \"item 4\", work W4: the session architect paused it 2h 00m ago and said no reason; now a round of plan is under way, round 2 of run 5"
-            ),
-            "{}",
-            said(Now::Merged { time: None })
-        );
-        // Nothing under way, the work is paused: the state names the maker again, as the summary does.
-        let not_started = Now::Paused {
-            at: "plan".to_string(),
-            by: Pauser::Owner,
-            ran: false,
-            why: None,
-            waits_for: Vec::new(),
-            open: Vec::new(),
-            actor: Some(service::Actor::Session("architect".to_string())),
-        };
-        assert_eq!(
-            said(not_started),
-            "Item #4 \"item 4\", work W4: the session architect paused it 2h 00m ago and said no reason; now not started, paused at plan."
-        );
-    }
-
-    // The batch line says who paused the works together, the owner, a session or an architect, and that none of them
-    // begins a round. Fails where the line says the owner alone paused them.
-    #[test]
-    fn the_batch_line_says_who_paused_the_works_together() {
-        let hour = 3_600_000;
-        let said = heed(
-            &Line::Together {
-                since: 0,
-                by_owner: 3,
-                by_engine: 0,
-            },
-            hour,
-        );
-        assert!(
-            said.starts_with(
-                "The owner, a session or an architect of a project paused 3 works together: none begins a round but to answer a person's words to its cell."
-            ),
-            "{said}"
-        );
     }
 
     // `wait` says that every work goes on once the check finds the account at its usage limit well, and, for any other
@@ -1326,19 +1102,14 @@ mod tests {
     }
 
     // A step for the overseer that still waits for items says each item as #N with its title and how its work stands,
-    // in the words every state is said in, the pause's reason among them; with none left it says none. Fails where an
+    // in the words every state is said in, a hold among them; with none left it says none. Fails where an
     // item is named bare or not at all, where its state is not said, or where one is said for a step that waits for none.
     #[test]
     fn wait_says_a_step_for_the_overseer_with_each_item_it_still_waits_for_and_where_it_stands() {
         let hour = 3_600_000;
-        let paused = Now::Paused {
+        let held = Now::OnHold {
             at: "plan".to_string(),
-            by: Pauser::Owner,
             ran: false,
-            why: Some("Wait for the engine to be installed".to_string()),
-            waits_for: Vec::new(),
-            open: Vec::new(),
-            actor: Some(service::Actor::Session("architect".to_string())),
         };
         let waiting = Now::Waits {
             at: "D1".to_string(),
@@ -1364,26 +1135,23 @@ mod tests {
         };
         let step = "Item #4 \"Make the runner group\", work W5: waits for the overseer to write outside_step, for 2h 00m: \
                     `wf-agents show 5` says what the step is";
-        let paused_words = present::now(&paused, Fit::Excerpt(101));
-        assert!(
-            paused_words.contains("Wait for the engine to be installed"),
-            "{paused_words}"
-        );
+        let held_words = present::now(&held, Fit::Excerpt(101));
+        assert_eq!(held_words, "not started, on hold at plan");
         let waiting_words = present::now(&waiting, Fit::Excerpt(102));
         assert_eq!(
-            heed(&line(vec![behind(1, "Install the engine", &paused)]), 3 * hour),
-            format!("{step}; still waiting for item #1 \"Install the engine\": {paused_words}.")
+            heed(&line(vec![behind(1, "Install the engine", &held)]), 3 * hour),
+            format!("{step}; still waiting for item #1 \"Install the engine\": {held_words}.")
         );
         assert_eq!(
             heed(
                 &line(vec![
-                    behind(1, "Install the engine", &paused),
+                    behind(1, "Install the engine", &held),
                     behind(2, "Build it", &waiting)
                 ]),
                 3 * hour
             ),
             format!(
-                "{step}; still waiting for item #1 \"Install the engine\": {paused_words}; still waiting for item #2 \
+                "{step}; still waiting for item #1 \"Install the engine\": {held_words}; still waiting for item #2 \
                  \"Build it\": {waiting_words}."
             )
         );
@@ -1431,8 +1199,8 @@ mod tests {
         );
     }
 
-    // What holds work back with no one asked, what the owner may answer ahead, a pause with no reason and an item at a
-    // root are each said with how long they have stood; an answer that gives what stands whole says so first.
+    // What holds work back with no one asked, what the owner may answer ahead and an item at a root are each said with
+    // how long they have stood; an answer that gives what stands whole says so first.
     #[test]
     fn wait_says_each_thing_that_stands_with_how_long_it_has_stood() {
         let (minute, hour) = (60_000, 3_600_000);
@@ -1533,31 +1301,6 @@ mod tests {
             no_remark(&unremarked),
             "Item #3 \"item 3\", work W3: has a question the architect has written no remark on: version 2 of bench (10m \
              00s): `wf-agents show 3 questions` gives it."
-        );
-        let paused = item(4, false, &[], &[]).work.now;
-        let unexplained = Line::Unexplained {
-            of: of(4),
-            since: hour,
-            actor: Some(service::Actor::Owner),
-            now: paused,
-        };
-        assert!(
-            heed(&unexplained, 3 * hour)
-                .starts_with("Item #4 \"item 4\", work W4: the owner paused it 2h 00m ago and said no reason; now "),
-            "{}",
-            heed(&unexplained, 3 * hour)
-        );
-        let slots = Line::Slots {
-            since: hour,
-            project: "wf".to_string(),
-            slots: 16,
-            free: 11,
-            items: 121,
-        };
-        assert_eq!(
-            heed(&slots, 2 * hour),
-            "11 of 16 slots of the project wf are free while 121 items of it could be let on, the first of them for \
-             1h 00m (`wf-agents candidates` lists them)."
         );
         let root = Line::Roots {
             since: hour,
@@ -1695,55 +1438,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_wait_line_distinguishes_an_architects_withdrawal_from_the_owners_decision() {
-        let mut line = Line::ForAPerson {
-            of: web::attention::Of {
-                work: 5,
-                item: 40,
-                title: "Greet".to_string(),
-            },
-            since: 0,
-            waits: vec![web::works::Wait {
-                key: "owner-decides".to_string(),
-                why: "Choose a design.".to_string(),
-                architect: Some("trial".to_string()),
-                ends: web::works::Ends::OwnerPause {
-                    pause: 17,
-                    overlaid_why: None,
-                    can_deliver: false,
-                },
-            }],
-            now: Now::Next {
-                cell: "plan".to_string(),
-            },
-        };
-        let said = heed(&line, 0);
-        assert!(said.contains("waits for the owner at plan"), "{said}");
-        assert!(
-            said.contains("The architect of trial can withdraw this wait."),
-            "{said}"
-        );
-        let Line::ForAPerson { waits, .. } = &mut line else {
-            unreachable!()
-        };
-        waits.push(web::works::Wait {
-            key: "limit".to_string(),
-            why: "The round reached its limit.".to_string(),
-            architect: Some("trial".to_string()),
-            ends: web::works::Ends::GoOn { halt: 1 },
-        });
-        let said = heed(&line, 0);
-        assert!(
-            said.contains("Choose a design. (the owner) The architect of trial can withdraw this wait."),
-            "{said}"
-        );
-        assert!(
-            said.contains("The round reached its limit. (the owner or the architect of trial)"),
-            "{said}"
-        );
-    }
-
     // A line of `wait` for what waits on the owner, and the lines of a halt, give the first line of a reason, say it was
     // cut and where the whole is.
     #[test]
@@ -1771,27 +1465,6 @@ mod tests {
         };
         let said = heed(&for_a_person, 0);
         assert!(said.contains("(cut; more in `wf-agents show 5`)"), "{said}");
-        assert!(
-            said.chars().count() <= 500,
-            "{} characters: {said}",
-            said.chars().count()
-        );
-        let engine = Line::Unexplained {
-            of: of(6),
-            since: 0,
-            actor: None,
-            now: Now::Paused {
-                at: "plan".to_string(),
-                by: Pauser::Engine,
-                ran: true,
-                why: Some(long_text()),
-                waits_for: Vec::new(),
-                open: Vec::new(),
-                actor: None,
-            },
-        };
-        let said = heed(&engine, 0);
-        assert!(said.contains("(cut; more in `wf-agents show 6`)"), "{said}");
         assert!(
             said.chars().count() <= 500,
             "{} characters: {said}",

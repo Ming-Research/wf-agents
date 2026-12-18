@@ -10,11 +10,10 @@ use super::*;
 /// The owner's pause of the work, which holds back every round that would begin.
 fn pause() -> Event {
     Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     }
 }
 

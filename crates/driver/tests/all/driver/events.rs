@@ -248,19 +248,7 @@ fn a_round_under_way_is_not_interrupted_and_what_arrived_meanwhile_decides_as_it
 fn a_pause_holds_back_only_what_would_begin_a_round() {
     let (mut h, w) = started();
     let (write, ..) = h.round(w);
-    assert_eq!(
-        h.on(
-            w,
-            Event::Paused {
-                by: Pauser::Person,
-                why: None,
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: false,
-            }
-        ),
-        vec![]
-    );
+    assert_eq!(h.on(w, engine_pause("A round of it failed.")), vec![]);
     // What the round asks for while the work is paused is still taken, and the call is made.
     let todos = h.returns(w, Came::asks(vec![tool("search")]));
     let (call, run) = one_call(&todos);
@@ -275,19 +263,7 @@ fn a_pause_holds_back_only_what_would_begin_a_round() {
         vec![round_todo(w, again, "write", 1, Given::Results(vec![call]))]
     );
     // What the round hands in while the work is paused is taken: the run finishes, and the next cell waits.
-    assert_eq!(
-        h.on(
-            w,
-            Event::Paused {
-                by: Pauser::Person,
-                why: None,
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: false,
-            }
-        ),
-        vec![]
-    );
+    assert_eq!(h.on(w, engine_pause("A round of it failed.")), vec![]);
     assert_eq!(h.hands_in(w, &[("text", None)]), vec![]);
     let kept = h.d().work(w).expect("the work is there");
     assert!(
@@ -327,23 +303,17 @@ fn a_cancel_stops_the_round_under_way_and_nothing_of_the_work_goes_on() {
     assert_eq!(h.d().pending(), release);
 }
 
-// A return that would leave the work stalled is sent back (the engine's loop), and where the work is paused the round
-// that takes it back is held by the pause: the work goes on at its cell, what holds it back is the pause, as the loop
-// itself would hold that round, and once let on the round is given, saying what the return left out. Fails where what
-// holds a work back is read without the loop's check of a stalled work: the work then goes on with nothing holding it
-// and no round given.
+// A return that would leave the work stalled is sent back (the engine's loop), and where the engine paused the work
+// the round that takes it back is held by the pause: the work goes on at its cell, what holds it back is the pause, as
+// the loop itself would hold that round, and once let on the round is given, saying what the return left out. Fails
+// where what holds a work back is read without the loop's check of a stalled work: the work then goes on with nothing
+// holding it and no round given.
 #[test]
 fn a_round_sent_back_for_leaving_the_work_stalled_is_held_by_the_pause() {
     let mut h = H::new();
     let (_, w) = h.add_let_on(new_item("a", &[], "plain"));
     let (write, ..) = h.round(w);
-    let paused = Event::Paused {
-        by: Pauser::Person,
-        why: None,
-        waits_for: Vec::new(),
-        batch: None,
-        waits_on_owner: false,
-    };
+    let paused = engine_pause("A round of it failed.");
     assert_eq!(h.on(w, paused), vec![]);
     // The writer hands in no text: the merge would never run.
     assert_eq!(h.returns(w, hands_in(&[])), vec![]);

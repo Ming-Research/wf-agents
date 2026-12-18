@@ -5,7 +5,6 @@
 
 use decide::run::Failure;
 use decide::{BlockId, Writer};
-use service::Act;
 use store::WorkNumber;
 use work::Back;
 
@@ -30,7 +29,7 @@ async fn placed_and_planned(real: &mut Real) -> (WorkNumber, String) {
     let work = real.add().await;
     let head = git_in(&real.repo, &["rev-parse", "main"]);
     real.outside("main", &format!("Main is at {head}."));
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.finished(work) == ["place", "plan"]).await;
     (work, head)
 }

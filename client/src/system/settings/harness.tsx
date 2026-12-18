@@ -49,8 +49,7 @@ export function settingsEngine(): Engine {
       { project: 'site', slots: 1, taken: 0 },
       { project: 'wf-agents', slots: 2, taken: 1 },
     ],
-    going: 1,
-    pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+    scope: { open: [], whole: true },
     keepWarm: true,
     architectAnswers: false,
   };

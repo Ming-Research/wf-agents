@@ -108,7 +108,7 @@ impl Outside for Real {
                 .block_on(talk::send(self.address, Method::GET, "/api/v1/engine", None::<&()>))?;
         Ok(Started {
             commit: built.commit,
-            paused: engine.paused_together.by_engine,
+            stopped: engine.scope.open.is_empty(),
         })
     }
 }

@@ -8,8 +8,8 @@ line = "project_architect"
 # The architect judges and writes no code, at the effort of the cells that read and judge; the cells that research and
 # build run higher.
 effort = "high"
-# The slots bound the project's works, which the architect lets on: were its rounds to wait for one, it could not keep
-# the items while every slot is taken.
+# The slots bound the project's works, which the architect orders: were its rounds to wait for one, it could not keep
+# the items while every slot is held.
 takes_slot = false
 task = '''
 Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what

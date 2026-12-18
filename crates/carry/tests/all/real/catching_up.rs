@@ -2,7 +2,6 @@
 
 use carry::ROUNDS;
 use decide::run::Failure;
-use service::Act;
 use work::Back;
 
 use crate::real::tree::{commit, versions};
@@ -21,7 +20,7 @@ const MOVES_MAIN_ONCE: &str = "test -f ../moved || { touch ../moved; \
 async fn a_run_of_the_build_after_main_moved_takes_it_in_is_told_so_once_and_makes_a_version_of_the_tree() {
     let mut real = Real::open(On::Acts, Fake::default(), None, MOVES_MAIN_ONCE);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     assert_eq!(
         real.finished(work),
@@ -96,7 +95,7 @@ const PASSES_MOVING_MAIN_ONCE: &str = "test -f ../moved || { touch ../moved; \
 async fn a_merge_refused_for_a_main_that_moved_is_checked_again_on_its_new_head_and_merges_unpaused() {
     let mut real = Real::open(On::Acts, Fake::default(), None, PASSES_MOVING_MAIN_ONCE);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.failures == 1).await;
     assert!(!real.paused(work), "the work is paused");
     let merge = real.run_of(work, "merge");

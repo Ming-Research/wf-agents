@@ -1,22 +1,18 @@
 //! What whoever plans the work reads to plan it, each read answering one question, bounded, as the planner's commands
 //! show it (principle `a-look-brings-back-little`): what changed in the plan since they last looked ([`PlanChanges`]),
-//! the items they could let on next ([`Candidates`]), where a text is mentioned ([`Hits`]), what an item waits for and
-//! what waits for it ([`Graph`]), and the tags items carry ([`Tags`]). Each is worked out of what the driver holds, and
+//! where a text is mentioned ([`Hits`]), what an item waits for and what waits for it ([`Graph`]), and the tags items
+//! carry ([`Tags`]). Each is worked out of what the driver holds, and
 //! decides nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use decide::{Decision, End, Pauser, Writer};
+use decide::{Decision, End, Writer};
 use driver::{Driver, Kept};
 use serde::{Deserialize, Serialize};
-use store::WorkNumber;
-use work::Time;
 
-use crate::works::{ItemChanged, ProjectSlots};
+use crate::works::ItemChanged;
 
-/// The most candidates an answer lists; how many more there are is counted.
-pub const CANDIDATES: usize = 10;
 /// The most lines of changes an answer holds; the rest come again from the mark it gives.
 pub const CHANGES: usize = 30;
 /// The most hits of a search an answer holds, where the asker gives no other number.
@@ -49,8 +45,10 @@ pub enum Standing {
     Merged,
     /// It was cancelled.
     Cancelled,
-    /// The owner paused it, or it was added or reopened paused and not let on since.
-    Paused,
+    /// Its item is on hold, by its own hold or by the holds of the items that depend on it.
+    OnHold,
+    /// Its item is outside the running scope.
+    OutOfScope,
     /// The engine paused it, saying why: it waits for a person.
     Held,
     /// It goes on, or waits for something of its own flow.
@@ -65,14 +63,12 @@ impl Standing {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
             Decision::Fault(_) => Standing::Fault,
-            // A work paused together with others, by Pause all or by the engine as it started, is one of the line that
-            // says so, and goes on for the planner, as it did while one pause held them all.
-            _ => match decide::pause(&kept.work.records)
-                .filter(|p| p.batch.is_none())
-                .map(|p| p.by)
-            {
-                Some(Pauser::Person) => Standing::Paused,
-                Some(Pauser::Engine) => Standing::Held,
+            Decision::Stopped { value, .. } if value == driver::ON_HOLD => Standing::OnHold,
+            Decision::Stopped { .. } => Standing::OutOfScope,
+            // A pause of a person's, or of every work together, stops nothing since the running scope and holds took
+            // their place (decision `only-the-engines-pause-holds-a-work`).
+            _ => match decide::pause(&kept.work.records).filter(|pause| pause.counts()) {
+                Some(_) => Standing::Held,
                 None => Standing::Going,
             },
         }
@@ -93,38 +89,15 @@ struct Plan {
     by: BTreeMap<u64, Vec<u64>>,
     /// The item whose dependency on each item is its main one, of each item some item depends on.
     mains: BTreeMap<u64, u64>,
-    /// The items each item's pause waits for, where the owner paused its work for some.
-    waits: BTreeMap<u64, Vec<u64>>,
-}
-
-/// The items that could be let on now, by their numbers, each with its project, as [`Candidates`] counts them.
-pub(crate) fn could_be_let_on(driver: &Driver) -> Vec<(u64, Option<String>)> {
-    let plan = Plan::of(driver);
-    (plan.paused_free().0.into_iter())
-        .map(|row| (row.item, row.project.clone()))
-        .collect()
 }
 
 impl Plan {
-    /// The paused items every item they depend on of which has merged or been cancelled: those that could be let on
-    /// now, and those whose pause waits for items that have neither merged nor been cancelled, which are none yet.
-    fn paused_free(&self) -> (Vec<&Row>, Vec<&Row>) {
-        // A cancelled item is waited for no more than a merged one.
-        let ended = |on: &u64| self.rows.get(on).is_some_and(|row| row.standing.ended());
-        let free: Vec<&Row> = (self.rows.values())
-            .filter(|row| row.standing == Standing::Paused && self.next(row.item, Way::Up).iter().all(ended))
-            .collect();
-        // A pause that waits for items is none until each has merged or been cancelled.
-        (free.into_iter()).partition(|row| self.waits.get(&row.item).is_none_or(|waits| waits.iter().all(ended)))
-    }
-
     fn of(driver: &Driver) -> Plan {
         let mut plan = Plan {
             rows: BTreeMap::new(),
             on: BTreeMap::new(),
             by: BTreeMap::new(),
             mains: (driver.mains().iter()).map(|(of, main)| (of.0, main.0)).collect(),
-            waits: BTreeMap::new(),
         };
         for kept in driver.works() {
             let number = kept.item.number.0;
@@ -141,12 +114,6 @@ impl Plan {
                 tags: kept.item.tags.clone(),
                 standing: Standing::of(&kept),
             };
-            if row.standing == Standing::Paused
-                && let Some(pause) = decide::pause(&kept.work.records)
-                && !pause.waits_for.is_empty()
-            {
-                plan.waits.insert(number, pause.waits_for.clone());
-            }
             plan.rows.insert(number, row);
             plan.on.insert(number, depends_on);
         }
@@ -180,105 +147,6 @@ impl Plan {
         found.remove(&from);
         found
     }
-}
-
-/// The items whoever plans the work could let on now, in a default order for reading, the choice being theirs: the
-/// works the owner paused, or that were added or reopened paused and never let on since, every item of which they
-/// depend on has merged or was cancelled, and every item of which their pause waits for has merged or was cancelled.
-/// Those more items wait for, by way of any items, come first, then the earlier added.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Candidates {
-    /// How many rounds of agents of each project's works may go on at once, and how many are under way.
-    pub slots: Vec<ProjectSlots>,
-    /// Every candidate there is, listed or not.
-    pub total: usize,
-    /// How many more paused items, every item they depend on merged or cancelled, are none yet: their pause waits for
-    /// items that have neither merged nor been cancelled.
-    #[serde(default)]
-    pub waiting: usize,
-    /// The first [`CANDIDATES`] of them.
-    pub rows: Vec<Candidate>,
-}
-
-/// An item that could be let on now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Candidate {
-    pub row: Row,
-    /// Whether its work has started a run: let on, it goes on from where it was paused rather than beginning.
-    pub started: bool,
-    /// How many items that have not ended wait for it, by way of any items.
-    pub waited_by: usize,
-}
-
-impl Candidates {
-    pub fn of(driver: &Driver) -> Candidates {
-        let plan = Plan::of(driver);
-        let started: BTreeMap<u64, bool> = (driver.works())
-            .map(|kept| (kept.item.number.0, !kept.work.records.started.is_empty()))
-            .collect();
-        let (ready, waiting) = plan.paused_free();
-        let mut found: Vec<Candidate> = ready
-            .into_iter()
-            .map(|row| Candidate {
-                row: row.clone(),
-                // default: a candidate is in the map of every work the driver holds, so false means it has not started.
-                started: started.get(&row.item).copied().unwrap_or(false),
-                waited_by: (plan.reach(row.item, Way::Down).into_iter())
-                    .filter(|n| !plan.rows[n].standing.ended())
-                    .count(),
-            })
-            .collect();
-        found.sort_by_key(|c| (std::cmp::Reverse(c.waited_by), c.row.item));
-        Candidates {
-            slots: ProjectSlots::of(driver),
-            total: found.len(),
-            waiting: waiting.len(),
-            rows: found.into_iter().take(CANDIDATES).collect(),
-        }
-    }
-}
-
-/// An item the architect could let on now, with the pause's reason and the fields used to rank and show it.
-pub(crate) struct Startable<'a> {
-    pub(crate) row: Row,
-    pub(crate) added: Time,
-    pub(crate) reason: Option<&'a str>,
-    /// How many items that go on, neither ended nor paused, wait for it, by way of any items.
-    pub(crate) waited_by: usize,
-}
-
-/// The project's ordinary scheduling candidates, ordered by how many items not paused wait for them, then by
-/// item number. Also counts otherwise eligible candidates whose pause still waits for items to end.
-pub(crate) fn startable<'a>(driver: &'a Driver, project: Option<&str>) -> (Vec<Startable<'a>>, usize) {
-    let plan = Plan::of(driver);
-    let (ready, waiting) = plan.paused_free();
-    let planning_pause = |row: &Row| {
-        if row.project.as_deref() != project {
-            return None;
-        }
-        let kept = driver.work(WorkNumber(row.work))?;
-        let pause = kept.planning_pause()?;
-        Some((kept.item.added, pause.why.as_deref()))
-    };
-    let mut found: Vec<_> = ready
-        .into_iter()
-        .filter_map(|row| {
-            let (added, reason) = planning_pause(row)?;
-            Some(Startable {
-                row: row.clone(),
-                added,
-                reason,
-                waited_by: (plan.reach(row.item, Way::Down).into_iter())
-                    .filter(|n| plan.rows[n].standing == Standing::Going)
-                    .count(),
-            })
-        })
-        .collect();
-    found.sort_by_key(|startable| (std::cmp::Reverse(startable.waited_by), startable.row.item));
-    let waiting = waiting.into_iter().filter(|row| planning_pause(row).is_some()).count();
-    (found, waiting)
 }
 
 /// What an item waits for and what waits for it, walked to a depth: `up`, the items it depends on, each with those it
@@ -784,8 +652,7 @@ impl PlanChanges {
                     depends_on: first.depends_on.iter().map(|on| on.0).collect(),
                     tags: first.tags.clone(),
                 };
-                // Who added it is who did the first thing done to its work, which is pausing it as it is added.
-                let by = r.pauses.first().and_then(|pause| acted_by(pause.at));
+                let by = crate::works::added_by(kept.work);
                 adding.push_back((kept.item.added.0, line(kept.item.added.0, None, by, added)));
             }
             let changes = (kept.item.changes().iter().skip(read.0))

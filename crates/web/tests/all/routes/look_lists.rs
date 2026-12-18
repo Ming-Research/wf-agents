@@ -1,6 +1,6 @@
-//! The views of the tool `look` that list what stands in a project: what happened in it (`recent`), the items that
-//! could be let on now (`startable`), where a text is mentioned (`search`), the observations no item has taken in
-//! (`observations`) and what waits on the owner (`owner`). Each is worked out from a driver over a store of items added
+//! The views of the tool `look` that list what stands in a project: what happened in it (`recent`), its items in the
+//! order its free slots go to them (`order`), where a text is mentioned (`search`), the observations no item has taken
+//! in (`observations`) and what waits on the owner (`owner`). Each is worked out from a driver over a store of items added
 //! here, in the words of the repository's file of the tool, as the views of `routes::look` are.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,23 +10,19 @@ use serde_json::Value;
 use store::{ItemNumber, NewObservation, ObservationChange, Observations, Store, WorkNumber};
 use work::{Acted, Actor, Time};
 
-use crate::routes::look::{
-    add, asked_in, first_view, happened, home, in_memory_dir, look, looking, opened, opened_in_memory, opus,
-};
+use crate::routes::look::{add, asked_in, first_view, happened, home, in_memory_dir, look, looking, opened, opus};
 use crate::routes::{START, project_slots, trial_dir, trial_has_with_messages};
 
 const S: u64 = 1000;
 const HOUR: u64 = 3_600_000;
 const DAY: u64 = 86_400_000;
 
-/// An item of the trial flow, added by the owner at this time under these items, depending on those, with the reason
-/// given, and its pause waiting for these items.
+/// An item of the trial flow, added by the owner at this time under these items, depending on those.
 fn add_at(
     driver: &mut driver::Driver,
     at: u64,
     (title, project): (&str, &str),
     (under, depends_on): (&[ItemNumber], &[ItemNumber]),
-    (why, waits_for): (Option<&str>, &[ItemNumber]),
 ) -> (ItemNumber, WorkNumber) {
     let new = driver::NewItem {
         title: title.to_string(),
@@ -41,8 +37,6 @@ fn add_at(
             value: None,
         }],
         under: under.to_vec(),
-        why: why.map(str::to_string),
-        waits_for: waits_for.to_vec(),
         ..driver::NewItem::default()
     };
     let (item, work, _, _) = driver.add(Time(at), new, &Actor::Owner).unwrap();
@@ -54,8 +48,17 @@ fn change(driver: &mut driver::Driver, at: u64, why: &str, asked: Vec<(ItemNumbe
     driver.change(Time(at), Some(why), &Actor::Owner, asked).unwrap();
 }
 
-/// The owner lets the work on at this time, for this reason.
+/// The owner lets the work on at this time: opens its item in the running scope where no open item reaches it, and
+/// lifts the engine's pause of it, for this reason, where the engine paused it. A work in the running scope that no
+/// pause holds runs already.
 fn let_on(driver: &mut driver::Driver, at: u64, work: WorkNumber, why: &str) {
+    let kept = driver.work(work).unwrap();
+    if decide::stop_value(&kept.flow.flow, &kept.work.records).is_some() {
+        crate::routes::open_work(driver, Time(at), work);
+    }
+    if !decide::paused(&driver.work(work).unwrap().work.records) {
+        return;
+    }
     let acted = Acted {
         by: Actor::Owner,
         why: Some(why.to_string()),
@@ -72,9 +75,23 @@ fn engine_paused(driver: &mut driver::Driver, at: u64, work: WorkNumber, why: &s
         why: Some(why.to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     happened(driver, at, work, paused);
+}
+
+/// A work the engine paused before it ever ran: its item added under the project's root while the project has no slot
+/// free, and paused before a slot frees, so that it waits on the owner with no round under way. The root's opening runs
+/// at once every item added under it that a slot is free for.
+fn paused_before_it_ran(
+    driver: &mut driver::Driver,
+    (title, request): (&str, &str),
+    root: ItemNumber,
+) -> (ItemNumber, WorkNumber) {
+    driver.set_slots(Time(START), "trial", 0).unwrap();
+    let added = add(driver, (title, "trial", request), &[root], &[]);
+    engine_paused(driver, START + S, added.1, "The round failed.");
+    driver.set_slots(Time(START + S), "trial", 10).unwrap();
+    added
 }
 
 /// An observation of this project, reported by it, added at this time to the store's file.
@@ -134,8 +151,8 @@ fn in_order(view: &str, texts: &[String]) {
 }
 
 // What happened in the project in the last days is given newest first, one line each, with who did it and the reason
-// given: a cancel, an adding under the project's root, a letting on, a change of a title and the adding with its own
-// reason; the change of the root that its adding made is said by the adding alone; another project's items are not
+// given: a cancel, an adding under the project's root, a hold, a change of a title and an adding; the change of the root
+// that its adding made is said by the adding alone; another project's items are not
 // given, and a day back leaves out what happened before it. Fails where a line is missing, out of order, of another
 // project, or given twice.
 #[test]
@@ -144,38 +161,24 @@ fn what_happened_is_given_newest_first_with_who_and_why_and_only_of_the_project(
     let trial = home(&mut driver, "trial");
     let other = home(&mut driver, "other");
     let day = START + 2 * DAY;
-    let (old, _) = add_at(
-        &mut driver,
-        START,
-        ("Keep the old list", "trial"),
-        (&[trial], &[]),
-        (None, &[]),
-    );
-    let first = (Some("The first part of the root."), &[][..]);
-    let (a, a_work) = add_at(
+    let (old, _) = add_at(&mut driver, START, ("Keep the old list", "trial"), (&[trial], &[]));
+    let (a, _) = add_at(
         &mut driver,
         day + HOUR,
         ("Write the greeting", "trial"),
         (&[trial], &[]),
-        first,
     );
     let title = driver::Asked::Item(store::ItemChange::Title("Write the greeting plainly".to_string()));
     change(&mut driver, day + 2 * HOUR, "A plainer title.", vec![(a, title)]);
-    let_on(&mut driver, day + 3 * HOUR, a_work, "Its turn has come.");
+    let hold = driver::Asked::Item(store::ItemChange::Hold(Some("Wait for the farewell".to_string())));
+    change(&mut driver, day + 3 * HOUR, "Its turn has not come.", vec![(a, hold)]);
     let (b, _) = add_at(
         &mut driver,
         day + 4 * HOUR,
         ("Write the farewell", "trial"),
         (&[trial], &[]),
-        (None, &[]),
     );
-    let (hidden, _) = add_at(
-        &mut driver,
-        day + 4 * HOUR,
-        ("Hidden work", "other"),
-        (&[other], &[]),
-        (None, &[]),
-    );
+    let (hidden, _) = add_at(&mut driver, day + 4 * HOUR, ("Hidden work", "other"), (&[other], &[]));
     change(
         &mut driver,
         day + 5 * HOUR,
@@ -194,13 +197,16 @@ fn what_happened_is_given_newest_first_with_who_and_why_and_only_of_the_project(
         &[
             format!("{b_named} cancelled, by the owner: The farewell is not needed."),
             format!("{b_named} added under {trial}, by the owner\n"),
-            format!("{a_named} let on, by the owner: Its turn has come."),
+            format!("{a_named} changed: put on hold: Wait for the farewell, by the owner: Its turn has not come."),
             format!("{a_named} changed: titled \"Write the greeting plainly\", by the owner: A plainer title."),
-            format!("{a_named} added under {trial}, by the owner: The first part of the root."),
+            format!("{a_named} added under {trial}, by the owner\n"),
             format!("{old} \"Keep the old list\" added under {trial}, by the owner\n"),
-            format!("{trial} \"Deliver trial\" added at the top of its project's tree, by the owner: The root"),
+            format!("{trial} \"Deliver trial\" added at the top of its project's tree, by the owner"),
         ],
     );
+    // The root's adding, the view's last line, gives no reason, as an add takes none.
+    let root = format!("{trial} \"Deliver trial\" added at the top of its project's tree, by the owner");
+    assert!(view.lines().any(|line| line.ends_with(&root)), "{view}");
     assert!(!view.contains("made to depend on"), "{view}");
     assert!(
         !view.contains(&hidden.to_string()) && !view.contains(&other.to_string()),
@@ -225,13 +231,7 @@ fn what_happened_past_its_bound_goes_on_from_a_moment_and_gives_each_line_once()
     let mut items = Vec::new();
     for n in 0..12 {
         let title = format!("Write part {n}");
-        let (item, _) = add_at(
-            &mut driver,
-            day + n * S,
-            (&title, "trial"),
-            (&[trial], &[]),
-            (None, &[]),
-        );
+        let (item, _) = add_at(&mut driver, day + n * S, (&title, "trial"), (&[trial], &[]));
         items.push(item);
     }
     for (n, pair) in items.chunks(2).enumerate() {
@@ -261,18 +261,18 @@ fn what_happened_past_its_bound_goes_on_from_a_moment_and_gives_each_line_once()
     assert_eq!(given, whole);
 }
 
-// The items that could be let on now are those paused whose dependencies all ended, of the asking project only, the one
-// more items not paused wait for first; a paused item whose pause waits for an item not ended is counted apart; then
-// the project's slots, and the works going on with what each does, but the root, which only delivers, and that the
-// files they changed are not known to the view. Fails where an item that cannot start is listed, where the order is not
-// by the items not paused that wait, or where another project's item is listed.
+// The view of the project's order gives its items that have not ended, but its root, in the order its free slots go to
+// them, each with how it stands, then the project's slots: the walk from the root, each item before what it depends on,
+// gives the item that uses the greeting, which waits for the greeting it depends on, the greeting, which runs, the
+// farewell, on hold, the words it depends on, on hold by its hold, and an item outside the running scope; another
+// project's item is left out. Fails where an item stands in another place than the walk gives it, says another
+// standing, or another project's item is given.
 #[test]
-fn the_items_that_could_start_come_in_the_order_of_what_waits_for_them_then_the_slots_and_the_works_going_on() {
+fn the_order_gives_the_projects_items_in_the_order_slots_go_to_them_each_with_how_it_stands() {
     let (_dir, mut driver) = opened();
     let root = home(&mut driver, "trial");
     let other = home(&mut driver, "other");
-    // The greeting stands under the item that uses it, so that the root reaches it by one way only.
-    let (x, x_work) = add(&mut driver, ("Use the greeting", "trial", "Use it."), &[root], &[]);
+    let (x, _) = add(&mut driver, ("Use the greeting", "trial", "Use it."), &[root], &[]);
     let (a, _) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[x], &[]);
     let (b, _) = add(&mut driver, ("Write the farewell", "trial", "Part."), &[root], &[]);
     let (d, _) = add(
@@ -281,195 +281,96 @@ fn the_items_that_could_start_come_in_the_order_of_what_waits_for_them_then_the_
         &[b],
         &[],
     );
-    let waits = (Some("It waits for the greeting."), &[a][..]);
-    let (p, _) = add_at(
-        &mut driver,
-        START,
-        ("Wait for the greeting", "trial"),
-        (&[root], &[]),
-        waits,
-    );
+    let (e, _) = add(&mut driver, ("Say thanks", "trial", "Thanks."), &[root], &[]);
     let (o, _) = add(&mut driver, ("Other work", "other", "Elsewhere."), &[other], &[]);
-    let root_work = driver
-        .works()
-        .find(|kept| kept.item.number == root)
-        .unwrap()
-        .head
-        .number;
-    happened(&mut driver, START + S, root_work, engine::Event::Resumed);
-    happened(&mut driver, START + S, x_work, engine::Event::Resumed);
+    driver.open_item(Time(START + S), x, &Actor::Owner).unwrap();
+    driver.open_item(Time(START + S), b, &Actor::Owner).unwrap();
+    let hold = driver::Asked::Item(store::ItemChange::Hold(Some("The words are not chosen".to_string())));
+    change(&mut driver, START + 2 * S, "Wait for the words.", vec![(b, hold)]);
     let looking = looking(|_| {});
-    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"startable": 0}]"#);
+    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"order": 0}]"#);
     let view = first_view(&result);
     assert!(
-        view.starts_with("Could be let on now in trial, 2, by how many items not paused"),
+        view.starts_with("The items of trial not ended, 5, in the order free slots go to them:"),
         "{view}"
     );
     in_order(
         view,
         &[
-            format!("\n- {a} \"Write the greeting\": level 2; items not paused that wait for it: 2; added 1h 00m ago"),
-            format!("\n- {d} \"Choose the farewell's words\": level 2; items not paused that wait for it: 1;"),
-            "\nPaused items whose pause waits for items to merge or be cancelled: 1.".to_string(),
+            format!("\n- {x} \"Use the greeting\": level 2; waits for items it depends on"),
+            format!("\n- {a} \"Write the greeting\": level 2; holds a slot; "),
+            format!("\n- {b} \"Write the farewell\": level 2; on hold: The words are not chosen"),
+            format!(
+                "\n- {d} \"Choose the farewell's words\": level 2; on hold by the hold of {b}: The words are not chosen"
+            ),
+            format!("\n- {e} \"Say thanks\": level 2; outside the running scope"),
             "\nSlots of trial: 10, ".to_string(),
-            "\nWorks going on, 1:".to_string(),
-            format!("\n- {x} \"Use the greeting\", {x_work}: "),
-            "\nThe files each work changed are not known to this view".to_string(),
         ],
     );
-    for not in [b, p, o, root] {
+    for not in [o, root] {
         assert!(!view.contains(&format!("- {not} ")), "{not}: {view}");
     }
 }
 
-// A pause for the owner excludes the work from the architect's list even under a later ordinary pause. An ordinary
-// pause can mention the owner in its reason, and the owner can still see all three works as candidates.
+// An order changed moves the item among what its parent depends on, first, last or before another, and the view gives
+// the items in the order the change left. Fails where a move leaves the item where it was, or puts it elsewhere.
 #[test]
-fn startable_excludes_works_paused_for_the_owner_even_under_an_ordinary_pause() {
-    let mut driver = opened_in_memory();
+fn an_order_changed_moves_the_item_among_its_siblings_and_the_view_follows_it() {
+    let (_dir, mut driver) = opened();
     let root = home(&mut driver, "trial");
-    let (direct, direct_work) = add(&mut driver, ("Pick an account", "trial", "Pick one."), &[root], &[]);
-    let (layered, layered_work) = add(&mut driver, ("Pick a model", "trial", "Pick one."), &[root], &[]);
-    let reason = "Wait for the owner to schedule it.";
-    let (ordinary, _) = add_at(
+    let items: Vec<ItemNumber> = (0..3)
+        .map(|n| {
+            add(
+                &mut driver,
+                (&format!("Write part {n}"), "trial", "A part."),
+                &[root],
+                &[],
+            )
+            .0
+        })
+        .collect();
+    let looking = looking(|_| {});
+    let order = |driver: &driver::Driver| -> Vec<String> {
+        let result = look(driver, &looking, START + HOUR, "trial", r#"[{"order": 0}]"#);
+        (entries(first_view(&result)).into_iter())
+            .filter_map(|line| {
+                line.strip_prefix("- ")
+                    .and_then(|rest| rest.split(' ').next())
+                    .map(str::to_string)
+            })
+            .collect()
+    };
+    let named = |items: &[ItemNumber]| -> Vec<String> { items.iter().map(ToString::to_string).collect() };
+    assert_eq!(order(&driver), named(&items), "a new item goes last");
+    let moved = |to: store::Place| driver::Asked::Item(store::ItemChange::Order { item: items[2], to });
+    change(
         &mut driver,
-        START,
-        ("Write the greeting", "trial"),
-        (&[root], &[]),
-        (Some(reason), &[]),
+        START + S,
+        "The last part first.",
+        vec![(root, moved(store::Place::First))],
     );
-    for work in [direct_work, layered_work] {
-        happened(
-            &mut driver,
-            START + S,
-            work,
-            engine::Event::Paused {
-                by: decide::Pauser::Person,
-                why: Some("The owner chooses which one to use.".to_string()),
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: true,
-            },
-        );
-    }
-    happened(
+    assert_eq!(order(&driver), named(&[items[2], items[0], items[1]]));
+    let before = store::Place::Before(items[1]);
+    change(
         &mut driver,
         START + 2 * S,
-        layered_work,
-        engine::Event::Paused {
-            by: decide::Pauser::Person,
-            why: Some("Leave this paused for now.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
+        "Between the others.",
+        vec![(root, moved(before))],
     );
-
-    let candidates = web::plan::Candidates::of(&driver);
-    assert_eq!(candidates.total, 3);
-    let items: BTreeSet<_> = candidates.rows.iter().map(|candidate| candidate.row.item).collect();
-    assert_eq!(items, BTreeSet::from([direct.0, layered.0, ordinary.0]));
-    let looking = looking(|_| {});
-    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"startable": 0}]"#);
-    let view = first_view(&result);
-    let lines = entries(view);
-    assert!(
-        lines
-            .iter()
-            .all(|line| !line.starts_with(&format!("- {direct} ")) && !line.starts_with(&format!("- {layered} "))),
-        "{view}"
-    );
-    assert!(view.starts_with("Could be let on now in trial, 1, "), "{view}");
-    let [line] = lines.as_slice() else {
-        panic!("expected one candidate: {view}");
-    };
-    assert!(
-        line.starts_with(&format!("- {ordinary} ")) && line.contains(reason),
-        "{view}"
-    );
-}
-
-// Read the same project at each step. The engine-held draft also supplies the unfinished item both later pauses wait for.
-#[test]
-fn startable_excludes_root_and_engine_holds_and_counts_only_ordinary_waits() {
-    let mut driver = opened_in_memory();
-    let root = home(&mut driver, "trial");
-    let looking = looking(|_| {});
-    let read = |driver: &driver::Driver| look(driver, &looking, START + HOUR, "trial", r#"[{"startable": 0}]"#);
-
-    let root_alone = read(&driver);
-    let (draft, work) = add(&mut driver, ("Write the draft", "trial", "Write it."), &[root], &[]);
-    let_on(&mut driver, START + S, work, "It is ready.");
-    engine_paused(&mut driver, START + 2 * S, work, "The round failed.");
-    let engine_hold = read(&driver);
-    happened(
+    assert_eq!(order(&driver), named(&[items[0], items[2], items[1]]));
+    change(
         &mut driver,
         START + 3 * S,
-        work,
-        engine::Event::Paused {
-            by: decide::Pauser::Person,
-            why: Some("Leave it paused for now.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
+        "Last again.",
+        vec![(root, moved(store::Place::Last))],
     );
-    let layered_hold = read(&driver);
-
-    let wait_for_draft = |driver: &mut driver::Driver, title, waits_on_owner, at| {
-        let (_, work) = add(driver, (title, "trial", "Read it."), &[root], &[]);
-        happened(
-            driver,
-            at,
-            work,
-            engine::Event::Paused {
-                by: decide::Pauser::Person,
-                why: Some("Wait for the draft.".to_string()),
-                waits_for: vec![draft.0],
-                batch: None,
-                waits_on_owner,
-            },
-        );
-    };
-    wait_for_draft(&mut driver, "Choose a draft", true, START + 4 * S);
-    let owner_wait = read(&driver);
-    wait_for_draft(&mut driver, "Check the draft", false, START + 5 * S);
-    let ordinary_wait = read(&driver);
-
-    let none_ready = "No item of trial could be let on now.";
-    let waiting_line = "Paused items whose pause waits for items to merge or be cancelled:";
-    let one_waiting = format!("{waiting_line} 1.");
-    let mut wrong = Vec::new();
-    for (case, result) in [
-        ("root alone", root_alone),
-        ("engine hold", engine_hold),
-        ("layered hold", layered_hold),
-    ] {
-        let view = first_view(&result);
-        if !view.starts_with(none_ready) {
-            wrong.push(format!("{case}: expected no ready work\n{view}"));
-        }
-    }
-    for (case, result, expected) in [
-        ("only the owner pause waits", owner_wait, None),
-        (
-            "an ordinary pause also waits",
-            ordinary_wait,
-            Some(one_waiting.as_str()),
-        ),
-    ] {
-        let view = first_view(&result);
-        if view.lines().find(|line| line.starts_with(waiting_line)) != expected {
-            wrong.push(format!("{case}: expected {expected:?}\n{view}"));
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(order(&driver), named(&items));
 }
 
-// The items that could be let on now past the view's bound are cut at a line, and say how many lines are left out.
-// Fails where the view passes its bound or leaves lines out unsaid.
+// The order past the view's bound is cut at a line, and says how many lines are left out. Fails where the view passes
+// its bound or leaves lines out unsaid.
 #[test]
-fn the_items_that_could_start_past_their_bound_say_how_many_lines_are_left_out() {
+fn the_order_past_its_bound_says_how_many_lines_are_left_out() {
     let (_dir, mut driver) = opened();
     let root = home(&mut driver, "trial");
     // Four items past a bound that holds about two of their lines: each add reads every item again, so a few items and
@@ -482,12 +383,12 @@ fn the_items_that_could_start_past_their_bound_say_how_many_lines_are_left_out()
             &[],
         );
     }
-    let bound = 450;
-    let looking = looking(|bounds| bounds.startable = bound);
-    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"startable": 0}]"#);
+    let bound = 250;
+    let looking = looking(|bounds| bounds.order = bound);
+    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"order": 0}]"#);
     let view = first_view(&result);
     assert!(view.len() <= bound, "{} bytes: {view}", view.len());
-    assert!(view.starts_with("Could be let on now in trial, 4, "), "{view}");
+    assert!(view.starts_with("The items of trial not ended, 4, "), "{view}");
     let left = (view.lines().last())
         .and_then(|line| line.strip_prefix("(Lines left out past the view's bound: "))
         .and_then(|rest| rest.strip_suffix(".)"))
@@ -495,9 +396,8 @@ fn the_items_that_could_start_past_their_bound_say_how_many_lines_are_left_out()
         .expect("the last line says how many are left out");
     let given = entries(view).len();
     assert!(given > 0, "the view is cut after a line of an item: {view}");
-    // Every candidate's line, of which some were given, and the lines of the slots, of the works going on, none here,
-    // and of the files they changed.
-    assert_eq!(given + left, 4 + 3, "{view}");
+    // Every item's line, of which some were given, and the line of the slots.
+    assert_eq!(given + left, 4 + 1, "{view}");
 }
 
 // A search finds a text, whatever its case, in the titles of the project's items not ended, the blocks people write,
@@ -1295,6 +1195,7 @@ fn architect_flow(path: &Path, old: bool, slice: Option<usize>) -> flow::Compile
             "owner_waits",
             "session",
             "start",
+            "running",
             "talks",
             "tree",
             "conversation",
@@ -1379,10 +1280,7 @@ fn open_with_architect(
         vec![trial.clone(), architect_flow(&path, old, slice)],
         project_slots(10),
         None,
-        driver::ToolWords {
-            withdraw_owner_wait: true,
-            ..Default::default()
-        },
+        driver::ToolWords::default(),
         Time(now),
         driver::Launch::new("test", &["claude"]),
     )
@@ -1473,13 +1371,7 @@ fn enabling_answers_hands_on_even_the_waits_left_out_of_look_owner() {
     );
     let_on(&mut driver, START, early, "Ask the owner.");
     finish_round(&mut driver, START, early, asks_all(&names));
-    let (late_item, late) = add(
-        &mut driver,
-        ("Late work ready to resume", "trial", "Do the work."),
-        &[root],
-        &[],
-    );
-    engine_paused(&mut driver, START + S, late, "The round failed.");
+    let (late_item, _) = paused_before_it_ran(&mut driver, ("Late work ready to resume", "Do the work."), root);
     let now = START + HOUR;
     for _ in 0..2 {
         driver.tick(Time(now), None, None).unwrap();
@@ -1580,213 +1472,6 @@ fn enabling_answers_hands_on_even_the_waits_left_out_of_look_owner() {
     );
 }
 
-#[test]
-fn look_finds_and_rechecks_the_architects_own_marks_with_answering_off() {
-    let questions = ["owner-review".to_string()];
-    let trial = asking_trial(&questions);
-    let dir = in_memory_dir();
-    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
-    let (root, architect) = started_architect(&mut driver);
-    assert!(!driver.architect_answers());
-    let (item, work) = add(&mut driver, ("Choose a part", "trial", "Build a part."), &[root], &[]);
-    let_on(&mut driver, START, work, "Ask the separate question.");
-    finish_round(&mut driver, START, work, asks_all(&questions));
-    engine_paused(&mut driver, START, work, "The engine needs a separate release.");
-    let maker = Actor::Architect {
-        project: "trial".to_string(),
-        work: architect.0,
-        run: decide::RunId(1),
-        call: decide::HaltId(1),
-    };
-    let at = START + S;
-    let pause = |driver: &mut driver::Driver, (item, work), by: &Actor, why: &str, mark: bool| {
-        driver
-            .happened_by(
-                Time(at),
-                work,
-                Some(&Acted::by(by.clone())),
-                engine::Event::Paused {
-                    by: decide::Pauser::Person,
-                    why: Some(why.to_string()),
-                    waits_for: Vec::new(),
-                    batch: None,
-                    waits_on_owner: mark,
-                },
-            )
-            .unwrap();
-        let pause = decide::owner_hold(&driver.work(work).unwrap().work.records).unwrap().at;
-        driver::owner::OwnerPauseRef { item, pause }
-    };
-    let first = pause(&mut driver, (item, work), &maker, "Choose a part.", true);
-    let told_work = add(
-        &mut driver,
-        ("Decide the format", "trial", "Draft the note."),
-        &[root],
-        &[],
-    );
-    let told = pause(&mut driver, told_work, &maker, "Choose the format.", true);
-    driver.set_architect_answers(Time(at), true).unwrap();
-    let query = serde_json::json!([{"owner": 0, "wait": first.to_string()}]).to_string();
-    finish_round(
-        &mut driver,
-        at,
-        architect,
-        engine::Came::asks(vec![engine::Ask::Tool {
-            name: "look".to_string(),
-            input: query.clone(),
-        }]),
-    );
-    let halt = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
-    assert!(
-        driver
-            .check_owner_wait(architect, Some(halt), &first.to_string(), &Default::default())
-            .delivered
-    );
-    driver.set_architect_answers(Time(at), false).unwrap();
-    let second = pause(&mut driver, (item, work), &maker, "Choose a revised part.", true);
-    pause(
-        &mut driver,
-        (item, work),
-        &maker,
-        "Keep it paused for follow-up work.",
-        false,
-    );
-    let other_work = add(
-        &mut driver,
-        ("Choose a priority", "trial", "Plan the order."),
-        &[root],
-        &[],
-    );
-    let foreign = pause(&mut driver, other_work, &Actor::Owner, "Choose a priority.", true);
-    let views = looking(|bounds| bounds.owner = 125);
-    let general = look(&driver, &views, at, "trial", r#"[{"owner":0}]"#);
-    assert!(general.contains("Lines left out"), "{general}");
-    let item_view = look(
-        &driver,
-        &views,
-        at,
-        "trial",
-        &serde_json::json!([{"item": item.0, "part": "now"}]).to_string(),
-    );
-    assert!(item_view.contains(&second.to_string()), "{item_view}");
-    assert!(!item_view.contains(&first.to_string()), "{item_view}");
-
-    let check = |driver: &driver::Driver, reference: driver::owner::OwnerPauseRef| {
-        driver.check_owner_wait(architect, None, &reference.to_string(), &Default::default())
-    };
-    let delivered = driver.check_owner_wait(architect, Some(halt), &first.to_string(), &Default::default());
-    assert!(matches!(delivered.status, driver::OwnerWaitStatus::Gone(_)));
-    assert!(delivered.delivered);
-    assert!(matches!(
-        check(&driver, second).status,
-        driver::OwnerWaitStatus::Waiting(_)
-    ));
-    let unchecked = driver.check_owner_wait(architect, Some(halt), &foreign.to_string(), &Default::default());
-    assert!(matches!(unchecked.status, driver::OwnerWaitStatus::Unrecognized));
-    assert!(!unchecked.delivered && unchecked.current.is_none());
-    for (work, reference) in [(work, second), (told_work.1, told)] {
-        driver
-            .happened_by(
-                Time(at),
-                work,
-                Some(&Acted::by(maker.clone())),
-                engine::Event::WithdrewOwnerWait {
-                    pause: reference.pause,
-                    by: maker.clone(),
-                },
-            )
-            .unwrap();
-    }
-    drop(driver);
-
-    let reopened = open_with_architect(dir.path(), &trial, false, None, at + S);
-    for reference in [first, second] {
-        let checked = check(&reopened, reference);
-        assert!(matches!(
-            (reference == second, checked.status),
-            (true, driver::OwnerWaitStatus::Withdrawn(_)) | (false, driver::OwnerWaitStatus::Gone(_))
-        ));
-        assert!(!checked.delivered);
-        assert_eq!(checked.current.unwrap().0, work);
-    }
-    let kept = reopened.work(work).unwrap();
-    assert!(decide::paused(&kept.work.records));
-    assert!(decide::owner_wait_before(&kept.work.records, None).is_none());
-    assert!(decide::engine_hold(&kept.work.records).is_some());
-    let query = serde_json::json!([
-        {"owner": 0, "wait": first.to_string()},
-        {"owner": 0, "wait": second.to_string()},
-        {"owner": 0, "wait": told.to_string()},
-        {"owner": 0}
-    ])
-    .to_string();
-    let (spoken, proof) = service::Views::look_call(
-        &looking(|_| {}),
-        &reopened,
-        Time(at + S),
-        (architect, Some("trial")),
-        halt,
-        &query,
-        None,
-    );
-    assert!(
-        spoken.contains(&format!("{first} no longer waits on the owner.")),
-        "{spoken}"
-    );
-    assert!(spoken.contains(&format!("{second} was withdrawn.")), "{spoken}");
-    assert!(spoken.contains(&format!("{told} was withdrawn.")), "{spoken}");
-    assert_eq!(
-        spoken.matches("Keep it paused for follow-up work.").count(),
-        2,
-        "{spoken}"
-    );
-    assert!(spoken.contains("owner-review"), "{spoken}");
-    assert!(spoken.contains("The engine needs a separate release."), "{spoken}");
-    assert_eq!(
-        proof,
-        [(work, first), (told_work.1, told)].map(|(work, reference)| decide::records::WaitDisposition {
-            work: work.0,
-            reference: reference.to_string(),
-        })
-    );
-
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
-    let mut legacy = flow::read(&root.join("architect")).unwrap();
-    for (tool, keys) in [
-        ("act", ["withdraw_owner_wait", "owner_wait_reference"]),
-        ("look", ["exact_wait_withdrawn", "course_owner_wait_withdrawn"]),
-    ] {
-        let text = legacy.files.get_mut(&format!("../agents/tools/{tool}.toml")).unwrap();
-        *text = text
-            .lines()
-            .filter(|line| !keys.iter().any(|key| line.starts_with(&format!("{key} = "))))
-            .map(|line| format!("{line}\n"))
-            .collect();
-    }
-    flow::agents::keep_owner_wait_compatibility(&mut legacy).unwrap();
-    let held = flow::agents::held_of(&legacy.files());
-    assert!(held.contains_key("agents/compat/owner-wait.toml"));
-    let mut stored = flow::agents::from_files(&root, &held).unwrap();
-    let tool = stored.tools.remove("look").unwrap();
-    let wording = tool.texts["course_owner_wait_withdrawn"].clone();
-    let old = web::look::Looking::new(tool, crate::routes::levels(), Vec::new()).unwrap();
-    let older_view = |input: &str| {
-        service::Views::look_call(
-            &old,
-            &reopened,
-            Time(at + S),
-            (architect, Some("trial")),
-            halt,
-            input,
-            None,
-        )
-    };
-    assert_eq!(older_view(&query), (spoken, proof));
-    let course = serde_json::json!([{"item": item.0, "part": "course"}]).to_string();
-    let (older_course, _) = older_view(&course);
-    assert!(older_course.contains(&wording), "{older_course}");
-}
-
 // A call of `look` for `owner` that names a delivered wait by its reference says whether the wait still waits on the
 // owner, and gives proof of the one that no longer waits and of no other; a reference that names no delivered wait is
 // said so. Where a status does not fit the owner bound of the view it says that and gives no proof, and where the bound
@@ -1809,13 +1494,7 @@ fn look_owner_given_the_reference_of_a_delivered_wait_says_whether_it_still_wait
     );
     let_on(&mut driver, START, early, "Ask the owner.");
     finish_round(&mut driver, START, early, asks_all(&names));
-    let (_late_item, late) = add(
-        &mut driver,
-        ("Late work ready to resume", "trial", "Do the work."),
-        &[root],
-        &[],
-    );
-    engine_paused(&mut driver, START + S, late, "The round failed.");
+    paused_before_it_ran(&mut driver, ("Late work ready to resume", "Do the work."), root);
     let at = START + HOUR;
     driver.set_architect_answers(Time(at), true).unwrap();
     let reference = |driver: &driver::Driver, text: &str| {
@@ -1936,8 +1615,7 @@ fn look_owner_confirms_a_delivered_pause_was_lifted_while_the_work_runs() {
     let dir = in_memory_dir();
     let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
     let (root, architect) = started_architect(&mut driver);
-    let (item, work) = add(&mut driver, ("Resume work", "trial", "Plan the work."), &[root], &[]);
-    engine_paused(&mut driver, START + S, work, "The round failed.");
+    let (item, work) = paused_before_it_ran(&mut driver, ("Resume work", "Plan the work."), root);
     let at = START + HOUR;
     driver.set_architect_answers(Time(at), true).unwrap();
     let pause = driver.work(work).unwrap().work.records.pauses.last().unwrap().at;
@@ -2004,7 +1682,8 @@ fn look_owner_confirms_a_delivered_pause_was_lifted_while_the_work_runs() {
     assert_eq!(proof[0].reference, reference);
     assert_eq!(proof[0].work, work.0);
 
-    // An invalid return is sent back. Only after a slot frees up does the same run begin its next round.
+    // An invalid return is sent back, and the same run begins its next round at once, though the project's slots are
+    // taken away: a work begun keeps its slot until it ends.
     let returned_at = at + S;
     driver.set_slots(Time(returned_at), "trial", 0).unwrap();
     happened(
@@ -2017,11 +1696,8 @@ fn look_owner_confirms_a_delivered_pause_was_lifted_while_the_work_runs() {
             spent: engine::Spent::NOTHING,
         },
     );
-    assert_eq!(driver.held(work), Some(decide::Holder::Slot));
-    assert!(pending_round(&driver, work).is_none());
-
-    let started_at = returned_at + S;
-    driver.set_slots(Time(started_at), "trial", 10).unwrap();
+    assert_eq!(driver.held(work), None);
+    let started_at = returned_at;
     assert!(driver.pending().iter().any(|todo| todo.work == work
         && matches!(&todo.effect, engine::Effect::Round { run: pending, number: 2, .. } if *pending == run)));
     happened(
@@ -2141,7 +1817,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
     let (_dir, driver) = opened();
     let looking = looking(|_| {});
     for (input, why) in [
-        (r#"{"startable": 3}"#, "`startable` holds 3, which it does not take"),
+        (r#"{"order": 3}"#, "`order` holds 3, which it does not take"),
         (r#"{"owner": 1}"#, "`owner` holds 1, which it does not take"),
         (r#"{"accounts": 3}"#, "`accounts` holds 3, which it does not take"),
         (r#"{"search": "  "}"#, "`search` holds no words"),
@@ -2157,7 +1833,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
         ),
         (
             r#"{"nothing": 1}"#,
-            "it names no view: the views are `item`, `items`, `text`, `recent`, `startable`, `search`, \
+            "it names no view: the views are `item`, `items`, `text`, `recent`, `order`, `search`, \
              `observations`, `owner`, `pulls`, `main`, `accounts`",
         ),
     ] {

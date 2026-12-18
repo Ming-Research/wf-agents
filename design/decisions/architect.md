@@ -9,12 +9,13 @@ Each project has its own architect, the work of the project's root item on the f
 - rejected: an agent proposed sending what one project asks of another in a fixed form through the engine's queues; the owner rejected it, because a fixed form makes talking hard.
 
 ### decision keeping-the-items-is-the-architects-duty
-The architect is responsible only for the items, at all times: their dependencies, order, content and whether each starts or waits; all else it does serves that, its policy too, and it writes no code.
+The architect is responsible only for the items, at all times: their dependencies, order, content and holds; all else it does serves that, its policy too, and it writes no code.
 - rejected: an agent proposed an architect whose duties start with the projects' direction, judging whether engineers are right, and deep technical questions; the owner rejected it, because the engineers now make the technical decisions of their work, so the architect no longer makes the key ones.
 - rejected: the owner proposed a PM beside the architect, to keep the process and the status of the work; the owner rejected it, because the runner took over the PM's dispatching, waiting, merging and finishing.
 - rejected: an agent proposed a standing observation manager, as a role of its own; the owner rejected it, because handling observations needs no role of its own.
 - replaced: An architect that also kept its own understanding of the project, a plan separate from the items, and a policy agreed with the owner was on main; the owner changed it, because the architect is responsible for moving the items forward, and only for that.
 - rejected: an agent proposed the architect's rules as a flat list, with none weighing more than another; the owner rejected it, because keeping the items is the architect's first duty and all else serves it, and the previous agent had only listed items at the root.
+- replaced: The architect letting each item's work on and pausing it was on main; the owner changed it, because works now start by the order and the running scope, and of what starts the architect keeps only the order and the holds.
 
 ### decision the-policy-the-owner-follows
 P1 drafts the policy; the engine asks the owner whether to follow each draft and makes it the policy once the owner answers to; K1 turns an answer not to into the change P1 drafts for.
@@ -33,7 +34,7 @@ The architect changes items without the owner's approval and says why with every
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
 
 ### decision what-waits-for-a-person-is-the-owners
-What the engine holds for a person (a limit, a spent budget, a restart) is the owner's to let on, and the architect's while the owner's switch is on, bar a pause for the owner and a stopped exchange.
+What the engine holds for a person (a limit, a spent budget, its pause after a fault) is the owner's to let on, and the architect's while the owner's switch is on, bar a stopped exchange.
 - replaced: The architect telling the owner of what the engine holds for a person and letting none of it on was on main; the owner changed it, because with the owner away the held works stayed stuck.
 - rejected: an agent proposed that the architect let a work on once for the same cause and wait for the owner after that; the owner rejected it, because it is a new engine mechanism, and a long work that makes progress would still stop at the owner.
 - rejected: an agent proposed that, while the switch is on, an architect that took no part in a stopped exchange of messages let it on; the architect rejected it for the owner, because the architect may take part in an exchange itself, and no party to an exchange may let it go on spending.
@@ -58,11 +59,3 @@ K1 gathers what happened for twenty entries or ten minutes; anyone's message, an
 - replaced: A round of K1 for each thing that happened was on main; the owner changed it, because a round costs about the same for one entry as for twenty.
 - replaced: Gathering the overseer's and other architects' words with what happened was on main; the architect changed it for the owner, because the overseer's relay of the owner's release waited up to ten minutes while every slot stood empty.
 - rejected: an agent proposed that the overseer mark the words to be dealt with at once, and only marked words run K1 at once; the architect rejected it for the owner, because it adds a switch, and words the overseer forgets to mark wait ten minutes again.
-
-### decision a-slot-reopening-awaits-acknowledgment
-A reopening from full with no candidate its last notice lacked and no more usable slots stays with its delivered, pending notice across restarts and is told once at acknowledgment if still actionable.
-- rejected: an agent proposed writing the follow-up as soon as the slot reopens; the architect rejected it for the owner, because the slot could already be taken when that entry is delivered.
-
-### decision a-slot-notice-tells-a-new-chance-to-let-on
-A slot notice is written when the project reopens from full or a candidate its last notice lacked appears while room remains; more usable slots, or a lost or returning told candidate, write none.
-- replaced: Writing a notice for each rise in usable slots and each difference of the candidate list while room remained was on main; the architect changed it for the owner, because each repeat with the same candidates cost the architect a round to find nothing to do.

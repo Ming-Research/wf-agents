@@ -400,7 +400,7 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
     greeted(&running.router).await;
     let seen = get_json(&running.router, "/api/v1/works/2").await["summary"]["seen"].clone();
     assert!(seen.as_u64().is_some_and(|seen| seen > 0), "{seen}");
-    let (resumed, asked) = (START + 1000, START + 5500);
+    let (opened, asked) = (START + 1000, START + 5500);
     let not_yet = |cell: &str| json!({ "cell": cell, "state": "notYet", "finished": 0, "record": null, "open": null });
     let input = |block: &str, current: Value| json!({ "block": block, "current": current, "changed": false });
     // The request is new to the plan, whose run has dealt with nothing yet.
@@ -416,8 +416,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             };
             json!({
                 "number": number,
-                "began": resumed + 1500 * (number - 1),
-                "ended": resumed + 1500 * number,
+                "began": opened + 1500 * (number - 1),
+                "ended": opened + 1500 * number,
                 "given": given,
                 "back": {
                     "kind": "handedIn",
@@ -470,11 +470,11 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                 // No fork of a round's session was asked.
                 "forked": { "usdMicros": 0, "inputTokens": 0, "cacheWrittenTokens": 0, "unsplitTokens": 0, "cachedTokens": 0, "outputTokens": 0, "workingMs": 0, "rounds": 0 },
                 "last": asked,
-                // Its first round began as it was resumed. The bar is read at START + 6000, 5000 ms from `from`, so a
-                // cell is 52 ms. The agent ran until `asked`, 4500 ms in: cells 0 to 85 are model time; cell 86 has 21
-                // ms of it, under half, and its middle is after the last round, so it and the 9 cells after it are the
-                // wait for the owner.
-                "from": resumed,
+                // Its first round began as its item was opened. The bar is read at START + 6000, 5000 ms from `from`,
+                // so a cell is 52 ms. The agent ran until `asked`, 4500 ms in: cells 0 to 85 are model time; cell 86
+                // has 21 ms of it, under half, and its middle is after the last round, so it and the 9 cells after it
+                // are the wait for the owner.
+                "from": opened,
                 "bar": format!("{}{}", "m".repeat(86), "o".repeat(10)),
                 // The plan's second and third rounds were given what the round before handed in, sent back.
                 "sentBack": 2,
@@ -502,8 +502,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "title": "Greet the user",
             "level": "2",
             "tags": [],
-            // Its item's record: its adding, and the add's pause and request, then its letting on.
-            "record": 4,
+            // Its item's record: its adding, and the request written with it.
+            "record": 2,
             // It depends on no item, and its home, #1, which is the only item that depends on it, has it for its main one.
             "dependencies": { "on": [], "by": [{ "item": 1, "main": true }] },
             "project": "trial",
@@ -592,11 +592,26 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                         "taken": false,
                     }],
                 },
+                {
+                    "name": "running",
+                    "count": 2,
+                    // Whether the item runs, which the outside wrote, no cell: out of the running scope as it was
+                    // added, then in it as the owner opened it. The page gives the latest version, and the block's
+                    // own route the rest.
+                    "held": 2,
+                    "writer": null,
+                    "versions": [{
+                        "at": 4, "number": 2, "time": opened, "by": { "kind": "outside" }, "meaning": 2,
+                        "value": "running", "saidTo": null, "chars": 14, "empty": false, "reply": false, "read": true,
+                        "taken": false,
+                    }],
+                },
             ],
             "steps": [
-                // What the add wrote for the owner is a step, kept as the owner's; what it wrote of the outside's block,
-                // the dependencies at place 2, is a version of that block and no step.
-                { "kind": "paused", "at": 1, "time": START, "by": "owner", "why": null, "actor": "Owner" },
+                // What the add wrote for the owner is a step, kept as the owner's; what it wrote of the outside's
+                // blocks, whether it runs at place 1 and the dependencies at place 2, is a version of each and no step,
+                // and so is whether it runs as its item was opened, at place 4. The slot the driver gave it then, at
+                // place 5, is no step either.
                 {
                     "kind": "wrote",
                     "at": 3,
@@ -609,13 +624,12 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                     "actor": "Owner",
                     "why": null,
                 },
-                { "kind": "resumed", "at": 4, "time": resumed, "actor": "Owner", "why": null },
                 {
                     "kind": "run",
                     "run": 1,
                     "cell": "plan",
-                    "at": 5,
-                    "time": resumed,
+                    "at": 6,
+                    "time": opened,
                     "because": for_the_request,
                     "basis": [
                         { "block": "plan", "version": null },
@@ -683,7 +697,9 @@ async fn a_part_of_a_works_history_is_read_by_its_own_route() {
             .collect()
     };
     let before = get_json(router, "/api/v1/works/2/steps?before=4").await;
-    assert_eq!(places(&before), [1, 3]);
+    // Before the place 4 stands the request written as the item was added, at 3; what the engine wrote then, whether
+    // the work runs at 1 and what it waits for at 2, is no step.
+    assert_eq!(places(&before), [3]);
     assert_eq!(before["earlier"], Value::Null);
     assert_eq!(
         refused(router, "/api/v1/works/2/steps?after=4").await.0,

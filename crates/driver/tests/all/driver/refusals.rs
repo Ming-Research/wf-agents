@@ -120,21 +120,15 @@ fn the_owner_lets_a_work_the_engine_paused_for_a_refusal_go_on_and_it_is_paused_
 #[test]
 fn a_work_already_paused_is_given_no_second_pause_for_what_it_refused() {
     let (mut h, w) = started();
-    h.on(
-        w,
-        Event::Paused {
-            by: Pauser::Person,
-            why: Some("Wait for me.".to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
+    h.on(w, engine_pause("A round of it failed."));
     let before = pauses(&h, w);
     let paused = refused_round(&mut h, w, RunId(7), &Refused::NoRoundUnderWay(RunId(7)));
     assert_eq!(paused, Paused::default());
     assert_eq!(pauses(&h, w), before);
-    assert_eq!(pause_of(&h, w), Some((Pauser::Person, "Wait for me.".to_string())));
+    assert_eq!(
+        pause_of(&h, w),
+        Some((Pauser::Engine, "A round of it failed.".to_string()))
+    );
 }
 
 #[test]
@@ -340,21 +334,32 @@ fn a_work_whose_round_is_being_stopped_takes_no_pause_and_the_engine_adds_an_obs
     assert_eq!(kept[0].title.as_deref(), Some("A refusal for a work that had ended"));
 }
 
-// What the work in memory holds is what the store keeps whenever a refusal ends a step: a letting on whose own write
-// is refused leaves the work paused, as it was, though its first event had been taken. Fails where the first event is
-// left in memory, the next save keeping it unseen.
+// What the work in memory holds is what the store keeps whenever a refusal ends a step: the write of whether its item
+// runs, as the item is opened, calls for the write of what begins the work, which is refused; the work is left as it
+// was, though the step's first event had been taken, and the engine pauses it for what it refused. Fails where the
+// first event is left in memory, the next save keeping it unseen.
 #[test]
 fn a_refusal_after_the_first_event_of_a_step_leaves_the_work_as_the_store_keeps_it() {
     // The flow is compiled without the checks the engine runs before it runs a flow, which refuse a start that is a
-    // choice: what begins a work is written with no value, which a choice refuses, at the work's first letting on.
+    // choice: what begins a work is written with no value, which a choice refuses, as the work first comes to run.
     let choosing = choosing();
     assert!(!driver::faults(&choosing).is_empty());
     let mut h = H::with(vec![choosing]);
-    let (_, w) = h.add(new_item("a", &[], "choosing"));
-    let got = h.refused(|d, now| d.happened(now, w, Event::Resumed).map(drop));
-    assert_eq!(refusal(got), Refused::NoValue { block: block("start") });
-    // The work is the one the store kept: paused as it was added, and not started.
-    assert!(decide::paused(&h.d().work(w).expect("the work").work.records));
+    let (item, w) = h.add(new_item("a", &[], "choosing"));
+    h.open(item);
+    // The work is the one the store kept: not started, still outside the scope as it was added, and paused.
+    let kept = h.d().work(w).expect("the work");
+    assert!(kept.work.records.started.is_empty());
+    assert_eq!(
+        decide::stop_value(&kept.flow.flow, &kept.work.records).as_deref(),
+        Some(driver::OUT)
+    );
+    let (by, why) = pause_of(&h, w).expect("the engine paused the work");
+    assert_eq!(by, Pauser::Engine);
+    assert!(
+        why.starts_with("The engine's write of whether the work's item runs was refused by the work."),
+        "{why}"
+    );
 }
 
 // A source outside the works that a work refuses pauses that work alone: the others take what it says, and the driver
@@ -440,7 +445,6 @@ fn a_save_the_store_did_not_take_as_the_work_was_held_pauses_that_work_and_the_d
         why: Some("Wait for me.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     let got = h.dm().happened(now, a, event).expect_err("the store did not take it");
     assert_eq!(got, Failed::Unsaved(divergence()));
@@ -476,19 +480,18 @@ fn a_work_whose_records_the_engine_cannot_read_as_it_starts_is_held_at_fault_and
     h.let_on(a);
     h.let_on(b);
     let (opened, _) = open_with_plan(&h.db, Plan::Untimed { work: a }, Time(h.clock));
-    // The driver opened pauses a work in the store beside the harness's, which is not the one tested from here on.
+    // The driver opened closes the scope in the store beside the harness's, which is not the one tested from here on.
     h.checking = false;
     let (mut driver, todos) = opened.expect("the driver opens, though the records of one work cannot be read");
     assert!(driver.fault().is_none());
-    // The work whose records cannot be read is held at fault: not paused, as there is nothing to decide of it; the work
-    // that can be read is paused by the engine as the engine starts, and still has what it was to do.
+    // The work whose records cannot be read is held at fault, as there is nothing to decide of it; the work that can be
+    // read stands outside the running scope, which the engine closed as it started, and still has what it was to do.
     assert!(matches!(
         driver.view(a).expect("the work is there").decision,
         Decision::Fault(_)
     ));
-    assert_eq!(driver.paused_together().by_engine, 1);
-    assert!(decide::pause(&driver.work(a).expect("the work").work.records).is_none());
-    assert!(decide::pause(&driver.work(b).expect("the work").work.records).is_some());
+    assert!(driver.scope().is_empty());
+    assert!(decide::pause(&driver.work(b).expect("the work").work.records).is_none());
     assert!(todos.iter().any(|todo| todo.work == b), "{todos:?}");
     // The observation says which work and why, in the project of the engine, reported by the project of the work.
     assert_eq!(h.reader.engine_observations().expect("read").len(), 0);
@@ -529,7 +532,6 @@ fn a_save_the_store_failed_to_make_still_stops_the_driver() {
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     let got = h.dm().happened(now, a, event).expect_err("the store failed");
     assert!(matches!(got, Failed::Stopped { .. }), "{got:?}");

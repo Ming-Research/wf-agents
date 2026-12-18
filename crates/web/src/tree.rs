@@ -30,6 +30,8 @@ pub struct Listed {
     pub project: Option<String>,
     /// The items it depends on, as the store keeps them.
     pub depends_on: Vec<u64>,
+    /// The same items, in its order of them, the first to be done first ([`store::Item::order`]).
+    pub order: Vec<u64>,
     /// The item whose dependency on it is its main one; none where no item depends on it.
     pub main_dependent: Option<u64>,
     pub standing: Standing,
@@ -41,8 +43,9 @@ pub struct Node {
     pub item: u64,
     /// Whether it is a pointer to the item, which is drawn whole elsewhere.
     pub pointer: bool,
-    /// The items it depends on that are drawn under it: those it is the main dependent of, whole, in the order of their
-    /// numbers, then a pointer to each other one, in the same order. A pointer has none.
+    /// The items it depends on that are drawn under it: those it is the main dependent of, whole, and a pointer to each
+    /// other one, together in its order of what it depends on (decision
+    /// the-order-is-each-items-order-of-what-it-depends-on). A pointer has none.
     pub children: Vec<Node>,
     /// The items it is the main dependent of that merged, and are not drawn, as nothing not ended stands under them.
     pub merged: Vec<u64>,
@@ -64,6 +67,7 @@ pub fn listed(driver: &Driver) -> Vec<Listed> {
             item: kept.item.number.0,
             project: kept.item.project.clone(),
             depends_on: kept.item.depends_on.iter().map(|on| on.0).collect(),
+            order: kept.item.order.iter().map(|on| on.0).collect(),
             main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
             standing: match kept.decision() {
                 Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
@@ -180,6 +184,12 @@ impl<'a> Trees<'a> {
             }
         }
         making.remove(&item);
+        // The items drawn under it and the pointers stand together in its order.
+        if let Some(listed) = self.by.get(&item) {
+            // default: an item its order does not hold stands after those it holds, by number.
+            let place = |on: u64| listed.order.iter().position(|o| *o == on).unwrap_or(usize::MAX);
+            children.sort_by_key(|node| (place(node.item), node.item));
+        }
         Node {
             item,
             pointer: false,
@@ -227,6 +237,7 @@ mod tests {
             item,
             project: Some(project.to_string()),
             depends_on: depends_on.to_vec(),
+            order: depends_on.to_vec(),
             main_dependent: main,
             standing,
         }
@@ -279,6 +290,23 @@ mod tests {
         );
         assert_eq!(lines(&[under(&items, 6).expect("the item")]), ["6", "  7"]);
         assert_eq!(under(&items, 9), None);
+    }
+
+    // Reference: decision the-order-is-each-items-order-of-what-it-depends-on. The items drawn whole under an item and
+    // the pointers beside them stand together in the item's order, the first to be done first, as the Console's tree
+    // stands them. Fails where they stand by number, or the pointers after the items drawn whole.
+    #[test]
+    fn the_items_under_an_item_and_the_pointers_beside_them_stand_together_in_its_order() {
+        let mut first = item(1, "p", &[2, 3, 4], None, Standing::Open);
+        first.order = vec![4, 2, 3];
+        let items = [
+            first,
+            item(2, "p", &[], Some(1), Standing::Open),
+            item(3, "p", &[], Some(5), Standing::Open),
+            item(4, "p", &[], Some(1), Standing::Open),
+            item(5, "p", &[3], None, Standing::Open),
+        ];
+        assert_eq!(lines(&tops(&items, Some("p"))), ["1", "  4", "  2", "  >3", "5", "  3"]);
     }
 
     // A cycle of dependencies, which no item should be in, is drawn without going round it again, and a project whose

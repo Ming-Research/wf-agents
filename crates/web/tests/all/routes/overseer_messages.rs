@@ -25,8 +25,8 @@ fn keeper_flow() -> flow::Compiled {
     source.flow = (source.flow)
         .replacen("name = \"deliver\"", "name = \"keeper\"\nroot = true", 1)
         .replacen(
-            "data = [\"background\", \"dependencies\"]",
-            "data = [\"background\", \"dependencies\", \"architects\"]",
+            "data = [\"background\", \"dependencies\", \"running\"]",
+            "data = [\"background\", \"dependencies\", \"running\", \"architects\"]",
             1,
         );
     let architects = include_str!("../../../../../flow/data/architects.toml");
@@ -35,7 +35,7 @@ fn keeper_flow() -> flow::Compiled {
         format!("shown = true\n{architects}"),
     );
     let has = flow::Has {
-        sources: [driver::DEPENDENCIES, driver::entries::ARCHITECTS]
+        sources: [driver::DEPENDENCIES, driver::RUNNING, driver::entries::ARCHITECTS]
             .map(str::to_string)
             .into(),
         texts: driver::texts(),
@@ -71,7 +71,6 @@ async fn architect(router: &axum::Router) -> u64 {
         "flow": "keeper",
         "writes": [],
         "root": true,
-        "why": "The architect of trial.",
     });
     let (status, answer) = post(router, "/api/v1/items", &root).await;
     assert_eq!(status, StatusCode::OK, "the architect is added: {answer}");

@@ -6,7 +6,7 @@
 //! was, and what the engine does not know is said as not known.
 //!
 //! The views built here are `item` ([`item`]), `items` ([`items`]), `text` ([`text`]), `recent` ([`recent`]),
-//! `startable` ([`startable`]), `search` ([`search`]), `observations` ([`observations`]), `owner` ([`owner`]),
+//! `order` ([`order`]), `search` ([`search`]), `observations` ([`observations`]), `owner` ([`owner`]),
 //! `pulls` ([`pulls`]), `main` ([`main`]) and `accounts` ([`accounts`]). `pulls` reads the host of the asking work's project, which the loop reads
 //! once for the request, off the loop, before the views are worked out ([`service::HostRead`]).
 
@@ -15,11 +15,11 @@ mod item;
 mod items;
 mod main;
 mod observations;
+mod order;
 mod owner;
 mod pulls;
 mod recent;
 mod search;
-mod startable;
 mod text;
 
 use std::cell::OnceCell;
@@ -43,7 +43,7 @@ const VIEWS: [&str; 11] = [
     "items",
     "text",
     "recent",
-    "startable",
+    "order",
     "search",
     "observations",
     "owner",
@@ -95,8 +95,8 @@ enum View {
     /// What happened to the project's items in the last days of this number, none naming the bound's, up to a moment,
     /// in milliseconds since 1970, where one is named.
     Recent { days: u64, to: Option<u64> },
-    /// The project's items that could be let on now, its slots and its works going on.
-    Startable,
+    /// The project's items not ended in the order its free slots go to them, each with how it stands, and its slots.
+    Order,
     /// Where a text is mentioned: in the asking work's project, or in another project's titles and backgrounds; in
     /// every item where `ended` says, else in those not ended.
     Search {
@@ -273,7 +273,7 @@ impl Looking {
                 from,
             }) => text::view(driver, said, (item, &block, version, from), left.min(self.bounds.text)),
             Ok(View::Recent { days, to }) => recent::view(driver, said, (days, to), left.min(self.bounds.recent)),
-            Ok(View::Startable) => startable::view(driver, &self.levels, said, left.min(self.bounds.startable)),
+            Ok(View::Order) => order::view(driver, &self.levels, said, left.min(self.bounds.order)),
             Ok(View::Search { text, ended, project }) => search::view(
                 driver,
                 said,
@@ -315,10 +315,6 @@ impl Looking {
                         said.text("exact_wait_gone", &[("wait", &reference)]),
                         checked.delivered.then_some(proof),
                     ),
-                    OwnerWaitStatus::Withdrawn(proof) => (
-                        said.text("exact_wait_withdrawn", &[("wait", &reference)]),
-                        checked.delivered.then_some(proof),
-                    ),
                     OwnerWaitStatus::Unrecognized => (said.text("exact_wait_unrecognized", &[]), None),
                     OwnerWaitStatus::Undetermined(reason) => (
                         said.unchecked_wait(&reference, reason, current.as_ref().map(|(_, now)| now)),
@@ -330,18 +326,6 @@ impl Looking {
                     let state = said.doing_now(kept, &now, paused_by.as_ref(), true);
                     line.push('\n');
                     line.push_str(&said.text("now", &[("now", &state)]));
-                    if driver::owner::OwnerPauseRef::read(&reference).is_some()
-                        && let Some(cell) = now.cell()
-                        && !matches!(now, Now::Paused { .. })
-                        && decide::paused(&kept.work.records)
-                    {
-                        // A blocked decision can describe a question or dependency while a pause also holds the work.
-                        let open = driver.items_paused_for(kept.head.number);
-                        let pause = Now::or_broken(Now::paused(kept.work, &cell.into(), &open));
-                        let state = said.doing_now(kept, &pause, paused_by.as_ref(), true);
-                        line.push('\n');
-                        line.push_str(&said.text("now", &[("now", &state)]));
-                    }
                 }
                 if line.len() > left.min(self.bounds.owner) {
                     return said.text("exact_wait_cut", &[]);
@@ -445,10 +429,8 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         }),
         // A view of the asking work's own project, or of the installation's accounts, takes no number but 0, which
         // names none.
-        "startable" | "owner" | "pulls" | "main" | "accounts" if own != 0 => {
-            Err(not_a_value(said, name, &object[name]))
-        }
-        "startable" => Ok(View::Startable),
+        "order" | "owner" | "pulls" | "main" | "accounts" if own != 0 => Err(not_a_value(said, name, &object[name])),
+        "order" => Ok(View::Order),
         "owner" => Ok(View::Owner {
             wait: named_by("wait")?,
         }),
@@ -675,19 +657,6 @@ impl Said<'_> {
         fill(text, places)
     }
 
-    fn owner_pause_reference(&self, item: ItemNumber, wait: &crate::works::Wait) -> Option<String> {
-        let project = self.project?;
-        let crate::works::Ends::OwnerPause { pause, .. } = wait.ends else {
-            return None;
-        };
-        if wait.architect.as_deref() != Some(project) {
-            return None;
-        }
-        let reference = driver::owner::OwnerPauseRef::new(item, pause);
-        let text = self.tool.texts.get("owner_pause_reference")?;
-        Some(fill(text, &[("wait", &reference.to_string())]))
-    }
-
     fn unchecked_wait(&self, reference: &str, reason: UncheckedWait, now: Option<&Now>) -> String {
         let reason = match reason {
             UncheckedWait::NoState => "exact_wait_no_state",
@@ -871,15 +840,7 @@ impl Said<'_> {
             Now::Round { cell, since, .. } => {
                 self.text("now_round", &[("cell", cell), ("since", &self.moment(*since))])
             }
-            Now::Paused {
-                at,
-                by,
-                ran,
-                why,
-                waits_for,
-                open,
-                ..
-            } => {
+            Now::Paused { at, by, ran, why, .. } => {
                 let by = match by {
                     Pauser::Engine => self.text("engine", &[]),
                     Pauser::Owner => self.actor(paused_by),
@@ -889,11 +850,6 @@ impl Said<'_> {
                     .paused_since()
                     .and_then(|at| work.time_of(at))
                     .map(|time| time.0);
-                let waits = match (waits_for.is_empty(), open.is_empty()) {
-                    (true, _) => String::new(),
-                    (false, false) => self.text("paused_waits", &[("items", &self.items(open))]),
-                    (false, true) => self.text("paused_over", &[("items", &self.items(waits_for))]),
-                };
                 let name = if *ran { "now_paused" } else { "now_not_begun" };
                 self.text(
                     name,
@@ -902,10 +858,11 @@ impl Said<'_> {
                         ("by", &by),
                         ("since", &self.moment_of(since)),
                         ("why", &self.why(why.as_deref(), short)),
-                        ("waits", &waits),
                     ],
                 )
             }
+            Now::OnHold { at, .. } => self.text("now_on_hold", &[("cell", at)]),
+            Now::OutOfScope { at, .. } => self.text("now_out_of_scope", &[("cell", at)]),
             Now::Waits { at, on } => {
                 let what: Vec<String> = on.iter().map(|waited| self.waited(waited, short)).collect();
                 self.text(

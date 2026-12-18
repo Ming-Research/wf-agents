@@ -16,7 +16,7 @@ import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useState } f
 import { CHOICE_KEYS, write } from '../kept';
 import { AsOf, Coded, PanelPart, ReadFailed, RoundLink, SpanLinks, Switch } from '../parts';
 import { hashOf, type Period } from '../route';
-import type { Copies, Engine, Item, Items, Spent } from '../works-api';
+import type { Copies, Engine, Item, Items, RunningScope, Spent } from '../works-api';
 import { NowLine } from '../works/marks';
 import { useChanges, useEngine, useGoings, useItems, useReading, useSource } from '../works/source';
 import { waitingCount } from '../works/waiting';
@@ -121,6 +121,9 @@ const SPANS: { value: Period; name: string; href: string; title: string }[] = [
 
 /// How many rows of a long list are drawn before the rest are counted: as many as the engine gives of one.
 const ROWS = LISTED;
+
+/// The running scope with nothing open, as an engine too old to say its running scope is read.
+const NO_SCOPE: RunningScope = { open: [], whole: false };
 
 export function SystemView({ period, active = true }: { period: Period; active?: boolean }) {
   const { loadChartPage } = useSystemSource();
@@ -368,12 +371,8 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
         <>
           <dt>{NOW_WORDS.engine}</dt>
           <dd>
-            {engine === null ? NOW_WORDS.notGiven : NOW_WORDS.engineSaid(
-              engine.going,
-              engine.pausedTogether.byOwner + engine.pausedTogether.byEngine,
-              engine.pausedTogether.byEngine,
-              engine.pausedTogether.since,
-            )}
+            {/* default: an engine too old to say its running scope has nothing open. */}
+            {engine === null ? NOW_WORDS.notGiven : NOW_WORDS.engineSaid(engine.scope ?? NO_SCOPE)}
           </dd>
         </>
       )}
@@ -387,7 +386,7 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
         engine.slots.map((s) => (
           <Fragment key={s.project}>
             <dt title={NOW_WORDS.slotsOfTitle(s.project)}>{NOW_WORDS.slotsOf(s.project)}</dt>
-            <dd>{NOW_WORDS.slotsTaken(s.taken, s.slots, Math.max(s.slots - s.taken, 0))}</dd>
+            <dd>{NOW_WORDS.slotsHeld(s.taken, s.slots, Math.max(s.slots - s.taken, 0))}</dd>
           </Fragment>
         ))
       )}
@@ -453,11 +452,11 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
       {engine === null ? routine : (
         <details className="system-status">
           <summary title={SYSTEM_CHARTS.details}>
-            <strong>{SYSTEM_CHARTS.active(engine.going)}</strong>
-            <span className="muted">{SYSTEM_CHARTS.paused(engine.pausedTogether.byOwner + engine.pausedTogether.byEngine)}</span>
+            {/* default: an engine too old to say its running scope has nothing open. */}
+            <strong>{SYSTEM_CHARTS.scope(engine.scope ?? NO_SCOPE)}</strong>
             {engine.slots.length > 0 && <span className="label" title={NOW_WORDS.slotsTitle}>{NOW_WORDS.slots}</span>}
             {engine.slots.map(({ project, taken, slots }) => (
-              <span key={project} className="system-slots" title={NOW_WORDS.slotsTaken(taken, slots, Math.max(slots - taken, 0))}>
+              <span key={project} className="system-slots" title={NOW_WORDS.slotsHeld(taken, slots, Math.max(slots - taken, 0))}>
                 {project}
                 <span className="system-track" aria-hidden="true">
                   <i style={{ width: slots === 0 ? 0 : `${100 * Math.min(taken / slots, 1)}%` }} />
@@ -902,7 +901,7 @@ export function WaitedPart({ s }: { s: System }) {
         <Tile
           value={worksAverage(o.takingAvg)}
           more={takingMoreWords(o.takingPeak, o.slots, o.recorded)}
-          label={SYSTEM_SHARED_WORDS.slotsTaken}
+          label={SYSTEM_SHARED_WORDS.slotsHeld}
           title={takingTitle(o)}
         />
         <Tile
@@ -920,7 +919,7 @@ export function WaitedPart({ s }: { s: System }) {
               WAITED_WORDS.week,
               ...WAIT_REASONS.map((reason) => WAIT_WORDS[reason].name),
               WAITED_WORDS.ci,
-              SYSTEM_SHARED_WORDS.slotsTaken,
+              SYSTEM_SHARED_WORDS.slotsHeld,
               SYSTEM_SHARED_WORDS.worksRunning,
             ]}
             numbers={[1, 2, 3, 4, 5, 6, 7, 8]}

@@ -5,18 +5,12 @@
 //! A work waits on the owner for: a question put to them that holds it, at its cell or at a precondition that only
 //! their answers make hold, as the check before the merge does; a cell at its limit, or its run; a
 //! precondition the owner makes hold by writing a block, as a review's verdict for them to rule on; a pause the engine
-//! made; a pause a person made for the owner to decide, which says what in its reason ([`decide::Pause::waits_on_owner`]),
-//! and which only the owner, or the overseer for them, lifts; and the agents' command line where it cannot run, which
-//! only the owner mends. Who can make a precondition hold is what the flow declares of each block, as the deciding code
-//! reads it ([`Maker::Owner`]). Nothing else is the owner's to end: a fault, a stalled work, a pause a person made that
-//! does not wait on the owner, such as the owner's own, a slot, a source outside the work, the project's
-//! turn, the wait every work shares for any other cause, which the engine lifts by itself, and the owner's own pause of
-//! every work, which is the owner's and is said and lifted where it is set.
-//!
-//! The engine's pause of every work, which it sets as it starts with works going on unless the stop it ended on chose
-//! that they go on, is the owner's to lift, and belongs to no work: it is one wait of the installation, however many
-//! works it holds, and is read from [`installation_waits`], which the count of the bar and the browser's notifications
-//! read beside each work's own.
+//! made; a question in the item's talk; and the agents' command line where it cannot run, which only the owner mends.
+//! Who can make a precondition hold is what the flow declares of each block, as the deciding code reads it
+//! ([`Maker::Owner`]). Nothing else is the owner's to end: a fault, a stalled work, a pause a person made before works
+//! were held back by their items' holds, which holds nothing back now, an item's hold, the running scope, a slot, a
+//! source outside the work, the project's turn, and the wait every work shares for any other cause, which the engine
+//! lifts by itself.
 //!
 //! Each is said in a sentence in the words beside the flows ([`flow::agents::OwnerWords`]), of the flow the work runs
 //! on, with what the owner does that ends it.
@@ -26,52 +20,16 @@ use decide::run::Limit;
 use decide::{BlockId, CellId, Condition, Decision, End, HaltId, Holder, Maker, Records, Seq, TestKind, Waited};
 use flow::Kind;
 use flow::agents::{OwnerWords, fill, sentence};
-use store::ItemNumber;
-use work::{Actor, Halt};
+use work::Halt;
 
 use crate::{Driver, Kept};
 
 /// The key of the engine's pause.
 pub const PAUSE: &str = "pause";
-/// The key of a pause a person made for the owner to decide.
-pub const DECIDES: &str = "owner-decides";
 /// The key of a cell, or its run, at its limit.
 pub const LIMIT: &str = "limit";
 /// The key of the agents' command line that cannot run.
 pub const AGENTS: &str = "agents";
-/// The key of the engine's pause of the works that were going on as it started, the one wait of the installation.
-pub const BATCH: &str = "batch";
-
-/// The reference of one request made by a marked pause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OwnerPauseRef {
-    pub item: ItemNumber,
-    pub pause: Seq,
-}
-
-impl std::fmt::Display for OwnerPauseRef {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}/decide/{}", self.item, self.pause.0)
-    }
-}
-
-impl OwnerPauseRef {
-    /// A reference to a marked pause, using the place read by the caller.
-    pub fn new(item: ItemNumber, pause: u64) -> Self {
-        Self {
-            item,
-            pause: Seq(pause),
-        }
-    }
-
-    /// Reads a marked pause reference.
-    pub fn read(text: &str) -> Option<Self> {
-        let (item, pause) = text.split_once("/decide/")?;
-        // default: a place that cannot be read makes this an invalid reference.
-        let pause = pause.parse().ok()?;
-        Some(Self::new(ItemNumber::from_written(item)?, pause))
-    }
-}
 
 /// One thing a work waits on the owner for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,8 +64,6 @@ pub enum Ends {
     /// Lets the work go on, lifting the engine's pause; of the installation's wait, lets every work paused in a batch
     /// go on.
     Resume,
-    /// The owner can resume the work from this pause or withdraw the request that it made.
-    OwnerPause { pause: Seq },
     /// Does what this says, which no control of the page does; the engine sees it done by itself.
     Outside { what: String },
 }
@@ -144,29 +100,18 @@ impl Reach {
 }
 
 /// What an act of the architect can do to this wait of the work, where `answers` says whether the owner has switched on
-/// that the architect answers, and `withdraws` says whether `act` offers withdrawal.
-fn reach(kept: Kept<'_>, answers: bool, withdraws: bool, ends: &Ends) -> Reach {
-    let Some(project) = kept.item.project.as_deref().filter(|_| !kept.on.stands_at_root()) else {
+/// that the architect answers.
+fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
+    if kept.item.project.is_none() || kept.on.stands_at_root() {
         return Reach::Untouched;
-    };
+    }
     match ends {
         Ends::Answer { question, .. } => match architect_answer(kept.flow, answers, question) {
             Ok(()) => Reach::Clear,
             Err(AnswerRefusal::OwnersOnly) => Reach::Leave,
             Err(AnswerRefusal::SwitchOff) => Reach::Untouched,
         },
-        // The architect may withdraw its own mark or explain why the owner still needs to decide.
-        Ends::OwnerPause { pause }
-            if withdraws
-                && kept
-                    .work
-                    .acted_for(*pause)
-                    .is_some_and(|acted| acted.by.is_architect_of(project)) =>
-        {
-            Reach::ClearOrLeave
-        }
-        Ends::OwnerPause { .. } | Ends::ReleaseExchange { .. } => Reach::Untouched,
-        Ends::Resume if decide::owner_hold(&kept.work.records).is_some() => Reach::Untouched,
+        Ends::ReleaseExchange { .. } => Reach::Untouched,
         Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume if answers => Reach::ClearOrLeave,
         Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
             Reach::ClearOrLeave
@@ -183,18 +128,18 @@ fn reach(kept: Kept<'_>, answers: bool, withdraws: bool, ends: &Ends) -> Reach {
 impl Driver {
     /// What the active tool and answering switch let the architect do to this wait.
     pub(crate) fn owner_wait_reach(&self, kept: Kept<'_>, ends: &Ends) -> Reach {
-        reach(kept, self.architect_answers(), self.withdraw_owner_wait, ends)
+        reach(kept, self.architect_answers(), ends)
     }
 
     /// The owner-facing name of the project's architect where the architect can end this wait.
     pub fn architect_for_wait<'a>(&self, kept: Kept<'a>, ends: &Ends) -> Option<&'a str> {
-        architect_for_wait(kept, self.architect_answers(), self.withdraw_owner_wait, ends)
+        architect_for_wait(kept, self.architect_answers(), ends)
     }
 }
 
-fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, withdraws: bool, ends: &Ends) -> Option<&'a str> {
+fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Option<&'a str> {
     let project = kept.item.project.as_deref()?;
-    reach(kept, answers, withdraws, ends).ends().then_some(project)
+    reach(kept, answers, ends).ends().then_some(project)
 }
 
 /// Why the project's architect cannot answer this question. The flow names both exceptions to the switch.
@@ -219,31 +164,6 @@ pub(crate) fn architect_answer(flow: &flow::Compiled, answers: bool, question: &
     }
 }
 
-/// One thing the whole installation waits on the owner for, which no work does: since when it has.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InstallationWaiting {
-    pub waiting: Waiting,
-    pub since: work::Time,
-}
-
-/// What the installation waits on the owner for, as the works paused in a batch stand: where the engine pressed it, as
-/// it started with works going on, and some work still stands paused in it, one wait, however many works that is, said
-/// in the words beside the flows with how many; where the owner pressed it, or none stands, none, since it is the
-/// owner's own and ends when they say. The owner lifts it with Start all, or work by work.
-pub fn installation_waits(together: crate::PausedTogether, words: &OwnerWords) -> Vec<InstallationWaiting> {
-    match together.engine_since.filter(|_| together.by_engine > 0) {
-        Some(since) => vec![InstallationWaiting {
-            waiting: Waiting {
-                key: BATCH.to_string(),
-                why: fill(&words.held, &[("works", &together.by_engine.to_string())]),
-                ends: Ends::Resume,
-            },
-            since,
-        }],
-        None => Vec::new(),
-    }
-}
-
 /// What holds every work at once at a moment, which whoever reads a work's stretches reads: what the agents' command
 /// line said, where it cannot run and their wait holds their rounds, which the owner mends.
 #[derive(Clone, Copy, Debug, Default)]
@@ -252,12 +172,13 @@ pub struct Shared<'a> {
 }
 
 /// The cell whose round the work would begin on this decision, were nothing outside the work to hold it: the one that
-/// would run, or go on, its own pause (`held`) not holding it. What the wait every work shares holds is read by this in
-/// the owner's count ([`waits`]) and in the time bar (module `time`), so that the two cannot read it differently.
+/// would run, or go on, its own pause and its item's hold or the running scope (`held`) not holding it. What the wait
+/// every work shares holds is read by this in the owner's count ([`waits`]) and in the time bar (module `time`), so
+/// that the two cannot read it differently.
 pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId> {
     match decision {
         Decision::Run { cell, .. } => Some(cell),
-        Decision::GoOn { cell, .. } if !matches!(held, Some(Holder::Pause)) => Some(cell),
+        Decision::GoOn { cell, .. } if !matches!(held, Some(Holder::Pause | Holder::Stopped)) => Some(cell),
         _ => None,
     }
 }
@@ -266,21 +187,13 @@ pub fn would_begin(decision: &Decision, held: Option<Holder>) -> Option<&CellId>
 /// choice whether or not a cell is going on. The work's time bar reads only what holds its progress ([`waits`]).
 pub fn waits_now(kept: &Kept<'_>, decision: &Decision, held: Option<Holder>, shared: Shared<'_>) -> Vec<Waiting> {
     let mut current = waits(kept, &kept.work.records, None, decision, held, shared);
-    current.extend(work::talk::pending(kept.work).filter_map(|(message, question)| {
-        if question
-            .pause
-            .is_some_and(|pause| matches!(decision, Decision::Ended(_)) || !work::talk::pause_stands(kept.work, pause))
-        {
-            return None;
-        }
-        Some(Waiting {
-            key: format!("item-question-{message}"),
-            why: question.ask.clone(),
-            ends: Ends::ItemAnswer {
-                message,
-                starts: question.controls_start(),
-            },
-        })
+    current.extend(work::talk::pending(kept.work).map(|(message, question)| Waiting {
+        key: format!("item-question-{message}"),
+        why: question.ask.clone(),
+        ends: Ends::ItemAnswer {
+            message,
+            starts: question.controls_start(),
+        },
     }));
     current
 }
@@ -288,8 +201,7 @@ pub fn waits_now(kept: &Kept<'_>, decision: &Decision, held: Option<Holder>, sha
 /// Everything the work, on these records and so decided, waits on the owner for, in the order it waits for them: the
 /// engine's pause, then what it waits for at its cell, then the agents' command line. `held` is what holds back the
 /// round it would begin next, where anything does, and is read here only to tell whether the wait every work shares
-/// holds a round the work would otherwise begin. The engine's pause of the works that were going on as it started is
-/// none of the work's own waits: the one wait of the installation says it ([`installation_waits`]).
+/// holds a round the work would otherwise begin.
 pub fn waits(
     kept: &Kept<'_>,
     records: &Records,
@@ -311,13 +223,10 @@ pub fn waits(
         Decision::Ended(end) => Some(decide::ended_at_before(*end, records, before)),
         _ => None,
     };
-    // The engine's pause holds the work for the owner under a pause an architect made after it, which does not hide it:
-    // a work the engine paused waits on the owner first, and a pause of an architect after it is no let-on, so the work
-    // stays in the owner's list ([`by_architects_alone`]). A pause the owner made after it is the owner's own word on
-    // the work, which then waits on that pause.
+    // The engine's pause holds the work for the owner under any pause a person or a batch made after it, which holds
+    // nothing ([`decide::Pause::counts`]): a work the engine paused waits on the owner first.
     if pause_holds
-        && let Some(pause) = decide::engine_hold_before(records, before).filter(|pause| pause.batch.is_none())
-        && by_architects_alone(kept.work, records, pause.at, before)
+        && let Some(pause) = decide::engine_hold_before(records, before)
         && ended.is_none_or(|at| at.is_some_and(|at| pause.at > at))
     {
         let why = match &pause.why {
@@ -325,30 +234,6 @@ pub fn waits(
             None => words.no_reason.clone(),
         };
         push(&mut waits, PAUSE.to_string(), why, Ends::Resume);
-    }
-    // A pause a person made for the owner holds the work for them, whoever paused it again over it: its reason says what
-    // the owner is to decide, and who made it is said as the record keeps it.
-    if pause_holds
-        && ended.is_none()
-        && let Some(pause) = decide::owner_wait_before(records, before)
-    {
-        let by = match kept.work.acted_for(pause.at).map(|acted| &acted.by) {
-            Some(Actor::Line { line, .. }) => line.clone(),
-            Some(Actor::Owner) => words.by_owner.clone(),
-            Some(Actor::Session(name)) => fill(&words.by_session, &[("name", name.as_str())]),
-            Some(Actor::Architect { project, .. }) => fill(&words.by_architect, &[("project", project.as_str())]),
-            None => words.by_unknown.clone(),
-        };
-        // default: the engine keeps no pause that waits on the owner without its reason (`Refused::NoReasonForTheOwner`),
-        // so a record that has none says what it has, which is nothing beside who paused it.
-        let reason = sentence(pause.why.as_deref().unwrap_or_default());
-        let why = fill(&words.owner_pause, &[("by", &by), ("reason", &reason)]);
-        push(
-            &mut waits,
-            DECIDES.to_string(),
-            why,
-            Ends::OwnerPause { pause: pause.at },
-        );
     }
     if ended.is_some() {
         return waits;
@@ -380,15 +265,6 @@ pub fn waits(
         );
     }
     waits
-}
-
-/// Whether every pause made after this place, and before the place `before` where one is given, as these records hold
-/// them, was made by the architect of a project, as the work keeps who made it ([`work::Work::acted_for`]); so where
-/// none was made. A pause whose maker is not kept is the owner's, as one kept before makers were kept.
-fn by_architects_alone(work: &work::Work, records: &Records, after: Seq, before: Option<Seq>) -> bool {
-    (records.pauses.iter())
-        .filter(|pause| pause.paused && pause.at > after && before.is_none_or(|before| pause.at < before))
-        .all(|pause| matches!(work.acted_for(pause.at), Some(acted) if matches!(acted.by, Actor::Architect { .. })))
 }
 
 /// The place at which the work ended, as the walk says it ([`decide::ended_at`]); none where the records do not say.
@@ -649,7 +525,7 @@ mod tests {
     use decide::{Outsider, Pause, Pauser, Questioned, Returned, RunId, Who, Written};
     use flow::{Compiled, Has, Source, compile};
     use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
-    use work::{Back, Question, Said, Time, Work};
+    use work::{Actor, Back, Question, Said, Time, Work};
 
     use super::*;
 
@@ -1131,13 +1007,12 @@ mod tests {
         assert_eq!(of(&work, &held), Vec::<Waiting>::new());
     }
 
-    // A pause an architect made over the engine's does not hide the engine's hold: the work still waits on the owner
-    // for it, with its reason. A pause the owner made over it is the owner's own word on the work, which then waits on
-    // that pause, as the time bar draws it. Fails where only the latest pause is read, which made the engine's hold
-    // vanish from what waits on the owner under the architect's pause, or where the owner's own pause is taken for no
-    // word.
+    // A pause a person made over the engine's, kept from before the item's hold held works back, holds nothing, whoever
+    // made it: the engine's pause still holds the work, and the work still waits on the owner for it, with its reason.
+    // Fails where only the latest pause is read, or where a later pause of the owner's or of a maker not kept hides the
+    // engine's hold, which left a work held with nothing on the owner's list to let it on.
     #[test]
-    fn the_engines_pause_beneath_an_architects_later_pause_is_still_the_owners_and_beneath_the_owners_is_not() {
+    fn the_engines_pause_beneath_a_persons_later_pause_is_still_the_owners() {
         let held = Decision::Paused { cell: "write".into() };
         let over = |by: Option<Actor>| {
             let mut work = Work::default();
@@ -1167,123 +1042,11 @@ mod tests {
             run: RunId(1),
             call: HaltId(1),
         };
-        let waits = of(&over(Some(architect)), &held);
-        assert_eq!(keys(&waits), [PAUSE]);
-        assert_eq!(waits[0].why, "The engine paused the work. It spent more than it may.");
-        assert_eq!(of(&over(Some(Actor::Owner)), &held), Vec::<Waiting>::new());
-        assert_eq!(
-            of(&over(None), &held),
-            Vec::<Waiting>::new(),
-            "a pause whose maker is not kept is the owner's"
-        );
-    }
-
-    /// The work, paused for the owner to decide this by the maker, `None` for one the record does not keep.
-    fn paused_for_owner(why: &str, by: Option<Actor>) -> Work {
-        let mut work = Work::default();
-        work.records.push_pauses(Pause {
-            paused: true,
-            at: Seq(30),
-            by: Pauser::Person,
-            why: Some(why.to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: true,
-        });
-        if let Some(by) = by {
-            work.moments.push(work::Moment {
-                from: Seq(30),
-                at: work::Time(30),
-                launch: None,
-            });
-            work.acted.insert(Seq(30), work::Acted::by(by));
+        for by in [Some(architect), Some(Actor::Owner), None] {
+            let waits = of(&over(by.clone()), &held);
+            assert_eq!(keys(&waits), [PAUSE], "{by:?}");
+            assert_eq!(waits[0].why, "The engine paused the work. It spent more than it may.");
         }
-        work
-    }
-
-    // A pause a person made for the owner to decide is the owner's, said with who made it as the record keeps it and
-    // what they are to decide, and ended by letting the work on. Fails where such a pause waits on no one, as every
-    // person's pause did, where the maker is said as the owner, or where what to decide is left out.
-    #[test]
-    fn a_pause_a_person_made_for_the_owner_to_decide_is_the_owners_with_who_made_it_and_what_to_decide() {
-        let held = Decision::Paused { cell: "write".into() };
-        let architect = Actor::Architect {
-            project: "trial".to_string(),
-            work: 1,
-            run: RunId(1),
-            call: HaltId(1),
-        };
-        for (by, said) in [
-            (Some(architect), "The architect of trial"),
-            (Some(Actor::Session("overseer".to_string())), "The session overseer"),
-            (None, "Someone who was not kept"),
-        ] {
-            let work = paused_for_owner("Which account runs the cold build?", by);
-            let waits = of(&work, &held);
-            assert_eq!(keys(&waits), [DECIDES]);
-            assert_eq!(
-                waits[0].why,
-                format!("{said} paused the work until you decide. Which account runs the cold build?")
-            );
-            let pause = decide::owner_hold(&work.records).expect("a marked pause").at;
-            assert_eq!(waits[0].ends, Ends::OwnerPause { pause });
-        }
-    }
-
-    // Beneath a later pause of the engine's or a person's it still holds, and beside the engine's pause it is a wait of
-    // its own, so that each says its own reason; once the work is let on neither stands. The owner's own pause, with no
-    // such mark, is the owner's word and waits on no one.
-    #[test]
-    fn a_pause_for_the_owner_stands_beside_the_engines_and_beneath_later_pauses_until_the_work_is_let_on() {
-        let held = Decision::Paused { cell: "write".into() };
-        let push = |work: &mut Work, at: u64, paused: bool, by: Pauser, why: Option<&str>| {
-            work.records.push_pauses(Pause {
-                paused,
-                at: Seq(at),
-                by,
-                why: why.map(str::to_string),
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: false,
-            });
-        };
-        let mut work = paused_for_owner("Which account runs the cold build?", None);
-        push(&mut work, 31, true, Pauser::Person, Some("Later."));
-        assert_eq!(keys(&of(&work, &held)), [DECIDES]);
-        push(&mut work, 32, true, Pauser::Engine, Some("It spent more than it may."));
-        assert_eq!(keys(&of(&work, &held)), [PAUSE, DECIDES]);
-        push(&mut work, 33, false, Pauser::Person, None);
-        assert_eq!(of(&work, &held), Vec::<Waiting>::new());
-        let mut owners_own = Work::default();
-        paused(&mut owners_own, Pauser::Person, Some("Not yet."));
-        assert_eq!(of(&owners_own, &held), Vec::<Waiting>::new());
-    }
-
-    // The architect owes nothing of a pause for the owner and can end none: its act of letting on lifts every pause
-    // that holds the work, so the engine's pause beside it is the owner's alone too. Fails where the switch makes either
-    // the architect's.
-    #[test]
-    fn what_an_architect_can_do_to_a_pause_for_the_owner_and_the_engines_beside_it_is_nothing() {
-        let waiting = |engine: bool| {
-            let mut work = paused_for_owner("Which account runs the cold build?", None);
-            if engine {
-                paused(&mut work, Pauser::Engine, Some("It spent more than it may."));
-            }
-            work
-        };
-        for answers in [false, true] {
-            assert_eq!(
-                reach_on(waiting(true), Some("one"), false, answers, &[], &Ends::Resume),
-                (Reach::Untouched, false)
-            );
-        }
-        // The engine's pause alone is the architect's to clear while the switch is on.
-        let mut engine_alone = Work::default();
-        paused(&mut engine_alone, Pauser::Engine, Some("It spent more than it may."));
-        assert_eq!(
-            reach_on(engine_alone, Some("one"), false, true, &[], &Ends::Resume),
-            (Reach::ClearOrLeave, true)
-        );
     }
 
     // The reason is a whole sentence of the engine's words, the cause after a colon, so that the card reads whole
@@ -1305,9 +1068,10 @@ mod tests {
 
     #[test]
     fn a_pause_written_in_a_batch_is_no_wait_of_the_works_own_whoever_pressed_it() {
-        // The pause of the works that were going on as the engine started is one thing, said and lifted where it stands:
-        // a work it holds waits on the owner for nothing of it, so that one press over five works is one thing waiting
-        // and not five (the wait of the installation, below), while the engine's pause of one work alone is its own.
+        // A pause of a batch, of the works that were going on as the engine started or of a press of Pause all, kept
+        // from before the running scope held works back, holds nothing and is no wait of the owner's, while the engine's
+        // pause of one work alone is its own, and one under a batch's pause still holds the work. Fails where the batch's
+        // pause over the engine's hides the engine's hold.
         let held = Decision::Paused { cell: "write".into() };
         for pauser in [Pauser::Engine, Pauser::Person] {
             let mut work = Work::default();
@@ -1317,6 +1081,18 @@ mod tests {
         let mut alone = Work::default();
         paused(&mut alone, Pauser::Engine, Some("It spent more than it may."));
         assert_eq!(keys(&of(&alone, &held)), [PAUSE]);
+        let mut under = Work::default();
+        paused(&mut under, Pauser::Engine, Some("It spent more than it may."));
+        under.records.push_pauses(Pause {
+            paused: true,
+            at: Seq(31),
+            by: Pauser::Engine,
+            why: Some("Paused together.".to_string()),
+            waits_for: Vec::new(),
+            batch: Some(1),
+            waits_on_owner: false,
+        });
+        assert_eq!(keys(&of(&under, &held)), [PAUSE]);
     }
 
     #[test]
@@ -1368,57 +1144,6 @@ mod tests {
             assert_eq!(of(&work, &decision), Vec::<Waiting>::new(), "{decision:?}");
         }
     }
-    /// The works paused in a batch, by who pressed it, the engine's earliest batch pressed at this time.
-    fn together(by_owner: usize, by_engine: usize, since: Option<u64>) -> crate::PausedTogether {
-        crate::PausedTogether {
-            by_owner,
-            by_engine,
-            owner_since: None,
-            engine_since: since.map(Time),
-        }
-    }
-
-    #[test]
-    fn the_works_the_engine_paused_together_are_one_wait_of_the_installation_which_no_work_waits_on_the_owner_for() {
-        let flow = flow();
-        let words = &flow.waits.owner;
-        let waits = installation_waits(together(0, 93, Some(4000)), words);
-        assert_eq!(
-            waits,
-            vec![InstallationWaiting {
-                waiting: Waiting {
-                    key: BATCH.to_string(),
-                    why: fill(&words.held, &[("works", "93")]),
-                    ends: Ends::Resume,
-                },
-                since: Time(4000),
-            }]
-        );
-        assert!(words.held.contains("{works}"), "the sentence says how many still stand");
-        assert!(waits[0].waiting.why.contains("93") && !waits[0].waiting.why.contains("{works}"));
-        // It is one wait however many works it holds: no work waits on the owner for it (the test before this), and
-        // one let on makes it say one fewer.
-        let fewer = installation_waits(together(0, 92, Some(4000)), words);
-        assert_eq!(fewer.len(), 1);
-        assert!(fewer[0].waiting.why.contains("92"));
-    }
-
-    #[test]
-    fn the_owners_own_batch_and_none_standing_are_no_wait_of_the_installation() {
-        let flow = flow();
-        let words = &flow.waits.owner;
-        assert_eq!(installation_waits(together(7, 0, None), words), Vec::new());
-        assert_eq!(installation_waits(together(0, 0, None), words), Vec::new());
-    }
-
-    #[test]
-    fn the_engines_batch_stays_a_wait_while_the_owner_has_paused_more_works_in_a_batch_of_their_own() {
-        let flow = flow();
-        let words = &flow.waits.owner;
-        let waits = installation_waits(together(1, 93, Some(4000)), words);
-        assert_eq!(waits.len(), 1);
-        assert_eq!(waits[0].since, Time(4000));
-    }
 
     /// What an act of the architect can do to a wait that ends this way, of a work of a project (or of none) on the
     /// flow of `flow()` with the owner-only questions and the root as given, the switch as given.
@@ -1461,8 +1186,8 @@ mod tests {
             passed: &[],
             work: &work,
         };
-        let reach = reach(kept, answers, false, ends);
-        (reach, architect_for_wait(kept, answers, false, ends).is_some())
+        let reach = reach(kept, answers, ends);
+        (reach, architect_for_wait(kept, answers, ends).is_some())
     }
 
     // What an act of the architect can do to a wait is told once, by how the wait ends, the block it asks for, whether

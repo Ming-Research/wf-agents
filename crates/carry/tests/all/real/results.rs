@@ -2,8 +2,6 @@
 //! what each test said cut in the bytes the words of `run_tests` allow, while the work keeps it whole; and a version cut
 //! as a round is given it, which names the version the tool `version` gives whole.
 
-use service::Act;
-
 use crate::real::{BIG_LINES, Fake, LONG_LINES, On, Real, ended, long_said, tests_said};
 
 // The plan writes what the CI found of two tests, one of which said two thousand seven hundred lines; the review, which
@@ -24,7 +22,7 @@ async fn a_reader_of_a_block_that_holds_test_results_is_given_what_each_test_sai
     };
     let mut real = Real::open(On::Entries, fake, None, "true");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     let kept = real.work(work);
     let block = decide::BlockId::from("found");

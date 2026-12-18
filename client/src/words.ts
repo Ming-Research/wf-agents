@@ -196,6 +196,8 @@ export function faultWords(fault: Fault): string {
       return `${w.block} says who changes what its source writes, but no source outside the work writes it.`;
     case 'keyWithoutSource':
       return `${w.block} says ${w.key}, how what its source writes is read, but no source outside the work writes it.`;
+    case 'holdsRoundsWithoutDefault':
+      return `${w.block} holds back rounds while its value is not its default, but it has no default.`;
     case 'noteNotByPeople':
       return `${w.block} is a note, but people do not write it.`;
     case 'noteIsAChoice':
@@ -605,6 +607,8 @@ export const MARK_NAMES = {
   trackTool: 'tools ran',
   trackOwner: 'waits for the owner',
   trackPaused: 'pause',
+  trackOnHold: 'on hold',
+  trackOutOfScope: 'out of scope',
   trackItems: 'waits for items',
   trackTurn: 'waits for turn',
   trackGap: 'nothing ran',

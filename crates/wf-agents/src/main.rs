@@ -283,20 +283,12 @@ fn main() -> ExitCode {
             texts,
             files,
             choices,
-            why,
-            waits_for,
-            waits_on_owner,
             at,
         } => {
             let written = talk::Written {
                 texts: &texts,
                 files: &files,
                 choices: &choices,
-                paused: talk::Paused {
-                    why,
-                    waits_for,
-                    waits_on_owner,
-                },
             };
             match talk::new_item(title, level, project, flow, depends_on, tags, written) {
                 Ok(item) => talk::ask(
@@ -360,7 +352,6 @@ fn main() -> ExitCode {
         ),
         Command::Changes { since, at } => talk::ask(at.port, Asked::Changes { since }),
         Command::Pulls { project, from, at } => talk::ask(at.port, Asked::Pulls { project, from }),
-        Command::Candidates { at } => talk::ask(at.port, Asked::Candidates),
         Command::Search { text, limit, at } => talk::ask(at.port, Asked::Search { text, limit }),
         Command::Observations {
             from,
@@ -493,47 +484,32 @@ fn main() -> ExitCode {
                 whole,
             },
         ),
-        Command::Resume { work, all, why, at } => match (work, all) {
-            (Some(work), false) => talk::ask(at.port, Asked::Act(work, Act::Resume { why, owner_wait: None })),
-            _ => talk::ask(at.port, Asked::StartAll),
-        },
-        Command::WithdrawOwnerWait { work, reference, at } => match driver::owner::OwnerPauseRef::read(&reference) {
-            Some(reference) => talk::ask(
-                at.port,
-                Asked::Act(
-                    work,
-                    Act::WithdrawOwnerWait {
-                        pause: reference.pause.0,
-                        item: Some(reference.item.0),
-                    },
-                ),
-            ),
-            None => {
-                eprintln!("Give the owner wait reference from wf-agents show {work}.");
-                ExitCode::FAILURE
-            }
-        },
-        Command::Pause {
-            work,
-            all,
+        Command::Resume { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Resume { why })),
+        Command::Hold { item, why, at } => {
+            let reason = why.why.clone();
+            one(at, why, ChangeAsked::Hold { item, why: reason })
+        }
+        Command::Unhold { item, why, at } => one(at, why, ChangeAsked::Unhold { item }),
+        Command::Order {
+            item,
+            under,
+            before,
+            first,
+            last: _,
             why,
-            waits_for,
-            waits_on_owner,
             at,
-        } => match (work, all) {
-            (Some(work), false) => talk::ask(
-                at.port,
-                Asked::Act(
-                    work,
-                    Act::Pause {
-                        why,
-                        waits_for,
-                        waits_on_owner,
-                    },
-                ),
-            ),
-            _ => talk::ask(at.port, Asked::PauseAll),
-        },
+        } => one(
+            at,
+            why,
+            ChangeAsked::Order {
+                item,
+                under,
+                before,
+                first,
+            },
+        ),
+        Command::Open { item, all: _, at } => talk::ask(at.port, Asked::Open(item)),
+        Command::Close { item, all: _, at } => talk::ask(at.port, Asked::Close(item)),
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
         Command::Cancel { work, why, at } => talk::ask(at.port, Asked::Cancel(work, why)),
         Command::Follow { work, why, at } => talk::ask(at.port, Asked::Act(work, Act::Follow { why })),
@@ -692,8 +668,9 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 }
 
 /// The names of the sources outside a work that write its blocks, which every definition is compiled against:
-/// `dependencies`, `lot`, `start` and `session`, written by the engine's driver, `lot` as the work is given its
-/// project's turn with the works checked and merged together with it, `start` as the owner starts the work and
+/// `dependencies`, `running`, `lot`, `start` and `session`, written by the engine's driver, `running` as whether the
+/// work's item runs changes, `lot` as the work is given its project's turn with the works checked and merged together
+/// with it, `start` as the work first comes to run and
 /// `session` as it begins a new session of a line one of whose cells is given it;
 /// `answer`, written by the engine's loop, a cell's own questions, as a question of it is asked, asked anew or
 /// withdrawn and as the owner answers one; `asked`, as the questions and their answers come to stand otherwise;
@@ -711,7 +688,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// other projects said to it; and `answering`, whether the architects answer the owner's questions, written as the
 /// owner turns the switch of it. `overseer` is written by the overseer, the session outside the engine, with
 /// `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
-const SOURCES: [&str; 21] = [
+const SOURCES: [&str; 22] = [
     "answer",
     "answering",
     "architects",
@@ -725,6 +702,7 @@ const SOURCES: [&str; 21] = [
     "main",
     "overseer",
     "owner_waits",
+    "running",
     "session",
     "start",
     "fork_runs",
@@ -972,6 +950,9 @@ fn words(what: &FaultKind, field: &str) -> String {
         }
         F::KeyWithoutSource { block, key } => {
             format!("{block} says {key}, how what its source writes is read, but no source outside the work writes it")
+        }
+        F::HoldsRoundsWithoutDefault { block } => {
+            format!("{block} holds back rounds while its value is not its default, but it has no default")
         }
         F::NoSuchBlock { block } => format!(
             "the block {block} is defined by no file of the flow: it has no blocks/{block}.toml and is not among the engine's data the flow names"
@@ -1426,22 +1407,6 @@ mod tests {
         let registered = programs();
         assert_eq!(registered.names().collect::<Vec<_>>(), [claude::NAME, codex::NAME]);
         assert_eq!(registered.earlier().name(), claude::NAME);
-    }
-
-    // A pause that waits on the owner says what they are to decide in its reason, and the reason is the only text the
-    // owner reads: the command has no flag without `--why`, and pauses one work only. Fails where `--waits-on-owner`
-    // is read with no reason, or for every work at once.
-    #[test]
-    fn a_pause_that_waits_on_the_owner_is_read_only_with_a_reason_and_for_one_work() {
-        use clap::Parser;
-        let said = |args: &[&str]| Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
-        assert!(said(&["pause", "7", "--why", "Release it?", "--waits-on-owner"]).is_ok());
-        assert!(said(&["pause", "7", "--waits-on-owner"]).is_err());
-        assert!(said(&["pause", "--all", "--waits-on-owner"]).is_err());
-        let add = ["add", "--title", "T", "--project", "p", "--flow", "f"];
-        let with = |more: &[&'static str]| said(&[&add[..], more].concat());
-        assert!(with(&["--why", "Release it?", "--waits-on-owner"]).is_ok());
-        assert!(with(&["--waits-on-owner"]).is_err());
     }
 
     #[test]

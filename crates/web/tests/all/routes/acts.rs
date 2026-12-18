@@ -12,15 +12,20 @@ use crate::routes::{
 
 const ACTS: &str = "/api/v1/works/2/acts";
 
+/// Where the owner opens and closes items in the running scope.
+const SCOPE: &str = "/api/v1/engine/acts";
+
+/// The owner's opening (`open`) or closing (`close`) of the item of the work at [`ACTS`], #2, in the running scope.
+fn scope(kind: &str) -> Value {
+    json!({ "kind": kind, "item": 2 })
+}
+
 #[tokio::test(start_paused = true)]
 async fn each_act_is_taken_as_what_happened_to_the_work() {
     let running = running();
     let router = &running.router;
     greeted(router).await;
     let done = (StatusCode::NO_CONTENT, Value::Null);
-    assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
-    assert_eq!(get_json(router, "/api/v1/works/2").await["summary"]["paused"], "owner");
-    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
     let opinion = json!({
         "kind": "write", "block": "opinions", "content": "Keep it short.", "value": null, "why": "The writer wants it short.",
     });
@@ -29,10 +34,7 @@ async fn each_act_is_taken_as_what_happened_to_the_work() {
     let kinds: Vec<&str> = (page["steps"].as_array().unwrap().iter())
         .map(|s| s["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        kinds,
-        ["paused", "wrote", "resumed", "run", "paused", "resumed", "wrote"]
-    );
+    assert_eq!(kinds, ["wrote", "run", "wrote"]);
     let opinions = &page["blocks"]
         .as_array()
         .unwrap()
@@ -62,7 +64,7 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let go_on = |call: u64| json!({ "kind": "goOn", "halt": call });
     assert_eq!(
-        post(router, "/api/v1/works/9/acts", &json!({ "kind": "pause" })).await,
+        post(router, "/api/v1/works/9/acts", &json!({ "kind": "cancel" })).await,
         (StatusCode::NOT_FOUND, error("There is no work W9."))
     );
     let write = json!({
@@ -89,7 +91,7 @@ async fn an_act_that_cannot_be_taken_is_refused_with_why() {
     );
     for act in [
         r#"{ "kind": "jump" }"#,
-        r#"{ "kind": "pause", "at": 3 }"#,
+        r#"{ "kind": "cancel", "at": 3 }"#,
         r#"{ "kind": "write", "block": "opinions", "content": "Short.", "value": null, "for": "build" }"#,
     ] {
         let (status, json) = post_text(router, ACTS, act).await;
@@ -402,8 +404,8 @@ fn trial_with_messages_and_card(card: &str) -> flow::Compiled {
     flow::compile(&source, &trial_has_with_messages(&source)).unwrap()
 }
 
-/// Lets the work on until the plan's first run has handed in the plan, then pauses it: the plan's line has joined the
-/// work, so the owner's words can reach the plan.
+/// Opens the item in the running scope until the plan's first run has handed in the plan, then closes it: the plan's
+/// line has joined the work, so the owner's words can reach the plan.
 async fn plan_ran(router: &axum::Router) {
     let done = (StatusCode::NO_CONTENT, Value::Null);
     let planned = || async {
@@ -411,7 +413,7 @@ async fn plan_ran(router: &axum::Router) {
         (page["blocks"].as_array().unwrap().iter())
             .any(|b| b["name"] == "plan" && b["versions"].as_array().is_some_and(|v| !v.is_empty()))
     };
-    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
+    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
     for _ in 0..100 {
         pass(250).await;
         if planned().await {
@@ -419,7 +421,7 @@ async fn plan_ran(router: &axum::Router) {
         }
     }
     assert!(planned().await, "the plan did not run within 25 seconds");
-    assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
+    assert_eq!(post(router, SCOPE, &scope("close")).await, done);
 }
 
 /// Whether the item's conversation says each of the owner's messages is answered, in the order they were said.
@@ -459,8 +461,8 @@ async fn first_work(router: &axum::Router) -> Value {
     panic!("the items gave no work");
 }
 
-/// An item added followed, whose card shows the plan, with its work paused: the command line's way of adding it, which the
-/// architect uses.
+/// An item added followed, whose card shows the plan, with its item outside the running scope: the command line's way of
+/// adding it, which the architect uses.
 async fn added_followed(router: &axum::Router) {
     let item = json!({
         "title": "Greet the user",
@@ -540,7 +542,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
         (json!(true), Vec::<String>::new()),
         "the item's opening is no area"
     );
-    // The plan runs once, and the work is paused there.
+    // The plan runs once, and the item is closed in the running scope there.
     plan_ran(router).await;
     // The owner speaks to the plan, and the work goes on: the plan's line replies with the tool `conversation`, and the
     // run the reply's result begins hands in the plan.
@@ -549,9 +551,10 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
         post(router, ACTS, &say).await,
         (StatusCode::OK, json!({ "reached": "plan" }))
     );
-    // The work is paused, so the plan's line has not replied: the conversation says the message is not answered.
+    // The item is out of the running scope, and the plan's line has not replied yet: the conversation says the message
+    // is not answered.
     assert_eq!(answered(router).await, [false]);
-    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
+    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
     let mut work = Value::Null;
     for _ in 0..100 {
         pass(250).await;
@@ -602,7 +605,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
         "{one}"
     );
     // Held where it stands, so that nothing but a clear changes what the items say.
-    assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
+    assert_eq!(post(router, SCOPE, &scope("close")).await, done);
     pass(20_000).await;
     let first = get_json(router, "/api/v1/items").await;
     let seen = first["items"][1]["work"]["seen"].as_u64().unwrap();
@@ -666,7 +669,7 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     assert_eq!((given, followed), (vec![2], json!(false)));
 }
 
-// The owner's words to a line of a work that has run nothing, as one added and not let on yet, are refused: no cell of
+// The owner's words to a line of a work that has run nothing, as one added and not opened yet, are refused: no cell of
 // the line has joined the work (principle who-takes-part-can-be-spoken-to). The page's reading of where they would go
 // names no cell and says why, the act is refused in the same words, and nothing of them is kept in the item's
 // conversation. Fails where words to a line no cell of which has run are taken, as they once were.
@@ -794,16 +797,16 @@ async fn a_reply_to_later_words_is_unread_and_the_owners_words_read_the_reply_be
     };
     plan_ran(router).await;
     assert_eq!(post(router, ACTS, &say("Keep it short.")).await.0, StatusCode::OK);
-    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
+    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
-    assert_eq!(post(router, ACTS, &json!({ "kind": "pause" })).await, done);
+    assert_eq!(post(router, SCOPE, &scope("close")).await, done);
     pass(20_000).await;
     // The owner speaks again, which reads the reply before the message, and the line replies again: one reply unread,
     // and the owner's two messages are no reply and no news.
     assert_eq!(post(router, ACTS, &say("Shorter.")).await.0, StatusCode::OK);
     assert_eq!(new_replies().await, (json!(0), json!(0)));
-    assert_eq!(post(router, ACTS, &json!({ "kind": "resume" })).await, done);
+    assert_eq!(post(router, SCOPE, &scope("open")).await, done);
     until(1).await;
     assert_eq!(new_replies().await, (json!(1), json!(1)));
     // The conversation holds the owner's message, the first reply, the owner's message and the second reply, by their

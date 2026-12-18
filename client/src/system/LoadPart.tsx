@@ -117,7 +117,7 @@ export function LoadPart({ s }: { s: System }) {
               LOAD_WORDS.answer,
               LOAD_WORDS.processor,
               LOAD_WORDS.loop,
-              SYSTEM_SHARED_WORDS.slotsTaken,
+              SYSTEM_SHARED_WORDS.slotsHeld,
               SYSTEM_SHARED_WORDS.worksRunning,
             ]}
             numbers={[1, 2, 3, 4, 5, 6, 7, 8]}

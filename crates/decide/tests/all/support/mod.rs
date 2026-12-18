@@ -690,13 +690,14 @@ impl World {
         at
     }
 
-    /// The owner pauses the work.
+    /// The engine pauses the work, giving no reason: the work's own pause, the one pause that holds a work since the
+    /// running scope and the holds took the place of a person's.
     pub fn pause(&mut self) {
         let at = self.tick();
         self.records.push_pauses(Pause {
             paused: true,
             at,
-            by: Pauser::Person,
+            by: Pauser::Engine,
             why: None,
             waits_for: Vec::new(),
             batch: None,
@@ -704,22 +705,8 @@ impl World {
         });
     }
 
-    /// A person pauses the work for the owner to decide this.
-    pub fn pause_for_owner(&mut self, why: &str) -> Seq {
-        let at = self.tick();
-        self.records.push_pauses(Pause {
-            paused: true,
-            at,
-            by: Pauser::Person,
-            why: Some(why.to_string()),
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: true,
-        });
-        at
-    }
-
-    /// The owner pauses the work with every work going on, as one press of Pause all, in this batch.
+    /// The owner paused the work with every work going on, as one press of Pause all did in this batch before the running
+    /// scope took its place: what happened, which holds nothing.
     pub fn pause_in_batch(&mut self, batch: u64) {
         let at = self.tick();
         self.records.push_pauses(Pause {

@@ -210,20 +210,9 @@ impl Actor {
         matches!(self, Self::Architect { project: maker, .. } if maker == project)
     }
 
-    /// Only these actors can release a stopped exchange or a pause reserved for the owner.
+    /// Only these actors can release a stopped exchange.
     pub fn is_owner_or_overseer(&self) -> bool {
         matches!(self, Self::Owner) || matches!(self, Self::Session(name) if name == OVERSEER)
-    }
-
-    pub fn can_release_owner_pause(&self) -> bool {
-        self.is_owner_or_overseer()
-    }
-
-    /// Whether this actor can withdraw a marked request made by the recorded actor.
-    pub fn can_withdraw_owner_wait(&self, maker: Option<&Self>) -> bool {
-        self.can_release_owner_pause()
-            || matches!((self, maker), (Self::Session(name), Some(Self::Session(by))) if name == by)
-            || matches!((self, maker), (Self::Architect { project, .. }, Some(maker)) if maker.is_architect_of(project))
     }
 
     /// The actor a request names: `owner`, or `session:<name>`. A name that is `owner` or the engine's, that is empty,
@@ -603,6 +592,7 @@ impl Work {
             .chain(read.of(&r.merge_settled).iter().map(|e| e.at))
             .chain(read.of(&r.gathered).iter().map(|e| e.at))
             .chain(read.of(&r.call_progress).iter().map(|e| e.at))
+            .chain(read.of(&r.slot_holds).iter().map(|e| e.at))
     }
 
     /// The place of each entry the work keeps beside its records, kind by kind, read as far as `read` says.

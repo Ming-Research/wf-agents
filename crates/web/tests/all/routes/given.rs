@@ -98,6 +98,7 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "handed_in",
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",

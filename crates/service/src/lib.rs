@@ -28,8 +28,8 @@
 //! the driver asks it to ([`Outside`]), and looking at the network to the acts' host ([`Network`]). Neither is held but
 //! as a timer, which is set again from the records when the process starts again.
 //!
-//! The owner's Pause all and Start all come to the loop as acts of their own, which the driver carries out on each work's
-//! own pause; so do the accounts
+//! The owner's opening and closing of the running scope come to the loop as acts of their own, which the driver keeps
+//! and writes to each work it reaches as the datum `running`; so do the accounts
 //! the agents' program may run under, added, removed and taken by the owner. An account is added once its token has
 //! been checked by the check of the outside and kept by what keeps the tokens ([`Tokens`]), and its token let go of
 //! once it is removed; a round, a ping and a check of the outside are each given the account in use as they are handed
@@ -69,7 +69,7 @@ mod words;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use decide::{BlockId, CellId, HaltId, Outsider, Pauser, RunId, Seq};
+use decide::{BlockId, CellId, HaltId, Outsider, RunId, Seq};
 use driver::history::{FORK_LATER_LIMIT, LaterRounds, LaterRoundsPage};
 use driver::{Asked, CandidateReading, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
@@ -239,6 +239,19 @@ pub enum AccountChange {
     },
 }
 
+/// A change of the running scope, which says which items run ([`Driver::open_item`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeAct {
+    /// The item and every item it depends on, directly or not, run where they are not on hold.
+    Open(ItemNumber),
+    /// The item is closed: what it reached runs no more unless another open item reaches it.
+    Close(ItemNumber),
+    /// The root of every project is opened: everything runs that is not on hold.
+    OpenAll,
+    /// Every item is closed: nothing runs.
+    CloseAll,
+}
+
 /// What the loop takes, one at a time, in the order it came.
 pub enum Message {
     /// Something happened to a work: what came of a round or a call, said by what carried it out.
@@ -306,9 +319,9 @@ pub enum Message {
     DeclarationRead {
         read: store::DeclarationReading,
     },
-    /// The owner pauses every work going on in one batch (`pause`), or lets on every work paused in a batch.
-    Together {
-        pause: bool,
+    /// The owner, or a session on their word, opens or closes items in the running scope.
+    Scope {
+        act: ScopeAct,
         by: Actor,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
@@ -511,24 +524,9 @@ pub enum Act {
     ReleaseExchange { wait: decide::ExchangeWait },
     /// Lets the run that reached its limit go on, as the engine's own result of this halt: [`GO_ON`].
     GoOn { halt: HaltId },
-    /// Pauses the work as the owner does, saying why where they will, and the items the pause waits for to merge or be
-    /// cancelled. With `waits_on_owner` the pause waits on the owner, and `why` says what they are to decide.
-    Pause {
-        why: Option<String>,
-        waits_for: Vec<ItemNumber>,
-        waits_on_owner: bool,
-    },
-    /// Lets the work on again, saying why where a reason is given: kept with who let it on. The owner's own letting on
-    /// from the page gives none.
+    /// Lets the work on again from the engine's pause, as after a round that failed, saying why where a reason is
+    /// given: kept with who let it on. The owner's own letting on from the page gives none.
     Resume { why: Option<String> },
-    /// Releases the work from the card of the marked pause at this place.
-    ResumeOwnerWait { pause: Seq, why: Option<String> },
-    /// Withdraws this marked pause's wait while the work remains paused.
-    WithdrawOwnerWait { pause: Seq, item: Option<ItemNumber> },
-    /// Chooses to keep the item paused, ending just the exact request.
-    DeferOwnerWait { pause: Seq },
-    /// Chooses to cancel the item from the exact request, while it is still paused.
-    CancelOwnerWait { pause: Seq },
     /// Cancels the work's item, for this reason where one is given.
     Cancel { why: Option<String> },
     /// Says these words to a cell of the work's flow, or to a line of it: to the cell the engine chooses.
@@ -674,8 +672,6 @@ pub enum Refusal {
     Failed(Failed),
     /// The item question is for the owner to answer.
     ItemAnswerNeedsOwner,
-    /// The owner wait reference names another item than the work it was sent to.
-    OwnerWaitForAnotherItem { named: ItemNumber, actual: ItemNumber },
     /// The call is no run at its limit, which is all the owner lets go on.
     NotAtItsLimit(HaltId),
     /// The token of an account to be added was not kept, or the login of one did not pass its check, for this reason, in
@@ -817,10 +813,6 @@ impl Service {
             driver::ToolWords {
                 tests: carriers.tests_tool.clone(),
                 fork: carriers.fork_tool.clone(),
-                withdraw_owner_wait: carriers
-                    .acting
-                    .as_ref()
-                    .is_some_and(|act| act.tool.act_property("withdraw_owner_wait")),
             },
             now,
             launch,
@@ -1613,18 +1605,7 @@ impl Service {
             }
             Message::Act { work, act, by, reply } => {
                 let now = self.now()?;
-                let resumes = match &act {
-                    Act::Resume { .. } | Act::ResumeOwnerWait { .. } => true,
-                    Act::AnswerItemQuestion {
-                        message,
-                        version,
-                        option,
-                    } => self.driver.work(work).is_some_and(|kept| {
-                        work::talk::action_of_answer(kept.work, *message, *version, *option)
-                            == Some(work::talk::ChoiceAction::Resume)
-                    }),
-                    _ => false,
-                };
+                let resumes = matches!(&act, Act::Resume { .. });
                 match self.act(now, work, act, &by) {
                     Ok((mut todos, acted)) => {
                         // What the work lacked of what was given for it, and what the store did not take of what
@@ -1659,12 +1640,13 @@ impl Service {
                     }
                 }
             }
-            Message::Together { pause, by, reply } => {
+            Message::Scope { act, by, reply } => {
                 let now = self.now()?;
-                let done = if pause {
-                    self.driver.pause_all(now, &by)
-                } else {
-                    self.driver.start_all(now, &by)
+                let done = match act {
+                    ScopeAct::Open(item) => self.driver.open_item(now, item, &by),
+                    ScopeAct::Close(item) => self.driver.close_item(now, item, &by),
+                    ScopeAct::OpenAll => self.driver.open_all(now, &by),
+                    ScopeAct::CloseAll => self.driver.close_all(now, &by),
                 };
                 match done {
                     Ok(todos) => {
@@ -1672,12 +1654,13 @@ impl Service {
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Ok(()));
                         self.hand(now, todos)?;
-                        // What every work does now may have changed, though no record of one grew.
+                        // What every work does now may have changed, though no record of one grew, and how each item
+                        // stands as to running.
                         let works: Vec<WorkNumber> = self.driver.works().map(|kept| kept.head.number).collect();
                         // default: nobody may be listening to the notice.
                         let _ = self.changed.send(Changed {
                             works,
-                            items: false,
+                            items: true,
                             copies: false,
                             accounts: false,
                             observations: std::mem::take(&mut self.observed),
@@ -2194,67 +2177,16 @@ impl Service {
                     result: GO_ON.to_string(),
                 }
             }
-            Act::Pause {
-                why,
-                waits_for,
-                waits_on_owner,
-            } => {
-                let own = (self.driver.work(work)).map(|kept| kept.item.number);
-                let waits_for = (self.driver.pause_waits(own, waits_for)).map_err(Refusal::Failed)?;
-                Event::Paused {
-                    by: Pauser::Person,
-                    why,
-                    waits_for,
-                    batch: None,
-                    waits_on_owner,
-                }
-            }
             Act::Resume { why } => {
                 person.why = why;
                 Event::Resumed
             }
-            Act::ResumeOwnerWait { pause, why } => {
-                person.why = why;
-                Event::ResumeOwnerWait { pause }
-            }
-            Act::WithdrawOwnerWait { pause, item } => {
-                if let Some(named) = item
-                    && let Some(kept) = self.driver.work(work)
-                    && kept.item.number != named
-                {
-                    return Err(Refusal::OwnerWaitForAnotherItem {
-                        named,
-                        actual: kept.item.number,
-                    });
-                }
-                Event::WithdrewOwnerWait { pause, by: by.clone() }
-            }
-            Act::DeferOwnerWait { pause } => {
-                self.driver
-                    .item_for_owner_wait(work, pause, by)
-                    .map_err(Refusal::Failed)?;
-                person.why = Some("The owner chose to keep the work paused.".to_string());
-                Event::WithdrewOwnerWait { pause, by: by.clone() }
-            }
-            cancelling @ (Act::Cancel { .. } | Act::CancelOwnerWait { .. }) => {
+            Act::Cancel { why } => {
                 // A cancel is a change of the item, judged as every change is.
-                let (item, why) = if let Act::CancelOwnerWait { pause } = cancelling {
-                    let item = self
-                        .driver
-                        .item_for_owner_wait(work, pause, by)
-                        .map_err(Refusal::Failed)?;
-                    (item, Some("The owner chose to cancel the paused item.".to_string()))
-                } else if let Act::Cancel { why } = cancelling {
-                    let item = self
-                        .driver
-                        .work(work)
-                        .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?
-                        .item
-                        .number;
-                    (item, why)
-                } else {
-                    unreachable!("only cancellations reach this arm");
-                };
+                let item = (self.driver.work(work))
+                    .ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?
+                    .item
+                    .number;
                 let asked = vec![(item, Asked::Cancel)];
                 let (_, todos, crowded) =
                     (self.driver.change(now, why.as_deref(), by, asked)).map_err(Refusal::Failed)?;
@@ -2372,9 +2304,7 @@ impl Service {
         self.measurements.retain(|work, measurement| {
             let watched = measurement.state.receiver_count() != 0;
             let kept = driver.work(*work);
-            let paused = kept
-                .as_ref()
-                .is_none_or(|kept| decide::walk::paused(&kept.work.records));
+            let paused = kept.as_ref().is_none_or(held_back);
             let repairs_main = watched
                 && kept.is_some_and(|kept| {
                     let (Some(project), Some(id)) = (&kept.item.project, &kept.item.repairs_main) else {
@@ -2430,7 +2360,7 @@ impl Service {
                 .is_some_and(|id| self.driver.main_failure_ids(project).contains(id))
         });
         let status = MeasurementStatus {
-            paused: decide::walk::paused(&kept.work.records),
+            paused: held_back(&kept),
             repairs_main,
             ..MeasurementStatus::default()
         };
@@ -3035,8 +2965,8 @@ impl Service {
             );
             let action = match chosen.action {
                 work::talk::ChoiceAction::Record => return Some(details),
-                work::talk::ChoiceAction::Resume => "answer_resume",
-                work::talk::ChoiceAction::KeepPaused => "answer_keep_paused",
+                work::talk::ChoiceAction::Unhold => "answer_unhold",
+                work::talk::ChoiceAction::KeepOnHold => "answer_keep_on_hold",
                 work::talk::ChoiceAction::Cancel => "answer_cancel",
             };
             Some(format!("{details}\n{}", block.writes.must(action)))
@@ -3565,20 +3495,11 @@ impl Handle {
         let _ = self.to.send(message);
     }
 
-    /// Pauses every work going on, each by its own pause, in one batch.
-    pub async fn pause_all(&self, by: Actor) -> Result<(), Refusal> {
-        self.together(true, by).await
-    }
-
-    /// Lets on every work whose latest pause is one of a batch's.
-    pub async fn start_all(&self, by: Actor) -> Result<(), Refusal> {
-        self.together(false, by).await
-    }
-
-    async fn together(&self, pause: bool, by: Actor) -> Result<(), Refusal> {
+    /// Opens or closes items in the running scope, as the owner, or a session on their word, asks ([`ScopeAct`]).
+    pub async fn scope(&self, act: ScopeAct, by: Actor) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
         (self.to)
-            .send(Message::Together { pause, by, reply })
+            .send(Message::Scope { act, by, reply })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -4588,6 +4509,12 @@ async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
     }
 }
 
+/// Whether the work's rounds are held back now, so that its next measurement slice waits and a visit of the machine
+/// queue it has under way ends: the engine paused it, or its item is on hold or out of the running scope.
+fn held_back(kept: &driver::Kept<'_>) -> bool {
+    decide::walk::paused(&kept.work.records) || decide::stop_value(&kept.flow.flow, &kept.work.records).is_some()
+}
+
 #[cfg(test)]
 mod tests {
     //! Which carrier a round of a work is read from, and what a fork of it reads its session by, as the version of the
@@ -4596,7 +4523,7 @@ mod tests {
 
     use std::path::Path;
 
-    use decide::End;
+    use decide::{End, Pauser};
     use flow::Has;
     use store::{First, Item, WorkHead};
     use work::Work;
@@ -5579,7 +5506,8 @@ mod tests {
     }
 
     /// The loop on a store in a directory of its own, with the test carriers and the trial flow, and its one work, of the
-    /// project `trial`, let on: its first round is given and never answered, as nothing takes the carriers' replies.
+    /// project `trial`, its item opened: its first round is given and never answered, as nothing takes the carriers'
+    /// replies.
     struct Going {
         _dir: tempfile::TempDir,
         path: std::path::PathBuf,
@@ -5595,7 +5523,12 @@ mod tests {
             let store = store::Store::open(&path).expect("the store opens");
             let source = flow::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial/flow")).expect("the flow");
             let has = Has {
-                sources: [driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()].into(),
+                sources: [
+                    driver::DEPENDENCIES.to_string(),
+                    driver::RUNNING.to_string(),
+                    flow::ANSWER.to_string(),
+                ]
+                .into(),
                 acts: ["merge".to_string()].into(),
                 ..Has::default()
             };
@@ -5617,7 +5550,6 @@ mod tests {
                 default_level: "1".to_string(),
                 project: "trial".to_string(),
                 flow: "home".to_string(),
-                why: Some("The work stands under it.".to_string()),
                 root: true,
                 ..NewItem::default()
             };
@@ -5644,12 +5576,9 @@ mod tests {
                     content: "Greet the user, please.".to_string(),
                     value: None,
                 }],
-                why: None,
-                waits_for: Vec::new(),
                 follow: false,
                 under: vec![home],
                 root: false,
-                waits_on_owner: false,
             };
             let (reply, mut answer) = oneshot::channel();
             service
@@ -5659,16 +5588,22 @@ mod tests {
                     reply,
                 })
                 .expect("the loop takes it");
-            let (_, work, _) = answer.try_recv().expect("answered").expect("the item is added");
-            let mut going = Going {
+            let (item, work, _) = answer.try_recv().expect("answered").expect("the item is added");
+            let (reply, mut answer) = oneshot::channel();
+            let open = Message::Scope {
+                act: ScopeAct::Open(item),
+                by: Actor::Owner,
+                reply,
+            };
+            service.take(open).expect("the loop takes it");
+            answer.try_recv().expect("answered").expect("the item is opened");
+            Going {
                 _dir: dir,
                 path,
                 service,
                 _inbox: inbox,
                 work,
-            };
-            going.acts(Act::Resume { why: None });
-            going
+            }
         }
 
         /// The owner acts on the work, and the loop takes it.

@@ -309,7 +309,7 @@ struct Page {
     cursor: Option<String>,
 }
 
-/// The items a page holds that are no home: the homes the items stand under are never let on.
+/// The items a page holds that are no home: the homes the items stand under are never opened.
 fn tested(page: &Page) -> impl Iterator<Item = &Value> {
     page.items.values().filter(|item| item["title"] != "Home")
 }
@@ -384,10 +384,10 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     }
     page.is_whole(router, &handle, "the items added").await;
 
-    // A work let on begins a round.
-    let resume = json!({ "kind": "resume" });
+    // A work whose item is opened begins a round.
+    let open = json!({ "kind": "open", "item": 3 });
     assert_eq!(
-        post(router, "/api/v1/works/3/acts", &resume).await.0,
+        post(router, "/api/v1/engine/acts", &open).await.0,
         StatusCode::NO_CONTENT
     );
     pass(500).await;
@@ -399,20 +399,17 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     page.is_whole(router, &handle, "a work waiting for the owner").await;
     assert_eq!(page.items[&3]["work"]["now"]["kind"], "waits");
 
-    // Pause all pauses every work going on, and Start all lets them on.
-    let pause = json!({ "kind": "pause" });
+    // Closing every item stops every work after its round, and opening the first item again lets it on.
     assert_eq!(
-        post(router, "/api/v1/engine/acts", &pause).await.0,
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "close" })).await.0,
         StatusCode::NO_CONTENT
     );
-    page.is_whole(router, &handle, "every work paused together").await;
+    page.is_whole(router, &handle, "every item closed").await;
     assert_eq!(
-        post(router, "/api/v1/engine/acts", &json!({ "kind": "resume" }))
-            .await
-            .0,
+        post(router, "/api/v1/engine/acts", &open).await.0,
         StatusCode::NO_CONTENT
     );
-    page.is_whole(router, &handle, "the works let on").await;
+    page.is_whole(router, &handle, "the first item opened again").await;
 
     // An item is retitled.
     let asked = json!({
@@ -423,7 +420,8 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
     page.is_whole(router, &handle, "an item retitled").await;
     assert_eq!(page.items[&7]["title"], "Third, narrowed");
 
-    // The owner lets the first work go on to its merge, and the second, which waited for it, is let on by its end.
+    // The owner lets the first work go on to its merge, and the second, which waited for it, would run by its end but
+    // that its item was never opened.
     let go_on: Value = serde_json::from_str(GO_ON).unwrap();
     assert_eq!(
         post(router, "/api/v1/works/3/acts", &go_on).await.0,
@@ -438,7 +436,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_after
         }
     }
     assert_eq!(page.items[&3]["work"]["now"]["kind"], "merged");
-    assert_eq!(page.items[&5]["work"]["now"]["kind"], "paused");
+    assert_eq!(page.items[&5]["work"]["now"]["kind"], "outOfScope");
     page.is_whole(router, &handle, "the merge").await;
 }
 
@@ -511,7 +509,7 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
         StatusCode::OK
     );
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -549,13 +547,9 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_when_
     }
     for work in [2, 4] {
         assert_eq!(
-            post(
-                router,
-                &format!("/api/v1/works/{work}/acts"),
-                &json!({ "kind": "resume" })
-            )
-            .await
-            .0,
+            post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work }))
+                .await
+                .0,
             StatusCode::NO_CONTENT
         );
         pass(500).await;
@@ -594,13 +588,9 @@ async fn the_items_a_page_holds_are_what_a_working_out_of_every_item_gives_while
     }
     for work in [2, 4, 6] {
         assert_eq!(
-            post(
-                router,
-                &format!("/api/v1/works/{work}/acts"),
-                &json!({ "kind": "resume" })
-            )
-            .await
-            .0,
+            post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work }))
+                .await
+                .0,
             StatusCode::NO_CONTENT
         );
     }
@@ -671,7 +661,7 @@ async fn a_work_whose_flow_never_ends_is_worked_out_again_and_told_as_its_spend_
         StatusCode::OK
     );
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -733,7 +723,7 @@ async fn a_run_abandoned_for_the_run_guard_is_told_on_the_summary_for_24_hours_a
         StatusCode::OK
     );
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -780,7 +770,7 @@ async fn a_work_under_way_is_worked_out_again_after_the_bound_and_git_is_not_ask
         );
     }
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -834,13 +824,9 @@ async fn a_cursor_read_refreshes_only_the_named_waiting_bar_and_carries_other_ch
             StatusCode::OK
         );
         assert_eq!(
-            post(
-                router,
-                &format!("/api/v1/works/{work}/acts"),
-                &json!({ "kind": "resume" })
-            )
-            .await
-            .0,
+            post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": work }))
+                .await
+                .0,
             StatusCode::NO_CONTENT
         );
     }
@@ -867,7 +853,7 @@ async fn a_cursor_read_refreshes_only_the_named_waiting_bar_and_carries_other_ch
     let switched = get_json(router, &format!("/api/v1/items?since={}&bar={other}", cursor(&picked))).await;
     assert_eq!(cache.built(), built + 2, "switching asks for the other bar");
     assert_eq!(
-        post(router, "/api/v1/works/4/acts", &json!({ "kind": "pause" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "close", "item": 4 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -879,7 +865,7 @@ async fn a_cursor_read_refreshes_only_the_named_waiting_bar_and_carries_other_ch
     .await;
     assert!(
         numbers(&after).contains(&waiting),
-        "the unselected work's pause is sent on the same cursor"
+        "the unselected work's close is sent on the same cursor"
     );
 }
 
@@ -895,7 +881,7 @@ async fn a_work_under_way_is_looked_at_for_each_new_record_and_never_for_time_pa
         StatusCode::OK
     );
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -917,9 +903,9 @@ async fn a_work_under_way_is_looked_at_for_each_new_record_and_never_for_time_pa
     }
     // The work has a new record, and git says more of it now.
     looking.lines.store(9, Ordering::SeqCst);
-    let pause = json!({ "kind": "pause" });
+    let close = json!({ "kind": "close", "item": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &pause).await.0,
+        post(router, "/api/v1/engine/acts", &close).await.0,
         StatusCode::NO_CONTENT
     );
     read(router, Some(&last)).await;
@@ -985,9 +971,9 @@ async fn a_read_does_not_wait_for_git_and_the_page_is_told_when_the_look_ends() 
     // The work moves, which makes what git said old, and the look takes as long as the test lets it.
     looking.waits.store(true, Ordering::SeqCst);
     looking.lines.store(7, Ordering::SeqCst);
-    let pause = json!({ "kind": "pause" });
+    let close = json!({ "kind": "close", "item": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &pause).await.0,
+        post(router, "/api/v1/engine/acts", &close).await.0,
         StatusCode::NO_CONTENT
     );
     let answered = tokio::time::timeout(Duration::from_secs(1), read(router, Some(&cursor(&first)))).await;
@@ -1048,9 +1034,9 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_when_the_work_moves
 
     looking.waits.store(true, Ordering::SeqCst);
     looking.fails.store(true, Ordering::SeqCst);
-    let pause = json!({ "kind": "pause" });
+    let close = json!({ "kind": "close", "item": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &pause).await.0,
+        post(router, "/api/v1/engine/acts", &close).await.0,
         StatusCode::NO_CONTENT
     );
     let held = tokio::time::timeout(Duration::from_secs(1), read(router, Some(&cursor(&first))))
@@ -1086,7 +1072,7 @@ async fn a_look_that_failed_gives_no_lines_and_is_made_again_when_the_work_moves
     assert_eq!(still["items"][1]["work"]["lookFailed"], "git is not there");
     looking.fails.store(false, Ordering::SeqCst);
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -1129,9 +1115,9 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
 
     // The work moves, and the look the read starts is held.
     looking.waits.store(true, Ordering::SeqCst);
-    let pause = json!({ "kind": "pause" });
+    let close = json!({ "kind": "close", "item": 2 });
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &pause).await.0,
+        post(router, "/api/v1/engine/acts", &close).await.0,
         StatusCode::NO_CONTENT
     );
     let held = read(router, Some(&cursor(&first))).await;
@@ -1143,7 +1129,7 @@ async fn a_look_that_ends_after_the_work_moved_again_leaves_no_old_lines_until_s
     );
     // It moves again while the look is held, and the read after that starts no second look.
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
@@ -1193,7 +1179,7 @@ async fn a_look_whose_carrier_broke_is_a_look_that_failed_and_no_read_waits_for_
     looking.panics.store(false, Ordering::SeqCst);
     pass(10_000).await;
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT

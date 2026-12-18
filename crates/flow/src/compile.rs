@@ -16,7 +16,7 @@ use decide::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{AskOption, Asks, RuleSetFile, Tool, Tree, Waits};
+use crate::agents::{AskOption, Asks, RuleSetFile, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardFileEntry, CardPart, CellFile, ChangedBy, DATA_DIR,
@@ -62,6 +62,10 @@ pub struct Compiled {
     /// An item of the flow stands at a root of its project's tree, as `flow.toml` says (`root = true`): it is added
     /// with `--root`, where its project has no root (a project has one), and needs no item of its project over it.
     pub root: bool,
+    /// How many hours apart the engine tells a work of the flow that keeps what happened in its project which items of
+    /// the project are on hold, counted from the latest policy the work adopted, as `flow.toml` says
+    /// (`holds_review_hours`); none where it says none, and no such entry is written.
+    pub holds_review_hours: Option<u32>,
     /// The cell in whose questions the engine asks what it asks of a work (design document `data-and-context`, 34);
     /// none where the flow names none.
     pub engine_asks_in: Option<CellId>,
@@ -710,8 +714,12 @@ pub enum FaultKind {
     ChangedByWithoutSource { block: String },
     /// The block says by this key how what a source outside the work writes of it is read, as a record of entries
     /// (`records_entries`), as the owner turning to the cells it runs (`interrupts`), as naming an item in each
-    /// version (`names_item`) or as stopping the engine's acts (`stops_acts`), and no such source writes it.
+    /// version (`names_item`), as stopping the engine's acts (`stops_acts`) or as holding back the work's rounds
+    /// (`holds_rounds`), and no such source writes it.
     KeyWithoutSource { block: String, key: String },
+    /// The block holds back the work's rounds while its value is not its default (`holds_rounds`), and has no default:
+    /// no value would say that the work runs.
+    HoldsRoundsWithoutDefault { block: String },
     /// The flow has no file for the block: none in `blocks/`, and none beside the flows that the flow names.
     NoSuchBlock { block: String },
     /// The cell must write the block each time, and it is not among its outputs.
@@ -990,6 +998,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         calls: limit("limits.calls", flow_file.limits.calls),
         leaves: limit("limits.leaves", flow_file.limits.leaves),
     };
+    let holds_review_hours = (parsed.holds_review_hours).map(|hours| limit("holds_review_hours", hours));
     faults.extend(parsed.faults.iter().cloned());
     for (field, what) in check_list(&parsed.tools, "tools", |tool| {
         let what = FaultKind::UnknownTool { tool: tool.to_string() };
@@ -1098,6 +1107,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 put_in: b.put_in,
                 words: b.outside.as_deref() == Some(CONVERSATION) && b.interrupts,
                 stops_acts: b.stops_acts && b.outside.is_some(),
+                holds_rounds: b.holds_rounds && b.outside.is_some(),
                 entries: b.records_entries,
             };
             (BlockId(name.clone()), outsiders)
@@ -1145,6 +1155,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         waits: parsed.waits.clone(),
         card,
         root: parsed.root,
+        holds_review_hours,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
         owner_only_questions: parsed.owner_only_questions.clone(),
         question_words: (flow_file.tests.iter())
@@ -1271,6 +1282,8 @@ struct Parsed {
     earlier_ids: Vec<RenumberingFile>,
     /// Whether an item of the flow stands at a root, as `flow.toml` says.
     root: bool,
+    /// How many hours apart the items on hold are told, as `flow.toml` says.
+    holds_review_hours: Option<i64>,
     /// The acts whose files beside the flows say that a cell they carry out ends its work (`ends_work = true`).
     ending: BTreeSet<String>,
     /// The name of the question the engine asks of a change to the paths a project protects, as the file beside the
@@ -1292,6 +1305,7 @@ struct Whole {
     every_agent: EveryAgentFile,
     earlier_ids: Vec<RenumberingFile>,
     root: bool,
+    holds_review_hours: Option<i64>,
 }
 
 /// The data each cell has its own of that the flow's cells name, each made from its file beside the flows
@@ -1377,6 +1391,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
             every_agent: flow.every_agent.clone(),
             earlier_ids: flow.earlier_ids.clone(),
             root: flow.root,
+            holds_review_hours: flow.holds_review_hours,
         };
         (whole, FlowDef::from(flow), files)
     });
@@ -1404,6 +1419,7 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 own,
                 earlier_ids: whole.earlier_ids,
                 root: whole.root,
+                holds_review_hours: whole.holds_review_hours,
                 ending: files.ending,
                 protected_question: files.asks.as_ref().map(|asks| asks.protected.name.clone()),
                 owner_only_questions: (files.asks.iter())
@@ -1581,37 +1597,11 @@ pub fn waits_faults(source: &Source) -> Vec<Fault> {
     faults
 }
 
-/// Checks the wording in a waits file before compatibility words are filled in. The driver refuses to run a flow
-/// whose entire waits file is absent.
+/// Reads the shared waits file into its shape, where the source holds it. The driver refuses to run a flow whose
+/// entire waits file is absent.
 fn read_waits(files: &BTreeMap<String, String>, faults: &mut Vec<Fault>) -> Option<Waits> {
     let file = waits_file();
-    let text = files.get(&file)?;
-    let waits: Waits = shape(&file, text, faults)?;
-    let mut missing = waits
-        .refused_why
-        .owner_wait_texts()
-        .map(|(key, text)| text.is_none_or(|text| text.trim().is_empty()).then_some(key))
-        .into_iter()
-        .flatten()
-        .peekable();
-    if missing.peek().is_some() && declares_owner_wait_withdrawal(files) {
-        for key in missing {
-            let what = FaultKind::Unreadable {
-                message: "the required wording must not be empty".to_string(),
-            };
-            faults.push(fault(&file, key, what));
-        }
-    }
-    Some(waits)
-}
-
-/// The declaration in the same source as the waits file. The agents reader records the act file's faults before
-/// reading the other agents files, so it reports them even when one of those files cannot be read.
-fn declares_owner_wait_withdrawal(files: &BTreeMap<String, String>) -> bool {
-    files
-        .get(&format!("../{}", crate::agents::ACT_TOOL_FILE))
-        .and_then(|text| crate::strict::text::<Tool>(text).value)
-        .is_some_and(|act| act.act_property("withdraw_owner_wait"))
+    shape(&file, files.get(&file)?, faults)
 }
 
 /// The files of a flow but `flow.toml` and its cells', and those beside the flows it may use, each read into its
@@ -1668,13 +1658,6 @@ impl Files {
             }
         }
         read.waits = read_waits(files, faults);
-        let compatibility = format!("../{}", crate::agents::OWNER_WAIT_COMPATIBILITY);
-        if let Some(text) = files.get(&compatibility)
-            && let Some(words) = shape::<crate::agents::OwnerWaitCompatibility>(&compatibility, text, faults)
-            && let Some(waits) = &mut read.waits
-        {
-            words.fill_waits(waits);
-        }
         read
     }
 
@@ -2103,10 +2086,14 @@ impl<'a> Definition<'a> {
         declared.people || declared.outside.is_some() || !self.uses[block].writers.is_empty()
     }
 
-    /// Whether a cell of the order, a condition, a named test or the owner's page reads the block.
+    /// Whether a cell of the order, a condition, a named test or the owner's page reads the block, or the engine does: a
+    /// block a source outside the work writes and that holds back the work's rounds (`holds_rounds`) is read by the
+    /// walk of the work, before each round.
     fn read(&self, block: &str) -> bool {
         let uses = &self.uses[block];
-        self.flow.blocks[block].shown
+        let declared = &self.flow.blocks[block];
+        declared.shown
+            || (declared.holds_rounds && declared.outside.is_some())
             || !uses.readers.is_empty()
             || !uses.conditions.is_empty()
             || !uses.tests.is_empty()
@@ -2185,6 +2172,7 @@ impl<'a> Definition<'a> {
                 ("put_in", block.put_in),
                 ("names_item", block.names_item),
                 ("stops_acts", block.stops_acts),
+                ("holds_rounds", block.holds_rounds),
             ] {
                 if said && block.outside.is_none() {
                     let what = FaultKind::KeyWithoutSource {
@@ -2193,6 +2181,10 @@ impl<'a> Definition<'a> {
                     };
                     faults.push(at(key, what));
                 }
+            }
+            if block.holds_rounds && block.default.is_none() {
+                let what = FaultKind::HoldsRoundsWithoutDefault { block: name.clone() };
+                faults.push(at("holds_rounds", what));
             }
             if block.verifies_dispositions && !block.records_entries {
                 faults.push(at(

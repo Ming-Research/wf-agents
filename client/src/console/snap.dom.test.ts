@@ -307,8 +307,10 @@ describe('who moves an item next, as its card says', () => {
       ],
     };
     expect(tone(queued, atM2)).toBe('yellow');
-    // A pause, the owner's or the engine's, does not move by itself.
+    // A pause, the owner's or the engine's, a hold and the running scope closed do not move by themselves.
     expect(tone({ kind: 'paused', ran: true, at: 'M1', by: 'owner', why: null })).toBe('grey');
+    expect(tone({ kind: 'onHold', ran: true, at: 'M1' })).toBe('grey');
+    expect(tone({ kind: 'outOfScope', ran: false, at: 'M1' })).toBe('grey');
   });
 
   it('is the owner where its work waits for the owner or was stopped, the system where a round or a call runs, its turn where it waits for one, and no one where it does not move by itself', () => {

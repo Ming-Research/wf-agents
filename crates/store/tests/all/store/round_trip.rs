@@ -54,9 +54,10 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "no pause of the engine's with its reason"
     );
     assert!(
-        (r.pauses.iter()).any(|p| p.paused && p.by == Pauser::Person && p.why.is_none()),
-        "no pause of the owner's"
+        (r.pauses.iter()).any(|p| p.paused && p.by == Pauser::Person && !p.waits_for.is_empty()),
+        "no person's pause with the items it waits for"
     );
+    assert!((r.pauses.iter()).any(|p| !p.paused && p.why.is_none()), "no letting on");
 
     assert_eq!(w.sessions.len(), 2, "the sessions begun");
     let pulls: Vec<(u64, &str)> = w.pulls.iter().map(|p| (p.number, p.url.as_str())).collect();
@@ -149,10 +150,11 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "the owner's follow and clear of the text"
     );
     assert_eq!(w.talked.len(), 2, "the owner's message and the architect's answer");
-    // The last pause is the reopen's: a work reopened is paused until it is let on.
+    // The engine's pause with a person's over it and its letting on, then the engine's pause for the round that failed
+    // and its letting on: a work reopened is not paused.
     assert_eq!(
         r.pauses.iter().map(|p| p.paused).collect::<Vec<_>>(),
-        [true, false, true, false, true]
+        [true, true, false, true, false]
     );
     assert!(r.cancelled().is_some());
     assert_eq!((r.cancels.len(), r.reopens.len(), r.releases.len()), (2, 1, 2));
@@ -164,9 +166,10 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
     assert_eq!(w.spent.len(), d.ended as usize, "a round's cost was not kept");
     assert_eq!(r.returned.len(), d.ended as usize);
     // Each round that began was given something, and each that ended came back with something: no round is under way
-    // at the cancel, a run that asks having ended with its round.
+    // at the first cancel, a run that asks having ended with its round. The one under way at the second is stopped, and
+    // what came back from it, its run abandoned, is dropped.
     assert_eq!(given.len(), r.rounds.len());
-    assert_eq!(back.len(), r.returned.len());
+    assert_eq!(back.len() + 1, r.returned.len());
     // A content for each write, and for each finish that wrote something: a run that only asked writes nothing.
     let wrote = r.finished.iter().filter(|f| !f.writes.is_empty()).count();
     assert!(w.contents.len() >= r.written.len() + wrote);

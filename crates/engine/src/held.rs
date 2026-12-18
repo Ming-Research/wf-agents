@@ -1,11 +1,11 @@
 //! What holds a work back, as the engine leaves it between two things that happen to it.
 //!
-//! The walk says, as data, what holds back a run it would start: the work's pause
-//! (`Paused`), the turn of the work's project or a slot (a wait for one). Of a run at rest that goes on, it is what the
-//! run does next that says whether anything holds it: a pause holds back only a round, and only some rounds of a run
-//! that answers a note, and the turn and a slot only the rounds of a cell that takes them. That is worked out here, with
-//! the run's own log, by the same functions the engine's loop uses, so that what is shown of a work and what the loop
-//! did with it cannot differ.
+//! The walk says, as data, what holds back a run it would start: the engine's pause of the work (`Paused`), its item's
+//! hold or the running scope (`Stopped`), the turn of the work's project or a slot (a wait for one). Of a run at rest
+//! that goes on, it is what the run does next that says whether anything holds it: a pause holds back only a round, and
+//! only some rounds of a run that answers a note, and the turn and a slot only the rounds of a cell that takes them.
+//! That is worked out here, with the run's own log, by the same functions the engine's loop uses, so that what is shown
+//! of a work and what the loop did with it cannot differ.
 
 use decide::run::{self, Hold, Step};
 use decide::{BlockId, Decision, Holder, Room, RunId, Write, decide_in, hold_in, told};
@@ -26,6 +26,7 @@ pub fn held_for_decision(flow: &Compiled, work: &Work, room: Room, decision: &De
     let records = &work.records;
     match decision {
         Decision::Paused { .. } => Some(Holder::Pause),
+        Decision::Stopped { .. } => Some(Holder::Stopped),
         Decision::Wait { on, .. } => match on.as_slice() {
             [decide::Waited::Turn(turn)] => Some(Holder::Turn(*turn)),
             [decide::Waited::Slot] => Some(Holder::Slot),
@@ -36,7 +37,11 @@ pub fn held_for_decision(flow: &Compiled, work: &Work, room: Room, decision: &De
             // The pause alone, as if the turn were this work's and a slot were free; then the turn; then everything the
             // room holds back.
             if held(hold_in(&flow.flow, records, *run, Room::FREE)) {
-                return Some(Holder::Pause);
+                // The engine's pause before the item's hold or the running scope: a person lets it on.
+                if decide::paused(records) {
+                    return Some(Holder::Pause);
+                }
+                return Some(Holder::Stopped);
             }
             let turn_only = Room { slot: true, ..room };
             if held(hold_in(&flow.flow, records, *run, turn_only)) {

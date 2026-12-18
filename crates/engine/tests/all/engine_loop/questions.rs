@@ -444,11 +444,10 @@ fn an_answer_taking_the_option_a_question_that_waits_recommends_is_kept_and_the_
 fn an_answer_given_to_a_paused_work_is_kept_and_runs_its_cell_only_once_the_work_is_let_on() {
     let (mut w, _) = researched(vec![asked("which", true)]);
     w.on(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     let version = w.version("which");
     let effects = w.answers("which", version, 2);

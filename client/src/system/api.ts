@@ -745,7 +745,8 @@ export interface WorksSpent {
   unpricedWorks: number;
 }
 
-/// What the owner chooses for the works going on as the engine restarts: they go on, or wait for the owner to let them on.
+/// What the owner chooses for the running scope as the engine restarts: it stays as it stands, or nothing is open until
+/// the owner starts the engine.
 export type OnRestart = 'GoOn' | 'Held';
 
 export interface SettingsChange {

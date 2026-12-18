@@ -61,15 +61,14 @@ fn comment(words: &str) -> String {
 }
 
 // An add reads every key it takes into the item it adds, followed for the owner: its title, level, flow, the items it
-// stands under, what is written for it, its tags, what it continues, the words of its pause (`until`) and the items
-// the pause waits for. An add that gives no level is at the levels' default. An act after an add names its item by the
-// add's `as`, as the place of the add among the batch's adds. Fails where a key is dropped or read into another field.
+// stands under, what is written for it, its tags and what it continues. An add that gives no level is at the levels'
+// default. An act after an add names its item by the add's `as`, as the place of the add among the batch's adds. Fails
+// where a key is dropped or read into another field.
 #[test]
 fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_by_its_as() {
     let input = request(concat!(
         r##"{"add": "Greet the user", "as": "a", "level": "2", "flow": "engineer", "under": ["#3"], "##,
-        r##""write": {"background": "Why it is wanted."}, "tags": ["greeting"], "continues": {"pull": 12}, "##,
-        r##""until": "It waits for the design.", "waits_for": ["#4"]}, "##,
+        r##""write": {"background": "Why it is wanted."}, "tags": ["greeting"], "continues": {"pull": 12}}, "##,
         r##"{"add": "Say goodbye", "flow": "study", "under": ["a"], "continues": {"branch": "old"}}, "##,
         r##"{"resume": "a"}"##,
     ));
@@ -88,10 +87,7 @@ fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_b
                     content: "Why it is wanted.".to_string(),
                     value: None,
                 }],
-                why: Some("It waits for the design.".to_string()),
-                waits_for: vec![item(4)],
                 follow: true,
-                ..Adding::default()
             }),
             BatchAct::Add(Adding {
                 title: "Say goodbye".to_string(),
@@ -105,76 +101,6 @@ fn an_add_reads_each_key_into_the_item_it_adds_and_a_later_act_names_that_item_b
             BatchAct::Resume { item: Named::Added(0) },
         ]
     );
-}
-
-// A pause or an add says it waits on the owner with `waits_on_owner`, its `until` saying what they are to decide, and
-// it does not otherwise. Fails where the key is refused as one the act does not take, or is read for an act it is not of.
-#[test]
-fn a_pause_and_an_add_say_they_wait_on_the_owner_with_the_key_and_no_other_act_takes_it() {
-    let input = request(concat!(
-        r##"{"pause": "#2", "until": "Which account runs it?", "waits_on_owner": true}, "##,
-        r##"{"add": "Ask", "flow": "study", "under": ["#3"], "until": "Which model?", "waits_on_owner": true}"##,
-    ));
-    assert_eq!(
-        acts(&input),
-        [
-            BatchAct::Pause {
-                item: item(2),
-                why: "Which account runs it?".to_string(),
-                waits_for: Vec::new(),
-                waits_on_owner: true,
-            },
-            BatchAct::Add(Adding {
-                title: "Ask".to_string(),
-                level: "1".to_string(),
-                flow: "study".to_string(),
-                under: vec![item(3)],
-                why: Some("Which model?".to_string()),
-                waits_on_owner: true,
-                follow: true,
-                ..Adding::default()
-            }),
-        ]
-    );
-    let said = refused(&request(r##"{"resume": "#2", "waits_on_owner": true}"##));
-    assert!(said.contains("`waits_on_owner`"), "{said}");
-}
-
-#[test]
-fn an_architect_can_name_one_owner_pause_wait_to_withdraw() {
-    let withdrawal = request(r##"{"withdraw_owner_wait": "#2/decide/17"}"##);
-    assert_eq!(
-        acts(&withdrawal),
-        [BatchAct::WithdrawOwnerWait(driver::owner::OwnerPauseRef::new(
-            ItemNumber(2),
-            17
-        ))]
-    );
-
-    let question = request(r##"{"withdraw_owner_wait": "#2/question/17"}"##);
-    assert!(refused(&question).contains("withdraw_owner_wait"));
-    let item_only = request(r##"{"withdraw_owner_wait": "#2"}"##);
-    assert!(refused(&item_only).contains("withdraw_owner_wait"));
-}
-
-// An add that waits on the owner says in `until` what they are to decide, as the pause of an item does: without it the
-// batch's own reason would stand as what the owner is to decide. Fails where the add is read with no `until`, and where
-// an add that does not wait on the owner is made to say one.
-#[test]
-fn an_add_that_waits_on_the_owner_must_say_what_they_are_to_decide_and_one_that_does_not_need_not() {
-    let said = refused(&request(
-        r##"{"add": "Ask", "flow": "study", "under": ["#3"], "waits_on_owner": true}"##,
-    ));
-    assert!(said.contains("`until`"), "{said}");
-    let plain = acts(&request(r##"{"add": "Ask", "flow": "study", "under": ["#3"]}"##));
-    assert!(matches!(
-        plain.as_slice(),
-        [BatchAct::Add(Adding {
-            why: None,
-            waits_on_owner: false,
-            ..
-        })]
-    ));
 }
 
 // Observations taken into an item the same batch adds name it by the add's `as`, as the place of the add among the
@@ -240,24 +166,19 @@ fn a_change_reads_each_key_into_its_own_change_of_the_item_its_end_last() {
     );
 }
 
-// The acts on one item each read into their own act of the batch, of the item they name: a pause with its words
-// (`until`) and the items it waits for, a resume, a go on, a cancel, a reopen and a follow. Fails where one is read as
-// another.
+// The acts on one item each read into their own act of the batch, of the item they name: a hold with its reason, an
+// unhold, a resume, a go on, a cancel, a reopen and a follow. Fails where one is read as another.
 #[test]
-fn a_pause_resume_go_on_cancel_reopen_and_follow_each_read_into_their_own_act() {
+fn a_hold_unhold_resume_go_on_cancel_reopen_and_follow_each_read_into_their_own_act() {
     let input = request(concat!(
-        r##"{"pause": "#2", "until": "It waits for the design.", "waits_for": ["#3", "#4"]}, "##,
+        r##"{"hold": "#2", "reason": "It waits for the design."}, {"unhold": "#3"}, "##,
         r##"{"resume": "#5"}, {"go_on": "#9"}, {"cancel": "#6"}, {"reopen": "#7"}, {"follow": "#8"}"##,
     ));
     assert_eq!(
         acts(&input),
         [
-            BatchAct::Pause {
-                item: item(2),
-                why: "It waits for the design.".to_string(),
-                waits_for: vec![item(3), item(4)],
-                waits_on_owner: false,
-            },
+            change(2, Changing::Hold(Some("It waits for the design.".to_string()))),
+            change(3, Changing::Hold(None)),
             BatchAct::Resume { item: item(5) },
             BatchAct::GoOn { item: item(9) },
             change(6, Changing::Cancel),
@@ -265,6 +186,41 @@ fn a_pause_resume_go_on_cancel_reopen_and_follow_each_read_into_their_own_act() 
             BatchAct::Follow { item: item(8) },
         ]
     );
+}
+
+// An order moves an item among what its `parent` depends on, before a named one, first or last, and is a change of the
+// parent. A hold says its reason, an order its parent, and an order one place: a hold with no reason would put an item
+// on hold that no one can say why, and an order with two places or none moves the item nowhere certain. Fails where a
+// place is read as another, or where such an act is read.
+#[test]
+fn an_order_reads_its_parent_and_its_one_place_and_a_hold_needs_a_reason() {
+    let input = request(concat!(
+        r##"{"order": "#4", "parent": "#2", "before": "#3"}, "##,
+        r##"{"order": "#5", "parent": "#2", "first": true}, "##,
+        r##"{"order": "#6", "parent": "#2", "last": true}"##,
+    ));
+    let moved = |n, to| change(2, Changing::Order { moved: item(n), to });
+    assert_eq!(
+        acts(&input),
+        [
+            moved(4, Spot::Before(item(3))),
+            moved(5, Spot::First),
+            moved(6, Spot::Last)
+        ]
+    );
+    let order_place = said(&acting().tool, "order_place", &[]);
+    for place in [
+        r#""first": true, "last": true"#,
+        r##""before": "#3", "first": true"##,
+        r#""first": false"#,
+    ] {
+        let said = refused(&request(&format!(r##"{{"order": "#4", "parent": "#2", {place}}}"##)));
+        assert!(said.contains(&order_place), "{place}: {said}");
+    }
+    let no_parent = refused(&request(r##"{"order": "#4", "first": true}"##));
+    assert!(no_parent.contains("`order` needs `parent`"), "{no_parent}");
+    let no_reason = refused(&request(r##"{"hold": "#4"}"##));
+    assert!(no_reason.contains("`hold` needs `reason`"), "{no_reason}");
 }
 
 #[test]
@@ -348,7 +304,6 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
             },
             BatchAct::AskItem {
                 item: item(2),
-                replaces: None,
                 question: work::talk::ItemQuestion {
                     version: 1,
                     ask: "Which study should we start?".to_string(),
@@ -437,8 +392,10 @@ fn the_item_choice_is_held_to_the_byte_bound_of_the_tool() {
     );
 }
 
+// An item choice says what each option does as it is chosen: lift the item's hold, cancel it, or keep it on hold.
+// Fails where an option's action is read as another, or the request is refused.
 #[test]
-fn an_item_choice_can_replace_its_own_mark_and_state_each_effect() {
+fn an_item_choice_states_each_effect_on_the_items_hold() {
     use work::talk::ChoiceAction;
     let input = request(
         r##"{
@@ -446,13 +403,12 @@ fn an_item_choice_can_replace_its_own_mark_and_state_each_effect() {
         "choice": {
             "ask": "Will you still need to open backups made before the migration change?",
             "options": [
-                {"does": "I will not need them", "follows": "Start removing the compatibility code.", "action": "resume"},
+                {"does": "I will not need them", "follows": "Start removing the compatibility code.", "action": "unhold"},
                 {"does": "I may still need them", "follows": "Cancel this removal.", "action": "cancel"},
-                {"does": "I need to check", "follows": "Keep the item paused.", "action": "keep_paused"}
+                {"does": "I need to check", "follows": "Keep the item on hold.", "action": "keep_on_hold"}
             ],
             "recommends": 3,
-            "why": "Only the owner can check copies kept elsewhere.",
-            "replaces": "#1357/decide/1"
+            "why": "Only the owner can check copies kept elsewhere."
         }
     }"##,
     );
@@ -460,7 +416,6 @@ fn an_item_choice_can_replace_its_own_mark_and_state_each_effect() {
     let [
         BatchAct::AskItem {
             item: Named::Item(ItemNumber(1357)),
-            replaces: Some(decide::Seq(1)),
             question,
         },
     ] = acts.as_slice()
@@ -470,9 +425,8 @@ fn an_item_choice_can_replace_its_own_mark_and_state_each_effect() {
     let actions: Vec<_> = question.options.iter().map(|option| option.action).collect();
     assert_eq!(
         actions,
-        [ChoiceAction::Resume, ChoiceAction::Cancel, ChoiceAction::KeepPaused]
+        [ChoiceAction::Unhold, ChoiceAction::Cancel, ChoiceAction::KeepOnHold]
     );
-    assert!(refused(&input.replace("#1357/decide/1", "#1358/decide/1")).contains("reference of a marked pause"));
 }
 
 // An item choice that holds keys it does not take is refused with every one of them named, as a request is, and not
@@ -541,7 +495,7 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
     let tool = &acting.tool;
     let input = request(concat!(
         r##"{"resume": "#2", "cancel": "#2"}, {"title": "Greet"}, {"follow": "#2", "level": "2"}, "##,
-        r##"{"pause": "#2"}, {"talk": "#2", "to": "owner", "text": "Hi."}, {"add": "Greet", "flow": "engineer"}, "##,
+        r##"{"hold": "#2"}, {"talk": "#2", "to": "owner", "text": "Hi."}, {"add": "Greet", "flow": "engineer"}, "##,
         r##"{"add": "Greet", "under": ["#1"]}, {"change": "#2", "level": 3}, {"resume": "2"}, "##,
         r##"{"add": "Greet", "as": "#a", "flow": "engineer", "under": ["#1"]}, "##,
         r##"{"add": "Greet", "as": "b", "flow": "engineer", "under": ["#1"]}, "##,
@@ -565,7 +519,7 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
         ("?", why("two_acts", &[("acts", "`resume`, `cancel`")])),
         ("?", why("no_act", &[])),
         ("follow", why("not_taken", &[("act", "follow"), ("keys", "`level`")])),
-        ("pause", missing("pause", "until")),
+        ("hold", missing("hold", "reason")),
         ("talk", missing("talk", "after")),
         ("add", missing("add", "under")),
         ("add", missing("add", "flow")),
@@ -781,7 +735,7 @@ fn a_batch_made_says_neither_the_relative_sentence_nor_the_acts_not_made() {
 fn a_request_refused_as_it_is_read_says_neither_line() {
     let said = refused(&request(concat!(
         r##"{"answer": "#5", "question": "fair-scope", "version": 3, "option": 1}, "##,
-        r##"{"resume": "#5", "pause": "#5"}"##,
+        r##"{"resume": "#5", "cancel": "#5"}"##,
     )));
     assert!(
         said.starts_with("Nothing was done, as the batch was refused:"),

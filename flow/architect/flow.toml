@@ -8,6 +8,11 @@ name = "architect"
 # An item of this flow stands at a root of its project's tree: the project's root, under which its deliver items stand.
 root = true
 
+# While an item of the project is on hold, the engine tells the architect which, in an entry of what happened, every
+# four hours from the latest policy the work adopted and as it adopts one, so that a hold is looked at again against
+# the policy and none is forgotten. Chosen, not measured.
+holds_review_hours = 4
+
 # The order of the walk, from the first cell to the one that keeps the items. The stages are Start, Learn, Policy and
 # Keep. The walk goes from the first cell, so a new session runs L1 before K1 goes on, P1 runs before K1 when a change
 # of the policy is asked for, and P2 runs before K1 once the owner answers to follow the draft.
@@ -17,7 +22,7 @@ order = ["S1", "L1", "P1", "P2", "K1"]
 # `../data/of_a_cell/`, is used where a cell names it. The flow's own data are in `blocks/`, its lines in `lines/`, its
 # named tests in `tests/` and its cells in `cells/`, one file each. `main` is the head the work's directory is moved to
 # before each run, which a work that follows main must have.
-data = ["start", "main", "tree", "session", "happened", "owner_waits", "talks", "architects", "answering"]
+data = ["start", "running", "main", "tree", "session", "happened", "owner_waits", "talks", "architects", "answering"]
 
 # What the item's card shows the owner of the work, in this order: what the architect did, first, as what the owner
 # comes to the tab to read; the item's conversation, where the owner and the architect's line speak of it; the section

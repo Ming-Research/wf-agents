@@ -52,11 +52,6 @@ pub struct Items {
     pub items: Vec<Item>,
     /// A wait every work shares, where one stands: no agent's round of any work begins.
     pub outage: Option<Outage>,
-    /// What the whole installation waits on the owner for, which no work does, as the one definition of it says
-    /// ([`driver::owner::installation_waits`]): what the count of the bar and the browser's notifications read beside
-    /// the works' own.
-    #[serde(default)]
-    pub waits: Vec<InstallationWait>,
     /// The accounts' usage windows that run out before they reset, as each account's latest reading says it now
     /// ([`driver::Driver::runouts`]): what the browser's notification of one and the mark on the account's row in the
     /// Settings view read. None of them is a wait, and none is in the count of what waits.
@@ -93,50 +88,21 @@ impl Runout {
 
 /// What waits on the owner in one project, from the one list the page counts (principle one-count-of-what-waits): each
 /// wait of the works of the project's items, by item in the order of their numbers and, within a work, in the order it
-/// waits for them; and what the whole installation waits on the owner for, which is of no project and stands beside
-/// every project's. The Console counts a project's by the same rule, the waits of the project's works
-/// (`client/src/console/index.tsx`, `waitingCount`), and the bar adds the installation's to every work's.
+/// waits for them. The Console counts a project's by the same rule, the waits of the project's works
+/// (`client/src/console/index.tsx`, `waitingCount`).
 pub struct OwnerWaits<'a> {
     pub works: Vec<(&'a Item, &'a Wait)>,
-    pub installation: &'a [InstallationWait],
 }
 
-/// What waits on the owner in the project, from these items and what the whole installation waits on the owner for
-/// ([`OwnerWaits`]); of the items of no project where `project` is none.
-pub fn waiting_on_owner<'a>(
-    items: &'a [Item],
-    installation: &'a [InstallationWait],
-    project: Option<&str>,
-) -> OwnerWaits<'a> {
+/// What waits on the owner in the project, from these items ([`OwnerWaits`]); of the items of no project where
+/// `project` is none.
+pub fn waiting_on_owner<'a>(items: &'a [Item], project: Option<&str>) -> OwnerWaits<'a> {
     let mut works: Vec<(&Item, &Wait)> = (items.iter())
         .filter(|item| item.project.as_deref() == project)
         .flat_map(|item| item.work.waits.iter().map(move |wait| (item, wait)))
         .collect();
     works.sort_by_key(|(item, _)| item.number);
-    OwnerWaits { works, installation }
-}
-
-/// One thing the whole installation waits on the owner for: a [`Wait`] that belongs to no work, and since when it has.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstallationWait {
-    pub key: String,
-    pub why: String,
-    pub ends: Ends,
-    /// Since when, in milliseconds since 1970: a notification is given once for each time it began.
-    pub since: u64,
-}
-
-impl InstallationWait {
-    pub(crate) fn of(waiting: driver::owner::InstallationWaiting) -> InstallationWait {
-        let wait = Wait::of(waiting.waiting, None, false);
-        InstallationWait {
-            key: wait.key,
-            why: wait.why,
-            ends: wait.ends,
-            since: waiting.since.0,
-        }
-    }
+    OwnerWaits { works }
 }
 
 /// A wait every work shares: a round of an agent failed for a cause outside every work, and no agent's round of any
@@ -286,8 +252,26 @@ pub struct Item {
     /// it does not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_before_merge: bool,
+    /// The items it depends on, in its order of them, the first the first to be done: the order the owner's page draws
+    /// them under it in, and the order its project's free slots go to them in ([`store::Item::order`]); left out where
+    /// it depends on none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<u64>,
+    /// Why it is on hold, where it is: put on hold itself, where `from` is its own number, or held with every item that
+    /// depends on it and has not ended, `from` naming the item put on hold ([`store::standing::Items::hold_of`]); left
+    /// out where it is not on hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<ItemHold>,
     /// The one work done for it, which was added with it.
     pub work: Summary,
+}
+
+/// Why an item is on hold: the item that was put on hold, itself or one that depends on it, and the reason given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemHold {
+    pub from: u64,
+    pub reason: String,
 }
 
 /// The dependencies between an item and the others, both ways, each with whether it is the main one of the item
@@ -446,6 +430,14 @@ pub enum ItemChanged {
     HoldsBeforeMerge { holds: bool },
     /// The item was linked to an occurrence of a failure on main, or the link was cleared.
     RepairsMain { failure: Option<String> },
+    /// It was put on hold for this reason, or, with none, its own hold was lifted.
+    Hold { reason: Option<String> },
+    /// Of the items it depends on, this one was moved before `before`, first where `first` says, or else last.
+    Order {
+        item: u64,
+        before: Option<u64>,
+        first: bool,
+    },
 }
 
 /// A work in brief.
@@ -473,11 +465,6 @@ pub struct Summary {
     /// Which person paused it, where a person did and it was kept: the owner, a session or the architect of a project.
     #[serde(default)]
     pub paused_by: Option<work::Actor>,
-    /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's
-    /// pause as it started: the owner lets such a pause on with the work's switch, whoever pressed it, for it has no
-    /// card of the engine's to let it on by.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub batch: Option<u64>,
     /// What the work does now.
     pub now: Now,
     /// Which state the work is in, worked out once here from `now`, `waits` and `cells` ([`State::of`]): the page and the
@@ -832,15 +819,6 @@ pub enum Ends {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         can_deliver: bool,
     },
-    /// The two ways the owner can end the request associated with this marked pause.
-    OwnerPause {
-        pause: u64,
-        /// A different reason from the later ordinary pause that release will also lift.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        overlaid_why: Option<String>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        can_deliver: bool,
-    },
     /// Does what this says, which no control of the page does.
     Outside { what: String },
 }
@@ -871,11 +849,6 @@ impl Wait {
                     value,
                 },
                 EndsOf::Resume => Ends::Resume { can_deliver },
-                EndsOf::OwnerPause { pause } => Ends::OwnerPause {
-                    pause: pause.0,
-                    overlaid_why: None,
-                    can_deliver,
-                },
                 EndsOf::Outside { what } => Ends::Outside { what },
             },
         }
@@ -893,22 +866,6 @@ fn waits_of(driver: &Driver, kept: Kept<'_>, view: &View, held: Option<Holder>, 
             let mut wait = Wait::of(waiting, architect, can_deliver);
             if let Ends::ItemAnswer { message, place, .. } = &mut wait.ends {
                 *place = work::talk::message(kept.work, *message).map(|m| m.at.0);
-            }
-            if let Ends::OwnerPause {
-                pause, overlaid_why, ..
-            } = &mut wait.ends
-            {
-                let records = &kept.work.records;
-                let marked = Seq(*pause);
-                *overlaid_why = decide::pause(records)
-                    .filter(|latest| {
-                        latest.at > marked && latest.by == decide::Pauser::Person && !latest.waits_on_owner
-                    })
-                    .and_then(|latest| latest.why.as_ref())
-                    .filter(|why| {
-                        decide::owner_wait_at(records, marked).and_then(|pause| pause.why.as_ref()) != Some(*why)
-                    })
-                    .cloned();
             }
             wait
         })
@@ -969,13 +926,11 @@ pub enum Now {
         #[serde(default)]
         queued_for: Option<String>,
     },
-    /// It is paused at this cell, by a person or by the engine itself for this reason, as when a round failed: what
-    /// it would do next is begin a round there, or, where it is stalled and its own pause holds it, it stands there. An
-    /// engine of a build before the cell was said gives none, read as empty. A person's pause may say why, and the
-    /// items it waits for to merge or be cancelled, `waits_for`, of which `open` are those that have not yet: with
-    /// `waits_for` and no `open`, what it waited for is over, and only a person lets the work on. `actor` is the person
-    /// who paused it, where a person did and it was kept: the same as the summary's `paused_by`. `ran` is whether a
-    /// round of it has begun, which is when the work has begun; a record of a build before it was said reads as run.
+    /// It is paused at this cell, by the engine itself for this reason, as when a round failed: what it would do next
+    /// is begin a round there, or, where it is stalled and its own pause holds it, it stands there. An engine of a
+    /// build before the cell was said gives none, read as empty. `actor` is the person who paused it, where a person
+    /// did and it was kept: the same as the summary's `paused_by`. `ran` is whether a round of it has begun, which is
+    /// when the work has begun; a record of a build before it was said reads as run.
     Paused {
         #[serde(default)]
         at: String,
@@ -983,13 +938,16 @@ pub enum Now {
         #[serde(default = "ran")]
         ran: bool,
         why: Option<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        waits_for: Vec<u64>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        open: Vec<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<work::Actor>,
     },
+    /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and what it would do next
+    /// is begin a round at this cell, which waits until the item is let go on. `ran` is whether a round of it has begun.
+    /// The item says whose hold it is and why.
+    OnHold { at: String, ran: bool },
+    /// Its item is outside the running scope, and what it would do next is begin a round at this cell, which waits
+    /// until the owner opens an item that reaches it. `ran` is whether a round of it has begun.
+    OutOfScope { at: String, ran: bool },
     /// It waits at this cell, for each of these.
     Waits { at: String, on: Vec<Waited> },
     /// It is about to do something at this cell. A work is never left so between two things that happen to it.
@@ -2143,7 +2101,8 @@ pub enum Step {
         #[serde(default)]
         actor: Option<work::Actor>,
     },
-    /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
+    /// The work's item, cancelled, was reopened, for this reason: the work runs again as its item stands in the running
+    /// scope and by its holds.
     Reopened {
         at: u64,
         time: u64,
@@ -2690,12 +2649,26 @@ pub enum ChangeAsked {
     /// The item's work stops, or stops no more, before the check that precedes the merge, until the owner lets it
     /// merge.
     HoldsBeforeMerge { item: u64, holds: bool },
+    /// The item is put on hold, for this reason: its work begins no round until it is let go on, nor does any item only
+    /// items on hold wait for. A project's root is refused.
+    Hold { item: u64, why: String },
+    /// The item's own hold is lifted. An item not put on hold itself is refused.
+    Unhold { item: u64 },
+    /// The item is moved, among what the item `under` depends on, before the item `before`, first where `first` says,
+    /// or else last: the free slots of a project go to its items in that order.
+    Order {
+        item: u64,
+        under: u64,
+        before: Option<u64>,
+        #[serde(default)]
+        first: bool,
+    },
     /// The item is cancelled: nothing of its work goes on.
     Cancel { item: u64 },
     /// The item is ended as merged by this pull request, which was merged outside the engine: nothing of its work goes
     /// on, and the item is never reopened.
     MergedOutside { item: u64, pull: u64 },
-    /// The item, cancelled, is reopened: its work is paused, and goes on from its records once it is let on.
+    /// The item, cancelled, is reopened: its work goes on from its records where its item runs.
     Reopen { item: u64 },
 }
 
@@ -2711,9 +2684,10 @@ pub struct ItemsChanged {
 }
 
 impl ChangeAsked {
-    /// The item it changes.
+    /// The item it changes: of an order, the item whose order of what it depends on it is.
     pub fn item(&self) -> u64 {
         match self {
+            ChangeAsked::Order { under, .. } => *under,
             ChangeAsked::Title { item, .. }
             | ChangeAsked::Level { item, .. }
             | ChangeAsked::DependsOn { item, .. }
@@ -2724,6 +2698,8 @@ impl ChangeAsked {
             | ChangeAsked::Continues { item, .. }
             | ChangeAsked::Account { item, .. }
             | ChangeAsked::HoldsBeforeMerge { item, .. }
+            | ChangeAsked::Hold { item, .. }
+            | ChangeAsked::Unhold { item }
             | ChangeAsked::Cancel { item }
             | ChangeAsked::MergedOutside { item, .. }
             | ChangeAsked::Reopen { item } => *item,
@@ -2759,6 +2735,18 @@ impl ChangeAsked {
                 program: String::new(),
             }))),
             ChangeAsked::HoldsBeforeMerge { holds, .. } => Asked::Item(C::HoldsBeforeMerge(holds)),
+            ChangeAsked::Hold { why, .. } => Asked::Item(C::Hold(Some(why))),
+            ChangeAsked::Unhold { .. } => Asked::Item(C::Hold(None)),
+            ChangeAsked::Order {
+                item, before, first, ..
+            } => Asked::Item(C::Order {
+                item: ItemNumber(item),
+                to: match (before, first) {
+                    (Some(before), _) => store::Place::Before(ItemNumber(before)),
+                    (None, true) => store::Place::First,
+                    (None, false) => store::Place::Last,
+                },
+            }),
             ChangeAsked::Cancel { .. } => Asked::Cancel,
             ChangeAsked::MergedOutside { pull, .. } => Asked::MergedOutside(pull),
             ChangeAsked::Reopen { .. } => Asked::Reopen,
@@ -2940,9 +2928,7 @@ pub enum Act {
         why: Option<String>,
     },
     /// Lets the cell go on at its limit.
-    LetGo {
-        cell: String,
-    },
+    LetGo { cell: String },
     /// Release only this exchange at its first withheld input.
     ReleaseExchange {
         sender: String,
@@ -2950,43 +2936,16 @@ pub enum Act {
         version: u64,
     },
     /// Lets the run at its limit go on, as the engine's own result of this halt.
-    GoOn {
-        halt: u64,
-    },
-    /// Pauses the work, saying why where the owner will, and the items the pause waits for to merge or be cancelled.
-    Pause {
-        #[serde(default)]
-        why: Option<String>,
-        #[serde(default)]
-        waits_for: Vec<u64>,
-        /// Whether the pause waits on the owner, `why` saying what they are to decide: the command line sets it, the
-        /// owner's page does not.
-        #[serde(default)]
-        waits_on_owner: bool,
-    },
-    /// Lets the work on again, saying why where a reason is given: the owner's page gives none.
+    GoOn { halt: u64 },
+    /// Lets the work on again from the engine's pause, saying why where a reason is given: the owner's page gives none.
     Resume {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        owner_wait: Option<u64>,
         #[serde(default)]
         why: Option<String>,
-    },
-    /// Withdraws the request made by the marked pause at this place.
-    WithdrawOwnerWait {
-        pause: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        item: Option<u64>,
     },
     /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
     Cancel {
         #[serde(default)]
         why: Option<String>,
-    },
-    DeferOwnerWait {
-        pause: u64,
-    },
-    CancelOwnerWait {
-        pause: u64,
     },
     /// Answers a version of a question, the one the page shows, by its number among the versions of its cell's
     /// questions, taking an option, counted from one, and nothing else.
@@ -2996,17 +2955,10 @@ pub enum Act {
         option: u64,
     },
     /// Chooses an option of this question in the item's talk.
-    AnswerItemQuestion {
-        message: u64,
-        version: u64,
-        option: u64,
-    },
+    AnswerItemQuestion { message: u64, version: u64, option: u64 },
     /// Says words to a cell of the work's flow, or to a line of it: to the cell the engine chooses, which the work's
     /// page shows (`speaking`), and which the act answers with ([`Said`]).
-    Say {
-        to: SpokenTo,
-        words: String,
-    },
+    Say { to: SpokenTo, words: String },
     /// Writes the architect's remark on a version of a question, by its number among the versions of its cell's
     /// questions, for the owner to read with it.
     Remark {
@@ -3027,15 +2979,10 @@ pub enum Act {
     },
     /// Clears what is new in the sections of the work's item's card: all that was written up to this place, which the
     /// summary's `seen` says, is read. A place the work has not reached is refused.
-    Clear {
-        upto: u64,
-    },
+    Clear { upto: u64 },
     /// Marks a message of the work's item's conversation read or unread. An item not followed, and a message the work
     /// does not have, are refused.
-    Mark {
-        of: Message,
-        read: bool,
-    },
+    Mark { of: Message, read: bool },
 }
 
 /// A message of an item's conversation, as an act names it: a cell's reply to the owner's words, by its words block and
@@ -3237,7 +3184,7 @@ pub struct Said {
     pub reached: String,
 }
 
-/// An item the owner adds, with its work, which is added paused: it begins no round until the owner lets it on.
+/// An item the owner adds, with its work, which begins no round until an item open in the running scope reaches it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewItem {
@@ -3259,15 +3206,6 @@ pub struct NewItem {
     pub flow: String,
     /// What is written for it as it is added, each a block people write.
     pub writes: Vec<NewWrite>,
-    /// Why its work is paused as it is added, where whoever adds it says.
-    #[serde(default)]
-    pub why: Option<String>,
-    /// The items its work's pause waits for to merge or be cancelled, where whoever adds it says.
-    #[serde(default)]
-    pub waits_for: Vec<u64>,
-    /// Whether its work's pause waits on the owner, `why` saying what they are to decide, where whoever adds it says.
-    #[serde(default)]
-    pub waits_on_owner: bool,
     /// Whether the owner follows it from the start: the command line sets it, so that what the architect adds is in the
     /// items the owner follows; the owner's page does not.
     #[serde(default)]
@@ -3282,8 +3220,8 @@ pub struct NewItem {
     pub root: bool,
 }
 
-/// The engine as a whole: the program it runs, the slots of each project, the works paused together, and the stop it
-/// was asked for.
+/// The engine as a whole: the program it runs, the slots of each project, the running scope, and the stop it was asked
+/// for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
@@ -3292,10 +3230,10 @@ pub struct Engine {
     pub running: Option<Running>,
     /// The slots of each project, in the order of the projects' names.
     pub slots: Vec<ProjectSlots>,
-    /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
-    pub going: u64,
-    /// The works that stand paused in a batch, which Start all lets on.
-    pub paused_together: PausedTogether,
+    /// Which items are open in the running scope, which says which items run: none where an engine too old to say
+    /// answers.
+    #[serde(default)]
+    pub scope: RunningScope,
     /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches, on
     /// until they switch it off.
     pub keep_warm: bool,
@@ -3309,8 +3247,8 @@ pub struct Engine {
     pub stopping: Option<Stopping>,
 }
 
-/// The slots of a project: how many rounds of agents of its works may go on at once, and how many are under way, more
-/// than there are slots where the slots were fewer when the engine started again or were made fewer since.
+/// The slots of a project: how many of its started works may hold one at once, and how many hold one, more than there
+/// are slots where the slots were fewer when the engine started again or were made fewer since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSlots {
@@ -3357,24 +3295,19 @@ pub struct Stopping {
     pub works: store::OnRestart,
 }
 
-/// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
-/// works going on, which holds those works until the owner has seen how things stand and lets them on, all at once or
-/// one by one. A work paused or let on by hand since is none of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The items open in the running scope, by their numbers, and whether they are the root of every project: everything
+/// runs that is not on hold. None open, nothing runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PausedTogether {
-    /// How many works stand paused in a batch a person pressed, the owner or a session (the name is the page's, kept
-    /// with `Pauser`).
-    pub by_owner: u64,
-    /// How many works stand paused in a batch the engine pressed.
-    pub by_engine: u64,
-    /// When the earliest batch that still holds a work was pressed, in milliseconds; none where none does.
-    pub since: Option<u64>,
+pub struct RunningScope {
+    pub open: Vec<u64>,
+    pub whole: bool,
 }
 
-/// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: Pause all, Start
-/// all and the switch that keeps sessions warm are the owner's on the pages, and the stop is asked for on the
-/// command line, by whoever installs a new build, which holds the works going on as every start does. The owner's
+/// What is done to the engine as a whole through its interface, each kind a struct as an [`Act`] is: opening and closing
+/// every project and the switch that keeps sessions warm are the owner's on the pages, an item opened or closed alone is
+/// asked for on the command line, and the stop is asked for there too, by whoever installs a new build, which closes
+/// the running scope as every start does. The owner's
 /// restart on the Settings view is a stop of its own route (`POST /api/v1/settings/restart`), which checks the settings
 /// first and keeps the owner's choice for the works with the stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -3385,12 +3318,18 @@ pub struct PausedTogether {
     deny_unknown_fields
 )]
 pub enum EngineAct {
-    /// Pauses every work that is going on, each by its own pause, together in one batch: none begins a round but those
-    /// of a run that answers a note, until it is let on.
-    Pause {},
-    /// Lets on every work whose latest pause is one of a batch's, the owner's or the engine's: a work paused or let on
-    /// by hand since, and one that has ended, are left as they are.
-    Resume {},
+    /// Opens the item in the running scope, or the root of every project where none is named: what it depends on,
+    /// directly or not, runs where it is not on hold.
+    Open {
+        #[serde(default)]
+        item: Option<u64>,
+    },
+    /// Closes the item in the running scope, or every item where none is named: what it reached runs no more unless
+    /// another open item reaches it. A round under way ends, and a check or merge under way goes on to its end.
+    Close {
+        #[serde(default)]
+        item: Option<u64>,
+    },
     /// Keeps the sessions of works that wait warm, or keeps them so no longer, as `on` says: one act for a switch the
     /// owner sets either way, so that it says where the switch now stands and not which way it was moved.
     KeepWarm { on: bool },
@@ -3519,6 +3458,11 @@ impl Item {
             continues: kept.item.continues.as_ref().map(Continues::of),
             account: kept.item.account.as_ref().map(Pin::of),
             holds_before_merge: kept.item.holds_before_merge,
+            order: kept.item.order.iter().map(|on| on.0).collect(),
+            hold: (every.standings.hold_of(kept.item.number)).map(|hold| ItemHold {
+                from: hold.from.0,
+                reason: hold.reason,
+            }),
             work,
         }
     }
@@ -3572,6 +3516,15 @@ impl ItemChanged {
             store::ItemChange::RepairsMain(failure) => ItemChanged::RepairsMain {
                 failure: failure.clone(),
             },
+            store::ItemChange::Hold(reason) => ItemChanged::Hold { reason: reason.clone() },
+            store::ItemChange::Order { item, to } => ItemChanged::Order {
+                item: item.0,
+                before: match to {
+                    store::Place::Before(before) => Some(before.0),
+                    store::Place::First | store::Place::Last => None,
+                },
+                first: *to == store::Place::First,
+            },
         }
     }
 }
@@ -3599,6 +3552,10 @@ pub enum State {
     Paused,
     /// A pause holds a work that has begun no round.
     NotStarted,
+    /// The work's item is on hold, and the hold keeps the work from its next round.
+    OnHold,
+    /// The work's item is outside the running scope, which keeps the work from its next round.
+    OutOfScope,
     /// The records are not those of a work, or nothing can move it.
     Stuck,
     /// The engine could not work out what the work does.
@@ -3620,10 +3577,12 @@ impl State {
             State::Idle => 5,
             State::Paused => 6,
             State::NotStarted => 7,
-            State::Stuck => 8,
-            State::Broken => 9,
-            State::Merged => 10,
-            State::Cancelled => 11,
+            State::OnHold => 8,
+            State::OutOfScope => 9,
+            State::Stuck => 10,
+            State::Broken => 11,
+            State::Merged => 12,
+            State::Cancelled => 13,
         }
     }
 
@@ -3631,8 +3590,9 @@ impl State {
     /// that is so: a wait on the owner is `Owner`; a round under way or about to begin is `Calling` where the cell it
     /// stands at carries out a call, else `Running`; a wait is `Calling` where it is for the result of a tool the
     /// engine runs, `Items` where it is for items alone, `Idle` where it is for a new version of what runs the last
-    /// cell alone, else `Waiting`; a pause is `Paused` where a round of the work has begun, else `NotStarted`; a fault
-    /// and a stalled work are `Stuck`; and the rest by their names.
+    /// cell alone, else `Waiting`; a pause is `Paused` where a round of the work has begun, else `NotStarted`; an
+    /// item's hold is `OnHold` and the running scope `OutOfScope`; a fault and a stalled work are `Stuck`; and the rest
+    /// by their names.
     pub(crate) fn of(now: &Now, waits: &[Wait], cells: &[CellNow]) -> State {
         if !waits.is_empty() {
             return State::Owner;
@@ -3674,6 +3634,8 @@ impl State {
                     State::NotStarted
                 }
             }
+            Now::OnHold { .. } => State::OnHold,
+            Now::OutOfScope { .. } => State::OutOfScope,
             Now::Fault { .. } | Now::Stalled { .. } => State::Stuck,
             Now::Broken { .. } => State::Broken,
             Now::Merged { .. } => State::Merged,
@@ -3830,7 +3792,6 @@ impl Summary {
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
-            batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             waits,
             ahead,
             followed: news.followed,
@@ -3886,7 +3847,6 @@ impl Summary {
             added: kept.head.added.0,
             paused: decide::pause(&work.records).map(|pause| Pauser::of(pause.by)),
             paused_by: pause_actor(work),
-            batch: decide::pause(&work.records).and_then(|pause| pause.batch),
             now,
             state,
             unreadable: true,
@@ -4231,6 +4191,10 @@ fn mark(went: Went) -> char {
         Went::Owner => 'o',
         // A stop of the engine is drawn as a pause, with no mark of its own: what it is the records keep apart.
         Went::Paused | Went::Stopping => 'p',
+        // A hold and the running scope each have a character of their own: each is ended by a different hand, an unhold
+        // or an open, and the owner tells by the bar which kept the work.
+        Went::OnHold => 'h',
+        Went::OutOfScope => 'x',
         Went::Items => 'w',
         Went::Turn => 'q',
         // A wait for a slot has a character of its own, which the page draws as it draws the turn, saying on pointing at
@@ -4404,7 +4368,6 @@ fn bar(kept: Kept<'_>, all: &Holding<'_>, tally: &Tally, now: Time, end: Option<
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Others {
     waited_for: Vec<ItemNumber>,
-    paused_for: Vec<ItemNumber>,
     lot: Vec<u64>,
 }
 
@@ -4413,7 +4376,6 @@ impl Others {
     pub(crate) fn of(driver: &Driver, work: store::WorkNumber, at_once: &driver::AtOnce) -> Others {
         Others {
             waited_for: driver.items_waited_for(work),
-            paused_for: driver.items_paused_for(work),
             lot: driver
                 .lot_of(work, at_once)
                 .into_iter()
@@ -4429,7 +4391,11 @@ impl Now {
     pub(crate) fn cell(&self) -> Option<&str> {
         match self {
             Now::Round { cell, .. } | Now::Next { cell } => Some(cell.as_str()),
-            Now::Paused { at, .. } | Now::Waits { at, .. } | Now::Stalled { at, .. } => Some(at.as_str()),
+            Now::Paused { at, .. }
+            | Now::OnHold { at, .. }
+            | Now::OutOfScope { at, .. }
+            | Now::Waits { at, .. }
+            | Now::Stalled { at, .. } => Some(at.as_str()),
             Now::Fault { .. } | Now::Broken { .. } | Now::Merged { .. } | Now::Cancelled { .. } => None,
         }
     }
@@ -4485,7 +4451,7 @@ impl Now {
         others: &Others,
     ) -> Result<Now, Broken> {
         let work = kept.work;
-        let (waited_for, paused_for) = (&others.waited_for[..], &others.paused_for[..]);
+        let waited_for = &others.waited_for[..];
         // The wait that holds the rounds of a cell now: the agents' for an agent's, the host's for an act's.
         let holding = |cell: &CellId| {
             let agent = kept.cell(cell).is_some_and(|cell| cell.agent);
@@ -4589,10 +4555,16 @@ impl Now {
                     queued_for,
                 }
             }
-            Decision::Paused { cell } => Now::paused(work, cell, paused_for)?,
+            Decision::Paused { cell } => Now::paused(work, cell)?,
             // A run at rest that goes on holds its next round while something holds it back: the engine leaves a work
             // so only then, as when the run's last round failed and the work was paused.
-            Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => Now::paused(work, cell, paused_for)?,
+            Decision::GoOn { cell, .. } if held == Some(Holder::Pause) => Now::paused(work, cell)?,
+            Decision::Stopped { cell, value } => Now::stopped(work, cell, value),
+            Decision::GoOn { cell, run } if held == Some(Holder::Stopped) => {
+                let value = decide::stopped_before(&kept.flow.flow, &work.records, *run, None)
+                    .ok_or_else(|| Broken("no hold or scope holds the run back".to_string()))?;
+                Now::stopped(work, cell, &value)
+            }
             // A cell that would run or go on, and does not, is held by the stop of the engine where one stands, else by
             // the wait every work shares, where it holds now and holds the cell's rounds: the engine leaves a work so
             // only then. Each is said before a slot.
@@ -4690,8 +4662,12 @@ impl Now {
             | Decision::GoOn { cell, .. }
             | Decision::Hurry { cell, .. }
             | Decision::Abandon { cell, .. } => Now::Next { cell: cell.to_string() },
-            // A stalled work that its own pause holds is shown paused: it is the pauser's to let on.
-            Decision::Stalled { at, .. } if decide::paused(&work.records) => Now::paused(work, at, paused_for)?,
+            // A stalled work that its own pause holds is shown paused: it is the pauser's to let on. One its item's
+            // hold or the running scope holds back is shown so, for it is started only once its item runs.
+            Decision::Stalled { at, .. } if decide::paused(&work.records) => Now::paused(work, at)?,
+            Decision::Stalled { at, .. } if let Some(value) = decide::stop_value(&kept.flow.flow, &work.records) => {
+                Now::stopped(work, at, &value)
+            }
             Decision::Stalled { at, on, by } => {
                 let on: Vec<CellKey> = (on.iter())
                     .map(|key| key_of(&kept, key))
@@ -4724,17 +4700,24 @@ impl Now {
         })
     }
 
-    /// The work's pause at the cell it would go on at, with who paused it, why, and the items it waits for, `open`
-    /// being those of them that have not merged or been cancelled.
-    pub(crate) fn paused(work: &Work, at: &CellId, open: &[ItemNumber]) -> Result<Now, Broken> {
+    /// A work its item's hold or the running scope holds back at this cell, by the value of the datum that holds it
+    /// back ([`driver::RUNNING`]).
+    fn stopped(work: &Work, at: &CellId, value: &str) -> Now {
+        let (at, ran) = (at.to_string(), ran_a_round(work));
+        match value {
+            driver::ON_HOLD => Now::OnHold { at, ran },
+            _ => Now::OutOfScope { at, ran },
+        }
+    }
+
+    /// The work's pause at the cell it would go on at, with who paused it and why.
+    pub(crate) fn paused(work: &Work, at: &CellId) -> Result<Now, Broken> {
         let pause = decide::pause(&work.records).ok_or_else(|| Broken("the work has no pause".to_string()))?;
         Ok(Now::Paused {
             at: at.to_string(),
             by: Pauser::of(pause.by),
             ran: ran_a_round(work),
             why: pause.why.clone(),
-            waits_for: pause.waits_for.clone(),
-            open: open.iter().map(|item| item.0).collect(),
             actor: person_actor(work, pause.by, pause.at),
         })
     }
@@ -6392,27 +6375,8 @@ impl Act {
             },
             Act::LetGo { cell } => service::Act::LetGo { cell: CellId(cell) },
             Act::GoOn { halt } => service::Act::GoOn { halt: HaltId(halt) },
-            Act::Pause {
-                why,
-                waits_for,
-                waits_on_owner,
-            } => service::Act::Pause {
-                why,
-                waits_for: waits_for.into_iter().map(ItemNumber).collect(),
-                waits_on_owner,
-            },
-            Act::Resume { why, owner_wait: None } => service::Act::Resume { why },
-            Act::Resume {
-                why,
-                owner_wait: Some(pause),
-            } => service::Act::ResumeOwnerWait { pause: Seq(pause), why },
-            Act::WithdrawOwnerWait { pause, item } => service::Act::WithdrawOwnerWait {
-                pause: Seq(pause),
-                item: item.map(ItemNumber),
-            },
+            Act::Resume { why } => service::Act::Resume { why },
             Act::Cancel { why } => service::Act::Cancel { why },
-            Act::DeferOwnerWait { pause } => service::Act::DeferOwnerWait { pause: Seq(pause) },
-            Act::CancelOwnerWait { pause } => service::Act::CancelOwnerWait { pause: Seq(pause) },
             Act::Answer {
                 question,
                 version,
@@ -6480,9 +6444,6 @@ impl NewItem {
                     value: write.value,
                 })
                 .collect(),
-            why: self.why,
-            waits_for: self.waits_for.into_iter().map(ItemNumber).collect(),
-            waits_on_owner: self.waits_on_owner,
             follow: self.follow,
             under: self.under.into_iter().map(ItemNumber).collect(),
             root: self.root,
@@ -6490,14 +6451,13 @@ impl NewItem {
     }
 }
 
-impl PausedTogether {
-    /// The works paused in a batch as the driver counts them.
-    pub fn of(together: driver::PausedTogether) -> PausedTogether {
-        PausedTogether {
-            by_owner: together.by_owner as u64,
-            by_engine: together.by_engine as u64,
-            since: together.since().map(|since| since.0),
-        }
+impl RunningScope {
+    /// The running scope as the driver holds it.
+    pub fn of(driver: &Driver) -> RunningScope {
+        let open: Vec<u64> = driver.scope().iter().map(|item| item.0).collect();
+        let roots = driver.roots();
+        let whole = !roots.is_empty() && roots.iter().all(|root| driver.scope().contains(root));
+        RunningScope { open, whole }
     }
 }
 
@@ -6511,8 +6471,7 @@ impl Engine {
                 since: launched.at.0,
             }),
             slots: ProjectSlots::of(driver),
-            going: driver.works_going_on() as u64,
-            paused_together: PausedTogether::of(driver.paused_together()),
+            scope: RunningScope::of(driver),
             keep_warm: driver.keeping_warm(),
             architect_answers: driver.architect_answers(),
             stopping: driver.stopping().map(|stop| Stopping {
@@ -6597,12 +6556,19 @@ pub(crate) fn time(work: &Work, at: Seq) -> Result<u64, Broken> {
     (work.time_of(at).map(|time| time.0)).ok_or_else(|| Broken(format!("the entry at {} has no time", at.0)))
 }
 
-/// Who added the item of the work: who made the work's first pause, which the add writes; none where it was not kept.
+/// Who added the item of the work: who made its first moment, the add's; none where it was not kept.
 pub(crate) fn added_by(work: &Work) -> Option<work::Actor> {
-    // default: a work with no pause has no add to say who made; the add always writes one, so this is a work kept
-    // before pauses were told apart, whose maker was not kept either.
+    // default: a work with no moment has no add to say who made: one kept before moments were, whose maker was not
+    // kept either.
+    let first = work.moments.first()?;
+    actor_of(work, first.from)
+}
+
+/// The pause the work's add wrote, which keeps the reason the add gave: its first pause, where that is of the add's
+/// moment, the work's first. A work added since the running scope was added writes none.
+pub(crate) fn add_pause(work: &Work) -> Option<&decide::Pause> {
     let first = work.records.pauses.first()?;
-    actor_of(work, first.at)
+    (work.moments.partition_point(|moment| moment.from <= first.at) == 1).then_some(first)
 }
 
 /// Who did the thing a person's entry at this place belongs to: none where it was kept before who did it was kept.
@@ -7231,6 +7197,9 @@ pub(crate) struct EveryWork<'d> {
     pub(crate) at_once: &'d driver::AtOnce,
     pub(crate) outages: Outages,
     held: Holding<'d>,
+    /// The items as they stand among the others, read once for every item: an item's hold may come from the items
+    /// that depend on it.
+    standings: store::standing::Items<'d>,
 }
 
 impl<'d> EveryWork<'d> {
@@ -7240,6 +7209,7 @@ impl<'d> EveryWork<'d> {
         EveryWork {
             outages: Outages::of(at_once),
             held: Holding::of(driver),
+            standings: driver.standings(),
             at_once,
         }
     }
@@ -7721,8 +7691,6 @@ pub(crate) mod tests {
             by: Pauser::Owner,
             ran,
             why: None,
-            waits_for: Vec::new(),
-            open: Vec::new(),
             actor: None,
         };
         let nothing: Vec<Wait> = Vec::new();
@@ -7824,7 +7792,7 @@ pub(crate) mod tests {
     #[test]
     fn a_state_is_given_by_the_name_the_page_reads() {
         let said = |state: State| serde_json::to_value(state).expect("the state is given as JSON");
-        // Each of the twelve, as the page's `StateOf` names it.
+        // Each of the fourteen, as the page's `StateOf` names it.
         for (state, name) in [
             (State::Owner, "owner"),
             (State::Running, "running"),
@@ -7834,6 +7802,8 @@ pub(crate) mod tests {
             (State::Idle, "idle"),
             (State::Paused, "paused"),
             (State::NotStarted, "notStarted"),
+            (State::OnHold, "onHold"),
+            (State::OutOfScope, "outOfScope"),
             (State::Stuck, "stuck"),
             (State::Broken, "broken"),
             (State::Merged, "merged"),
@@ -8058,6 +8028,18 @@ pub(crate) mod tests {
 
     /// The same, the writer's file holding these lines besides.
     pub(crate) fn flow_with(own: &str) -> flow::Compiled {
+        flow_of(own, false)
+    }
+
+    /// The same, with the block of whether the item runs that every flow of the repository has, which holds back the
+    /// work's rounds while the item does not run.
+    pub(crate) fn scoped_flow() -> flow::Compiled {
+        flow_of("", true)
+    }
+
+    /// The writer and the merge, the writer's file holding these lines besides, and with the block of whether the
+    /// item runs where `scoped`.
+    fn flow_of(own: &str, scoped: bool) -> flow::Compiled {
         let text = r#"
             name = "small"
             order = ["write", "merge"]
@@ -8073,29 +8055,53 @@ pub(crate) mod tests {
         );
         let merge =
             "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+        let (waits, merge_act) = (flow::waits_file(), flow::act_file("merge"));
+        let mut files = vec![
+            (waits.as_str(), include_str!("../../../flow/agents/waits.toml")),
+            (merge_act.as_str(), include_str!("../../../flow/agents/acts/merge.toml")),
+            ("lines/main.toml", ""),
+            ("blocks/request.toml", "from = \"owner\"\n"),
+            ("blocks/text.toml", ""),
+            ("blocks/merged.toml", "shown = true\n"),
+        ];
+        if scoped {
+            files.push(("blocks/running.toml", RUNNING_BLOCK));
+        }
         let source = Source {
             flow: text.to_string(),
             cells: [("write", write.as_str()), ("merge", merge)]
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: test_support::texts(&[
-                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
-                (
-                    &flow::act_file("merge"),
-                    include_str!("../../../flow/agents/acts/merge.toml"),
-                ),
-                ("lines/main.toml", ""),
-                ("blocks/request.toml", "from = \"owner\"\n"),
-                ("blocks/text.toml", ""),
-                ("blocks/merged.toml", "shown = true\n"),
-            ]),
+            files: test_support::texts(&files),
         };
         let has = Has {
             acts: ["merge".to_string()].into(),
+            sources: scoped.then(|| driver::RUNNING.to_string()).into_iter().collect(),
             ..Has::default()
         };
         compile(&source, &has).expect("the definition compiles")
+    }
+
+    /// The block of whether the item runs, as the repository's file beside the flows declares it: its values, the one
+    /// that lets the work run its default, written by the engine's source of it, and what the engine writes with each.
+    const RUNNING_BLOCK: &str = "values = [\"running\", \"on_hold\", \"out\"]\ndefault = \"running\"\n\
+        from = \"running\"\nholds_rounds = true\nwrites = { running = \"The item runs.\", \
+        on_hold = \"On hold by {item}: {reason}\", out = \"The item is outside the running scope.\" }\n";
+
+    /// The engine's write of the block of whether the item runs, with this value and its words.
+    pub(crate) fn running_written(value: &str) -> engine::Event {
+        let content = match value {
+            driver::OUT => "The item is outside the running scope.",
+            _ => "The item runs.",
+        };
+        engine::Event::Wrote {
+            block: driver::RUNNING.into(),
+            by: Outsider::Outside,
+            content: content.to_string(),
+            matters: true,
+            value: Some(value.to_string()),
+        }
     }
 
     /// The item of one work and the work's head, on the flow of this name, as the store keeps them, for a [`Kept`] to
@@ -11142,28 +11148,22 @@ pub(crate) mod tests {
         }
     }
 
-    // The bar begins where the owner first let the work on, and draws each wait on the outside by its cause, live and as
-    // kept alike (principle state-from-records): the owner paused the work at once, a request was written at 1000, the
-    // owner let it on at 3000 while the agents' wait held its round back, and its round began at 9000 and ended at
-    // 12_000. A usage limit held the agents' rounds from 4000 to 6000 and no network from 7000 to 8000; between, the
-    // work waited for a slot. Fails where the bar begins at the round, or the time the work stood paused is drawn, or a
-    // cause is drawn as another or as a slot, or the live bar and the kept differ.
+    // The bar begins where the work first came to run, and draws each wait on the outside by its cause, live and as
+    // kept alike (principle state-from-records): the work was added outside the running scope, a request was written at
+    // 1000, the owner opened its item at 3000 while the agents' wait held its round back, and its round began at 9000
+    // and ended at 12_000. A usage limit held the agents' rounds from 4000 to 6000 and no network from 7000 to 8000;
+    // between, the work waited for a slot. Fails where the bar begins at the round, or the time the item stood outside
+    // the scope is drawn, or a cause is drawn as another or as a slot, or the live bar and the kept differ.
     #[test]
-    fn the_bar_begins_where_the_work_was_first_let_on_and_draws_each_wait_on_the_outside_by_its_cause() {
+    fn the_bar_begins_where_the_work_first_came_to_run_and_draws_each_wait_on_the_outside_by_its_cause() {
         use decide::run::Failure;
         use engine::{Effect, Event, Gate};
 
-        let flow = flow();
+        let flow = scoped_flow();
         let mut work = Work::default();
         let free = decide::Room::FREE;
-        let paused = Event::Paused {
-            by: decide::Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        };
-        engine::handle_held(&flow, &mut work, Time(0).into(), paused, free, Gate::Open).expect("the owner pauses it");
+        let out = running_written(driver::OUT);
+        engine::handle_held(&flow, &mut work, Time(0).into(), out, free, Gate::Open).expect("it is added out of scope");
         let wrote = Event::Wrote {
             block: "request".into(),
             by: Outsider::Person,
@@ -11173,8 +11173,9 @@ pub(crate) mod tests {
         };
         engine::handle_held(&flow, &mut work, Time(1000).into(), wrote, free, Gate::Open)
             .expect("the request is taken");
-        engine::handle_held(&flow, &mut work, Time(3000).into(), Event::Resumed, free, Gate::Agents)
-            .expect("it is let on");
+        let opened = running_written(driver::RUNNING_NOW);
+        engine::handle_held(&flow, &mut work, Time(3000).into(), opened, free, Gate::Agents)
+            .expect("its item is opened");
         let effects = engine::handle_held(&flow, &mut work, Time(9000).into(), Event::Look, free, Gate::Open)
             .expect("it is looked at");
         let run = effects
@@ -11564,7 +11565,6 @@ pub(crate) mod tests {
             };
             let others = Others {
                 waited_for: Vec::new(),
-                paused_for: Vec::new(),
                 lot: lot.to_vec(),
             };
             Now::of(stored.kept(&flow, &on, &work), decision, held, &outages, &[], &others)
@@ -11641,7 +11641,6 @@ pub(crate) mod tests {
         };
         let others = Others {
             waited_for: Vec::new(),
-            paused_for: Vec::new(),
             lot: Vec::new(),
         };
         let now = Now::of(stored.kept(&flow, &on, &work), &decision, None, &outages, &[], &others);
@@ -11678,7 +11677,6 @@ pub(crate) mod tests {
         };
         let others = Others {
             waited_for: Vec::new(),
-            paused_for: Vec::new(),
             lot: Vec::new(),
         };
         let limit = Decision::Wait {
@@ -11719,7 +11717,6 @@ pub(crate) mod tests {
         };
         let others = Others {
             waited_for: Vec::new(),
-            paused_for: Vec::new(),
             lot: Vec::new(),
         };
         let limit = Decision::Wait {
@@ -11787,7 +11784,6 @@ pub(crate) mod tests {
         };
         let others = Others {
             waited_for: Vec::new(),
-            paused_for: Vec::new(),
             lot: Vec::new(),
         };
         let kept = stored.kept(&flow, &on, &work);
@@ -11830,13 +11826,9 @@ pub(crate) mod tests {
     }
 
     /// A driver over a store in memory holding a home and, under it, a work of the plain writer that turns its project
-    /// ([`flow_with`]), added by the owner and not let on; with the work's number and the levels its rounds run at.
+    /// ([`flow_with`]), added by the owner, which the running scope does not hold, so that its first round begins as it
+    /// is added; with the work's number and the levels its rounds run at.
     fn held_work() -> (Driver, WorkNumber, Levels) {
-        held_work_by(&work::Actor::Owner)
-    }
-
-    /// [`held_work`], with the work added paused by this actor, so that the pause the add makes is this actor's.
-    fn held_work_by(by: &work::Actor) -> (Driver, WorkNumber, Levels) {
         let flow = flow_with("takes_turn = true\n");
         let store = store::Store::in_memory().expect("the store is made");
         let (mut driver, _) = Driver::open(
@@ -11855,7 +11847,6 @@ pub(crate) mod tests {
             default_level: "1".to_string(),
             project: "small".to_string(),
             flow: "home".to_string(),
-            why: Some("The work stands under it.".to_string()),
             root: true,
             ..driver::NewItem::default()
         };
@@ -11876,14 +11867,13 @@ pub(crate) mod tests {
                 content: "Please.".to_string(),
                 value: None,
             }],
-            why: None,
-            waits_for: Vec::new(),
             follow: false,
             under: vec![home],
             root: false,
-            waits_on_owner: false,
         };
-        let (_, number, _, _) = driver.add(Time(1000), new, by).expect("the item is added");
+        let (_, number, _, _) = driver
+            .add(Time(1000), new, &work::Actor::Owner)
+            .expect("the item is added");
         let levels = Levels::new(
             [service::Level {
                 name: "1".to_string(),
@@ -11897,76 +11887,15 @@ pub(crate) mod tests {
         (driver, number, levels)
     }
 
-    // The state of a paused work names the person who paused it as its summary does: both are read from the same
-    // pause, so the page and the command line cannot give two makers. Read for a work the owner, a session and the
-    // architect of a project each added paused, and with no maker the state leaves its `actor` out of the wire; a copy of
-    // the work whose pause has no acted entry names no one. Fails where the state names another person, or none where the
-    // summary names one, or where a maker is left in the wire of a state with none, or where a pause with no acted entry
-    // names someone.
+    // A state with no maker leaves its `actor` out of the wire, as the engine's pause, the only pause that holds a
+    // work, has none. Fails where a maker is left in the wire of a state with none.
     #[test]
-    fn a_paused_work_states_the_person_who_paused_it_as_its_summary_does() {
-        let architect: work::Actor = serde_json::from_value(serde_json::json!({
-            "Architect": { "project": "small", "work": 1, "run": 1, "call": 1 }
-        }))
-        .expect("the architect is an actor");
-        for by in [
-            work::Actor::Owner,
-            work::Actor::Session("architect".to_string()),
-            architect,
-        ] {
-            let (driver, number, levels) = held_work_by(&by);
-            let at_once = driver.at_once();
-            let kept = driver.work(number).expect("the work is held");
-            let view = driver.view_at(number, &at_once).expect("the work has a view");
-            let every = EveryWork::with(&driver, &at_once);
-            let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
-            assert_eq!(
-                read.paused_by,
-                Some(by.clone()),
-                "the summary names the maker that added the work paused"
-            );
-            assert!(
-                matches!(&read.now, Now::Paused { actor, .. } if *actor == read.paused_by),
-                "{:?} against {:?}",
-                read.now,
-                read.paused_by
-            );
-        }
-        // A person's pause whose acted entry is gone names no one, in the summary and in the state alike. The copy
-        // drops the entry that acted_for reads for the pause: the one kept under the key of the moment covering it.
-        let (driver, number, levels) = held_work_by(&work::Actor::Owner);
-        let mut changed = driver.work(number).expect("the work is held").work.clone();
-        let paused_at = decide::pause(&changed.records).expect("the work is paused").at;
-        assert!(
-            changed.acted_for(paused_at).is_some(),
-            "the pause has its acted entry before the copy drops it"
-        );
-        let after = changed.moments.partition_point(|moment| moment.from <= paused_at);
-        let covering = changed.moments.get(after - 1).expect("a moment covers the pause").from;
-        assert!(
-            changed.acted.remove(&covering).is_some(),
-            "the copy drops the pause's entry"
-        );
-        assert!(pause_actor(&changed).is_none(), "the copy's pause names no one");
-        let at_once = driver.at_once();
-        let kept = driver.work(number).expect("the work is held");
-        let copy = Kept { work: &changed, ..kept };
-        let view = driver.view_at(number, &at_once).expect("the work has a view");
-        let every = EveryWork::with(&driver, &at_once);
-        let read = Summary::of(copy, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
-        assert_eq!(read.paused_by, None, "the summary names no one");
-        assert!(
-            matches!(&read.now, Now::Paused { actor: None, .. }),
-            "{:?} names no one",
-            read.now
-        );
+    fn a_state_with_no_maker_leaves_its_actor_out_of_the_wire() {
         let bare = Now::Paused {
             at: "plan".to_string(),
-            by: Pauser::Owner,
+            by: Pauser::Engine,
             ran: true,
             why: None,
-            waits_for: Vec::new(),
-            open: Vec::new(),
             actor: None,
         };
         assert!(
@@ -11990,7 +11919,11 @@ pub(crate) mod tests {
         let before = WHOLE_READS.with(std::cell::Cell::get);
         let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before);
-        assert_eq!((read.spent, read.sent_back, read.from), (Spent::default(), 0, None));
+        // Of a flow the running scope does not hold, the work came to run as it was added.
+        assert_eq!(
+            (read.spent, read.sent_back, read.from),
+            (Spent::default(), 0, Some(1000))
+        );
         // The page's whole reading still passes over them, which the test sees.
         runs(kept, driver.tally(number).expect("the work has a tally")).expect("the runs are read");
         assert_eq!(WHOLE_READS.with(std::cell::Cell::get), before + 1);
@@ -12010,14 +11943,15 @@ pub(crate) mod tests {
         let every = EveryWork::with(&driver, &at_once);
         let read = Summary::of(kept, &view, &driver, &every, &levels, Time(2000)).expect("the summary is read");
         assert!(!matches!(read.now, Now::Broken { .. }), "{:?}", read.now);
-        // A work added and not let on has begun no round, which is its state.
-        assert!(matches!(read.now, Now::Paused { ran: false, .. }), "{:?}", read.now);
-        assert_eq!(read.state, State::NotStarted);
-        // The walk says a run is busy, and the records have no round of it: the state `Now::of` refuses.
+        // Of a flow the running scope does not hold, the work began its first round as it was added.
+        assert!(matches!(read.now, Now::Round { round: 1, .. }), "{:?}", read.now);
+        assert_eq!(read.state, State::Running);
+        // The walk says a run is busy, and the records have no round of it, a run that never began: the state `Now::of`
+        // refuses.
         let mut turned = view.clone();
         turned.decision = Decision::Busy {
             cell: "write".into(),
-            run: RunId(1),
+            run: RunId(2),
         };
         let broken = Summary::of(kept, &turned, &driver, &every, &levels, Time(2000))
             .expect("a state that cannot be worked out does not keep the summary from being given");

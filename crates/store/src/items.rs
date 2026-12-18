@@ -132,6 +132,13 @@ pub struct Item {
     /// The items it depends on, in the order of their numbers: those it was added depending on, with each it came to
     /// depend on since, but those it no longer depends on.
     pub depends_on: Vec<ItemNumber>,
+    /// The same items as [`Item::depends_on`], in their order: those it was added depending on in the order of their
+    /// numbers, each it came to depend on since after them, and each moved where an [`ItemChange::Order`] put it. The
+    /// first of them is the first to be done.
+    pub order: Vec<ItemNumber>,
+    /// Why it is on hold, where it is: the latest [`ItemChange::Hold`] made to it. An item only items on hold depend on
+    /// is on hold with them, which this does not say (`standing::hold_of`).
+    pub hold: Option<String>,
     /// The tags it carries, in the order of their names: those it was added with, with each it came to carry since,
     /// but those it no longer carries.
     pub tags: Vec<String>,
@@ -226,6 +233,23 @@ pub enum ItemChange {
     HoldsBeforeMerge(bool),
     /// Links the item to a failure of main, or clears its link.
     RepairsMain(Option<String>),
+    /// It is put on hold for this reason, or, with none, taken off hold: on hold, its work begins nothing new that is
+    /// not to finish a check and merge under way, and an item that only items on hold depend on is on hold with it.
+    Hold(Option<String>),
+    /// Of the items it depends on, this one moves to this place: the order of what an item depends on is the order in
+    /// which free slots go to their works.
+    Order { item: ItemNumber, to: Place },
+}
+
+/// Where an item is moved to among the items its parent depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Place {
+    /// Before all the others.
+    First,
+    /// After all the others.
+    Last,
+    /// Just before this one.
+    Before(ItemNumber),
 }
 
 impl Item {
@@ -238,6 +262,8 @@ impl Item {
             project: first.project.clone(),
             added,
             depends_on: first.depends_on.clone(),
+            order: first.depends_on.clone(),
+            hold: None,
             tags: first.tags.clone(),
             continues: first.continues.clone(),
             account: None,
@@ -291,9 +317,13 @@ impl Item {
             ItemChange::DependsOn(on) => {
                 if let Err(at) = self.depends_on.binary_search(on) {
                     self.depends_on.insert(at, *on);
+                    self.order.push(*on);
                 }
             }
-            ItemChange::NoLongerDependsOn(on) => self.depends_on.retain(|kept| kept != on),
+            ItemChange::NoLongerDependsOn(on) => {
+                self.depends_on.retain(|kept| kept != on);
+                self.order.retain(|kept| kept != on);
+            }
             // Which dependency on the other item is its main one the store keeps, with every dependency on it.
             ItemChange::Main(_) => {}
             ItemChange::Tagged(tag) => {
@@ -306,6 +336,29 @@ impl Item {
             ItemChange::Account(account) => self.account.clone_from(account),
             ItemChange::HoldsBeforeMerge(holds) => self.holds_before_merge = *holds,
             ItemChange::RepairsMain(failure) => self.repairs_main.clone_from(failure),
+            ItemChange::Hold(why) => self.hold.clone_from(why),
+            ItemChange::Order { item, to } => {
+                // An item it does not depend on, or one put before one it does not depend on, moves nothing: the driver
+                // refuses such a change before it is made. One put before itself stays where it is.
+                let Some(from) = self.order.iter().position(|kept| kept == item) else {
+                    return;
+                };
+                if let Place::Before(before) = to
+                    && (before == item || !self.order.contains(before))
+                {
+                    return;
+                }
+                self.order.remove(from);
+                let at = match to {
+                    Place::First => 0,
+                    Place::Last => self.order.len(),
+                    Place::Before(before) => match self.order.iter().position(|kept| kept == before) {
+                        Some(at) => at,
+                        None => return,
+                    },
+                };
+                self.order.insert(at, *item);
+            }
         }
     }
 
@@ -637,5 +690,91 @@ mod tests {
             item.changed(change(at, ItemChange::Title("Still an item".into())));
         }
         assert_eq!(reads(&item, Time(1_001)), before);
+    }
+
+    /// An item that depends on items 1 and 2 as it is added, at time 0, after these changes.
+    fn depending(changes: Vec<ItemChange>) -> Item {
+        let first = First {
+            title: "A parent".into(),
+            level: None,
+            project: None,
+            depends_on: vec![ItemNumber(1), ItemNumber(2)],
+            tags: Vec::new(),
+            continues: None,
+        };
+        let changes = (changes.into_iter().zip(1..))
+            .map(|(what, at)| Change {
+                at: Time(at),
+                what,
+                why: None,
+                by: None,
+            })
+            .collect();
+        Item::new(ItemNumber(9), Time(0), first, changes)
+    }
+
+    fn numbers(order: &[ItemNumber]) -> Vec<u64> {
+        order.iter().map(|n| n.0).collect()
+    }
+
+    #[test]
+    fn the_order_of_what_an_item_depends_on_follows_its_changes() {
+        // Added in the order of their numbers; a dependency made later comes last; one taken away leaves the order.
+        let item = depending(vec![
+            ItemChange::DependsOn(ItemNumber(5)),
+            ItemChange::DependsOn(ItemNumber(3)),
+            ItemChange::NoLongerDependsOn(ItemNumber(2)),
+        ]);
+        assert_eq!(numbers(&item.order), [1, 5, 3]);
+        assert_eq!(numbers(&item.depends_on), [1, 3, 5]);
+        // Moved before another, then to the end.
+        let item = depending(vec![
+            ItemChange::DependsOn(ItemNumber(3)),
+            ItemChange::Order {
+                item: ItemNumber(3),
+                to: Place::Before(ItemNumber(1)),
+            },
+        ]);
+        assert_eq!(numbers(&item.order), [3, 1, 2]);
+        let item = depending(vec![ItemChange::Order {
+            item: ItemNumber(1),
+            to: Place::Last,
+        }]);
+        assert_eq!(numbers(&item.order), [2, 1]);
+        let item = depending(vec![
+            ItemChange::DependsOn(ItemNumber(3)),
+            ItemChange::Order {
+                item: ItemNumber(3),
+                to: Place::First,
+            },
+        ]);
+        assert_eq!(numbers(&item.order), [3, 1, 2]);
+        // Moving an item it does not depend on, or before one it does not depend on, moves nothing.
+        let item = depending(vec![
+            ItemChange::Order {
+                item: ItemNumber(7),
+                to: Place::Before(ItemNumber(1)),
+            },
+            ItemChange::Order {
+                item: ItemNumber(2),
+                to: Place::Before(ItemNumber(7)),
+            },
+        ]);
+        assert_eq!(numbers(&item.order), [1, 2]);
+        // An item depended on again after it was taken away comes last.
+        let item = depending(vec![
+            ItemChange::NoLongerDependsOn(ItemNumber(1)),
+            ItemChange::DependsOn(ItemNumber(1)),
+        ]);
+        assert_eq!(numbers(&item.order), [2, 1]);
+    }
+
+    #[test]
+    fn an_items_hold_is_its_latest() {
+        assert_eq!(depending(Vec::new()).hold, None);
+        let held = depending(vec![ItemChange::Hold(Some("Not before the release".into()))]);
+        assert_eq!(held.hold.as_deref(), Some("Not before the release"));
+        let lifted = depending(vec![ItemChange::Hold(Some("Later".into())), ItemChange::Hold(None)]);
+        assert_eq!(lifted.hold, None);
     }
 }

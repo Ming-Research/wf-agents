@@ -1,8 +1,6 @@
 //! What the calls of an agent's round have come to so far is told to the loop while the round runs, and let go of when
 //! it ends.
 
-use service::Act;
-
 use crate::real::{Fake, Real, ended};
 
 // The fake's plan makes one call to Opus 5.5 of 100 tokens sent and 1,000 read from the cache, prints its result, and
@@ -17,7 +15,7 @@ async fn what_the_calls_of_a_round_have_come_to_is_told_while_it_runs_and_let_go
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| {
         (real.service.driver().rounds_come_to().iter())
             .any(|(_, _, _, going)| going.cost.is_some_and(|cost| cost.value > 0.0))

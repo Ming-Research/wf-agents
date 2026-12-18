@@ -2,10 +2,7 @@
 # entry even if an earlier entry had the same words. The entries reach the architect's next round.
 #
 # The engine works out, as each of its calls that keeps something ends, what the architect watches of the project's
-# other works and its main. It keeps the entries with the call that caused them. A reopening after the project
-# fills can share a pending slot notice for no candidate its last notice lacked and no more usable slots. If a round
-# has received the notice, the engine keeps the reopening with it across restarts and writes a follow-up with
-# acknowledgment if the opportunity still stands.
+# other works and its main. It keeps the entries with the call that caused them.
 # Only written entries count toward the batch, whose wait starts when its earliest entry is written.
 #
 # The next call tells the architect about nightly readings and observations added between calls. On startup the
@@ -25,9 +22,9 @@ records_entries = true
 # items, with `between` between two; `{why}` the first words of the reason given; `{question}` and `{version}` the
 # question's name and version; `{words}` the first words of the observation; `{observation}` and `{said}` an observation
 # by its number, and its title; `{what}` one of the words for what of a round went past its line below; `{other}` and
-# `{project}` the item of another project and that project; `{count}` how many items could start, and `{item}` the first
-# of them. Where a reason was given, `because` follows the sentence. `not_found` stands where the records do not give a
-# part of an entry.
+# `{project}` the item of another project and that project; `{holds}` each item put on hold itself, in the project's
+# order, told in `on_hold`, and in `with_it` the `{items}` on hold with it. Where a reason was given, `because` follows
+# the sentence. `not_found` stands where the records do not give a part of an entry.
 [writes]
 main_red = "Main of the project went red: {failing} failed on its head."
 main_green = "Main of the project is no longer red: no test, check or full workflow of its checks fails on its head."
@@ -37,7 +34,6 @@ nightly_unreadable = "GitHub refused to give the runs of the nightly workflow {w
 ended = "{item} ended: its cell {cell} finished."
 merged_outside = "{item} was ended as merged outside the engine, by pull request {pull}, by {who}."
 cancelled = "{item} was cancelled by {who}."
-pause_over = "Every item the pause of {item} waited for has merged or was cancelled: {items}."
 held = "The engine paused {item}: {why}"
 at_limit = "{item} waits at the limit of {cell}."
 stuck = "{item} is stuck: no cell of its flow will write what it waits for."
@@ -51,7 +47,9 @@ past_cost = "what it cost"
 past_time = "how long it took"
 past_both = "what it cost and how long it took"
 cancelled_elsewhere = "{other} of the project {project}, which {item} depends on, was cancelled by {who}."
-slot_free = "The project has a free slot and {count} of its items could start, including {item}."
+holds = "Items of the project are on hold; look again at whether each should stay so, as the policy stands: {holds}"
+on_hold = "{item} was put on hold by {who}."
+with_it = " On hold with it, as only items on hold depend on them: {items}."
 owner = "the owner"
 session = "the session {name}"
 architect = "the architect of {project}"

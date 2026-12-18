@@ -275,6 +275,10 @@ pub struct FlowFile {
     /// item at a root.
     #[serde(default)]
     pub root: bool,
+    /// How many hours apart the engine tells a work of the flow that keeps what happened in its project which items of
+    /// the project are on hold, counted from the latest policy the work adopted (decision
+    /// `the-architect-looks-at-the-holds-again`). None where the flow says none, and no such entry is written.
+    pub holds_review_hours: Option<i64>,
 }
 
 /// A part the page shows of every work, whatever its flow, that an item's card may name beside the flow's data: the
@@ -449,6 +453,10 @@ pub struct BlockDef {
     /// Of a block a source outside the work writes, that a new version of it stops a round under way of an act of the
     /// engine's at a cell it is new to, or at a cell after one it is new to, so that the act begins again on it.
     pub stops_acts: bool,
+    /// Of a choice a source outside the work writes, that while its latest value is not its default the work begins no
+    /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but to answer
+    /// a note or the owner's words to a cell that has run.
+    pub holds_rounds: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
     pub with_nothing_but: BTreeMap<String, Vec<String>>,
@@ -551,6 +559,11 @@ pub struct BlockFile {
     /// the act was doing was for what the version before said.
     #[serde(default)]
     pub stops_acts: bool,
+    /// Of a choice a source outside the work writes, that while its latest value is not its default the work begins no
+    /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but to answer
+    /// a note or the owner's words to a cell that has run: as the item's hold and the running scope hold a work back.
+    #[serde(default)]
+    pub holds_rounds: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write, its questions and its words among them; none where it says none.
     #[serde(default)]
@@ -667,6 +680,7 @@ impl From<BlockFile> for BlockDef {
             names_item: block.names_item,
             most_lines: block.most_lines,
             stops_acts: block.stops_acts,
+            holds_rounds: block.holds_rounds,
             with_nothing_but: block.with_nothing_but,
             names_tree_entries: block.names_tree_entries,
             holds_test_results: block.holds_test_results,

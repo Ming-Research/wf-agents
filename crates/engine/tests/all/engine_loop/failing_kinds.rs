@@ -104,8 +104,8 @@ fn the_failures_in_passing_before_the_round_under_way_are_read_from_the_works_re
 }
 
 // The failures in a row are counted from the owner's last letting-on of a pause of the work's own: a pause of every work
-// written in a batch and let on again, as at a restart and Start all, leaves them counted. Fails where such a letting-on
-// counts: the next failure then waits as the first of a row, and the work is not paused.
+// written in a batch and let on again, as records kept from a restart and Start all hold, leaves them counted. Fails
+// where such a letting-on counts: the next failure then waits as the first of a row, and the work is not paused.
 #[test]
 fn a_pause_written_in_a_batch_and_let_on_leaves_the_failures_in_passing_counted() {
     let (mut w, write, _) = W::requested();
@@ -113,14 +113,19 @@ fn a_pause_written_in_a_batch_and_let_on_leaves_the_failures_in_passing_counted(
         let (call, ..) = wait_of(&w.on(failed_as(write, Failure::Passing)));
         assert_eq!(w.done(call), vec![round_effect(write, "write", n + 1, Given::Task)]);
     }
-    w.on(Event::Paused {
-        by: Pauser::Engine,
-        why: Some("The engine paused every work.".to_string()),
-        waits_for: Vec::new(),
-        batch: Some(1),
-        waits_on_owner: false,
-    });
-    w.on(Event::Resumed);
+    // A pause of a batch holds nothing now, so the engine takes no letting on of it: both are written as kept.
+    for (paused, by, batch) in [(true, Pauser::Engine, Some(1)), (false, Pauser::Person, None)] {
+        let at = w.work.tick();
+        w.work.records.push_pauses(decide::Pause {
+            paused,
+            at,
+            by,
+            why: paused.then(|| "The engine paused every work.".to_string()),
+            waits_for: Vec::new(),
+            batch,
+            waits_on_owner: false,
+        });
+    }
     assert_eq!(w.on(failed_as(write, Failure::Passing)), vec![]);
     let pause = decide::pause(&w.work.records).expect("the work is paused");
     assert!(pause.batch.is_none(), "{pause:?}");
@@ -367,7 +372,6 @@ fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_f
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     // A note to the writer is answered while the work is paused.
     let (effects, _) = w.person_writes("opinions");
@@ -378,7 +382,6 @@ fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_f
         why: Some("over its budget".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     let (call, ..) = wait_of(&w.on(failed_as(note, Failure::Passing)));
     assert_eq!(

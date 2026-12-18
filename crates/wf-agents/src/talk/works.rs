@@ -6,8 +6,8 @@ use flow::agents::sentence;
 use hyper::Method;
 use web::record::{Entry, RecordPart};
 use web::works::{
-    Act, Back, Block, CellState, Dependency, Earlier, Ends, FirstItem, Halt, Message, Now, Pauser, QuestionPage,
-    Region, Run, Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
+    Act, Back, Block, CellState, Dependency, Earlier, Ends, FirstItem, Halt, Message, Now, QuestionPage, Region, Run,
+    Said, SessionWhy, SpokenTo, Step, StepsPart, VersionPage, Warned, WorkPage, Writer,
 };
 
 use super::present;
@@ -398,11 +398,8 @@ fn done(work: u64, act: &Act, said: Option<&Said>) -> String {
         } => format!("Work {work} can deliver input {version} from {sender} to {recipient}."),
         Act::LetGo { cell } => format!("Cell {cell} of work {work} goes on."),
         Act::GoOn { halt } => format!("The run of work {work} whose halt {halt} was at its limit goes on."),
-        Act::Pause { .. } => format!("Work {work} is paused."),
         Act::Resume { .. } => format!("Work {work} goes on."),
-        Act::WithdrawOwnerWait { .. } => format!("Withdrew the owner wait. Work {work} stays paused."),
-        Act::DeferOwnerWait { .. } => format!("Work {work} stays paused."),
-        Act::Cancel { .. } | Act::CancelOwnerWait { .. } => format!("Work {work} is cancelled."),
+        Act::Cancel { .. } => format!("Work {work} is cancelled."),
         Act::Answer {
             question,
             version,
@@ -542,12 +539,13 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
             summary.flow
         ),
         format!("Now: {}", sentence(&now_words)),
+        // Only the engine's pause holds a work (`decide::pause`): a person's, kept from before, is said in the history.
         format!(
             "Paused: {}.",
-            match summary.paused {
-                Some(Pauser::Owner) => format!("by {}", who(summary.paused_by.as_ref())),
-                Some(Pauser::Engine) => "by the engine".to_string(),
-                None => "no".to_string(),
+            if summary.paused.is_some() {
+                "by the engine"
+            } else {
+                "no"
             }
         ),
         format!(
@@ -593,11 +591,7 @@ fn show_as(page: &WorkPage, record: &RecordPart, now: u64, fit: Fit) -> String {
             earlier.before
         ));
     }
-    lines.extend(
-        history_entries(record, fit, held_by(summary, record).as_ref())
-            .into_iter()
-            .flatten(),
-    );
+    lines.extend(history_entries(record, fit).into_iter().flatten());
     lines.push("Cells:".to_string());
     for cell in &summary.cells {
         // default: a cell with no open run leaves out `in run N`.
@@ -810,14 +804,7 @@ fn waits_said(summary: &web::works::Summary, fit: Fit) -> Vec<String> {
         let said = said.trim_start();
         // default: a reason of one line has no lines after it.
         let (first, rest) = said.split_once('\n').unwrap_or((said, ""));
-        let reference = match wait.ends {
-            Ends::OwnerPause { pause, .. } => format!(
-                " ({})",
-                driver::owner::OwnerPauseRef::new(store::ItemNumber(summary.item), pause)
-            ),
-            _ => String::new(),
-        };
-        lines.push(format!("  {}{reference}: {first}", wait.key));
+        lines.push(format!("  {}: {first}", wait.key));
         lines.extend(rest.lines().map(|line| format!("    {line}")));
     }
     lines
@@ -883,40 +870,10 @@ fn because(why: Option<&str>, fit: Fit) -> String {
     why.map_or_else(String::new, |why| format!(", because {}", fit.quoted(why)))
 }
 
-/// The pause of a person that holds a work now, as a step of its item's record page, which `show` says already: who
-/// made it under `Paused`, and, where the work is stopped, why under `Now`.
-struct Held {
-    /// The place of the step in the work's records.
-    at: u64,
-    /// Whether `Now` gives its reason.
-    why_above: bool,
-}
-
-/// The step of the record page that is the pause holding the work now, where a person's pause does: the latest pause or
-/// let-on of a person the page holds, when it is a pause.
-fn held_by(summary: &web::works::Summary, record: &RecordPart) -> Option<Held> {
-    if summary.paused != Some(Pauser::Owner) {
-        return None;
-    }
-    let mut held = None;
-    for entry in record.in_order() {
-        match entry {
-            Entry::Step(Step::Paused { at, .. }) => held = Some(*at),
-            Entry::Step(Step::Resumed { .. }) => held = None,
-            _ => {}
-        }
-    }
-    held.map(|at| Held {
-        at,
-        why_above: matches!(summary.now, Now::Paused { by: Pauser::Owner, .. }),
-    })
-}
-
 /// What happened to a work's item since it was added, as a page of its record holds it ([`RecordPart`]): the changes
 /// made to it, and what a person did to its work, each at its time and by whom, in the order they happened, each its
-/// lines, each free text as `fit` gives it; the pause that `held` says `show` has said already, only when it was made.
-/// The adding is said by the item's own line ([`added`]).
-fn history_entries(record: &RecordPart, fit: Fit, held: Option<&Held>) -> Vec<Vec<String>> {
+/// lines, each free text as `fit` gives it. The adding is said by the item's own line ([`added`]).
+fn history_entries(record: &RecordPart, fit: Fit) -> Vec<Vec<String>> {
     let mut happened = Vec::new();
     for entry in record.in_order() {
         let line = match entry {
@@ -958,22 +915,10 @@ fn history_entries(record: &RecordPart, fit: Fit, held: Option<&Held>) -> Vec<Ve
                     who(actor.as_ref()),
                     fit.quoted(why)
                 ),
-                Step::Paused {
-                    at, time, why, actor, ..
-                } => match held.filter(|held| held.at == *at) {
-                    Some(held) => {
-                        let why = if held.why_above {
-                            String::new()
-                        } else {
-                            because(why.as_deref(), fit)
-                        };
-                        format!("  {}: paused, the pause that holds the work now{why}", utc(*time))
-                    }
-                    None => {
-                        let why = because(why.as_deref(), fit);
-                        format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref()))
-                    }
-                },
+                Step::Paused { time, why, actor, .. } => {
+                    let why = because(why.as_deref(), fit);
+                    format!("  {}: paused, by {}{why}", utc(*time), who(actor.as_ref()))
+                }
                 Step::OwnerWaitWithdrawn {
                     time,
                     actor,
@@ -1063,7 +1008,7 @@ fn show_record(number: u64, record: &RecordPart, before: Option<u64>) -> String 
         Some(before) => format!(" before {}", utc(before)),
         None => String::new(),
     };
-    let entries = history_entries(record, Fit::Within(number), None);
+    let entries = history_entries(record, Fit::Within(number));
     // default: a page that reaches the adding has none before it.
     let earlier = record.earlier.map_or(0, |earlier| earlier.entries.saturating_sub(1));
     if entries.is_empty() && earlier == 0 {
@@ -1393,7 +1338,7 @@ fn past_of(run: &Run) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use web::works::{Continues, ItemChanged, Waited};
+    use web::works::{Continues, ItemChanged, Pauser, Waited};
 
     /// What happened to the item of work 1 given alone, the latest first, as a page of its record holds it.
     fn history_said(record: &RecordPart) -> String {
@@ -1426,17 +1371,12 @@ mod tests {
         assert!(!said(None).contains("Reason for the pause"));
     }
 
+    // A person's pause kept from before the item's hold, which holds nothing now, is said in the item's history with
+    // who made it and its reason. Fails where the history drops the maker or the reason of a pause of the past.
     #[test]
-    fn show_names_a_pauser_once() {
-        let mut page = work(0, 0, 0, 0, 0);
+    fn the_history_says_who_made_a_pause_of_the_past_and_why() {
         let actor = service::Actor::Session("assistant".to_string());
         let why = "Wait for the review.\nThe review covers both changes.";
-        page.summary.paused = Some(Pauser::Owner);
-        page.summary.paused_by = Some(actor.clone());
-        page.summary.now = paused_for(Some(why));
-        if let Now::Paused { actor: now_actor, .. } = &mut page.summary.now {
-            *now_actor = Some(actor.clone());
-        }
         let records = record(
             0,
             &[Step::Paused {
@@ -1448,80 +1388,9 @@ mod tests {
             }],
             SHOWN,
         );
-        let said = show(&page, &records, 18);
-        assert_eq!(said.matches("the session assistant").count(), 1, "{said}");
-        assert_eq!(said.matches("Wait for the review.").count(), 1, "{said}");
-        assert!(said.contains("The review covers both changes."), "{said}");
         let history = history_said(&records);
         assert!(history.contains("paused, by the session assistant"), "{history}");
         assert!(history.contains("The review covers both changes."), "{history}");
-    }
-
-    // A pause that holds a work under way, which `Now` does not say, is named once and its reason given once: the pause's
-    // own line of the history says when it was made and that it is the one in force, and leaves who and why where `show`
-    // says them. A pause the work was let on from, and one that is not the latest, are said whole. Fails where the
-    // history names the pauser or the reason again, or says nothing of the reason where `Now` does not give it.
-    #[test]
-    fn show_says_the_pause_in_force_once_in_the_history_whether_or_not_now_gives_its_reason() {
-        let actor = service::Actor::Session("assistant".to_string());
-        let paused = |at, time, why: &str| Step::Paused {
-            at,
-            time,
-            by: Pauser::Owner,
-            why: Some(why.to_string()),
-            actor: Some(actor.clone()),
-        };
-        let mut page = work(0, 0, 0, 0, 0);
-        page.summary.paused = Some(Pauser::Owner);
-        page.summary.paused_by = Some(actor.clone());
-        let records = record(
-            0,
-            &[
-                paused(3, 18, "Hold for the old review."),
-                Step::Resumed {
-                    at: 4,
-                    time: 19,
-                    actor: Some(service::Actor::Owner),
-                    why: None,
-                },
-                paused(5, 20, "Hold for the new review."),
-            ],
-            SHOWN,
-        );
-        // A round of the work is under way: `Now` says no reason, so the history says it, and who is said under `Paused`.
-        page.summary.now = Now::Round {
-            cell: "plan".to_string(),
-            run: 1,
-            round: 1,
-            since: 1,
-            at: None,
-            queued_for: None,
-        };
-        let said = show(&page, &records, 20);
-        assert_eq!(said.matches("the session assistant").count(), 2, "{said}");
-        assert_eq!(said.matches("Hold for the new review.").count(), 1, "{said}");
-        assert!(
-            said.contains(&format!(
-                "{}: paused, the pause that holds the work now, because",
-                utc(20)
-            )),
-            "{said}"
-        );
-        // The pause the work was let on from is a past one and is said whole, who and why.
-        assert!(
-            said.contains(&format!(
-                "{}: paused, by the session assistant, because \"Hold for the old review.\"",
-                utc(18)
-            )),
-            "{said}"
-        );
-        // Let on after the pause, no pause is in force and every line is said whole.
-        let mut after = records;
-        after.steps.pop();
-        page.summary.paused = None;
-        let said = show(&page, &after, 20);
-        assert_eq!(said.matches("the session assistant").count(), 1, "{said}");
-        assert!(!said.contains("the pause that holds the work now"), "{said}");
     }
 
     #[test]
@@ -1547,14 +1416,9 @@ mod tests {
         };
         page.summary.waits = serde_json::from_value(serde_json::json!([
             { "key": "answer-hold_before_merge", "why": "May it merge?", "ends": { "kind": "answer", "question": "hold_before_merge", "version": 1 } },
-            { "key": "answer-approach", "why": "Which approach?", "architect": "trial", "ends": { "kind": "answer", "question": "approach", "version": 1 } },
-            { "key": "owner-decides", "why": "Choose a design.", "architect": "trial", "ends": { "kind": "ownerPause", "pause": 17 } }
+            { "key": "answer-approach", "why": "Which approach?", "architect": "trial", "ends": { "kind": "answer", "question": "approach", "version": 1 } }
         ])).unwrap();
         let said = show(&page, &record(0, &[], SHOWN), 0);
-        assert!(
-            said.contains("Choose a design. Waiting for the owner. The architect of trial can withdraw this wait."),
-            "{said}"
-        );
         assert!(said.contains("May it merge? Waiting for the owner."), "{said}");
         assert!(
             said.contains("Which approach? Waiting for the owner or the architect of trial."),

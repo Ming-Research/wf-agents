@@ -1,7 +1,9 @@
-//! A pause holds back what would begin a round, and nothing else.
+//! A work whose item is out of the running scope, or that the engine paused, begins no round, and holds back nothing
+//! else: a round under way ends, and the calls it asked are made.
 
-use decide::{Decision, HaltId, RunId, Seq};
-use service::{Act, Actor, Message};
+use decide::{Decision, HaltId, Pauser, RunId, Seq};
+use engine::Event;
+use service::{Act, Actor, Message, ScopeAct};
 use store::WorkNumber;
 use tokio::sync::oneshot;
 use work::Acted;
@@ -9,10 +11,10 @@ use work::Acted;
 use crate::works::Trial;
 
 #[tokio::test(start_paused = true)]
-async fn a_pause_lets_the_round_under_way_end_and_its_calls_be_made_and_holds_the_next() {
+async fn a_close_lets_the_round_under_way_end_and_its_calls_be_made_and_holds_the_next() {
     let mut trial = Trial::open();
-    let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    let (item, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial
@@ -22,52 +24,45 @@ async fn a_pause_lets_the_round_under_way_end_and_its_calls_be_made_and_holds_th
         )
         .await;
 
-    trial
-        .act(
-            work,
-            Act::Pause {
-                why: None,
-                waits_for: Vec::new(),
-                waits_on_owner: false,
-            },
-        )
-        .unwrap();
-    // The build's round ends while the work is paused, and the CI it asks for is run.
+    trial.scope(ScopeAct::Close(item));
+    // The build's round ends while the work's item is out of the scope, and the CI it asks for is run.
     trial.step().await.unwrap();
     assert!(matches!(trial.decision(work), Decision::Wait { at, .. } if at.as_str() == "build"));
     trial.step().await.unwrap();
     // Entering it again for the result is held: nothing more comes.
-    assert!(matches!(trial.decision(work), Decision::Paused { .. }));
+    assert!(matches!(trial.decision(work), Decision::Stopped { .. }));
     assert!(trial.step().await.is_none());
     let runs = trial.work(work).records.started.len();
 
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert_eq!(trial.work(work).records.started.len(), runs + 1);
     assert!(matches!(trial.decision(work), Decision::Busy { cell, .. } if cell.as_str() == "build"));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_paused_work_begins_no_run() {
+async fn a_work_out_of_the_running_scope_begins_no_run() {
     let mut trial = Trial::open();
-    let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    let (item, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
-    trial
-        .act(
-            work,
-            Act::Pause {
-                why: None,
-                waits_for: Vec::new(),
-                waits_on_owner: false,
-            },
-        )
-        .unwrap();
+    trial.scope(ScopeAct::Close(item));
     // The plan's run, let go on, has its round end and finishes; the build does not begin.
     trial.step().await.unwrap();
     assert_eq!(trial.finished(work), ["plan"]);
-    assert!(matches!(trial.decision(work), Decision::Paused { .. }));
+    assert!(matches!(trial.decision(work), Decision::Stopped { .. }));
     assert!(trial.step().await.is_none());
+}
+
+/// The engine pauses the work, as a carrier says it does where a round took the work over what it may spend.
+fn engine_pauses(trial: &mut Trial, work: WorkNumber) {
+    let event = Event::Paused {
+        by: Pauser::Engine,
+        why: Some("The round spent more than it may.".to_string()),
+        waits_for: Vec::new(),
+        batch: None,
+    };
+    trial.take(Message::Happened { work, event });
 }
 
 /// The place of the work's latest letting on.
@@ -87,21 +82,14 @@ fn latest_let_on(trial: &Trial, work: WorkNumber) -> Seq {
 async fn a_letting_on_keeps_its_reason_and_the_architect_who_let_the_work_on() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    engine_pauses(&mut trial, work);
     trial
         .act(work, Act::Resume { why: None })
         .expect("the owner lets it on");
     let owners = latest_let_on(&trial, work);
     assert_eq!(trial.work(work).acted_for(owners), Some(&Acted::by(Actor::Owner)));
-    trial
-        .act(
-            work,
-            Act::Pause {
-                why: None,
-                waits_for: Vec::new(),
-                waits_on_owner: false,
-            },
-        )
-        .expect("the owner pauses it");
+    engine_pauses(&mut trial, work);
 
     let architect = Actor::Architect {
         project: "trial".to_string(),
@@ -134,38 +122,4 @@ async fn a_letting_on_keeps_its_reason_and_the_architect_who_let_the_work_on() {
     let read = trial.work(work);
     assert_eq!(read.acted_for(architects), Some(&kept), "as the store keeps it");
     assert_eq!(read.acted_for(owners), Some(&Acted::by(Actor::Owner)));
-}
-
-// A pause a person makes for the owner to decide is kept as one, with the reason that says what, and one that says
-// nothing of what is to be decided is refused with the work as it was. Fails where the mark is dropped on the way to the
-// records, or a pause for the owner with no reason is taken.
-#[tokio::test(start_paused = true)]
-async fn a_pause_that_waits_on_the_owner_is_kept_as_one_with_its_reason_and_one_with_none_is_refused() {
-    let mut trial = Trial::open();
-    let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
-    let pauses = trial.work(work).records.pauses.len();
-    let refused = trial.act(
-        work,
-        Act::Pause {
-            why: None,
-            waits_for: Vec::new(),
-            waits_on_owner: true,
-        },
-    );
-    assert!(refused.is_err(), "a pause for the owner says what they are to decide");
-    assert_eq!(trial.work(work).records.pauses.len(), pauses);
-    trial
-        .act(
-            work,
-            Act::Pause {
-                why: Some("Which model runs the check?".to_string()),
-                waits_for: Vec::new(),
-                waits_on_owner: true,
-            },
-        )
-        .unwrap();
-    let kept = trial.work(work);
-    let held = decide::owner_hold(&kept.records).expect("the pause waits on the owner");
-    assert_eq!(held.why.as_deref(), Some("Which model runs the check?"));
 }

@@ -35,6 +35,8 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
         continues: None,
         account: None,
         holds_before_merge: false,
+        order: depends_on.to_vec(),
+        hold: None,
         work: Summary {
             number,
             item: number,
@@ -44,7 +46,6 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
             added: 0,
             paused: None,
             paused_by: None,
-            batch: None,
             state: if merged { State::Merged } else { State::Stuck },
             now: if merged {
                 Now::Merged { time: None }
@@ -91,7 +92,6 @@ pub(super) fn items(items: Vec<Item>) -> Items {
     Items {
         items,
         outage: None,
-        waits: Vec::new(),
         runouts: Vec::new(),
     }
 }
@@ -103,8 +103,6 @@ pub(super) fn paused_for(why: Option<&str>) -> Now {
         by: Pauser::Owner,
         ran: false,
         why: why.map(str::to_string),
-        waits_for: vec![12],
-        open: Vec::new(),
         actor: Some(service::Actor::Owner),
     }
 }
@@ -253,8 +251,6 @@ pub(super) fn texted() -> Vec<Texted> {
             by: Pauser::Engine,
             ran: true,
             why: Some(text.to_string()),
-            waits_for: Vec::new(),
-            open: Vec::new(),
             actor: None,
         }),
         ("the owner's pause reason", |text| Now::Paused {
@@ -262,8 +258,6 @@ pub(super) fn texted() -> Vec<Texted> {
             by: Pauser::Owner,
             ran: true,
             why: Some(text.to_string()),
-            waits_for: Vec::new(),
-            open: Vec::new(),
             actor: Some(service::Actor::Owner),
         }),
         ("a wait on the outside", |text| Now::Waits {

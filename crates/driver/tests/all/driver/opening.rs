@@ -117,7 +117,7 @@ fn a_store_holding_an_item_with_two_works_is_refused() {
 fn reader(takes_slot: bool) -> H {
     let flow = compiled(
         "name = 'reader'\norder = ['read']\n[limits]\nruns = 2\nreturns = 2\ncalls = 3\nleaves = 3",
-        &[("lines/main.toml", ""), START_BLOCK],
+        &[("lines/main.toml", ""), START_BLOCK, RUNNING_BLOCK],
         &[(
             "read",
             &format!(
@@ -144,16 +144,7 @@ fn paused_with_read_results(takes_slot: bool) -> (H, WorkNumber, Vec<Todo>) {
     let (_, work) = h.add(new_item("two reads", &[], "reader"));
     h.let_on(work);
     let calls = h.returns(work, Came::asks(vec![tool("look"), tool("query")]));
-    h.on(
-        work,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
+    h.on(work, engine_pause("A round of it failed."));
 
     assert!(h.answer(work, read_halt(&calls[0])).is_empty());
     assert!(h.answer(work, read_halt(&calls[1])).is_empty());
@@ -288,7 +279,7 @@ fn a_restart_holds_outstanding_reads_until_the_work_is_let_on() {
     let (mut h, work, reads) = paused_with_read_results(false);
     assert!(h.reopen().is_empty());
     assert_eq!(h.let_on(work), reads);
-    assert!(h.reopen().is_empty(), "the new process pauses the work");
+    assert!(h.reopen().is_empty(), "the new process closes the running scope");
     assert!(h.outstanding.is_empty(), "the old dispatches ended with the process");
     assert_check_fails("the store does not justify reissuing", || h.given_at_opening(&reads));
     assert_eq!(h.let_on(work), reads);
@@ -311,19 +302,7 @@ fn a_pause_does_not_hide_a_missing_outstanding_read() {
     let (mut h, work, reads) = paused_with_read_results(false);
     assert!(h.reopen().is_empty());
     assert_eq!(h.let_on(work), reads);
-    assert!(
-        h.on(
-            work,
-            Event::Paused {
-                by: Pauser::Person,
-                why: None,
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: false,
-            },
-        )
-        .is_empty()
-    );
+    assert!(h.on(work, engine_pause("A round of it failed."),).is_empty());
     assert_eq!(h.outstanding, reads);
     assert!(h.d().pending().is_empty(), "no recorded round needs redelivery");
 
@@ -353,7 +332,11 @@ fn opening_reissues_reads_before_the_first_round_takes_a_slot() {
         .expect("the receiving run was started")
         .run;
     assert_eq!(stored.records.rounds_of(run).0, 0);
-    assert_eq!(h.d().slots()[PROJECT].taken, 0, "no round has taken a slot yet");
+    assert_eq!(
+        h.d().slots()[PROJECT].taken,
+        1,
+        "the work, which has begun, is given its slot as it goes on, before its round"
+    );
 }
 
 #[test]
@@ -588,39 +571,37 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     assert_eq!(got, expected, "{pending:?}");
     let todos = h.reopen();
     assert_eq!(todos, pending);
-    // Works were going on: the driver paused each as it opened, in one batch, and holds otherwise nothing: of the
-    // works, the three going on grew by their pauses, and the file by those, the batch, the moments of the works and the
-    // launch of the engine that opened. The cancelled work, whose round is being stopped, has nothing to hold back and
-    // is not paused.
-    assert_eq!(h.d().paused_together().by_engine, 3);
-    assert_eq!(h.d().paused_together().engine_since, Some(Time(h.clock)));
+    // Items were open: the driver closed the running scope as it opened, and holds otherwise nothing: no work is paused,
+    // each work not ended says its item is outside the scope, and the file grew by the scope's close, those writes, the
+    // slots it took back, the moments of the works and the launch of the engine that opened.
+    assert!(h.d().scope().is_empty());
     let after = h.state();
     assert_eq!(after.items, before.items);
     assert_eq!(after.pending, before.pending);
     assert_eq!(after.fault, before.fault);
     for ((head, was), (_, now)) in before.works.iter().zip(&after.works) {
-        let paused = [a, b, d].contains(&head.number);
-        let pauses = was.records.pauses.len() + usize::from(paused);
         assert_eq!(
-            now.records.pauses.len(),
-            pauses,
-            "work {} is paused once",
+            now.records.pauses, was.records.pauses,
+            "work {} is not paused",
             head.number.0
         );
     }
     let more = appended(&before.file, &after.file);
     assert_eq!(
         more.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["launch_flows", "launches", "moments", "pause_batches", "pauses"],
+        [
+            "contents",
+            "launch_flows",
+            "launches",
+            "moments",
+            "run_scope",
+            "slot_holds",
+            "written"
+        ],
         "{more:?}"
     );
     assert_eq!(more["launches"].len(), 1, "one launch for the opening");
-    assert_eq!(
-        more["pause_batches"].len(),
-        1,
-        "one batch for the works paused together"
-    );
-    assert_eq!(more["pauses"].len(), 3, "one pause for each work going on");
+    assert_eq!(more["run_scope"].len(), 1, "one close of every item");
     // Never started by the owner, it has nothing new to run its first cell.
     assert!(matches!(h.decision(e), Decision::Stalled { .. }), "{:?}", h.decision(e));
     assert_eq!(h.decision(f), Decision::Ended(End::Merged));
@@ -633,7 +614,6 @@ fn a_store_holding_works_gives_exactly_what_was_to_be_done_and_is_not_known_as_d
     );
     h.released(todos);
     assert_eq!(h.decision(c), Decision::Ended(End::Cancelled));
-    assert_eq!(h.d().paused_together().by_engine, 3);
 }
 
 #[test]
@@ -648,13 +628,13 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
         (h, wa, wb)
     };
     let (mut h, ..) = going();
-    // How many calls a store is asked as the driver opens, the keeping of a batch of pauses among them.
+    // How many calls a store is asked as the driver opens, the keeping of the close of the running scope among them.
     let (opened, calls) = open_on(&h.db, Time(h.clock));
     assert!(opened.is_ok());
     let ops = calls.lock().expect("the calls are noted").ops.clone();
     assert!(
-        ops.contains(&Op::PauseBatch),
-        "opening on works going on paused nothing: {ops:?}"
+        ops.contains(&Op::Scope),
+        "opening with items open closed nothing: {ops:?}"
     );
     let n = ops.len();
     assert!(n >= 3, "opening asked the store only {n} times");
@@ -662,7 +642,7 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
         // What a failed opening wrote stays: each opening is tried on a store of its own, with the same works going on.
         let (mut h, wa, wb) = going();
         let pending = h.d().pending();
-        // The drivers opened on the store pause the works in it beside the harness's, which is not the one tested.
+        // The drivers opened on the store close the scope in it beside the harness's, which is not the one tested.
         h.checking = false;
         let (store, calls) = Failing::new(h.db.open());
         calls.lock().expect("the calls are noted").plan = Plan::Fail {
@@ -692,23 +672,13 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
         )
         .expect("the driver opens");
         assert_eq!(todos, pending, "opened after the call {at} failed");
-        // Each work going on is paused by the engine, in the batch of the failed opening where it got so far, or in the
-        // one of this: none is left going on, none is paused twice.
-        assert_eq!(
-            driver.paused_together().by_engine,
-            2,
-            "opened after the call {at} failed"
-        );
+        // The running scope is closed, by the failed opening where it got so far, or by this: no work is paused.
+        assert!(driver.scope().is_empty(), "opened after the call {at} failed");
         for number in [wa, wb] {
             let records = &driver.work(number).expect("the work").work.records;
-            assert_eq!(
-                records
-                    .pauses
-                    .iter()
-                    .filter(|pause| pause.paused && pause.batch.is_some())
-                    .count(),
-                1,
-                "work {} was paused once, opened after the call {at} failed",
+            assert!(
+                records.pauses.is_empty(),
+                "work {} was paused, opened after the call {at} failed",
                 number.0
             );
         }
@@ -891,22 +861,17 @@ fn a_round_that_takes_a_slot_reissues_each_missing_read_once_per_batch() {
         panic!("the work asked for two queries: {calls:?}");
     };
     assert_ne!(first, second);
-    h.on(
-        work,
-        Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        },
-    );
+    h.on(work, engine_pause("A round of it failed."));
 
     // These results are held in memory, so compare the driver's batches and the saved work directly.
     h.checking = false;
     assert!(h.answer(work, *first).is_empty());
     assert!(h.answer(work, *second).is_empty());
     assert!(h.reopen().is_empty());
+    assert!(
+        h.open_what_the_start_closed().is_empty(),
+        "the engine's pause holds the work"
+    );
     let stored = h.reader.load(work).expect("the work loads after opening");
     for halt in [*first, *second] {
         assert!(stored.records.done_at(halt).is_some());
@@ -929,16 +894,13 @@ fn a_round_that_takes_a_slot_reissues_each_missing_read_once_per_batch() {
         (calls.as_slice(), &calls[1..]),
         "resume must give both queries once and the first answer must give only the second query once"
     );
+    // The work holds the slot it was given as it was opened: the slots the owner adds step it no more.
     let now = h.now();
     let after_slots = h
         .dm()
         .set_slots(now, PROJECT, SLOTS + 1)
         .expect("the driver gives away the free slots");
-    assert_eq!(
-        after_slots.as_slice(),
-        &calls[1..],
-        "the scheduler can give the still-missing query on its own"
-    );
+    assert_eq!(after_slots, [], "the work holds its slot already");
 
     let ready = happened(
         &mut h,
@@ -1012,16 +974,7 @@ fn resuming_two_works_reissues_both_reads_with_the_same_halt_id() {
             panic!("{title} asked for one query: {calls:?}");
         };
         assert_eq!(call.work, work);
-        h.on(
-            work,
-            Event::Paused {
-                by: Pauser::Person,
-                why: None,
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: false,
-            },
-        );
+        h.on(work, engine_pause("A round of it failed."));
         (call.clone(), *halt)
     };
     let (first, halt) = original("first query", r#"{"sql":"SELECT 1"}"#);
@@ -1036,17 +989,18 @@ fn resuming_two_works_reissues_both_reads_with_the_same_halt_id() {
     }
     assert!(h.reopen().is_empty());
 
-    let resume = |h: &mut H, work| {
+    // Let on while the start keeps them outside the running scope, neither begins anything; opened together, each needs
+    // its original query once in that one batch, in the order of their items.
+    for work in [first.work, second.work] {
         let now = h.now();
-        h.dm().happened(now, work, Event::Resumed).expect("the work resumes")
-    };
-    let _ = resume(&mut h, first.work);
-    let both = resume(&mut h, second.work);
-    // The second work resumes while the first still needs its result. Keep the second work's
-    // query from the resume and the first work's query from the scheduler, in that order.
+        let resumed = h.dm().happened(now, work, Event::Resumed).expect("the work resumes");
+        assert_eq!(resumed, [], "the running scope holds the work");
+    }
+    let now = h.now();
+    let both = h.dm().open_all(now, &work::Actor::Owner).expect("everything is opened");
     assert_eq!(
         both,
-        [second, first],
+        [first, second],
         "both works need their original query once in this batch"
     );
 }

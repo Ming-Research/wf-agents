@@ -4,14 +4,11 @@
 //! ended, merged or cancelled; it waits on the owner, for what the one definition of that names ([`crate::owner`]), the
 //! engine's pause among it, and a work that ended and could not let go of what it held, which the engine paused saying
 //! why; it is stalled, no cell able to write what it waits for; it waits for items none of which is going on; it waits
-//! for the overseer to write what ends a step, with the items it still waits for as well; its
-//! owner's pause waited for items, each of which has merged or been cancelled; or its records cannot be those of a
-//! work. A work going on from one cell to the next is nothing for the planner, and neither is one the owner paused,
-//! which shows only as the reason why an item a work waits for is not going on, unless what its pause waited for is
-//! over. One line is about no work: the wait every work shares, while no agent's round begins; a work whose round it
-//! holds is going on. So are the works paused together, by the owner's Pause all or by the engine as it started with
-//! works going on, one line about no work, however many works they are. A wait for a slot is going on. Another line is
-//! about no work either: the main branch of a project is red on a test ([`crate::red_main`]) or on a nightly workflow
+//! for the overseer to write what ends a step, with the items it still waits for as well; its item is on hold; or its
+//! records cannot be those of a work. A work going on from one cell to the next is nothing for the planner, and neither
+//! is one outside the running scope. One line is about no work: the wait every work shares, while no agent's round
+//! begins; a work whose round it holds is going on. A wait for a slot is going on. Another line is about no work
+//! either: the main branch of a project is red on a test ([`crate::red_main`]) or on a nightly workflow
 //! ([`crate::nightly`]), since the red began; a red that comes back after main moved on, with no test having passed on
 //! it between, is the same red, since the same time. A nightly workflow that has not run as it usually does, or that
 //! GitHub refused, is another line about no work, since its latest reading. An observation the engine added is a line
@@ -33,8 +30,8 @@
 //! its records, its flow and the version it is on alone, so it is worked out again only where the driver holds the
 //! work otherwise than it did ([`Driver::revision`]). Records are only added to, so how the work stood at a moment is
 //! decided once, and stays while the work is on one version. Whatever a line says of more than one work is read again
-//! each time: the works paused together, the waits every work shares, a red main, the items a work or its pause waits
-//! for, and the observations the engine added.
+//! each time: the waits every work shares, a red main, the items a work waits for, and the observations the engine
+//! added.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,10 +57,6 @@ pub struct Line {
 /// its decision, which its view gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Heed {
-    /// Works stand paused in a batch, by the owner's Pause all or by the engine as it started with works going on: each
-    /// begins a round but to answer a person's words to its cell, until the owner lets it on, which Start all does for
-    /// them all. It is about no work.
-    Together { by_owner: usize, by_engine: usize },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work.
     Agents { outage: Outage },
     /// The main branch of the project is red on these tests, checks and workflows, which the check before a merge found
@@ -113,9 +106,6 @@ pub enum Heed {
     },
     /// The work waits for these items, none of which is going on.
     ItemsNotGoingOn { work: WorkNumber, items: Vec<NotGoingOn> },
-    /// The owner's pause of the work waited for these items to merge or be cancelled, and each has: the pause holds
-    /// the work still, and only the owner lets it on.
-    PauseOver { work: WorkNumber, items: Vec<ItemNumber> },
     /// The work ended.
     Ended { work: WorkNumber, end: End },
 }
@@ -130,8 +120,10 @@ pub struct NotGoingOn {
 /// Why an item a work waits for is not going on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stuck {
-    /// The owner paused its work, or it was added paused and not let on.
+    /// The engine paused its work, as after a round that failed, and a person lets it on.
     Paused,
+    /// It is on hold, by its own hold or by the holds of every item that depends on it.
+    OnHold,
     /// Its work waits on the owner.
     ForAPerson,
     /// Its work is stalled.
@@ -186,19 +178,6 @@ impl Driver {
             let not_going_on = reader.not_going_on_of(number);
             reader.not_going_on.insert(number, not_going_on);
         }
-        let together = self.paused_together();
-        let together = together.since().map(|since| {
-            (
-                0,
-                Line {
-                    heed: Heed::Together {
-                        by_owner: together.by_owner,
-                        by_engine: together.by_engine,
-                    },
-                    since,
-                },
-            )
-        });
         let reds = (self.red_main().into_iter()).map(|red| {
             (
                 0,
@@ -243,8 +222,7 @@ impl Driver {
                 };
                 (2, line)
             });
-        let mut lines: Vec<(u8, Line)> = (together.into_iter())
-            .chain(reds)
+        let mut lines: Vec<(u8, Line)> = (reds)
             .chain(unknown)
             .chain(reader.shared(self.outage()))
             .chain(observed)
@@ -353,10 +331,13 @@ enum Standing {
     Overseer {
         blocks: Vec<String>,
     },
-    /// The owner paused it, by the pause at this place.
-    PausedByOwner {
+    /// The engine paused it, by the pause at this place, as after a round that failed: a person lets it on.
+    Paused {
         at: Seq,
     },
+    /// Its item is on hold, by its own hold or by the holds of every item that depends on it: whoever keeps the items
+    /// lets it go on.
+    OnHold,
     /// It is stalled, and nothing pauses it: no cell will write what it waits for, and it rests until someone writes
     /// what runs a cell.
     Still,
@@ -383,20 +364,25 @@ impl Standing {
                 keys: waits.into_iter().map(|wait| wait.key).collect(),
             };
         }
-        // A work paused together with others is one of the line of them all, which says so ([`Heed::Together`]): for the
-        // planner it goes on, as it did while one pause held them all. What a pause of the work alone holds is its
-        // pauser's to let on.
-        let alone = decide::pause_before(records, before).filter(|pause| pause.batch.is_none());
+        // The engine's pause of the work holds it, which a person lets on; no other pause holds a work
+        // ([`decide::records::Pause::counts`]).
+        let alone = decide::pause_before(records, before);
         let paused = || match alone {
-            Some(pause) => Standing::PausedByOwner { at: pause.at },
+            Some(pause) => Standing::Paused { at: pause.at },
             None => Standing::Going,
         };
         match decision {
             Decision::Fault(fault) => Standing::Fault(fault),
             Decision::Ended(end) => Standing::Ended(end),
             Decision::Paused { .. } => paused(),
-            // A run at rest holds its next round while the work is paused, as the pages show it.
+            // A run at rest holds its next round while the work is paused, as the pages show it; one its item's hold or
+            // the running scope holds back stands as a work they stop does.
             Decision::GoOn { .. } if alone.is_some() => paused(),
+            Decision::GoOn { run, .. }
+                if let Some(value) = decide::stopped_before(&kept.flow.flow, records, run, before) =>
+            {
+                held_back(&value)
+            }
             // What waits for the overseer, whatever else it waits for, is the overseer's, which the page says of it as
             // well (`waits_for_the_overseer`); what waits for items alone is read as waiting for items, so that the
             // items not going on are told.
@@ -404,9 +390,17 @@ impl Standing {
                 blocks: on.iter().filter_map(overseer_block).collect(),
             },
             Decision::Wait { at, on } if !on.is_empty() && on.iter().all(on_items) => Standing::Items { at },
-            // A stalled work that its own pause holds is the pauser's to let on.
+            // A stalled work that its own pause holds is the pauser's to let on; one its item's hold or the running
+            // scope holds back stands as a work they stop does, for it is started only once its item runs.
             Decision::Stalled { .. } if alone.is_some() => paused(),
-            Decision::Stalled { .. } => Standing::Still,
+            Decision::Stalled { .. } => match decide::stop_value_before(&kept.flow.flow, records, before) {
+                Some(value) => held_back(&value),
+                None => Standing::Still,
+            },
+            // A work its item's hold or the running scope holds back waits on no person: the owner and the architect
+            // keep the holds and the scope with the items, and the work's open questions are waits of their own. One out
+            // of the scope goes on for the planner, as every item an open item reaches is in it.
+            Decision::Stopped { value, .. } => held_back(&value),
             Decision::Wait { .. }
             | Decision::Busy { .. }
             | Decision::Run { .. }
@@ -414,6 +408,15 @@ impl Standing {
             | Decision::Hurry { .. }
             | Decision::Abandon { .. } => Standing::Going,
         }
+    }
+}
+
+/// How a work stands that its item's hold or the running scope holds back, by the value of the datum that holds it
+/// ([`crate::RUNNING`]): on hold, or going on for the planner where it is outside the scope.
+fn held_back(value: &str) -> Standing {
+    match value == crate::ON_HOLD {
+        true => Standing::OnHold,
+        false => Standing::Going,
     }
 }
 
@@ -494,11 +497,11 @@ fn overseer_block(waited: &Waited) -> Option<String> {
     }
 }
 
-/// The work the line is of; for the wait every work shares, the work whose round began it; none for the works paused
-/// together and a red main.
+/// The work the line is of; for the wait every work shares, the work whose round began it; none for a red main and a
+/// nightly workflow not known to be well.
 fn work_of(heed: &Heed) -> Option<WorkNumber> {
     match heed {
-        Heed::Together { .. } | Heed::MainRed { .. } | Heed::NightlyUnknown { .. } => None,
+        Heed::MainRed { .. } | Heed::NightlyUnknown { .. } => None,
         Heed::Agents { outage } => Some(outage.work),
         Heed::Observed { work, .. } => *work,
         Heed::Fault { work }
@@ -506,7 +509,6 @@ fn work_of(heed: &Heed) -> Option<WorkNumber> {
         | Heed::Stalled { work }
         | Heed::ForTheOverseer { work, .. }
         | Heed::ItemsNotGoingOn { work, .. }
-        | Heed::PauseOver { work, .. }
         | Heed::Ended { work, .. } => Some(*work),
     }
 }
@@ -572,11 +574,9 @@ impl Reader<'_> {
                     end: *end,
                 },
             ),
-            Standing::PausedByOwner { .. } => {
-                let items = self.pause_over(number)?;
-                (4, Heed::PauseOver { work: number, items })
-            }
-            Standing::Going => return None,
+            // The engine's pause of a work waits on a person, who is told of it as a wait on them; a hold is the choice
+            // of whoever keeps the items, which they review as a whole.
+            Standing::Paused { .. } | Standing::OnHold | Standing::Going => return None,
         };
         Some((
             rank,
@@ -605,43 +605,14 @@ impl Reader<'_> {
     }
 
     /// The works the work has stood as it does no longer than: for a work that waits for items none of which is going
-    /// on, those of the items it waits for and of those it waited for that merged or were cancelled; for one whose
-    /// pause waited for items, which was not over before the last of them ended, those of them that did.
+    /// on, those of the items it waits for and of those it waited for that merged or were cancelled.
     fn rests_on(&self, number: WorkNumber) -> Vec<WorkNumber> {
         match self.not_going_on.get(&number) {
             Some(Some(items)) => (items.iter().map(|item| self.of_item[&item.item]))
                 .chain(self.ended_waited_for(number))
                 .collect(),
-            _ => self.ended_paused_for(number).collect(),
-        }
-    }
-
-    /// The items, by their numbers, the work's pause waits for, where the owner paused it.
-    fn pause_items(&self, number: WorkNumber) -> Vec<u64> {
-        match self.standing(number) {
-            Standing::PausedByOwner { .. } => (decide::pause(&self.works[&number].work.records))
-                // default: only a work paused by the owner has pause items, and a pause that waits for none gives an
-                // empty list, which is a legal value.
-                .map_or_else(Vec::new, |pause| pause.waits_for.clone()),
             _ => Vec::new(),
         }
-    }
-
-    /// The works of the items the work's pause waits for that merged or were cancelled.
-    fn ended_paused_for(&self, number: WorkNumber) -> impl Iterator<Item = WorkNumber> + '_ {
-        (self.pause_items(number).into_iter())
-            .filter_map(|item| self.of_item.get(&ItemNumber(item)).copied())
-            .filter(|on| matches!(self.standing(*on), Standing::Ended(_)))
-    }
-
-    /// The items the owner's pause of the work waited for, where it waited for some and each has merged or been
-    /// cancelled; an item with no work goes on, as it does for an item that waits for it.
-    fn pause_over(&self, number: WorkNumber) -> Option<Vec<ItemNumber>> {
-        let items = self.pause_items(number);
-        let open = (items.iter())
-            .filter_map(|item| self.of_item.get(&ItemNumber(*item)))
-            .any(|on| !matches!(self.standing(*on), Standing::Ended(_)));
-        (!items.is_empty() && !open).then(|| items.into_iter().map(ItemNumber).collect())
     }
 
     /// The works of the items the work's item depends on that merged or were cancelled, which it waits for no more.
@@ -729,7 +700,8 @@ impl Reader<'_> {
                 Standing::Fault(_) => Stuck::Fault,
                 Standing::Owner { .. } => Stuck::ForAPerson,
                 Standing::Still => Stuck::Stalled,
-                Standing::PausedByOwner { .. } => Stuck::Paused,
+                Standing::Paused { .. } => Stuck::Paused,
+                Standing::OnHold => Stuck::OnHold,
                 Standing::Items { .. } => {
                     self.not_going_on.get(on)?.as_ref()?;
                     Stuck::ItemsNotGoingOn
@@ -1000,7 +972,6 @@ mod tests {
             why: None,
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         };
         writes(&flow, &mut work, "deps", Outsider::Outside, Some("waiting"));
         assert_eq!(

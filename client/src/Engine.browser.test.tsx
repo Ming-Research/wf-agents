@@ -1,8 +1,8 @@
-// The bar's engine part in a real browser (Chromium), where the page's styles apply, drawn as the engine stands after a
-// restart: the engine paused the works that were going on, the owner let one on, and the others stand paused together. It
-// shows both Pause all and Start all, the dot in the red of what waits for the owner, and how many stand paused, all in
-// one row that fits the window, with the two buttons looking alike (principle buttons-look-alike). Layout is the
-// browser's own, which happy-dom does not have, so the row and its fit are measured here.
+// The bar's engine part in a real browser (Chromium), where the page's styles apply, drawn as the engine stands with
+// only part of the items open, as the command line leaves it: it shows both Start and Stop, the dot in the green of
+// what runs, and the slots held, all in one row that fits the window, with the two buttons looking alike (principle
+// buttons-look-alike). Layout is the browser's own, which happy-dom does not have, so the row and its fit are measured
+// here.
 
 import './styles/tokens.css';
 import './styles/parts.css';
@@ -60,56 +60,54 @@ async function drawn(engine: EngineState, width: number): Promise<HTMLElement> {
   return host.querySelector('.engine') as HTMLElement;
 }
 
-describe("the bar's engine part with works stopped together and one let on", () => {
-  const after: EngineState = {
+describe("the bar's engine part with only part of the items open", () => {
+  const part: EngineState = {
     slots: [{ project: 'wf', slots: 3, taken: 1 }],
-    going: 1,
-    pausedTogether: { byOwner: 0, byEngine: 93, since: 1_700_000_000_000 },
+    scope: { open: [12], whole: false },
     keepWarm: true,
     architectAnswers: false,
   };
 
-  it('stands in one row that fits a window of a thousand pixels, with Pause all and Start all side by side and looking alike', async () => {
-    const engine = await drawn(after, 1000);
+  it('stands in one row that fits a window of a thousand pixels, with Start and Stop side by side and looking alike', async () => {
+    const engine = await drawn(part, 1000);
     const bar = (host as HTMLElement).getBoundingClientRect();
     const mine = engine.getBoundingClientRect();
-    const allButtons = [...engine.querySelectorAll('button')].filter((b) => /all$/.test(b.textContent ?? ''));
-    expect(allButtons.map((b) => b.textContent)).toEqual(['Pause all', 'Start all']);
+    const scopeButtons = [...engine.querySelectorAll('button')].filter((b) => /^(Start|Stop)$/.test(b.textContent ?? ''));
+    expect(scopeButtons.map((b) => b.textContent)).toEqual(['Start', 'Stop']);
     // Everything of the part stands in one row: each part's middle is at the part's own middle, to a pixel.
     const middle = mine.top + mine.height / 2;
-    for (const part of engine.children) {
-      const r = part.getBoundingClientRect();
-      expect(Math.abs(r.top + r.height / 2 - middle), part.className).toBeLessThanOrEqual(1);
+    for (const child of engine.children) {
+      const r = child.getBoundingClientRect();
+      expect(Math.abs(r.top + r.height / 2 - middle), child.className).toBeLessThanOrEqual(1);
     }
     // And all of it stands within the bar, none of it laid over another part.
     expect(mine.right).toBeLessThanOrEqual(bar.right + 0.5);
     const rects = [...engine.children].map((c) => c.getBoundingClientRect());
     for (let i = 1; i < rects.length; i += 1) expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right - 0.5);
     // The two buttons are one look: the size, the corner, the type and the border.
-    const [pause, start] = allButtons.map((b) => getComputedStyle(b));
+    const [start, stop] = scopeButtons.map((b) => getComputedStyle(b));
     for (const property of ['height', 'borderRadius', 'fontSize', 'fontWeight', 'borderTopWidth', 'borderTopColor']) {
-      expect(start.getPropertyValue(property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)), property).toBe(
-        pause.getPropertyValue(property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)),
+      expect(stop.getPropertyValue(property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)), property).toBe(
+        start.getPropertyValue(property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)),
       );
     }
   });
 
-  it("says how many stand paused together in the red of what waits for the owner while the engine's batch stands", async () => {
-    const engine = await drawn(after, 1000);
+  it('says on one line that part runs with the slots held, in green, and Stopped in the grey of a pause', async () => {
+    const engine = await drawn(part, 1000);
     const words = engine.querySelector('.engine-words') as HTMLElement;
-    const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
-    expect(words.textContent).toBe(`Running: ${running} ${running === 1 ? 'round' : 'rounds'}, 93 paused together`);
+    expect(words.textContent).toBe('Running (part): 1/3');
     // The words are on one line.
     expect(words.getBoundingClientRect().height).toBeLessThan(2 * parseFloat(getComputedStyle(words).lineHeight));
     const dot = getComputedStyle(engine.querySelector('.engine-dot') as HTMLElement);
-    expect(dot.backgroundColor).toBe(named('background-color', 'var(--red)'));
-    // Only the owner's own batch is the grey of their own pause.
-    const owners = await (async () => {
+    expect(dot.backgroundColor).toBe(named('background-color', 'var(--green)'));
+    const stopped = await (async () => {
       root?.unmount();
       host?.remove();
-      return drawn({ ...after, pausedTogether: { byOwner: 93, byEngine: 0, since: 1_700_000_000_000 } }, 1000);
+      return drawn({ ...part, scope: { open: [], whole: false } }, 1000);
     })();
-    const grey = getComputedStyle(owners.querySelector('.engine-dot') as HTMLElement);
+    expect(stopped.querySelector('.engine-words')?.textContent).toBe('Stopped');
+    const grey = getComputedStyle(stopped.querySelector('.engine-dot') as HTMLElement);
     expect(grey.backgroundColor).toBe(named('background-color', 'var(--muted)'));
   });
 });

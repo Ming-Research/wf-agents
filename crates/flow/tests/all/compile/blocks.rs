@@ -546,6 +546,7 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
             "handed_in",
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",
@@ -627,6 +628,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "handed_in",
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",
@@ -669,6 +671,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "handed_in",
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",
@@ -728,6 +731,59 @@ fn only_a_datum_of_a_source_outside_the_work_stops_the_engines_acts() {
             .flow
             .source_stops_acts("main")
     );
+}
+
+// A choice a source outside the work writes may say that while its value is not its default the work's rounds are held
+// back (`holds_rounds`), and is compiled so, with no cell to read it, as the walk of the work reads it; a block no such
+// source writes may not, nor a choice with no default, which would have no value that says the work runs. Fails where
+// the key is taken on either, dropped from the datum, or the datum is refused for want of a cell that reads it.
+#[test]
+fn only_a_choice_of_a_source_outside_the_work_with_a_default_holds_back_rounds() {
+    let holding = set(valid(), "blocks/plan.toml", "holds_rounds = true\n");
+    let without = KeyWithoutSource {
+        block: "plan".to_string(),
+        key: "holds_rounds".to_string(),
+    };
+    let plan_default = HoldsRoundsWithoutDefault {
+        block: "plan".to_string(),
+    };
+    assert_eq!(
+        faults(&holding),
+        [
+            at("blocks/plan.toml", "holds_rounds", without),
+            at("blocks/plan.toml", "holds_rounds", plan_default)
+        ]
+    );
+    let running = format!("{}/running.toml", flow::DATA_DIR);
+    let datum = "what = \"Whether the work runs.\"\nfrom = \"running\"\nvalues = [\"running\", \"out\"]\n\
+                 default = \"running\"\nholds_rounds = true\n";
+    let source = edit(valid(), FLOW_FILE, r#""main"]"#, r#""main", "running"]"#);
+    let source = set(source, &running, datum);
+    let has = Has {
+        sources: crate::support::names(&["main", "running"]),
+        ..has()
+    };
+    let compiled = flow::compile(&source, &has).expect("the flow with the datum compiles");
+    let holds = |flow: &flow::Compiled| {
+        (flow.flow.holds_rounds()).map(|(block, default)| (block.to_string(), default.map(str::to_string)))
+    };
+    let said = Some(("running".to_string(), Some("running".to_string())));
+    assert_eq!(holds(&compiled), said);
+    let unread = set(source.clone(), &running, &datum.replace("holds_rounds = true\n", ""));
+    let what = NoReader {
+        block: "running".to_string(),
+    };
+    assert_eq!(faults_with(&unread, &has), [at(FLOW_FILE, "data[2]", what)]);
+    let defaultless = set(source, &running, &datum.replace("default = \"running\"\n", ""));
+    let no_default = HoldsRoundsWithoutDefault {
+        block: "running".to_string(),
+    };
+    assert_eq!(
+        faults_with(&defaultless, &has),
+        [at(&running, "holds_rounds", no_default)]
+    );
+    let small = flow::compile(&valid(), &has).expect("the small flow compiles");
+    assert_eq!(holds(&small), None);
 }
 
 /// Every block file of the repository's flows and of the data beside them, by its path, as the TOML reader alone reads

@@ -22,7 +22,7 @@ use program::{
     Reported, RoundStart, Said, Shown, Start, Tokens, Usage,
 };
 use serde_json::{Value, json};
-use service::{AccountChange, Act, Message};
+use service::{AccountChange, Message};
 use store::WorkNumber;
 use tokio::sync::oneshot;
 use work::Back;
@@ -753,7 +753,7 @@ fn beside_claude(before: &mut Before) -> String {
 async fn a_round_is_counted_from_its_hooks_calls_and_priced_at_the_settings_prices_of_a_program_that_reports_none() {
     let mut real = priced();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.paused(work) || real.finished(work).iter().any(|c| c == "plan"))
         .await;
     assert!(
@@ -808,7 +808,7 @@ async fn each_round_is_given_the_context_to_compact_at_of_the_level_it_runs_at()
     for level in ["1", "2"] {
         real.level = level.to_string();
         let work = real.add().await;
-        real.act(work, Act::Resume { why: None });
+        real.let_on(work);
         real.until(|real| real.finished(work).iter().any(|c| c == "plan")).await;
         plans.push(work);
     }
@@ -829,7 +829,7 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
     let mut real = priced();
     std::fs::write(calls(&real).join("stop"), "").expect("the script is told to say it");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.paused(work)).await;
     let kept = real.work(work);
     let plan_run = real.run_of(work, "plan");
@@ -859,7 +859,7 @@ async fn a_program_whose_stream_says_it_will_not_end_is_stopped_and_its_round_fa
 async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_not_end_is_stopped() {
     let mut real = priced();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     let_on_until_finished(&mut real, work, "build").await;
     let carriers = handing(&real);
     let build = real.run_of(work, "build");
@@ -1015,7 +1015,7 @@ async fn let_on_until_finished(real: &mut Real, work: WorkNumber, cell: &str) {
         real.until(|real| real.paused(work) || real.finished(work).iter().any(|c| c == cell))
             .await;
         if real.paused(work) {
-            real.act(work, Act::Resume { why: None });
+            real.let_on(work);
         }
     }
 }
@@ -1030,7 +1030,7 @@ async fn let_on_until_finished(real: &mut Real, work: WorkNumber, cell: &str) {
 async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_return_is_read_back_unwrapped() {
     let mut real = stand_in();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     let_on_until_finished(&mut real, work, "plan").await;
     let n = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
     let given = Given::of(&real, n);
@@ -1094,7 +1094,7 @@ async fn a_round_runs_with_the_programs_own_arguments_token_and_form_and_its_ret
 async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_program_named() {
     let mut real = stand_in();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     let_on_until_finished(&mut real, work, "build").await;
     let plan = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Plan"));
     let build = start_of(&real, |given| given.stdin.lines().any(|line| line == "# Build"));
@@ -1294,7 +1294,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     let mut real = Real::open_as(On::Trial, fake, None, "true", |before| stand_in = beside_claude(before));
     let claude_command = real.settings.agents.programs[claude::NAME].command.clone();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     // The plan, and the build's first run, which asks the owner, run under Claude's command line.
     real.until(|real| real.waited_question(work).is_some()).await;
     let plan_call = (real.calls().into_iter())
@@ -1324,7 +1324,7 @@ async fn a_line_whose_session_claude_made_begins_a_new_one_under_the_program_tak
     while !again(&real) {
         real.until(|real| real.paused(work) || again(real)).await;
         if real.paused(work) {
-            real.act(work, Act::Resume { why: None });
+            real.let_on(work);
         }
     }
     let kept = real.work(work);
@@ -1454,7 +1454,7 @@ async fn a_round_under_an_account_of_a_login_runs_in_its_directory_records_it_ho
     let (mut real, logins) = signed_in_as_plan(Fake::default());
     std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     // The held program says nothing more to the loop, so the loop is taken from for a few milliseconds at a time until
     // the program has begun (taking only the messages the loop is sent would wait for one that never comes).
     let held = calls(&real).join("1.held");
@@ -1518,7 +1518,7 @@ async fn a_round_under_a_login_whose_directory_is_gone_fails_saying_to_sign_in_a
     let (mut real, logins) = signed_in_as_plan(Fake::default());
     logins.remove("plan").expect("no round runs in it");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| (real.work(work).back.values()).any(|back| matches!(&**back, Back::Failed { .. })))
         .await;
     let kept = real.work(work);
@@ -1546,7 +1546,7 @@ async fn a_call_made_under_an_account_of_a_program_with_a_start_to_read_its_usag
     let mut real = reading();
     std::fs::write(calls(&real).join("hold"), "").expect("the script is told to hold");
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     let kept = |real: &Real| (real.service.driver().usage().of(ACCOUNT)).and_then(|usage| usage.seen.clone());
     // The held program says nothing more to the loop but what its call makes the carrier ask, so the loop is taken from
     // for a few milliseconds at a time until the usage is kept (taking only the messages the loop is sent would wait for
@@ -1609,7 +1609,7 @@ async fn a_call_the_hook_appended_after_the_programs_last_line_has_its_usage_rea
         std::fs::write(calls(&real).join(flag), "").expect("the script is told to call after its last line only");
     }
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     let kept = |real: &Real| (real.service.driver().usage().of(ACCOUNT)).and_then(|usage| usage.seen.clone());
     let printed = calls(&real).join("1.printed");
     let ready = |real: &Real| printed.exists() && stream_has_returned(real, false);
@@ -1679,7 +1679,7 @@ async fn a_fork_under_an_account_of_a_program_with_a_start_to_read_its_usage_has
  {
     let mut real = reading();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     let_on_until_finished(&mut real, work, "build").await;
     for flag in ["hold", "late"] {
         std::fs::write(calls(&real).join(flag), "").expect("the script is told to hold and to call late");

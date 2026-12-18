@@ -163,11 +163,10 @@ fn pauses(w: &mut W) -> Reads {
     assert_eq!(again, run, "the round is tried again");
     w.counted(r, "a return that hands in", writes(run));
     let paused = Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     w.counted(r, "the owner's pause", paused);
     w.counted(r, "the owner's letting on", Event::Resumed);

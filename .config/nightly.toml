@@ -32,7 +32,6 @@ paths = ["client/"]
 page = [
   "src/console/console.browser.test.tsx",
   "src/console/named.browser.test.tsx",
-  "src/console/owner-wait.browser.test.tsx",
   "src/console/place-in-console.browser.test.tsx",
   "src/console/replies.browser.test.tsx",
 ]
@@ -71,7 +70,7 @@ paths = [
 rust = ["package(backup) and test(=tests::a_step_stopped_at_each_write_and_a_call_failing_anywhere_come_to_one_whole_copy_uploaded_once)"]
 
 [group.driver-stops]
-why = "The driver's tests that stop one history of seven items at every call of the store that each of its steps makes, once with the call failing and once with the process stopping after it, and check that each stop ends as the history with no stop. The history stops and starts the engine again at one step on a later version of its flows that renumbers a cell of two of them, so that each stop after it is on works that moved to the later version or ended on the earlier one. They catch a call of the store that leaves the records half kept, at any step of the kinds a work takes: adding, letting on, cancelling, a question, a tool's call and its withdrawal, a write while a round is under way, and a work moved or ended on an earlier version read wrongly after a stop. The tests run before every merge stop the driver at chosen calls, and at every call only of the steps of two works that take the turn. Each stop opens the driver anew on the whole store and checks everything the store holds, about 25 ms of one core, of which the driver's opening is 9 ms, and a play of the history that cuts nothing costs about 0.1 s (both measured before the history moved its works): so the stops are the cases, and a smaller history would lose kinds of steps. The cases are dealt to ten tests, each cutting at most 17 steps in a case and playing the history once with no stop to know what it must end as; each took 0.6 to 1.0 s at the median of three runs of the whole group together (0.9 s at the most at the median of all this work's runs), where the one test that held them all took 4.6 to 6.7 s and was stopped at 9 s once. Fewer tests would bring one nearer that limit and more would repeat the play with no stop and the replay of each case. Three tests beside them keep what the cases rest on: that the history ends the same with the harness checking after every call and with none, that stops of both kinds occur, and that each share has its test. `paths` holds the crates their program is built from, the schema and the words of the flows it reads, and the workspace's manifest and lock."
+why = "The driver's tests that stop one history of seven items at every call of the store that each of its steps makes, once with the call failing and once with the process stopping after it, and check that each stop ends as the history with no stop. The history stops and starts the engine again at one step on a later version of its flows that renumbers a cell of two of them, so that each stop after it is on works that moved to the later version or ended on the earlier one. They catch a call of the store that leaves the records half kept, at any step of the kinds a work takes: adding, letting on, cancelling, a question, a tool's call and its withdrawal, a write while a round is under way, and a work moved or ended on an earlier version read wrongly after a stop. The tests run before every merge stop the driver at chosen calls, and at every call only of the steps of two works that take the turn. Each stop opens the driver anew on the whole store and checks everything the store holds, about 25 ms of one core, of which the driver's opening is 9 ms, and a play of the history that cuts nothing costs about 0.1 s (both measured before the history moved its works): so the stops are the cases, and a smaller history would lose kinds of steps. The cases are dealt to ten tests, each cutting at most 17 steps in a case and playing the history once with no stop to know what it must end as; each took 0.6 to 1.0 s at the median of three runs of the whole group together (0.9 s at the most at the median of all this work's runs), where the one test that held them all took 4.6 to 6.7 s and was stopped at 9 s once. Fewer tests would bring one nearer that limit and more would repeat the play with no stop and the replay of each case. Three tests beside them keep what the cases rest on: that the history ends the same with the harness checking after every call and with none, that stops of both kinds occur, and that each share has its test. With them is the test that cuts the add of an item outside the running scope at every call of the store, failing and stopping, and holds that the add is kept whole or not at all and that its work begins no round after the start that follows: each cut adds the item's dependency and home anew on a store of its own and opens that store three times more, 0.36 to 0.48 s in all, and a cut at fewer calls would leave calls an add makes uncut. `paths` holds the crates their program is built from, the schema and the words of the flows it reads, and the workspace's manifest and lock."
 paths = [
   "Cargo.lock",
   "Cargo.toml",
@@ -89,7 +88,10 @@ paths = [
   "flow/agents/",
   "flow/deliver/",
 ]
-rust = ["package(driver) and test(/^driver::stops::/)"]
+rust = [
+  "package(driver) and test(/^driver::stops::/)",
+  "binary_id(=driver::all) & test(=driver::adding::an_add_cut_short_at_any_call_of_the_store_leaves_all_of_it_or_none_and_the_work_never_runs_outside_the_scope)",
+]
 
 [group.sources]
 why = "The three guards that read every source of the workspace and of the page to hold a rule of the sources: no default taken for a failed or missing value without its reason, no name of a flow's cell, line, group or block in a source, and no number of a work or an item written into a sentence by a place holder. The guard of defaults reads and parses the 302 Rust sources outside the test paths (`git ls-files`, 15 December 2026) on every thread the machine has: in the fast runs of 15 December 2026 on GitHub's runner, which has four threads, it took 0.52 and 0.62 s on its own against 1.27 s on one thread (`research/slow-growing-tests-measured.md`). The guard of names and the check of numbers read on one core, the guard of names the 293 Rust sources under a crate's `src` and the page's 123 files and the check of numbers the Rust ones (counted on 15 December 2026 by `git ls-files` and the guard's rule for the page's files): 0.179 s and 0.084 s in the fast run of 11 December 2026, over 279 Rust sources and 120 page files (`research/source-guards-cost-measured.md`). Nothing smaller holds a rule of every source. `paths` holds what they read: the crates, the page's sources, the flows and the two manifests the rules take their lists from; a merge that changes none of them cannot break a rule. The guard of defaults also runs beside a fast request that names a Rust test (`requests`): it was red at the check before the merge in 29 of 103 works that ran it, it takes 0.5 to 0.6 s in a fast run as above, and a fast job takes 44 s (the engine's records of 15 December 2026); the other two were red in 5 of 173 works or fewer, and are left to the merge."
@@ -145,6 +147,20 @@ paths = [
   "wf-agents.toml",
 ]
 rust = ["binary_id(=carry::all) & test(/^real::/)"]
+
+[group.command-line]
+why = "The tests of the engine through its command line: each starts `wf-agents run` on a data directory of its own, about 80 ms, and runs each command as a program of its own that asks the engine over HTTP, 7 to 50 ms a command and mostly 10 to 15 ms (fast run 50280527764, 18 December 2026). An item is added under a home of its own, six commands where the project has no root yet and three after, so a test that adds an item and says what a few commands do takes 0.2 to 0.5 s: 24 of the 61 tests of the module on main took more than 0.2 s on average. No test run in memory holds the commands' arguments, their words and what they ask of a running engine. `paths` holds the crates the program is built from, the flows, the store's tables, the declaration and what decides how they are built."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/",
+  "db/",
+  "flow/",
+  "rust-toolchain.toml",
+  "wf-agents.toml",
+]
+rust = ["binary_id(=wf-agents::all) & test(/^engine::/)"]
 
 [group.merge-orders]
 why = "The test that takes a work whose merge is being made through every order of up to four steps of what can happen to it (the merge request sent and answered either way, the round returning or failing, the owner letting on, pausing, cancelling or ending the item as merged outside the engine, and main moving), and holds each state it reaches to the design: a work ends as merged only where its merge landed or its merge's run finished, one whose merge landed with no round under way has ended as merged and not otherwise, what has ended stays so and starts no run, and what the work holds is let go of once. It catches an order nobody thought of, which the tests run before every merge, each taking one order, cannot: with a wrong implementation made on purpose, it alone was red where a merge request that was sent and did not land was read as landed (the work cancelled after it ended as merged), and where every event after the work had ended gave the release again (the work let go of twice), while the other 23 tests of this change stayed green. Four steps is the fewest that reach an event after the work has ended (the request sent, answered as landed, the round failing, and then one more), which is what letting go twice needs, and the steps are all the kinds of event the loop takes for such a work; it takes 0.33 s in the fast run of 5 December 2026, each step cloning the work to go back. `paths` holds the crates the loop and the walk are made of, the words of the flows the test includes, and the workspace's manifest and lock."

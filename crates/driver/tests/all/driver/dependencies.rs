@@ -29,10 +29,9 @@ fn an_item_waits_before_its_first_cell_until_the_one_it_depends_on_merges_and_st
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
     assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
-    assert_eq!(h.let_on(wb), vec![]);
+    // Opened, it brings the item it depends on into the running scope, which begins.
+    assert_eq!(rounds(&h.let_on(wb)), [(wa, "draft".to_string(), 1)]);
     assert_eq!(h.decision(wb), waits_for_dependencies("write"));
-    let todos = h.let_on(wa);
-    assert_eq!(rounds(&todos), [(wa, "draft".to_string(), 1)]);
     to_merge(&mut h, wa);
     assert_eq!(h.decision(wb), waits_for_dependencies("write"));
     // What the merged work held is let go as it merges.
@@ -51,8 +50,11 @@ fn a_started_work_given_a_dependency_ends_its_round_waits_where_it_stands_and_go
     let (b, wb) = h.add(new_item("b", &[], "judged"));
     h.let_on(wb);
     assert_eq!(h.round(wb).1, "write");
-    // The dependency is added while its round is under way: the round is not touched.
-    assert_eq!(h.change(b, ItemChange::DependsOn(a)), (true, vec![]));
+    // The dependency is added while its round is under way: the round is not touched, and the item it comes to depend
+    // on comes into the running scope with it, and begins.
+    let (made, todos) = h.change(b, ItemChange::DependsOn(a));
+    assert!(made);
+    assert_eq!(rounds(&todos), [(wa, "draft".to_string(), 1)]);
     assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
     assert!(matches!(h.decision(wb), Decision::Busy { .. }), "{:?}", h.decision(wb));
     // The round ends as it would, and no round begins: the work waits at the cell it would run.
@@ -62,7 +64,6 @@ fn a_started_work_given_a_dependency_ends_its_round_waits_where_it_stands_and_go
     assert_eq!(h.decision(wb), waits_for_dependencies("judge"));
     assert_eq!(h.d().items_waited_for(wb), [a]);
     // The one it waits for merges: the work goes on at that cell, and the cell before it is not run again.
-    h.let_on(wa);
     let todos = h.through(wa);
     assert_eq!(rounds(&todos), [(wb, "judge".to_string(), 1)]);
     assert_eq!(h.dependencies(wb).as_deref(), Some(MERGED));
@@ -77,9 +78,13 @@ fn a_started_work_waits_for_each_item_it_depends_on_and_goes_on_where_it_stands_
     let mut h = H::new();
     let (a1, wa1) = h.add(new_item("a1", &[], "short"));
     let (a2, _) = h.add(new_item("a2", &[], "short"));
+    // On hold, the second begins nothing though the item that comes to depend on it runs.
+    assert!(h.change(a2, ItemChange::Hold(Some("Not yet.".to_string()))).0);
     let (b, wb) = h.add(new_item("b", &[], "judged"));
     h.let_on(wb);
-    assert_eq!(h.change(b, ItemChange::DependsOn(a1)), (true, vec![]));
+    let (made, todos) = h.change(b, ItemChange::DependsOn(a1));
+    assert!(made);
+    assert_eq!(rounds(&todos), [(wa1, "draft".to_string(), 1)]);
     assert_eq!(h.change(b, ItemChange::DependsOn(a2)), (true, vec![]));
     let kept = h.d().work(wb).expect("the work is there");
     let came = proper(kept.flow, "write");
@@ -87,7 +92,6 @@ fn a_started_work_waits_for_each_item_it_depends_on_and_goes_on_where_it_stands_
     assert_eq!(h.decision(wb), waits_for_dependencies("judge"));
     assert_eq!(h.d().items_waited_for(wb), [a1, a2]);
     // One has merged: the work waits for the other, and begins nothing.
-    h.let_on(wa1);
     let todos = h.through(wa1);
     assert!(rounds(&todos).is_empty(), "{:?}", rounds(&todos));
     assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
@@ -134,9 +138,9 @@ fn an_item_waits_for_the_item_of_another_project_it_depends_on_as_for_one_of_its
     assert_eq!(project(&h, wa).as_deref(), Some("two"));
     assert_eq!(project(&h, wb).as_deref(), Some(PROJECT));
     assert_eq!(h.dependencies(wb).as_deref(), Some(WAITING));
-    assert_eq!(h.let_on(wb), vec![]);
+    // Opened, it brings the item it depends on into the running scope, of whichever project, which begins.
+    assert_eq!(rounds(&h.let_on(wb)), [(wa, "draft".to_string(), 1)]);
     assert_eq!(h.decision(wb), waits_for_dependencies("write"));
-    h.let_on(wa);
     to_merge(&mut h, wa);
     assert_eq!(
         h.decision(wb),
@@ -270,27 +274,18 @@ fn merging(plan: Plan) -> (H, WorkNumber, WorkNumber, Outcome<Vec<Todo>>) {
     merging_with(plan, false)
 }
 
-/// As [`merging`], the dependent's work paused by the owner before the merge where `paused` says so: opening the driver
-/// pauses no work then, and the records of the work say the same history whether or not the opening failed.
-fn merging_with(plan: Plan, paused: bool) -> (H, WorkNumber, WorkNumber, Outcome<Vec<Todo>>) {
+/// As [`merging`], every item closed by the owner as the merge's round is under way where `closed` says so: the merge
+/// goes on to its end, opening the driver writes no work's block of whether it runs then, and the records of the work
+/// say the same history whether or not the opening failed.
+fn merging_with(plan: Plan, closed: bool) -> (H, WorkNumber, WorkNumber, Outcome<Vec<Todo>>) {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (_, wb) = h.add(new_item("b", &[a], "judged"));
     h.let_on(wb);
-    if paused {
-        h.on(
-            wb,
-            Event::Paused {
-                by: Pauser::Person,
-                why: None,
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: false,
-            },
-        );
-    }
-    h.let_on(wa);
     to_merge(&mut h, wa);
+    if closed {
+        h.close_all();
+    }
     let (run, ..) = h.round(wa);
     h.arm(plan);
     let now = h.now();
@@ -422,7 +417,7 @@ fn the_blocks_text_says_which_items_are_still_waited_for_and_a_cancelled_one_is_
 fn a_cancelled_dependency_is_waited_for_no_more_beside_one_still_going() {
     let mut h = H::new();
     let (a, wa) = h.add(new_item("a", &[], "plain"));
-    let (b, _) = h.add(new_item("b", &[], "short"));
+    let (b, wb) = h.add(new_item("b", &[], "short"));
     let (_, wc) = h.add(new_item("c", &[b, a], "short"));
     h.on(wa, Event::Cancelled { why: None });
     assert_eq!(
@@ -432,7 +427,8 @@ fn a_cancelled_dependency_is_waited_for_no_more_beside_one_still_going() {
             version(WAITING, "Waits for the items #5 to merge."),
         ]
     );
-    assert_eq!(h.let_on(wc), vec![]);
+    // Opened, it brings the one still going into the running scope, which begins.
+    assert_eq!(rounds(&h.let_on(wc)), [(wb, "draft".to_string(), 1)]);
     assert_eq!(h.decision(wc), waits_for_dependencies("draft"));
     // Only the one still going is waited for.
     assert_eq!(h.d().items_waited_for(wc), [b]);
@@ -453,10 +449,14 @@ fn an_item_added_on_a_cancelled_item_waits_for_nothing_and_starts_when_let_on() 
 #[test]
 fn a_work_whose_flow_has_no_dependencies_block_waits_for_no_item() {
     let mut h = H::new();
-    let (a, _) = h.add(new_item("a", &[], "judged"));
+    let (a, wa) = h.add(new_item("a", &[], "judged"));
     let (_, wb) = h.add(new_item("b", &[a], "plain"));
+    // Opened, it brings the item it depends on into the running scope: both begin at once.
     let todos = h.let_on(wb);
-    assert_eq!(rounds(&todos), [(wb, "write".to_string(), 1)]);
+    assert_eq!(
+        rounds(&todos),
+        [(wa, "write".to_string(), 1), (wb, "write".to_string(), 1)]
+    );
 }
 
 #[test]
@@ -468,8 +468,8 @@ fn a_block_left_to_bring_to_agree_on_a_store_that_fails_as_it_is_written_stops_t
     };
     let (mut h, _, wb, outcome) = merging_with(plan, true);
     assert!(matches!(outcome, Outcome::Stopped { kept: true }));
-    // The dependent is paused by the owner, so the driver pauses no work as it opens: the first save is the write of the
-    // block, and it fails.
+    // Every item was closed by the owner, so the driver writes no work's block of whether it runs as it opens: the
+    // first save is the write of the block, and it fails.
     let now = Time(h.clock);
     let failing = Plan::Fail {
         op: Some(Op::Save),
@@ -482,10 +482,13 @@ fn a_block_left_to_bring_to_agree_on_a_store_that_fails_as_it_is_written_stops_t
         "the opening made no save"
     );
     assert_eq!(opened.err(), Some(Fault::Store(failure())));
-    // The work holds its dependencies block as it was added and the owner's start, and no more.
+    // The work holds its dependencies block as it was added, and no more.
+    let kept = h.reader.load(wb).expect("the work loads");
     assert_eq!(
-        h.reader.load(wb).expect("the work loads").records.written.len(),
-        2,
+        (kept.records.written.iter())
+            .filter(|w| w.block == block("deps"))
+            .count(),
+        1,
         "a failed write was kept"
     );
     // Opened on a store that works, it ends as the same history with no failure: each entry added at the same time, the

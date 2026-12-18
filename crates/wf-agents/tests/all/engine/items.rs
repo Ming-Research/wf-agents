@@ -1,15 +1,12 @@
 //! The commands that manage items, against a running engine.
 
-use crate::engine::{Engine, Place, SCRIPT, home_left, home_waits, plain, plain_line, root_waits};
+use crate::engine::{Engine, Place, RUNNING_3, SCRIPT, STOPPED, home_left, home_waits, plain, plain_line, root_waits};
 
 #[test]
 fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
-    assert_eq!(
-        plain(&engine.says(&["list"])),
-        "Works go on; slots taken: script 0 of 2.\nNo items.\n"
-    );
+    assert_eq!(plain(&engine.says(&["list"])), format!("{STOPPED}\nNo items.\n"));
     // The item stands under a home, which is #2 under the root of the project, #1, so that it is #3 and its work W3.
     let home = engine.home();
     assert_eq!(
@@ -26,19 +23,19 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
             "--write",
             "request=Greet the user, please."
         ]),
-        "Added item #3 with its work W3, paused: let it on with `wf-agents resume 3`.\n"
+        "Added item #3 with its work W3: it runs while an open item reaches it, as `wf-agents open 3` makes it.\n"
     );
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 not started).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, \
-             W3 on trial: not started, paused at plan by the session architect\n",
+            "{STOPPED}\nscript: 3 not ended (2 waiting for items, 1 out of scope).\n{}\n{}\n#3 (project script) \
+             \"Greet the user\" at level 1, W3 on trial: not started, out of scope at plan\n",
             root_waits(1),
             home_waits(3)
         )
     );
-    assert_eq!(engine.says(&["resume", "3"]), "Work W3 goes on.\n");
-    // Let on once, it is let on no more: the command says so and does not say that the work goes on.
+    engine.says(&["open", "3"]);
+    // Opened, no pause holds it: letting it on is refused, and the command does not say that the work goes on.
     let again = engine.refuses(&["resume", "3"]);
     assert!(
         again.contains("The work is not paused, so letting it on changes nothing"),
@@ -71,13 +68,13 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     engine.until(&["list", "--all"], |line| {
         plain_line(line) == "#3 (project script) \"Greet the user\" at level 1, W3 on trial: merged"
     });
-    // What ended is left out of a list unless all are asked for, and counted. The root and the home, paused, have not
-    // ended.
+    // What ended is left out of a list unless all are asked for, and counted. The root and the home, which no open item
+    // reaches, have not ended.
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n{}\nAnd 1 item that ended, merged or cancelled: \
-             wf-agents list --all\n",
+            "{RUNNING_3}\nscript: 2 not ended (1 waiting for items, 1 out of scope).\n{}\n{}\nAnd 1 item that ended, \
+             merged or cancelled: wf-agents list --all\n",
             root_waits(1),
             home_left(3)
         )
@@ -121,9 +118,8 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n#2 \
-             (project script) \"Home\" at level 1, W2 on deliver: not started, paused at V1 by the session architect: The home of an item a test \
-             adds.\n",
+            "{STOPPED}\nscript: 2 not ended (1 waiting for items, 1 out of scope).\n{}\n#2 (project script) \
+             \"Home\" at level 1, W2 on deliver: not started, out of scope at V1\n",
             root_waits(1)
         )
     );
@@ -134,7 +130,8 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 3 not ended (2 waiting for items, 1 waiting).\n{}\n{}\n#3 (project script) \"Greet the user\" at level 1, W3 on trial: waits at plan for the owner: the first version of request\n",
+            "{STOPPED}\nscript: 3 not ended (2 waiting for items, 1 waiting).\n{}\n{}\n#3 (project script) \"Greet the \
+             user\" at level 1, W3 on trial: waits at plan for the owner: the first version of request\n",
             root_waits(1),
             home_waits(3)
         )
@@ -155,7 +152,7 @@ fn an_item_is_added_at_the_level_it_is_given_and_one_the_engine_lacks_is_refused
 }
 
 #[test]
-fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let_go_from_the_command_line() {
+fn a_work_is_opened_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let_go_from_the_command_line() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     let request = place.dir.path().join("request.md");
@@ -187,10 +184,10 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
             "--write",
             "request=Bye."
         ]),
-        "Added item #5 with its work W5, paused: let it on with `wf-agents resume 5`.\n"
+        "Added item #5 with its work W5: it runs while an open item reaches it, as `wf-agents open 5` makes it.\n"
     );
-    // A precondition holds the work before its cell whether or not it is paused, and the items it depends on, not the
-    // owner, can make it hold: it waits for those that have not merged.
+    // A precondition holds the work before its cell whether or not its item is open, and the items it depends on, not
+    // the owner, can make it hold: it waits for those that have not merged.
     let waits = "waits at plan for the items it depends on to merge: #3";
     let list = plain(&engine.says(&["list"]));
     assert!(
@@ -199,10 +196,10 @@ fn a_work_is_paused_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
         )),
         "{list}"
     );
-    assert_eq!(engine.says(&["resume", "5"]), "Work W5 goes on.\n");
+    engine.says(&["open", "5"]);
     let shown = engine.says(&["show", "5"]);
     assert!(shown.contains(&format!("\nNow: {waits}.\nPaused: no.\n")), "{shown}");
-    assert_eq!(engine.says(&["pause", "5"]), "Work W5 is paused.\n");
+    engine.says(&["close", "5"]);
     assert_eq!(
         engine.says(&[
             "write",
@@ -276,10 +273,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     as_root.push("--root");
     let works = engine.refuses(&as_root);
     assert!(works.contains("flow trial says no such thing"), "{works}");
-    assert_eq!(
-        plain(&engine.says(&["list"])),
-        "Works go on; slots taken: script 0 of 2.\nNo items.\n"
-    );
+    assert_eq!(plain(&engine.says(&["list"])), format!("{STOPPED}\nNo items.\n"));
 
     // The first item, #3, stands under #2, its home, and the second, #5, under #4, which waits for it, and depends on the
     // first. The root of the project, #1, stands over the homes.
@@ -295,8 +289,6 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
         "--project",
         "script",
         "--root",
-        "--why",
-        "A second root.",
     ]);
     assert!(
         second_root.contains("Project script has its root already, #1")
@@ -317,7 +309,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
     ]);
     assert_eq!(
         second,
-        "Added item #5 with its work W5, paused: let it on with `wf-agents resume 5`.\n"
+        "Added item #5 with its work W5: it runs while an open item reaches it, as `wf-agents open 5` makes it.\n"
     );
     // The home of the first lets go of it: the second stands over it, so it has a parent.
     assert_eq!(
@@ -372,8 +364,10 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert!(shown.contains("\nFollowed: yes, and nothing is new.\n"), "{shown}");
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
-        "Works go on; slots taken: script 0 of 2.\nscript: 1 not ended (1 not started).\n#3 (project script) \"Greet the user\" at level 1, \
-         W3 on trial, followed: not started, paused at plan by the session architect\n"
+        format!(
+            "{STOPPED}\nscript: 1 not ended (1 out of scope).\n#3 (project script) \"Greet the user\" at level 1, W3 \
+             on trial, followed: not started, out of scope at plan\n"
+        )
     );
     // A clear up to a place the work has not reached is refused, and nothing is cleared.
     let refused = engine.refuses(&["clear", "3", "--upto", "99999"]);
@@ -397,7 +391,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert!(engine.says(&["show", "3"]).contains("\nFollowed: no.\n"));
     assert_eq!(
         plain(&engine.says(&["list", "--followed"])),
-        "Works go on; slots taken: script 0 of 2.\nNo item that is followed.\n"
+        format!("{STOPPED}\nNo item that is followed.\n")
     );
     assert_eq!(engine.says(&["follow", "3"]), "The item of work W3 is followed.\n");
     assert!(
@@ -407,7 +401,7 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     );
     // Ended, the item stays followed: a list of what is followed gives it, and a list of what is
     // not ended does not.
-    engine.says(&["resume", "3"]);
+    engine.says(&["open", "3"]);
     engine.until(&["show", "3"], |line| line.starts_with("Now: waits"));
     engine.says(&["let-go", "3", "--halt", "2"]);
     engine.until(&["list", "--followed"], |line| {
@@ -416,8 +410,8 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "Works go on; slots taken: script 0 of 2.\nscript: 2 not ended (1 waiting for items, 1 not started).\n{}\n{}\nAnd 1 item that ended, merged or cancelled: \
-             wf-agents list --all\n",
+            "{RUNNING_3}\nscript: 2 not ended (1 waiting for items, 1 out of scope).\n{}\n{}\nAnd 1 item that ended, \
+             merged or cancelled: wf-agents list --all\n",
             root_waits(1),
             home_left(3)
         )

@@ -65,6 +65,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
                 "main",
                 "lot",
                 "start",
+                "running",
                 "head",
                 "test_times",
                 "expected_files",
@@ -86,6 +87,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
                 "asked",
                 "dependencies",
                 "handed_in",
+                "running",
                 "start",
                 "tree",
                 "conversation",
@@ -98,7 +100,7 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
     let deliver = repository(
         "deliver",
         Has {
-            sources: names(&["dependencies"]),
+            sources: names(&["dependencies", "running"]),
             acts: names(&["deliver"]),
             ..Default::default()
         },
@@ -120,7 +122,7 @@ fn an_outside_items_work_ends_at_the_cell_that_waits_for_the_owner_or_at_the_one
     let outside = repository(
         "outside",
         Has {
-            sources: names(&["dependencies", "overseer"]),
+            sources: names(&["dependencies", "overseer", "running"]),
             acts: names(&["complete"]),
             ..Default::default()
         },
@@ -146,6 +148,7 @@ fn the_architects_work_ends_at_no_cell_and_its_items_stand_at_a_root() {
                 "main",
                 "session",
                 "start",
+                "running",
                 "talks",
                 "tree",
                 "conversation",

@@ -299,13 +299,6 @@ fn now(said: &Said<'_>, kept: Kept<'_>, page: &WorkPage) -> Part {
     let mut entries = Vec::new();
     if !summary.waits.is_empty() {
         entries.push(format!("{}\n", said.text("waits_on_owner", &[])));
-        let reference = summary
-            .waits
-            .iter()
-            .find_map(|wait| said.owner_pause_reference(kept.item.number, wait));
-        if let Some(reference) = reference {
-            entries.push(format!("{reference}\n"));
-        }
         for wait in &summary.waits {
             entries.push(format!("{}\n", said.text("wait_line", &[("why", &wait.why)])));
         }
@@ -780,6 +773,22 @@ pub(super) fn changed(said: &Said<'_>, what: &ItemChanged) -> String {
             said.text("course_repairs_main", &[("failure", failure)])
         }
         ItemChanged::RepairsMain { failure: None } => said.text("course_repairs_main_not", &[]),
+        ItemChanged::Hold { reason: Some(reason) } => said.text("course_hold", &[("reason", reason)]),
+        ItemChanged::Hold { reason: None } => said.text("course_unhold", &[]),
+        ItemChanged::Order {
+            item: moved,
+            before: Some(before),
+            ..
+        } => said.text(
+            "course_order_before",
+            &[("item", &item(moved)), ("before", &item(before))],
+        ),
+        ItemChanged::Order {
+            item: moved,
+            first: true,
+            ..
+        } => said.text("course_order_first", &[("item", &item(moved))]),
+        ItemChanged::Order { item: moved, .. } => said.text("course_order_last", &[("item", &item(moved))]),
     }
 }
 

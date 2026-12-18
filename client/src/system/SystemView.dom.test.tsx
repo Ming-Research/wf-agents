@@ -31,8 +31,7 @@ afterEach(() => {
 function sources(
   engine: Engine = {
     slots: [{ project: 'wf', slots: 2, taken: 1 }],
-    going: 2,
-    pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+    scope: { open: [], whole: true },
     keepWarm: true,
     architectAnswers: false,
   },
@@ -287,11 +286,10 @@ describe('the System view', () => {
     ]);
   });
 
-  it('says how the engine stands now: the works paused together, its slots, the copies, the works by where they stand, the rounds under way', async () => {
+  it('says how the engine stands now: which items are open, its slots, the copies, the works by where they stand, the rounds under way', async () => {
     const s = sources({
       slots: [{ project: 'wf', slots: 3, taken: 1 }],
-      going: 4,
-      pausedTogether: { byOwner: 5, byEngine: 0, since: Date.now() },
+      scope: { open: [12, 40], whole: false },
       keepWarm: true,
       architectAnswers: false,
     });
@@ -300,10 +298,10 @@ describe('the System view', () => {
     expect(container.querySelector('.view-facts')).toBeNull();
     const now = part(container, 'Now');
     const pairs = texts(now, 'dd');
-    expect(pairs[0]).toContain('4 works go on, 5 paused together');
-    expect(pairs[0]).toContain('the earliest batch since');
+    expect(pairs[0]).toBe('Running (part): only #12, #40 and what they depend on are open');
+    expect(container.querySelector('.system-status summary strong')?.textContent).toBe('Running (part)');
     expect(texts(now, 'dt')[1]).toBe('Slots of wf');
-    expect(pairs[1]).toBe('1 taken of 3, 2 free');
+    expect(pairs[1]).toBe('1 held of 3, 2 free');
     expect(pairs[2]).toBe('none');
     expect(pairs[3]).toContain('The newest copy of the database was taken');
     // Each work in one place, counted under its standing.
@@ -411,8 +409,7 @@ describe('the System view', () => {
         { project: 'firn', slots: 1, taken: 2 },
         { project: 'wf', slots: 3, taken: 1 },
       ],
-      going: 3,
-      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      scope: { open: [], whole: true },
       keepWarm: true,
       architectAnswers: false,
     });
@@ -422,14 +419,13 @@ describe('the System view', () => {
     const heads = texts(now, 'dt');
     const pairs = texts(now, 'dd');
     expect(heads.slice(1, 3)).toEqual(['Slots of firn', 'Slots of wf']);
-    expect(pairs.slice(1, 3)).toEqual(['2 taken of 1, 0 free', '1 taken of 3, 2 free']);
+    expect(pairs.slice(1, 3)).toEqual(['2 held of 1, 0 free', '1 held of 3, 2 free']);
   });
 
   it('says, while a stop of the engine stands, when the engine is expected to end and how long each round has to go', async () => {
     const s = sources({
       slots: [{ project: 'wf', slots: 3, taken: 1 }],
-      going: 2,
-      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      scope: { open: [], whole: true },
       keepWarm: true,
       architectAnswers: false,
       stopping: { since: Date.now(), atOnce: false },
@@ -741,8 +737,7 @@ describe('the System view', () => {
     const s = sources();
     let engine: Engine = {
       slots: [{ project: 'wf', slots: 2, taken: 1 }],
-      going: 2,
-      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      scope: { open: [], whole: true },
       keepWarm: true,
       architectAnswers: false,
     };
@@ -893,7 +888,7 @@ describe('the System view', () => {
     const { container } = draw(<SystemView period="week" />, s);
     await settle();
     const now = part(container, 'Now');
-    expect(texts(now, 'dd')[0]).toBe('2 works go on');
+    expect(texts(now, 'dd')[0]).toBe('Running: every project is open, and each item not on hold runs as slots come free');
     expect(texts(now.querySelectorAll('table')[0], 'thead th')).toEqual(['Work', 'Item', 'Project', 'Cell', 'Since', ...CALLS]);
   });
 
@@ -1260,7 +1255,7 @@ describe('the System view', () => {
       { label: 'No CI runner', value: 'none', more: '0 stops' },
       { label: 'For CI', value: '25m 0s', more: '5 calls · median 4m 0s, longest 9m 0s' },
       { label: 'Job in the queue', value: '20s', more: 'longest 3m 0s · 12 jobs' },
-      { label: 'Slots taken', value: '2.4', more: '3 at most, of 3' },
+      { label: 'Slots held', value: '2.4', more: '3 at most, of 3' },
       { label: 'Works running', value: '2.9', more: '4 at most' },
     ]);
     // What the engine does not know is said, never shown as nothing: the works whose waits are not known, and the waits
@@ -1281,7 +1276,7 @@ describe('the System view', () => {
       'For its turn',
       'Paused',
       'For CI',
-      'Slots taken',
+      'Slots held',
       'Works running',
     ]);
     const rows = [...week.querySelectorAll('tbody tr')];
@@ -1330,7 +1325,7 @@ describe('the System view', () => {
       'Answer',
       'Processor',
       'Loop busy',
-      'Slots taken',
+      'Slots held',
       'Works running',
     ]);
     const rows = [...days.querySelectorAll('tbody tr')];
@@ -1432,8 +1427,8 @@ describe('the System view', () => {
     const tile = (label: string) =>
       [...waited.querySelectorAll('.tile')].find((t) => t.querySelector('.label')?.textContent === label) as HTMLElement;
     expect(tile('Job in the queue').querySelector('.tile-value')?.textContent?.trim()).toBe('not kept');
-    expect(tile('Slots taken').querySelector('.tile-more')?.textContent?.trim()).toBe('3 at most, of not kept');
-    expect(tile('Slots taken').getAttribute('title')).toContain('only from the time it began to');
+    expect(tile('Slots held').querySelector('.tile-more')?.textContent?.trim()).toBe('3 at most, of not kept');
+    expect(tile('Slots held').getAttribute('title')).toContain('only from the time it began to');
     // Only what holds for every span is said.
     expect(texts(waited, 'p.small')).toEqual([
       "A work's time starts at its first release or first round, whichever came first.",
@@ -1461,7 +1456,7 @@ describe('the System view', () => {
     const waited = part(container, 'Waited');
     const rows = [...tableUnder(waited, 'Week by week').querySelectorAll('tbody tr')];
     const taking = (row: Element) => row.querySelectorAll('td')[7] as HTMLElement;
-    // Slots taken is the eighth cell of a row, after the week, the five causes and CI.
+    // Slots held is the eighth cell of a row, after the week, the five causes and CI.
     const [latest, oldest] = [rows[0], rows[rows.length - 1]];
     expect(rows).toHaveLength(4);
     expect(taking(oldest).textContent?.trim()).toBe('0.0 avg, 3 at most, of 3 (kept in part)');

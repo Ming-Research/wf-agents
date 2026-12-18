@@ -14,7 +14,11 @@ fn trial() -> Compiled {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/trial/flow");
     let source = flow::read(&dir).unwrap();
     let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
+        sources: BTreeSet::from([
+            driver::DEPENDENCIES.to_string(),
+            driver::RUNNING.to_string(),
+            flow::ANSWER.to_string(),
+        ]),
         acts: BTreeSet::from(["merge".to_string()]),
         ..Default::default()
     };
@@ -34,6 +38,7 @@ fn engineer() -> Compiled {
             "handed_in",
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",
@@ -347,7 +352,11 @@ fn trial_reviewing_every_time() -> Compiled {
         1,
     );
     let has = flow::Has {
-        sources: BTreeSet::from([driver::DEPENDENCIES.to_string(), flow::ANSWER.to_string()]),
+        sources: BTreeSet::from([
+            driver::DEPENDENCIES.to_string(),
+            driver::RUNNING.to_string(),
+            flow::ANSWER.to_string(),
+        ]),
         acts: BTreeSet::from(["merge".to_string()]),
         ..Default::default()
     };

@@ -90,7 +90,7 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
     answer_the_first_works_own_call(&trial);
     let (_, first) = trial.add("Greet the user", &[]);
     assert_eq!(first, WorkNumber(3), "the request names the first work");
-    trial.act(first, Act::Resume { why: None }).unwrap();
+    trial.let_on(first);
     let run = trial.first_run(first).await;
     assert_eq!(run.0, 1, "the request names the first run");
     trial.drive(first).await;
@@ -107,7 +107,7 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
     trial.will_answer(Ok(wrote(answer)));
     let (_, second) = trial.add("Greet the user again", &[]);
     assert_eq!(second, WorkNumber(5));
-    trial.act(second, Act::Resume { why: None }).unwrap();
+    trial.let_on(second);
     trial.drive(second).await;
 
     let (_, result) = fork_call(&trial.work(second));
@@ -164,7 +164,7 @@ async fn a_cell_that_asks_a_fork_of_a_work_that_has_not_ended_is_asked_and_given
     let (_, work) = trial.add("Greet the user", &[]);
     assert_eq!(work, WorkNumber(3), "the request names the work that asks");
     trial.will_answer(Ok(wrote("Two readings of `later`.")));
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.drive(work).await;
     let kept = trial.work(work);
     let (_, result) = fork_call(&kept);
@@ -176,10 +176,7 @@ async fn a_cell_that_asks_a_fork_of_a_work_that_has_not_ended_is_asked_and_given
     assert_eq!((asked[0].work, asked[0].run), (work, decide::RunId(1)));
     assert!(!asked[0].ended, "the work it was asked of has not ended");
     assert_eq!(kept.forked.len(), 1, "what the fork took is kept with the work");
-    assert!(
-        kept.records.pauses.last().is_some_and(|pause| !pause.paused),
-        "the work was let on, and nothing paused it"
-    );
+    assert!(!decide::paused(&kept.records), "nothing paused the work");
 }
 
 // Reads: a request the tool cannot ask, which is not of its shape, names a work there is none of, or a run of the work
@@ -214,7 +211,7 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
     for (request, said) in cases {
         let mut trial = Trial::asking_forks(request);
         let (_, work) = trial.add("Greet the user", &[]);
-        trial.act(work, Act::Resume { why: None }).unwrap();
+        trial.let_on(work);
         trial.drive(work).await;
         let (_, result) = fork_call(&trial.work(work));
         let result = result.expect("the call has its result");
@@ -235,12 +232,12 @@ async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() 
     let mut trial = Trial::asking_forks(REQUEST);
     answer_the_first_works_own_call(&trial);
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume { why: None }).unwrap();
+    trial.let_on(first);
     trial.drive(first).await;
     trial.until_released().await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let (_, second) = trial.add("Greet the user again", &[]);
-    trial.act(second, Act::Resume { why: None }).unwrap();
+    trial.let_on(second);
     // The plan reaches its limit of returns and waits for the owner, who lets it go on.
     while trial.work(first).fork_began.len() < 2 {
         if trial.owners_call(second).is_some() {
@@ -269,7 +266,7 @@ async fn asked_once(
 ) -> (WorkNumber, String, Vec<service::Fork>) {
     answer_the_first_works_own_call(trial);
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume { why: None }).unwrap();
+    trial.let_on(first);
     trial.drive(first).await;
     trial.until_released().await;
     ask_again(trial, answers).await
@@ -285,7 +282,7 @@ async fn ask_again(
         trial.will_answer(answer);
     }
     let (_, second) = trial.add("Greet the user again", &[]);
-    trial.act(second, Act::Resume { why: None }).unwrap();
+    trial.let_on(second);
     trial.drive(second).await;
     let (_, result) = fork_call(&trial.work(second));
     // What the second work's call asked, after the first work's own.
@@ -518,7 +515,7 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
     let mut trial = Trial::asking_forks(REQUEST);
     answer_the_first_works_own_call(&trial);
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume { why: None }).unwrap();
+    trial.let_on(first);
     trial.drive(first).await;
     trial.until_released().await;
     for (read, first_context, held, compacted_first, expired, unpriced, after) in cases {
@@ -528,7 +525,7 @@ async fn the_result_says_the_cache_and_the_cost_in_the_files_words_and_fills_no_
         forked.took.unpriced = unpriced;
         trial.will_answer(Ok(forked));
         let (_, work) = trial.add("Greet the user again", &[]);
-        trial.act(work, Act::Resume { why: None }).unwrap();
+        trial.let_on(work);
         trial.drive(work).await;
         let (_, result) = fork_call(&trial.work(work));
         let result = result.expect("the call has its result");
@@ -576,12 +573,12 @@ async fn a_call_whose_fork_the_engine_ended_on_is_asked_again_as_it_starts_and_a
     let mut trial = Trial::asking_forks(REQUEST);
     answer_the_first_works_own_call(&trial);
     let (_, first) = trial.add("Greet the user", &[]);
-    trial.act(first, Act::Resume { why: None }).unwrap();
+    trial.let_on(first);
     trial.drive(first).await;
     trial.until_released().await;
     trial.forks.script.lock().expect("the forks").waits = true;
     let (_, second) = trial.add("Greet the user again", &[]);
-    trial.act(second, Act::Resume { why: None }).unwrap();
+    trial.let_on(second);
     while trial.work(first).fork_began.len() < 2 {
         if trial.owners_call(second).is_some() {
             trial.let_go_on(second);
@@ -609,14 +606,11 @@ async fn a_call_whose_fork_the_engine_ended_on_is_asked_again_as_it_starts_and_a
         3,
         "the first work's own fork, the second's before the engine ended and again after"
     );
-    // The engine paused the work as it started again; the owner lets it on and it goes to its end. A call answered twice
+    // The start closed the running scope; the owner opens it again and the work goes to its end. A call answered twice
     // is failed by the trial's check as the work takes what comes next. Counting the answers kept could not fail, since
     // the engine keeps one.
-    assert!(
-        trial.held_by_its_start(),
-        "the engine paused the work as it started again"
-    );
-    trial.together(false);
+    assert!(trial.held_by_its_start(), "the start closed the running scope");
+    trial.open_what_the_start_closed();
     trial.drive(second).await;
     assert_eq!(
         trial.work(first).forked.len(),

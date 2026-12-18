@@ -80,7 +80,7 @@ describe('the bar at the foot of the Settings view', () => {
     expect(dockButton(page, 'Save and restart').disabled).toBe(false);
   });
 
-  it('asks what the works going on do after the restart in place of its buttons, saves, and then restarts as the owner chose', async () => {
+  it('asks what stays open after the restart in place of its buttons, saves, and then restarts as the owner chose', async () => {
     const s = settingsSource();
     const page = draw(s.source);
     await settle();
@@ -93,9 +93,9 @@ describe('the bar at the foot of the Settings view', () => {
     };
     type(box(page, 'owner.language'), 'English');
     act(() => dockButton(page, 'Save and restart').click());
-    expect(dock(page)!.textContent).toContain('The works running now, after the restart:');
-    expect(radio(page, 'go on').checked).toBe(true);
-    expect(radio(page, 'wait for the owner to let them on').checked).toBe(false);
+    expect(dock(page)!.textContent).toContain('After the restart:');
+    expect(radio(page, 'keep open what is open now').checked).toBe(true);
+    expect(radio(page, 'open nothing until the owner starts the engine').checked).toBe(false);
     expect(dockButton(page, 'Undo all')).toBeUndefined();
     expect(dockButton(page, 'Save')).toBeUndefined();
     // Cancel gives the buttons back, and nothing is sent.
@@ -103,14 +103,14 @@ describe('the bar at the foot of the Settings view', () => {
     expect(dockButton(page, 'Undo all')).toBeDefined();
     expect(s.sent).toEqual([]);
     act(() => dockButton(page, 'Save and restart').click());
-    act(() => radio(page, 'wait for the owner to let them on').click());
+    act(() => radio(page, 'open nothing until the owner starts the engine').click());
     act(() => dockButton(page, 'Save and restart').click());
     await settle();
     expect(s.sent).toEqual([{ base: 'fixture', set: [{ key: 'owner.language', value: 'English' }] }]);
     expect(s.restarted).toEqual(['Held']);
     expect(savedBefore).toBe(1);
     expect(page.querySelector('[role="status"]')?.textContent).toContain(
-      'The engine was told to restart; the works running now wait for the owner to let them on.',
+      'The engine was told to restart; nothing is open until the owner starts the engine.',
     );
   });
 
@@ -124,20 +124,20 @@ describe('the bar at the foot of the Settings view', () => {
     stepTo(page, 'projects.wf-agents.slots', 4);
     type(box(page, 'owner.language'), 'English');
     act(() => dockButton(page, 'Save and restart').click());
-    expect(dock(page)!.textContent).toContain('The works running now, after the restart:');
+    expect(dock(page)!.textContent).toContain('After the restart:');
     // The change that waits for a restart is taken back: the slots a save gives at once are all that is left.
     act(() => dockButton(page, 'Show changes').click());
     const undo = [...dock(page)!.querySelectorAll('tbody tr')].find((r) => r.textContent?.includes('English'))!;
     act(() => undo.querySelector('button')!.click());
-    expect(dock(page)!.textContent).not.toContain('The works running now, after the restart:');
+    expect(dock(page)!.textContent).not.toContain('After the restart:');
     expect(dockButton(page, 'Save and restart').disabled).toBe(true);
     expect(dockButton(page, 'Save and restart').title).toBe('Nothing changed waits for a restart');
     // Asked again with a change that waits, a value the key may not have takes the question back too.
     type(box(page, 'owner.language'), 'English');
     act(() => dockButton(page, 'Save and restart').click());
-    expect(dock(page)!.textContent).toContain('The works running now, after the restart:');
+    expect(dock(page)!.textContent).toContain('After the restart:');
     type(box(page, 'github_app.app_id'), '0');
-    expect(dock(page)!.textContent).not.toContain('The works running now, after the restart:');
+    expect(dock(page)!.textContent).not.toContain('After the restart:');
     expect(dockButton(page, 'Save and restart').disabled).toBe(true);
     expect(s.sent).toEqual([]);
     expect(s.restarted).toEqual([]);
@@ -171,7 +171,7 @@ describe('the bar at the foot of the Settings view', () => {
     expect(dock(page)!.querySelector('.warn-text')).toBeNull();
     act(() => save(page).click());
     act(() => dockButton(page, 'Save and restart').click());
-    expect(dock(page)!.textContent).not.toContain('The works running now, after the restart:');
+    expect(dock(page)!.textContent).not.toContain('After the restart:');
     expect(calls).toBe(1);
     // The save came back refused: the buttons are given back, and the change is still there.
     release();
@@ -181,7 +181,7 @@ describe('the bar at the foot of the Settings view', () => {
     expect(dock(page)!.textContent).toContain('Refused: the file changed under it');
   });
 
-  it('restarts with the works going on as it asks first, and does not restart on a save that was refused', async () => {
+  it('restarts keeping open what is open, as it asks first, and does not restart on a save that was refused', async () => {
     const s = settingsSource();
     const page = draw(s.source);
     await settle();

@@ -63,12 +63,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::WaitDisposition;
-use decide::{BlockId, CellId, End, HaltId, Outsider, Pauser, Room};
+use decide::{BlockId, CellId, End, HaltId, Outsider, Room};
 use engine::{Effect, Event, Gate, Refused};
 use flow::agents::fill;
 use store::{
     BatchOutcome, Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, NewObservation,
-    ObservationChange, PullClose, PullClosing, Selection, Storage, WorkHead, WorkNumber,
+    ObservationChange, Place, PullClose, PullClosing, Selection, Storage, WorkHead, WorkNumber,
 };
 use work::{Acted, Actor, Ask, Halt, Taken, Time, Work};
 
@@ -90,7 +90,8 @@ pub enum Named {
     Added(usize),
 }
 
-/// An item an act of a batch adds, of the project of the architect that asks, paused.
+/// An item an act of a batch adds, of the project of the architect that asks: it runs as the items it stands under leave
+/// it, last among their dependencies.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Adding {
     pub title: String,
@@ -105,12 +106,6 @@ pub struct Adding {
     pub continues: Option<Continues>,
     /// What people write for it as it is added, in order.
     pub writes: Vec<FirstWrite>,
-    /// The words of its pause; the batch's reason where none is given.
-    pub why: Option<String>,
-    /// The items its pause waits for, to merge or be cancelled.
-    pub waits_for: Vec<Named>,
-    /// Whether its pause waits on the owner, its words saying what they are to decide.
-    pub waits_on_owner: bool,
     /// Whether the owner follows it from the start.
     pub follow: bool,
 }
@@ -132,9 +127,25 @@ pub enum Changing {
     Account(Option<String>),
     HoldsBeforeMerge(bool),
     RepairsMain(Option<String>),
+    /// The item is put on hold for this reason, or, with none, its own hold is lifted.
+    Hold(Option<String>),
+    /// The named item, among what this item depends on, is moved to this place.
+    Order {
+        moved: Named,
+        to: Spot,
+    },
     Cancel,
     Reopen,
     MergedOutside(u64),
+}
+
+/// Where an act of a batch moves an item to among what its parent depends on, the item it goes before named as an act
+/// names an item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spot {
+    First,
+    Last,
+    Before(Named),
 }
 
 /// One act of a batch, on the item it names.
@@ -156,21 +167,11 @@ pub enum BatchAct {
         block: BlockId,
         content: String,
     },
-    /// Pauses the item's work, with the pause's own words, waiting for these items where any is named.
-    Pause {
-        item: Named,
-        why: String,
-        waits_for: Vec<Named>,
-        /// Whether the pause waits on the owner, `why` saying what they are to decide.
-        waits_on_owner: bool,
-    },
     /// Lifts the engine's pause of the item's work, as the owner does, while the owner has switched on that the
     /// architects answer; before that only the owner does.
     Resume {
         item: Named,
     },
-    /// Withdraws the architect's own request named by this reference.
-    WithdrawOwnerWait(owner::OwnerPauseRef),
     /// Lets the item's work go on past the limit it waits at, a cell's or its run's, as the owner does, while the owner
     /// has switched on that the architects answer.
     GoOn {
@@ -203,11 +204,11 @@ pub enum BatchAct {
         text: String,
         wait: Option<String>,
     },
-    /// Puts a choice to the owner in the named item's talk.
+    /// Puts a choice to the owner in the named item's talk: one that asks whether the item, on hold by its own hold, is
+    /// to start ([`work::talk::ItemQuestion::controls_start`]) only of such an item.
     AskItem {
         item: Named,
         question: work::talk::ItemQuestion,
-        replaces: Option<decide::Seq>,
     },
     /// Tells these words to the architect of a project, as an entry of what other projects' architects said to it, in
     /// each work of that project that keeps that record, its root's; or to the overseer, as a request the store keeps.
@@ -279,9 +280,8 @@ pub enum OutOfReach {
     /// The item's work was paused by the engine, and not let on since, whatever pause was made over the engine's, and
     /// the owner has not switched on that the architects answer: the owner alone lets it on, or reopens it.
     HeldByEngine(ItemNumber),
-    /// A marked pause reserves release to the owner or overseer. The restriction lasts through withdrawal of the
-    /// request and holds whatever the answering switch says. [`decide::owner_wait_before`] reads the active request.
-    HeldForOwner(ItemNumber),
+    /// The question asks whether the item is to start, and the item is not on hold by a hold of its own.
+    NotOnHold(ItemNumber),
     /// The item's work is not at a limit that is the owner's to let it go on past.
     NotAtLimit(ItemNumber),
     /// The item's work waited at a limit when the batch began. The acts at these places, counted from zero,
@@ -1256,7 +1256,6 @@ impl OnCopies<'_> {
                 wait: Some(_),
                 ..
             } => *item,
-            BatchAct::WithdrawOwnerWait(reference) => Named::Item(reference.item),
             _ => return Vec::new(),
         };
         let Named::Item(item) = named else {
@@ -1283,9 +1282,6 @@ impl OnCopies<'_> {
                     (BatchAct::Answer { question, .. }, Ends::Answer { question: q, .. }) if question == q => false,
                     (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
                     | (BatchAct::Resume { .. }, Ends::Resume) => false,
-                    (BatchAct::WithdrawOwnerWait(wanted), Ends::OwnerPause { pause }) if wanted.pause == *pause => {
-                        false
-                    }
                     (BatchAct::Write { block, .. }, Ends::Write { block: waited, .. }) if block == waited => false,
                     (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. }) if left && question == q => {
                         true
@@ -1364,13 +1360,28 @@ impl OnCopies<'_> {
                         }
                         Asked::Item(ItemChange::RepairsMain(failure))
                     }
+                    Changing::Hold(why) => Asked::Item(ItemChange::Hold(why)),
+                    Changing::Order { moved, to } => Asked::Item(ItemChange::Order {
+                        item: self.named(copies, adds, moved)?,
+                        to: match to {
+                            Spot::First => Place::First,
+                            Spot::Last => Place::Last,
+                            Spot::Before(before) => Place::Before(self.named(copies, adds, before)?),
+                        },
+                    }),
                     Changing::Cancel => Asked::Cancel,
                     Changing::Reopen => Asked::Reopen,
                     Changing::MergedOutside(pull) => Asked::MergedOutside(pull),
                 };
+                // What the root depends on, and its order, are the architect's to keep; nothing else of the root is.
                 let of_dependencies = matches!(
                     asked,
-                    Asked::Item(ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_) | ItemChange::Main(_))
+                    Asked::Item(
+                        ItemChange::DependsOn(_)
+                            | ItemChange::NoLongerDependsOn(_)
+                            | ItemChange::Main(_)
+                            | ItemChange::Order { .. }
+                    )
                 );
                 if !of_dependencies && self.at_root(copies, item) {
                     return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
@@ -1416,41 +1427,6 @@ impl OnCopies<'_> {
                 };
                 self.happened(at, item, wrote, &with_why, copies)
             }
-            BatchAct::Pause {
-                item,
-                why,
-                waits_for,
-                waits_on_owner,
-            } => {
-                let item = self.reached(copies, adds, item)?;
-                let mut waits: Vec<u64> = Vec::with_capacity(waits_for.len());
-                for on in waits_for {
-                    let on = self.named(copies, adds, on)?;
-                    if on == item {
-                        return Err(BatchRefused::Failed(Failed::WaitsForItself(item)));
-                    }
-                    self.known(copies, on)?;
-                    waits.push(on.0);
-                }
-                waits.sort_unstable();
-                waits.dedup();
-                let paused = Event::Paused {
-                    by: Pauser::Person,
-                    why: Some(why),
-                    waits_for: waits,
-                    batch: None,
-                    waits_on_owner,
-                };
-                self.happened(at, item, paused, &acted, copies)
-            }
-            BatchAct::WithdrawOwnerWait(reference) => {
-                let item = self.reached(copies, adds, Named::Item(reference.item))?;
-                let event = Event::WithdrewOwnerWait {
-                    pause: reference.pause,
-                    by: self.by.clone(),
-                };
-                self.happened(at, item, event, &with_why, copies)
-            }
             BatchAct::Resume { item } => {
                 let item = self.reached(copies, adds, item)?;
                 self.not_held(copies, item)?;
@@ -1493,7 +1469,6 @@ impl OnCopies<'_> {
                         | Ends::Write { .. }
                         | Ends::Resume
                         | Ends::ReleaseExchange { .. }
-                        | Ends::OwnerPause { .. }
                         | Ends::Outside { .. } => continue,
                     };
                     self.happened(at, item, event, &with_why, copies)?;
@@ -1575,26 +1550,18 @@ impl OnCopies<'_> {
                 };
                 self.happened(at, item, talked, &acted, copies)
             }
-            BatchAct::AskItem {
-                item,
-                question,
-                replaces,
-            } => {
+            BatchAct::AskItem { item, question } => {
                 let item = self.named(copies, adds, item)?;
                 self.own(copies, item)?;
-                let event = if question.controls_start() || replaces.is_some() {
+                if question.controls_start() {
                     if self.at_root(copies, item) {
                         return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
                     }
-                    Event::AskedAtPause {
-                        question,
-                        replaces,
-                        by: acted.by.clone(),
+                    if !self.held_of(copies, item).is_some_and(|held| held.item.hold.is_some()) {
+                        return Err(BatchRefused::OutOfReach(OutOfReach::NotOnHold(item)));
                     }
-                } else {
-                    Event::AskedInTalk { question }
-                };
-                self.happened(at, item, event, &acted, copies)
+                }
+                self.happened(at, item, Event::AskedInTalk { question }, &acted, copies)
             }
             BatchAct::Tell {
                 to: Hearer::Architect(project),
@@ -1789,12 +1756,9 @@ impl OnCopies<'_> {
         None
     }
 
-    /// Refuses release of a marked pause, whose release stays with the owner or overseer after withdrawal. Also
-    /// refuses an engine hold while answering is off. Later ordinary pauses preserve both holds.
+    /// Refuses to lift the engine's pause while the owner has not switched on that the architects answer: the owner
+    /// alone lets such a work on then.
     fn not_held(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
-        if (self.held_of(copies, item)).is_some_and(|held| decide::owner_hold(&held.work.records).is_some()) {
-            return Err(BatchRefused::OutOfReach(OutOfReach::HeldForOwner(item)));
-        }
         let held = (self.held_of(copies, item)).is_some_and(|held| decide::engine_hold(&held.work.records).is_some());
         match held && !self.driver.architect_answers() {
             true => Err(BatchRefused::OutOfReach(OutOfReach::HeldByEngine(item))),
@@ -1840,14 +1804,6 @@ impl OnCopies<'_> {
         let work = self.driver.of_item.get(&item)?;
         let held = self.driver.works.get(work)?;
         Some(held.item.project.as_deref())
-    }
-
-    /// Refused where there is no such item.
-    fn known(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
-        match self.project_of(copies, item) {
-            Some(_) => Ok(()),
-            None => Err(BatchRefused::Failed(Failed::NoSuchItem(item))),
-        }
     }
 
     /// Refused where there is no such item, or it is of another project or of none.
@@ -1936,23 +1892,19 @@ impl OnCopies<'_> {
 
     /// The items as changes of them are judged, as the acts so far leave them: what the acts changed of an item and its
     /// work's end is as they left it, and whether its work merges as a run finishes is read from the work's copy, where
-    /// an earlier act of the batch that let the work on begins, once the batch is kept, a run of a cell that ends it.
+    /// an earlier act of the batch that let the work on begins, once the batch is kept, a run of a cell that ends it. A
+    /// work the batch adds begins nothing before the batch is kept, so a later act of the batch may add an item under
+    /// it, as under a deliver item made of nothing yet.
     fn planned(&self, copies: &Copies) -> BTreeMap<ItemNumber, Planned> {
         // default: before any act changed an item, the items are judged as the driver holds them.
         let mut planned = copies.planned.clone().unwrap_or_else(|| self.driver.planned());
         let works =
-            (copies.works.values()).map(|held| (held, self.driver.room(Some(held.head.number), false, self.now)));
-        let added = (copies.added.iter()).map(|new| {
-            let room = Room {
-                slot: false,
-                turn: None,
-                check: None,
-            };
-            (&new.held, room)
-        });
+            (copies.works.values()).map(|held| (held, Some(self.driver.room(Some(held.head.number), false, self.now))));
+        let added = (copies.added.iter()).map(|new| (&new.held, None));
         for (held, room) in works.chain(added) {
             if let Some(item) = planned.get_mut(&held.item.number) {
-                item.merging = changes::merging(&held.flow, &held.work) || Self::begins_merge(held, room);
+                let begins = room.is_some_and(|room| Self::begins_merge(held, room));
+                item.merging = changes::merging(&held.flow, &held.work) || begins;
                 item.merge_under_way = changes::merge_under_way(&held.flow, &held.work);
                 item.merge_may_have_landed = changes::merge_may_have_landed(&held.flow, &held.work);
             }
@@ -2130,12 +2082,6 @@ impl OnCopies<'_> {
             self.own(copies, parent)?;
             under.push(parent);
         }
-        let mut waits: Vec<u64> = Vec::with_capacity(adding.waits_for.len());
-        for on in &adding.waits_for {
-            let on = self.named(copies, k, *on)?;
-            self.known(copies, on)?;
-            waits.push(on.0);
-        }
         if adding.title.trim().is_empty() {
             return Err(failed(Failed::BlankTitle));
         }
@@ -2162,28 +2108,21 @@ impl OnCopies<'_> {
         }
         under.sort();
         under.dedup();
-        waits.sort_unstable();
-        waits.dedup();
         let mut tags = adding.tags;
         tags.sort();
         tags.dedup();
         let mut kept = Work::default();
         kept.added_on(installed.version.clone());
-        // The pause it is added with, the follow and the texts written for it are kept with who did them; the block of
-        // what it waits for is the engine's.
-        let pause = Event::Paused {
-            by: Pauser::Person,
-            // default: an add that gives no words of its pause is paused for the batch's reason.
-            why: Some(adding.why.unwrap_or_else(|| self.why.to_string())),
-            waits_for: waits,
-            batch: None,
-            waits_on_owner: adding.waits_on_owner,
-        };
-        let mut first = vec![(pause, true)];
+        // The follow and the texts written for it are kept with who did them; the blocks of what it waits for and of
+        // whether it runs are the engine's. Whether it runs is first read from the items it stands under as the driver
+        // holds them, and is made right once the batch is kept, with every act of it.
+        let mut first = Vec::new();
         if adding.follow {
             first.push((Event::Followed { added: true, why: None }, true));
         }
         first.extend(driver.block(&flow, &[], &kept).into_iter().map(|event| (event, false)));
+        let standing = driver.standing_under(&under);
+        first.extend(crate::running::block_running(&flow, &standing, &kept).map(|event| (event, false)));
         first.extend(adding.writes.into_iter().map(|write| {
             let wrote = Event::Wrote {
                 block: write.block,
@@ -2194,14 +2133,16 @@ impl OnCopies<'_> {
             };
             (wrote, true)
         }));
-        // Nothing of it begins: it is added paused, and looked at in a room that gives no slot.
+        // Nothing of it begins as it is added, an act of the engine's no more than an agent's round: it is looked at in
+        // a room that gives no slot, with every round held, as each act of the batch is ([`on_copy`]), and is looked at
+        // again once the batch is kept, with every act of it. A deliver item added before the items it is made of in
+        // the same batch so waits for them, and is not delivered made of nothing.
         let room = Room {
             slot: false,
             turn: None,
             check: None,
         };
-        // The item is new and pinned to none: the rounds the waits every work shares hold.
-        let gate = driver.holding().shared;
+        let gate = Gate::Every;
         let mut effects = Vec::new();
         for (event, by_person) in first.into_iter().chain([(Event::Look, false)]) {
             let before = kept.tick();
@@ -2212,6 +2153,7 @@ impl OnCopies<'_> {
                 crate::stamp(&mut kept, before, Some(acted));
             }
         }
+        crate::stamp_added(&mut kept, acted);
         let first = First {
             title: adding.title,
             level: Some(adding.level),
@@ -2250,6 +2192,7 @@ impl OnCopies<'_> {
                 placed: false,
                 starts: changes::starts(&flow),
                 root_level: changes::root_level(&flow, driver.root_level.as_deref()),
+                root: flow.root,
                 main_dependent: None,
             },
         );

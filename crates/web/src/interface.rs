@@ -31,7 +31,7 @@ use crate::attention::{Times, Wanted};
 use crate::did::{Asked, DidPart};
 use crate::items_cache::{Failure, ItemsCache};
 use crate::overseer_messages::OverseerMessages;
-use crate::plan::{Candidates, Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
+use crate::plan::{Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
 use crate::pulls::Pulls;
 use crate::record::RecordPart;
 use crate::talks::Talks;
@@ -129,7 +129,6 @@ pub fn router_over(
             post(change).layer(from_fn(crate::guard::actor)),
         )
         .route("/api/v1/plan/changes", get(plan_changes))
-        .route("/api/v1/plan/candidates", get(candidates))
         .route("/api/v1/plan/search", get(search))
         .route("/api/v1/plan/graph/{item}", get(graph))
         .route("/api/v1/plan/tags", get(tags))
@@ -186,17 +185,29 @@ async fn engine(State(handle): State<Handle>) -> Response {
     }
 }
 
-/// An act on the engine. Pause all and Start all keep who pressed them, for each work, and so need the request to say;
-/// the switches and the stop keep no one, and need none.
+/// An act on the engine. An open and a close of the running scope keep who asked, and so need the request to say; the
+/// switches and the stop keep no one, and need none.
 async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, body: Bytes) -> Response {
     let act: EngineAct = match serde_json::from_slice(&body) {
         Ok(act) => act,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The act cannot be read: {e}.")),
     };
     let done = match (act, by) {
-        (EngineAct::Pause {}, Some(Extension(by))) => handle.pause_all(by).await,
-        (EngineAct::Resume {}, Some(Extension(by))) => handle.start_all(by).await,
-        (EngineAct::Pause {} | EngineAct::Resume {}, None) => {
+        (EngineAct::Open { item }, Some(Extension(by))) => {
+            let act = match item {
+                Some(item) => service::ScopeAct::Open(store::ItemNumber(item)),
+                None => service::ScopeAct::OpenAll,
+            };
+            handle.scope(act, by).await
+        }
+        (EngineAct::Close { item }, Some(Extension(by))) => {
+            let act = match item {
+                Some(item) => service::ScopeAct::Close(store::ItemNumber(item)),
+                None => service::ScopeAct::CloseAll,
+            };
+            handle.scope(act, by).await
+        }
+        (EngineAct::Open { .. } | EngineAct::Close { .. }, None) => {
             return fail(StatusCode::BAD_REQUEST, crate::guard::names_nobody());
         }
         (EngineAct::KeepWarm { on }, _) => handle.keep_warm(on).await,
@@ -373,13 +384,6 @@ async fn plan_changes(State(handle): State<Handle>, Query(query): Query<Since>) 
     match handle.read(move |driver| PlanChanges::of(driver, since.as_ref())).await {
         Ok(Ok(changes)) => Json(changes).into_response(),
         Ok(Err(unreadable)) => fail(StatusCode::UNPROCESSABLE_ENTITY, format!("{}.", unreadable.0)),
-        Err(refusal) => refused(&refusal),
-    }
-}
-
-async fn candidates(State(handle): State<Handle>) -> Response {
-    match handle.read(Candidates::of).await {
-        Ok(candidates) => Json(candidates).into_response(),
         Err(refusal) => refused(&refusal),
     }
 }

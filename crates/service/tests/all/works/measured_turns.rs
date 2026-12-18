@@ -3,7 +3,7 @@
 //! the call again after the engine stopped, takes the turn of a slice whose run it finds on a machine already from them.
 
 use driver::{Asked, NewItem};
-use service::{Act, Message, Script, Scripted};
+use service::{Message, Script, Scripted};
 use store::{ItemChange, ItemNumber, NightlyRead, NightlyRun, NightlyState, Storage, Store, TurnTaken, WorkNumber};
 use tokio::sync::oneshot;
 use work::Time;
@@ -82,7 +82,7 @@ async fn a_call_of_run_tests_is_given_the_turns_of_its_own_measurements_and_no_o
         }
     }
     for work in [first, second] {
-        trial.act(work, Act::Resume { why: None }).unwrap();
+        trial.let_on(work);
     }
     trial.until_asked(&[first, second]).await;
     for work in [first, second] {
@@ -106,15 +106,16 @@ async fn a_call_of_run_tests_is_given_the_turns_of_its_own_measurements_and_no_o
     }
 }
 
-// A saved pause clears a live queue visit at once. A later message of that visit cannot revive it, even when the work
-// goes on again in the same clock tick. A newly queued slice and a slice already submitted to CI still report progress.
+// A work's item closed in the running scope clears a live queue visit of its measurement at once. A later message of
+// that visit cannot revive it, even when the work goes on again in the same clock tick. A newly queued slice and a slice
+// already submitted to CI still report progress.
 #[tokio::test(start_paused = true)]
-async fn a_paused_measurement_clears_its_live_wait_and_cannot_report_a_previous_visit() {
-    use service::{Along, Under};
+async fn a_measurement_held_back_clears_its_live_wait_and_cannot_report_a_previous_visit() {
+    use service::{Along, ScopeAct, Under};
 
     let mut trial = Trial::with_script_and_halts(script_asking_two_tools(), Scripted::halts());
-    let (_, work) = trial.add("Measure the change", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    let (item, work) = trial.add("Measure the change", &[]);
+    trial.let_on(work);
     trial.until_asked(&[work]).await;
     let calls = calls_of(&trial, work, "run_tests");
     let call = &calls[0];
@@ -146,21 +147,16 @@ async fn a_paused_measurement_clears_its_live_wait_and_cannot_report_a_previous_
             .find(|(of, _)| *of == under)
             .map(|(_, at)| at.clone())
     };
-    let pause = || Act::Pause {
-        why: None,
-        waits_for: Vec::new(),
-        waits_on_owner: false,
-    };
     let started = status.borrow().pause;
     send(&mut trial, wait(10), Some(started));
     assert_eq!(stands(&trial), Some(wait(10)));
-    trial.act(work, pause()).unwrap();
+    trial.scope(ScopeAct::Close(item));
     assert_eq!(
         stands(&trial),
         None,
-        "the pause clears the wait before another carrier message"
+        "the close clears the wait before another carrier message"
     );
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     send(&mut trial, wait(10), Some(started));
     assert_eq!(stands(&trial), None, "a delayed message of the old visit is ignored");
     send(&mut trial, wait(20), Some(status.borrow().pause));
@@ -170,7 +166,7 @@ async fn a_paused_measurement_clears_its_live_wait_and_cannot_report_a_previous_
         queued_for: None,
     };
     send(&mut trial, running.clone(), None);
-    trial.act(work, pause()).unwrap();
+    trial.scope(ScopeAct::Close(item));
     assert_eq!(
         stands(&trial),
         Some(running),
@@ -245,7 +241,7 @@ async fn a_measurements_priority_follows_the_failure_its_work_is_linked_to_as_th
     link(&mut trial, repair_item, Some(&failure));
     link(&mut trial, other_item, Some(&failure));
     for work in [repair, other] {
-        trial.act(work, Act::Resume { why: None }).unwrap();
+        trial.let_on(work);
     }
     trial.until_asked(&[repair, other]).await;
     let status_of = |trial: &Trial, work| {
@@ -310,7 +306,7 @@ async fn a_measurements_priority_follows_the_failure_its_work_is_linked_to_as_th
 async fn startup_registers_recovery_before_replaying_a_call_and_keeps_it_after_the_call_ends() {
     let mut trial = Trial::with_script_and_halts(script_asking_two_tools(), Scripted::halts());
     let (_, work) = trial.add("Measure after a restart", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.until_asked(&[work]).await;
     let call = calls_of(&trial, work, "run_tests")[0].call;
     let already_given = trial.forks.called.lock().unwrap().len();

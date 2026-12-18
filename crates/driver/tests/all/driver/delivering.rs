@@ -26,6 +26,7 @@ pub(super) fn engineer() -> Compiled {
             DEPENDENCIES,
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",
@@ -69,6 +70,12 @@ fn waits_to_be_delivered() -> Decision {
     }
 }
 
+/// The owner puts the item on hold, which the driver must take: it begins nothing though the deliverable that is made
+/// of it runs.
+fn hold(h: &mut H, item: ItemNumber) {
+    assert!(h.change(item, store::ItemChange::Hold(Some("Not yet.".to_string()))).0);
+}
+
 /// How many runs of the work started.
 fn runs(h: &H, work: WorkNumber) -> usize {
     h.d().work(work).expect("the work is there").work.records.started.len()
@@ -80,15 +87,17 @@ fn a_deliverable_waits_while_an_item_it_is_made_of_has_not_merged_and_is_deliver
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (b, wb) = h.add(new_item("b", &[], "plain"));
     let (_, wd) = h.add(new_item("d", &[a, b], "deliver"));
-    assert_eq!(h.let_on(wd), vec![]);
+    // Opened, it brings the items it is made of into the running scope, which begin.
+    assert_eq!(
+        rounds(&h.let_on(wd)),
+        [(wa, "draft".to_string(), 1), (wb, "write".to_string(), 1)]
+    );
     assert_eq!(h.decision(wd), waits_to_be_delivered());
     // The block says which items it waits for, each written as an item's number is: with a `#`.
     let kept = h.d().work(wd).expect("the work is there");
     let text = dependencies_text(kept.flow, kept.work).expect("the block says what it waits for");
     assert_eq!(text, format!("The work waits for the items {a}, {b} to merge."));
     assert_eq!(text, "The work waits for the items #3, #5 to merge.");
-    h.let_on(wa);
-    h.let_on(wb);
     // One of the two merges: the deliverable still waits.
     let todos = h.through(wa);
     assert_eq!(todos, vec![]);
@@ -108,9 +117,13 @@ fn a_deliverable_waits_while_an_item_it_is_made_of_has_not_merged_and_is_deliver
 fn a_deliverable_made_of_no_item_is_delivered_as_soon_as_it_is_let_on() {
     let mut h = harness();
     let (_, wd) = h.add(new_item("d", &[], "deliver"));
-    // It waits for nothing but the owner, who added it paused.
+    // It waits for nothing but its item to come into the running scope.
     assert_eq!(h.dependencies(wd).as_deref(), Some(MERGED));
-    assert!(matches!(h.decision(wd), Decision::Paused { .. }));
+    assert!(
+        matches!(h.decision(wd), Decision::Stopped { ref value, .. } if value == driver::OUT),
+        "{:?}",
+        h.decision(wd)
+    );
     let todos = h.let_on(wd);
     assert_eq!(rounds(&todos), [(wd, "V1".to_string(), 1)]);
     h.hands_in(wd, &[("delivered", None)]);
@@ -151,9 +164,9 @@ fn a_deliverable_is_delivered_once_what_it_is_made_of_has_merged_past_an_item_th
     let mut h = harness();
     let (a, wa) = h.add(new_item("a", &[], "short"));
     let (b, _) = h.add(new_item("b", &[], "plain"));
+    hold(&mut h, b);
     let (_, wd) = h.add(new_item("d", &[a, b], "deliver"));
     h.let_on(wd);
-    h.let_on(wa);
     // b is cancelled: the deliverable still waits, for a alone.
     let (_, todos) = h.changes(vec![(b, Asked::Cancel)]).expect("b is cancelled");
     h.released(todos);
@@ -172,6 +185,9 @@ fn a_deliverable_all_of_whose_items_were_cancelled_is_delivered_as_the_last_is_c
     let mut h = harness();
     let (a, _) = h.add(new_item("a", &[], "short"));
     let (b, _) = h.add(new_item("b", &[], "plain"));
+    for item in [a, b] {
+        hold(&mut h, item);
+    }
     let (_, wd) = h.add(new_item("d", &[a, b], "deliver"));
     h.let_on(wd);
     let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");

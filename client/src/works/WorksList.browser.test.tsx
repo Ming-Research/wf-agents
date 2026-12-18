@@ -20,8 +20,7 @@ const source: Source = {
   loadProjects: async () => ({ names: [] }),
   loadEngine: async () => ({
     slots: [],
-    going: 0,
-    pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+    scope: { open: [], whole: true },
     keepWarm: true,
     architectAnswers: false,
   }),
@@ -106,7 +105,7 @@ describe("the works list's state filters", () => {
 
       const narrowLine = line.getBoundingClientRect();
       const filters = [...group.querySelectorAll('button')];
-      expect.soft(filters).toHaveLength(9);
+      expect.soft(filters).toHaveLength(11);
       expect.soft(view.scrollWidth, 'Works view').toBe(view.clientWidth);
       const boxes = filters.map((filter) => filter.getBoundingClientRect());
       expect.soft(new Set(boxes.map(({ top }) => top)).size).toBeGreaterThan(1);

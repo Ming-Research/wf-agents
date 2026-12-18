@@ -15,7 +15,8 @@ use super::*;
 
 /// The flow of a project's architect, as far as these tests need it: its items stand at a root, and its one cell, an
 /// agent's, watches the three records the engine keeps for the architect, each defined by the repository's file beside
-/// the flows, and the head of main, which is no record of entries.
+/// the flows, and the head of main, which is no record of entries. It runs while its root is open in the running scope,
+/// which no test here opens: the entries are added to its records whether or not it runs.
 pub(super) fn keeper() -> Compiled {
     let flow = r#"
         name = "keeper"
@@ -44,6 +45,7 @@ pub(super) fn keeper() -> Compiled {
             include_str!("../../../../../flow/data/architects.toml"),
         ),
         ("../data/main.toml", include_str!("../../../../../flow/data/main.toml")),
+        RUNNING_BLOCK,
     ];
     let keep = r#"
         title = "Keep the items"
@@ -66,7 +68,9 @@ pub(super) fn keeper() -> Compiled {
         files: test_support::texts(&parts),
     };
     let has = Has {
-        sources: [HAPPENED, TALKS, ARCHITECTS, "main"].map(str::to_string).into(),
+        sources: [HAPPENED, TALKS, ARCHITECTS, "main", driver::RUNNING]
+            .map(str::to_string)
+            .into(),
         texts: driver::texts(),
         ..Default::default()
     };
@@ -378,10 +382,8 @@ fn answer_with_notice_failure(plan: Plan, ops: &[Op]) {
     });
     h.on(
         work,
-        Event::AskedAtPause {
+        Event::AskedInTalk {
             question: start_choice(),
-            replaces: None,
-            by: work::Actor::Owner,
         },
     );
     let choose = || Event::AnsweredInTalk {
@@ -415,7 +417,12 @@ fn answer_with_notice_failure(plan: Plan, ops: &[Op]) {
         h.restart();
     }
     assert!(entries(&h, architect, TALKS).is_empty());
-    assert_eq!(work::talk::start_question(h.d().work(work).unwrap().work), Some(1));
+    assert_eq!(
+        work::talk::pending(h.d().work(work).unwrap().work)
+            .next()
+            .map(|(message, _)| message),
+        Some(1)
+    );
     assert_eq!(
         h.on(work, choose()),
         [Todo {
@@ -453,13 +460,13 @@ fn a_refused_architect_notice_keeps_the_question_open_and_other_projects_running
     });
     h.on(
         work,
-        Event::AskedAtPause {
+        Event::AskedInTalk {
             question: start_choice(),
-            replaces: None,
-            by: work::Actor::Owner,
         },
     );
-    h.on(architect, Event::MergedOutside { pull: 1, why: None });
+    let todos = h.on(architect, Event::MergedOutside { pull: 1, why: None });
+    h.released(todos);
+    assert_eq!(h.decision(architect), Decision::Ended(End::MergedOutside));
     let before = h.reader.load(work).unwrap();
     let now = h.now();
     let refused = h
@@ -473,14 +480,19 @@ fn a_refused_architect_notice_keeps_the_question_open_and_other_projects_running
                 option: 1,
             },
         )
-        .unwrap_err();
+        .expect_err("the answer is refused");
     assert!(
         matches!(refused, Failed::AnswerNoticeRefused { work, .. } if work == architect),
         "{refused:?}"
     );
     assert_eq!(h.reader.load(work).unwrap(), before);
     assert_eq!(h.d().work(work).unwrap().work, &before);
-    assert_eq!(work::talk::start_question(h.d().work(work).unwrap().work), Some(1));
+    assert_eq!(
+        work::talk::pending(h.d().work(work).unwrap().work)
+            .next()
+            .map(|(message, _)| message),
+        Some(1)
+    );
     assert!(entries(&h, architect, TALKS).is_empty());
     h.on(other, said(Side::Owner, 0, "Continue the other project."));
     assert_eq!(h.d().work(other).unwrap().work.talked.len(), 1);

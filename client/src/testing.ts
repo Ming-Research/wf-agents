@@ -322,6 +322,10 @@ export function stateKeyOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): StateOf
       return now.on.length > 0 && now.on.every((w) => w.kind === 'new') ? 'idle' : 'waiting';
     case 'paused':
       return now.ran ? 'paused' : 'notStarted';
+    case 'onHold':
+      return 'onHold';
+    case 'outOfScope':
+      return 'outOfScope';
     case 'fault':
     case 'stalled':
       return 'stuck';

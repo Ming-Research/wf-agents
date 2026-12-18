@@ -58,8 +58,7 @@ async function drawn(
     changes: () => () => undefined,
     loadEngine: async () => ({
       slots: [],
-      going: 0,
-      pausedTogether: { byOwner: 0, byEngine: 0, since: null },
+      scope: { open: [], whole: true },
       keepWarm: true,
       architectAnswers: false,
     }),

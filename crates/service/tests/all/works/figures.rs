@@ -5,7 +5,7 @@
 use decide::RunId;
 use driver::{Along, Going, Under};
 use engine::Effect;
-use service::{Act, Changed, Message};
+use service::{Changed, Message};
 use store::WorkNumber;
 use tokio::sync::broadcast;
 
@@ -34,7 +34,7 @@ fn round_under_way(trial: &Trial, work: WorkNumber) -> (RunId, usize) {
 async fn the_figures_of_a_round_are_said_changed_alone_and_where_it_runs_the_work_is() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     let (run, round) = round_under_way(&trial, work);
     let mut changes = trial.service.handle().changes();
     told(&mut changes);

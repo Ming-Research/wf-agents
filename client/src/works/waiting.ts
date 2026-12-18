@@ -3,7 +3,7 @@
 // order read it from here, and work out none of their own (principle one-count-of-what-waits). Beside it, how many
 // questions the owner may answer ahead (`Summary.ahead`), which a card's orange tag and the bar beside Console read.
 
-import type { Act, Ends, InstallationWait, Item, Items, Summary, Wait } from '../works-api';
+import type { Act, Ends, Item, Summary, Wait } from '../works-api';
 
 export type { Ends, Wait };
 
@@ -17,12 +17,6 @@ export const waitsOnOwner = (s: Pick<Summary, 'waits'>): boolean => waitsOf(s).l
 /// How many things wait on the owner, over every work: the one count.
 export const waitingCount = (summaries: Pick<Summary, 'waits'>[]): number =>
   summaries.reduce((n, s) => n + waitsOf(s).length, 0);
-
-/// What the whole installation waits on the owner for, as the engine gives it with the items: the works the engine paused
-/// together as it started, which no work waits on the owner for. The bar's count and the notifications read it beside each work's own, and
-/// work out no rule of what waits.
-// default: `waits` of the items is absent from made-up items, as the wire says, and then none wait.
-export const installationWaits = (items: Pick<Items, 'waits'> | null): InstallationWait[] => items?.waits ?? [];
 
 /// How many messages of a work's item's conversation the owner has not read, as the engine's one definition of it says
 /// (`Summary.unreadMessages`): each reply of a cell and each message of the architect in the item's talk counts one. An
@@ -64,8 +58,6 @@ export function actOf(ends: Ends): Act | null {
       return { kind: 'letGo', cell: ends.cell };
     case 'resume':
       return { kind: 'resume' };
-    case 'ownerPause':
-      return { kind: 'resume', ownerWait: ends.pause };
     case 'answer':
     case 'itemAnswer':
     case 'write':

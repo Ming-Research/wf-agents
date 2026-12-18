@@ -12,7 +12,7 @@ use decide::run::Failure;
 use decide::{Decision, End};
 use driver::Found;
 use driver::outage::{PROBE, spacing};
-use service::{Account, AccountChange, Act, Heard, Message, Outside};
+use service::{Account, AccountChange, Heard, Message, Outside};
 use tokio::sync::oneshot;
 
 use crate::works::Trial;
@@ -27,7 +27,7 @@ const KINDS: [&str; 2] = ["unavailable", "usage_limit"];
 /// letting the plan's run go on, the failure taken: the wait stands.
 async fn waiting(trial: &mut Trial) -> store::WorkNumber {
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial.step().await.unwrap();
@@ -77,7 +77,7 @@ async fn two_works_held_by_the_wait_both_go_on_by_the_loops_timer_whatever_comes
         let mut trial = Trial::with(failing_as(failure, None));
         let held = waiting(&mut trial).await;
         let (_, busy) = trial.add("Greet the owner", &[]);
-        trial.act(busy, Act::Resume { why: None }).unwrap();
+        trial.let_on(busy);
         // The other work meets the wait as well, and the owner's answers come while the wait's time comes.
         let ended = |trial: &Trial| {
             [held, busy]

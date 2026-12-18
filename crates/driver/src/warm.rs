@@ -274,6 +274,7 @@ fn coming_back(flow: &Compiled, work: &Work, decision: &Decision) -> BTreeSet<St
         | Decision::Hurry { cell, .. }
         | Decision::Abandon { cell, .. }
         | Decision::Paused { cell }
+        | Decision::Stopped { cell, .. }
         | Decision::Wait { at: cell, .. } => at.push(cell.clone()),
         _ => {}
     }

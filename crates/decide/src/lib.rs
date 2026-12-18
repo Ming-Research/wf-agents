@@ -49,7 +49,7 @@ pub use records::{
     Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Exchange, ExchangeRelease, ExchangeWait,
     Finished, Follow, FollowCause, Gathered, HaltId, Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists, MergeSent,
     MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault,
-    Records, Retry, Returned, Round, RunId, Seq, Started, Who, Write, Written, holds_nothing,
+    Records, Retry, Returned, Round, RunId, Seq, SlotHold, Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{
     Holder, Room, TurnWait, begun, checks_a_lot, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before,
@@ -65,11 +65,11 @@ pub use view::{
 };
 pub use walk::{
     Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, asked_in_call_row,
-    began_while_paused, calls_line, calls_line_before, decide, decide_and_count, decide_before, decide_in,
+    began_while_held_back, calls_line, calls_line_before, decide, decide_and_count, decide_before, decide_in,
     decide_indexed_before, ended, ended_at, ended_at_before, engine_hold, engine_hold_before, exchange_at_limit,
-    guard_abandons, hold, hold_in, input_is_new_indexed_at, judges, keeping, keeping_before, keeping_indexed_before,
-    latest_letting_on, latest_pause, latest_pause_before, lettings_on, new_to, owed, owner_hold, owner_hold_before,
-    owner_wait_at, owner_wait_before, owner_wait_disposition, owner_wait_ended, owner_wait_was_withdrawn, pause,
-    pause_before, paused, reached, skipped, stopping, streaks, streaks_after, stuck_blocks, told, told_and_count,
+    first_let_go_on, guard_abandons, held_back_since, hold, hold_in, input_is_new_indexed_at, judges, keeping,
+    keeping_before, keeping_indexed_before, latest_letting_on, latest_pause, latest_pause_before, lettings_on, new_to,
+    owed, pause, pause_before, paused, queued_as_stopped, reached, retired_pause_before, skipped, stop_value,
+    stop_value_before, stopped_before, stopping, streaks, streaks_after, stuck_blocks, told, told_and_count,
     told_before,
 };

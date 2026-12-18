@@ -11,7 +11,6 @@ mod acting;
 mod adding;
 mod answering;
 mod attention;
-mod batches;
 mod changing;
 mod children;
 mod clock_set_back;

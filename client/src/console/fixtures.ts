@@ -1227,16 +1227,6 @@ export function fixtureSource(start = Date.now(), projects = 1, states = false):
           s.now = { kind: 'next', cell: q.cell };
         return;
       }
-      case 'pause':
-        if (ended) throw new Error('The work has ended');
-        s.paused = 'owner';
-        if (s.now.kind !== 'round') {
-          const now = s.now;
-          const at = now.kind === 'next' ? now.cell : 'at' in now && typeof now.at === 'string' ? now.at : ORDER[0];
-          // A work paused before any round of it has begun is not started.
-          s.now = { kind: 'paused', ran: s.from != null, at, by: 'owner', why: null };
-        }
-        return;
       case 'resume': {
         if (ended) throw new Error('The work has ended');
         s.paused = null;

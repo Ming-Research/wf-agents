@@ -11,9 +11,10 @@ From the top down, items are related by dependency, never by class: a parent wai
 A deliver item directly under a project's root is a purpose of the project itself that serves no other item; what serves another stands under it, and a wide purpose with its parts below is one thing.
 - rejected: an agent proposed splitting two wide purposes as classes of things and lifting four items that serve one of them to the first layer; the owner rejected it, because the first layer is the original root: nothing else depends on it, it is the whole, and the four serve that purpose.
 
-### decision a-dependency-is-a-use-of-its-result
-An item depends on another only when it uses the other's result; two works touching the same code are not a dependency, only a reason not to start them side by side.
+### decision a-dependency-is-a-use-of-its-result-or-a-turn-after-it
+An item depends on another where it uses the other's result, or where the two cannot run side by side, as two works changing the same code, the later then depending on the earlier.
 - rejected: an agent proposed that, of two works changing the same code, the one that fewer items wait for depend on the other; the owner rejected it, because whether one depends on another is a matter of logic, not of code.
+- replaced: Two works touching the same code being no dependency, only a reason for the architect not to let them on side by side, was on main; the owner changed it, because works no longer wait to be let on, so what must not run beside another is said by what it depends on.
 
 ### decision every-merge-is-an-item
 Every piece of work that ends in a merge or in a conclusion is an item and waits nowhere else, and work seen outside the items, such as an open pull request, is given an item that continues it.

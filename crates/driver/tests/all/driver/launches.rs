@@ -229,9 +229,9 @@ fn the_settings_text_a_launch_read_is_kept_with_it_and_none_with_a_launch_that_r
     );
 }
 
-// What is taken for a work names the launch that took it: the pause the owner's adding made and the letting on are the
-// first launch's, the engine's pause as it opened again is the second's, and the place of each entry says it. Fails where
-// a moment names no launch, or one that did not take it.
+// What is taken for a work names the launch that took it: the writes of whether its item runs as it was added and as it
+// was opened are the first launch's, the one as the engine closed the running scope as it opened again is the
+// second's, and the place of each entry says it. Fails where a moment names no launch, or one that did not take it.
 #[test]
 fn each_thing_taken_for_a_work_names_the_launch_that_took_it() {
     let mut h = H::new();
@@ -239,11 +239,15 @@ fn each_thing_taken_for_a_work_names_the_launch_that_took_it() {
     h.let_on(a);
     h.reopen();
     let kept = h.d().work(a).expect("the work is held");
-    let pauses = &kept.work.records.pauses;
-    assert_eq!(pauses.len(), 3, "the owner's, the letting on, the engine's: {pauses:?}");
-    assert_eq!(kept.work.launch_of(pauses[0].at), Some(LaunchId(1)));
-    assert_eq!(kept.work.launch_of(pauses[1].at), Some(LaunchId(1)));
-    assert_eq!(kept.work.launch_of(pauses[2].at), Some(LaunchId(2)));
+    let running: decide::BlockId = "running".into();
+    let writes: Vec<_> = (kept.work.records.written.iter())
+        .filter(|written| written.block == running)
+        .map(|written| written.at)
+        .collect();
+    assert_eq!(writes.len(), 3, "as it was added, opened and closed: {writes:?}");
+    assert_eq!(kept.work.launch_of(writes[0]), Some(LaunchId(1)));
+    assert_eq!(kept.work.launch_of(writes[1]), Some(LaunchId(1)));
+    assert_eq!(kept.work.launch_of(writes[2]), Some(LaunchId(2)));
 }
 
 // A round that began on one launch and came back on the next names both: its beginning the first and its return the

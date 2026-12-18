@@ -42,8 +42,8 @@ const MINUTE = 60_000;
 export const ROOT = 90;
 /// The number of the item the architect let on, and of its work.
 export const LET_ON = 43;
-/// The item the architect's batch paused, and the item it added under.
-export const PAUSED = 44;
+/// The item the architect's batch put on hold, and the item it added under.
+export const HELD = 44;
 export const UNDER = 40;
 
 /// The card of the architect's flow, as the outline of its version gives it: the real flow's, as
@@ -78,10 +78,10 @@ const adopted = (draft: string, version: number): string =>
 
 /// What the architect's batch was given, as its call was asked for.
 export const BATCH = JSON.stringify({
-  why: `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
+  why: `#41 merged, so #${LET_ON} can start, and #${HELD} waits for the owner's word.`,
   acts: [
-    { resume: `#${LET_ON}` },
-    { pause: `#${PAUSED}`, until: `#${LET_ON} merges.`, waits_for: [`#${LET_ON}`] },
+    { unhold: `#${LET_ON}` },
+    { hold: `#${HELD}`, reason: 'The owner chooses the colours first.' },
     { add: 'Show the policy on the page', as: 'a', level: '2', flow: 'engineer', under: [`#${UNDER}`] },
   ],
 });
@@ -218,13 +218,13 @@ export function architectDid(page: WorkPage, newAfter: number | null = null): Di
           halt: 9,
           why: cut(batch.why),
           acts: [
-            { act: cut('resume'), names: cut(`#${LET_ON}`), item: LET_ON, own: null, sets: [] },
+            { act: cut('unhold'), names: cut(`#${LET_ON}`), item: LET_ON, own: null, sets: [] },
             {
-              act: cut('pause'),
-              names: cut(`#${PAUSED}`),
-              item: PAUSED,
-              own: { key: 'until', text: cut(`#${LET_ON} merges.`) },
-              sets: [{ key: 'waits_for', items: [LET_ON], more: 0, text: null }],
+              act: cut('hold'),
+              names: cut(`#${HELD}`),
+              item: HELD,
+              own: { key: 'reason', text: cut('The owner chooses the colours first.') },
+              sets: [],
             },
             {
               act: cut('add'),
@@ -646,7 +646,7 @@ export function letOnItem(base: Item, start: number): { item: Item; recorded: Re
       at: 81,
       time: t(59),
       actor: architectOf(7),
-      why: `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`,
+      why: `#41 merged, so #${LET_ON} can start, and #${HELD} waits for the owner's word.`,
     },
     { kind: 'paused', at: 70, time: t(4 * 60), by: 'engine', why: 'The engine stopped.', actor: null },
   ];

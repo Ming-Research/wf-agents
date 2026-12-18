@@ -8,8 +8,8 @@ use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
     Abandoned, Abandoning, BlockId, CellId, Cleared, Decision, Done, End, Ending, Finished, Follow, FollowCause,
     Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause,
-    Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, Started, Waited, Who, Write, Written,
-    decide, decide_in, hold_in, told,
+    Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, SlotHold, Started, Waited, Who, Write,
+    Written, decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -102,12 +102,7 @@ pub fn handle_then(
     let ended = end_of(flow, work).is_some();
     let mut effects = Vec::new();
     let made_again_before = work.made_again.len();
-    let withdrawal = matches!(&event, Event::WithdrewOwnerWait { .. });
     take(flow, work, now, event, &mut effects)?;
-    if withdrawal {
-        work.moments.push(Moment::of(from, taken));
-        return Ok(effects);
-    }
     // A call held is asked for again once its wait has its result.
     if let Some(wait) = result_of {
         asked_again(flow, work, wait, &mut effects);
@@ -395,17 +390,15 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         }
         event @ (Event::Look
         | Event::Paused { .. }
+        | Event::SlotHeld { .. }
         | Event::Followed { .. }
         | Event::Unfollowed { .. }
         | Event::Cleared { .. }
         | Event::Marked { .. }
         | Event::Talked { .. }
         | Event::AskedInTalk { .. }
-        | Event::AskedAtPause { .. }
         | Event::AnsweredInTalk { .. }
         | Event::Resumed
-        | Event::ResumeOwnerWait { .. }
-        | Event::WithdrewOwnerWait { .. }
         | Event::Done { .. }
         | Event::Brought { .. }
         | Event::Verified { .. }
@@ -569,20 +562,11 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             if work.records.cancelled().is_none() {
                 return Err(Refused::NotCancelled);
             }
-            // Reopened, the work is paused by the owner, as a work added is: nothing of it begins until it is let on.
+            // Reopened, the work runs again as its item stands in the running scope and by its holds, as a work added
+            // does: the engine's block of the running scope holds it back where the item does not run.
             let at = work.tick();
             work.records.push_reopens(at);
             work.why_reopened.insert(at, why);
-            let at = work.tick();
-            work.records.push_pauses(Pause {
-                paused: true,
-                at,
-                by: Pauser::Person,
-                why: None,
-                waits_for: Vec::new(),
-                batch: None,
-                waits_on_owner: false,
-            });
         }
         // A call for a person to answer is one no agent can make: the engine has no one to give it to. The carrier that
         // returned it cannot go on, and only a person mends that, so the round fails as any other of its kind does.
@@ -801,13 +785,10 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
     Ok(())
 }
 
-/// Keeps an item question and, where it needs a protected pause, moves the wait to that question.
-fn ask_in_talk(
-    end: &dyn Fn(&Work) -> Option<End>,
-    work: &mut Work,
-    mut question: work::talk::ItemQuestion,
-    binding: Option<(Option<Seq>, work::Actor)>,
-) -> Result<(), Refused> {
+/// Keeps an item question asked by the architect, as the talk's next message. One that says nothing, or offers fewer
+/// than two options or recommends none of them, is refused. Whether a question of whether an item on hold is to start
+/// may be asked is the driver's to judge, as the hold is its item's.
+fn ask_in_talk(work: &mut Work, mut question: work::talk::ItemQuestion) -> Result<(), Refused> {
     if question.ask.trim().is_empty()
         || question.why.trim().is_empty()
         || question.options.len() < 2
@@ -826,51 +807,6 @@ fn ask_in_talk(
         });
     }
     question.pause = None;
-    if let Some((replaces, by)) = binding {
-        if let Some(ended) = end(work) {
-            return Err(Refused::HasEnded(ended));
-        }
-        if work::talk::pause_question(work).is_some() {
-            return Err(Refused::OwnerWaitChanged);
-        }
-        let pause = if let Some(pause) = replaces {
-            if !work::talk::pause_stands(work, pause)
-                || decide::owner_wait_before(&work.records, None).is_none_or(|current| current.at != pause)
-            {
-                return Err(Refused::OwnerWaitChanged);
-            }
-            if !by.can_withdraw_owner_wait(work.acted_for(pause).map(|acted| &acted.by)) {
-                return Err(Refused::CannotWithdrawOwnerWait);
-            }
-            pause
-        } else {
-            if !question.controls_start() || decide::owner_wait_before(&work.records, None).is_some() {
-                return Err(Refused::OwnerWaitChanged);
-            }
-            let Some(original) = decide::pause(&work.records).filter(|p| p.by == Pauser::Person && p.batch.is_none())
-            else {
-                return Err(Refused::NotPaused);
-            };
-            let pause = work.tick();
-            work.records.push_pauses(Pause {
-                at: pause,
-                why: Some(question.ask.clone()),
-                waits_on_owner: true,
-                ..original.clone()
-            });
-            pause
-        };
-        question.pause = Some(pause);
-        let at = work.tick();
-        work.records
-            .push_owner_wait_withdrawals(decide::records::OwnerWaitWithdrawal {
-                at,
-                pause,
-                item_question: Some(n),
-            });
-    } else if question.controls_start() {
-        return Err(Refused::NotPaused);
-    }
     let at = work.tick();
     work::talk::keep_message(
         work,
@@ -910,6 +846,12 @@ fn cancel(work: &mut Work, why: Option<String>) -> Result<(), Refused> {
         if let Some(why) = why {
             work.why_cancelled.insert(at, why);
         }
+        // A cancel is the one end a reopen undoes: the slot the work held is taken back as it ends, so that reopened it
+        // holds none until one is given to it.
+        if work.records.slot_holds.last().is_some_and(|hold| hold.holds) {
+            let at = work.tick();
+            work.records.push_slot_holds(SlotHold { at, holds: false });
+        }
     }
     Ok(())
 }
@@ -925,24 +867,15 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             why,
             waits_for,
             batch,
-            waits_on_owner,
         } => {
-            // A pause that waits on the owner says what the owner is to decide, as its reason, and is a person's.
-            if waits_on_owner && (by != Pauser::Person || why.as_deref().is_none_or(|why| why.trim().is_empty())) {
-                return Err(Refused::NoReasonForTheOwner);
-            }
             // The engine's pause of a work that has ended, as one a carrier asks for as a round of a cancelled work
             // ends, would hold back nothing and say what is not so: it adds nothing.
             if by == Pauser::Engine && end(work).is_some() {
                 return Ok(());
             }
-            // The owner's pause of a work that has ended holds nothing back, and reopening it pauses it anyway.
+            // The owner's pause of a work that has ended would hold nothing back.
             if let Some(end) = end(work).filter(|_| by == Pauser::Person) {
                 return Err(Refused::HasEnded(end));
-            }
-            // An ordinary pause may update the reason, but a new owner mark would displace the pending start choice.
-            if waits_on_owner && work::talk::start_question(work).is_some() {
-                return Err(Refused::OwnerWaitChanged);
             }
             let at = work.tick();
             work.records.push_pauses(Pause {
@@ -952,8 +885,15 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 why,
                 waits_for,
                 batch,
-                waits_on_owner,
+                waits_on_owner: false,
             });
+        }
+        Event::SlotHeld { holds } => {
+            let holds_now = work.records.slot_holds.last().is_some_and(|hold| hold.holds);
+            if end(work).is_none() && holds_now != holds {
+                let at = work.tick();
+                work.records.push_slot_holds(SlotHold { at, holds });
+            }
         }
         Event::Followed { added, why } => {
             // One followed already adds nothing: the entry that stands keeps its baseline.
@@ -1029,10 +969,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             }
             spoken::talked(work, who, to, after, text)?;
         }
-        Event::AskedInTalk { question } => ask_in_talk(end, work, question, None)?,
-        Event::AskedAtPause { question, replaces, by } => {
-            ask_in_talk(end, work, question, Some((replaces, by)))?;
-        }
+        Event::AskedInTalk { question } => ask_in_talk(work, question)?,
         Event::AnsweredInTalk {
             message,
             version,
@@ -1060,14 +997,11 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                     question: message.to_string(),
                     option,
                 })?;
-                if let Some(pause) = question.pause
-                    && (end(work).is_some() || !work::talk::pause_stands(work, pause))
-                {
-                    return Err(Refused::OwnerWaitChanged);
-                }
+                // What a choice does to the item's hold is the driver's: the work keeps the choice, and a cancel.
                 match chosen.action {
-                    work::talk::ChoiceAction::Record | work::talk::ChoiceAction::KeepPaused => {}
-                    work::talk::ChoiceAction::Resume => lift_pause(work),
+                    work::talk::ChoiceAction::Record
+                    | work::talk::ChoiceAction::Unhold
+                    | work::talk::ChoiceAction::KeepOnHold => {}
                     work::talk::ChoiceAction::Cancel => cancel(work, Some(chosen.way.does.clone()))?,
                 }
                 let at = work.tick();
@@ -1082,39 +1016,14 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 );
             }
         }
-        Event::WithdrewOwnerWait { pause, by } => {
-            if let Some(ended) = end(work) {
-                return Err(Refused::HasEnded(ended));
-            }
-            if decide::owner_wait_before(&work.records, None).is_none_or(|current| current.at != pause) {
-                return Err(Refused::OwnerWaitChanged);
-            }
-            if !by.can_withdraw_owner_wait(work.acted_for(pause).map(|acted| &acted.by)) {
-                return Err(Refused::CannotWithdrawOwnerWait);
-            }
-            let at = work.tick();
-            work.records
-                .push_owner_wait_withdrawals(decide::records::OwnerWaitWithdrawal {
-                    at,
-                    pause,
-                    item_question: None,
-                });
-        }
-        event @ (Event::Resumed | Event::ResumeOwnerWait { .. }) => {
-            if let Event::ResumeOwnerWait { pause } = event
-                && decide::owner_wait_before(&work.records, None).is_none_or(|current| current.at != pause)
-            {
-                return Err(Refused::OwnerWaitChanged);
-            }
-            if !decide::paused(&work.records) {
-                return Err(Refused::NotPaused);
-            }
-            // A work that has ended is let on only to try again to let go of what it holds.
+        Event::Resumed => {
+            // A work that has ended is let on only to try again to let go of what it holds: what ended it is said
+            // first, as it tells the owner how the work could run again, paused or not.
             if let Some(end) = end(work).filter(|end| !letting_go_failed(*end, &work.records)) {
                 return Err(Refused::HasEnded(end));
             }
-            if end(work).is_none() && work::talk::start_question(work).is_some() {
-                return Err(Refused::OwnerWaitChanged);
+            if !decide::paused(&work.records) {
+                return Err(Refused::NotPaused);
             }
             lift_pause(work);
         }
@@ -1530,6 +1439,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
             | Decision::Ended(_)
             | Decision::Busy { .. }
             | Decision::Paused { .. }
+            | Decision::Stopped { .. }
             | Decision::Wait { .. }
             | Decision::Stalled { .. } => {
                 return Ok(());

@@ -1378,7 +1378,7 @@ reasons! {
     WordOwedAlone { name: BlockId::from("b") } => "word_owed_alone",
     NoPoint { block: BlockId::from("b"), value: "v".into(), name: BlockId::from("b") } => "no_point",
     WouldStall { blocks: vec![BlockId::from("b")] } => "would_stall",
-    ChangedWhilePaused { blocks: vec![BlockId::from("b")] } => "changed_while_paused",
+    ChangedWhileHeldBack { blocks: vec![BlockId::from("b")] } => "changed_while_held_back",
     WaitStands { block: BlockId::from("b"), reference: "r".into() } => "wait_stands",
     OwnerMessage { block: BlockId::from("b"), reference: "#4/3".into() } => "owner_message",
     WaitAnswerable { block: BlockId::from("b"), reference: "r".into() } => "wait_answerable",
@@ -2655,17 +2655,17 @@ fn a_judge_s_point_the_owner_ruled_on_is_held_as_no_change_to_its_maker() {
         &[("ok", "", Some("no")), ("talk", "Name the user.", None)],
     );
     next(&mut sim, "make", &[("work", "Hello, Ann.", None)]);
-    // The owner pauses the work while the judge judges again, so that its point runs nothing before the owner rules.
+    // The engine pauses the work while the judge judges again, as after a fault, so that its point runs nothing before
+    // the owner rules.
     let round = sim.round().expect("the judge is entered again");
     assert_eq!(sim.cell(&round).id.as_str(), "judge");
     let entered = sim.enter(&round, sim.begins(&round));
     sim.tries(&round, 1, entered.fills);
     sim.take(Event::Paused {
-        by: decide::Pauser::Person,
+        by: decide::Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     sim.hands_in(&round, &[("ok", "", Some("no")), ("talk", "Greet warmly.", None)]);
     sim.wrote("ok", "", Some("yes"), Outsider::Person);

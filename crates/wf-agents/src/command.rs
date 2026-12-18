@@ -65,10 +65,10 @@ pub(super) enum Command {
         #[arg(long)]
         new: bool,
     },
-    /// Adds an item with its work, which is added paused: it begins nothing until it is let on with `wf-agents
-    /// resume`. Given --why and --waits-for, the pause says why it is kept, and the items it waits for to merge or be
-    /// cancelled, as `wf-agents pause` does. It says where it stands: --under the item of its own project that waits
-    /// for it, or --root where its project has no root yet.
+    /// Adds an item with its work, which starts by itself once an open item reaches it, nothing it stands under holds
+    /// it, and a slot of its project is free, in the order of its siblings: it goes last among them (`wf-agents
+    /// order` moves it). It says where it stands: --under the item of its own project that waits for it, or --root where
+    /// its project has no root yet.
     Add {
         #[arg(long)]
         title: String,
@@ -112,16 +112,6 @@ pub(super) enum Command {
         /// A block that is a choice, written for it with this value.
         #[arg(long = "choose", value_name = "BLOCK=VALUE")]
         choices: Vec<String>,
-        /// Why it is paused as it is added, in a sentence, such as what it waits for.
-        #[arg(long)]
-        why: Option<String>,
-        /// An item its pause waits for to merge or be cancelled, by number; given once for each.
-        #[arg(long = "waits-for", value_name = "ITEM")]
-        waits_for: Vec<u64>,
-        /// The pause waits on the owner, and --why says what they are to decide: the owner's count of what waits on
-        /// them has it, and only the owner or the overseer lets the work on.
-        #[arg(long = "waits-on-owner", requires = "why")]
-        waits_on_owner: bool,
         #[command(flatten)]
         at: At,
     },
@@ -230,9 +220,9 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Reopens a cancelled item: its work is paused, and goes on from its records once it is let on with `wf-agents
-    /// resume`, making its place again on the branch it kept; the items that depend on it wait for it again, a work
-    /// that has started where it stands. Refused while an item that merged, or one whose merge is under way, depends on
+    /// Reopens a cancelled item: its work goes on from its records while an open item reaches it and it is not on hold,
+    /// making its place again on the branch it kept; the items that depend on it wait for it again, a work that has
+    /// started where it stands. Refused while an item that merged, or one whose merge is under way, depends on
     /// it, or while its cancel still lets go of what its work held.
     Reopen {
         item: u64,
@@ -241,7 +231,7 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Says how many works are paused together and how many slots of each project are taken, how many items of each
+    /// Says which items are open in the running scope and how many slots of each project are held, how many items of each
     /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
     /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
     /// characters, and says where more is: `wf-agents show` of the work.
@@ -286,13 +276,6 @@ pub(super) enum Command {
         /// Only the pull requests numbered this or more.
         #[arg(long, value_name = "NUMBER")]
         from: Option<u64>,
-        #[command(flatten)]
-        at: At,
-    },
-    /// The items that could be let on now: paused, every item they depend on merged or cancelled, and every item their
-    /// pause waits for (`wf-agents pause --waits-for`) merged or cancelled. Those more open items wait for come first;
-    /// the choice is yours. How many more paused items wait for items that have not ended is said.
-    Candidates {
         #[command(flatten)]
         at: At,
     },
@@ -542,48 +525,75 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Lets a work on: its rounds begin again. The letting on may say why: `wf-agents show` says it with who let the
-    /// work on. With --all, lets on every work whose latest pause is one of a batch's, the one `pause --all` wrote or
-    /// the engine's as it started with works going on, instead; a work paused or let on by hand since stays as it is.
+    /// Lets a work on from the engine's pause, as after a round that failed: its rounds begin again. The letting on
+    /// may say why: `wf-agents show` says it with who let the work on.
     Resume {
-        #[arg(required_unless_present = "all")]
-        work: Option<u64>,
-        #[arg(long, conflicts_with = "work")]
-        all: bool,
-        /// Why the work is let on, in a sentence, such as the item its pause waited for that has merged.
-        #[arg(long, conflicts_with = "all")]
-        why: Option<String>,
-        #[command(flatten)]
-        at: At,
-    },
-    /// Withdraws an owner wait without releasing the work. Give the reference shown by `wf-agents show`.
-    WithdrawOwnerWait {
         work: u64,
-        reference: String,
+        /// Why the work is let on, in a sentence, such as what was mended.
+        #[arg(long)]
+        why: Option<String>,
         #[command(flatten)]
         at: At,
     },
-    /// Pauses a work: no round of it begins but those of a run that answers a note, a person's words to its cell, and
-    /// the one under way ends. The pause may say why it is kept, and the items it waits for to merge or be cancelled:
-    /// `wf-agents list`, `show` and `candidates` say them, `wf-agents wait` says once that each has ended, and only
-    /// `wf-agents resume` lets the work on. The work gives up its turn to merge once its round ends.
-    /// With --all, pauses the works going on in one batch. Works already in line can still check and merge into main
-    /// until they need an agent or a person. Use `wf-agents resume --all` to resume the batch.
-    Pause {
-        #[arg(required_unless_present = "all")]
-        work: Option<u64>,
-        #[arg(long, conflicts_with = "work")]
+    /// Puts an item on hold, for this reason: its work begins no round until it is let go on, nor does any item only
+    /// items on hold wait for, which shows as on hold from this one. A round under way ends, and gives back its slot. A
+    /// project's root is never put on hold: `wf-agents close` stops a project.
+    Hold {
+        item: u64,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Lets an item put on hold go on: only its own hold is lifted, and an item that depends on it and is on hold
+    /// stays so.
+    Unhold {
+        item: u64,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Moves an item among those the item it stands under depends on: before another of them, first or last. The free
+    /// slots of a project go to its items in that order, depth first from its root.
+    Order {
+        item: u64,
+        /// The item it stands under, whose order it moves in.
+        #[arg(long, value_name = "ITEM")]
+        under: u64,
+        /// The item it goes before.
+        #[arg(long, value_name = "ITEM", required_unless_present_any = ["first", "last"], conflicts_with_all = ["first", "last"])]
+        before: Option<u64>,
+        /// It goes before every other.
+        #[arg(long, conflicts_with = "last")]
+        first: bool,
+        /// It goes after every other.
+        #[arg(long)]
+        last: bool,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Opens an item in the running scope: it and every item it depends on, directly or not, run where they are not on
+    /// hold. With --all, opens the root of every project: everything runs that is not on hold, the architects among it.
+    /// The owner opens items, or the overseer on their word.
+    Open {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        item: Option<u64>,
+        #[arg(long)]
         all: bool,
-        /// Why the work is paused, in a sentence, such as what it waits for.
-        #[arg(long, conflicts_with = "all")]
-        why: Option<String>,
-        /// An item the pause waits for to merge or be cancelled, by number; given once for each.
-        #[arg(long = "waits-for", value_name = "ITEM", conflicts_with = "all")]
-        waits_for: Vec<u64>,
-        /// The pause waits on the owner, and --why says what they are to decide: the owner's count of what waits on
-        /// them has it, and only the owner or the overseer lets the work on.
-        #[arg(long = "waits-on-owner", requires = "why", conflicts_with = "all")]
-        waits_on_owner: bool,
+        #[command(flatten)]
+        at: At,
+    },
+    /// Closes an item in the running scope: what it reached runs no more unless another open item reaches it. With
+    /// --all, closes every item: nothing runs. A round under way ends, and a check or merge under way goes on to its
+    /// end.
+    Close {
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        item: Option<u64>,
+        #[arg(long)]
+        all: bool,
         #[command(flatten)]
         at: At,
     },
@@ -740,13 +750,11 @@ pub(super) enum Command {
     /// the owner's page shows as needing someone, counted as the page counts it, each thing a work waits on the owner
     /// for, by why, and each question the owner may answer ahead; a work at fault, stalled, or whose state cannot be
     /// worked out; a work that waits for the overseer, with the items it still waits for and where each stands; a
-    /// project's red main, the works paused together and the wait every work shares; and what holds work
-    /// back with no one asked: a project's turn to check and merge held by a work whose round or call has been under
-    /// way longer than `wait.turn_minutes` while others wait for it, a round or call that has waited for a runner
-    /// longer than `wait.queued_minutes`, slots of a project free while items of it could be let on, an item that
-    /// stands at a root of its project and is no deliverable, a work the owner paused with no reason, and one whose pause waited for items
-    /// (`wf-agents pause --waits-for`) each of which has merged or been cancelled; and an item whose talk holds words of the owner's that
-    /// the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
+    /// project's red main and the wait every work shares; and what holds work back with no one asked: a project's
+    /// turn to check and merge held by a work whose round or call has been under way longer than `wait.turn_minutes`
+    /// while others wait for it, a round or call that has waited for a runner longer than `wait.queued_minutes`, and an
+    /// item that stands at a root of its project and is no deliverable; and an item whose talk holds words of the owner's
+    /// that the architect has not answered (`wf-agents talks`), and a work with questions the owner may answer whose latest
     /// version has no remark of the architect's (`wf-agents remark`). A work that ended, and one that came to wait for
     /// items none of which is going on, are said once, as they come. With no mark, it gives everything that stands, most
     /// pressing first, at once where something stands. With the mark of the last call, it answers as soon as there is

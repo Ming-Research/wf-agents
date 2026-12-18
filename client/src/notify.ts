@@ -6,9 +6,6 @@
 // - A work that waits for more than when the items were read before is told of once, by its item: the title is the
 //   item's number and what the owner does that ends its latest wait (`actionOf`), the body the item's title, and a
 //   click opens the console on the item at the card of that wait.
-// - What the whole installation waits on the owner for, which no work does, is told of once each time it begins: the
-//   title is what to do, the body the engine's sentence of why, and a click opens the console, where the bar holds the
-//   control that ends it.
 // - An item the owner follows whose work merged is told of once: the title is its number and that it merged, the body
 //   its title, and a click opens it in the console. No other item's, and no cancel.
 // - An account whose usage window runs out before it resets, at the pace the account has used it in this cycle, is told
@@ -30,9 +27,9 @@ import { useEffect, useRef } from 'react';
 
 import { read, write } from './kept';
 import { hashOf } from './route';
-import type { InstallationWait, Item, Items, Runout } from './works-api';
-import { type Ends, type Wait, installationWaits, targetOf, waitsOf } from './works/waiting';
-import { ENDS_WORDS, NOTIFY, clock, itemName, plain, waitCount } from './works/words';
+import type { Item, Items, Runout } from './works-api';
+import { type Ends, type Wait, targetOf, waitsOf } from './works/waiting';
+import { ENDS_WORDS, NOTIFY, clock, itemName, waitCount } from './works/words';
 
 /// What the owner does that ends a wait, as a notification says it.
 export function actionOf(ends: Ends): string {
@@ -50,8 +47,6 @@ export function actionOf(ends: Ends): string {
       return ENDS_WORDS.write.action(ends.block);
     case 'resume':
       return ENDS_WORDS.resume.action;
-    case 'ownerPause':
-      return ENDS_WORDS.ownerPause.action;
     case 'outside':
       return ENDS_WORDS.outside.action;
   }
@@ -115,17 +110,6 @@ export function newlyHeld(before: Map<number, number> | null, items: Item[]): It
   return items.filter((i) => waitsOf(i.work).length > (before.get(i.work.number) ?? 0));
 }
 
-/// What names a wait of the installation for as long as it stands: its key and since when it has stood, so that one that
-/// ends and begins again is told of again.
-export const waitId = (w: Pick<InstallationWait, 'key' | 'since'>): string => `${w.key}@${w.since}`;
-
-/// The waits of the installation that are new since `known` was read; none at the first reading (`known` none), when
-/// everything is old.
-export function newInstallationWaits(known: ReadonlySet<string> | null, waits: InstallationWait[]): InstallationWait[] {
-  if (known === null) return [];
-  return waits.filter((w) => !known.has(waitId(w)));
-}
-
 /// What a notification of an item opens: the item in the console, at the card of its latest wait.
 export function openingOf(item: Item): { wait: Wait; opens: string } | null {
   const waits = waitsOf(item.work);
@@ -139,16 +123,15 @@ export interface Listed {
   opens: string;
 }
 
-/// Everything that waits on the owner, in the order the bar counts it: each item's waits, items in the list's order,
-/// then the installation's. The hourly notification counts them, lists the first three and opens the first.
-export function waitList(items: Item[], installation: InstallationWait[]): Listed[] {
+/// Everything that waits on the owner, in the order the bar counts it: each item's waits, items in the list's order.
+/// The hourly notification counts them, lists the first three and opens the first.
+export function waitList(items: Item[]): Listed[] {
   const out: Listed[] = [];
   for (const i of items) {
     for (const w of waitsOf(i.work)) {
       out.push({ line: `${itemName(i.number)} · ${actionOf(w.ends)}`, opens: hashOf(targetOf(i, w)) });
     }
   }
-  out.push(...installation.map((): Listed => ({ line: NOTIFY.installation, opens: '#/console' })));
   return out;
 }
 
@@ -254,7 +237,6 @@ function tellRunouts(runouts: Runout[], here: Set<string>): void {
 export function useNotifications(items: Items | null, on: boolean): void {
   const before = useRef<Map<number, number> | null>(null);
   const merged = useRef<Map<number, boolean> | null>(null);
-  const known = useRef<Set<string> | null>(null);
   const standing = useRef<Runout[]>([]);
   const toldHere = useRef(new Set<string>());
   const listed = useRef<Listed[]>([]);
@@ -267,22 +249,10 @@ export function useNotifications(items: Items | null, on: boolean): void {
     tellRunouts(runouts, toldHere.current);
     const fresh = newlyHeld(before.current, items.items);
     const done = newlyDone(merged.current, items.items);
-    const installation = installationWaits(items);
-    const freshInstallation = newInstallationWaits(known.current, installation);
     before.current = heldByWork(items.items);
     merged.current = mergedByWork(items.items);
-    known.current = new Set(installation.map(waitId));
-    listed.current = waitList(items.items, installation);
-    if (
-      (fresh.length === 0 && freshInstallation.length === 0 && done.length === 0) ||
-      !can() ||
-      Notification.permission !== 'granted' ||
-      looking()
-    )
-      return;
-    for (const w of freshInstallation) {
-      tell(NOTIFY.installation, plain(w.why), `wf-agents-${w.key}`, '#/console');
-    }
+    listed.current = waitList(items.items);
+    if ((fresh.length === 0 && done.length === 0) || !can() || Notification.permission !== 'granted' || looking()) return;
     for (const i of fresh) {
       const opening = openingOf(i);
       if (opening === null) continue;

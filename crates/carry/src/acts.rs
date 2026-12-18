@@ -2249,7 +2249,7 @@ pub(crate) mod tests {
         let source = flow::read(&dir).unwrap();
         let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
         let has = flow::Has {
-            sources: names(&["tree", "main"]),
+            sources: names(&["tree", "main", "running"]),
             acts: names(&["start", "check", "merge"]),
             ..Default::default()
         };

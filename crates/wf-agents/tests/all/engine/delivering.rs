@@ -61,11 +61,11 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
     add("Build it", "engineer", None);
     assert_eq!(
         add("Deliver it", "deliver", Some("3")),
-        "Added item #5 with its work W5, paused: let it on with `wf-agents resume 5`.\n"
+        "Added item #5 with its work W5: it runs while an open item reaches it, as `wf-agents open 5` makes it.\n"
     );
     add("Build on it", "engineer", Some("5"));
-    engine.says(&["resume", "7"]);
-    engine.says(&["resume", "5"]);
+    engine.says(&["open", "7"]);
+    engine.says(&["open", "5"]);
     let list = plain(&engine.says(&["list"]));
     assert!(
         list.contains(
@@ -85,7 +85,7 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
 
     // Once #3 merges, the deliverable is delivered and lets #7 on: it no longer waits for #5. Its own run to its merge
     // goes as #3's did.
-    engine.says(&["resume", "3"]);
+    engine.says(&["open", "3"]);
     engine.until(&["list", "--all"], |line| {
         plain_line(line).starts_with("#7 (project script) \"Build on it\" at level 1, W7 on engineer, after #5: ")
             && !line.contains("for the items it depends on to merge")

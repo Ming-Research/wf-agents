@@ -53,11 +53,12 @@ the one before it held; the first three change nothing:
 6. It lets go of the lock. The engine is started again by whatever starts it after it stops, which on the owner's
    machine is the login item's own restart (`KeepAlive`): that start runs the program at the path again, and one that
    comes while the command holds the lock is refused as a second engine and tried again, within ten seconds of the lock
-   being let go. The command waits for the engine to answer, reads from it the commit it was built from
-   (`GET /api/v1/engine/build`), and says it is the build installed, and how many works the engine paused as it started,
-   which `wf-agents resume --all` lets on (run with `WF_AGENTS_SESSION=<name>` set, as every command that changes a work
-   is; see [the decision](../design/decisions/engine/actors.md)). Where no engine answers in time, or another build answers, it fails, saying so
-   and where the kept program is. It does not roll back.
+   being let go. The command waits for the engine to answer, reads from it the commit it was built from (`GET
+   /api/v1/engine/build`), and says it is the build installed, and, where no item is open in the running scope, that
+   nothing runs until the owner starts it: Start on the page, or `wf-agents open --all` (run with
+   `WF_AGENTS_SESSION=<name>` set, as every command that changes what runs is; see [the
+   decision](../design/decisions/engine/actors.md)). Where no engine answers in time, or another build answers, it
+   fails, saying so and where the kept program is. It does not roll back.
 
 A work whose check passed a commit made as an earlier build makes it, which the new build does not land, is found by
 the look at whether the commit lands, which runs between the check and the merge: it sends the work back to the check at
@@ -98,16 +99,15 @@ the change with every fault at once; a project it would only hold is written, an
 
 Only the slots of a project the engine runs are taken by it at once; every other key, the slots of a project the engine
 does not run among them, is read as the engine starts, and the listing says which a key is and shows each key whose
-written value is not the one the engine runs. The engine's restart route,
-`POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does. It starts no new agent round.
-It finishes rounds under way and drains the existing merge queue. The system (`KeepAlive`, above) starts it again.
-Where nothing starts the engine again, it only stops. The route is refused, and the engine not stopped, where the file as it stands would not
-start. The Settings view's bar at the foot of the page asks for it with Save and restart, which saves first and calls the
-route only where the save was taken. The owner chooses what the works going on do when
-the engine starts again: `Held`, as every start does, pauses them in a batch of the engine's for the owner to let on with
-`wf-agents resume --all`, and `GoOn` leaves them going on. The choice is kept with the stop (the column `works` of
-`stops`), is read by the next start alone, and belongs to the latest request; `wf-agents stop` and `wf-agents install`
-ask for `Held`.
+written value is not the one the engine runs. The engine's restart route, `POST /api/v1/settings/restart`, stops the
+engine as `wf-agents install` does. It starts no new agent round. It finishes rounds under way and drains the existing
+merge queue. The system (`KeepAlive`, above) starts it again. Where nothing starts the engine again, it only stops. The
+route is refused, and the engine not stopped, where the file as it stands would not start. The Settings view's bar at
+the foot of the page asks for it with Save and restart, which saves first and calls the route only where the save was
+taken. The owner chooses what is open when the engine starts again: `Held`, as every start does, closes the running
+scope, so that nothing runs until the owner starts the engine (Start on the page, or `wf-agents open --all`), and `GoOn`
+leaves open what was open. The choice is kept with the stop (the column `works` of `stops`), is read by the next start
+alone, and belongs to the latest request; `wf-agents stop` and `wf-agents install` ask for `Held`.
 
 ## What the engine keeps of each run
 
@@ -275,7 +275,7 @@ starts:
   cell that implements, and waits for the answer `Let it merge`; cancelling the item merges nothing. An item that holds
   no more (`N:no-hold-before-merge`) does not withdraw a question already asked: the answer lets the work on. The
   question is asked by the check, so an item set to hold after its work's check has passed asks nothing and its work
-  merges: set it while the work is still paused, before it goes on.
+  merges: set it before the work's check begins.
 
 A login account is run in the login directory of its own program, which is `logins/<name>/`, and removing it deletes
 that directory.
@@ -361,10 +361,10 @@ lot and waits for a list of its own. The works of a lot are checked together: wh
 while another work of the lot is past its own, the engine writes the same list into each work again, which checks every
 work of the lot again.
 
-A normal stop and Pause all let works already in line finish their checks and merge into main. A work that needs
-an agent or a person gives way. No check or approval is skipped. A work paused on its own or at restart releases its
-place once its current round ends. A work resumed alone can then proceed without its paused peers. If the group
-changes, the engine checks the new list before merging.
+A normal stop and a close of the running scope let works already in line finish their checks and merge into main. A
+work that needs an agent or a person gives way. No check or approval is skipped. A work paused by the engine, put on
+hold or left outside the running scope releases its place once its current round ends. The works of its lot can then
+proceed without it. If the group changes, the engine checks the new list before merging.
 
 On GitHub the check pushes each commit it judges to a branch of
 the engine's own, `wf-check/<the work's branch>/run/<run>`, runs the full workflows there, or what a step of the search

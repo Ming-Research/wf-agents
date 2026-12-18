@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use driver::{Asked, FirstWrite, NewItem};
 use flow::{Compiled, Has, Source};
-use service::{Act, Carriers, Inbox, Message, Round, RoundReply, Rounds, Scripted, Service, TokioClock};
+use service::{Carriers, Inbox, Message, Round, RoundReply, Rounds, Scripted, Service, TokioClock};
 use store::{Continues, ItemChange, Store};
 use tokio::sync::oneshot;
 use work::Spent;
 
-use crate::works::{START, act_on, add_to, trial_script};
+use crate::works::{START, add_to, let_on, trial_script};
 
 /// The flow `placing`: the act that starts a work, then the act that merges it.
 fn placing() -> Compiled {
@@ -34,6 +34,10 @@ fn placing() -> Compiled {
         (
             "blocks/start.toml",
             "from = \"start\"\nwrites = { text = \"The owner started the work.\" }\n",
+        ),
+        (
+            "blocks/running.toml",
+            include_str!("../../trial/flow/blocks/running.toml"),
         ),
     ];
     let place = r#"
@@ -59,7 +63,7 @@ fn placing() -> Compiled {
         files: test_support::texts(&parts),
     };
     let has = Has {
-        sources: [driver::START.to_string()].into(),
+        sources: [driver::START.to_string(), driver::RUNNING.to_string()].into(),
         acts: ["merge".to_string(), "start".to_string()].into(),
         ..Default::default()
     };
@@ -130,16 +134,13 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         continues: branch("gone"),
         flow: "placing".to_string(),
         writes: Vec::<FirstWrite>::new(),
-        why: None,
-        waits_for: Vec::new(),
         follow: false,
         under: Vec::new(),
         root: false,
-        waits_on_owner: false,
     };
     let (number, work) = add_to(&mut service, item);
 
-    let (resumed, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (resumed, taken) = let_on(&mut service, work);
     resumed.expect("the work is let on");
     taken.expect("the loop takes it");
     take_what_comes(&mut service, &mut inbox).await;
@@ -163,7 +164,7 @@ async fn a_start_refused_and_given_again_after_the_item_is_corrected_is_given_th
         answer.try_recv().expect("the loop answers at once"),
         Ok((vec![true], vec![]))
     );
-    let (resumed, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    let (resumed, taken) = let_on(&mut service, work);
     resumed.expect("the work is let on");
     taken.expect("the loop takes it");
     take_what_comes(&mut service, &mut inbox).await;

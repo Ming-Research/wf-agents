@@ -169,6 +169,26 @@ describe('the tree the console shows', () => {
     expect(lines(shownTree(data))).toEqual(['3', '  1 shadow', '4', '  1', '  2']);
   });
 
+  // Reference: decision the-order-is-each-items-order-of-what-it-depends-on: the items under an item and the shadows
+  // beside it stand together in its order, the first to be done first, as the engine does them. Fails where they stand
+  // by number, or the shadows after the items under it, where the item gives its order.
+  it("stands the items under an item and the shadows beside it together in the item's order of what it depends on", () => {
+    // 4 needs 1, 2 and 3, in the order 3, 1, 2; 1's main dependent is 5, so 1 stands under 4 as a shadow.
+    const data: Items = {
+      items: [
+        { ...item(1, 'open'), mainDependent: 5 },
+        { ...item(2, 'open'), mainDependent: 4 },
+        { ...item(3, 'open'), mainDependent: 4 },
+        { ...item(4, 'open', [1, 2, 3]), order: [3, 1, 2] },
+        item(5, 'open', [1]),
+      ],
+    };
+    expect(lines(shownTree(data))).toEqual(['4', '  3', '  1 shadow', '  2', '5', '  1']);
+    // Of an item the engine gives no order of, the items under it by number, then the shadows.
+    const unordered: Items = { items: data.items.map((i) => (i.number === 4 ? { ...i, order: undefined } : i)) };
+    expect(lines(shownTree(unordered))).toEqual(['4', '  2', '  3', '  1 shadow', '5', '  1']);
+  });
+
   it('puts an item under its open main dependent, not under a cancelled item of a lower number that depends on it', () => {
     // 20 and 22, cancelled, and 29, open, need 51, whose main dependent is 29: 51 stands under 29, and the cancelled
     // items, under which nothing open stands, are left out where only the open items are shown.

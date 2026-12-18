@@ -1,44 +1,16 @@
-//! What the store keeps of the engine as a whole: the batches of pauses, and the pause of everything the installation
-//! kept before them, now retired and turned off once; whether the sessions of works that wait are kept warm, which the
+//! What the store keeps of the engine as a whole: the pause of everything the installation kept before the batches of
+//! pauses, now retired and turned off once; whether the sessions of works that wait are kept warm, which the
 //! owner switches, and the accounts the agents may run under, each added, removed and taken, and the stops of the
 //! engine with the starts after them; each kept across an opening, and a file made before the store kept one opening as
 //! if it had never been set.
 
 use store::{
-    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, ItemNumber, OnRestart, PauseBatch, RetiredPause,
-    SlotsRecord, StopAct, StopRecord, Switch, WorkHead, migration_names,
+    AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, ItemNumber, OnRestart, RetiredPause, SlotsRecord,
+    StopAct, StopRecord, Switch, WorkHead, migration_names,
 };
 
 use super::opening::{all_migrations, done, done_before, first_schema_in, migrate_before, shape};
 use super::*;
-
-#[test]
-fn each_batch_of_pauses_is_numbered_from_one_with_its_time_and_given_back_in_order_across_an_opening() {
-    let db = Db::new();
-    let mut store = db.open();
-    assert_eq!(store.pause_batches(), Ok(Vec::new()), "none in a new store");
-    assert_eq!(store.keep_pause_batch(Time(START)), Ok(1));
-    assert_eq!(store.keep_pause_batch(Time(START + 1000)), Ok(2));
-    let expected = vec![
-        PauseBatch {
-            n: 1,
-            time: Time(START),
-        },
-        PauseBatch {
-            n: 2,
-            time: Time(START + 1000),
-        },
-    ];
-    assert_eq!(store.pause_batches(), Ok(expected.clone()));
-    drop(store);
-    let mut store = db.open();
-    assert_eq!(store.pause_batches(), Ok(expected.clone()));
-    assert_eq!(
-        store.keep_pause_batch(Time(START + 2000)),
-        Ok(3),
-        "the numbers go on from the last"
-    );
-}
 
 // A stop asked for, at once or once what is under way has ended, and the start after it are given back in the order
 // they were kept, with when, across an opening. Well under a second alone; no other test reads the stops back.
@@ -127,14 +99,17 @@ fn a_pause_written_in_a_batch_is_read_back_with_its_batch_and_one_by_hand_with_n
     let db = Db::new();
     let mut store = db.open();
     let work = first_work(&mut store);
-    let batch = store.keep_pause_batch(Time(START)).expect("the batch is kept");
+    // The batch is kept as an engine kept it for Pause all, which no engine does now.
+    let file = Connection::open(&db.path).expect("the database opens");
+    file.execute("INSERT INTO pause_batches (time) VALUES (?1)", [START])
+        .expect("the batch is kept");
+    let batch = u64::try_from(file.last_insert_rowid()).expect("a batch's number is positive");
     let mut d = Driver::new();
     let paused = |why: Option<&str>, batch: Option<u64>| Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: why.map(str::to_string),
         waits_for: Vec::new(),
         batch,
-        waits_on_owner: false,
     };
     d.on(paused(None, None));
     d.on(Event::Resumed);
@@ -252,7 +227,6 @@ fn a_file_made_before_the_pause_of_everything_was_kept_opens_with_none() {
     }
     let store = db.open();
     assert_eq!(store.retired_pauses(), Ok(Vec::new()));
-    assert_eq!(store.pause_batches(), Ok(Vec::new()));
     assert_eq!(done(&db.path), all_migrations());
     let new = Db::new();
     new.open();

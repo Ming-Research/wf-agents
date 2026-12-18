@@ -49,7 +49,7 @@ async fn the_items_are_given_each_with_its_work_in_brief() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
+async fn an_item_is_added_out_of_the_running_scope_with_what_it_depends_on() {
     let running = running();
     let router = &running.router;
     let item = |title: &str, on: Value| {
@@ -78,9 +78,10 @@ async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
     // nothing but its home depends on has that home for its main one.
     assert_eq!(first["mainDependent"], json!(2));
     assert_eq!(second["mainDependent"], json!(4));
-    assert_eq!(second["work"]["paused"], "owner");
-    // A precondition only the items it depends on make hold holds the work before its cell whether or not it is
-    // paused, and says which of them have not merged.
+    // An item is added with no pause: it runs as the running scope and the holds over it let it, and none lets it.
+    assert_eq!(second["work"]["paused"], Value::Null);
+    // A precondition only the items it depends on make hold holds the work before its cell whether or not it runs,
+    // and says which of them have not merged.
     assert_eq!(
         second["work"]["now"],
         json!({
@@ -91,7 +92,7 @@ async fn an_item_is_added_with_its_work_paused_and_what_it_depends_on() {
     );
     assert_eq!(
         first["work"]["now"],
-        json!({ "kind": "paused", "at": "plan", "by": "owner", "ran": false, "why": null, "actor": "Owner" })
+        json!({ "kind": "outOfScope", "at": "plan", "ran": false })
     );
 }
 
@@ -361,7 +362,7 @@ async fn raised_at_on(level: &str, levels: service::Levels) -> crate::routes::Ru
         "writes": [{ "block": "request", "content": "Greet the user, please.", "value": null }],
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
-    let resumed = post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await;
+    let resumed = post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 })).await;
     assert_eq!(resumed, (StatusCode::NO_CONTENT, Value::Null));
     running
 }

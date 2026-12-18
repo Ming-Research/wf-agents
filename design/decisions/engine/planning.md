@@ -1,10 +1,6 @@
 # Planning
 
-How whoever plans the work makes and changes the items and lets their works run.
-
-### decision a-work-begins-only-when-let-on
-An item's work is added paused, and starts nothing until whoever plans the work lets it run.
-- replaced: A work starting by itself when its item was added was on main; the owner changed it, because that was a defect: works are started by hand, so that whoever plans can put first something that comes up.
+How whoever plans the work makes and changes the items and learns what needs them.
 
 ### decision wait-gives-each-thing-once
 `wf-agents wait` gives a thing when the mark it is asked with has not seen what is to be done about it, never again for the time that passes, and everything that stands only to a call with no mark.

@@ -1589,14 +1589,14 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
     let (mut sim, review) = until("P1");
     let dialogue = BlockId::from("plan_review");
     let mut failures: Vec<String> = Vec::new();
-    // The owner pauses the work while the review judges, so that its points run nothing before the owner rules.
+    // The engine pauses the work while the review judges, as after a fault, so that its points run nothing before the
+    // owner rules.
     tried(&mut sim, &review);
     sim.take(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     let points = [
         ("plan_ok", "", Some("no")),
@@ -1718,11 +1718,10 @@ fn points_the_owner_ruled_on_are_new_to_no_cell_in_the_walk_in_the_points_told_a
     assert_eq!(review.cell.as_str(), "P1", "the review takes the answer");
     tried(&mut sim, &review);
     sim.take(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     sim.hands_in(
         &review,
@@ -2672,11 +2671,10 @@ fn only_the_owner_messages_are_delivered_while_the_line_is_paused() {
     let (mut sim, review) = until("P1");
     tried(&mut sim, &review);
     sim.take(Event::Paused {
-        by: decide::Pauser::Person,
+        by: decide::Pauser::Engine,
         why: None,
         waits_for: vec![],
         batch: None,
-        waits_on_owner: false,
     });
     sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
     assert!(sim.round().is_none());
@@ -2700,22 +2698,22 @@ fn only_the_owner_messages_are_delivered_while_the_line_is_paused() {
     assert!(!text.contains("Why did this pass?"));
 }
 
-// Decision a-paused-work-holds-an-answer-and-answers-messages: an owner's message that asks for a change while the
-// work is paused is given with the paused header, and its round replies and changes nothing: a return of it that writes
-// is sent back, one that only replies and names nothing is taken. The message then runs no cell while the pause stands,
-// and once the work is let on it runs the line's cell once, given as one the line replied to. Fails where the paused
-// round's write is taken, where the message runs a cell again under the pause, or where it is not given again after.
+// Decision a-held-back-work-holds-an-answer-and-answers-messages: an owner's message that asks for a change while the
+// work is paused is given with the held back header, and its round replies and changes nothing: a return of it that
+// writes is sent back, one that only replies and names nothing is taken. The message then runs no cell while the pause
+// stands, and once the work is let on it runs the line's cell once, given as one the line replied to. Fails where the
+// paused round's write is taken, where the message runs a cell again under the pause, or where it is not given again
+// after.
 #[test]
 fn an_owner_message_asking_for_a_change_while_the_work_is_paused_is_replied_to_at_once_and_done_once_it_is_let_on() {
     use work::talk::Who;
     let (mut sim, review) = until("P1");
     tried(&mut sim, &review);
     sim.take(Event::Paused {
-        by: decide::Pauser::Person,
+        by: decide::Pauser::Engine,
         why: None,
         waits_for: vec![],
         batch: None,
-        waits_on_owner: false,
     });
     sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
     assert!(sim.round().is_none());
@@ -2724,7 +2722,7 @@ fn an_owner_message_asking_for_a_change_while_the_work_is_paused_is_replied_to_a
     let paused = sim.round().expect("the reviewer ran before the pause");
     let input = sim.enter(&paused, true);
     let message = format!(
-        "Message 1, from owner to plan_reviewer. Reply now with `conversation`. The work is paused: \
+        "Message 1, from owner to plan_reviewer. Reply now with `conversation`. The work is held back: \
          change nothing.\n\n{asks}"
     );
     assert!(
@@ -2739,7 +2737,7 @@ fn an_owner_message_asking_for_a_change_while_the_work_is_paused_is_replied_to_a
     let again = sim.round().expect("the write is sent back");
     assert_eq!(again.run, paused.run);
     let given = sim.work.given.get(&(again.run, again.number));
-    let changed = decide::run::Unmet::ChangedWhilePaused {
+    let changed = decide::run::Unmet::ChangedWhileHeldBack {
         blocks: vec!["plan_review".into()],
     };
     assert!(
@@ -2773,14 +2771,13 @@ fn an_owner_message_asking_for_a_change_while_the_work_is_paused_is_replied_to_a
     assert!(!held.contains(asks), "{}", test_support::cut(&held, 3_000));
 }
 
-/// The owner pauses the work, as the page's Pause does, with a reason or none.
+/// The engine pauses the work, as it does after a fault, with a reason or none.
 fn pause(sim: &mut Sim, why: Option<&str>) {
     sim.take(Event::Paused {
-        by: decide::Pauser::Person,
+        by: decide::Pauser::Engine,
         why: why.map(str::to_string),
         waits_for: vec![],
         batch: None,
-        waits_on_owner: false,
     });
 }
 
@@ -2799,7 +2796,7 @@ fn repaused_during_a_paused_round() -> (Sim, support::Given, &'static str) {
     let paused = sim.round().expect("the reviewer ran before the pause");
     let input = sim.enter(&paused, true);
     assert!(
-        input.text.contains("The work is paused: change nothing."),
+        input.text.contains("The work is held back: change nothing."),
         "{}",
         test_support::cut(&input.text, 3_000)
     );
@@ -2810,11 +2807,12 @@ fn repaused_during_a_paused_round() -> (Sim, support::Given, &'static str) {
     (sim, paused, asks)
 }
 
-// Decision a-paused-work-holds-an-answer-and-answers-messages and acceptance 11: a run begun during the pause replies
-// and changes nothing, and a write of it is sent back. The run below began while the work was paused, and the work has
-// stayed paused since; the owner only made the pause again (as an updated reason does). The run did not begin before
-// the pause, so it still may change nothing, and its write is sent back for that, naming the block it wrote. Fails where
-// the later pause makes the run count as begun before it: the return is then sent back for no change made while paused.
+// Decision a-held-back-work-holds-an-answer-and-answers-messages and acceptance 11: a run begun during the pause
+// replies and changes nothing, and a write of it is sent back. The run below began while the work was paused, and the
+// work has stayed paused since; the engine only made the pause again (as an updated reason does). The run did not begin
+// before the pause, so it still may change nothing, and its write is sent back for that, naming the block it wrote.
+// Fails where the later pause makes the run count as begun before it: the return is then sent back for no change made
+// while paused.
 #[test]
 fn a_run_begun_during_a_pause_changes_nothing_after_the_pause_is_made_again() {
     let (mut sim, paused, _) = repaused_during_a_paused_round();
@@ -2828,7 +2826,7 @@ fn a_run_begun_during_a_pause_changes_nothing_after_the_pause_is_made_again() {
     let again = sim.round().expect("the write is sent back");
     assert_eq!(again.run, paused.run);
     let given = sim.work.given.get(&(again.run, again.number));
-    let changed = decide::run::Unmet::ChangedWhilePaused {
+    let changed = decide::run::Unmet::ChangedWhileHeldBack {
         blocks: vec!["plan_review".into()],
     };
     assert!(
@@ -2838,8 +2836,8 @@ fn a_run_begun_during_a_pause_changes_nothing_after_the_pause_is_made_again() {
 }
 
 // The same run is given a second owner message by a hook while the pause stands. The header follows when the run
-// began (decision a-message-says-what-to-do-with-it): it began during the pause, so the message says the work is paused,
-// not that the round should do the work it asks for. Fails where the later pause gives it the ordinary header.
+// began (decision a-message-says-what-to-do-with-it): it began during the pause, so the message says the work is held
+// back, not that the round should do the work it asks for. Fails where the later pause gives it the ordinary header.
 #[test]
 fn a_run_begun_during_a_pause_is_told_the_work_is_paused_after_the_pause_is_made_again() {
     use work::talk::Who;
@@ -2852,7 +2850,7 @@ fn a_run_begun_during_a_pause_is_told_the_work_is_paused_after_the_pause_is_made
     let told = tellings(&effects);
     assert_eq!(told.len(), 1, "the round under way is told the second message");
     let message = "Message 2, from owner to plan_reviewer. Reply now with `conversation`. The work is \
-                   paused: change nothing.\n\nAlso look at the second premise.";
+                   held back: change nothing.\n\nAlso look at the second premise.";
     assert!(told[0].entry.contains(message), "{}", told[0].entry);
 }
 
@@ -2912,11 +2910,10 @@ fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() 
     sim.take(item_message(Who::Architect, "tester", "Check the old report."));
     sim.take(item_message(Who::Owner, "tester", "What was tested?"));
     sim.take(Event::Paused {
-        by: decide::Pauser::Person,
+        by: decide::Pauser::Engine,
         why: None,
         waits_for: vec![],
         batch: None,
-        waits_on_owner: false,
     });
     sim.hands_in(
         &review,

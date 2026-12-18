@@ -204,19 +204,18 @@ fn a_stopping_work_refuses_line_messages_but_still_takes_an_owner_message_for_th
 
 // While the work is paused the owner's message is still put into the line's round under way. A round whose run began
 // before the pause is given the header of a work going on, so that it finishes the work it began; a round whose run
-// began during the pause is given the header that says the work is paused (decision
-// a-paused-work-holds-an-answer-and-answers-messages). Fails where a pause holds the owner's message back, where the
+// began during the pause is given the header that says the work is held back (decision
+// a-held-back-work-holds-an-answer-and-answers-messages). Fails where a pause holds the owner's message back, where the
 // header follows whether the work is paused now rather than when the run began, or where the text given is other than
 // the title, the header and the body.
 #[test]
 fn a_message_said_to_a_paused_works_line_is_put_into_its_round_with_the_header_of_when_the_run_began() {
     let (mut w, run) = researching();
     w.on(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     let effects = w.says(To::Line("main".into()), "Mind the cost.");
     let (to, telling) = told(&effects);
@@ -240,7 +239,7 @@ fn a_message_said_to_a_paused_works_line_is_put_into_its_round_with_the_header_o
     assert_eq!(to, replying);
     assert_eq!(
         telling.entry,
-        "Message 2, from owner to main. Reply now with `conversation`. The work is paused: change \
+        "Message 2, from owner to main. Reply now with `conversation`. The work is held back: change \
          nothing.\n\nMind the tests."
     );
 }
@@ -368,11 +367,10 @@ fn an_agent_message_to_a_line_is_put_into_its_round_under_way() {
 fn an_agent_message_is_put_into_no_round_while_the_work_is_paused() {
     let (mut w, _) = writing();
     w.on(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     assert_eq!(w.on(from_other("Name the table.")), []);
     assert_eq!(versions(&w, "main_agent_messages").len(), 1);

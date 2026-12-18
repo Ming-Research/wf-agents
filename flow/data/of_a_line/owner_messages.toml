@@ -1,7 +1,7 @@
 # The owner's messages to the line. Each version is a reference to a message of the item's conversation, and only the
 # line it is addressed to receives it. It turns to the line at once: it is put into a round of the line under way, also
-# while the work is paused, tells a round of another cell to hand in what it has, and is answered while the work is
-# paused.
+# while the work is held back, tells a round of another cell to hand in what it has, and is answered while the work is
+# held back: paused by the engine, on hold or outside the running scope.
 name = "{line}_owner_messages"
 from = "conversation"
 what = "New messages from the owner to {line}."
@@ -11,11 +11,11 @@ put_in = true
 
 # How a message is given, in a round or put into one: `{message}` its number, `{sender}` who sent it, `{words}` what it
 # says, and `{header}` what to do with it, which ends the title line. The header is `replied` where the line's replies to the owner cover the
-# message already, `paused` where the run it is given to began while the work was paused, and `header` otherwise: a
-# run begun before the pause finishes what it began. The line replies with the tool `conversation`, reports the result
+# message already, `held_back` where the run it is given to began while the work was held back, and `header`
+# otherwise: a run begun before finishes what it began. The line replies with the tool `conversation`, reports the result
 # of what the message asks, and names this datum in `dealt_with` once it has done it.
 [writes]
 text = "Message {message}, from {sender} to {line}. {header}\n\n{words}"
 header = "Reply now with `conversation`. If it asks for work, do it, then report the result."
-paused = "Reply now with `conversation`. The work is paused: change nothing."
+held_back = "Reply now with `conversation`. The work is held back: change nothing."
 replied = "You replied; now do what it asks, then report the result."

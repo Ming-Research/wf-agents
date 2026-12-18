@@ -14,7 +14,8 @@ words = '''
   - `{"text": n, "block": "name"}`: the latest version of a block of #n whole; `version` asks another version.
   - `{"recent": 0}`: what happened to your project's items in the last seven days, newest first; `{"recent": d}`, in
     the last d days.
-  - `{"startable": 0}`: your project's items that could be let on now, its slots, and its works going on.
+  - `{"order": 0}`: your project's items not ended, in the order its free slots go to them, each with how it stands,
+    and its slots.
   - `{"search": "words"}`: matches in your project's items not ended, their talks and its observations not taken in;
     `"ended": true` takes every one, and `"project"` names another project, whose titles and backgrounds it reads.
   - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
@@ -45,7 +46,7 @@ requests = 1
 # refuses is new, since the engine judges as it takes the return.
 new_request_is_progress = true
 
-# How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `startable`,
+# How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `order`,
 # `search`, `observations`, `owner`, `pulls` and `main` the bytes of each kind of view; `talk`, `course` and `runs` how
 # many of the latest entries of those parts an item's view gives, `message` the bytes of each talk message it gives and
 # `datum` those of each datum of its card, which comes after the talk, so that a long card does not push the talk out;
@@ -69,7 +70,7 @@ runs = 10
 reason = 80
 recent = 24576
 days = 7
-startable = 16384
+order = 16384
 search = 16384
 around = 100
 observations = 16384
@@ -100,7 +101,6 @@ line_chars = 160
 [texts]
 exact_wait_open = "{wait} still waits. {why}"
 exact_wait_gone = "{wait} no longer waits on the owner."
-exact_wait_withdrawn = "{wait} was withdrawn."
 exact_wait_unrecognized = "That wait reference was not delivered to this run."
 exact_wait_unknown = "{wait} cannot be checked yet. {why}"
 exact_wait_no_state = "The engine could not read the work's state."
@@ -153,8 +153,8 @@ engine = "the engine"
 head = "{named}: project {project}, level {level}, flow {flow}, tags {tags}. Added by {by} at {at}."
 not_own = "Its talk and the remarks on its questions are not given: it is of another project."
 # What its work does now: `now`, `{now}` one of the texts below. A merge, a cancel or an end outside the engine says by
-# whom and why, `why` filling `{why}` where a reason was given. A pause says `{cell}` where it stands, and
-# `paused_waits` (`{items}` those not ended) or `paused_over` (`{items}` those it waited for) where it waits for items.
+# whom and why, `why` filling `{why}` where a reason was given. A pause says `{cell}` where it stands.
+# A work held back by its item's hold or by the running scope says `{cell}` where it stands.
 # A wait says `{cell}` and `{what}`, the things it waits for, each one of the `waited_` texts, joined by `also`.
 now = "Now: {now}."
 now_fault = "its records are not those of a work: {words}"
@@ -164,10 +164,10 @@ now_merged_outside = "ended as merged outside the engine, by {by} at {at}{why}"
 now_cancelled = "cancelled by {by} at {at}{why}"
 why = ": {why}"
 now_round = "a round of {cell} is under way since {since}"
-now_paused = "paused at {cell} by {by} since {since}{why}{waits}"
-now_not_begun = "not begun, paused at {cell} by {by} since {since}{why}{waits}"
-paused_waits = "; it waits for {items} to merge or be cancelled"
-paused_over = "; what it waited for is over, as {items} ended"
+now_paused = "paused at {cell} by {by} since {since}{why}"
+now_not_begun = "not begun, paused at {cell} by {by} since {since}{why}"
+now_on_hold = "on hold at {cell}"
+now_out_of_scope = "outside the running scope at {cell}"
 now_waits = "waits at {cell} for {what}"
 also = "; and for "
 now_next = "about to go on at {cell}"
@@ -207,7 +207,6 @@ or = " or "
 # What the work waits on the owner for, `{why}` each in its own words.
 waits_on_owner = "It waits on the owner:"
 wait_line = "- {why}"
-owner_pause_reference = "Withdrawal reference: {wait}."
 # The card: each datum the item's flow shows on its card, its latest version whole, `{block}` its name, `{version}` its
 # number and `{by}` who wrote it, as `person`, `engine` or `run_by` (`{cell}` and `{run}`) says it; `card_empty` where
 # it has no version. The other blocks: `block_line`, `{versions}` how many versions, `{chars}` the latest's characters.
@@ -244,8 +243,9 @@ earlier = "({count} earlier not given: ask `{ask}`.)"
 # `earlier` where any come before the page, its `{ask}` asking with `before` the time of the page's oldest. Each entry
 # `{what}` at `{at}`, by `{by}`, with `why` where a reason was given. `{what}` is one of the `course_` texts: `{block}`
 # a block written, `{cell}` the cell let go on, `{title}`, `{level}`, `{tag}` and `{item}` what a change of the item
-# set, `{continues}` what it continues, as `branch` or `pull` says it, or `none`, and `{account}` and `{program}` the
-# account it was pinned to and the agents' program the account was added for.
+# set, `{continues}` what it continues, as `branch` or `pull` says it, or `none`, `{account}` and `{program}` the
+# account it was pinned to and the agents' program the account was added for, `{reason}` the reason of a hold, and
+# `{before}` the item another was moved before among those the item depends on.
 course = "Course, {count} entries:"
 entry = "- {at}: {what}, by {by}{why}"
 course_added = "added"
@@ -275,6 +275,11 @@ course_holds = "made to stop before the check that precedes the merge"
 course_holds_not = "made to stop before the check that precedes the merge no longer"
 course_repairs_main = "linked to the main failure `{failure}` for measurement priority"
 course_repairs_main_not = "no longer linked to a main failure"
+course_hold = "put on hold: {reason}"
+course_unhold = "taken off hold"
+course_order_first = "moved {item} first"
+course_order_last = "moved {item} last"
+course_order_before = "moved {item} before {before}"
 branch = "the branch {name}"
 pull = "PR{number}"
 # The pull request and the files the work changed.
@@ -340,22 +345,24 @@ recent_outside = "ended as merged outside the engine by {pull}"
 recent_ended = "ended at {cell}, {title}"
 recent_cut = "(Lines left out: {count}; ask `{ask}`.)"
 recent_lost = "(Lines of {at} left out, as more happened at that moment than one view holds: {count}.)"
-# The items that could be let on now: `startable_head` of `{project}`, `{count}` of them, or `startable_none`; a line
-# `startable_line`, `{level}` its level, `{waiting}` how many items not paused wait for it, `{ago}` how long since it was
-# added, `{why}` the reason of its pause; `startable_waiting`, `{count}` the paused items whose pause waits for items not
-# ended; `red` where the project's main is red; `slots`, `{slots}` the project's slots and `{free}` how many are free, or
-# `slots_unknown`; `going`, `{count}` the works going on, each `going_line` with what it does now, `{state}`, as `now`
-# words it; `going_files` after them.
-startable_head = "Could be let on now in {project}, {count}, by how many items not paused wait for each, then the earliest added; the order the owner gave and which item mends a red main are not known to this view:"
-startable_none = "No item of {project} could be let on now."
-startable_line = "- {named}: level {level}; items not paused that wait for it: {waiting}; added {ago} ago{why}"
-startable_waiting = "Paused items whose pause waits for items to merge or be cancelled: {count}."
+# The project's order: `order_head` of `{project}`, `{count}` its items not ended but its root, or `order_none`; a line
+# `order_line` each, `{level}` its level and `{standing}` how it stands: `order_slot` or `order_runs` where it runs,
+# holding a slot or not, `{state}` what its work does now, as `now` words it; `order_waits` where it waits for items it
+# depends on; `order_held` where it is on hold itself, `order_held_from` where by the hold of `{from}`, `{reason}` the
+# hold's reason; `order_out` where it is outside the running scope. Then `red` where the project's main is red; `slots`,
+# `{slots}` the project's slots and `{free}` how many are free, or `slots_unknown`.
+order_head = "The items of {project} not ended, {count}, in the order free slots go to them:"
+order_none = "{project} has no item not ended but its root."
+order_line = "- {named}: level {level}; {standing}"
+order_slot = "holds a slot; {state}"
+order_runs = "runs, holding no slot; {state}"
+order_waits = "waits for items it depends on"
+order_held = "on hold: {reason}"
+order_held_from = "on hold by the hold of {from}: {reason}"
+order_out = "outside the running scope"
 red = "Main of {project} is red since {since}."
 slots = "Slots of {project}: {slots}, {free} free."
 slots_unknown = "Slots of {project}: not known."
-going = "Works going on, {count}:"
-going_line = "- {named}, {work}: {state}"
-going_files = "The files each work changed are not known to this view, which reads no work's repository."
 # A search: `search_head`, `{total}` the matches, `{text}` what was looked for and `{scope}` where, as `search_own`,
 # `search_own_all`, `search_other` or `search_other_all` says it of `{project}`; or `search_none`. A line `search_line`,
 # `{named}` the item or the observation, `{field}` where in it, as one of the `field_` texts says it (`{block}` a block,
@@ -402,13 +409,11 @@ no_observation = "there is no observation {observation}"
 observations_unread = "The observations could not be read: {why}."
 # What waits on the owner: `owner_head` of `{project}`, `{count}` the things, or `owner_none`; a line `owner_line`,
 # `{why}` the wait in a sentence, `{question}` as `owner_question` says the question it is (`{name}`, `{version}`) or
-# nothing; then `installation` and each `installation_line`, where the whole installation waits on the owner.
+# nothing.
 owner_head = "What in {project} waits on the owner, {count}:"
 owner_none = "Nothing of {project} waits on the owner."
-owner_line = "- {named}:{reference} {why}{question}"
+owner_line = "- {named}: {why}{question}"
 owner_question = " (question {name}, version {version})"
-installation = "What the whole installation waits on the owner for, which is of no project:"
-installation_line = "- {why}, since {since}"
 # A view of the asking work's project, `pulls` or `main`: `no_own_project` where its item is of none. After the lines
 # that fit, `{count}` the lines left out and `{bytes}` the room the view had: `left_bound` where that was its bound,
 # and `left_alone` where the request's other views left it less.
@@ -534,4 +539,4 @@ accounts_cannot_run = "; the program cannot run under the account"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, startable = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

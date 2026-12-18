@@ -41,7 +41,9 @@ import type {
   Engine,
   EngineAct,
   Item,
+  ItemChanges,
   Items,
+  ItemsChanged,
   ItemsRead,
   NewTalkMessage,
   Projects,
@@ -110,7 +112,10 @@ export interface Source {
   /// number it was given there.
   loadTalk(item: number, asked?: TalkAsked): Promise<TalkPage>;
   sayInTalk(item: number, said: NewTalkMessage): Promise<TalkAdded | null>;
-  /// How the engine stands as a whole, and the works paused together; a source that has no engine has neither.
+  /// Changes items, for one reason, all of them or none: putting an item on hold, or taking its hold off. Absent from a
+  /// source that changes no items, which refuses them.
+  changeItems?(changes: ItemChanges): Promise<ItemsChanged | null>;
+  /// How the engine stands as a whole, and its running scope; a source that has no engine has neither.
   loadEngine?(): Promise<Engine>;
   actOnEngine?(what: EngineAct): Promise<null>;
   /// Tells `onChanged` each time something happened, and `onOpened` each time the stream of changes opens again after
@@ -140,6 +145,7 @@ export const INTERFACE: Source = {
   loadSystem: api.loadSystem,
   loadHalt: api.loadHalt,
   act: api.act,
+  changeItems: api.changeItems,
   loadTalk: api.loadTalk,
   sayInTalk: api.sayInTalk,
   loadEngine: api.loadEngine,
@@ -242,6 +248,11 @@ const fixturesWithout = (projects: number | null, states: boolean): Source => ({
   act: async (work, what) => {
     console.info(`works/${work}/acts`, what);
     return null;
+  },
+  // A change of the made-up items is only logged, as an act is, and said to have changed each.
+  changeItems: async (changes) => {
+    console.info('items/changes', changes);
+    return { changed: changes.changes.map(() => true) };
   },
   loadTalk: async (item, asked) => {
     if (states && (await stateItems()).some((i) => i.number === item)) {
@@ -703,13 +714,11 @@ export function keptSame(before: Items, now: Items): Items {
   });
   // default: `outage` is an optional wire field, compared only to find out whether it changed.
   const outage = JSON.stringify(before.outage ?? null) === JSON.stringify(now.outage ?? null) ? before.outage : now.outage;
-  // default: `waits` is an optional wire field, compared only to find out whether it changed.
-  const waits = JSON.stringify(before.waits ?? null) === JSON.stringify(now.waits ?? null) ? before.waits : now.waits;
   // default: `runouts` is an optional wire field, compared only to find out whether it changed.
   const sameRunouts = JSON.stringify(before.runouts ?? null) === JSON.stringify(now.runouts ?? null);
   const runouts = sameRunouts ? before.runouts : now.runouts;
-  if (!changed && outage === before.outage && waits === before.waits && runouts === before.runouts) return before;
-  return { ...now, items, outage, waits, runouts };
+  if (!changed && outage === before.outage && runouts === before.runouts) return before;
+  return { ...now, items, outage, runouts };
 }
 
 /// The items the page holds once `read` came after `before`: all of them where `read` says it is the whole list, or
@@ -719,7 +728,6 @@ export function mergedItems(before: Items | null, read: ItemsRead): Items {
   const given: Items = {
     items: read.items,
     ...(read.outage === undefined ? {} : { outage: read.outage }),
-    ...(read.waits === undefined ? {} : { waits: read.waits }),
     ...(read.runouts === undefined ? {} : { runouts: read.runouts }),
   };
   if (before === null) return given;

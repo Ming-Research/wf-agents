@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use decide::{Decision, End};
 use driver::Found;
-use service::{Account, Act, Heard, Outside};
+use service::{Account, Heard, Outside};
 use store::AccountAct;
 
 use crate::works::Trial;
@@ -20,7 +20,7 @@ use crate::works::failing::failing_as;
 /// sessions as events of their own, so each stage is stepped to, not counted.
 async fn waiting(trial: &mut Trial) -> store::WorkNumber {
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     for _ in 0..10 {
         if trial.owners_call(work).is_some() {
             break;

@@ -144,22 +144,22 @@ fn a_round_that_more_than_messages_ran_owes_what_its_cell_must_write() {
     assert_eq!(step(vec![asking], &s), send_back(unmet));
 }
 
-// Decision a-paused-work-holds-an-answer-and-answers-messages: a round the owner's messages alone ran while the work is
-// paused replies to them and changes nothing. Its return that names them, or names nothing, and writes nothing is taken;
-// one that writes a block a meaning is sent back for it, whatever it names. Fails where a paused round's write is
-// taken, where its return that only replies is sent back, or where a round of the same messages with the work not
+// Decision a-held-back-work-holds-an-answer-and-answers-messages: a round the owner's messages alone ran while the work
+// is paused replies to them and changes nothing. Its return that names them, or names nothing, and writes nothing is
+// taken; one that writes a block a meaning is sent back for it, whatever it names. Fails where a paused round's write
+// is taken, where its return that only replies is sent back, or where a round of the same messages with the work not
 // paused is held to changing nothing.
 #[test]
 fn a_round_the_owners_messages_alone_ran_while_the_work_is_paused_changes_nothing() {
     let mut s = messaged(&["owner_messages"]);
-    s.told.paused_for_messages = true;
+    s.told.held_back_for_messages = true;
     let named = Step::Finish {
         dealt_with: vec!["owner_messages".into()],
         writes: vec![],
     };
     assert_eq!(step(vec![works(&["owner_messages"], vec![])], &s), named);
     assert_eq!(step(vec![works(&[], vec![])], &s), finish_asking());
-    let changed = |blocks: &[&str]| Unmet::ChangedWhilePaused {
+    let changed = |blocks: &[&str]| Unmet::ChangedWhileHeldBack {
         blocks: blocks.iter().map(|&b| b.into()).collect(),
     };
     assert_eq!(

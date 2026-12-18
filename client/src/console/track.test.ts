@@ -36,7 +36,7 @@ describe("a work's time track", () => {
 
   it('knows every character the engine writes, and says what each kind is on pointing at it', () => {
     expect(Object.keys(BAR_KINDS).sort()).toEqual(
-      ['.', '?', 'f', 'g', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'w'].sort(),
+      ['.', '?', 'f', 'g', 'h', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'w', 'x'].sort(),
     );
     // Every kind but a wait for a slot and the waits on the outside, which are drawn as the turn is and say what they
     // are on pointing at them, has its colour in the legend.
@@ -75,6 +75,18 @@ describe("a work's time track", () => {
       expect(TRACK_KINDS).not.toContain(kind);
     }
     expect(new Set(waits.map(([, kind]) => TRACK_WORDS[kind as keyof typeof TRACK_WORDS])).size).toBe(waits.length);
+  });
+
+  // Reference: decisions a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold and
+  // the-running-scope-is-the-owners: the bar draws a stretch the item's hold held and one no open item reached apart
+  // from a pause, as each is ended by another hand, each saying what it was on pointing at it. Fails where either is
+  // drawn as a pause, or as nothing.
+  it('draws a hold and a stretch out of the running scope as blocks of their own, apart from a pause', () => {
+    const spans = barSpans('mhhpxxm');
+    expect(spans.map((s) => s.kind)).toEqual(['model', 'onHold', 'paused', 'outOfScope', 'model']);
+    expect(TRACK_WORDS.onHold).toBe('On hold');
+    expect(TRACK_WORDS.outOfScope).toBe('Out of scope');
+    expect(new Set([TRACK_WORDS.onHold, TRACK_WORDS.outOfScope, TRACK_WORDS.paused]).size).toBe(3);
   });
 
   it('draws a stretch whose wait is not known, of a work that kept no time, as a block of its own that says so', () => {

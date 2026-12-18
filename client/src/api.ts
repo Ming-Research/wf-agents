@@ -282,6 +282,8 @@ export type What =
   | { kind: 'changedByWithoutSource'; block: string }
   /// The block says by this key how what a source outside the work writes of it is read, and no such source writes it.
   | { kind: 'keyWithoutSource'; block: string; key: string }
+  /// The block holds back the work's rounds while its value is not its default, and has no default.
+  | { kind: 'holdsRoundsWithoutDefault'; block: string }
   | { kind: 'noteIsAChoice'; block: string }
   | { kind: 'noSuchBlock'; block: string }
   /// The cell must write the block each time, and it is not among its outputs.

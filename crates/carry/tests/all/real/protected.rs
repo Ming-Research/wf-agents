@@ -3,7 +3,6 @@
 //! wait for; once the owner answers it, nothing is asked again of the change as it is, to the work's end.
 
 use decide::run::Unmet;
-use service::Act;
 use work::{Given, Question};
 
 use crate::real::{Fake, Real, ended};
@@ -16,7 +15,7 @@ async fn a_build_that_changes_the_guide_is_sent_back_until_it_says_why_and_the_o
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.unanswered_question(work).is_some()).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
@@ -76,7 +75,7 @@ async fn a_return_sent_back_for_another_fault_keeps_the_reason_it_gave_for_the_g
     };
     let mut real = Real::trial(fake);
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.unanswered_question(work).is_some()).await;
     real.answer(work);
     real.until(|real| ended(&real.decision(work))).await;

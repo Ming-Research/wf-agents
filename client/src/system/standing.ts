@@ -12,8 +12,8 @@ import type { Counted, ItemSentBack, Merged, SentBack, System, Whole } from './a
 /// cell able to move it on; its state cannot be worked out, though the engine goes on with it; it waits for the owner,
 /// as the engine's one list of it says; a round of it runs; its next round is due, as soon as a slot is free or the
 /// pause of the work is lifted; it waits for what another gives; it is idle, at its last cell with nothing new to run
-/// it; it is paused, by the owner or together with the others, and what waits on the owner is not it; it is paused and
-/// no round of it has begun. What needs the owner comes first.
+/// it; it is paused by the engine, and what waits on the owner is not it; its item is on hold; its item is out of the
+/// running scope; it is paused and no round of it has begun. What needs the owner comes first.
 export const STANDINGS = [
   'stuck',
   'broken',
@@ -23,6 +23,8 @@ export const STANDINGS = [
   'others',
   'idle',
   'paused',
+  'onHold',
+  'outOfScope',
   'notStarted',
 ] as const;
 export type Standing = (typeof STANDINGS)[number];
@@ -34,7 +36,7 @@ export function standingOf(work: Summary): Standing | null {
   const now = work.now;
   if (waitsOnOwner(work)) return 'owner';
   const { which } = stateOf(work);
-  if (which === 'notStarted' || which === 'idle') return which;
+  if (which === 'notStarted' || which === 'idle' || which === 'onHold' || which === 'outOfScope') return which;
   switch (now.kind) {
     case 'merged':
     case 'cancelled':
@@ -45,6 +47,10 @@ export function standingOf(work: Summary): Standing | null {
       return 'broken';
     case 'paused':
       return 'paused';
+    case 'onHold':
+      return 'onHold';
+    case 'outOfScope':
+      return 'outOfScope';
     case 'round':
       return 'running';
     case 'waits':

@@ -56,7 +56,7 @@
 // - `POST /api/v1/works/{work}/acts`: what the owner does to a work (`Act`); answers with no content, words said with
 //   the cell the engine gave them to (`Said`), a cancel that left an item with more open children than the warning
 //   with what it says of each as `warnings`, or with why it was refused (`Refusal`) and a status of 4xx.
-// - `GET  /api/v1/engine`: the engine as a whole, the slots of each project and the works paused together (`Engine`).
+// - `GET  /api/v1/engine`: the engine as a whole, the slots of each project and the running scope (`Engine`).
 // - `POST /api/v1/engine/acts`: what the owner does to the engine as a whole (`EngineAct`); answers as an act on a work.
 // - `GET  /api/v1/changes`: a stream of server-sent events, one each time something happened (`Changed`), on which a
 //   page reads again what it shows.
@@ -81,6 +81,8 @@ export type StateOf =
   | 'idle'
   | 'paused'
   | 'notStarted'
+  | 'onHold'
+  | 'outOfScope'
   | 'stuck'
   | 'broken'
   | 'merged'
@@ -267,6 +269,12 @@ export type Now =
     }
   /// It is paused, and what it would do next is begin a round. `ran` says whether a round of it has begun.
   | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null; actor?: Actor | null }
+  /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and what it would do next
+  /// is begin a round at this cell. The item says whose hold it is and why.
+  | { kind: 'onHold'; at: string; ran: boolean }
+  /// Its item is outside the running scope, and what it would do next is begin a round at this cell, once the owner
+  /// starts the engine.
+  | { kind: 'outOfScope'; at: string; ran: boolean }
   /// It waits at this cell, for each of these.
   | { kind: 'waits'; at: string; on: Waited[] }
   /// It is about to do something at this cell; a work is never left so between two things that happen to it.
@@ -367,15 +375,14 @@ export interface Summary {
   /// Its flow has no agent's cell: it does no work of its own, and delivers what its item is made of. Absent from made-up
   /// data, whose flows all have agents.
   delivers?: boolean;
+  /// Its flow says its items stand at a root of their project's tree: its item, a project's root, is never put on hold.
+  /// Absent from made-up data and from an engine that does not give it yet, as not so.
+  root?: boolean;
   added: number;
   /// Who paused it, where it is paused: only a note to a cell is answered; a round under way goes on.
   paused: Pauser | null;
   /// Who paused it, where a person did and the engine kept who it was; absent for an engine pause or older data.
   pausedBy?: Actor | null;
-  /// The batch its pause was written in, where it was one of the pauses of a press of Pause all or of the engine's pause
-  /// as it started again with works going on; absent where it was paused by itself. Whoever pressed it, the work is let
-  /// on with its own switch.
-  batch?: number | null;
   now: Now;
   /// Which state the work is in, worked out once by the engine from `now`, `waits` and `cells`: the page and the
   /// engine's command line both read it and say it in their own words.
@@ -395,10 +402,11 @@ export interface Summary {
   last: number | null;
   /// When its first round began; none before it has one. Absent from an engine that does not give it yet.
   from?: number | null;
-  /// Where its time went, from the owner's first letting it on, or its first round's begin where that was first, to the
+  /// Where its time went, from the time it first came to run, or its first round's begin where that was first, to the
   /// end of its last round or tool's call, cut into equal cells, one character each: `m` an agent's rounds, `t` an
   /// engine cell's rounds or the tools' calls; where neither ran, what the work waited for: `o` the owner, as the
-  /// engine's one definition of what waits on the owner says, `p` a pause, one by itself or one of a batch,
+  /// engine's one definition of what waits on the owner says, `p` a pause, as the records of the past hold one by
+  /// itself or one of a batch, `h` its item's hold, `x` the running scope that did not reach its item,
   /// `w` the items its item depends on, `q` its project's turn to check and merge, `s` a slot, `l` the account's usage
   /// limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit on its requests, `f` a fault of
   /// GitHub's, `r` no machine to run the project's CI, `.` anything else. Empty with no round; absent from an engine
@@ -578,7 +586,6 @@ export type Ends =
   | { kind: 'write'; block: string; value: string | null }
   /// Lifts the pause, which may record delivery where `canDeliver` is true.
   | { kind: 'resume'; canDeliver?: boolean }
-  | { kind: 'ownerPause'; pause: number; overlaidWhy?: string; canDeliver?: boolean }
   /// Does what this says, which no control of the page does.
   | { kind: 'outside'; what: string };
 
@@ -617,8 +624,20 @@ export interface Item {
   /// Whether its work stops before the check that precedes the merge until the owner lets it merge; absent where it
   /// does not, and from an engine that does not give it yet.
   holdsBeforeMerge?: boolean;
+  /// The items it depends on, in its order of them, the first the first to be done: the order the console draws them
+  /// under it in. Absent from an engine that does not give it yet, read as the order of their numbers.
+  order?: number[];
+  /// Why it is on hold, where it is: put on hold itself, where `from` is its own number, or held with every item that
+  /// depends on it, `from` naming the item put on hold. Absent where it is not on hold.
+  hold?: ItemHold | null;
   /// The one work done for it, which was added with it.
   work: Summary;
+}
+
+/// Why an item is on hold: the item that was put on hold, itself or one that depends on it, and the reason given.
+export interface ItemHold {
+  from: number;
+  reason: string;
 }
 
 /// Who did a thing to an item or a work that a person does, as the engine keeps it: the owner, on the owner's page; a
@@ -789,17 +808,17 @@ export type ItemChanged =
   | { kind: 'account'; account: Pin | null }
   /// Its work came to stop, or came no more to stop, before the check that precedes the merge.
   | { kind: 'holdsBeforeMerge'; holds: boolean }
-  | { kind: 'repairsMain'; failure: string | null };
+  | { kind: 'repairsMain'; failure: string | null }
+  /// It was put on hold for this reason, or, with none, its own hold was lifted.
+  | { kind: 'hold'; reason: string | null }
+  /// Of the items it depends on, this one was moved before `before`, first where `first` says, or else last.
+  | { kind: 'order'; item: number; before: number | null; first: boolean };
 
 export interface Items {
   items: Item[];
   /// A wait every work shares, where one stands; the interface always says, as none where none stands, and a page's own
   /// made-up items may leave it out.
   outage?: Outage | null;
-  /// What the whole installation waits on the owner for, which no work does, as the engine's one definition of what
-  /// waits on the owner says: the bar's count and the browser's notifications read it beside each work's own. A page's
-  /// own made-up items may leave it out, as none.
-  waits?: InstallationWait[];
   /// The accounts' usage windows that run out before they reset, as each account's latest reading says it now, which no
   /// wait counts: the browser tells the owner of each once, and the Settings view marks the account's row. A page's own
   /// made-up items may leave it out, as none.
@@ -818,12 +837,6 @@ export interface Runout {
   runsOut: number;
   /// When it resets, in milliseconds since 1970.
   resets: number;
-}
-
-/// One thing the whole installation waits on the owner for: a wait of no work, and since when it has, in milliseconds
-/// since 1970.
-export interface InstallationWait extends Wait {
-  since: number;
 }
 
 /// What a read of the items gives. The engine gives where its items stood (`cursor`), to be handed back as `since` at
@@ -1243,7 +1256,8 @@ export type Step =
   /// The work's item was ended as merged by a pull request outside the engine, for this reason where whoever ended it
   /// gave one. The pull request is shown once, as the work's own (`Summary.pull`).
   | { kind: 'mergedOutside'; at: number; time: number; why: string | null; actor?: Actor | null }
-  /// The work's item, cancelled, was reopened, for this reason: the work is paused until it is let on.
+  /// The work's item, cancelled, was reopened, for this reason: the work runs again as its item stands in the running
+  /// scope and by its holds.
   | { kind: 'reopened'; at: number; time: number; why: string; actor?: Actor | null }
   /// A new session of the line began, or begins with the line's next round.
   | { kind: 'session'; at: number; time: number; line: string; why: SessionWhy; actor?: Actor | null; reason?: string | null };
@@ -1550,6 +1564,11 @@ export type ChangeAsked =
   | { kind: 'account'; item: number; account: string | null }
   /// The item's work stops, or stops no more, before the check that precedes the merge.
   | { kind: 'holdsBeforeMerge'; item: number; holds: boolean }
+  /// The item is put on hold, for this reason: its work begins no round until the hold is lifted, nor does any item
+  /// only items on hold wait for. A project's root is refused.
+  | { kind: 'hold'; item: number; why: string }
+  /// The item's own hold is lifted. An item not put on hold itself is refused.
+  | { kind: 'unhold'; item: number }
   | { kind: 'cancel'; item: number }
   | { kind: 'reopen'; item: number };
 
@@ -1607,11 +1626,8 @@ export type Act =
   | { kind: 'releaseExchange'; sender: string; recipient: string; version: number }
   /// Lets the run at its limit go on, as the engine's own result of this call, which takes no words.
   | { kind: 'goOn'; halt: number }
-  | { kind: 'pause' }
-  | { kind: 'resume'; ownerWait?: number }
-  | { kind: 'withdrawOwnerWait'; pause: number }
-  | { kind: 'deferOwnerWait'; pause: number }
-  | { kind: 'cancelOwnerWait'; pause: number }
+  /// Lets the work on from the engine's pause.
+  | { kind: 'resume' }
   /// Cancels the work's item, saying why where a reason is given, such as the item it was joined into.
   | { kind: 'cancel'; why?: string | null }
   /// Answers a version of a question, by its number, taking an option counted from one, and nothing else.
@@ -1744,15 +1760,13 @@ export interface NewItem {
   root?: boolean;
 }
 
-/// The engine as a whole: the slots of each project, how many works go on, the works that stand paused together, and
-/// whether it keeps waiting sessions warm.
+/// The engine as a whole: the slots of each project, the running scope, and whether it keeps waiting sessions warm.
 export interface Engine {
   /// The slots of each project, in the order of the projects' names.
   slots: ProjectSlots[];
-  /// How many works are going on: not ended, and not paused, so that Pause all has something to pause.
-  going: number;
-  /// The works that stand paused in a batch, which Start all lets on.
-  pausedTogether: PausedTogether;
+  /// Which items are open in the running scope, which says which items run; absent from an engine that does not give it
+  /// yet, read as nothing open.
+  scope?: RunningScope;
   /// Whether the sessions of works that wait are kept warm: the engine's own state, which the owner switches.
   keepWarm: boolean;
   /// Whether the architects answer the questions put to the owner, as their rules say: the engine's own state, which the
@@ -1763,16 +1777,16 @@ export interface Engine {
   stopping?: Stopping | null;
 }
 
-/// The slots of a project: how many rounds of agents of its works may go on at once, and how many are under way, more
-/// than there are where its slots were made fewer while they were under way.
+/// The slots of a project: how many of its started works may hold one at once, and how many hold one, more than there
+/// are where its slots were made fewer while they held them.
 export interface ProjectSlots {
   project: string;
   slots: number;
   taken: number;
 }
 
-/// What the owner chose for the works going on when the engine starts again after a stop: `Held` pauses them in a batch
-/// of the engine's, for the owner to let on, and `GoOn` leaves them going on.
+/// What the owner chose for the works going on when the engine starts again after a stop: `Held` closes the running
+/// scope, so that nothing runs until the owner starts the engine, and `GoOn` leaves it as it stood.
 export type OnRestart = 'Held' | 'GoOn';
 
 /// A stop of the engine that stands: since when it was asked for, whether at once, and what the owner chose for the works
@@ -1783,24 +1797,19 @@ export interface Stopping {
   works?: OnRestart;
 }
 
-/// The works that stand paused in a batch, by who pressed it: the owner's Pause all, or the engine's as it started with
-/// works going on, which holds those works until the owner has seen how things stand and lets them on, all at once or
-/// one by one. A work paused or let on by hand since is none of them.
-export interface PausedTogether {
-  /// How many works stand paused in a batch the owner pressed.
-  byOwner: number;
-  /// How many works stand paused in a batch the engine pressed.
-  byEngine: number;
-  /// When the earliest batch that still holds a work was pressed; none where none does.
-  since: number | null;
+/// The items open in the running scope, by their numbers, and whether they are the root of every project: everything
+/// runs that is not on hold. None open, nothing runs.
+export interface RunningScope {
+  open: number[];
+  whole: boolean;
 }
 
-/// What the owner does to the engine as a whole: pauses every work that is going on, lets on the works paused together,
-/// or sets whether waiting sessions are kept warm or whether the architects answer. A switch's act says where the switch
-/// now stands, not which way it was moved.
+/// What the owner does to the engine as a whole: opens the root of every project in the running scope (Start), closes
+/// every item in it (Stop), or sets whether waiting sessions are kept warm or whether the architects answer. A switch's
+/// act says where the switch now stands, not which way it was moved.
 export type EngineAct =
-  | { kind: 'pause' }
-  | { kind: 'resume' }
+  | { kind: 'open' }
+  | { kind: 'close' }
   | { kind: 'keepWarm'; on: boolean }
   | { kind: 'architectAnswers'; on: boolean };
 

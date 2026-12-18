@@ -45,7 +45,7 @@ fn paused_itself(w: &World) -> decide::Records {
     records.push_pauses(decide::Pause {
         paused: true,
         at: Seq(last.0 + 1),
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
@@ -100,12 +100,23 @@ fn a_slot_holds_back_every_round_of_a_cell_that_takes_one_and_a_pause_what_a_pau
     assert_eq!(hold_in(&w.flow, &w.records, run, FULL), Hold::Rounds);
     assert_eq!(decide::hold(&w.flow, &paused_itself(&w), run), Hold::Rounds);
     // Of a run for a note, the work's own pause holds back only a round given again after one that failed for which the
-    // engine paused the work, and so, with none, nothing; a slot, every round.
+    // engine paused the work, and so, with the pause made before the run began, nothing; a slot, every round.
     w.finish("research", &[("plan", Matters)]);
-    w.person_writes("to research");
-    let note = w.start("research");
-    w.returns("research");
-    assert_eq!(decide::hold(&w.flow, &paused_itself(&w), note), Hold::Nothing);
+    let mut paused = w.clone();
+    paused.pause();
+    let mut note = None;
+    for w in [&mut w, &mut paused] {
+        w.person_writes("to research");
+        note = Some(w.start("research"));
+        w.returns("research");
+    }
+    let note = note.expect("the note's run started");
+    assert_eq!(
+        paused.records.started.last().map(|s| s.run),
+        Some(note),
+        "the same run in both"
+    );
+    assert_eq!(decide::hold(&w.flow, &paused.records, note), Hold::Nothing);
     assert_eq!(hold_in(&w.flow, &w.records, note, FULL), Hold::Rounds);
     // The run goes on whatever the room: what it does next is the engine's to hold back.
     assert_eq!(decide_in(&w.flow, &w.records, FULL), go_on("research", note));

@@ -167,67 +167,6 @@ fn a_talk_answer_keeps_its_exact_question_and_leaves_the_work_as_it_stood() {
     assert_eq!(w.decision(), decision);
 }
 
-#[test]
-fn a_direction_question_replacing_a_mark_cannot_answer_a_later_paused_interval() {
-    let (mut w, ..) = W::requested();
-    let pause = |waits_on_owner| Event::Paused {
-        by: decide::Pauser::Person,
-        why: Some("Waiting for a direction.".to_string()),
-        waits_for: Vec::new(),
-        batch: None,
-        waits_on_owner,
-    };
-    w.on(pause(true));
-    let first = decide::owner_hold(&w.work.records).unwrap().at;
-    let question = work::talk::ItemQuestion {
-        version: 1,
-        ask: "Which direction should the study take?".to_string(),
-        options: vec![
-            work::Way {
-                does: "Study one".to_string(),
-                follows: "One case is covered.".to_string(),
-            }
-            .into(),
-            work::Way {
-                does: "Study both".to_string(),
-                follows: "Both cases are covered.".to_string(),
-            }
-            .into(),
-        ],
-        recommends: 1,
-        why: "One case is open.".to_string(),
-        pause: None,
-    };
-    w.on(Event::AskedAtPause {
-        question: question.clone(),
-        replaces: Some(first),
-        by: work::Actor::Owner,
-    });
-    assert!(decide::owner_wait_before(&w.work.records, None).is_none());
-    w.on(Event::Resumed);
-    w.on(pause(true));
-    let second = decide::owner_wait_before(&w.work.records, None).unwrap().at;
-    assert!(second > first);
-    assert_eq!(
-        w.refused(Event::AskedAtPause {
-            question,
-            replaces: Some(first),
-            by: work::Actor::Owner
-        }),
-        Refused::OwnerWaitChanged
-    );
-    assert_eq!(
-        w.refused(Event::AnsweredInTalk {
-            message: 1,
-            version: 1,
-            option: 1
-        }),
-        Refused::OwnerWaitChanged
-    );
-    assert_eq!(decide::owner_wait_before(&w.work.records, None).unwrap().at, second);
-    assert!(w.work.item_answers.is_empty());
-}
-
 // Reference: the conversation needs no running work (decision
 // an-items-conversation-holds-every-message-of-its-participants): a work that has ended takes a message, and the
 // owner's word follows its item as it would one going on. Fails where an ended work refuses a message or keeps no

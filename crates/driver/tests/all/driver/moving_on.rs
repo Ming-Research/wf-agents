@@ -469,37 +469,37 @@ fn nothing_moves_for_a_cause_that_is_not_the_usage_limit_of_the_account_in_use()
     }
 }
 
-// While every work is paused nothing is checked to move and nothing moves, though a check was found well; let on, the
-// account found well is taken.
+// While every item is closed nothing is checked to move and nothing moves, though a check was found well; opened again,
+// the account found well is taken.
 #[test]
-fn nothing_moves_while_every_work_is_paused_and_the_account_found_well_is_taken_when_they_are_let_on() {
+fn nothing_moves_while_every_item_is_closed_and_the_account_found_well_is_taken_when_they_are_opened() {
     let (mut h, a, _) = under(&["first", "second"]);
     h.set_moving_on(true);
     let resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     let (at, _) = asked(&h).expect("a check is asked for");
     let check = under_way(&h, "second");
-    h.pause_all();
-    assert_eq!(asked(&h), None, "no check is asked for while every work is paused");
-    // The check that was under way as the works were paused comes back found well.
+    h.close_all();
+    assert_eq!(asked(&h), None, "no check is asked for while every item is closed");
+    // The check that was under way as the items were closed comes back found well.
     assert_eq!(h.finish_candidate(at, at, &check, Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
-    let todos = h.start_all();
+    let todos = h.open_all();
     assert_eq!(h.d().accounts().in_use(), Some("second"));
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
     assert_eq!(h.engine_moves().len(), 1);
 }
 
-// An account found well while every work was paused is taken as soon as one work is let on, as it is when all are.
+// An account found well while every item was closed is taken as soon as one item is opened, as it is when all are.
 #[test]
-fn the_account_found_well_while_every_work_was_paused_is_taken_when_one_work_is_let_on() {
+fn the_account_found_well_while_every_item_was_closed_is_taken_when_one_item_is_opened() {
     let (mut h, a, _) = under(&["first", "second"]);
     h.set_moving_on(true);
     let resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     let (at, _) = asked(&h).expect("a check is asked for");
     let check = under_way(&h, "second");
-    h.pause_all();
+    h.close_all();
     assert_eq!(h.finish_candidate(at, at, &check, Found::Well), vec![]);
     assert_eq!(h.d().accounts().in_use(), Some("first"));
     let todos = h.let_on(a);

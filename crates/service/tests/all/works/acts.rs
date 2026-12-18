@@ -1,9 +1,11 @@
 //! What the owner does that the loop refuses.
 
+use std::collections::BTreeSet;
+
 use decide::{Decision, End, HaltId, Outsider, Waited};
 use driver::{Failed, FirstWrite, NewItem};
 use engine::Refused;
-use service::{Act, GO_ON, Message, Refusal, Script};
+use service::{Act, GO_ON, Message, Refusal, ScopeAct, Script};
 use store::WorkNumber;
 use tokio::sync::oneshot;
 
@@ -37,14 +39,7 @@ async fn a_write_of_a_block_people_do_not_write_is_refused() {
         Err(refusal(refused, "people do not write the block `plan`"))
     );
     assert_eq!(
-        trial.act(
-            WorkNumber(9),
-            Act::Pause {
-                why: None,
-                waits_for: Vec::new(),
-                waits_on_owner: false,
-            }
-        ),
+        trial.act(WorkNumber(9), Act::Cancel { why: None }),
         Err(Refusal::Failed(Failed::NoSuchWork(WorkNumber(9))))
     );
 }
@@ -66,12 +61,9 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
             content: "Greet the user, please.".to_string(),
             value: None,
         }],
-        why: None,
-        waits_for: Vec::new(),
         follow: false,
         under: Vec::new(),
         root: false,
-        waits_on_owner: false,
     };
     let (reply, mut answer) = oneshot::channel();
     trial.take(Message::Add {
@@ -89,7 +81,7 @@ async fn an_item_on_a_flow_there_is_none_of_is_refused() {
 async fn at_its_limit() -> (Trial, store::WorkNumber, HaltId) {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     let call = trial.until_the_owners_call(work).await;
     assert!(matches!(
         trial.work(work).halts.get(&call),
@@ -111,7 +103,7 @@ async fn a_run_at_its_limit_is_let_go_on_with_the_engines_own_result() {
 async fn only_a_run_at_its_limit_is_let_go_on_by_its_call() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial
@@ -198,7 +190,7 @@ async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
         trial.act(work, Act::LetGo { cell: "build".into() }).unwrap_err(),
         not_at_its_limit("build")
     );
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial
@@ -223,7 +215,7 @@ async fn a_cell_is_let_go_on_only_where_the_work_waits_at_it_past_its_limit() {
 async fn a_letting_on_of_a_work_no_pause_holds_is_refused_and_keeps_nothing() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     let records = trial.work(work).records.clone();
     assert_eq!(
         trial.act(work, Act::Resume { why: None }),
@@ -235,58 +227,55 @@ async fn a_letting_on_of_a_work_no_pause_holds_is_refused_and_keeps_nothing() {
     assert_eq!(trial.work(work).records, records, "a refused letting on keeps nothing");
 }
 
+// The owner opens a work's item in the running scope and closes it again through the loop: added, the work stands
+// outside the scope and begins nothing; opened, it runs; closed, the engine writes that its item is out of the scope
+// again. Opening or closing it again changes nothing, and nothing more is kept. Fails where the loop drops a change of
+// the scope, or keeps one that changes nothing.
 #[tokio::test(start_paused = true)]
-async fn pause_all_and_start_all_pause_and_let_on_the_work_in_a_batch() {
+async fn the_owner_opens_and_closes_a_works_item_in_the_running_scope() {
     let mut trial = Trial::open();
-    let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
-    trial.together(true);
-    let pause = decide::pause(&trial.work(work).records)
-        .cloned()
-        .expect("the work is paused");
-    assert_eq!((pause.by, pause.batch), (decide::Pauser::Person, Some(1)));
-    assert_eq!(trial.service.driver().paused_together().by_owner, 1);
-    // Pressed again, it pauses nothing more: the work is paused already.
-    let paused = trial.work(work).records.pauses.len();
-    trial.together(true);
-    assert_eq!(trial.work(work).records.pauses.len(), paused);
-    trial.together(false);
-    assert!(decide::pause(&trial.work(work).records).is_none());
+    let (item, work) = trial.add("Greet the user", &[]);
+    let running = |trial: &Trial| {
+        let kept = trial.service.driver().work(work).expect("the driver has the work");
+        decide::stop_value(&kept.flow.flow, &kept.work.records)
+    };
     assert_eq!(
-        trial.service.driver().paused_together(),
-        driver::PausedTogether::default()
+        running(&trial).as_deref(),
+        Some("out"),
+        "added, the work stands outside the scope"
     );
-    // The work a batch holds is let on by hand like any other.
-    trial.together(true);
-    trial.act(work, Act::Resume { why: None }).unwrap();
-    assert!(decide::pause(&trial.work(work).records).is_none());
+    assert!(matches!(trial.decision(work), Decision::Stopped { .. }));
+    trial.scope(ScopeAct::Open(item));
+    trial.scope(ScopeAct::Open(item));
+    assert_eq!(trial.service.driver().scope(), &BTreeSet::from([item]));
+    assert_eq!(running(&trial), None, "opened, its item runs");
+    assert!(matches!(trial.decision(work), Decision::Busy { .. }));
+    let versions = trial.work(work).records.clone();
+    trial.scope(ScopeAct::Close(item));
+    assert!(trial.service.driver().scope().is_empty());
+    assert_eq!(
+        running(&trial).as_deref(),
+        Some("out"),
+        "closed, its item is out of the scope again"
+    );
+    let closed = trial.work(work).records.clone();
+    assert_ne!(closed, versions);
+    trial.scope(ScopeAct::Close(item));
+    assert_eq!(trial.work(work).records, closed, "closing it again keeps nothing");
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_pause_of_a_cancelled_work_and_its_letting_on_are_refused_and_keep_nothing() {
+async fn a_letting_on_of_a_cancelled_work_is_refused_and_keeps_nothing() {
     let mut trial = Trial::open();
     let (_, work) = trial.add("Greet the user", &[]);
     trial.act(work, Act::Cancel { why: None }).unwrap();
     assert_eq!(trial.decision(work), Decision::Ended(End::Cancelled));
     let records = trial.work(work).records.clone();
-    let pause = Act::Pause {
-        why: None,
-        waits_for: Vec::new(),
-        waits_on_owner: false,
-    };
-    assert_eq!(
-        trial.act(work, pause),
-        Err(refusal(
-            Refused::HasEnded(End::Cancelled),
-            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again",
-        ))
-    );
-    // The pause the work had as it was added holds nothing back of it now, and letting it on changes nothing.
     assert_eq!(
         trial.act(work, Act::Resume { why: None }),
         Err(refusal(
             Refused::HasEnded(End::Cancelled),
-            "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again",
+            "the work is cancelled, so letting it on changes nothing: reopen it to run it again",
         ))
     );
     assert_eq!(trial.work(work).records, records);

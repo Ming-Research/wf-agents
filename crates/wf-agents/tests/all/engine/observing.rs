@@ -29,7 +29,7 @@ fn observations_are_said_newest_first_each_with_where_it_came_from_and_paged_by_
         "--write",
         "request=Greet the user, please.",
     ]);
-    engine.says(&["resume", "3"]);
+    engine.says(&["open", "3"]);
     engine.until(&["observations"], |line| line.starts_with("O2, "));
     let said = engine.says(&["observations"]);
     let lines: Vec<&str> = said.lines().collect();

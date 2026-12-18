@@ -11,7 +11,7 @@ use std::time::Duration;
 use decide::run::Failure;
 use decide::{Decision, End};
 use driver::{Found, LOOK_AFTER_MS, ProgramRead, Said, Window};
-use service::{Account, AccountChange, Act, Changed, Clock, Heard, Message, Outside, Scripted, Token};
+use service::{Account, AccountChange, Changed, Clock, Heard, Message, Outside, Scripted, Token};
 use store::{AccountAct, Storage};
 use tokio::sync::{Semaphore, broadcast, oneshot};
 use work::Time;
@@ -106,7 +106,7 @@ async fn an_uncapped_accounts_usage_report_does_not_stop_dispatch_or_move() {
     });
     assert_eq!(said(&trial, "first"), Some(refusal));
     let (_, work) = trial.add("Use the account the owner took", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(
         !trial.work(work).records.rounds.is_empty(),
         "the report alone leaves dispatch open"
@@ -140,7 +140,7 @@ async fn a_candidates_weekly_reset_survives_a_later_five_hour_report_without_rep
     });
     set_ceiling(&mut trial, "later-reset", Some(90.0));
     let (_, work) = trial.add("Take the candidate whose weekly quota lapses first", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     tokio::time::advance(Duration::from_millis(1)).await;
     trial.set_moving_on(true);
     for expected in ["later-reset", "earlier-reset"] {
@@ -170,7 +170,7 @@ async fn an_account_taken_by_the_owner_is_checked_before_candidates_for_its_repo
     set_ceiling(&mut trial, "refused", Some(95.0));
     account(&mut trial, "refused", AccountAct::Taken);
     let (_, work) = trial.add("Wait for the account the owner took to be checked", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.set_moving_on(true);
     for expected in ["refused", "eligible"] {
         let message = trial.next_message().await.expect("a short request returns");
@@ -200,7 +200,7 @@ async fn an_eligible_account_with_pinned_work_can_take_waiting_unpinned_work() {
     pin_to(&mut trial, item, "first");
     let (item, eligible_work) = trial.add("Stay on the eligible account", &[]);
     pin_to(&mut trial, item, "eligible");
-    trial.act(eligible_work, Act::Resume { why: None }).unwrap();
+    trial.let_on(eligible_work);
     trial.until_the_owners_call(eligible_work).await;
     trial.take(Message::Usage {
         account: "first".to_string(),
@@ -208,7 +208,7 @@ async fn an_eligible_account_with_pinned_work_can_take_waiting_unpinned_work() {
     });
     let (_, plain) = trial.add("Go on with the account in use", &[]);
     for work in [pinned, plain] {
-        trial.act(work, Act::Resume { why: None }).unwrap();
+        trial.let_on(work);
         assert!(trial.work(work).records.rounds.is_empty());
     }
     trial.set_moving_on(true);
@@ -355,7 +355,7 @@ async fn two_usage_ceilings_release_independently_and_survive_restart() {
     assert!(trial.service.driver().account_ceilings("first").next().is_none());
     account(&mut trial, "first", AccountAct::Taken);
     let (_, work) = trial.add("Run under the re-added account", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(!trial.work(work).records.rounds.is_empty());
 }
 
@@ -365,7 +365,7 @@ async fn a_provider_recovery_with_no_reading_keeps_the_ceiling_until_the_next_cy
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     while !trial.service.driver().limits().contains_key("first") {
@@ -614,7 +614,7 @@ async fn a_whole_account_refusal_kept_with_a_reading_and_its_recovery_survive_re
     );
     assert!(trial.service.driver().ceiling_hold(&account).is_none());
     let (_, work) = trial.add("Wait for the provider to allow calls", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(trial.work(work).records.rounds.is_empty());
 
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -725,7 +725,7 @@ async fn a_failed_read_without_a_current_measurement_leaves_dispatch_to_the_prov
         Some(why)
     );
     let (_, work) = trial.add("Wait for the provider to allow requests", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(trial.work(work).records.rounds.is_empty());
 
     tokio::time::advance(Duration::from_secs(1)).await;
@@ -759,7 +759,7 @@ async fn an_expired_window_cannot_confirm_recovery_from_a_whole_account_refusal(
     trial.take(report(START, current.clone().with_refusal(Some(provider_reset))));
     set_ceiling(&mut trial, &account, Some(90.0));
     let (_, work) = trial.add("Wait for a current provider allowance", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(trial.work(work).records.rounds.is_empty());
 
     tokio::time::advance(Duration::from_secs(2)).await;
@@ -809,7 +809,7 @@ async fn a_saved_provider_refusal_still_holds_after_the_ceiling_reading_expires_
         Some(("seven_day", 95.0, None))
     );
     let (_, work) = trial.add("Wait until the provider restriction ends", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(
         trial.work(work).records.rounds.is_empty(),
         "restart must preserve the provider restriction until its own deadline"
@@ -895,7 +895,7 @@ async fn clearing_a_ceiling_does_not_release_a_refusal_from_a_standalone_read() 
     trial.take(read(START, weekly_reading(0.91, resets).with_refusal(Some(resets))));
     set_ceiling(&mut trial, "first", None);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(trial.work(work).records.rounds.is_empty());
     tokio::time::advance(Duration::from_secs(1)).await;
     trial.take(read(Time(START.0 + 1_000), weekly_reading(0.91, resets)));
@@ -938,7 +938,7 @@ async fn a_provider_refusal_already_holding_dispatch_survives_clearing_the_last_
     assert!(trial.service.driver().account_ceilings(&account).next().is_none());
     assert_eq!(trial.service.driver().usage_expiry(), Some(resets));
     let (_, work) = trial.add("Wait for the provider after the last ceiling is cleared", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(
         trial.work(work).records.rounds.is_empty(),
         "the cleared ceiling does not make a standing provider refusal end at restart"
@@ -1045,7 +1045,7 @@ async fn a_retained_provider_refusal_does_not_outlive_the_removal_of_its_account
         "the re-added account has no refusal of the removed one"
     );
     let (_, work) = trial.add("Run under the re-added account", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(!trial.work(work).records.rounds.is_empty());
 }
 
@@ -1078,7 +1078,7 @@ async fn only_a_current_report_of_the_refused_window_can_release_it_by_reading()
         observations: vec![(START, Said::Windows(vec![week])), (later, Said::Windows(vec![short]))],
     });
     let (_, work) = trial.add("Wait on the provider's weekly limit", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(
         trial.work(work).records.rounds.is_empty(),
         "the five-hour window cannot release the week"
@@ -1130,7 +1130,7 @@ async fn a_saved_window_refusal_and_its_recovery_survive_restart() {
         "the saved provider refusal holds at 91% with a 95% ceiling"
     );
     let (_, work) = trial.add("Wait until the provider allows new rounds", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(trial.work(work).records.rounds.is_empty());
     tokio::time::advance(Duration::from_secs(1)).await;
     let addition = trial.service.driver().accounts().addition(&account);
@@ -1175,7 +1175,7 @@ async fn adding_an_account_with_a_reading_dispatches_work_whose_ceiling_expired(
     });
     set_ceiling(&mut trial, "first", Some(90.0));
     let (_, work) = trial.add("Wait for the first account's reset", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     assert!(trial.work(work).records.rounds.is_empty());
     tokio::time::advance(Duration::from_secs(5)).await;
     let (reply, mut answer) = oneshot::channel();
@@ -1217,7 +1217,7 @@ async fn expiry_releases_the_account_in_use_even_when_a_candidate_check_would_wa
             set_ceiling(&mut trial, "second", Some(90.0));
         }
         let (_, work) = trial.add("Greet the user", &[]);
-        trial.act(work, Act::Resume { why: None }).unwrap();
+        trial.let_on(work);
         trial.set_moving_on(true);
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!(outside.under.lock().unwrap().len(), usize::from(!candidate_is_capped));
@@ -1246,7 +1246,7 @@ async fn a_candidate_read_releases_its_pinned_work_after_switching_is_turned_off
     }
     account(&mut trial, "first", AccountAct::Taken);
     let (_, plain) = trial.add("Wait on the account in use", &[]);
-    trial.act(plain, Act::Resume { why: None }).unwrap();
+    trial.let_on(plain);
     trial.set_moving_on(true);
     let wake = trial.service.driver().wake().expect("a candidate check is due");
     assert_eq!(wake.candidate.as_ref().unwrap().account, "second");
@@ -1257,7 +1257,7 @@ async fn a_candidate_read_releases_its_pinned_work_after_switching_is_turned_off
     trial.set_moving_on(false);
     let (item, pinned) = trial.add("Wait on the second account", &[]);
     pin_to(&mut trial, item, "second");
-    trial.act(pinned, Act::Resume { why: None }).unwrap();
+    trial.let_on(pinned);
     assert!(trial.work(pinned).records.rounds.is_empty());
     let addition = trial.service.driver().accounts().addition("second");
     trial.take(Message::Tick {
@@ -1323,13 +1323,13 @@ async fn the_usage_ceiling_uses_the_measured_share_with_its_full_precision() {
         "the forecast predicts exhaustion"
     );
     let (_, running) = trial.add("Greet the user", &[]);
-    trial.act(running, Act::Resume { why: None }).unwrap();
+    trial.let_on(running);
     let first_round = trial.work(running).records.rounds.len();
     assert!(first_round > 0, "a round starts at 89% even with a forecast");
 
     trial.take(report(0.8999));
     let (_, fractional) = trial.add("Greet a second user", &[]);
-    trial.act(fractional, Act::Resume { why: None }).unwrap();
+    trial.let_on(fractional);
     assert!(
         !trial.work(fractional).records.rounds.is_empty(),
         "a round starts at 89.99%"
@@ -1337,7 +1337,7 @@ async fn the_usage_ceiling_uses_the_measured_share_with_its_full_precision() {
 
     trial.take(report(0.90));
     let (_, held) = trial.add("Greet a third user", &[]);
-    trial.act(held, Act::Resume { why: None }).unwrap();
+    trial.let_on(held);
     assert!(trial.work(held).records.rounds.is_empty(), "a new round is held at 90%");
     while trial.work(running).records.returned.is_empty() {
         assert!(trial.step().await.is_some(), "the round already started comes back");
@@ -1357,7 +1357,7 @@ async fn the_usage_ceiling_uses_the_measured_share_with_its_full_precision() {
     );
     set_ceiling(&mut trial, "first", Some(91.0));
     let (_, next) = trial.add("Wait after lowering the ceiling", &[]);
-    trial.act(next, Act::Resume { why: None }).unwrap();
+    trial.let_on(next);
     assert!(
         trial.work(next).records.rounds.is_empty(),
         "the lower ceiling takes effect immediately"
@@ -1417,7 +1417,7 @@ async fn the_ceiling_waits_for_its_established_deadline_and_then_dispatches_with
         early
     );
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     tokio::time::advance(std::time::Duration::from_secs(5)).await;
     assert!(trial.work(work).records.rounds.is_empty());
     assert_eq!(trial.service.driver().accounts().in_use(), Some("first"));
@@ -1766,7 +1766,7 @@ async fn a_check_that_comes_back_after_another_account_was_taken_is_kept_under_i
         account(&mut trial, name, AccountAct::Added);
     }
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     trial.until_the_owners_call(work).await;
     trial.let_go_on(work);
     trial.step().await.unwrap();
@@ -1796,7 +1796,7 @@ async fn a_round_that_meets_the_usage_limit_says_the_accounts_changed() {
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     while trial.owners_call(work).is_none() {
         assert!(trial.step().await.is_some(), "the plan calls the owner");
     }
@@ -1826,7 +1826,7 @@ async fn a_check_that_finds_the_account_well_ends_its_limit_for_the_pages() {
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     while trial.owners_call(work).is_none() {
         assert!(trial.step().await.is_some(), "the plan calls the owner");
     }
@@ -1861,7 +1861,7 @@ async fn a_look_the_owner_opens_that_finds_the_account_well_ends_its_limit_and_l
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let (_, work) = trial.add("Greet the user", &[]);
-    trial.act(work, Act::Resume { why: None }).unwrap();
+    trial.let_on(work);
     while trial.owners_call(work).is_none() {
         assert!(trial.step().await.is_some(), "the plan calls the owner");
     }

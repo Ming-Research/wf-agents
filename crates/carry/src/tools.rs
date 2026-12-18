@@ -212,7 +212,10 @@ impl<H: Host> ToolsTrait for Tools<H> {
         };
         let mut stop = (stop.saying(saying).hosting(hosting))
             .workflow_call(call.call, call.kept.clone())
-            .measurements(call.measurement.clone(), decide::walk::paused(&call.kept.records))
+            .measurements(
+                call.measurement.clone(),
+                decide::held_back_since(&call.flow.flow, &call.kept.records).is_some(),
+            )
             .test_time(call.test_time)
             .fast_medians(call.fast_medians.clone())
             .fast_usual(call.fast_usual.clone(), call.queue_lines.clone())
@@ -1574,7 +1577,7 @@ pub(crate) mod tests {
     pub(crate) fn run_tests_call() -> ToolCall {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow");
         let has = flow::Has {
-            sources: ["tree", "main"].map(str::to_string).into(),
+            sources: ["tree", "main", "running"].map(str::to_string).into(),
             acts: ["start", "check", "merge"].map(str::to_string).into(),
             ..Default::default()
         };

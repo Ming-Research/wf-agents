@@ -1,6 +1,6 @@
 // Where a work's time went, as the item window draws it: one block for each stretch of a model or of the tools, and one
-// for each stretch no round ran between them in the colour of what the work waited for, from the first time the owner
-// let the work on, or its first round where that came first, to its end or latest reading, on a muted ground; of a work
+// for each stretch no round ran between them in the colour of what the work waited for, from the time the work first
+// came to run, or its first round where that came first, to its end or latest reading, on a muted ground; of a work
 // whose flow never ends, its latest seven days. The engine draws the bar (`Summary.bar`).
 
 import type { CSSProperties } from 'react';
@@ -9,9 +9,20 @@ import type { BarLot } from '../works-api';
 import { LOT_WORDS, TRACK_WORDS } from '../works/words';
 
 /// What a stretch of a work's time was: a model at work, the tools running, or no round running while the work waited
-/// for the owner, was paused, waited for the items its item depends on, waited for its project's turn to check and
-/// merge, or for anything else; or no round running while the records cannot say what the work waited for.
-export type TrackKind = 'model' | 'tool' | 'owner' | 'paused' | 'items' | 'turn' | 'gap' | 'unknown';
+/// for the owner, was paused, was held by its item's hold, stood outside the running scope, waited for the items its
+/// item depends on, waited for its project's turn to check and merge, or for anything else; or no round running while
+/// the records cannot say what the work waited for.
+export type TrackKind =
+  | 'model'
+  | 'tool'
+  | 'owner'
+  | 'paused'
+  | 'onHold'
+  | 'outOfScope'
+  | 'items'
+  | 'turn'
+  | 'gap'
+  | 'unknown';
 
 /// A wait on the outside, which the engine lifts by itself, by what held back the work: the agents' account's usage
 /// limit, no network, the agents' service not serving, GitHub's limit on its requests, a fault of GitHub's own, no
@@ -24,7 +35,18 @@ export type OutsideKind = 'usage-limit' | 'offline' | 'unavailable' | 'host-limi
 export type BarKind = TrackKind | 'slot' | OutsideKind;
 
 /// Every kind a track draws a colour for, in the order its legend lists them.
-export const TRACK_KINDS: TrackKind[] = ['model', 'tool', 'owner', 'paused', 'items', 'turn', 'gap', 'unknown'];
+export const TRACK_KINDS: TrackKind[] = [
+  'model',
+  'tool',
+  'owner',
+  'paused',
+  'onHold',
+  'outOfScope',
+  'items',
+  'turn',
+  'gap',
+  'unknown',
+];
 
 /// One stretch of a track, from `left` for `width`, both in percent of the track.
 export type TrackSpan = {
@@ -42,6 +64,8 @@ export const BAR_KINDS: Record<string, BarKind> = {
   t: 'tool',
   o: 'owner',
   p: 'paused',
+  h: 'onHold',
+  x: 'outOfScope',
   w: 'items',
   q: 'turn',
   s: 'slot',
@@ -98,7 +122,8 @@ export function TimeTrack({ spans, note }: { spans: TrackSpan[]; note?: string }
 
 /// The stretches of a track from the bar the engine lays a work's time out in (`Summary.bar`): one character for each
 /// cell of equal width, `m` where a model worked, `t` where the tools did, and where neither did what the work waited
-/// for, `o` the owner, `p` a pause, `w` the items it depends on, `q` its project's turn to check and merge, `s` a slot,
+/// for, `o` the owner, `p` a pause, `h` its item's hold, `x` the running scope that did not reach its item, `w` the
+/// items it depends on, `q` its project's turn to check and merge, `s` a slot,
 /// `l` the account's usage limit, `n` no network, `u` the agents' service not serving, `g` GitHub's limit, `f` a fault of
 /// GitHub's, `r` no machine to run the project's CI, `.` anything else, `?` not known. A run of the same character is
 /// one block; the bar begins where the work's time does, so that its first cells are what the work waited for before its

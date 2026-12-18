@@ -69,27 +69,6 @@ impl Storage for Failing {
         self.store.results_not_kept()
     }
 
-    fn latest_slot_notice(&self, work: WorkNumber) -> Result<Option<store::SlotNotice>, store::Fault> {
-        self.store.latest_slot_notice(work)
-    }
-
-    fn keep_slot_notice(
-        &mut self,
-        work: WorkNumber,
-        notice: decide::Seq,
-        change: store::SlotNoticeChange<'_>,
-    ) -> Result<(), store::Fault> {
-        self.store.keep_slot_notice(work, notice, change)
-    }
-
-    fn keep_pause_batch(&mut self, at: Time) -> Result<u64, store::Fault> {
-        self.store.keep_pause_batch(at)
-    }
-
-    fn pause_batches(&self) -> Result<Vec<store::PauseBatch>, store::Fault> {
-        self.store.pause_batches()
-    }
-
     fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
         self.store.retired_pauses()
     }
@@ -213,6 +192,14 @@ impl Storage for Failing {
 
     fn keep_slots(&mut self, record: &store::SlotsRecord) -> Result<(), store::Fault> {
         self.store.keep_slots(record)
+    }
+
+    fn scope_since_cleared(&self) -> Result<Vec<store::ScopeRecord>, store::Fault> {
+        self.store.scope_since_cleared()
+    }
+
+    fn keep_scope(&mut self, record: &store::ScopeRecord) -> Result<(), store::Fault> {
+        self.store.keep_scope(record)
     }
 
     fn keep_launch(&mut self, record: &store::LaunchRecord) -> Result<work::LaunchId, store::Fault> {
@@ -399,6 +386,9 @@ impl Storage for Failing {
     }
 }
 
+// An act whose save of its work is the first thing the store fails is not kept, and the refusal says to give it again.
+// The act is a follow, which nothing but that save keeps: an item's cancel keeps the change of the item first, and only
+// what is done after it can fail. Fails where the refusal says an act was kept that was not.
 #[tokio::test(start_paused = true)]
 async fn an_act_the_engine_stopped_before_keeping_says_it_was_not_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -418,7 +408,7 @@ async fn an_act_the_engine_stopped_before_keeping_says_it_was_not_kept() {
     assert_eq!(add_item(&running.router, &item).await.0, StatusCode::OK);
     *failing.lock().unwrap() = true;
     assert_eq!(
-        post(&running.router, "/api/v1/works/2/acts", &json!({ "kind": "resume" })).await,
+        post(&running.router, "/api/v1/works/2/acts", &json!({ "kind": "follow" })).await,
         (
             StatusCode::SERVICE_UNAVAILABLE,
             json!({

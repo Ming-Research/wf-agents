@@ -12,12 +12,12 @@ mod items;
 mod observing;
 mod pulling;
 mod remarking;
+mod running;
 mod signals;
 mod stamped;
 mod starting;
 mod studying;
 mod talking;
-mod together;
 mod waiting;
 
 use std::io::{BufRead, BufReader};
@@ -72,12 +72,17 @@ pub fn deliver_flow() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../flow/deliver")
 }
 
-/// Why the home of an item is paused, as the home says it.
-const HOME_WHY: &str = "The home of an item a test adds.";
+/// What `list` says first of an engine that has no item open in the running scope, as an engine just started has none.
+pub const STOPPED: &str =
+    "Stopped: no item is open, so nothing runs until `wf-agents open` opens one; slots held: script 0 of 2.";
+
+/// What `list` says first of an engine whose running scope has #3 open alone, the item a test adds first, with no slot
+/// held.
+pub const RUNNING_3: &str = "Running in part: open are #3 and what they depend on; slots held: script 0 of 2.";
 
 /// What `list` says of the root of the project when `homes` homes stand under it, each the home of an item a test added
-/// ([`Engine::home`]): the homes are #2, #4 and so on. The homes are paused for good, so the root waits for them as long
-/// as it stands. No line break ends it.
+/// ([`Engine::home`]): the homes are #2, #4 and so on. The homes stay out of the running scope, as a test opens only
+/// the items it runs, so the root waits for them as long as it stands. No line break ends it.
 pub fn root_waits(homes: u64) -> String {
     let numbers: Vec<String> = (1..=homes).map(|n| format!("#{}", 2 * n)).collect();
     let after = numbers.join(", ");
@@ -102,12 +107,12 @@ pub fn home_waits(item: u64) -> String {
 }
 
 /// What `list` says of the home of this item, which is the item before it, once the item has merged or been cancelled:
-/// nothing holds the home but the pause it was added with. No line break ends it.
+/// nothing holds the home but that no open item reaches it. No line break ends it.
 pub fn home_left(item: u64) -> String {
     let home = item - 1;
     format!(
-        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: not started, paused at V1 by the session architect: \
-         {HOME_WHY}"
+        "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: not started, out of scope \
+         at V1"
     )
 }
 
@@ -370,8 +375,6 @@ impl Engine {
                     "--project",
                     "script",
                     "--root",
-                    "--why",
-                    HOME_WHY,
                 ]);
                 *self.root.borrow_mut() = Some(root.clone());
                 root
@@ -387,8 +390,6 @@ impl Engine {
             "script",
             "--under",
             &root,
-            "--why",
-            HOME_WHY,
         ])
     }
 

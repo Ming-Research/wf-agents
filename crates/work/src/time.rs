@@ -23,6 +23,10 @@ pub enum Went {
     /// A stop of the engine held the work, from when it was asked for to when the engine started again; the bar draws
     /// it as a pause.
     Stopping,
+    /// The work's item was on hold, by its own hold or by the holds of every item that depends on it.
+    OnHold,
+    /// The work's item was outside the running scope: no open item reached it.
+    OutOfScope,
     /// The work waited for the items its item depends on.
     Items,
     /// The work waited for its turn to check and merge: another work of its project held the turn.

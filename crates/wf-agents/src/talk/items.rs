@@ -15,13 +15,13 @@ use super::present::{self, shared_wait};
 use super::said::{Fit, continues_words, duration, item_ref, level};
 use super::{LISTED, clock, encoded, item_number, running, send, standing, warned, work_number};
 
-/// Adds the item, paused.
+/// Adds the item, which runs while an open item of the running scope reaches it.
 pub(super) async fn ask_add(address: SocketAddr, item: NewItem) -> Result<String, String> {
     let added: Added = send(address, Method::POST, "/api/v1/items", Some(&item)).await?;
     let (item, work) = (item_number(added.item), work_number(added.work));
     let said = format!(
-        "Added item {item} with its work {work}, paused: let it on with `wf-agents resume {}`.",
-        added.work
+        "Added item {item} with its work {work}: it runs while an open item reaches it, as `wf-agents open {}` makes it.",
+        added.item
     );
     Ok(warned(said, &added.warnings))
 }
@@ -83,20 +83,10 @@ pub struct Written<'a> {
     pub texts: &'a [String],
     pub files: &'a [String],
     pub choices: &'a [String],
-    /// Why the item is added paused, and what its pause waits for.
-    pub paused: Paused,
-}
-
-/// Why a work is paused, and the items its pause waits for, as the owner says them as they pause it or add it paused.
-pub struct Paused {
-    pub why: Option<String>,
-    pub waits_for: Vec<u64>,
-    /// The pause waits on the owner, `why` saying what they are to decide.
-    pub waits_on_owner: bool,
 }
 
 /// The new item, with what is written for it: each text, then each file's content, then each choice, in the order
-/// given. It is added paused, for the reason given where there is one.
+/// given.
 pub fn new_item(
     title: String,
     level: Option<String>,
@@ -106,12 +96,7 @@ pub fn new_item(
     tags: Vec<String>,
     written: Written<'_>,
 ) -> Result<NewItem, String> {
-    let Written {
-        texts,
-        files,
-        choices,
-        paused,
-    } = written;
+    let Written { texts, files, choices } = written;
     let mut writes = Vec::new();
     for text in texts {
         let (block, content) = split(text, "--write")?;
@@ -147,12 +132,9 @@ pub fn new_item(
         continues: None,
         flow,
         writes,
-        why: paused.why,
-        waits_for: paused.waits_for,
         follow: true,
         under: Vec::new(),
         root: false,
-        waits_on_owner: paused.waits_on_owner,
     })
 }
 
@@ -318,6 +300,8 @@ fn state_words(state: State) -> &'static str {
         State::Idle => "idle",
         State::Paused => "paused",
         State::NotStarted => "not started",
+        State::OnHold => "on hold",
+        State::OutOfScope => "out of scope",
         State::Stuck => "stuck",
         State::Broken => "broken",
         State::Merged => "merged",
@@ -579,11 +563,10 @@ fn last_said(last: Option<u64>, now: u64) -> String {
 }
 
 /// What changes made together did, a line each in the order asked: what each item is now, or that it was so already.
-/// A reopened item says how to let its work on, and an item that came to depend on a cancelled one says that its work
-/// does not wait for it.
+/// A reopened item says when its work runs, and an item that came to depend on a cancelled one says that its work does
+/// not wait for it.
 fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> String {
     let of = |item: u64| items.and_then(|items| items.items.iter().find(|i| i.number == item));
-    let work_of = |item: u64| of(item).map(|i| i.work.number);
     let cancelled = |item: u64| of(item).is_some_and(|i| matches!(i.work.now, Now::Cancelled { .. }));
     let lines: Vec<String> = (changes.iter().zip(done))
         .map(|(change, done)| match (change, *done) {
@@ -718,18 +701,51 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
             (ChangeAsked::HoldsBeforeMerge { item, holds: false }, false) => {
                 format!("{item} did not hold its work before its merge already.", item = item_number(*item))
             }
+            (ChangeAsked::Hold { item, .. }, true) => format!(
+                "{item} is put on hold: its work begins no round until it is taken off hold.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::Hold { item, .. }, false) => {
+                format!("{item} was on hold for that reason already.", item = item_number(*item))
+            }
+            (ChangeAsked::Unhold { item }, _) => format!(
+                "{item} is taken off hold: its work runs while an open item reaches it and no other hold stops it.",
+                item = item_number(*item)
+            ),
+            (ChangeAsked::Order { item, under, .. }, false) => format!(
+                "{item} stood there among what {under} depends on already.",
+                item = item_number(*item),
+                under = item_number(*under)
+            ),
+            (
+                ChangeAsked::Order {
+                    item,
+                    under,
+                    before,
+                    first,
+                },
+                true,
+            ) => {
+                let place = match (before, first) {
+                    (Some(before), _) => format!("before {}", item_number(*before)),
+                    (None, true) => "first".to_string(),
+                    (None, false) => "last".to_string(),
+                };
+                format!(
+                    "{item} is moved {place} among what {under} depends on.",
+                    item = item_number(*item),
+                    under = item_number(*under)
+                )
+            }
             (ChangeAsked::Cancel { item }, _) => format!("{item} is cancelled.", item = item_number(*item)),
             (ChangeAsked::MergedOutside { item, pull }, _) => format!(
                 "{item} is ended as merged by pull request {pull}, outside the engine.",
                 item = item_number(*item)
             ),
-            (ChangeAsked::Reopen { item }, _) => match work_of(*item) {
-                Some(work) => format!(
-                    "{item} is reopened, paused: let it on with `wf-agents resume {work}`.",
-                    item = item_number(*item)
-                ),
-                None => format!("{item} is reopened, paused.", item = item_number(*item)),
-            },
+            (ChangeAsked::Reopen { item }, _) => format!(
+                "{item} is reopened: it runs again while an open item reaches it and it is not on hold.",
+                item = item_number(*item)
+            ),
         })
         .collect();
     lines.join("\n")
@@ -1287,22 +1303,22 @@ mod tests {
         );
     }
 
-    // A paused item's line gives its reason and the items it waits for together.
+    // A paused item's line says who paused it and why, on the item's one line: a pause holds no item it waits for, as
+    // only the engine's pause holds a work.
     #[test]
-    fn a_paused_item_says_why_and_what_it_waits_for_on_one_line() {
+    fn a_paused_item_says_who_paused_it_and_why_on_one_line() {
         let said = listed_doing(Now::Paused {
             at: "plan".to_string(),
-            by: Pauser::Owner,
+            by: Pauser::Engine,
             ran: true,
-            why: Some("After the base.".to_string()),
-            waits_for: vec![5],
-            open: vec![5],
-            actor: Some(service::Actor::Owner),
+            why: Some("A round of it failed.".to_string()),
+            actor: None,
         });
         assert!(
-            said.contains("paused at plan by the owner until #5 merges or is cancelled: After the base."),
+            said.contains("paused at plan by the engine. A round of it failed."),
             "{said}"
         );
+        assert!(!said.contains("until #"), "{said}");
     }
 
     /// An item of this project in this state, with the work doing what it does in that state.
@@ -1385,7 +1401,7 @@ mod tests {
     }
 
     /// Every state a work is in.
-    const EVERY_STATE: [State; 12] = [
+    const EVERY_STATE: [State; 14] = [
         State::Owner,
         State::Running,
         State::Calling,
@@ -1394,6 +1410,8 @@ mod tests {
         State::Idle,
         State::Paused,
         State::NotStarted,
+        State::OnHold,
+        State::OutOfScope,
         State::Stuck,
         State::Broken,
         State::Merged,
@@ -1430,8 +1448,10 @@ mod tests {
             .map(|part| part.split(' ').next().unwrap().parse::<usize>().unwrap())
             .sum();
         assert_eq!(not_ended.parse::<usize>().unwrap(), sum, "{line}");
-        // The ended are named after them, merged and cancelled each.
-        assert!(after.contains("11 merged, 12 cancelled"), "{line}");
+        // The ended are named after them, merged and cancelled each, as many as each state's place in the list gives.
+        let ended = |state| EVERY_STATE.iter().position(|s| *s == state).unwrap() + 1;
+        let named = format!("{} merged, {} cancelled", ended(State::Merged), ended(State::Cancelled));
+        assert!(after.contains(&named), "{line}");
         for state in EVERY_STATE
             .iter()
             .filter(|s| !matches!(s, State::Merged | State::Cancelled))

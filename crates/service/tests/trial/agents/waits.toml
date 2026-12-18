@@ -19,8 +19,6 @@ failed = "The round failed. The cause: {why}"
 flagged = "The model service's safety check flagged the round. Its message was made of: {message}. The cause: {why}"
 cache_miss_fault = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and nothing that comes before the session's messages had changed since the call before: wf-agents lost the session's cache, which the round wrote again."
 cache_miss_unknown = "The round's first call read {read} tokens from the prompt cache of the {held} tokens its session held, and the work's records do not say why: the session's cache was lost, and the round wrote it again."
-batch_owner = "You paused every work that was going on, together, as batch {batch}."
-batch_engine = "The engine paused every work that was going on as it started again, together, as batch {batch}: none goes on until you start it."
 between = " "
 refused = "{what} was refused by the work. The cause: {why}"
 unsaved = "The work as the engine held it did not match what the store keeps, or could not be written, and nothing of it was saved. The cause: {why}"
@@ -38,7 +36,7 @@ stray = "The engine handed out {todo} for the work, which the work lacks. The ca
 look = "The engine's look at the work"
 dependencies = "The engine's write of what the work's item depends on"
 slot = "The engine's look at the work as it gave out the turn to check and merge, or a slot"
-together = "The pause or the letting on of every work going on, together"
+running = "The engine's write of whether the work's item runs"
 start = "The engine's reading of the work's records as it started"
 outside_write = "The write of what a source outside the works says, to the block `{block}`"
 round = "What a carrier gave of a round of run {run}"
@@ -88,11 +86,7 @@ same_role = "a message must go to a different role from its sender"
 says_nothing = "a message of the item's talk says nothing"
 read_too_far = "the message says the talk was read up to message {after}, and the talk holds {latest}"
 not_paused = "the work is not paused, so letting it on changes nothing"
-owner_wait_changed = "that owner wait no longer stands: read the work again"
-cannot_withdraw_owner_wait = "only the maker, the owner or the overseer can withdraw this wait"
-cannot_release_owner_pause = "only the owner or the overseer can release this pause"
-no_reason_for_the_owner = "a pause that waits on the owner is a person's and says in its reason what the owner is to decide"
-has_ended_cancelled = "the work is cancelled, so a pause or a letting on of it changes nothing: reopening it pauses it again"
+has_ended_cancelled = "the work is cancelled, so letting it on changes nothing: reopen it to run it again"
 has_ended_merged = "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads a block written to it"
 run_lacks = "the work's records of run {run} lack {lack}, so the run cannot be carried on"
 not_cancelled = "the work's item is not cancelled: there is no cancel to reopen"
@@ -203,9 +197,8 @@ queue_state_young = "not judged, as its earlier hours are too few"
 # each asking for calls and dealing with nothing; `returns` and `made`, its run at its limit of `{sent_back}` returns
 # sent back or of `{made}` calls made; `ruling`, a block the owner may write, `{block}`, keeping the cell's `requires`
 # key `{key}` from holding; `paused`, the engine's pause, `{reason}` its reason, a whole sentence, and `no_reason` where
-# it gave none; `held`, the pause of every work the engine set as it started again; `agents`, the agents' command line
-# that cannot run, `{why}` what its check or its round found, after a colon, and `mend`, what the owner does about it,
-# which the page has no control for.
+# it gave none; `agents`, the agents' command line that cannot run, `{why}` what its check or its round found, after a
+# colon, and `mend`, what the owner does about it, which the page has no control for.
 [owner]
 exchange = "Messages from {sender} to {recipient} have taken {runs} consecutive runs. Input {version} waits for the owner or overseer to let this exchange continue."
 limit = "`{by}` sent the cell back, {runs} in a row, its limit."
@@ -219,12 +212,6 @@ ruling = "`{block}` keeps `{key}` from holding."
 new_version = "Nothing new runs `{cell}`, and a new version of `{block}` would."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
-owner_pause = "{by} paused the work until you decide. {reason}"
-by_owner = "You"
-by_session = "The session {name}"
-by_architect = "The architect of {project}"
-by_unknown = "Someone who was not kept"
-held = "The engine paused the works that were going on as it started again. Still paused: {works}."
 agents = "The agents' command line cannot run. The cause: {why}"
 mend = "Sign it in again or install it; the engine lets the work go on once its check finds it runs."
 

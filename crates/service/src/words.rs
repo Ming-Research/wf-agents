@@ -61,12 +61,6 @@ impl fmt::Display for Refusal {
             }
             Refusal::Failed(failed) => f.write_str(&sentence(&failed_words(failed))),
             Refusal::ItemAnswerNeedsOwner => f.write_str("The owner answers the question in the item's talk."),
-            Refusal::OwnerWaitForAnotherItem { named, actual } => {
-                write!(
-                    f,
-                    "The owner wait reference is for item {named}. This work is for item {actual}."
-                )
-            }
             Refusal::NotAtItsLimit(halt) => {
                 write!(
                     f,
@@ -146,8 +140,10 @@ pub(crate) fn failed_words(failed: &Failed) -> String {
             format!("{}; so nothing was changed", act_parts(failed).join("; "))
         }
         Failed::BlankTitle => blank_title().to_string(),
-        Failed::WaitsForItself(item) => {
-            format!("a pause cannot wait for item {item} of its own work, which would wait for ever")
+        Failed::ScopeIsTheOwners => {
+            "only the owner, or a session on their word, opens and closes items in the running \
+            scope: an architect orders its items and puts them on hold"
+                .to_string()
         }
         Failed::BadTag(tag) => bad_tag(tag),
         Failed::BadContinues(continues) => bad_continues(continues),
@@ -370,6 +366,10 @@ fn why_not_made(refused: &NotMade) -> String {
             item = refused.item
         ),
         driver::changes::Refused::BadPull => "a pull request that ended an item has a number above 0".to_string(),
+        driver::changes::Refused::BlankHold => format!(
+            "a hold says why, for whoever lets {item} go on: give a reason with words",
+            item = refused.item
+        ),
         driver::changes::Refused::Unchangeable(why) => unchangeable_words(refused.item, why),
     }
 }
@@ -439,6 +439,15 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
             "{item} stands at a root of its project, and an item there is at level {level} \
              (items.root_level in the settings), so it is put at no other level"
         ),
+        Unchangeable::RootHold => format!(
+            "{item} is the root of its project, and every item of the project would be on hold with it: to stop the \
+             project, close it in the running scope"
+        ),
+        Unchangeable::NotHeld => format!(
+            "{item} was not put on hold itself: an item on hold only with the items that depend on it goes on once one \
+             of them does"
+        ),
+        Unchangeable::NotAmong(on) => format!("{item} does not depend on {on}, so {on} has no place in its order"),
     }
 }
 

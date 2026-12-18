@@ -30,8 +30,8 @@ use crate::records::{
 use crate::shared::Part;
 
 /// How many lists of entries the records hold: those `Records::entry_places` reads, in its order.
-const LISTS: usize = 28;
-const EXCHANGE_RELEASES: usize = 27;
+const LISTS: usize = 29;
+const EXCHANGE_RELEASES: usize = 28;
 
 /// Of how many catch-ups of an index one is held to the index built anew, built with debug assertions: the first after
 /// the index was built anew, and every third after it ([`Kept::catch_ups`]). Holding every catch-up cost 9.27 s of a
@@ -243,6 +243,7 @@ macro_rules! each_list {
             $each!(&$r.gathered, GATHERED, |e| e.at),
             $each!(&$r.call_progress, CALL_PROGRESS, |e| e.at),
             $each!(&$r.owner_wait_withdrawals, 26, |e| e.at),
+            $each!(&$r.slot_holds, 27, |e| e.at),
             $each!(&$r.exchange_releases, EXCHANGE_RELEASES, |e| e.at),
         ]
     };
@@ -554,12 +555,15 @@ impl Records {
         self.with_index(|index, _, _| index.resumed)
     }
 
-    /// Where the current stretch of pauses began: the first pause after the latest resume.
+    /// Where the current stretch of pauses that hold the work began: the first pause after the latest resume that holds
+    /// it ([`crate::Pause::counts`]). A person's pause and a pause of a batch hold nothing, and begin no stretch.
     pub fn paused_since(&self) -> Option<Seq> {
         self.with_index(|index, _, _| {
             let pauses = index.pauses();
             let first = pauses.partition_point(|&i| Some(self.pauses[i].at) <= index.resumed);
-            let pause = &self.pauses[*pauses.get(first)?];
+            let pause = (pauses.iter().skip(first))
+                .map(|&i| &self.pauses[i])
+                .find(|p| p.counts())?;
             Some(pause.at)
         })
     }
@@ -1260,9 +1264,6 @@ impl Kept {
         for k in pauses_before..index.pauses.len() {
             let position = index.pauses[k];
             let pause = r.pauses.at(position);
-            if super::is_owner_pause_change(pause) {
-                index.owner_pause_changes.push(position);
-            }
             if !pause.paused {
                 index.resumed = Some(pause.at);
             }

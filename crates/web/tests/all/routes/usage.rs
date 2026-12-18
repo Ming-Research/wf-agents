@@ -124,7 +124,7 @@ async fn a_works_usage_draws_a_work_that_never_ends_over_its_latest_days() {
     });
     assert_eq!(add_item(router, &item).await.0, StatusCode::OK);
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT

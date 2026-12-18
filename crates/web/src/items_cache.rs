@@ -30,7 +30,7 @@ use service::{Handle, Levels, OfWork, Refusal, Seen};
 use store::WorkNumber;
 use work::Time;
 
-use crate::works::{Broken, EveryWork, InstallationWait, Item, Items, Now, Others, Outages, Runout, Summary, asked};
+use crate::works::{Broken, EveryWork, Item, Items, Now, Others, Outages, Runout, Summary, asked};
 
 /// How long a summary of a work with something under way is kept before it is worked out again, for its time bar: the
 /// page reads again at this interval while such a work is on its screen. What git says of the work is not kept by it.
@@ -133,8 +133,6 @@ struct Inner {
     outages: Option<Outages>,
     /// The switch setting used to name who can end waits in the cached summaries.
     architect_answers: bool,
-    /// What the whole installation waits on the owner for as the last check found it.
-    waits: Vec<InstallationWait>,
     /// The accounts' usage windows that run out before they reset, as the last check found them.
     runouts: Vec<Runout>,
     /// The time at which the pages are to be told to read the items again, where a wait for it is under way: the
@@ -172,7 +170,6 @@ impl ItemsCache {
                 entries: BTreeMap::new(),
                 outages: None,
                 architect_answers: false,
-                waits: Vec::new(),
                 runouts: Vec::new(),
                 waking: None,
             }),
@@ -243,7 +240,8 @@ impl ItemsCache {
                         Now::Merged { .. } | Now::Cancelled { .. } | Now::Fault { .. } | Now::Broken { .. }
                     )
                     && (!kept.work.records.rounds.is_empty()
-                        || driver.tally(number).is_some_and(|tally| tally.first_let_on().is_some()));
+                        || driver.tally(number).is_some_and(|tally| tally.first_let_on().is_some())
+                        || decide::first_let_go_on(&kept.flow.flow, &kept.work.records).is_some());
                 self.built.fetch_add(1, Ordering::Relaxed);
                 let (looked, looking, rev, old) = match inner.entries.remove(&item) {
                     Some(entry) => (entry.looked, entry.looking, entry.rev, Some(entry.json)),
@@ -288,9 +286,6 @@ impl ItemsCache {
         }
         inner.outages = Some(outages);
         inner.architect_answers = architect_answers;
-        inner.waits = (driver.installation_waits(&at_once).into_iter())
-            .map(InstallationWait::of)
-            .collect();
         inner.runouts = driver.runouts(now).into_iter().map(Runout::of).collect();
         let due = inner.entries.values().filter_map(|entry| entry.due).min();
         if let Some(due) = due
@@ -431,12 +426,11 @@ impl ItemsCache {
         let cursor = format!("{}.{}", inner.boot, inner.rev);
         let again = bar.is_none_or(|item| inner.entries.get(&item).is_some_and(|entry| entry.live_bar));
         Ok(format!(
-            "{{\"cursor\":{},\"full\":{},\"items\":[{}],\"outage\":{},\"waits\":{},\"runouts\":{},\"againAfterMs\":{}}}",
+            "{{\"cursor\":{},\"full\":{},\"items\":[{}],\"outage\":{},\"runouts\":{},\"againAfterMs\":{}}}",
             quoted(&cursor),
             after.is_none(),
             changed.join(","),
             serde_json::to_string(&outage).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
-            serde_json::to_string(&inner.waits).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
             serde_json::to_string(&inner.runouts).map_err(|e| Failure::Broken(Broken(e.to_string())))?,
             if again {
                 self.bound.to_string()
@@ -459,7 +453,6 @@ impl ItemsCache {
         Ok(Items {
             items: inner.entries.values().map(shown).collect(),
             outage: inner.outages.as_ref().and_then(|outages| outages.agents.clone()),
-            waits: inner.waits.clone(),
             runouts: inner.runouts.clone(),
         })
     }

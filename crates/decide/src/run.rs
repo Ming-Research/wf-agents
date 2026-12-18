@@ -307,10 +307,11 @@ pub struct Told {
     /// Each question of the work that stands with no answer to its latest version, by its name, as the round's cell
     /// stands to it; another a return names is looked up by its name as the return is checked ([`Requires::asked`]).
     pub questions: BTreeMap<String, Asked>,
-    /// Whether the work is paused, the run began while it was, and the owner's messages to the cell's line ran it, with
-    /// no note a person wrote: the round replies to them and changes nothing, and does what they ask once the work is
-    /// let on (decision a-paused-work-holds-an-answer-and-answers-messages).
-    pub paused_for_messages: bool,
+    /// Whether the work is held back, by the engine's pause, the item's hold or the running scope, the run began while
+    /// it was ([`crate::began_while_held_back`]), and the owner's messages to the cell's line ran it, with no note a
+    /// person wrote: the round replies to them and changes nothing, and does what they ask once the work goes on
+    /// (decision a-held-back-work-holds-an-answer-and-answers-messages).
+    pub held_back_for_messages: bool,
 }
 
 impl Told {
@@ -662,10 +663,10 @@ pub enum Unmet {
     /// a version of any one of them that holds something would let the work go on, or, where none alone would, all of
     /// them are needed together.
     WouldStall { blocks: Vec<BlockId> },
-    /// The work is paused, the owner's messages to the cell's line ran the round with no note a person wrote
-    /// ([`Told::paused_for_messages`]), and the return writes these blocks, each a version that gives its block a
-    /// meaning: a paused round replies and changes nothing.
-    ChangedWhilePaused { blocks: Vec<BlockId> },
+    /// The work is held back, the owner's messages to the cell's line ran the round with no note a person wrote
+    /// ([`Told::held_back_for_messages`]), and the return writes these blocks, each a version that gives its block a
+    /// meaning: such a round replies and changes nothing.
+    ChangedWhileHeldBack { blocks: Vec<BlockId> },
     /// The return names as dealt with, as `block`, a block of waits the flow says it verifies the dispositions of
     /// (`verifies_dispositions`), or a group of the cell's watches that holds it, and the wait of the entry given to the run with this reference still stands, with no
     /// act among the calls made since the cell last dealt with the block that cleared it or explained why only the owner can: as the engine found it, looking
@@ -739,7 +740,7 @@ impl Unmet {
             Unmet::TreeForm { .. } => "tree_form",
             Unmet::Unanswered { .. } => "unanswered",
             Unmet::WouldStall { .. } => "would_stall",
-            Unmet::ChangedWhilePaused { .. } => "changed_while_paused",
+            Unmet::ChangedWhileHeldBack { .. } => "changed_while_held_back",
             Unmet::WaitStands { .. } => "wait_stands",
             Unmet::WaitAnswerable { .. } => "wait_answerable",
             Unmet::OwnerMessage { .. } => "owner_message",
@@ -831,7 +832,7 @@ impl Unmet {
             Unmet::Uncommitted { changes } | Unmet::Merging { changes } => vec![text("changes", changes)],
             Unmet::NotAnEntry { line, .. } => vec![text("line", line)],
             Unmet::TreeForm { lines } => lines.iter().map(|line| text("faults", line)).collect(),
-            Unmet::WouldStall { blocks } | Unmet::ChangedWhilePaused { blocks } => {
+            Unmet::WouldStall { blocks } | Unmet::ChangedWhileHeldBack { blocks } => {
                 blocks.iter().map(|b| text("blocks", b.as_str())).collect()
             }
             Unmet::WaitStands { block: b, reference }
@@ -932,7 +933,7 @@ impl Unmet {
             Unmet::NothingBut { block, besides, .. } => (std::iter::once(block).chain(besides).collect(), Vec::new()),
             Unmet::NoPoint { block, .. } => (Vec::new(), vec![block]),
             Unmet::TreeUnchanged { blocks, .. } => (Vec::new(), blocks.iter().collect()),
-            Unmet::ChangedWhilePaused { blocks } => (blocks.iter().collect(), Vec::new()),
+            Unmet::ChangedWhileHeldBack { blocks } => (blocks.iter().collect(), Vec::new()),
             Unmet::AsksNothing
             | Unmet::NotHandedIn { .. }
             | Unmet::Unreadable { .. }
@@ -1549,14 +1550,14 @@ fn unmet(came: &Came<'_>, requires: Requires) -> Vec<Unmet> {
     {
         unmet.push(Unmet::DealtWithNothing);
     }
-    // A round the owner's messages alone ran while the work is paused replies to them and changes nothing: what it
-    // writes that gives its block a meaning waits for the work to be let on.
+    // A round the owner's messages alone ran while the work is held back replies to them and changes nothing: what it
+    // writes that gives its block a meaning waits for the work to go on.
     let changed: Vec<BlockId> = (writes.iter())
-        .filter(|&w| told.paused_for_messages && changes(w))
+        .filter(|&w| told.held_back_for_messages && changes(w))
         .map(|w| w.block.clone())
         .collect();
     if !changed.is_empty() {
-        unmet.push(Unmet::ChangedWhilePaused { blocks: changed });
+        unmet.push(Unmet::ChangedWhileHeldBack { blocks: changed });
     }
     // The one woken in a dialogue owes the next word (design document `data-and-context`, 41, 42): a maker woken by a
     // point of the other side, an answer in the dialogue, a change of what the other side watches, the work's head

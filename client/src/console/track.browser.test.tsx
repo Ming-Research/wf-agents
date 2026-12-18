@@ -60,6 +60,17 @@ describe("a work's time track, drawn", () => {
     expect(of('host-limit').title).toBe("Waiting on the outside: GitHub's limit on its requests");
   });
 
+  it('draws a hold and a stretch out of the running scope each in a look of its own, apart from a pause', () => {
+    const drawn = blocks(draw('mhmpmxm'));
+    const of = (kind: string) => drawn.find((b) => b.classList.contains(`us-${kind}`)) as HTMLElement;
+    const look = (block: HTMLElement) => {
+      const style = getComputedStyle(block);
+      return [style.backgroundColor, style.backgroundImage, style.boxShadow].join(' | ');
+    };
+    const looks = ['onHold', 'paused', 'outOfScope', 'model'].map((kind) => look(of(kind)));
+    expect(new Set(looks).size).toBe(4);
+  });
+
   it('draws what nothing says at the start of the bar as a block', () => {
     const drawn = blocks(draw('..mm'));
     expect(drawn.map((b) => b.classList.contains('us-gap'))).toEqual([true, false]);

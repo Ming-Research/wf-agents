@@ -21,8 +21,8 @@
 //! made first, the latest first, each act's name at [`KEY_CHARS`], what it names, its own words and the title it sets
 //! at [`TEXT_CHARS`], account and line names at [`KEY_CHARS`], and the first [`SET_ITEMS`] of each list of items it
 //! sets. What was left out is counted beside
-//! it; the whole is on the run's page. A block at every bound takes about 80 KB, so a first page of [`MOST`] new runs
-//! and [`READ_FIRST`] read ones at every bound about 8 MB, which only a hundred runs new to the owner, each at every
+//! it; the whole is on the run's page. A block at every bound takes about 96 KB, so a first page of [`MOST`] new runs
+//! and [`READ_FIRST`] read ones at every bound about 10 MB, which only a hundred runs new to the owner, each at every
 //! bound, come near; a page is a few KB as a rule.
 
 use std::collections::BTreeMap;
@@ -62,13 +62,21 @@ pub const KEY_CHARS: usize = 40;
 /// How many characters of the engine's answer to a batch are given: a line for each act at most.
 pub const ANSWER_CHARS: usize = 2_000;
 
-/// The keys of an act that hold its own words, in the order they are looked for: what its pause waits for, the words
-/// said on a pull request as it is closed, and what it says.
-const OWN_KEYS: [&str; 3] = ["until", "comment", "text"];
+/// The keys of an act that hold its own words, in the order they are looked for: what a pause kept from before holds
+/// waits for, the reason of a hold, the words said on a pull request as it is closed, and what it says.
+const OWN_KEYS: [&str; 4] = ["until", "reason", "comment", "text"];
 
 /// The keys of an act that set what the owner's page says beside the item it reaches, in the order they are said: the
-/// items an add stands under, those a change makes it depend on or no longer, and those a pause or an add waits for.
-const ITEM_SET_KEYS: [&str; 4] = ["under", "depends_on", "no_longer_depends_on", "waits_for"];
+/// items an add stands under, those a change makes it depend on or no longer, those a pause or an add kept from before
+/// holds waits for, and the item an order moves an item among what it depends on and the one it goes before.
+const ITEM_SET_KEYS: [&str; 6] = [
+    "under",
+    "depends_on",
+    "no_longer_depends_on",
+    "waits_for",
+    "parent",
+    "before",
+];
 
 /// The other settings shown beside an act, in order (`flow/agents/tools/act.toml`).
 const VALUE_SET_KEYS: [&str; 4] = ["title", "account", "hold_before_merge", "line"];
@@ -1554,7 +1562,7 @@ mod tests {
     // A block at every bound, of text one byte a character, takes no more room than its bounds give it: what woke it,
     // its latest batches with the first acts across them, each act's name, what it names and its own words at their
     // bounds with what it set, the latest batch's reason and the engine's answer at theirs and an earlier batch's at a
-    // text's; so a first page of [`MOST`] new runs and [`READ_FIRST`] read ones at every bound takes under 9 MB. Fails
+    // text's; so a first page of [`MOST`] new runs and [`READ_FIRST`] read ones at every bound takes under 10 MB. Fails
     // where a text an agent wrote reaches the page uncut, or a list of them is given whole.
     #[test]
     fn a_block_at_every_bound_takes_no_more_room_than_its_bounds_give_it() {
@@ -1612,6 +1620,6 @@ mod tests {
         let room = serde_json::to_string(block).expect("the block is written").len();
         assert!(room <= bound, "{room} bytes, past {bound}");
         let page = bound * (MOST + READ_FIRST);
-        assert!(page < 9_000_000, "a page at every bound takes {page} bytes");
+        assert!(page < 10_000_000, "a page at every bound takes {page} bytes");
     }
 }

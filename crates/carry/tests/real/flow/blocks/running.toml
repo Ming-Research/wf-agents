@@ -1,0 +1,11 @@
+# Whether the work's item runs, as the engine writes it: as in the repository's flows, a work begins no round until
+# its item is in the running scope, so that a test makes what the work needs before it lets the work on.
+values = ["running", "on_hold", "out"]
+default = "running"
+from = "running"
+holds_rounds = true
+
+[writes]
+running = "The item runs."
+on_hold = "On hold by the hold of {item}: {reason}"
+out = "The item is outside the running scope."

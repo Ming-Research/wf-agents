@@ -1138,7 +1138,7 @@ impl Build<'_> {
             Unmet::NoPoint { block: b, value, name } => {
                 vec![block(b), ("value", value.clone()), ("name", name.to_string())]
             }
-            Unmet::WouldStall { blocks } | Unmet::ChangedWhilePaused { blocks } => {
+            Unmet::WouldStall { blocks } | Unmet::ChangedWhileHeldBack { blocks } => {
                 let ticked: Vec<String> = blocks.iter().map(|b| format!("`{b}`")).collect();
                 vec![("blocks", ticked.join(&words.between))]
             }

@@ -50,11 +50,10 @@ fn told(item: u64) -> String {
 fn spoken(most: u32, items: &[u64]) -> (Sim, Given) {
     let mut sim = support::sim_of(keeper(most), support::words());
     sim.take(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     for item in items {
         sim.wrote("talks", &told(*item), None, Outsider::Outside);

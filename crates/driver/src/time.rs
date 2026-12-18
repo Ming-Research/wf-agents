@@ -628,17 +628,17 @@ fn join(points: &[Time], wents: &[Option<Went>]) -> Vec<Stretch> {
 }
 
 /// What a work waited for at each time of its span that nothing of it ran, as the flow installed decides on its records
-/// as they stood then, with the retired pause of everything as `spans` say it held, the stop of the engine as `stops` say it
-/// stood, the rounds of each service held by a cause every work shares, in each stretch of `outside` with what it said,
-/// what the engine held back for the host, as the records of the hold say ([`held_waits`]), and the turn of the work's
-/// project as `turns` say the works of the project stood as to it ([`waited`]). The span runs from the first of what ran
-/// or the first time the work was let on, whichever was earlier, to the last of what ran. The times of one wait share the
-/// place of the first entry after them, whether the retired pause of everything stood, whether a stop stood, which cause held the
-/// rounds of each service and what kept the work from the turn, and each such wait is decided once. Few of the times of
-/// a long wait are decided at all ([`Waits::wents`]). What a work keeps as it ends is read at each time its waits may
-/// change at, and the bar of a work going on at the middle of each of its cells, by that same reading, so that the two
-/// are the same wherever no wait came and went between two of the times looked at (decision
-/// `the-time-bar-looks-at-the-ends-of-a-run`).
+/// as they stood then, with the retired pause of everything as `spans` say it held, the stop of the engine as `stops`
+/// say it stood, the rounds of each service held by a cause every work shares, in each stretch of `outside` with what
+/// it said, what the engine held back for the host, as the records of the hold say ([`held_waits`]), and the turn of
+/// the work's project as `turns` say the works of the project stood as to it ([`waited`]). The span runs from the first
+/// of what ran or the first time the work came to run, whichever was earlier, to the last of what ran. The times of one
+/// wait share the place of the first entry after them, whether the retired pause of everything stood, whether a stop
+/// stood, which cause held the rounds of each service and what kept the work from the turn, and each such wait is
+/// decided once. Few of the times of a long wait are decided at all ([`Waits::wents`]). What a work keeps as it ends is
+/// read at each time its waits may change at, and the bar of a work going on at the middle of each of its cells, by
+/// that same reading, so that the two are the same wherever no wait came and went between two of the times looked at
+/// (decision `the-time-bar-looks-at-the-ends-of-a-run`).
 ///
 /// What holds every work is given as the driver gives it: the retired stretches and the stops each in the order of
 /// their starts, none overlapping the next, and the outside stretches of the agents' service before the host's, each
@@ -664,7 +664,7 @@ pub struct Waits<'a> {
     ordered: bool,
     /// Whether the work's pauses keep the order of their places, so that the latest before a place is found by halving.
     pauses_ordered: bool,
-    /// When the work was first let on or its first round began, whichever was first.
+    /// When the work first came to run or its first round began, whichever was first.
     pub from: Option<Time>,
     /// The time a reading from a time on was read from, where the stretches it gives begin ([`Waits::since`]); none for
     /// a whole reading, whose stretches begin at `from`.
@@ -772,11 +772,10 @@ impl<'a> Waits<'a> {
                 _ => merged.push((a, b)),
             }
         }
-        // The work's time begins where the owner first let it go on, which can be long before its first round: what it
-        // waited for in between is its time, and the time it stood paused before is not.
-        let let_on = (work.records.pauses.iter())
-            .find(|pause| !pause.paused)
-            .and_then(|pause| work.time_of(pause.at));
+        // The work's time begins where it first came to run ([`came_to_run`]), which can be long before its first
+        // round: what it waited for in between is its time, and the time before, outside the scope or paused, is not.
+        let first_let_on = (work.records.pauses.iter()).find(|pause| !pause.paused);
+        let let_on = came_to_run(flow, work, first_let_on.map(|pause| pause.at)).and_then(|at| work.time_of(at));
         let first = ran.iter().map(|s| s.from).min();
         Waits {
             kept,
@@ -802,7 +801,7 @@ impl<'a> Waits<'a> {
     /// keeps of the work as its records grow (`tally`), and what holds the work at a time is found by halving its
     /// moments and its pauses, so that the reading visits what the span holds, whatever the work's age. What it gives
     /// at a time at or after `since` is what [`Waits::new`] gives. Its span begins where the work's time does, at its
-    /// first letting on or its first round; it ends where the last of what ran from `since` on ended, or at `since`
+    /// first coming to run or its first round; it ends where the last of what ran from `since` on ended, or at `since`
     /// where nothing ran from then on, the last of what ran having ended before. A work whose moments or pauses do not
     /// keep their order, or whose records' lists do not keep the order of their places ([`read_from_a_time`]), is read
     /// whole.
@@ -835,8 +834,8 @@ impl<'a> Waits<'a> {
                 _ => merged.push((a, b)),
             }
         }
-        // The work's first letting on, as the driver keeps it.
-        let let_on = tally.first_let_on().and_then(|at| work.time_of(at));
+        // Where the work first came to run, as [`Waits::new`] reads it.
+        let let_on = came_to_run(flow, work, tally.first_let_on()).and_then(|at| work.time_of(at));
         // The work's first round, which the rounds list first, with what of it the records time.
         let first = (work.records.rounds.iter())
             .inspect(|_| count_read(1))
@@ -1595,7 +1594,10 @@ fn waited(
     // The records as they stood before the place, read through the index kept of them, with no copy.
     let records = &kept.work.records;
     let decision = decide::decide_before(&kept.flow.flow, records, room, place);
-    let paused = decide::pause_before(records, place).is_some();
+    // The engine's pause, or a person's pause or a batch's from before the engine wrote whether the work runs, which
+    // held works then.
+    let paused =
+        decide::pause_before(records, place).is_some() || decide::retired_pause_before(&kept.flow.flow, records, place);
     let begins = matches!(&decision, Decision::Run { .. } | Decision::GoOn { .. })
         || matches!(&decision, Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]));
     // The retired pause of everything held a work that would begin a round, where its own pause did not: it is drawn as a
@@ -1617,6 +1619,12 @@ fn waited(
         Decision::Wait { on, .. } if stopping && matches!(on.as_slice(), [Waited::Slot] | [Waited::Turn(_)]) => {
             Went::Stopping
         }
+        Decision::Stopped { value, .. } => stopped(&value),
+        Decision::GoOn { run, .. }
+            if let Some(value) = decide::stopped_before(&kept.flow.flow, records, run, place) =>
+        {
+            stopped(&value)
+        }
         Decision::Wait { on, .. } if matches!(on.as_slice(), [Waited::Turn(_)]) => Went::Turn,
         Decision::GoOn { cell, .. } if kept_from_turn(kept, place, &cell, room, scratch) => Went::Turn,
         // default: the last `_ => Went::Other` is the named "anything else, a stalled work among it" bucket, and
@@ -1626,6 +1634,33 @@ fn waited(
         Decision::Run { cell, .. } | Decision::GoOn { cell, .. } if takes_slot(kept, &cell) => Went::Slot,
         _ => Went::Other,
     }
+}
+
+/// What a work held back by its item's hold or the running scope waited for, by the value of the datum that held it
+/// back ([`crate::RUNNING`]).
+fn stopped(value: &str) -> Went {
+    match value {
+        crate::ON_HOLD => Went::OnHold,
+        _ => Went::OutOfScope,
+    }
+}
+
+/// The place of its records where the work first came to run, `let_on` being where the owner first let it on: the first
+/// version of its block of whether it runs that lets it run ([`decide::first_let_go_on`]); the owner's first letting
+/// on, of a work kept before the running scope, which was paused as it was added; or, of a flow with no such block,
+/// where the work was added, unless a pause held it then; whichever was first.
+fn came_to_run(flow: &flow::Compiled, work: &Work, let_on: Option<Seq>) -> Option<Seq> {
+    let first = work.moments.first();
+    // A pause kept at the time the work was added held it from then, as every work was added before the running scope.
+    let paused_as_added = (work.records.pauses.first())
+        .is_some_and(|pause| pause.paused && work.time_of(pause.at) == first.map(|moment| moment.at));
+    let added = first
+        .filter(|_| flow.flow.holds_rounds().is_none() && !paused_as_added)
+        .map(|moment| moment.from);
+    (let_on.into_iter())
+        .chain(decide::first_let_go_on(&flow.flow, &work.records))
+        .chain(added)
+        .min()
 }
 
 /// Whether the cell is one an agent carries out, as the flow that decides the work has it.
@@ -1697,6 +1732,18 @@ mod tests {
 
     /// The same, the writer's file holding these lines besides.
     fn flow_with(own: &str) -> Compiled {
+        flow_of(own, false)
+    }
+
+    /// The same, with the block of whether the work's item runs, which holds back its rounds while it says the item
+    /// does not run, as a work of every flow of the repository has it.
+    fn scoped_flow() -> Compiled {
+        flow_of("", true)
+    }
+
+    /// The writer and the merge, the writer's file holding these lines besides, and with the block of whether the
+    /// item runs where `scoped`.
+    fn flow_of(own: &str, scoped: bool) -> Compiled {
         let text = r#"
             name = "small"
             order = ["write", "merge"]
@@ -1712,26 +1759,33 @@ mod tests {
         );
         let merge =
             "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
+        let mut files = vec![
+            (flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
+            (
+                flow::act_file("merge"),
+                include_str!("../../../flow/agents/acts/merge.toml"),
+            ),
+            ("lines/main.toml".to_string(), ""),
+            ("blocks/request.toml".to_string(), "from = \"owner\"\n"),
+            ("blocks/text.toml".to_string(), ""),
+            ("blocks/merged.toml".to_string(), "shown = true\n"),
+        ];
+        if scoped {
+            let (path, text) = crate::RUNNING_BLOCK_FILE;
+            files.push((path.to_string(), text));
+        }
+        let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (path.as_str(), *text)).collect();
         let source = Source {
             flow: text.to_string(),
             cells: [("write", write.as_str()), ("merge", merge)]
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
-            files: test_support::texts(&[
-                (&flow::waits_file(), include_str!("../../../flow/agents/waits.toml")),
-                (
-                    &flow::act_file("merge"),
-                    include_str!("../../../flow/agents/acts/merge.toml"),
-                ),
-                ("lines/main.toml", ""),
-                ("blocks/request.toml", "from = \"owner\"\n"),
-                ("blocks/text.toml", ""),
-                ("blocks/merged.toml", "shown = true\n"),
-            ]),
+            files: test_support::texts(&files),
         };
         let has = Has {
             acts: ["merge".to_string()].into(),
+            sources: scoped.then(|| crate::RUNNING.to_string()).into_iter().collect(),
             ..Has::default()
         };
         compile(&source, &has).expect("the definition compiles")
@@ -1902,9 +1956,9 @@ mod tests {
     #[test]
     fn a_pause_written_in_a_batch_is_a_pause_whoever_pressed_it_and_the_retired_pause_of_everything_is_one_too() {
         // A pause held the work, which is what it is, whether the owner pressed Pause all or the engine did as it started
-        // again: a work in a batch waits on the owner for nothing of its own (module `owner`), the one wait of the
-        // installation saying it. The retired pause of everything, which the installation kept before the batches, is
-        // drawn the same where a work lived through it.
+        // again, in records kept before the running scope held works back: the bar draws it as it ran, though it holds
+        // nothing now. The retired pause of everything, which the installation kept before the batches, is drawn the
+        // same where a work lived through it.
         for by in [Pauser::Engine, Pauser::Person] {
             assert_eq!(
                 waited_on(&requested_in(Some(by), Some(3)), false),
@@ -2024,10 +2078,10 @@ mod tests {
         );
     }
     // What was decided at a place that records follow is kept for the next reading of the work's stretches and is not
-    // decided again, and what was decided after the latest record is not kept, as the records that follow it change what
-    // it waited for: a work paused after a reading waits for no one after it. Fails where nothing is kept (a decision put
-    // wrong in `decided` is not read back), and where what was decided after the latest record is kept (it then reads as
-    // the wrong decision put in, or as the owner's wait after the pause).
+    // decided again, and what was decided after the latest record is not kept, as the records that follow it change
+    // what it waited for: a work the owner lets on after a reading waits on the owner no more. Fails where nothing is
+    // kept (a decision put wrong in `decided` is not read back), and where what was decided after the latest record is
+    // kept (it then reads as the wrong decision put in, or as the owner's wait after the letting on).
     #[test]
     fn what_was_decided_at_a_place_records_follow_is_kept_for_the_next_reading_and_the_rest_is_not() {
         let flow = flow();
@@ -2087,19 +2141,13 @@ mod tests {
                 stretch(4000, 9000, Went::Owner)
             ]
         );
-        // The owner pauses the work after the reading: what the stretch from the pause on waited for is read anew, and what
-        // came before it is as it was.
-        let paused = Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
-        };
-        engine::handle(&flow, &mut work, Time(5000).into(), paused).expect("the owner pauses it");
+        // The owner lets the work on after the reading: what the stretch from the latest record on waited for is read
+        // anew, the owner's wait ending at the letting on, and what came before it is as it was.
+        engine::handle(&flow, &mut work, Time(5000).into(), Event::Resumed).expect("the owner lets it on again");
         let again = read(&work, &mut decided);
         assert_eq!(again, read(&work, &mut Decided::default()));
-        assert_eq!(again.last(), Some(&stretch(5000, 9000, Went::Paused)));
+        assert!(again.contains(&stretch(4000, 5000, Went::Owner)), "{again:?}");
+        assert!(!again.contains(&stretch(4000, 9000, Went::Owner)), "{again:?}");
         // Another version of the flow decided nothing that is kept.
         let mut of_another = decided.clone();
         of_another.version = Some("another".to_string());
@@ -2856,25 +2904,27 @@ mod tests {
         assert_eq!(held_by(&flow, Outside { agents: None, host }), Went::Slot);
     }
 
-    // Where the owner lets a work on before its first round begins, its time begins there, and what it waited for in
-    // between is drawn as the rest is. Here the owner paused the work at 500, a request was written at 1000, and the
-    // owner let it on at 3000, while the agents' wait held its round back until 6000. A reading through 4000 sees
-    // a wait from 3000, before anything ran. A reading without a later end has no stretches until a round begins.
+    // Where a work first comes to run before its first round begins, its time begins there, and what it waited for in
+    // between is drawn as the rest is. Here the work's item stood outside the running scope from 500, a request was
+    // written at 1000, and the item came to run at 3000, while the agents' wait held its round back until 6000. A
+    // reading through 4000 sees a wait from 3000, before anything ran. A reading without a later end has no stretches
+    // until a round begins. Fails where the time the item stood outside the scope before it first ran is the work's,
+    // or the time from where it came to run until its first round is not.
     #[test]
-    fn a_works_time_begins_where_it_was_first_let_on() {
-        let flow = flow();
+    fn a_works_time_begins_where_it_first_came_to_run() {
+        let flow = scoped_flow();
         let mut work = Work::default();
         let held = |work: &mut Work, at: u64, event: Event, gate: engine::Gate| {
             engine::handle_held(&flow, work, Time(at).into(), event, decide::Room::FREE, gate).expect("it is taken")
         };
-        let paused = Event::Paused {
-            by: Pauser::Person,
-            why: None,
-            waits_for: Vec::new(),
-            batch: None,
-            waits_on_owner: false,
+        let running = |value: &str| Event::Wrote {
+            block: "running".into(),
+            by: Outsider::Outside,
+            content: format!("The item is {value}."),
+            matters: true,
+            value: Some(value.to_string()),
         };
-        held(&mut work, 500, paused, engine::Gate::Open);
+        held(&mut work, 500, running(crate::OUT), engine::Gate::Open);
         let wrote = Event::Wrote {
             block: "request".into(),
             by: Outsider::Person,
@@ -2883,7 +2933,7 @@ mod tests {
             value: None,
         };
         held(&mut work, 1000, wrote, engine::Gate::Open);
-        held(&mut work, 3000, Event::Resumed, engine::Gate::Agents);
+        held(&mut work, 3000, running(crate::RUNNING_NOW), engine::Gate::Agents);
         let none = with_kept(&flow, &work, |kept| {
             stretches(kept, &[], &[], &[], Vec::new(), Time(9000))
         });
@@ -3583,8 +3633,9 @@ mod tests {
             }]
         );
         // The waits read from the time on begin where the work's first round did, run 2's at 3000, though run 1's is
-        // listed first, and say what the whole reading says between the two rounds.
-        let flow = flow();
+        // listed first, and say what the whole reading says between the two rounds. The work's flow has the block of
+        // whether its item runs, which no version says, so that the work came to run nowhere before its first round.
+        let flow = scoped_flow();
         with_kept(&flow, &work, |kept| {
             let mut since = Waits::since(*kept, &tally, &[], &[], &[], Vec::new(), now, since);
             let mut whole = Waits::new(*kept, &[], &[], &[], Vec::new(), now);

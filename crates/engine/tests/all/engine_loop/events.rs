@@ -122,14 +122,13 @@ fn a_return_that_deals_with_nothing_asks_for_nothing_and_writes_a_new_version_is
 }
 
 #[test]
-fn the_owner_pausing_resuming_and_cancelling_are_each_recorded() {
+fn the_engine_pausing_the_owner_letting_on_and_cancelling_are_each_recorded() {
     let mut w = W::new();
     w.on(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     w.on(Event::Resumed);
     w.on(Event::Cancelled { why: None });
@@ -143,11 +142,10 @@ fn a_paused_work_is_given_nothing_and_when_let_on_is_given_its_next_round() {
     let mut w = W::new();
     assert_eq!(
         w.on(Event::Paused {
-            by: Pauser::Person,
+            by: Pauser::Engine,
             why: None,
             waits_for: Vec::new(),
             batch: None,
-            waits_on_owner: false,
         }),
         vec![]
     );

@@ -345,18 +345,23 @@ pub(crate) fn all_migrations() -> Vec<String> {
 }
 
 /// A work as one kept before the engine paused works itself: the owner pauses it as it is added, and lets it on; the
-/// writer hands in its text and the judge asks the owner a question.
+/// writer hands in its text and the judge asks the owner a question. Only the engine's pause is let on now, so the
+/// pause is taken as the engine's and kept as the owner's, as a work of then keeps it.
 fn kept_before() -> Work {
     let mut d = Driver::new();
     d.on(Event::Paused {
-        by: Pauser::Person,
+        by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     });
     d.wrote("request", Outsider::Person, None);
     d.on(Event::Resumed);
+    d.work.records.change_in_place(|r| {
+        for pause in r.pauses.iter_mut() {
+            pause.by = Pauser::Person;
+        }
+    });
     d.end(hands_in(&[("text", None)]));
     d.end_recording_a_question(Came::asks(vec![tool("search")]));
     // Its rounds were kept before a round said the context it ended with and how often it was compacted, and its

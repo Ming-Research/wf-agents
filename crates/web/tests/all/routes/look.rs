@@ -77,12 +77,6 @@ pub(super) fn opened_with(with: impl FnOnce(Store) -> Store) -> (tempfile::TempD
     (dir, driver_over(store))
 }
 
-/// The same driver with a SQLite store in memory for views that read only through the driver.
-pub(super) fn opened_in_memory() -> driver::Driver {
-    let store = crate::routes::with_account_in_use(Store::in_memory().unwrap(), "claude");
-    driver_over(store)
-}
-
 fn driver_over(store: Store) -> driver::Driver {
     let mut source = flow::read(&trial_dir().join("flow")).unwrap();
     source.flow = source.flow.replacen("order = [", "card = [\"request\"]\norder = [", 1);
@@ -117,7 +111,6 @@ pub(super) fn home(driver: &mut driver::Driver, project: &str) -> ItemNumber {
         default_level: "2".to_string(),
         project: project.to_string(),
         flow: "home".to_string(),
-        why: Some("The root of the project's items.".to_string()),
         root: true,
         ..driver::NewItem::default()
     };
@@ -155,9 +148,9 @@ pub(super) fn happened(driver: &mut driver::Driver, at: u64, work: WorkNumber, e
     driver.happened(work::Time(at), work, event).unwrap();
 }
 
-/// The work is let on, and its plan's round hands in the plan.
+/// The work's item is opened in the running scope, and its plan's round hands in the plan.
 pub(super) fn planned(driver: &mut driver::Driver, at: u64, work: WorkNumber) {
-    happened(driver, at, work, engine::Event::Resumed);
+    crate::routes::open_work(driver, work::Time(at), work);
     let run = (driver.pending().into_iter())
         .find_map(|todo| match todo.effect {
             engine::Effect::Round { run, .. } if todo.work == work => Some(run),
@@ -301,8 +294,8 @@ fn an_items_view_gives_its_parts_in_order_and_a_part_asked_from_a_byte_goes_on_f
         &format!("- #{} \"Use the greeting\", of other", b.0),
         "\nOpen questions:\n- none",
         "\nCourse, ",
-        "added, by ",
-        "let on, by ",
+        "added, by the owner",
+        "request written, by the owner",
         "\nPull request: none.\nFiles changed: not known",
         "\nRuns, ",
         ", plan: finished at ",
@@ -592,8 +585,16 @@ fn the_tree_draws_an_item_several_wait_for_once_points_to_it_elsewhere_and_folds
     let main_line = (lines.iter())
         .position(|line| line.contains(&item_line(main, main_title)))
         .expect("the main dependent's line");
-    assert_eq!(whole_c[0], main_line + 1, "{view}");
-    assert_eq!(indent(lines[whole_c[0]]), indent(lines[main_line]) + 2, "{view}");
+    // Drawn whole under its main dependent, among the pointers beside it in that item's order: under the greeting,
+    // after the pointer to the font, which the greeting came to depend on first.
+    assert!(whole_c[0] > main_line, "{view}");
+    let child = indent(lines[main_line]) + 2;
+    assert_eq!(indent(lines[whole_c[0]]), child, "{view}");
+    let before = &lines[main_line + 1..whole_c[0]];
+    assert!(
+        (before.iter()).all(|line| indent(line) == child && line.contains(": drawn under ")),
+        "{view}"
+    );
     let font = format!(
         "- #{} \"Make the font\", of other: drawn under #{} \"Deliver other\", of other",
         x.0, other.0
@@ -929,10 +930,22 @@ fn the_view_of_main_past_its_bound_says_how_many_lines_it_left_out() {
     assert!(result.ends_with(": ask it alone in a request.)"), "{result}");
 }
 
+/// The owner retitles the item at this time, saying why: a person's act of the item's record.
+fn retitled(driver: &mut driver::Driver, at: u64, item: ItemNumber) {
+    let title = store::ItemChange::Title("Write the greeting plainly".to_string());
+    (driver.change(
+        work::Time(at),
+        Some("A plainer title."),
+        &work::Actor::Owner,
+        vec![(item, driver::Asked::Item(title))],
+    ))
+    .unwrap();
+}
+
 // An item's course is its record, its adding and what a person did to it and its work, and besides what the engine did
-// of its own that an architect judges an item by: here the add's pause and request, the owner's letting it on, then the
+// of its own that an architect judges an item by: here the add and its request, the owner's retitling of it, then the
 // engine's pause with why, in the order they happened. Fails where the course leaves out the engine's pause, so that a
-// letting on stands with nothing after it to say why the work stopped, or gives them out of their order.
+// person's act stands with nothing after it to say why the work stopped, or gives them out of their order.
 #[test]
 fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
     let (_dir, mut driver) = opened();
@@ -943,13 +956,13 @@ fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
         &[trial],
         &[],
     );
-    happened(&mut driver, START + S, work, engine::Event::Resumed);
+    crate::routes::open_work(&mut driver, work::Time(START + S), work);
+    retitled(&mut driver, START + S, item);
     let paused = engine::Event::Paused {
         by: decide::Pauser::Engine,
         why: Some("It spent more than it may.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     happened(&mut driver, START + 2 * S, work, paused);
     let input = format!(r#"[{{"item": {}, "part": "course", "from": 0}}]"#, item.0);
@@ -958,12 +971,11 @@ fn an_items_course_holds_its_record_and_the_engines_own_pauses_in_order() {
     let whats: Vec<&str> = (course.lines().skip(1))
         .map(|line| line.split_once(": ").map_or(line, |(_, rest)| rest))
         .collect();
-    assert!(course.starts_with("Course, 5 entries:\n"), "{course}");
+    assert!(course.starts_with("Course, 4 entries:\n"), "{course}");
     let order = [
         "added, by ",
-        "paused, by ",
         "request written, by ",
-        "let on, by ",
+        "titled \"Write the greeting plainly\", by ",
         "paused, by the engine",
     ];
     for (line, begins) in whats.iter().zip(order) {
@@ -1013,11 +1025,11 @@ fn an_items_course_names_the_failure_of_main_it_was_linked_to_and_says_the_link_
 
 // The course gives a page of its lines, found back from the latest over the record and the engine's pauses together,
 // and counts every line, saying how many come before the page and the view that gives the page before it: here the
-// latest two of five, the owner's letting on and the engine's pause, then, before the time of the letting on, the add's
-// three lines, which share one time, so the page holds every line of that time past its bound and nothing comes before
-// it. A time to read before is taken with the course alone. Fails where the course takes the latest of the record and
-// of the engine's pauses apart, counts only what it gives, leaves lines out without saying how to get them, or leaves
-// out or repeats a line at a page's edge.
+// latest two of five, the owner's retitling and the engine's pause, then, before the time of the retitling, the three
+// lines of the add, its tagging and its request, which share one time, so the page holds every line of that time past
+// its bound and nothing comes before it. A time to read before is taken with the course alone. Fails where the course
+// takes the latest of the record and of the engine's pauses apart, counts only what it gives, leaves lines out without
+// saying how to get them, or leaves out or repeats a line at a page's edge.
 #[test]
 fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_before() {
     let (_dir, mut driver) = opened();
@@ -1028,13 +1040,21 @@ fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_be
         &[trial],
         &[],
     );
-    happened(&mut driver, START + S, work, engine::Event::Resumed);
+    let tagged = store::ItemChange::Tagged("greeting".to_string());
+    (driver.change(
+        work::Time(START),
+        Some("It greets."),
+        &work::Actor::Owner,
+        vec![(item, driver::Asked::Item(tagged))],
+    ))
+    .unwrap();
+    crate::routes::open_work(&mut driver, work::Time(START + S), work);
+    retitled(&mut driver, START + S, item);
     let paused = engine::Event::Paused {
         by: decide::Pauser::Engine,
         why: Some("It spent more than it may.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     };
     happened(&mut driver, START + 2 * S, work, paused);
     let two = looking(|bounds| bounds.course = 2);
@@ -1056,8 +1076,8 @@ fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_be
     assert_eq!(head.next(), Some("Course, 5 entries:"), "{latest}");
     let note = head.next().expect("the note of what comes before the page");
     assert!(note.starts_with("(3 earlier not given: ask `"), "{latest}");
-    begins(&lines(latest, 2), &["let on, by ", "paused, by the engine"], latest);
-    // The note asks for the course before the time of the page's oldest line, the letting on.
+    begins(&lines(latest, 2), &["titled ", "paused, by the engine"], latest);
+    // The note asks for the course before the time of the page's oldest line, the retitling.
     let asked = asked_in(note).expect("the note names a view");
     let view: Value = serde_json::from_str(&asked).expect("the view is a request");
     assert_eq!(view[0]["item"], item.0, "{asked}");
@@ -1068,7 +1088,7 @@ fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_be
     assert!(earliest.starts_with("Course, 5 entries:\n- "), "{earliest}");
     begins(
         &lines(earliest, 1),
-        &["added, by ", "paused, by ", "request written, by "],
+        &["added, by ", "tagged greeting, by ", "request written, by "],
         earliest,
     );
     // A time to read before is taken with the course alone.

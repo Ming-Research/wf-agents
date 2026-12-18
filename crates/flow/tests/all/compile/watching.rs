@@ -537,9 +537,9 @@ fn a_datum_each_cell_has_its_own_of_is_made_for_the_cell_whose_id_its_name_holds
 }
 
 // A paused work answers the owner's messages and holds an answer (decision
-// a-paused-work-holds-an-answer-and-answers-messages): both turn to the cell, but only the owner's messages to a line
-// are what a paused work answers, and they and other agents' messages, not an answer, are put into a round under way.
-// Fails where the owner's messages lose either mark, the agents' gain the owner's, or an answer is put in.
+// a-held-back-work-holds-an-answer-and-answers-messages): both turn to the cell, but only the owner's messages to a
+// line are what a paused work answers, and they and other agents' messages, not an answer, are put into a round under
+// way. Fails where the owner's messages lose either mark, the agents' gain the owner's, or an answer is put in.
 #[test]
 fn only_the_owners_messages_to_a_line_are_what_a_paused_work_answers_and_both_kinds_of_message_are_put_in() {
     let agents = "name = \"{line}_agent_messages\"\nfrom = \"conversation\"\nrecords_entries = true\nput_in = true\n";

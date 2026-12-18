@@ -18,7 +18,7 @@ mod system;
 mod talks;
 mod works;
 
-pub use items::{Listing, Paused, Written, changes, continues, new_item};
+pub use items::{Listing, Written, changes, continues, new_item};
 pub use observations::{Showing, new_observation, observation_changes};
 pub(crate) use system::{rounds_under_way, stop};
 pub use works::Part;
@@ -33,7 +33,7 @@ use hyper_util::rt::TokioIo;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use web::observations::{NewObservation, ObservationChangeAsked};
-use web::works::{Act, ChangeAsked, Engine, NewItem, ProjectSlots, Refusal};
+use web::works::{Act, ChangeAsked, Engine, EngineAct, NewItem, ProjectSlots, Refusal};
 
 use said::utc;
 
@@ -70,10 +70,10 @@ pub enum Asked {
     ForkLater {
         mark: String,
     },
-    /// Pause all: each work going on is paused, together, in one batch.
-    PauseAll,
-    /// Start all: each work that stands paused in a batch is let on.
-    StartAll,
+    /// The item opened in the running scope, or the root of every project where none is named.
+    Open(Option<u64>),
+    /// The item closed in the running scope, or every item where none is named.
+    Close(Option<u64>),
     /// The engine stopped: once what is under way has ended, or, where `now`, at once, which cuts that off and is done
     /// only where `yes` confirms it, having said without it what it would cut off.
     Stop {
@@ -103,8 +103,6 @@ pub enum Asked {
         project: Option<String>,
         from: Option<u64>,
     },
-    /// The items that could be let on now.
-    Candidates,
     /// Where the text is mentioned, at most this many places.
     Search {
         text: String,
@@ -199,7 +197,6 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::Change { why, changes } => items::ask_change(address, why, changes).await,
             Asked::Changes { since } => plan::ask_changes(address, since).await,
             Asked::Pulls { project, from } => items::ask_pulls(address, project, from).await,
-            Asked::Candidates => plan::ask_candidates(address).await,
             Asked::Search { text, limit } => plan::ask_search(address, text, limit).await,
             Asked::Graph { item, way, depth } => plan::ask_graph(address, item, way, depth).await,
             Asked::Tags => observations::ask_tags(address).await,
@@ -226,8 +223,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::ChangeObservations { why, changes } => {
                 observations::ask_change_observations(address, why, changes).await
             }
-            Asked::PauseAll => system::together(address, true).await,
-            Asked::StartAll => system::together(address, false).await,
+            Asked::Open(item) => system::scope(address, EngineAct::Open { item }).await,
+            Asked::Close(item) => system::scope(address, EngineAct::Close { item }).await,
             Asked::Stop { now, yes } => system::stop(address, now, yes).await,
             Asked::Show {
                 work,
@@ -376,7 +373,7 @@ fn running(engine: &Engine) -> String {
 }
 
 /// The slots of each project, how many are taken of how many, in the order of the projects' names:
-/// `slots taken: firn 1 of 2, wf 0 of 3`.
+/// `slots held: firn 1 of 2, wf 0 of 3`.
 fn slots_said(slots: &[ProjectSlots]) -> String {
     if slots.is_empty() {
         return "no project has slots".to_string();
@@ -384,11 +381,11 @@ fn slots_said(slots: &[ProjectSlots]) -> String {
     let each: Vec<String> = (slots.iter())
         .map(|slots| format!("{} {} of {}", slots.project, slots.taken, slots.slots))
         .collect();
-    format!("slots taken: {}", each.join(", "))
+    format!("slots held: {}", each.join(", "))
 }
 
-/// The engine as a whole, in a line: whether it is stopping, how many works are paused together and by whom, and the
-/// slots of each project.
+/// The engine as a whole, in a line: whether it is stopping, which items are open in the running scope, and the slots
+/// of each project.
 fn standing(engine: &Engine) -> String {
     if let Some(stop) = engine.stopping {
         let how = if stop.at_once {
@@ -401,24 +398,16 @@ fn standing(engine: &Engine) -> String {
             slots_said(&engine.slots)
         );
     }
-    let held = &engine.paused_together;
-    let paused = match (held.by_owner, held.by_engine) {
-        (0, 0) => "Works go on".to_string(),
-        (owner, 0) => format!(
-            "{owner} paused together by the owner, a session or an architect of a project; each is let on by \
-             `wf-agents resume --all` or by itself"
-        ),
-        (owner, engine) => format!(
-            "{engine} paused together by the engine as it started with works going on{}; none begins a round but to \
-             answer a note, until `wf-agents resume --all` or each is let on",
-            if owner > 0 {
-                format!(", and {owner} paused together by the owner, a session or an architect of a project")
-            } else {
-                String::new()
-            }
-        ),
+    let scope = &engine.scope;
+    let running = match (scope.whole, scope.open.as_slice()) {
+        (_, []) => "Stopped: no item is open, so nothing runs until `wf-agents open` opens one".to_string(),
+        (true, _) => "Running: every project is open".to_string(),
+        (false, open) => {
+            let open: Vec<String> = open.iter().map(|item| store::ItemNumber(*item).to_string()).collect();
+            format!("Running in part: open are {} and what they depend on", open.join(", "))
+        }
     };
-    format!("{paused}; {}.", slots_said(&engine.slots))
+    format!("{running}; {}.", slots_said(&engine.slots))
 }
 
 /// The most items `list` gives in one answer, the most pull requests `pulls` gives in one, the most entries of a part
@@ -451,14 +440,12 @@ fn millis(since: Result<std::time::Duration, std::time::SystemTimeError>) -> u64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use web::attention::Line;
-    use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
+    use web::plan::{Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
     use web::works::{ItemChanged, Now, Pauser};
 
-    use super::attention::heed;
-    use super::fixtures::{item, items, listed_doing, paused_for, record, work};
+    use super::fixtures::{item, items, listed_doing, record, work};
     use super::items::list;
-    use super::plan::{candidates_said, graph_said, hits_said, plan_changes};
+    use super::plan::{graph_said, hits_said, plan_changes};
     use super::said::item_ref;
     use super::works::show;
 
@@ -498,55 +485,34 @@ mod tests {
         );
     }
 
-    // The engine's batch and a person's batch stand together, and the line says each in the words the wait's line uses:
-    // the engine's as it started, a person's as the owner, a session or an architect of a project. Fails where a person's
-    // batch is said as paused by the owner alone, or where the two are said in other words.
+    // The engine's line says whether anything runs: nothing while no item is open, everything while every project's
+    // root is open, and in part, naming the items open, while only some are. Fails where an empty scope is said as
+    // running, or a scope in part as the whole.
     #[test]
-    fn the_engines_batch_and_a_persons_batch_stand_together_each_said_in_its_own_words() {
-        let answer = r#"{"slots":[{"project":"wf","slots":3,"taken":1}],"going":0,"pausedTogether":{"byOwner":1,"byEngine":1,"since":null},"keepWarm":true}"#;
-        let both: Engine = serde_json::from_str(answer).expect("the engine's answer is read");
-        assert_eq!(
-            standing(&both),
-            "1 paused together by the engine as it started with works going on, and 1 paused together by the owner, \
-             a session or an architect of a project; none begins a round but to answer a note, until `wf-agents resume \
-             --all` or each is let on; slots taken: wf 1 of 3."
-        );
-    }
-
-    // A pause whose items have all ended is a line for the planner, which says whom it waited for, since when, and how to
-    // let the work on; the candidates say how many paused items are none yet because their pause still waits.
-    #[test]
-    fn a_pause_that_is_over_is_a_line_and_the_candidates_count_the_pauses_that_still_wait() {
-        let hour = 3_600_000;
-        let line = Line::PauseOver {
-            of: web::attention::Of {
-                work: 5,
-                item: 40,
-                title: "Greet".to_string(),
-            },
-            since: hour,
-            items: vec![12, 14],
-            now: paused_for(None),
-        };
-        assert_eq!(
-            heed(&line, 3 * hour),
-            "Item #40 \"Greet\", work W5: its pause waited for #12 and #14, each of which has merged or been cancelled, \
-             2h 00m ago: it is paused still, and only `wf-agents resume 5` lets it on."
-        );
-        let none = Candidates {
+    fn the_engines_line_says_whether_nothing_everything_or_part_of_the_items_run() {
+        let engine = |open: Vec<u64>, whole: bool| Engine {
+            running: None,
             slots: vec![ProjectSlots {
                 project: "wf".to_string(),
                 slots: 3,
                 taken: 1,
             }],
-            total: 0,
-            waiting: 2,
-            rows: Vec::new(),
+            scope: web::works::RunningScope { open, whole },
+            keep_warm: true,
+            architect_answers: false,
+            stopping: None,
         };
         assert_eq!(
-            candidates_said(&none),
-            "slots taken: wf 1 of 3; 0 items could be let on now.\n2 paused items are not among them: their pauses wait \
-             for items that have neither merged nor been cancelled (`wf-agents list` says which)."
+            standing(&engine(Vec::new(), false)),
+            "Stopped: no item is open, so nothing runs until `wf-agents open` opens one; slots held: wf 1 of 3."
+        );
+        assert_eq!(
+            standing(&engine(vec![1], true)),
+            "Running: every project is open; slots held: wf 1 of 3."
+        );
+        assert_eq!(
+            standing(&engine(vec![40, 52], false)),
+            "Running in part: open are #40, #52 and what they depend on; slots held: wf 1 of 3."
         );
     }
 
@@ -554,7 +520,7 @@ mod tests {
     // writes them, so that items of several projects are told apart in a list that holds them together.
     #[test]
     fn every_command_that_lists_items_says_the_project_of_each_item() {
-        use web::plan::{Candidate, Hit, PlanLine};
+        use web::plan::{Hit, PlanLine};
         let row = |item: u64, project: Option<&str>| Row {
             item,
             work: item,
@@ -562,7 +528,7 @@ mod tests {
             level: Some("1".to_string()),
             project: project.map(str::to_string),
             tags: Vec::new(),
-            standing: Standing::Paused,
+            standing: Standing::OnHold,
         };
         let projects = [Some("alpha"), None];
         let mut said: Vec<(&str, String)> = Vec::new();
@@ -571,20 +537,6 @@ mod tests {
         listed[0].project = Some("alpha".to_string());
         listed[1].project = None;
         said.push(("list", list(&items(listed), &Listing::default(), 0)));
-
-        let candidates = Candidates {
-            slots: Vec::new(),
-            total: 2,
-            waiting: 0,
-            rows: (1..=2)
-                .map(|n| Candidate {
-                    row: row(n, projects[n as usize - 1]),
-                    started: false,
-                    waited_by: 0,
-                })
-                .collect(),
-        };
-        said.push(("candidates", candidates_said(&candidates)));
 
         let hits = Hits {
             hits: (1..=2)
@@ -731,7 +683,7 @@ mod tests {
     }
 
     // A pause of a work that has begun no round is said not started, as the page says it, and one that has begun a round
-    // is said paused, in each of `list`, `show` and `wait`.
+    // is said paused, in each of `list` and `show`.
     #[test]
     fn a_pause_with_no_round_says_not_started_and_one_with_a_round_says_paused() {
         let pause = |ran: bool| Now::Paused {
@@ -739,8 +691,6 @@ mod tests {
             by: Pauser::Owner,
             ran,
             why: None,
-            waits_for: Vec::new(),
-            open: Vec::new(),
             actor: Some(service::Actor::Owner),
         };
         let engine = |ran: bool| Now::Paused {
@@ -748,8 +698,6 @@ mod tests {
             by: Pauser::Engine,
             ran,
             why: None,
-            waits_for: Vec::new(),
-            open: Vec::new(),
             actor: None,
         };
         for (before, after) in [(pause(false), pause(true)), (engine(false), engine(true))] {
@@ -761,18 +709,6 @@ mod tests {
             assert!(show(&page, &record(0, &[], 10), 0).contains("\nNow: not started, "));
             page.summary.now = after.clone();
             assert!(!show(&page, &record(0, &[], 10), 0).contains("not started"));
-            let line = |now: Now| Line::Unexplained {
-                of: web::attention::Of {
-                    work: 5,
-                    item: 40,
-                    title: "Greet".to_string(),
-                },
-                since: 0,
-                actor: Some(service::Actor::Owner),
-                now,
-            };
-            assert!(heed(&line(before), 0).contains("not started, "));
-            assert!(!heed(&line(after), 0).contains("not started"));
         }
     }
 }

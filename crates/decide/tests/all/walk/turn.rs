@@ -297,24 +297,19 @@ fn a_pause_after_the_round_ended_lets_go_and_lifting_it_does_not_take_the_turn_b
     assert_eq!(stands(&w), (true, false));
 }
 
-// A restart or an older Pause all can leave a check done and only a different work let on.
+// A pause in a batch, as Pause all and the engine's start kept one before the running scope took their place, is what
+// happened and holds nothing: a work keeps the turn after its check, and at the act before its merge. Fails where such
+// a pause lets go of the turn.
 #[test]
-fn a_batch_pause_releases_the_turn_after_the_round_ends() {
+fn a_pause_in_a_batch_holds_nothing_and_the_work_keeps_the_turn() {
     let mut w = planned();
     w.start("check");
     w.finish("check", &[("verdict", Matters)]);
+    w.pause_in_batch(1);
     assert_eq!(stands(&w), (true, true));
+    let mut w = passed_and_main_moved();
     w.pause_in_batch(1);
-    assert_eq!(stands(&w), (false, true));
-    w.resume();
-    assert_eq!(stands(&w), (false, true), "the merge still wants the turn");
-
-    let mut w = planned();
-    w.start("check");
-    w.pause_in_batch(1);
-    assert_eq!(stands(&w), (true, false), "the round under way runs to its end");
-    w.returns("check");
-    assert!(!stands(&w).0);
+    assert_eq!(stands(&w), (true, false));
 }
 
 #[test]
@@ -414,15 +409,6 @@ fn a_work_that_the_act_finds_not_mergeable_lets_go_of_the_turn() {
     w.start("look");
     w.finish("look", &[("found", Matters)]);
     assert!(matches!(w.decide(), Decision::Run { cell, .. } if cell.as_str() == "plan"));
-    assert_eq!(stands(&w), (false, false));
-}
-
-#[test]
-fn a_batch_pause_at_the_act_lets_go_of_the_turn() {
-    let mut w = passed_and_main_moved();
-    w.pause_in_batch(1);
-    assert_eq!(stands(&w), (false, false));
-    w.resume();
     assert_eq!(stands(&w), (false, false));
 }
 

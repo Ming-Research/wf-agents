@@ -14,9 +14,8 @@ words = '''
   tools run: `{"why": "...", "acts": [...]}`. Name an item as "#721", or by the `as` an earlier `add` gave it. Each act
   is an object that names one act:
   - `{"add": "title", "as": "a", "level": "2", "flow": "engineer", "under": ["#721"], "write": {"background": "..."},
-    "tags": [...], "continues": {"branch": "..."} or {"pull": n}, "until": "...", "waits_for": [...],
-    "waits_on_owner": true}`: adds the item, paused; `until` says what its pause waits for, and with `waits_on_owner`,
-    what the owner is to decide.
+    "tags": [...], "continues": {"branch": "..."} or {"pull": n}}`: adds the item, last among what each item it is
+    under depends on.
   - `{"change": "#n", ...}` with any of `title`, `level`, `write`, `tags`, `untags`, `depends_on`,
     `no_longer_depends_on`, `main` (an item it depends on, to be drawn under it), `continues` (`{}` for nothing) and
     `merged_outside` (the pull request that merged it). For an item that repairs your project's main, set
@@ -27,10 +26,11 @@ words = '''
     Set or clear the item's hold before its work's first merge check starts. Clear only holds your project's architect set.
     The owner answers the merge hold question.
   - With `answering` on, `{"new_session": "#n", "line": "..."}` starts the line's next round in a new session.
-  - `{"pause": "#n", "until": "...", "waits_for": [...], "waits_on_owner": true}`: with `waits_on_owner`, `until` says
-    what the owner is to decide, the pause counts among what waits on the owner, and your `resume` of it is refused.
-    `{"withdraw_owner_wait": "#n/decide/place"}` uses the reference from `look` to withdraw your own mark and keep the pause.
-    `{"resume": "#n"}` (also lifts the engine's pause, while the owner has switched on that you answer),
+  - `{"hold": "#n", "reason": "..."}`: puts the item on hold: its work begins no new round, and an item only items on
+    hold depend on is on hold with it. `{"unhold": "#n"}` lifts its own hold. Never your root.
+  - `{"order": "#n", "parent": "#p", "before": "#m"}`, or `"first": true` or `"last": true` for `before`: moves the
+    item among what `parent` depends on. Free slots go to your project's items in that order, from your root down.
+  - `{"resume": "#n"}` (lifts the engine's pause, while the owner has switched on that you answer),
     `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
   - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
     switched on that you answer.
@@ -44,10 +44,9 @@ words = '''
   - `{"ask_item": "#n", "choice": {"ask": "...", "options": [{"does": "...", "follows": "..."}, ...],
     "recommends": n, "why": "..."}}`: asks the owner in the item's talk. Number the recommended option from one
     and give its reason. Each option must give you a complete decision from the selection alone.
-    Options record the decision by default. To let the owner decide whether a paused item starts, set each option's
-    `action` to `resume`, `keep_paused` or `cancel` where it should do that on selection. State the consequence in
-    the option. The pause is reserved for the owner while the question is open. To move an existing marked wait to
-    this question, use `"replaces": "#n/decide/place"` inside `choice`, with the exact reference from `look`.
+    Options record the decision by default. To let the owner decide whether an item on hold starts, set each option's
+    `action` to `unhold`, `keep_on_hold` or `cancel` where it should do that on selection. State the consequence in
+    the option.
   - `{"tell": "project", "text": "..."}`: your words to another project's architect, at most 4 KB. With
     `"tell": "overseer"`, your words to the overseer.
   - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
@@ -78,9 +77,9 @@ words = '''
 # Why an act is not read: `no_act`, `two_acts` (`{acts}` those it names), `not_taken` (`{keys}` the keys `{act}` does
 # not take), `missing` (`{key}` the key `{act}` needs), `not_a_value` (`{key}` holds `{value}`), `no_item` (`{name}`
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
-# levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`.
+# levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`, `order_place`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
-# `main_of_other`, `held_by_engine`, `held_for_owner`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
+# `main_of_other`, `held_by_engine`, `not_on_hold`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
 # at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
 # (`{pull}` the pull request),
 # `answering_off` and `owners_only` (`{question}`),
@@ -140,10 +139,9 @@ no_question_bound = "the flow gives no bound for an item question"
 question_too_long = "the item question and its options may take at most {most} bytes"
 bad_item_choice = "the item choice could not be read: {why}"
 held_by_engine = "the engine paused {item}: you let it on only while the owner has switched on that you answer; otherwise tell the owner in its talk"
-held_for_owner = "{item} has a pause only the owner or overseer can release"
+not_on_hold = "{item} is not on hold: a question that decides whether it starts asks only of an item on hold"
 talk_to = "`to` must name the owner or one receiving line of this item"
 wait_not_for_owner = "only a message to the owner may name a `wait`"
-owner_wait_reference = "`{act}` needs the reference of a marked pause, as `look` gives it"
 not_at_limit = "{item} waits at no limit that you let it go on past"
 limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
 limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
@@ -165,6 +163,7 @@ main_none = "no item would depend on it"
 orphaned = "{item} would stand at a root, with no item of your project that has not ended depending on it: put it under one in the same batch"
 no_observation = "\"{name}\" names no observation: write one as \"O12\""
 take_or_delete = "`observations` takes either `take_into` or `\"delete\": true`"
+order_place = "`order` takes one of `before`, `\"first\": true` and `\"last\": true`"
 own_project = "you are this project's architect: `tell` is for another project's architect or the overseer"
 no_architect = "the project {project} has no architect to tell: none of its works keeps what other architects say"
 long_tell = "its words are {bytes} bytes, more than the {most} one `tell` takes: say what you ask or answer, and name the items that say the rest"
@@ -184,7 +183,7 @@ pull_failed = "PR{pull} was not closed: the host said: {why}"
 pull_unknown = "Whether PR{pull} is closed is not known: the host said nothing of it."
 
 # One request: the batch's reason, `why`, and its acts, each an object that names one act by its key, with the keys that
-# act takes. No key of an act is named `why`: what a pause waits for is its `until`, and what is said on a pull request
+# act takes. No key of an act is named `why`: what a hold waits for is its `reason`, and what is said on a pull request
 # as it is closed is its `comment`, so that each name has one meaning.
 [request]
 type = "object"
@@ -208,9 +207,10 @@ account = { type = ["string", "null"] }
 hold_before_merge = { type = "boolean" }
 new_session = { type = "string" }
 line = { type = "string" }
-pause = { type = "string" }
+hold = { type = "string" }
+unhold = { type = "string" }
+order = { type = "string" }
 resume = { type = "string" }
-withdraw_owner_wait = { type = "string" }
 go_on = { type = "string" }
 cancel = { type = "string" }
 reopen = { type = "string" }
@@ -237,9 +237,11 @@ no_longer_depends_on = { type = "array", items = { type = "string" } }
 main = { type = "string" }
 repairs_main = { type = "string" }
 merged_outside = { type = "integer" }
-until = { type = "string" }
-waits_for = { type = "array", items = { type = "string" } }
-waits_on_owner = { type = "boolean" }
+reason = { type = "string" }
+parent = { type = "string" }
+before = { type = "string" }
+first = { type = "boolean" }
+last = { type = "boolean" }
 question = { type = "string" }
 version = { type = "integer" }
 option = { type = "integer" }
@@ -253,7 +255,7 @@ delete = { type = "boolean" }
 
 [request.properties.acts.items.properties.choice]
 type = "object"
-properties = { ask = { type = "string" }, options = { type = "array", items = { type = "object", properties = { action = { type = "string", enum = ["record", "resume", "keep_paused", "cancel"] }, does = { type = "string" }, follows = { type = "string" } }, required = ["does", "follows"], additionalProperties = false } }, recommends = { type = "integer" }, replaces = { type = "string" }, why = { type = "string" } }
+properties = { ask = { type = "string" }, options = { type = "array", items = { type = "object", properties = { action = { type = "string", enum = ["record", "unhold", "keep_on_hold", "cancel"] }, does = { type = "string" }, follows = { type = "string" } }, required = ["does", "follows"], additionalProperties = false } }, recommends = { type = "integer" }, why = { type = "string" } }
 required = ["ask", "options", "recommends", "why"]
 additionalProperties = false
 

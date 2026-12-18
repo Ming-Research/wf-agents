@@ -493,6 +493,8 @@ describe('the filter of the list of works by state', () => {
       ['0', 'true', 'Waiting: 0 works, shown. Press to hide them'],
       ['0', 'true', 'Idle: 0 works, shown. Press to hide them'],
       ['1', 'true', 'Paused: 1 work, shown. Press to hide it'],
+      ['0', 'true', 'On hold: 0 works, shown. Press to hide them'],
+      ['0', 'true', 'Out of scope: 0 works, shown. Press to hide them'],
       ['0', 'false', 'Not started: 0 works, hidden. Press to show them'],
       ['1', 'false', 'Merged: 1 work, hidden. Press to show it'],
       ['1', 'false', 'Cancelled: 1 work, hidden. Press to show it'],
@@ -501,7 +503,7 @@ describe('the filter of the list of works by state', () => {
     const dots = [...page.querySelectorAll('.state-choices button .now')].map((d) => d.className);
     expect(dots).toEqual([
       'now now-owner', 'now now-failed', 'now now-running', 'now now-quiet', 'now now-quiet',
-      'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet',
+      'now now-quiet', 'now now-quiet', 'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet',
     ]);
   });
 
@@ -571,7 +573,7 @@ describe("a work's line", () => {
     expect(window.location.hash).toBe('#/works');
     // What the item's window says, the state, the cost and the owner's buttons, is not said again here.
     expect(line.querySelector('.now-words')).toBeNull();
-    expect(button(line, 'Pause')).toBeUndefined();
+    expect(button(line, 'Cancel')).toBeUndefined();
   });
 
   it("names the work by its number, as the engine writes it, where no item the page read has it for its work", async () => {
@@ -1135,9 +1137,14 @@ describe('what the owner does', () => {
   it("does it in the work's item window, and reads the work again once it is taken", async () => {
     const { page, source, acted } = await drawWork(42);
     const window = page.querySelector('aside') as HTMLElement;
-    expect(window.querySelector('.cw-acts .switch')?.getAttribute('aria-label')).toBe('Work pause');
-    await click(button(window, 'Pause'));
-    expect(source.acts).toEqual([{ work: 42, what: { kind: 'pause' } }]);
+    await click(button(window, 'Cancel'));
+    const box = window.querySelector('.cw-cancel textarea') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'Joined into #41');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(button(window, 'Cancel the work'));
+    expect(source.acts).toEqual([{ work: 42, what: { kind: 'cancel', why: 'Joined into #41' } }]);
     expect(acted.times).toBe(1);
   });
 });

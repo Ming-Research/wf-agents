@@ -680,30 +680,6 @@ async fn files_that_make_the_version_the_engine_runs_are_said_to_be_the_same() {
 }
 
 #[tokio::test]
-async fn the_flow_page_compares_the_same_compatibility_words_as_installation() {
-    let mut legacy = tiny();
-    let old_waits = include_str!("../../../../../flow/agents/waits.toml")
-        .lines()
-        .filter(|line| !line.starts_with("owner_wait_changed = "))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    legacy.files.insert(flow::waits_file(), old_waits);
-    let mut installing = legacy.clone();
-    flow::agents::keep_owner_wait_compatibility(&mut installing).unwrap();
-    assert_ne!(legacy, installing);
-    let installed = std::sync::Arc::new(flow::compile(&installing, &has(&installing)).unwrap());
-    let shown = Shared::new(Ok(legacy.clone()));
-    let router = serve_beside_an_engine(&shown, Some(installed));
-    let path = "/api/v1/flows/shown";
-    assert_eq!(get_json(&router, path).await["installed"]["same"], true);
-
-    shown.set(Ok(edit(legacy, "flow.toml", "runs = 3", "runs = 4")));
-    let edited = get_json(&router, path).await;
-    assert_eq!(edited["installed"]["same"], false);
-    assert_eq!(edited["flow"]["limits"]["runs"], 4);
-}
-
-#[tokio::test]
 async fn files_edited_since_the_engine_started_are_said_to_differ_and_still_shown() {
     let edited = edit(tiny(), "flow.toml", "runs = 3", "runs = 4");
     let router = serve_beside_an_engine(&Shared::new(Ok(edited)), Some(tiny_s_flow()));

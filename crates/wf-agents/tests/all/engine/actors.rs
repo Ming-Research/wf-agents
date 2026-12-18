@@ -29,7 +29,7 @@ fn a_command_that_acts_with_no_session_is_refused_saying_how_to_name_one_and_loo
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     let home = added(&engine);
-    let out = engine.command_in(None, &["pause", "3"]);
+    let out = engine.command_in(None, &["close", "3"]);
     assert!(!out.status.success());
     let said = String::from_utf8(out.stderr).expect("the refusal is text");
     assert!(
@@ -57,43 +57,37 @@ fn a_command_that_acts_with_no_session_is_refused_saying_how_to_name_one_and_loo
 }
 
 // What a session did to a work is said by `show` with who did it, each at its own time, and the add of its item with
-// who added it; a pause and a letting on with the reason given for each, which `resume --why` gives as `pause --why`
-// does. Fails where `show` leaves out who or gives another, for the pause, the letting on or the add, where `resume`
-// refuses a reason or the history leaves it out, or where Start all takes a reason it would not keep.
+// who added it; a cancel and a reopen with the reason given for each. Fails where `show` leaves out who or gives
+// another, for the cancel, the reopen or the add, or where the history leaves out a reason.
 #[test]
-fn show_says_who_added_the_item_and_who_paused_and_let_on_the_work_with_the_reason() {
+fn show_says_who_added_the_item_and_who_cancelled_and_reopened_it_with_the_reason() {
     let place = Place::new(SCRIPT);
     let engine = Engine::start(&place);
     added(&engine);
-    let resumed = engine.command_in(
-        Some("assistant"),
-        &["resume", "3", "--why", "The review it waited for is done."],
-    );
-    assert!(resumed.status.success(), "{}", String::from_utf8_lossy(&resumed.stderr));
+    let cancelled = engine.command_in(Some("assistant"), &["cancel", "3", "--why", "Not wanted now."]);
     assert!(
-        !engine
-            .refuses(&["resume", "--all", "--why", "Every work may go on."])
-            .is_empty()
+        cancelled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cancelled.stderr)
     );
+    let reopened = engine.command_in(Some("architect"), &["reopen", "3", "--why", "Wanted after all."]);
     assert!(
-        engine
-            .command_in(Some("architect"), &["pause", "3", "--why", "Wait for the review."])
-            .status
-            .success()
+        reopened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reopened.stderr)
     );
     let shown = engine.says(&["show", "3"]);
-    assert!(shown.contains("Paused: by the session architect."), "{shown}");
     assert!(
         shown.contains("was added as \"Greet the user\" at level 1, by the session architect"),
         "{shown}"
     );
     let history = engine.says(&["show", "3", "history"]);
     assert!(
-        history.contains(": let on, by the session assistant, because \"The review it waited for is done.\"\n"),
+        history.contains(": cancelled, by the session assistant, because \"Not wanted now.\"\n"),
         "{history}"
     );
     assert!(
-        history.contains(": paused, by the session architect, because \"Wait for the review.\"\n"),
+        history.contains(": reopened, by the session architect, because \"Wanted after all.\"\n"),
         "{history}"
     );
 }

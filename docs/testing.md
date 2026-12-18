@@ -355,9 +355,10 @@ of each part.
 
 18. The states are taken from the flow's definition and the engine's own kinds, never from what was seen: under way at
     each cell; waiting, at each cell that can, for each thing it can wait for (an answer, a call's result, the engine's
-    own question, an item it depends on); at each limit; paused by the owner, by the engine for each kind of failure,
-    and in a batch of Pause all; stalled; merged by each way through the flow, merged outside the engine, and
-    cancelled at each point; never let on; and the installation's own states, such as the wait for a service and every
+    own question, an item it depends on); at each limit; on hold, by its own hold and by the holds of the items that
+    depend on it; outside the running scope; paused by the engine for each kind of failure; stalled; merged by each way
+    through the flow, merged outside the engine, and cancelled at each point; never begun; and the installation's own
+    states, such as the wait for a service and every
     slot taken. A change that adds a state the page can show adds it to the build in the same work.
 
 19. The build checks that each work reached its state, and writes the list of the states, each with the item that
@@ -408,8 +409,8 @@ of each part.
     size, and nothing given that the session already held), its return and route, and its token and cache numbers;
     then a fork asks about the cell's text (27). A hundred and one rounds run in a row once missed a problem that was
     there in the first; a round's numbers show an input given twice or a cache missed, which its return does not. Every
-    trial goes so: the work is let on and paused again as soon as its round has begun, so that the round ends and the
-    next one waits.
+    trial goes so: the item is taken off hold and put on hold again as soon as its round has begun, so that the round
+    ends and the next one waits.
 
 27. What an agent thinks of a cell is asked after its round, in a fork of its session, nothing of the work changed:
     `wf-agents fork` asks it through the engine, on the command line of the session's last round, every use of a tool

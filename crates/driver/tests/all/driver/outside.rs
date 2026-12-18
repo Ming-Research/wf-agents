@@ -25,6 +25,7 @@ fn watched() -> Compiled {
         ("blocks/seen.toml", ""),
         ("blocks/merged.toml", "shown = true\n"),
         (merge_act.as_str(), "ends_work = true\n"),
+        RUNNING_BLOCK,
     ];
     let look = r#"
         title = "Look"
@@ -54,7 +55,12 @@ fn watched() -> Compiled {
         files: test_support::texts(&parts),
     };
     let has = Has {
-        sources: ["dependencies".to_string(), "main".to_string()].into(),
+        sources: [
+            "dependencies".to_string(),
+            driver::RUNNING.to_string(),
+            "main".to_string(),
+        ]
+        .into(),
         acts: ["merge".to_string()].into(),
         ..Default::default()
     };
@@ -82,7 +88,11 @@ fn what_the_outside_says_is_written_into_each_work_whose_block_does_not_say_it()
     // A work whose flow has no block of the source is written nothing.
     let (_, other) = h.add(new_item("c", &[], "short"));
     let before = h.d().work(other).unwrap().work.records.clone();
-    assert_eq!(h.outside("main", "Main is at 1."), vec![], "the works are paused");
+    assert_eq!(
+        h.outside("main", "Main is at 1."),
+        vec![],
+        "the works stand outside the running scope"
+    );
     for work in [a, b] {
         assert_eq!(said(&h, work, "main"), (Some("Main is at 1.".to_string()), 1));
     }
@@ -200,7 +210,6 @@ fn a_head_of_main_that_cannot_be_read_holds_back_no_work_and_is_in_no_line_for_t
             h.d().wake(),
             format!("{at_once:?}"),
             h.d().waits_on_owner_at(work, &view, held, &at_once),
-            h.d().installation_waits(&at_once),
         )
     };
     let before = standing(&h);

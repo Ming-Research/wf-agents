@@ -26,6 +26,7 @@ fn gathering() -> Compiled {
         ("blocks/main.toml", "from = \"main\"\n"),
         ("blocks/text.toml", "shown = true\n"),
         START_BLOCK,
+        RUNNING_BLOCK,
     ];
     let write = r#"
         title = "Write"

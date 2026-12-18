@@ -55,7 +55,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use decide::End;
 use flow::Compiled;
-use store::{Continues, Item, ItemChange, ItemNumber, Mains};
+use store::{Continues, Item, ItemChange, ItemNumber, Mains, Place};
 use work::Work;
 
 pub use store::TAG_CHARS;
@@ -98,6 +98,9 @@ pub struct Planned {
     /// The level its flow holds it to, where its flow's items stand at a root and the installation names a level for
     /// them ([`root_level`]): it is at no other.
     pub root_level: Option<String>,
+    /// Whether its flow's items stand at a root (`root = true` in its `flow.toml`): it is its project's root, which is
+    /// never put on hold, since every item of the project would be on hold with it.
+    pub root: bool,
     /// The item whose dependency on it is its main one, as the store keeps them, where an item depends on it.
     pub main_dependent: Option<ItemNumber>,
 }
@@ -139,6 +142,14 @@ pub enum Unchangeable {
     LettingGo,
     /// It is to be put at a level, and it is the root of its project, which is at this level and no other.
     RootLevel(String),
+    /// It is to be put on hold, and it is the root of its project: every item of the project would be on hold with it,
+    /// which is what closing the project's running scope does.
+    RootHold,
+    /// It is to be let go on, and it was not put on hold itself: it is on hold, if it is, only with the items that
+    /// depend on it, and goes on once one of them does.
+    NotHeld,
+    /// It is to be put in an order among what this item depends on, and that item does not depend on it.
+    NotAmong(ItemNumber),
 }
 
 /// Why a change was not made: there is no item it names, what it gives is not what an item takes, or it may not be
@@ -156,6 +167,8 @@ pub enum Refused {
     NoStart,
     /// The pull request it was to be merged by has no number a host gives one: 0.
     BadPull,
+    /// It was to be put on hold with a reason of no words: a hold says why, for whoever lets it go on.
+    BlankHold,
     Unchangeable(Unchangeable),
 }
 
@@ -577,6 +590,28 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
             }
             ItemChange::Account(account) => Ok(item.account != *account),
             ItemChange::HoldsBeforeMerge(holds) => Ok(item.holds_before_merge != *holds),
+            ItemChange::Hold(Some(_)) if planned.root => refused(Unchangeable::RootHold),
+            ItemChange::Hold(Some(reason)) if reason.trim().is_empty() => Err(Refused::BlankHold),
+            ItemChange::Hold(Some(reason)) => Ok(item.hold.as_ref() != Some(reason)),
+            ItemChange::Hold(None) if item.hold.is_none() => refused(Unchangeable::NotHeld),
+            ItemChange::Hold(None) => Ok(true),
+            // The order is the parent's: the item moved and the one it goes before are among what the parent depends on.
+            ItemChange::Order { item: moved, to } => {
+                let among = |on: &ItemNumber| item.depends_on.contains(on);
+                let before = match to {
+                    Place::Before(before) => Some(before),
+                    Place::First | Place::Last => None,
+                };
+                match (before.into_iter()).chain([moved]).find(|on| !among(on)) {
+                    Some(stranger) => refused(Unchangeable::NotAmong(*stranger)),
+                    // The order the change leaves, as the store makes it.
+                    None => {
+                        let mut after = item.clone();
+                        after.is(change);
+                        Ok(after.order != item.order)
+                    }
+                }
+            }
             ItemChange::RepairsMain(failure) => Ok(item.repairs_main != *failure),
         },
     }

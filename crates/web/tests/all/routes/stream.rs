@@ -37,17 +37,6 @@ async fn the_stream_says_as_it_opens_that_everything_may_have_changed_and_then_e
         "data: {\"works\":[1,2,3],\"items\":true,\"copies\":true,\"accounts\":true,\"observations\":true,\"going\":true}\n\n"
     );
 
-    // A pause of a work added paused is one more pause, and so changes it.
-    assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "pause" }))
-            .await
-            .0,
-        StatusCode::NO_CONTENT
-    );
-    assert_eq!(
-        next(&mut body).await,
-        "data: {\"works\":[2],\"items\":false,\"copies\":false,\"accounts\":false,\"observations\":false,\"going\":false}\n\n"
-    );
     // The item is added under the second home, which then depends on it: the notice names both works.
     let mut second = item("Second");
     second["under"] = json!([second_home]);
@@ -56,17 +45,18 @@ async fn the_stream_says_as_it_opens_that_everything_may_have_changed_and_then_e
         next(&mut body).await,
         "data: {\"works\":[3,4],\"items\":true,\"copies\":false,\"accounts\":false,\"observations\":false,\"going\":false}\n\n"
     );
+    // The first item opened in the running scope, what every work does now may have changed, and how each item stands.
     assert_eq!(
-        post(router, "/api/v1/works/2/acts", &json!({ "kind": "resume" }))
+        post(router, "/api/v1/engine/acts", &json!({ "kind": "open", "item": 2 }))
             .await
             .0,
         StatusCode::NO_CONTENT
     );
     assert_eq!(
         next(&mut body).await,
-        "data: {\"works\":[2],\"items\":false,\"copies\":false,\"accounts\":false,\"observations\":false,\"going\":false}\n\n"
+        "data: {\"works\":[1,2,3,4],\"items\":true,\"copies\":false,\"accounts\":false,\"observations\":false,\"going\":false}\n\n"
     );
-    // The plan's round begins when the work is let on, and ends a second and a half later.
+    // The plan's round begins when the item is opened, and ends a second and a half later.
     assert_eq!(
         next(&mut body).await,
         "data: {\"works\":[2],\"items\":false,\"copies\":false,\"accounts\":false,\"observations\":false,\"going\":false}\n\n"

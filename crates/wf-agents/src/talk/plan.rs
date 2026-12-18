@@ -1,12 +1,12 @@
-//! The commands on the plan: `changes`, `candidates`, `search` and `graph`.
+//! The commands on the plan: `changes`, `search` and `graph`.
 
 use std::net::SocketAddr;
 
 use hyper::Method;
-use web::plan::{Candidates, Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
+use web::plan::{Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
 
 use super::said::{item_changed, item_ref, level, utc, who};
-use super::{encoded, item_number, send, slots_said};
+use super::{encoded, item_number, send};
 
 /// What changed in the plan since the mark.
 pub(super) async fn ask_changes(address: SocketAddr, since: Option<String>) -> Result<String, String> {
@@ -16,12 +16,6 @@ pub(super) async fn ask_changes(address: SocketAddr, since: Option<String>) -> R
     };
     let changes: PlanChanges = send(address, Method::GET, &path, None::<&()>).await?;
     Ok(plan_changes(&changes, since.is_some()))
-}
-
-/// The items that could be let on now.
-pub(super) async fn ask_candidates(address: SocketAddr) -> Result<String, String> {
-    let candidates: Candidates = send(address, Method::GET, "/api/v1/plan/candidates", None::<&()>).await?;
-    Ok(candidates_said(&candidates))
 }
 
 /// Where the text is mentioned.
@@ -152,59 +146,13 @@ pub(super) fn row(row: &Row) -> String {
         match row.standing {
             Standing::Merged => "merged",
             Standing::Cancelled => "cancelled",
-            Standing::Paused => "paused",
+            Standing::OnHold => "on hold",
+            Standing::OutOfScope => "out of scope",
             Standing::Held => "held by the engine for a person",
             Standing::Going => "going on",
             Standing::Fault => "unable to go on",
         }
     )
-}
-
-/// The items that could be let on now, the first of them a line each, and how many more there are.
-pub(super) fn candidates_said(candidates: &Candidates) -> String {
-    let mut lines = vec![format!(
-        "{}; {} {} could be let on now{}",
-        slots_said(&candidates.slots),
-        candidates.total,
-        if candidates.total == 1 { "item" } else { "items" },
-        if candidates.total == 0 {
-            "."
-        } else {
-            ", those more items wait for first:"
-        }
-    )];
-    for candidate in &candidates.rows {
-        let waited = match candidate.waited_by {
-            0 => "nothing waits for it".to_string(),
-            1 => "1 open item waits for it".to_string(),
-            n => format!("{n} open items wait for it"),
-        };
-        let begun = match candidate.started {
-            true => "goes on where it was paused",
-            false => "begins",
-        };
-        lines.push(format!(
-            "  {}; {waited}; let on, it {begun}: wf-agents resume {}",
-            row(&candidate.row),
-            candidate.row.work
-        ));
-    }
-    let more = candidates.total.saturating_sub(candidates.rows.len());
-    if more > 0 {
-        lines.push(format!("  And {more} more, which fewer items wait for."));
-    }
-    if candidates.waiting > 0 {
-        let (items, waits) = match candidates.waiting {
-            1 => ("item is", "its pause waits"),
-            _ => ("items are", "their pauses wait"),
-        };
-        lines.push(format!(
-            "{} paused {items} not among them: {waits} for items that have neither merged nor been cancelled \
-             (`wf-agents list` says which).",
-            candidates.waiting
-        ));
-    }
-    lines.join("\n")
 }
 
 /// Where a text is mentioned, a line each, and how many more places there are.

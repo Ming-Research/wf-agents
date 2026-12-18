@@ -151,8 +151,6 @@ pub(crate) struct Index {
     unanswered: SharedMap<String, ()>,
     /// The pauses and lettings on, by their positions, in the order of their places.
     pauses: SharedVec<usize>,
-    /// Marked pauses and lettings on, by their positions in the pause list and in record order.
-    owner_pause_changes: SharedVec<usize>,
     /// The place of the last entry that let the work on, including a batch.
     resumed: Option<Seq>,
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
@@ -217,7 +215,6 @@ impl Copies for Index {
             questions,
             unanswered,
             pauses,
-            owner_pause_changes,
             resumed: _,
             own_letting_on: _,
             landed: _,
@@ -236,7 +233,6 @@ impl Copies for Index {
             + questions.copies()
             + unanswered.copies()
             + pauses.copies()
-            + owner_pause_changes.copies()
             + everything.copies()
             + marks.copies()
             + marked_unread.copies()
@@ -889,12 +885,6 @@ impl Index {
         index.unanswered = unanswered.into();
         let mut pauses: Vec<usize> = (0..records.pauses.len()).collect();
         pauses.sort_by_key(|&i| records.pauses.at(i).at);
-        index.owner_pause_changes = pauses
-            .iter()
-            .copied()
-            .filter(|&i| is_owner_pause_change(records.pauses.at(i)))
-            .collect::<Vec<_>>()
-            .into();
         index.pauses = pauses.into();
         index.resumed = index.pauses.all().iter().rev().find_map(|&i| {
             let pause = records.pauses.at(i);
@@ -1016,7 +1006,8 @@ fn orderly(r: &Records, index: &Index) -> bool {
         && in_order(r.merge_sent.tail_from(0), |e| e.at)
         && in_order(r.merge_settled.tail_from(0), |e| e.at)
         && in_order(r.releases.tail_from(0), |at| *at)
-        && in_order(r.gathered.tail_from(0), |e| e.at);
+        && in_order(r.gathered.tail_from(0), |e| e.at)
+        && in_order(r.slot_holds.tail_from(0), |e| e.at);
     lists && (index.runs.runs.values()).all(|run| run_in_order(r, run))
 }
 
@@ -1043,11 +1034,6 @@ impl Index {
     /// list.
     pub(crate) fn pauses(&self) -> Part<'_, usize> {
         self.pauses.all()
-    }
-
-    /// The marked pauses and lettings on, in the order of their places and then their order in the pause list.
-    pub(crate) fn owner_pause_changes(&self) -> Part<'_, usize> {
-        self.owner_pause_changes.all()
     }
 
     /// The latest of the work's own lettings on, by its position ([`own_letting_on`]).
@@ -1092,14 +1078,11 @@ impl Index {
     }
 }
 
-fn is_owner_pause_change(pause: &Pause) -> bool {
-    !pause.paused || pause.waits_on_owner
-}
-
 /// Whether the pause at this position of the pauses in the order of their places (`in_order`) is a letting on of the
 /// work's own: a letting on that lifts a pause written in no batch, or that lifts none (the first, of a work added
 /// paused). A letting on lifts the pause just before it, where that is one. Start all, or the owner's switch of a work
-/// paused in a batch, lets on a pause of every work going on, which is no letting on of this work as it stood.
+/// paused in a batch, let on a pause of every work going on, before the running scope held works back: no letting on
+/// of this work as it stood.
 pub(crate) fn own_letting_on(records: &Records, in_order: Part<'_, usize>, k: usize) -> bool {
     let pause = records.pauses.at(in_order[k]);
     let lifted = (k.checked_sub(1).map(|j| records.pauses.at(in_order[j]))).filter(|p| p.paused);
@@ -1123,7 +1106,6 @@ impl PartialEq for Index {
             && self.questions == other.questions
             && self.unanswered == other.unanswered
             && self.pauses == other.pauses
-            && self.owner_pause_changes == other.owner_pause_changes
             && self.resumed == other.resumed
             && self.own_letting_on == other.own_letting_on
             && self.landed == other.landed
@@ -1416,6 +1398,11 @@ impl<'a> RunsRead<'a> {
             unended: OnceCell::new(),
             read: Cell::new(0),
         }
+    }
+
+    /// The records read, whole: what is read before a place is told by the reads of the index, not by them.
+    pub(crate) fn records(&self) -> &'a Records {
+        self.records
     }
 
     /// How many entries it has given.
@@ -2413,17 +2400,14 @@ impl<'a> Indexed<'a> {
         all.take(self.read_of(all, |&i| self.records.pauses.at(i).at))
     }
 
-    /// The pause or letting on at the latest place, the last of the list where two share it.
-    pub(crate) fn latest_pause(&self) -> Option<&'a Pause> {
-        self.note();
-        self.pauses_read().last().map(|&i| self.records.pauses.at(i))
-    }
-
-    /// Where the stretch of pauses that holds the work began, of those read: the earliest of the pauses read since the
-    /// latest letting on read, the list read back from the latest ([`Records::paused_since`]). None where the latest
-    /// read is a letting on, or none is read.
+    /// Where the stretch of pauses that holds the work began, of those read: the earliest of the pauses that hold
+    /// ([`Pause::counts`]) read since the latest letting on read, the list read back from the latest
+    /// ([`Records::paused_since`]). None where no such pause is read since the latest letting on read.
     pub(crate) fn paused_since(&self) -> Option<Seq> {
-        self.pauses_back().take_while(|p| p.paused).last().map(|p| p.at)
+        (self.pauses_back().take_while(|p| p.paused))
+            .filter(|p| p.counts())
+            .last()
+            .map(|p| p.at)
     }
 
     /// The latest of the work's own lettings on that is read ([`own_letting_on`]): as the index keeps it, one entry,

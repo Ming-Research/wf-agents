@@ -12,7 +12,7 @@ use service::{Act, Acted, Carriers, Fault, Message, Round, RoundReply, Rounds, S
 use store::{Observations, Store, WorkNumber};
 use work::{Spent, Took};
 
-use crate::works::{START, Trial, act_on, add_to, new_item, trial_flow};
+use crate::works::{START, Trial, act_on, add_to, let_on, new_item, trial_flow};
 
 /// Rounds that are ended twice: by the reply each was given with and by the one its stop is given with.
 #[derive(Default)]
@@ -46,8 +46,8 @@ async fn a_carrier_that_answers_for_a_call_there_is_none_of_pauses_that_work_and
     let mut t = Trial::open();
     let (_, a) = t.add("Greet the user", &[]);
     let (_, b) = t.add("Greet the world", &[]);
-    t.act(a, Act::Resume { why: None }).expect("the work is let on");
-    t.act(b, Act::Resume { why: None }).expect("the work is let on");
+    t.let_on(a);
+    t.let_on(b);
     let late = Event::Done {
         halt: HaltId(99),
         result: "late".to_string(),
@@ -73,8 +73,8 @@ async fn the_record_of_a_fork_a_work_refuses_pauses_that_work_only() {
     let mut t = Trial::open();
     let (_, a) = t.add("Greet the user", &[]);
     let (_, b) = t.add("Greet the world", &[]);
-    t.act(a, Act::Resume { why: None }).expect("the work is let on");
-    t.act(b, Act::Resume { why: None }).expect("the work is let on");
+    t.let_on(a);
+    t.let_on(b);
     let forked = Event::Forked {
         run: RunId(1),
         round: 9,
@@ -98,14 +98,14 @@ async fn the_record_of_a_fork_a_work_refuses_pauses_that_work_only() {
 async fn the_owner_lets_a_work_that_refused_go_on_and_it_is_paused_again_by_what_it_refuses_again() {
     let mut t = Trial::open();
     let (_, a) = t.add("Greet the user", &[]);
-    t.act(a, Act::Resume { why: None }).expect("the work is let on");
+    t.let_on(a);
     let late = || Event::Done {
         halt: HaltId(99),
         result: "late".to_string(),
     };
     t.take(Message::Happened { work: a, event: late() });
     assert_eq!(pause_of(&t, a).map(|(by, _)| by), Some(Pauser::Engine));
-    t.act(a, Act::Resume { why: None }).expect("the work is let on again");
+    t.let_on(a);
     assert_eq!(pause_of(&t, a), None);
     t.take(Message::Happened { work: a, event: late() });
     assert_eq!(pause_of(&t, a).map(|(by, _)| by), Some(Pauser::Engine));
@@ -148,10 +148,7 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
     )
     .unwrap();
     let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
-    assert_eq!(
-        act_on(&mut service, work, Act::Resume { why: None }),
-        (Ok(Acted::default()), Ok(()))
-    );
+    assert_eq!(let_on(&mut service, work), (Ok(()), Ok(())));
     assert_eq!(
         act_on(&mut service, work, Act::Cancel { why: None }),
         (Ok(Acted::default()), Ok(()))

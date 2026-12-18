@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::sync::{Arc, OnceLock};
 
-use decide::records::{CallProgress, OwnerWaitWithdrawal};
+use decide::records::{CallProgress, OwnerWaitWithdrawal, SlotHold};
 use decide::{
     Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
     HaltId, Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn,
@@ -1362,6 +1362,21 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             })
         },
     )?);
+    out.records.extend_slot_holds(rows(
+        db,
+        query!(
+            part,
+            "SELECT at, holds FROM slot_holds WHERE work = ?1 ORDER BY at",
+            End::at("slot_holds"),
+        ),
+        &values,
+        |row| {
+            Ok(SlotHold {
+                at: Seq(row.get(0)?),
+                holds: row.get(1)?,
+            })
+        },
+    )?);
     for (at, evidence) in rows(
         db,
         query!(
@@ -1935,6 +1950,7 @@ pub(crate) fn save(
     let lot_checks = after("lot_checks", &held.lot_checks, &given.lot_checks, |c| c.at)?;
     let merge_sent = after("merge_sent", &h.merge_sent, &g.merge_sent, |m| m.at)?;
     let merge_settled = after("merge_settled", &h.merge_settled, &g.merge_settled, |m| m.at)?;
+    let slot_holds = after("slot_holds", &h.slot_holds, &g.slot_holds, |s| s.at)?;
     let gathered = after("gathered", &h.gathered, &g.gathered, |e| e.at)?;
     let call_progress = after("call_progress", &h.call_progress, &g.call_progress, |e| e.at)?;
     let timed = after("timed", &held.timed, &given.timed, |t| t.at)?;
@@ -2475,6 +2491,13 @@ pub(crate) fn save(
             db,
             "INSERT INTO merge_settled (work, at, sent, landed) VALUES (?1, ?2, ?3, ?4)",
             params![w, m.at.0, m.sent.0, m.landed],
+        )?;
+    }
+    for s in slot_holds {
+        execute(
+            db,
+            "INSERT INTO slot_holds (work, at, holds) VALUES (?1, ?2, ?3)",
+            params![w, s.at.0, s.holds],
         )?;
     }
     for ((key, answered), record) in workflow_cancellations {

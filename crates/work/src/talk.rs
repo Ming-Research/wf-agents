@@ -57,7 +57,8 @@ pub struct ItemQuestion {
     pub options: Vec<ItemOption>,
     pub recommends: u64,
     pub why: String,
-    /// The mark that reserves release, for a start decision or a replacement of a marked request.
+    /// The place of the pause that waited on the owner which the question took the wait of, for a question asked so
+    /// before a work was held back by its item's hold: kept as what happened, which binds nothing now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause: Option<Seq>,
 }
@@ -80,13 +81,18 @@ impl From<Way> for ItemOption {
     }
 }
 
+/// What the engine does as an option is chosen: nothing but keep the choice, or, for a question of whether an item
+/// on hold is to start, lift its hold, keep it on hold, or cancel it. The two that were named for the pause such a
+/// question once waited on are read as the hold's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChoiceAction {
     #[default]
     Record,
-    Resume,
-    KeepPaused,
+    #[serde(alias = "resume")]
+    Unhold,
+    #[serde(alias = "keep_paused")]
+    KeepOnHold,
     Cancel,
 }
 
@@ -160,33 +166,10 @@ pub fn answer(work: &Work, message: u64, version: u64) -> Option<&ItemAnswer> {
         .filter(|answer| answer.version == version)
 }
 
-/// Whether the marked pause still bounds this question.
-pub fn pause_stands(work: &Work, pause: Seq) -> bool {
-    decide::owner_hold(&work.records).is_some_and(|marked| marked.at == pause)
-        && work.records.reopens.last().is_none_or(|reopened| *reopened < pause)
-}
-
-/// The open choice attached to the current marked pause, if one stands.
-pub fn pause_question(work: &Work) -> Option<(u64, &ItemQuestion)> {
-    let pause = decide::owner_hold(&work.records)?.at;
-    let message = decide::owner_wait_disposition(&work.records, pause)?.item_question?;
-    let question = question(work, message)?;
-    (pause_stands(work, pause) && answer(work, message, question.version).is_none()).then_some((message, question))
-}
-
-/// The open choice that controls release of the current pause, if one does.
-pub fn start_question(work: &Work) -> Option<u64> {
-    let (message, question) = pause_question(work)?;
-    question.controls_start().then_some(message)
-}
-
 /// What a fresh, exact answer would do, for the caller that checks and applies its effects.
 pub fn action_of_answer(work: &Work, message: u64, version: u64, option: u64) -> Option<ChoiceAction> {
     let question = question(work, message)?;
-    if question.version != version
-        || answer(work, message, version).is_some()
-        || question.pause.is_some_and(|pause| !pause_stands(work, pause))
-    {
+    if question.version != version || answer(work, message, version).is_some() {
         return None;
     }
     Some(question.option(option)?.action)
@@ -200,6 +183,8 @@ impl ItemQuestion {
         self.options.get(index)
     }
 
+    /// Whether the question asks whether its item, on hold, is to start: an option of it does more than keep the
+    /// choice.
     pub fn controls_start(&self) -> bool {
         self.options.iter().any(|option| !option.action.records())
     }

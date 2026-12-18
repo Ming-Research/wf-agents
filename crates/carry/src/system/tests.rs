@@ -53,6 +53,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "handed_in",
             "main",
             "start",
+            "running",
             "head",
             "test_times",
             "expected_files",

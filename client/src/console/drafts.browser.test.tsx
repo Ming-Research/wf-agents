@@ -9,8 +9,8 @@ import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { ItemTitlesProvider } from '../itemNumbers';
 import { outlineOf } from '../testing';
-import { FIXTURES, SourceContext } from '../works/source';
-import { CANCEL_DOES, CANCEL_WORK, TALK_WORDS } from '../works/words';
+import { FIXTURES, type Source, SourceContext } from '../works/source';
+import { CANCEL_DOES, CANCEL_WORK, HOLD_WORDS, TALK_WORDS } from '../works/words';
 import type { Item, WorkPage } from '../works-api';
 import { DraftScope, Drafts, storedDraft } from './drafts';
 import { FLOW, fixtureItems } from './fixtures';
@@ -41,7 +41,7 @@ afterEach(() => {
 
 type Handlers = Partial<Pick<ItemPanelProps, 'act' | 'sayInTalk'>>;
 
-function panel(number: number, handlers: Handlers, store: Drafts) {
+function panel(number: number, handlers: Handlers, store: Drafts, source: Source) {
   const given = fixtureItems().items.find((item) => item.number === number);
   if (given === undefined) throw new Error(`No fixture item ${number}`);
   const item: Item = {
@@ -69,7 +69,7 @@ function panel(number: number, handlers: Handlers, store: Drafts) {
   };
   return (
     <DraftScope.Provider value={store}>
-      <SourceContext.Provider value={FIXTURES}>
+      <SourceContext.Provider value={source}>
         <ItemTitlesProvider items={null}>
           <ItemPanel
             item={item}
@@ -86,7 +86,7 @@ function panel(number: number, handlers: Handlers, store: Drafts) {
   );
 }
 
-function draw(number: number, handlers: Handlers = {}) {
+function draw(number: number, handlers: Handlers = {}, source: Source = FIXTURES) {
   if (root === undefined) {
     host = document.createElement('div');
     host.className = 'console';
@@ -94,7 +94,7 @@ function draw(number: number, handlers: Handlers = {}) {
     root = createRoot(host);
   }
   const current = root;
-  flushSync(() => current.render(panel(number, handlers, drafts)));
+  flushSync(() => current.render(panel(number, handlers, drafts, source)));
 }
 
 const cancel = () => browserPage.getByRole('button', { name: 'Cancel', exact: true });
@@ -416,7 +416,7 @@ describe('the item window drafts', () => {
     const other = createRoot(tab.document.body);
     try {
       const store = new Drafts(tab);
-      flushSync(() => other.render(panel(2, {}, store)));
+      flushSync(() => other.render(panel(2, {}, store, FIXTURES)));
       const box = tab.document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${TALK_WORDS.box}"]`);
       if (box === null) throw new Error('No message field in second document');
       expect(box.value).toBe('Same message');
@@ -706,15 +706,17 @@ describe('the item window drafts', () => {
   });
 
   // Principle a-control-says-what-it-does: a control that cannot be used now says why.
-  it('says why Cancel cannot be pressed while a pause or resume waits for its receipt', () => {
-    const act = vi.fn<ItemPanelProps['act']>().mockReturnValue(new Promise(() => undefined));
-    draw(2, { act });
-    click(browserPage.getByRole('button', { name: 'Pause', exact: true }).element() as HTMLElement);
-    expect(act).toHaveBeenCalledTimes(1);
+  it('says why Cancel cannot be pressed while a hold waits for its receipt', () => {
+    const changeItems = vi.fn<NonNullable<Source['changeItems']>>().mockReturnValue(new Promise(() => undefined));
+    draw(2, {}, { ...FIXTURES, changeItems });
+    click(browserPage.getByRole('button', { name: 'Hold', exact: true }).element() as HTMLElement);
+    const why = browserPage.getByRole('textbox', { name: 'Why it is put on hold' }).element() as HTMLTextAreaElement;
+    type(why, 'Not this week');
+    click(browserPage.getByRole('button', { name: 'Put on hold', exact: true }).element() as HTMLElement);
+    expect(changeItems).toHaveBeenCalledTimes(1);
     const trigger = cancel().element() as HTMLButtonElement;
     expect(trigger.disabled).toBe(true);
-    expect(trigger.title).not.toBe(CANCEL_WORK.title);
-    expect(trigger.title).not.toBe('');
+    expect(trigger.title).toBe(HOLD_WORDS.hold.pending);
   });
 
   it('removes only the emptied field when another field key extends it or holds dots and quotes', async () => {

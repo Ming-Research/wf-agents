@@ -12,7 +12,7 @@ import { recordPartOf } from '../works/record';
 import { ACT_BIG, ACT_WORDS, OVERSEER, changedPieces } from '../works/words';
 import actsJson from './acts.json?raw';
 import overseerJson from './overseer.json?raw';
-import { ARCHITECT_CARD, ARCHITECT_PAGE, LET_ON, PAUSED, architectOf, architectPage, letOnItem } from './architect.fixtures';
+import { ARCHITECT_CARD, ARCHITECT_PAGE, HELD, LET_ON, architectOf, architectPage, letOnItem } from './architect.fixtures';
 import { cardData, cardEntries, changesDone, dataOf, textsOf, versionsShown } from './card';
 
 const START = Date.UTC(2026, 11, 6, 9);
@@ -163,7 +163,7 @@ describe("an item's record of changes", () => {
     const { item, recorded, steps } = letOnItem(root, START);
     const changes = changesDone(recordPartOf(recorded, steps));
     expect(changes.map((c) => [c.by, c.what, c.why])).toEqual([
-      [architectOf(7), ['Let it on'], `#41 merged, so #${LET_ON} can start, and #${PAUSED} waits for it.`],
+      [architectOf(7), ['Let it on'], `#41 merged, so #${LET_ON} can start, and #${HELD} waits for the owner's word.`],
       [architectOf(4), changedPieces({ kind: 'dependsOn', item: 41 }), 'It needs the layout of #41.'],
       ['Owner', changedPieces({ kind: 'title', title: 'Draw the tree again' }), 'A clearer name.'],
       ['Owner', ['Added it'], null],

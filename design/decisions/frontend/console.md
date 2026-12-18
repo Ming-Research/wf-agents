@@ -22,16 +22,22 @@ The wheel and a drag move the whole tree every way; the wheel with Shift held, o
 - rejected: an agent proposed the wheel with Command held to make it larger or smaller; the owner rejected it, because he is used to Shift.
 
 ### decision the-tree-follows-what-depends-on-what
-The items form one tree by what depends on what: where one item depends on another, the other stands under it, directly or further down; nothing else shapes the tree.
+The items form one tree by what depends on what: where one item depends on another, the other stands under it, directly or further down, in its order; nothing else shapes the tree.
 - rejected: an agent proposed giving each item a parent, besides its dependencies, for the tree to show it under; the owner rejected it, because the parent relation and the dependencies can be one, merged into the dependencies.
 - replaced: A flat list of the items by their class was on main; the owner changed it, because a flat list shows no dependencies.
 - replaced: A grey padlock on a card with the count of the open items it depends on was on main; the owner changed it, because everything an item waits for stands under it, so the count only said again what the tree shows.
+- replaced: The items under an item standing in the order of their numbers was on main; the owner changed it, because the tree is drawn in the order free slots go to the items, the first at the top.
 
 ### decision an-item-stands-in-one-place
-An item stands whole under its main dependent, the item whose dependency on it the store keeps as main, where it is of its own project; under each other item that depends on it, a shadow points there.
+An item stands whole under its main dependent, the item whose dependency on it the store keeps as main, of its own project; under each other that depends on it, in its order, a shadow points there.
 - rejected: an agent proposed a count, on the item, of the other items that depend on it; the owner rejected it, because a count does not say which they are.
 - rejected: an agent proposed linking the item to the others that depend on it only while the pointer is on it; the owner rejected it, because the link could not be found without pointing at the item.
 - replaced: An item standing under the lowest-numbered item of its own project that depends on it was on main; the owner changed it, because every item depended on has exactly one main dependency at all times, which the rebuild had lost, and the lowest number put open work under a cancelled item.
+
+### decision a-hold-is-set-and-shown-in-the-items-window
+The item's window puts its item on hold and takes its own hold off, each for a reason, and its state line says On hold, with (#x) where the hold is another's; the page moves no item in the order.
+- rejected: an agent proposed moving an item in the order from its window, first, last or before another, or by dragging it on the tree, and running or stopping it there; the owner rejected it, because the page needs only Hold and Unhold, and the bar one Start and Stop.
+- rejected: an agent proposed saying an item is on hold from another in a place of its own on the page; the owner rejected it, because the item's state line, which says what it does now, is where it is told.
 
 ### decision which-dependent-is-main
 Of the items that depend on an item, the store keeps as its main dependent one of its own project first where the item is cancelled, and one not cancelled first where it is not.

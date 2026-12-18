@@ -4378,8 +4378,9 @@ mod tests {
         assert_eq!(stretch(&work), Seq(8));
     }
 
-    // Start all after the engine paused every work as it started is no letting-on after a pause of the engine's for what
-    // the work spent or failed: its history is counted from where it was, as it was before the restart.
+    // Start all after the engine paused every work as it started, in records kept before the running scope, is no
+    // letting-on after a pause of the engine's for what the work spent or failed: its history is counted from where it
+    // was, as it was before the restart.
     #[test]
     fn a_work_let_on_from_a_pause_written_in_a_batch_is_counted_from_where_it_was() {
         let mut work = Work::default();
@@ -4524,6 +4525,7 @@ mod tests {
                 "handed_in",
                 "main",
                 "start",
+                "running",
                 "head",
                 "test_times",
                 "expected_files",

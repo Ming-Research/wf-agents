@@ -21,5 +21,5 @@ Every message to a line or the architect is put into a round under way that watc
 - replaced: Putting in the owner's message alone, with a text telling the round to stop and hand in its answer, was on main; the owner changed it, because every message is to be delivered as early as possible, and its header, not a stop, says what to do with it.
 
 ### decision a-message-says-what-to-do-with-it
-Each message to a line or the architect has a header saying what to do with it, chosen by its sender, whether it was replied to and whether the run began paused; no task says it.
+Each message to a line or the architect has a header saying what to do with it, chosen by its sender, whether it was replied to and whether the run began held back; no task says it.
 - replaced: An instruction in each cell's task for each input of messages it watches was on main; the owner changed it, because one way is general and simple: every message is sent alike, whatever cell gets it, with a short header saying what to do, and no prompt says how to treat anyone's words.

@@ -2,7 +2,6 @@
 //! try ran on is in the work's records; a round whose item's level the settings no longer allow fails, saying so.
 
 use decide::Pauser;
-use service::Act;
 use store::WorkNumber;
 use work::RanOn;
 
@@ -58,7 +57,7 @@ async fn each_round_runs_on_the_model_of_its_item_s_level_at_its_cell_s_effort_a
     let mut real = Real::trial(Fake::default());
     real.level = "2".to_string();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(calls.len(), 3);
@@ -86,7 +85,7 @@ async fn a_line_that_runs_above_its_item_s_level_runs_on_the_model_of_the_level_
     }
     real.restart();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert_eq!(
@@ -113,7 +112,7 @@ async fn reviewed_above_the_highest_item(rounds_highest: Option<&str>) -> (Real,
     real.settings.agents.highest_level = rounds_highest.map(str::to_string);
     real.restart();
     let work = real.add().await;
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| ended(&real.decision(work))).await;
     (real, work)
 }
@@ -157,7 +156,7 @@ async fn a_round_of_an_item_whose_level_the_settings_no_longer_have_fails_and_pa
     let work = real.add().await;
     real.settings.agents.levels.remove("2");
     real.restart();
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.failures == 1).await;
     let why = paused_for(&real, work);
     assert!(
@@ -174,7 +173,7 @@ async fn a_round_of_an_item_above_the_highest_level_now_fails_and_pauses_the_wor
     let work = real.add().await;
     real.settings.items.highest_level = Some("1".to_string());
     real.restart();
-    real.act(work, Act::Resume { why: None });
+    real.let_on(work);
     real.until(|real| real.failures == 1).await;
     let why = paused_for(&real, work);
     assert!(

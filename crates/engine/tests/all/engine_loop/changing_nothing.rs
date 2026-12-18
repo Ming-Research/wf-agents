@@ -9,14 +9,14 @@ use super::*;
 
 const MERGED: Effect = Effect::Release { end: End::Merged };
 
-/// The owner pauses the work.
+/// A person pauses the work, as records kept from before the running scope hold: such a pause holds nothing
+/// ([`Pause::counts`]).
 fn pause() -> Event {
     Event::Paused {
         by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     }
 }
 
@@ -27,7 +27,6 @@ fn engine_pauses() -> Event {
         why: Some("A round failed.".to_string()),
         waits_for: Vec::new(),
         batch: None,
-        waits_on_owner: false,
     }
 }
 
@@ -60,16 +59,19 @@ fn letting_on_a_work_no_pause_holds_is_refused_and_says_so() {
     let mut w = W::new();
     assert_eq!(w.refused(Event::Resumed), Refused::NotPaused);
     // Paused and let on, it is let on no more: the second letting on is the one that was refused before.
-    w.on(pause());
+    w.on(engine_pauses());
     w.on(Event::Resumed);
     assert_eq!(w.refused(Event::Resumed), Refused::NotPaused);
-    assert_eq!(w.work.records.pauses.len(), 2, "the refused letting on is not kept");
+    // A person's pause holds nothing, so there is nothing to let on after it either.
+    w.on(pause());
+    assert_eq!(w.refused(Event::Resumed), Refused::NotPaused);
+    assert_eq!(w.work.records.pauses.len(), 3, "the refused lettings on are not kept");
 }
 
 #[test]
 fn letting_on_a_paused_work_still_lifts_its_pause() {
     let mut w = W::new();
-    w.on(pause());
+    w.on(engine_pauses());
     w.person_writes("request");
     let effects = w.on(Event::Resumed);
     assert_eq!(round(&effects).1, "write");
@@ -91,19 +93,20 @@ fn the_owner_s_pause_of_a_work_that_has_ended_is_refused_whichever_way_it_ended(
 }
 
 #[test]
-fn the_owner_s_pause_of_a_work_that_goes_on_is_taken() {
+fn a_person_s_pause_of_a_work_that_goes_on_is_kept_and_holds_nothing() {
     let mut w = W::new();
     w.on(pause());
-    assert_eq!(decide::pause(&w.work.records).map(|p| p.by), Some(Pauser::Person));
+    assert_eq!(
+        decide::latest_pause(&w.work.records).map(|p| p.by),
+        Some(Pauser::Person)
+    );
+    assert!(decide::pause(&w.work.records).is_none());
+    let effects = w.person_writes("request").0;
+    assert_eq!(round(&effects).1, "write", "the work runs as if it were not paused");
 }
 
 #[test]
 fn letting_on_an_ended_work_is_refused_where_it_lets_go_of_nothing_again() {
-    // The owner's pause, which stood as the work was cancelled, holds nothing back of it.
-    let (mut w, ..) = W::requested();
-    w.on(pause());
-    w.on(Event::Cancelled { why: None });
-    assert_eq!(w.refused(Event::Resumed), Refused::HasEnded(End::Cancelled));
     // The engine paused it before it was cancelled, not after: letting go did not fail.
     let (mut w, ..) = W::requested();
     w.on(engine_pauses());
@@ -163,10 +166,9 @@ fn a_person_s_block_written_to_a_cancelled_work_is_taken_and_is_what_the_reopene
     w.returns(write, hands_in(&[("text", None)]));
     let (effects, request) = w.person_writes("request");
     assert_eq!(effects, vec![]);
-    w.on(Event::Reopened {
+    let effects = w.on(Event::Reopened {
         why: "It was wanted after all.".to_string(),
     });
-    let effects = w.on(Event::Resumed);
     let (run, cell, ..) = round(&effects);
     assert_eq!(cell, "write");
     assert_eq!(start_of(&w, run).1[&BlockId::from("request")], Some(request));
