@@ -1102,10 +1102,20 @@
   margin: 0 0 var(--space-4);
 }
 
-/* The row of the item draft's recipients, over its box: the switch of the roles it may go to. */
+/* The row of the item draft's recipients, over its box: the switch of the roles it may go to. Where the window is too
+   narrow for them in one row, they wrap onto more, each choice keeping its height. */
 .cw-recipient {
   display: flex;
   align-items: center;
   gap: var(--space-8);
   flex-wrap: wrap;
+}
+
+.cw-recipient .switch {
+  flex-wrap: wrap;
+  height: auto;
+}
+
+.cw-recipient .switch-choice {
+  height: var(--control);
 }
