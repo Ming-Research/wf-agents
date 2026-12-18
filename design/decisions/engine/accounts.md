@@ -22,11 +22,16 @@ A round runs with the program of the account it runs under, its item's pinned ac
 - rejected: an agent proposed that `agents.program` stay in the settings for one version, accepted and ignored, so that the install which drops it passes by itself; the owner rejected it, because the engine would keep a transitional key in its code.
 
 ### decision the-settings-view-lists-the-accounts-of-every-program
-The Settings view lists the accounts of every program, each marked with its program, looks under and removes each, and offers Use on every one that is not at its usage limit.
-- replaced: Use offered on every account, one at its usage limit as well, was on main; the owner changed it, because an account at its usage limit cannot run the rounds, so its Use is turned off and says on pointing until when the limit ends.
+The Settings view lists the accounts of every program, each marked with its program, looks under and removes each, and offers Use on every one, at its usage limit too.
+- replaced: Use turned off on an account at its usage limit was on main; the owner changed it, because a service may reset early or be given more usage, and taking the account, which the engine then checks at once, is the only way to find out.
 - replaced: Use offered only on an account of the program the installation names was on main; the owner changed it, because taking an account is how the program the rounds run with is chosen, so no account of another program could be taken.
 - replaced: The Settings view listing only the accounts of the program the engine runs was on main; the owner changed it, because an account added for another program could then be neither seen nor removed on the page, and looked as if the adding had failed.
 - rejected: an agent proposed listing every program's accounts but looking under none of another program's, showing only what rounds last learned; the owner rejected it, because a login gone stale or an account at its limit would then be known only once an item pinned to it failed.
+
+### decision an-accounts-ceilings-stand-in-its-row-and-are-saved-with-the-page
+An account's usage ceilings stand in its row on the Settings view, each a box saved by the page's Save as a key of the file is, and the weekly one is drawn on the bar of the week.
+- replaced: A Ceilings button in the row, opening a row for each window with a box, Save ceiling and Clear ceiling, was on main; the owner changed it, because a saved ceiling could not be seen without pressing the button, and setting one took a press, typing and another press.
+- rejected: an agent proposed sending a ceiling as Enter is pressed or its box is left; the owner rejected it, because a ceiling is to behave as every other field of the Settings view does.
 
 ### decision the-settings-view-lists-every-account-taken-in-the-last-seven-days
 The Settings view lists every account taken in the last seven days, by the owner or the engine, and, of the engine's, when the account it left resets, if that was still to come at the move.

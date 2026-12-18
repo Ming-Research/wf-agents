@@ -2587,7 +2587,7 @@ export const SETTINGS_ACCOUNT_WORDS = {
   use: 'Use',
   inUse: 'In use',
   runsUnder: (name: string): string => `The agents run under ${name}`,
-  useTitle: (name: string): string =>
+  takeTitle: (name: string): string =>
     `Run the agents under ${name} from now on: each line's next round writes its session to ${name}'s cache`,
   addedOn: (time: string): string => `Added ${time}.`,
   addedLasts: (time: string, until: string): string => `Added ${time}; its token lasts until ${until}.`,
@@ -2601,22 +2601,34 @@ export const SETTINGS_ACCOUNT_WORDS = {
   removeLoginTitle: (name: string): string =>
     `Remove ${name} and delete its login directory, which keeps the sign-in; its sessions stay`,
   removeTokenTitle: (name: string): string => `Remove ${name} and delete its token from the keychain`,
-  ceilings: 'Ceilings',
-  ceilingsTitle: (account: string): string => `Set or clear the usage ceilings for ${account}`,
+  /// What the Use of an account at its usage limit says on pointing: the limit, and what taking it does.
+  takeAtLimit: (limit: string): string => `${limit}. Take it to check now whether it runs again`,
+  /// An account's usage ceiling of a window: the head of its column, its box, what the box says on pointing and where
+  /// it is no percent, and what stands in it where no ceiling is set, which the list of what is not saved says too.
+  ceilingHead: 'Ceiling',
+  ceilingName: (account: string, window: string): string => `${account} ${usageWindowName(window)} ceiling`,
   ceilingLabel: (account: string, window: string): string => `${account} ${usageWindowName(window)} ceiling in percent`,
-  ceilingSaved: (window: string, percent: number): string => `Saved ${percent}% ${usageWindowName(window)} ceiling`,
-  ceilingCleared: (window: string): string => `Cleared the ${usageWindowName(window)} ceiling`,
+  ceilingTitle: (account: string, window: string): string =>
+    `${account} ${usageWindowName(window)} ceiling in percent: from this share of the window used, the engine ` +
+    `starts no new round under ${account}. Empty for none; saved with the page.`,
   ceilingRange: 'Enter a percentage from 0 to 100',
-  ceilingUnchanged: 'This ceiling is already saved',
-  ceilingUnavailable: 'Current usage unavailable',
-  shareUsed: (percent: string): string => `${percent}% used`,
-  resetSaid: (time: string): string => `resets ${time}`,
-  saveCeiling: 'Save ceiling',
-  clearCeiling: 'Clear ceiling',
-  clearCeilingTitle: (window: string): string => `Remove the ${usageWindowName(window)} ceiling`,
+  noCeiling: 'none',
+  /// What is wrong with a ceiling typed, said under the table and holding the save back.
+  ceilingWrong: (account: string, window: string): string =>
+    `${account} ${usageWindowName(window)} ceiling is a percentage from 0 to 100`,
+  /// What a save says of a ceiling the engine took, and of one it refused, in the engine's words.
+  ceilingSet: (account: string, window: string, percent: number): string =>
+    `Set ${account}'s ${usageWindowName(window)} ceiling to ${percent}%.`,
+  ceilingCleared: (account: string, window: string): string =>
+    `Cleared ${account}'s ${usageWindowName(window)} ceiling.`,
+  ceilingRefused: (account: string, window: string, why: string): string =>
+    `${account} ${usageWindowName(window)} ceiling: ${why}`,
   /// The cells of what is used and when it resets.
   lookFailed: (why: string): string => `The latest look under it failed: ${why}`,
   weekUsed: (percent: string | number): string => `${percent}% of the week's limit used`,
+  /// The same, where the account has a weekly ceiling, which the bar marks.
+  weekUsedCeiling: (percent: string, ceiling: number): string =>
+    `${percent}% of the week's limit used; its ceiling is ${ceiling}%`,
   /// The mark on an account whose week the latest reading says runs out before it resets, short so that it fits the cell
   /// of the share, and what it says on pointing, with when.
   runsOut: 'runs out',
@@ -2710,7 +2722,7 @@ export const SETTINGS_BAR_WORDS = {
   /// Why Save and restart is off, and what the buttons say on pointing where nothing holds them back.
   saving: 'Saving',
   nothingToRestart: 'Nothing changed waits for a restart',
-  saveHint: 'Write what changed into the file',
+  saveHint: 'Write what changed into the file, and give the engine the usage ceilings changed',
   restartHint: 'Write what changed into the file, then restart the engine',
   /// The list of the changes: when each takes effect, and its Undo.
   whenSaved: 'when saved',
@@ -2746,7 +2758,7 @@ export const SETTINGS_VIEW_WORDS = {
     `${file} has changes not committed in its directory: commit them or drop them first`,
   /// The names of the sections.
   accounts: 'Accounts',
-  accountsNote: 'take effect at once, not saved with the page',
+  accountsNote: 'take effect at once; their ceilings are saved with the page',
   levels: 'Levels',
   running: 'Running',
   projects: 'Projects',

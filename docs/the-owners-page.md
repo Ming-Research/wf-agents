@@ -108,30 +108,34 @@ and those of its look.
     of every program are listed, each with its program in a column of its own, and each has Use, whichever program it is
     of.
 
-18. The Settings view is five sections, top to bottom: Accounts, Levels, Running, Projects and Others, each under a small
-    heading. The accounts' heading says that they take effect at once and are not saved with the page, since an account
-    is the engine's own state and no key of the settings file. Each section draws its own keys, and gives the page the
-    name each of its keys goes by in the list of what is not saved; the page itself holds nothing of any section. The
-    view's line writes the path of the settings file and, where the file's directory keeps it in git, that it is
-    committed, or that changes in it are not committed, which holds saving back.
+18. The Settings view is five sections, top to bottom: Accounts, Levels, Running, Projects and Others, each under a
+    small heading. The accounts' heading says that they take effect at once, since an account is the engine's own state
+    and no key of the settings file, and that their usage ceilings are saved with the page. Each section draws its own
+    keys, and gives the page the name each of its keys goes by in the list of what is not saved; the page itself holds
+    nothing of any section. The view's line writes the path of the settings file and, where the file's directory keeps
+    it in git, that it is committed, or that changes in it are not committed, which holds saving back.
 
-19. What the owner typed and has not saved is the one draft, kept in the browser; the list of what is not saved and what a
-    save sends are both worked out from it against the file, so that no control can hold a change the list does not
-    show, and no section can leave one out. A changed row has a bar of the accent at the left of its first cell, and its
-    control the one fill of what is not saved, lighter than a choice taken and a hover; a choice taken of a few has that
-    fill and a ring of the accent inside it. Pointing at the control says "In the file: <the file's value>. <the key>".
-    The mark means this and nothing else.
+19. What the owner typed and has not saved is the one draft, kept in the browser; the list of what is not saved and what
+    a save sends are both worked out from it against the file, and an account's usage ceiling against the ceiling the
+    engine holds, so that no control can hold a change the list does not show, and no section can leave one out. A
+    changed row has a bar of the accent at the left of its first cell, and its control the one fill of what is not
+    saved, lighter than a choice taken and a hover; a choice taken of a few has that fill and a ring of the accent
+    inside it. Pointing at the control says "In the file: <the file's value>. <the key>". The mark means this and
+    nothing else.
 
 20. While something is not saved, a bar stands at the foot of the page, in the page's own ground, under a line of the
     accent and a shadow that falls upward, and covers none of the page, the last row included. It says "N changes not
     saved" and how many of them take effect only after a restart, or that all take effect when saved (a project's slots
-    the engine runs are taken at once; every other key as the engine starts again). Show changes opens the list, one line for each
-    change in the order of the page: its name, what it was and is to be, when it takes effect, and an Undo; Undo all
-    takes them all back. Save writes what changed. Save and restart, held back with its reason where no change waits for
-    a restart, asks in place of the buttons what is open after the restart: what is open now, or nothing until the owner
-    starts the engine, then saves, and restarts only where the save was taken. What is still to be given before a
-    save, a value no one can guess, is said in red in the bar and holds both saves back, as do changes not committed in
-    the file's directory; what the engine refuses of a save is said in the bar in its words, and the changes stay.
+    the engine runs and an account's usage ceiling are taken at once; every other key as the engine starts again). Show
+    changes opens the list, one line for each change in the order of the page: its name, what it was and is to be, when
+    it takes effect, and an Undo; Undo all takes them all back. Save writes what changed into the file, and gives the
+    engine each usage ceiling changed; a save of ceilings alone writes nothing into the file. Save and restart, held
+    back with its reason where no change waits for a restart, asks in place of the buttons what is open after the
+    restart: what is open now, or nothing until the owner starts the engine, then saves, and restarts only where the
+    save was taken. What is still to be given before a save, a value no one can guess, is said in red in the bar and
+    holds both saves back, as do changes not committed in the file's directory where the save writes into the file; what
+    the engine refuses of a save, the file's keys or a ceiling, is said in the bar in its words, and the changes refused
+    stay.
 
 21. A count is a number between two buttons, drawn as marks and not as characters, that lessen it and increase it, with
     what it counts written after the control and not inside it. An end it has reached is grey and says on pointing why. A
@@ -154,36 +158,43 @@ and those of its look.
 
 24. The Accounts section is a table over the full width. At the left of each row is its button: the account in use says
     In use, filled as a choice taken is and not to be pressed; any other says Use, which takes it at once, with no
-    question, since taking an account is undone by taking another. An account at its usage limit has Use off, and says
-    on pointing "At its limit until" the time. Whether an account is at its limit is one answer of the engine, which the
-    page does not work out again: a window the service refuses, the service refusing the whole account, or a limit the
-    engine's rounds met that the service has not contradicted since; a window the service only warns of is no limit.
-    Then the row's name, its program, how much of its week is used (a bar and the share, in red at the limit), when the
-    week resets (a bar of how much of it is left, in the accent, how long, and when), whether the account is open to
-    moves, and Remove, which the account in use has none of and which asks in its own row, "Remove?" with Remove and
-    Cancel. Open to moves is a switch, On or Off, that acts as it is pressed: On says the engine may take the account at a
-    usage limit, as it may every account added; Off says the engine takes it at none, though the owner may still take it
-    and the items pinned to it still run under it. While Move on at the limit is Off, each choice says on pointing that it
-    takes effect once that is On. After the share, in small muted words, is when the
-    engine took the reading, as the System view says when All time was read ("as of 14:32", with the day too where it is
-    not today, and in full on pointing): the owner reads the share by how old it is. It is the time the engine took the
-    reading, not the time the service said it. A Codex account's usage is read again after each call under it, at most once
-    in five minutes, and each read that finds the usage moves the time, though it finds what the last did. What Claude's
-    stream says again of the same usage moves it too, and tells the page at most once in five minutes, so the time shown is
-    at most five minutes older than the engine's latest reading. A row with no reading has no time, and neither has one the service
-    refused naming no window. A read that failed leaves the earlier share and its time, and says why in words on the row,
-    as a look at it that failed does. A Codex account of an API key has no usage
-    windows, and its row says it reports none; one of a login has them, and is said not seen until they are read. Where the
-    latest reading of an account says its week, at the pace the account has used it in this cycle, is all used before it
-    resets, the share is followed by "runs out", in orange, and on pointing it says the window, the share, about when it
-    runs out and when the week resets; it goes when the latest reading no longer says so, or the week resets. The console
-    tells the same once for each cycle by a browser notification, which opens this view. Neither is a wait, and neither
-    is in the count of what waits.
+    question, since taking an account is undone by taking another. An account at its usage limit can be taken too, since
+    a service may reset early or be given more, and taking the account is how the owner finds out: its Use says on
+    pointing "At its limit until" the time, and that taking it checks now whether it runs again. Whether an account is
+    at its limit is one answer of the engine, which the page does not work out again: a window the service refuses, the
+    service refusing the whole account, or a limit the engine's rounds met that the service has not contradicted since;
+    a window the service only warns of is no limit. Then the row's name, its program, how much of its week is used (a
+    bar and the share, in red at the limit, with a line across the bar at the weekly ceiling where one is set, which the
+    bar says on pointing), its usage ceilings (below), when the week resets (a bar of how much of it is left, in the
+    accent, how long, and when), whether the account is open to moves, and Remove, which the account in use has none of
+    and which asks in its own row, "Remove?" with Remove and Cancel. Open to moves is a switch, On or Off, that acts as
+    it is pressed: On says the engine may take the account at a usage limit, as it may every account added; Off says the
+    engine takes it at none, though the owner may still take it and the items pinned to it still run under it. While
+    Move on at the limit is Off, each choice says on pointing that it takes effect once that is On. After the share, in
+    small muted words, is when the engine took the reading, as the System view says when All time was read ("as of
+    14:32", with the day too where it is not today, and in full on pointing): the owner reads the share by how old it
+    is. It is the time the engine took the reading, not the time the service said it. A Codex account's usage is read
+    again after each call under it, at most once in five minutes, and each read that finds the usage moves the time,
+    though it finds what the last did. What Claude's stream says again of the same usage moves it too, and tells the
+    page at most once in five minutes, so the time shown is at most five minutes older than the engine's latest reading.
+    A row with no reading has no time, and neither has one the service refused naming no window. A read that failed
+    leaves the earlier share and its time, and says why in words on the row, as a look at it that failed does. A Codex
+    account of an API key has no usage windows, and its row says it reports none; one of a login has them, and is said
+    not seen until they are read. Where the latest reading of an account says its week, at the pace the account has used
+    it in this cycle, is all used before it resets, the share is followed by "runs out", in orange, and on pointing it
+    says the window, the share, about when it runs out and when the week resets; it goes when the latest reading no
+    longer says so, or the week resets. The console tells the same once for each cycle by a browser notification, which
+    opens this view. Neither is a wait, and neither is in the count of what waits.
 
-    Ceilings opens the reported windows of the account in its row. A window can have one percentage ceiling. Save
-    applies it at once and Clear removes it. The account still shows the provider's measured usage and reported reset.
-    A wait or automatic move says which ceiling was reached and when its hold ends. Where the current cycle has no valid
-    reading, its ceiling still shows and the measurement says it is unavailable.
+    The Ceiling column holds, for each window the account reports or has a ceiling for, a box with the percentage
+    ceiling saved, or empty with "none" in it where none is set, and "%" after it; where an account has more than one
+    window, each box has the window's name before it. A ceiling is typed as any field of the view is: the change is
+    listed in the bar at the foot ("work weekly ceiling", from the ceiling saved to the one typed, "none" for no
+    ceiling), the box has the fill of what is not saved, and Save gives it to the engine, which takes it at once; a box
+    emptied and saved clears the ceiling. A box that holds no percentage from 0 to 100 has the red edge of a wrong
+    value, says so under the table and holds Save back. The account still shows the provider's measured usage and
+    reported reset. A wait or automatic move says which ceiling was reached and when its hold ends. Where the current
+    cycle has no valid reading, its ceiling still shows in its box and the share is not said.
 
 25. Add account opens a row of the table, with a name, a program, a token or key, Add and Cancel; the words of the picked
     program on getting a token, and, where it has accounts of a login, the command that signs one in and a button that

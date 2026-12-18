@@ -13,7 +13,7 @@ import { type Finding, type MakeRule, unparenthesized } from './syntax-tree';
 const settings: Record<string, Record<string, string>> = {
   'AccountsSection.tsx': {
     Accounts: 'onChange={(e) => typeName(e.target.value)}',
-    CeilingRow: 'onChange={(e) => typeCeiling(e.target.value)}',
+    CeilingBox: 'onChange={(e) => onCeiling(e.target.value)}',
   },
   'KeyTable.tsx': {
     SessionLimit: 'onChange={(e) => onChange(e.target.value)}',

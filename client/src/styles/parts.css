@@ -358,8 +358,10 @@ button {
 }
 
 /* A meter: a share of a whole, a fill on a track. How much is used is grey, a use that is up red, how much time is left
-   the accent in a lighter step. */
+   the accent in a lighter step. A mark on it, such as a ceiling set on what is used, is a thin line across the track in
+   the colour of the text, which stands out on the track, the grey fill and the red alike. */
 .meter {
+  position: relative;
   display: inline-block;
   width: 36%;
   min-width: var(--space-24);
@@ -386,6 +388,14 @@ button {
 .meter-accent .meter-fill {
   background: var(--accent);
   opacity: 0.6;
+}
+
+.meter-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--meter-mark);
+  background: var(--text);
 }
 
 /* The keys that press a button, in brackets after its words, as its words are written. */

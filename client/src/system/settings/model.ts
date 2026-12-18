@@ -3,8 +3,14 @@
 // draft against the file, so that a control that holds a value no section named still shows in the list and is saved.
 // The functions here are the page's pure parts; the views that draw them are in this directory.
 
-import { SETTINGS_KEY_WORDS as keyWords, SETTINGS_LEVEL_WORDS, SETTINGS_PROGRAM_WORDS, SETTINGS_PROJECT_WORDS } from '../../works/words';
-import type { Change as Shape, Fallback, SettingsPage, SettingsTable } from '../api';
+import {
+  SETTINGS_ACCOUNT_WORDS,
+  SETTINGS_KEY_WORDS as keyWords,
+  SETTINGS_LEVEL_WORDS,
+  SETTINGS_PROGRAM_WORDS,
+  SETTINGS_PROJECT_WORDS,
+} from '../../works/words';
+import type { AccountsPage, Change as Shape, Fallback, SettingsPage, SettingsTable } from '../api';
 
 /// A key the page changes: its tables and itself joined by dots, what it may be, and its value as the box shows it.
 export interface Changeable {
@@ -219,10 +225,13 @@ export function keepDraft(draft: Draft) {
 }
 
 /// Of a draft, the keys still changed against the file as it is now: a key the file no longer has, or whose value the
-/// file now has, is no longer a change.
+/// file now has, is no longer a change. A project added and an account's usage ceiling are no keys of the file, and are
+/// left as they are.
 export function stillChanged(draft: Draft, keys: Changeable[]): Draft {
   return Object.fromEntries(
-    Object.entries(draft).filter(([key, v]) => isAddedKey(key) || keys.some((c) => c.key === key && c.value !== v)),
+    Object.entries(draft).filter(
+      ([key, v]) => isAddedKey(key) || isCeilingKey(key) || keys.some((c) => c.key === key && c.value !== v),
+    ),
   );
 }
 
@@ -582,4 +591,96 @@ export function tickedRunners(c: Changeable, value: string, machine: string, on:
 /// no project.
 export function slotsLeast(keys: Changeable[]): number | undefined {
   return keys.find((c) => /^projects\..+\.slots$/.test(c.key))?.least;
+}
+
+/// An account as the accounts' page lists it.
+type Account = AccountsPage['accounts'][number];
+
+/// The prefix of the draft's keys of an account's usage ceiling, which is no key of the file but the engine's own
+/// state: a save gives each to the engine. After it come the account's name, when it was added (so that an account
+/// removed and added again under the same name has none of the old one's), and the window, joined by dots, which no
+/// name of an account holds.
+const CEILING = 'ceiling.';
+
+export const ceilingKey = (account: Pick<Account, 'name' | 'added'>, window: string) =>
+  `${CEILING}${account.name}.${account.added}.${window}`;
+
+/// Whether a key of the draft is of an account's usage ceiling.
+export const isCeilingKey = (key: string) => key.startsWith(CEILING);
+
+/// The ceiling saved of an account's window as its box shows it: the percentage, or empty where none is set.
+export function savedCeiling(a: Account, window: string): string {
+  const saved = a.ceilings?.find((c) => c.window === window)?.percent;
+  return saved === undefined ? '' : String(saved);
+}
+
+/// A ceiling as typed, as the engine is sent it: none where the box is empty, which clears it, and the percentage where
+/// it is a number from 0 to 100; undefined where it is neither.
+export function ceilingPercent(typed: string): number | null | undefined {
+  const text = typed.trim();
+  if (text === '') return null;
+  return /^\d+(\.\d+)?$/.test(text) && Number(text) <= 100 ? Number(text) : undefined;
+}
+
+/// The windows an account's row has a box of a ceiling for: each its service named, each a ceiling is saved for, and
+/// each one is typed for, so that what was typed is always in view.
+export function ceilingWindows(a: Account, draft: Draft): string[] {
+  const prefix = ceilingKey(a, '');
+  const typed = Object.keys(draft).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+  // default: an account with no saved ceilings adds no windows to those its service named.
+  const saved = (a.ceilings ?? []).map((c) => c.window);
+  return [...new Set([...a.usage.windows.map((w) => w.name), ...saved, ...typed])];
+}
+
+/// A usage ceiling changed and not saved: its key in the draft, its account and window, and the ceiling saved and as
+/// typed, each as its box shows it (empty where none is set).
+export interface CeilingChange {
+  key: string;
+  account: string;
+  window: string;
+  saved: string;
+  typed: string;
+}
+
+/// The usage ceilings changed of the accounts the page lists, in the order of the accounts and of each one's windows;
+/// none before the accounts are read.
+export function ceilingChanges(draft: Draft, accounts: AccountsPage | null): CeilingChange[] {
+  if (accounts === null) return [];
+  return accounts.accounts.flatMap((a) =>
+    ceilingWindows(a, draft).flatMap((window) => {
+      const key = ceilingKey(a, window);
+      const typed = draft[key];
+      const saved = savedCeiling(a, window);
+      return typed === undefined || typed === saved ? [] : [{ key, account: a.name, window, saved, typed }];
+    }),
+  );
+}
+
+/// Of a draft, the ceilings still changed against the accounts as the engine holds them now: a ceiling of an account
+/// the page no longer lists, or whose value is now the one saved, is no longer a change. Before the accounts are read,
+/// every ceiling typed stays.
+export function ceilingsStillChanged(draft: Draft, accounts: AccountsPage | null): Draft {
+  if (accounts === null) return draft;
+  const changed = new Set(ceilingChanges(draft, accounts).map((c) => c.key));
+  return Object.fromEntries(Object.entries(draft).filter(([key]) => !isCeilingKey(key) || changed.has(key)));
+}
+
+/// The changes not saved that the ceilings changed are: each named by its account and window, from the ceiling saved to
+/// the one typed, `none` where there is none, and taken by the engine once it is saved.
+export function ceilingPendings(changes: CeilingChange[]): Pending[] {
+  const said = (text: string) => (text.trim() === '' ? SETTINGS_ACCOUNT_WORDS.noCeiling : `${text.trim()}%`);
+  return changes.map((c) => ({
+    key: c.key,
+    label: SETTINGS_ACCOUNT_WORDS.ceilingName(c.account, c.window),
+    from: said(c.saved),
+    to: said(c.typed),
+    when: 'saved',
+  }));
+}
+
+/// What is wrong with the ceilings typed, one line for each: a ceiling that is no percentage from 0 to 100.
+export function ceilingProblems(changes: CeilingChange[]): string[] {
+  return changes
+    .filter((c) => ceilingPercent(c.typed) === undefined)
+    .map((c) => SETTINGS_ACCOUNT_WORDS.ceilingWrong(c.account, c.window));
 }
