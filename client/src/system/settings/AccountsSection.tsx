@@ -1,13 +1,12 @@
-// The Accounts section of the Settings view: the accounts the agents run under, as the engine holds them, which the owner
-// takes, adds and removes here, and the account takes the engine made and the owner made. They are the engine's own
-// state, which takes a change at once: no change of an account is saved with the page.
+// The Accounts section of the Settings view: the accounts the agents run under, as the engine holds them, which the
+// owner takes, adds and removes here, and the account takes the engine made and the owner made. They are the engine's
+// own state, which takes a change at once, but for an account's usage ceilings: what is typed of them is in the page's
+// draft, listed in the bar at the foot of the view and saved with the page, which gives each to the engine.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import { read as readDraft, write as writeDraft } from '../../kept';
 import { AsOf, Button, Coded, Meter, Switch } from '../../parts';
 import { useRunouts } from '../../runouts';
-import { useChanges, useReading } from '../../works/source';
 import { useNow } from '../../works/marks';
 import { clock, duration, fullTime, SETTINGS_ACCOUNT_WORDS as WORDS, usageWindowName } from '../../works/words';
 import {
@@ -19,7 +18,8 @@ import {
   useSystemSource,
 } from '../api';
 import { ViewTable } from '../parts';
-import { message } from './model';
+import { Problems } from './KeyTable';
+import { ceilingKey, ceilingPercent, ceilingWindows, type Draft, message, savedCeiling } from './model';
 
 type Account = AccountsPage['accounts'][number];
 const shareNumber = new Intl.NumberFormat('en', { maximumSignificantDigits: 15, useGrouping: false });
@@ -46,9 +46,10 @@ const WEEK = 7 * DAY;
 /// From how long before its token ends a row says so.
 const ENDING = 30 * DAY;
 
-/// The room each column of the accounts takes: the button, the name, the program, what is used, when it resets, whether
-/// the engine may take it at a limit, the usage ceilings, and Remove.
-const SHARES = [7, 12, 8, 16, 17, 12, 11, 17];
+/// The room each column of the accounts takes: the button, the name, the program, what is used (room for the share, the
+/// mark that it runs out and when it was read), the usage ceilings (a short box each), when it resets, whether the
+/// engine may take it at a limit, and Remove (room for its question).
+const SHARES = [7, 11, 6, 25, 8, 17, 10, 16];
 
 /// The room each column of the moves takes: when, from and to, why.
 const MOVE_SHARES = [22, 30, 48];
@@ -76,21 +77,30 @@ const weekOf = (a: Account): UsageWindow | undefined => a.usage.windows.find((w)
 const warned = (w: UsageWindow): boolean => !w.allowed && !w.refused;
 
 /// The accounts the agents run under, as the engine holds them, of every program, in a table: the button at its left
-/// (the one in use is marked and cannot be pressed; another is taken at once, with no question, unless it is at its
-/// limit), its name, its program, how much of its week is used and when that resets, whether the engine may take it at a
-/// usage limit (a switch, On or Off, that acts as it is pressed), and Remove, asked once beside it.
-/// Under the table, Add account opens a row of its own in it: the account is added for the program the owner picks, by
-/// its name and its token, which the engine checks with that program before it keeps it; how to get a token is said in
-/// the words of the picked program, each command in them to copy; and where the program has accounts that are a login, the
-/// command that signs it in under the name typed, and a button that adds the account once it is signed in. The name box
-/// keeps what was typed through a reload; the token box keeps nothing. Under that, a fold that holds every account taken
-/// in the last seven days, who took it, and why the engine did, and the switch that lets the engine move to another
-/// account at a usage limit. As the view opens, the engine looks under the accounts it has not heard of lately, and the
-/// view reads the accounts again each time the engine says they changed.
-export function Accounts() {
+/// (the one in use is marked and cannot be pressed; another is taken at once, with no question, even at its limit), its
+/// name, its program, how much of its week is used, its usage ceilings, each a box typed in and saved with the page,
+/// when its week resets, whether the engine may take it at a usage limit (a switch, On or Off, that acts as it is
+/// pressed), and Remove, asked once beside it. Under the table, what is wrong with a ceiling typed, and Add account,
+/// which opens a row of its own in it: the account is added for the program the owner picks, by its name and its token,
+/// which the engine checks with that program before it keeps it; how to get a token is said in the words of the picked
+/// program, each command in them to copy; and where the program has accounts that are a login, the command that signs
+/// it in under the name typed, and a button that adds the account once it is signed in. The name box keeps what was
+/// typed through a reload; the token box keeps nothing. Under that, a fold that holds every account taken in the last
+/// seven days, who took it, and why the engine did, and the switch that lets the engine move to another account at a
+/// usage limit. As the view opens, the engine looks under the accounts it has not heard of lately; the view reads the
+/// accounts, again each time the engine says they changed, and gives them here with the draft.
+export function Accounts({ reading, drafts, problems, onCeiling }: {
+  /// The accounts as the view read them, why its latest read failed, and how it reads them again.
+  reading: { value: AccountsPage | null; failed: string | null; read: () => void };
+  /// What the owner typed and did not save, of which the section reads the usage ceilings.
+  drafts: Draft;
+  /// What is wrong with the ceilings typed, one line for each.
+  problems: string[];
+  /// Types an account's ceiling, by its key in the draft.
+  onCeiling: (key: string, typed: string) => void;
+}) {
   const source = useSystemSource();
-  const load = useCallback(() => source.loadAccounts(), [source]);
-  const { value: page, failed, read } = useReading(load);
+  const { value: page, failed, read } = reading;
   // A look spends a short request under each account not heard of lately; reading the accounts spends nothing. A
   // refused look is said, so that usage not looked at is not taken for the latest.
   const [lookRefused, setLookRefused] = useState<string | null>(null);
@@ -101,9 +111,6 @@ export function Accounts() {
       (e: unknown) => setLookRefused(message(e)),
     );
   }, [source]);
-  useChanges((changed) => {
-    if (changed.accounts) read();
-  }, read);
   // The account whose removal is asked, and what is on its way: an act on an account, by its name.
   const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState<AccountAsked | null>(null);
@@ -229,9 +236,9 @@ export function Accounts() {
           WORDS.accountHead,
           WORDS.programLabel,
           WORDS.usedHead,
+          WORDS.ceilingHead,
           WORDS.resetsHead,
           { head: WORDS.openHead, title: WORDS.openTitle },
-          '',
           '',
         ]}
         shares={SHARES}
@@ -252,12 +259,8 @@ export function Accounts() {
                 words: open ? WORDS.openSaid(a.name) : WORDS.closedSaid(a.name),
               }))
             }
-            onCeiling={(window, percent, saved) =>
-              ask({ kind: 'setUsageCeiling', name: a.name, window, percent }, () => {
-                saved();
-                return { ok: true, words: percent === null ? WORDS.ceilingCleared(window) : WORDS.ceilingSaved(window, percent) };
-              })
-            }
+            drafts={drafts}
+            onCeiling={onCeiling}
             onAsk={(yes) => setAsking(yes ? a.name : null)}
             onRemove={() =>
               ask({ kind: 'remove', name: a.name }, (answer) =>
@@ -322,6 +325,7 @@ export function Accounts() {
           </tr>
         )}
       </ViewTable>
+      <Problems list={problems} />
       <div className="accounts-after">
         <Button disabled={adding} title={adding ? WORDS.formOpen : WORDS.addTitle} onClick={() => setAdding(true)}>
           {WORDS.addAccount}
@@ -449,25 +453,26 @@ function MoveRow({ move: m }: { move: AccountMove }) {
   );
 }
 
-/// An account's row: the button, which marks the account in use and cannot be pressed, and takes another at once, unless
-/// that is at its limit, which the button says on pointing; its name, with when it was added and until when its token
-/// lasts on pointing, and in the look of a warning from a month before the token ends, that it does; its program;
-/// how much of its week is used and when that resets; whether it is open to moves, a switch that acts as it is pressed,
-/// and says on pointing, while the engine is to move to no account, that it takes effect once it is; and Remove, which
-/// the account in use has none of.
-function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk, onRemove, onCeiling }: {
+/// An account's row: the button, which marks the account in use and cannot be pressed, and takes another at once, even
+/// one at its limit, which the button says on pointing with what taking it does; its name, with when it was added and
+/// until when its token lasts on pointing, and in the look of a warning from a month before the token ends, that it
+/// does; its program; how much of its week is used; its usage ceilings; when its week resets; whether it is open to
+/// moves, a switch that acts as it is pressed, and says on pointing, while the engine is to move to no account, that it
+/// takes effect once it is; and Remove, which the account in use has none of. A row with a ceiling not saved has the
+/// bar of what is not saved at the left of its first cell.
+function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen, onAsk, onRemove, onCeiling }: {
   account: Account;
   page: AccountsPage;
   now: number;
   asking: boolean;
   busy: boolean;
+  drafts: Draft;
   onUse: () => void;
   onOpen: (open: boolean) => void;
   onAsk: (yes: boolean) => void;
   onRemove: () => void;
-  onCeiling: (window: string, percent: number | null, saved: () => void) => void;
+  onCeiling: (key: string, typed: string) => void;
 }) {
-  const [showCeilings, setShowCeilings] = useState(false);
   const left = a.lasts === null ? null : a.lasts - now;
   const ending = left !== null && left <= ENDING;
   const facts = page.programs.find((p) => p.name === a.program);
@@ -476,34 +481,32 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
   const reported = facts === undefined ? true : a.login ? facts.usageByLogin : facts.usageByToken;
   const busyWhy = busy ? WORDS.busy : undefined;
   const mine = page.inUse === a.name;
-  const useTitle = WORDS.useTitle(a.name);
-  // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
-  const useHint = busyWhy ?? page.closed ?? useTitle;
   const limitedUntil = a.limited?.resets == null ? null : clock(a.limited.resets);
   const limitedWhy = a.limited?.ceiling;
   const limitHint = limitedWhy === undefined ? WORDS.limitedUntil(limitedUntil)
     : WORDS.leftAtCeiling(a.name, limitedWhy.window, limitedWhy.percent, limitedUntil);
-  // default: an account with no saved ceilings adds no windows to the list reported by its service.
-  const windowNames = new Set([...a.usage.windows.map((w) => w.name), ...(a.ceilings ?? []).map((c) => c.window)]);
+  // An account at its limit can be taken all the same: a service may reset early or be given more, and taking the
+  // account is how the owner finds out, as the engine looks under it at once.
+  const useTitle = a.limited === null ? WORDS.useTitle(a.name) : WORDS.useAtLimit(limitHint);
+  // default: `busyWhy` and `closed` are the hint of a button: with none, the button says what it does.
+  const useHint = busyWhy ?? page.closed ?? useTitle;
+  // A ceiling's reading the engine says holds no longer is no reading: its window's share and reset are not known.
   const windows = a.usage.windows.map((window) => {
     const until = a.ceilings?.find((ceiling) => ceiling.window === window.name)?.readingValidUntil;
     return until !== undefined && until <= now ? { ...window, utilization: null, resets: null } : window;
   });
   const current = { ...a, usage: { ...a.usage, windows } };
+  const ceilings = ceilingWindows(a, drafts);
+  const unsaved = ceilings.some((window) => drafts[ceilingKey(a, window)] !== undefined);
   return (
-    <>
     <tr>
-      <td>
+      <td className={unsaved ? 'unsaved-row' : undefined}>
         {mine ? (
           <Button taken disabled title={a.limited === null ? WORDS.runsUnder(a.name) : limitHint}>
             {WORDS.inUse}
           </Button>
         ) : (
-          <Button
-            disabled={busy || page.closed !== null || a.limited !== null}
-            title={a.limited !== null ? limitHint : useHint}
-            onClick={onUse}
-          >
+          <Button disabled={busy || page.closed !== null} title={useHint} onClick={onUse}>
             {WORDS.use}
           </Button>
         )}
@@ -530,6 +533,19 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
         {a.program}
       </td>
       <UsedCell account={current} now={now} reported={reported} />
+      <td>
+        {ceilings.map((window) => (
+          <CeilingBox
+            key={window}
+            account={a}
+            window={window}
+            named={ceilings.length > 1}
+            // default: a ceiling with nothing typed of it has no draft, and its box shows the one saved.
+            typed={drafts[ceilingKey(a, window)] ?? null}
+            onCeiling={(typed) => onCeiling(ceilingKey(a, window), typed)}
+          />
+        ))}
+      </td>
       <ResetsCell account={current} now={now} />
       <td>
         <Switch<'on' | 'off'>
@@ -543,13 +559,6 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
             { value: 'off', name: WORDS.off, title: moveTitle(WORDS.closed(a.name), page.movingOn) },
           ]}
         />
-      </td>
-      <td className="account-ceilings">
-        {windowNames.size !== 0 && (
-          <Button taken={showCeilings} title={WORDS.ceilingsTitle(a.name)} onClick={() => setShowCeilings(!showCeilings)}>
-            {WORDS.ceilings}
-          </Button>
-        )}
       </td>
       <td className="account-end">
         {mine ? null : asking ? (
@@ -578,63 +587,39 @@ function AccountRow({ account: a, page, now, asking, busy, onUse, onOpen, onAsk,
         )}
       </td>
     </tr>
-    {showCeilings && [...windowNames].map((name) => (
-      <CeilingRow key={name} account={current} name={name} busy={busy} onCeiling={onCeiling} />
-    ))}
-    </>
   );
 }
 
-function CeilingRow({ account, name, busy, onCeiling }: {
+/// One usage ceiling of an account, always in view in its row: a box that holds the percentage saved, or what was typed
+/// and not saved, in the fill of what is not saved; empty, with `none` in it, where no ceiling is set; and `%` after
+/// it. Where the account has more than one window, the window's name stands before it. A box that holds no percentage
+/// from 0 to 100 is marked wrong and says so on pointing; else it says which ceiling it is and what it does.
+function CeilingBox({ account, window, named, typed, onCeiling }: {
   account: Account;
-  name: string;
-  busy: boolean;
-  onCeiling: (window: string, percent: number | null, saved: () => void) => void;
+  window: string;
+  named: boolean;
+  /// What was typed of it and not saved; none where nothing was.
+  typed: string | null;
+  onCeiling: (typed: string) => void;
 }) {
-  const window = account.usage.windows.find((w) => w.name === name);
-  const saved = account.ceilings?.find((c) => c.window === name)?.percent;
-  const key = `settings-ceiling:${account.name}:${account.added}:${name}`;
-  const [draft, setDraft] = useState(() => readDraft(key));
-  // default: a window without a draft shows the saved value, or an empty field where no ceiling is set.
-  const value = draft ?? (saved === undefined ? '' : String(saved));
-  const percent = Number(value);
-  const valid = value.trim() !== '' && Number.isFinite(percent) && percent >= 0 && percent <= 100;
-  const accepted = () => {
-    setDraft(null);
-    writeDraft(key, null);
-  };
-  const typeCeiling = (typed: string) => {
-    setDraft(typed);
-    writeDraft(key, typed);
-  };
-  const label = WORDS.ceilingLabel(account.name, name);
-  const why = busy ? WORDS.busy : !valid ? WORDS.ceilingRange : percent === saved ? WORDS.ceilingUnchanged : label;
-  const error = account.usage.notRead === null ? account.usage.failed : account.usage.notRead;
+  // default: a ceiling with nothing typed of it shows the one saved, empty where none is.
+  const value = typed ?? savedCeiling(account, window);
+  const wrong = ceilingPercent(value) === undefined;
   return (
-    <tr className="account-form account-ceiling-row">
-      <td />
-      <td colSpan={7}>
-        <div className="account-ceiling-controls">
-          <label>
-            {usageWindowName(name)}{' '}
-            <input className="field mono" type="number" min={0} max={100} step="any" value={value}
-              aria-label={label} title={WORDS.ceilingRange} disabled={busy}
-              onChange={(e) => typeCeiling(e.target.value)} />{' %'}
-          </label>
-          <Button disabled={busy || !valid || percent === saved} title={why}
-            onClick={() => onCeiling(name, percent, accepted)}>{WORDS.saveCeiling}</Button>
-          {saved !== undefined && <Button disabled={busy} title={busy ? WORDS.busy : WORDS.clearCeilingTitle(name)}
-            onClick={() => onCeiling(name, null, accepted)}>{WORDS.clearCeiling}</Button>}
-          {window?.utilization == null ? (
-            <span className="muted" title={error === null ? undefined : WORDS.lookFailed(error)}>{WORDS.ceilingUnavailable}</span>
-          ) : !window.lapses ? (
-            <span className="muted">{WORDS.shareUsed(shareNumber.format(window.utilization * 100))}
-              {window.resets !== null && <> · {WORDS.resetSaid(fullTime(window.resets))}</>}
-            </span>
-          ) : null}
-        </div>
-      </td>
-    </tr>
+    <span className="account-ceiling">
+      {named && <span className="muted">{usageWindowName(window)} </span>}
+      <input
+        className={typed === null ? 'field mono' : 'field mono unsaved'}
+        inputMode="decimal"
+        aria-label={WORDS.ceilingLabel(account.name, window)}
+        aria-invalid={wrong}
+        title={wrong ? WORDS.ceilingRange : WORDS.ceilingTitle(account.name, window)}
+        placeholder={WORDS.noCeiling}
+        value={value}
+        onChange={(e) => onCeiling(e.target.value)}
+      />
+      {' %'}
+    </span>
   );
 }
 
@@ -644,12 +629,13 @@ function moveTitle(says: string, moving: boolean): string {
   return moving ? says : `${says}. ${WORDS.openIdle}`;
 }
 
-/// How much of the account's week is used: a bar and the share, in red where the account is at its limit, and, where the
-/// items the page reads say the week runs out before it resets at the pace of this cycle, a mark in the warning colour
-/// that says why on pointing; and where the service named no week, what is known instead, in words, never an empty bar:
-/// that a look is under way, or that none was seen or the program reports none, or that the account is at its limit. A
-/// look that failed says so, and why on pointing. On pointing, every window the service named, and what a warning's look
-/// means. Last, where the service named windows, when the engine took that reading, which gives way first as the column
+/// How much of the account's week is used: a bar and the share, in red where the account is at its limit, with a line
+/// on the bar at the week's ceiling where one is saved, which the bar says on pointing, and, where the items the page
+/// reads say the week runs out before it resets at the pace of this cycle, a mark in the warning colour that says why
+/// on pointing; and where the service named no week, what is known instead, in words, never an empty bar: that a look
+/// is under way, or that none was seen or the program reports none, or that the account is at its limit. A look that
+/// failed says so, and why on pointing. On pointing, every window the service named, and what a warning's look means.
+/// Last, where the service named windows, when the engine took that reading, which gives way first as the column
 /// narrows.
 function UsedCell({ account: a, now, reported }: { account: Account; now: number; reported: boolean }) {
   const week = weekOf(a);
@@ -659,6 +645,7 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
   // default: a week whose share the service did not say has no share used, and the cell says so in words, never as an empty bar.
   const used = week?.utilization ?? null;
   const percent = used === null ? null : shareNumber.format(used * 100);
+  const ceiling = week === undefined ? undefined : a.ceilings?.find((c) => c.window === week.name)?.percent;
   const limited = a.limited !== null;
   const lines = a.usage.windows.map((w) => {
     const share = w.utilization === null ? '' : ` ${shareNumber.format(w.utilization * 100)}%`;
@@ -678,7 +665,12 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
     <td title={title === '' ? undefined : title}>
       {week !== undefined && percent !== null && used !== null ? (
         <>
-          <Meter share={used} tone={limited ? 'red' : 'neutral'} label={WORDS.weekUsed(percent)} />
+          <Meter
+            share={used}
+            tone={limited ? 'red' : 'neutral'}
+            label={ceiling === undefined ? WORDS.weekUsed(percent) : WORDS.weekUsedCeiling(percent, ceiling)}
+            mark={ceiling === undefined ? undefined : ceiling / 100}
+          />
           <span className={warned(week) ? 'mono num warn-text' : 'mono num'}>{percent}%</span>
           {runsOut !== undefined && (
             <span

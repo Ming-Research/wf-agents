@@ -140,14 +140,22 @@ function manyProjects(count: number): ProjectSettings[] {
 }
 
 describe('the Settings view', () => {
-  it('sets, edits, and clears a weekly usage ceiling beside the measured account usage', async () => {
+  // A ceiling is set, changed and cleared as any field of the view is: typed into its box in the account's row, listed
+  // in the bar at the foot from the one saved to the one typed, and given to the engine by Save; the ceiling saved then
+  // stands in the box and on the bar of the week without a press, and the share used and its reset stay as the engine
+  // measured them. Only a browser lays out the box and the line on the bar, and computes the marks of a box not saved
+  // and of a wrong one. Fails where typing sends anything, Save sends another ceiling or none, the ceiling saved is not
+  // in view, a wrong value can be saved, or the box or the line stands outside its cell or its bar.
+  it('sets, edits, and clears a weekly usage ceiling in its box beside the measured account usage, with Save', async () => {
     let percent: number | null = null;
     const changes: AccountAsked[] = [];
     const view = await drawn(1024, fixtureSettings(), [], {
       loadAccounts: async () => {
         const accounts = fixtureAccounts();
         const work = accounts.accounts[0];
-        work.usage.windows.find((window) => window.name === 'seven_day')!.utilization = 0.8999;
+        // The account reports its week alone, as every account does now.
+        work.usage.windows = work.usage.windows.filter((window) => window.name === 'seven_day');
+        work.usage.windows[0].utilization = 0.8999;
         if (percent !== null) work.ceilings = [{ window: 'seven_day', percent }];
         return accounts;
       },
@@ -157,43 +165,63 @@ describe('the Settings view', () => {
         return { atLimit: false, resets: null, notLetGo: null };
       },
     });
-    const opener = () => view.querySelector<HTMLButtonElement>('button[title="Set or clear the usage ceilings for work"]');
-    await expect.poll(opener, { interval: 5 }).not.toBeNull();
-    const control = opener()!;
-    control.scrollIntoView({ block: 'nearest' });
-    const room = control.closest('td')!.getBoundingClientRect();
-    const at = control.getBoundingClientRect();
-    expect(at.width).toBeGreaterThan(0);
-    expect(at.left).toBeGreaterThanOrEqual(room.left - 0.5);
-    expect(at.right).toBeLessThanOrEqual(room.right + 0.5);
-    expect(control.contains(document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2))).toBe(true);
-    flushSync(() => control.click());
-
-    const input = boxOf<HTMLInputElement>(view, 'work weekly ceiling in percent');
-    const editor = input.closest('tr')!;
-    const save = editor.querySelector<HTMLButtonElement>('button')!;
-    const clear = () => editor.querySelector<HTMLButtonElement>('button[title="Remove the weekly ceiling"]');
-    const account = control.closest('tr')!;
-    const reset = account.children[4].getAttribute('title');
+    const box = () => boxOf<HTMLInputElement>(view, 'work weekly ceiling in percent');
+    await expect.poll(box, { interval: 5 }).not.toBeNull();
+    const account = box().closest('tr')!;
+    const dock = () => view.querySelector<HTMLElement>('section.dock');
+    const press = (text: string) =>
+      flushSync(() => [...dock()!.querySelectorAll('button')].find((b) => b.textContent === text)!.click());
+    const listed = () =>
+      [...dock()!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
+    // The one box of the week, with no name before it and `%` after it, stands whole inside its cell.
+    box().scrollIntoView({ block: 'nearest' });
+    const cell = box().closest('td')!;
+    expect(cell.textContent).toBe(' %');
+    const room = cell.getBoundingClientRect();
+    const whole = box().closest('.account-ceiling')!.getBoundingClientRect();
+    expect(whole.width).toBeGreaterThan(0);
+    expect(whole.left).toBeGreaterThanOrEqual(room.left - 0.5);
+    expect(whole.right).toBeLessThanOrEqual(room.right + 0.5);
+    expect([box().value, box().placeholder]).toEqual(['', 'none']);
+    const reset = account.children[5].getAttribute('title');
     expect(reset).toMatch(/^Resets /);
-    expect(input.value).toBe('');
-    for (const value of ['90', '92']) {
-      flushSync(() => typed(input, value));
-      expect(save.disabled).toBe(false);
-      flushSync(() => save.click());
-      await expect.poll(() => [input.value, clear()?.disabled, save.disabled], { interval: 5 }).toEqual([value, false, true]);
+    for (const [value, from, to] of [['90', 'none', '90%'], ['92', '90%', '92%'], ['', '92%', 'none']]) {
+      flushSync(() => typed(box(), value));
+      // Typed, the ceiling is a change not saved: listed in the bar, the box in the fill of what is not saved, and
+      // nothing sent.
+      expect(getComputedStyle(box()).backgroundColor).toBe(computed('background-color', 'var(--unsaved)'));
+      press('Show changes');
+      expect(listed()).toEqual([['work weekly ceiling', `${from} → ${to}`, 'when saved', 'Undo']]);
+      expect(changes.length).toBe(value === '90' ? 0 : value === '92' ? 1 : 2);
+      press('Save');
+      await expect.poll(() => [box().value, dock()], { interval: 5 }).toEqual([value, null]);
     }
-    flushSync(() => clear()!.click());
-    await expect.poll(() => [input.value, clear()], { interval: 5 }).toEqual(['', null]);
-    expect(changes).toEqual([90, 92, null].map((percent) => ({ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent })));
+    expect(changes).toEqual(
+      [90, 92, null].map((percent) => ({ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent })),
+    );
+    // A value that is no percentage from 0 to 100 has the red edge of a wrong value, and holds Save back.
+    flushSync(() => typed(box(), '101'));
+    expect(getComputedStyle(box()).borderTopColor).toBe(computed('color', 'var(--red)'));
+    const save = [...dock()!.querySelectorAll('button')].find((b) => b.textContent === 'Save')!;
+    expect([save.disabled, save.title]).toEqual([true, 'A value is not one the key may have']);
+    // Saved again, the ceiling stands on the bar of the week as a line at its share, inside the track.
+    flushSync(() => typed(box(), '90'));
+    press('Save');
+    await expect.poll(() => account.querySelector('.meter-mark'), { interval: 5 }).not.toBeNull();
+    const track = account.children[3].querySelector('[role="meter"]')!.getBoundingClientRect();
+    const line = account.querySelector('.meter-mark')!.getBoundingClientRect();
+    expect(line.width).toBeGreaterThan(0);
+    expect(line.left).toBeGreaterThanOrEqual(track.left);
+    expect(line.right).toBeLessThanOrEqual(track.right);
+    expect((line.left - track.left) / track.width).toBeCloseTo(0.9, 1);
     expect(account.children[3].querySelector('.num')?.textContent).toBe('89.99%');
-    expect(account.children[4].getAttribute('title')).toBe(reset);
+    expect(account.children[5].getAttribute('title')).toBe(reset);
   });
 
   it('has its five sections in order, the accounts saying that they take effect at once', async () => {
     const page = await drawn(1280);
     expect([...page.querySelectorAll('h3.panel-part-label')].map((h) => h.textContent)).toEqual([
-      'Accounts take effect at once, not saved with the page',
+      'Accounts take effect at once; their ceilings are saved with the page',
       'Levels',
       'Running',
       'Projects',
@@ -211,7 +239,7 @@ describe('the Settings view', () => {
     const heights = rows.map((r) => r.getBoundingClientRect().height);
     expect(Math.max(...heights) - Math.min(...heights), `row heights ${heights.join(', ')}`).toBeLessThanOrEqual(1);
     for (const row of rows) {
-      const cell = row.children[5] as HTMLElement;
+      const cell = row.children[6] as HTMLElement;
       const mark = cell.querySelector<HTMLElement>('.switch')!;
       const room = cell.getBoundingClientRect();
       const at = mark.getBoundingClientRect();

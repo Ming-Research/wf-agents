@@ -29,7 +29,7 @@ describe('the Settings view', () => {
     const page = draw(settingsSource().source);
     await settle();
     expect(labels(page)).toEqual([
-      'Accounts take effect at once, not saved with the page',
+      'Accounts take effect at once; their ceilings are saved with the page',
       'Levels',
       'Running',
       'Projects',
@@ -51,7 +51,7 @@ describe('the Settings view', () => {
     expect(boxes('Projects')).toContain('projects.wf-agents.repo');
     expect(boxes('Projects')).not.toContain('projects.wf-agents.slots');
     expect(part(page, 'Others').querySelector('[data-key="owner.language"]')).not.toBeNull();
-    expect(part(page, 'Accounts take effect at once, not saved with the page').querySelector('table[aria-label="The accounts"]')).not.toBeNull();
+    expect(part(page, 'Accounts take effect at once; their ceilings are saved with the page').querySelector('table[aria-label="The accounts"]')).not.toBeNull();
   });
 
   it('writes the settings file’s path, and that git keeps it committed, or that changes in it are not committed', async () => {

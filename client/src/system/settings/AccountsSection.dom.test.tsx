@@ -5,7 +5,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AccountDone, AccountMove, AccountUsage, AccountsPage } from '../api';
-import { fixtureAccounts } from '../fixtures';
+import { fixtureAccounts, fixtureSettings } from '../fixtures';
 import {
   DONE,
   accountBox,
@@ -14,7 +14,10 @@ import {
   button,
   buttons,
   cleanUp,
+  dock,
+  dockButton,
   draw,
+  save,
   settingsSource,
   settle,
   storedText,
@@ -60,7 +63,7 @@ describe("the Settings view's accounts", () => {
     await settle();
     const rows = accountRows(page);
     const heads = [...page.querySelectorAll('table[aria-label="The accounts"] thead th')].map((h) => h.textContent);
-    expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Resets', 'Open to moves', '', '']);
+    expect(heads).toEqual(['', 'Account', 'Program', 'Used this week', 'Ceiling', 'Resets', 'Open to moves', '']);
     expect(rows.map((r) => cell(r, 1).querySelector('.mono')?.textContent)).toEqual(['work', 'home', 'old']);
     expect(rows.map((r) => cell(r, 2).textContent)).toEqual(['claude', 'claude', 'claude']);
     // The account in use is a button that says so and cannot be pressed; the others say Use.
@@ -84,7 +87,7 @@ describe("the Settings view's accounts", () => {
       expect.stringMatching(/^seven_day 67% · resets in (4d 0h|3d 23h) \(\d\d-\d\d \d\d:\d\d\)$/),
     ]);
     // Resets: a bar of the share of the week left, in the accent, how long and when.
-    const resets = cell(rows[0], 4);
+    const resets = cell(rows[0], 5);
     expect(resets.querySelector('.num')?.textContent).toMatch(/^(4d 0h|3d 23h)$/);
     expect(resets.querySelector('.mono')?.textContent).toMatch(/^\d\d-\d\d \d\d:\d\d$/);
     const left = resets.querySelector('[role="meter"]') as HTMLElement;
@@ -93,7 +96,7 @@ describe("the Settings view's accounts", () => {
     // An account the service said nothing of says so, with no bar.
     expect(cell(rows[2], 3).textContent).toBe('not seen');
     expect(cell(rows[2], 3).querySelector('[role="meter"]')).toBeNull();
-    expect(cell(rows[2], 4).textContent).toBe('—');
+    expect(cell(rows[2], 5).textContent).toBe('—');
     // The token added 350 days ago ends within a month: its row says so, in the look of a warning.
     expect(cell(rows[2], 1).querySelector('.warn-text')?.textContent).toMatch(/^ · its token ends in (15d 0h|14d 23h)$/);
     expect(cell(rows[0], 1).querySelector('.warn-text')).toBeNull();
@@ -101,47 +104,197 @@ describe("the Settings view's accounts", () => {
     // Nothing of when the service said it, and no line that says no account is in use.
     expect(page.textContent).not.toContain('Said by the service');
     expect(page.textContent).not.toContain('No account is');
-    // Remove: none on the row of the account in use.
-    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use', 'On', 'Off', 'Ceilings']);
-    expect(buttons(rows[1] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Ceilings', 'Remove']);
+    // Remove: none on the row of the account in use. A ceiling is set in its box, with no button of its own.
+    expect(buttons(rows[0] as HTMLElement)).toEqual(['In use', 'On', 'Off']);
+    expect(buttons(rows[1] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
     expect(buttons(rows[2] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
   });
 
-  it('keeps a saved ceiling editable when its current reading is unavailable', async () => {
+  // Each ceiling stands in its account's row without a press: a box with the percentage saved, or empty with `none` in
+  // it where none is set, and `%` after it, the window's name before each box only where the account has more than one;
+  // a reading that is unavailable hides no ceiling. Fails where a ceiling is shown only on a press, where an unread
+  // usage hides it, or where a window is named while it is the only one.
+  it("shows each ceiling saved in its account's row, in a box, the window named only where there are more", async () => {
     const s = settingsSource();
-    const [work, ...others] = s.accounts.accounts;
+    const base = fixtureAccounts();
+    const [work, home, old] = base.accounts;
     s.accounts = {
-      ...s.accounts,
-      accounts: [{
-        ...work,
-        usage: { ...quiet, notRead: 'The app-server gave no answer' },
-        ceilings: [{ window: 'seven_day', percent: 90 }],
-      }, ...others],
+      ...base,
+      accounts: [
+        { ...work, ceilings: [{ window: 'five_hour', percent: 50 }] },
+        home,
+        {
+          ...old,
+          usage: { ...quiet, notRead: 'The app-server gave no answer' },
+          ceilings: [{ window: 'seven_day', percent: 90 }],
+        },
+      ],
     };
+    const page = draw(s.source, s.works);
+    await settle();
+    const rows = accountRows(page);
+    const ceilings = (row: Element) => [...cell(row, 4).querySelectorAll('input')].map((b) => [b.value, b.placeholder]);
+    const names = (row: Element) => [...cell(row, 4).querySelectorAll('.muted')].map((n) => n.textContent);
+    // `work` reports two windows: each box is named, and the weekly one, with no ceiling, is empty.
+    expect(ceilings(rows[0])).toEqual([['50', 'none'], ['', 'none']]);
+    expect(names(rows[0])).toEqual(['five-hour ', 'weekly ']);
+    // `home` reports its week alone, with no ceiling; `old`'s usage was not read, and its weekly ceiling stands all the
+    // same.
+    expect(ceilings(rows[1])).toEqual([['', 'none']]);
+    expect(cell(rows[1], 4).textContent).toBe(' %');
+    expect(ceilings(rows[2])).toEqual([['90', 'none']]);
+    expect(names(rows[2])).toEqual([]);
+    const ninety = box(page, 'old weekly ceiling in percent');
+    expect(ninety.title).toBe(
+      'old weekly ceiling in percent: from this share of the window used, the engine starts no new round under old. ' +
+        'Empty for none; saved with the page.',
+    );
+    expect([ninety.getAttribute('aria-invalid'), ninety.classList.contains('unsaved')]).toEqual(['false', false]);
+    expect(dock(page)).toBeNull();
+  });
+
+  // A ceiling typed is a change not saved, like a key of the file: nothing is sent as it is typed, the bar lists it
+  // from the ceiling saved to the one typed, its box and row are marked, Undo takes it back, a value that is no
+  // percentage from 0 to 100 holds Save back and says why under the table, and Save gives the engine the ceiling, an
+  // empty box clearing it, writes nothing into the file and reads the accounts again. Fails where typing sends
+  // anything, where a wrong value can be saved, or where a save sends no ceiling, the wrong one, or writes the file.
+  it('lists a ceiling typed in the bar as a change not saved, and Save gives it to the engine, an empty box clearing it', async () => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    const [work, ...others] = base.accounts;
+    s.accounts = { ...base, accounts: [{ ...work, ceilings: [{ window: 'seven_day', percent: 90 }] }, ...others] };
     s.answer = async (asked) => {
-      if (asked.kind !== 'setUsageCeiling') throw new Error('expected a ceiling edit');
-      s.accounts = { ...s.accounts, accounts: [{ ...s.accounts.accounts[0], ceilings: [] }, ...others] };
+      if (asked.kind !== 'setUsageCeiling') throw new Error('expected a ceiling');
+      const ceilings = asked.percent === null ? [] : [{ window: asked.window, percent: asked.percent }];
+      const accounts = s.accounts.accounts.map((a) => (a.name === asked.name ? { ...a, ceilings } : a));
+      s.accounts = { ...s.accounts, accounts };
       return DONE;
     };
     const page = draw(s.source, s.works);
     await settle();
-    const row = accountRows(page)[0];
-    act(() => button(row, 'Ceilings').click());
-    const input = box(page, 'work weekly ceiling in percent');
-    const editor = input.closest('tr')!;
-    expect(input.value).toBe('90');
-    expect(editor.querySelector('.muted')?.textContent).toBe('Current usage unavailable');
-    expect(editor.querySelector('.muted')?.getAttribute('title')).toBe('The latest look under it failed: The app-server gave no answer');
-
-    act(() => button(editor, 'Clear ceiling').click());
+    const weekly = () => box(page, 'work weekly ceiling in percent');
+    const listed = () =>
+      [...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
+    type(weekly(), '92');
+    expect(s.asked).toEqual([]);
+    const says = dock(page)!.querySelector('.dock-says')?.textContent;
+    expect(says).toBe('1 change not saved · all take effect when saved');
+    act(() => dockButton(page, 'Show changes').click());
+    expect(listed()).toEqual([['work weekly ceiling', '90% → 92%', 'when saved', 'Undo']]);
+    expect(weekly().classList.contains('unsaved')).toBe(true);
+    expect(cell(accountRows(page)[0], 0).classList.contains('unsaved-row')).toBe(true);
+    // Undo takes it back to the ceiling saved.
+    act(() => dock(page)!.querySelector<HTMLButtonElement>('tbody button')!.click());
+    expect(weekly().value).toBe('90');
+    expect(dock(page)).toBeNull();
+    // A value that is no percentage from 0 to 100 is marked, said under the table, and holds Save back.
+    type(weekly(), '150');
+    expect([weekly().getAttribute('aria-invalid'), weekly().title]).toEqual([
+      'true',
+      'Enter a percentage from 0 to 100',
+    ]);
+    expect(page.querySelector('.accounts ul.failed')?.textContent).toBe(
+      'work weekly ceiling is a percentage from 0 to 100',
+    );
+    expect(save(page).disabled).toBe(true);
+    expect(save(page).title).toBe('A value is not one the key may have');
+    type(weekly(), '92');
+    act(() => save(page).click());
     await settle();
-    expect(s.asked).toEqual([{ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent: null }]);
-    expect(box(page, 'work weekly ceiling in percent')).toBeNull();
+    expect(s.asked).toEqual([{ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent: 92 }]);
+    expect(s.sent).toEqual([]);
+    expect(page.querySelector('.said')?.textContent).toBe("Set work's weekly ceiling to 92%.");
+    expect(dock(page)).toBeNull();
+    expect([weekly().value, weekly().classList.contains('unsaved')]).toEqual(['92', false]);
+    // Emptied and saved, the ceiling is cleared.
+    type(weekly(), '');
+    act(() => dockButton(page, 'Show changes').click());
+    expect(listed()).toEqual([['work weekly ceiling', '92% → none', 'when saved', 'Undo']]);
+    act(() => save(page).click());
+    await settle();
+    expect(s.asked.at(-1)).toEqual({ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent: null });
+    expect(page.querySelector('.said')?.textContent).toBe("Cleared work's weekly ceiling.");
+    expect([weekly().value, weekly().placeholder]).toEqual(['', 'none']);
   });
 
-  // An account at its limit, however the engine knows it, cannot be taken: its Use is off and says until when, and its
-  // bar is red; an account the service only warns of can. Fails where the warning is read as a limit, or a limit is not.
-  it('turns Use off for an account at its limit and says until when, and leaves it on for one the service only warns of', async () => {
+  // One Save writes the file's keys and gives the engine the ceilings; a save of ceilings alone writes nothing into the
+  // file, so changes not committed in it do not hold it back. A ceiling typed stays through a reload, and one the
+  // engine refuses stays in the draft, its refusal said in the bar. Fails where a ceiling is written into the file,
+  // where the file's state holds back a save that does not write it, or where a ceiling typed or refused is lost.
+  it('saves the ceilings with the keys of the file, keeps one typed through a reload and one refused, and says why', async () => {
+    const s = settingsSource({ ...fixtureSettings(), git: { committed: false } });
+    s.answer = async () => {
+      throw new Error('the store is read-only');
+    };
+    const page = draw(s.source, s.works);
+    await settle();
+    type(box(page, 'home weekly ceiling in percent'), '80');
+    expect(save(page).disabled).toBe(false);
+    // Drawn anew, as on a reload: what was typed is there still.
+    const again = draw(s.source, s.works);
+    await settle();
+    expect(box(again, 'home weekly ceiling in percent').value).toBe('80');
+    act(() => save(again).click());
+    await settle();
+    expect(s.asked).toEqual([{ kind: 'setUsageCeiling', name: 'home', window: 'seven_day', percent: 80 }]);
+    expect([...dock(again)!.querySelectorAll('[role="alert"]')].map((a) => a.textContent)).toEqual([
+      'Refused: home weekly ceiling: the store is read-only',
+    ]);
+    expect(box(again, 'home weekly ceiling in percent').value).toBe('80');
+    // With the file committed, one Save writes the key into it and gives the engine the ceiling.
+    const s2 = settingsSource();
+    const page2 = draw(s2.source, s2.works);
+    await settle();
+    type(box(page2, 'home weekly ceiling in percent'), '75');
+    type(box(page2, 'owner.language'), 'English');
+    act(() => save(page2).click());
+    await settle();
+    expect(s2.sent).toEqual([{ base: 'fixture', set: [{ key: 'owner.language', value: 'English' }] }]);
+    expect(s2.asked).toEqual([{ kind: 'setUsageCeiling', name: 'home', window: 'seven_day', percent: 75 }]);
+    expect([...page2.querySelectorAll('.said')].map((p) => p.textContent)).toEqual([
+      // The fixture's engine says the same of every save it takes.
+      'Saved: projects.wf-agents.slots = 4 instead of 3, and committed. The engine takes it as it starts again.',
+      "Set home's weekly ceiling to 75%.",
+    ]);
+  });
+
+  // The weekly ceiling is drawn on the bar of the week as a line at its share, and the bar says it on pointing; a
+  // ceiling of another window, or none, draws no line. Fails where the line stands at another share, or the bar's words
+  // leave the ceiling out.
+  it('draws the weekly ceiling as a line on the bar of the week, and says it on pointing', async () => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    s.accounts = {
+      ...base,
+      accounts: [
+        { ...base.accounts[0], ceilings: [{ window: 'seven_day', percent: 90 }] },
+        { ...base.accounts[1], ceilings: [{ window: 'five_hour', percent: 40 }] },
+        base.accounts[2],
+      ],
+    };
+    const page = draw(s.source, s.works);
+    await settle();
+    const rows = accountRows(page);
+    const bar = cell(rows[0], 3).querySelector('[role="meter"]') as HTMLElement;
+    const mark = bar.querySelector('.meter-mark') as HTMLElement;
+    expect([mark.style.left, mark.style.transform]).toEqual(['90%', 'translateX(-90%)']);
+    expect([bar.getAttribute('aria-label'), bar.title]).toEqual([
+      "67% of the week's limit used; its ceiling is 90%",
+      "67% of the week's limit used; its ceiling is 90%",
+    ]);
+    // The fill is the share used, as before.
+    expect((bar.querySelector('.meter-fill') as HTMLElement).style.width).toBe('67%');
+    expect(cell(rows[1], 3).querySelector('.meter-mark')).toBeNull();
+    expect(cell(rows[1], 3).querySelector('[role="meter"]')?.getAttribute('aria-label')).toBe(
+      "100% of the week's limit used",
+    );
+  });
+
+  // An account at its limit, however the engine knows it, can be taken all the same, since a service may reset early or
+  // be given more: its Use says until when and that taking it checks now whether it runs again, and its bar is red; an
+  // account the service only warns of is at no limit. Fails where Use is off at a limit, where pressing it asks
+  // nothing, where the warning is read as a limit, or a limit is not.
+  it('takes an account at its limit with Use, saying until when and what taking it does, and reads no warning as a limit', async () => {
     const s = settingsSource();
     const base = fixtureAccounts();
     const refused = week({ utilization: 1, allowed: false, refused: true, resets: base.now + 3 * HOUR });
@@ -160,13 +313,16 @@ describe("the Settings view's accounts", () => {
     await settle();
     const rows = accountRows(page);
     const home = useOf(rows[1]);
-    expect(home.disabled).toBe(true);
-    expect(home.title).toMatch(/^At its limit until \d\d-\d\d \d\d:\d\d$/);
+    expect(home.disabled).toBe(false);
+    expect(home.title).toMatch(/^At its limit until \d\d-\d\d \d\d:\d\d\. Take it to check now whether it runs again$/);
     const bar = cell(rows[1], 3).querySelector('[role="meter"]') as HTMLElement;
     expect(bar.classList.contains('meter-red')).toBe(true);
     expect(cell(rows[1], 3).textContent).toBe('100%');
-    // The service warns of the third and refuses nothing: it can be taken, and its share says it warns.
+    // The service warns of the third and refuses nothing: it is at no limit, and its share says it warns.
     expect(useOf(rows[2]).disabled).toBe(false);
+    expect(useOf(rows[2]).title).toBe(
+      "Run the agents under old from now on: each line's next round writes its session to old's cache",
+    );
     expect(cell(rows[2], 3).querySelector('.warn-text')?.textContent).toBe('90%');
     expect(cell(rows[2], 3).querySelector('.meter-red')).toBeNull();
     expect(cell(rows[2], 3).title).toContain('seven_day 90%');
@@ -174,11 +330,19 @@ describe("the Settings view's accounts", () => {
     expect(cell(rows[2], 3).title).toContain('In the look of a warning');
     // A limit with no time said, and one where the service named no week at all: the limit alone, and its time as the
     // resets, with no bar of the week left.
-    expect([useOf(rows[3]).disabled, useOf(rows[3]).title]).toEqual([true, 'At its limit']);
+    expect([useOf(rows[3]).disabled, useOf(rows[3]).title]).toEqual([
+      false,
+      'At its limit. Take it to check now whether it runs again',
+    ]);
     expect(cell(rows[4], 3).textContent).toBe('at its limit');
     expect((cell(rows[4], 3).querySelector('[role="meter"]') as HTMLElement).classList.contains('meter-red')).toBe(true);
-    expect(cell(rows[4], 4).textContent).toMatch(/^(5h 0m|4h 59m) \d\d-\d\d \d\d:\d\d$/);
-    expect(cell(rows[4], 4).querySelector('[role="meter"]')).toBeNull();
+    expect(cell(rows[4], 5).textContent).toMatch(/^(5h 0m|4h 59m) \d\d-\d\d \d\d:\d\d$/);
+    expect(cell(rows[4], 5).querySelector('[role="meter"]')).toBeNull();
+    // Pressed, Use asks the engine to take the account at its limit.
+    act(() => home.click());
+    await settle();
+    expect(s.asked).toEqual([{ kind: 'take', name: 'home' }]);
+    expect(page.querySelector('.said')?.textContent).toBe('The agents run under home.');
   });
 
   // An account whose week the items the page reads say runs out before it resets is marked beside its share, in the warning
@@ -249,8 +413,8 @@ describe("the Settings view's accounts", () => {
     expect(cell(rows[4], 3).textContent).toBe('share not said');
     expect(cell(rows[4], 3).querySelector('[role="meter"]')).toBeNull();
     // A reset that has passed is said as one that has, with no bar of what is left.
-    expect(cell(rows[5], 4).textContent).toMatch(/^reset \d\d-\d\d \d\d:\d\d$/);
-    expect(cell(rows[5], 4).querySelector('[role="meter"]')).toBeNull();
+    expect(cell(rows[5], 5).textContent).toMatch(/^reset \d\d-\d\d \d\d:\d\d$/);
+    expect(cell(rows[5], 5).querySelector('[role="meter"]')).toBeNull();
     expect(cell(rows[5], 3).textContent).toBe('50%');
   });
 
@@ -265,7 +429,7 @@ describe("the Settings view's accounts", () => {
       s.accounts = accounts;
       const page = draw(s.source);
       await settle();
-      const resets = cell(accountRows(page)[2], 4);
+      const resets = cell(accountRows(page)[2], 5);
       expect(resets.querySelector('.num')?.textContent).toBe('1h 30m');
       const fill = () => (resets.querySelector('.meter-fill') as HTMLElement).style.width;
       const before = fill();
@@ -277,7 +441,10 @@ describe("the Settings view's accounts", () => {
     }
   });
 
-  it('stops showing a capped reading at the deadline kept by the engine', async () => {
+  // A window with a ceiling keeps the engine's reading only until the time the engine says it holds: from then its
+  // share is not said, and its ceiling still stands in its box. Fails where a reading past that time is shown, or the
+  // ceiling goes with it.
+  it('stops showing a capped reading at the deadline kept by the engine, and keeps the ceiling in view', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     try {
       const s = settingsSource();
@@ -287,15 +454,13 @@ describe("the Settings view's accounts", () => {
       const page = draw(s.source);
       await settle();
       const row = accountRows(page)[0];
-      act(() => button(row, 'Ceilings').click());
       act(() => vi.advanceTimersByTime(10_000));
       // The time the reading was taken is shown after the share, so the share is read from its own element.
       expect(cell(row, 3).querySelector('.num')?.textContent).toBe('50%');
-      expect(page.textContent).not.toContain('Current usage unavailable');
+      expect(cell(row, 3).querySelector('.meter-mark')).not.toBeNull();
       act(() => vi.advanceTimersByTime(1_000));
       expect(cell(row, 3).querySelector('.num')).toBeNull();
       expect(cell(row, 3).textContent).toContain('share not said');
-      expect(page.textContent).toContain('Current usage unavailable');
       expect(box(page, 'work weekly ceiling in percent').value).toBe('90');
     } finally {
       vi.useRealTimers();
@@ -614,7 +779,6 @@ describe("the Settings view's accounts", () => {
     expect(cell(rows[3], 2).title).toBe('Added for codex.');
     expect(buttons(rows[3] as HTMLElement)).toEqual(['Use', 'On', 'Off', 'Remove']);
     expect(useOf(rows[3]).disabled).toBe(false);
-    expect(useOf(rows[1]).disabled).toBe(true);
   });
 
   it('says in one line that no round runs while no account is in use, and why none can be added where none can', async () => {
@@ -691,8 +855,9 @@ describe("the Settings view's accounts", () => {
     expect(s.accountReads).toBe(reads);
     act(() => s.changed(changedAccounts));
     await settle();
-    // Two sections of the view show what the accounts say, the Accounts section and the Levels section (which program is
-    // in use, and which has no account), and each reads them once as the engine says they changed.
+    // Two parts of the view read the accounts, the view itself (for the Accounts section and the ceilings typed in its
+    // draft) and the Levels section (which program is in use, and which has no account), and each reads them once as
+    // the engine says they changed.
     expect(s.accountReads).toBe(reads + 2);
     expect(cell(accountRows(page)[2], 3).textContent).toBe('25%');
     expect(s.looks, 'looked once, as it opened').toBe(1);

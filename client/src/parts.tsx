@@ -102,11 +102,19 @@ export function Button({ submit, disabled, taken, title, keys, onClick, children
 }
 
 /// A share of a whole as a bar: the fill is `share` of the track, from none at 0 to all at 1, in the tone's colour: grey
-/// for how much is used, red where it is used up, the accent for how much time is left. What it counts is `label`, which
-/// the bar says on pointing and to a screen reader.
-export function Meter({ share, tone, label }: { share: number; tone: 'neutral' | 'red' | 'accent'; label: string }) {
+/// for how much is used, red where it is used up, the accent for how much time is left. Where `mark` is given, a thin
+/// line across the track stands at that share, as a ceiling set on what is used. What it counts is `label`, which the
+/// bar says on pointing and to a screen reader, and which says what the mark is.
+export function Meter({ share, tone, label, mark }: {
+  share: number;
+  tone: 'neutral' | 'red' | 'accent';
+  label: string;
+  mark?: number;
+}) {
   // default: a share outside the track is drawn at the nearest end of it.
   const held = Math.min(1, Math.max(0, share));
+  // A mark outside the track is drawn at the nearest end of it.
+  const at = mark === undefined ? null : Math.min(1, Math.max(0, mark)) * 100;
   return (
     <span
       className={`meter meter-${tone}`}
@@ -118,6 +126,8 @@ export function Meter({ share, tone, label }: { share: number; tone: 'neutral' |
       title={label}
     >
       <i className="meter-fill" style={{ width: `${held * 100}%` }} />
+      {/* The line is moved back by that share of its own width, so that it stays inside the track at either end. */}
+      {at !== null && <i className="meter-mark" style={{ left: `${at}%`, transform: `translateX(-${at}%)` }} />}
     </span>
   );
 }

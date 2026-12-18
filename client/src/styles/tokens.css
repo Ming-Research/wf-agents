@@ -94,12 +94,13 @@
   --chart-hit: 8px;
 
   /* The Settings view: the least width of a column of the Others section's groups, the width of a label of a group's row, the
-     width of the number in a stepper, of a box for a number or an id, the bar at the left of the first cell of a row not
-     saved, and the drawn marks on the stepper's buttons and a tag's cross. */
+     width of the number in a stepper, of a box for a number or an id, of a box for a percentage, the bar at the left of
+     the first cell of a row not saved, and the drawn marks on the stepper's buttons and a tag's cross. */
   --others-column: 440px;
   --field-label: 200px;
   --stepper-value: 4ch;
   --box-short: 14ch;
+  --box-percent: 6ch;
   --accent-bar: 3px;
   --stroke: 16px;
   /* The box a project's check is ticked in. */
@@ -141,9 +142,10 @@
   --run-effort: 4em;
   /* The track of where a work's time went, in the console's window. */
   --track-width: 140px;
-  /* A meter, a share of a whole drawn as a bar: how high, and how wide at most. */
+  /* A meter, a share of a whole drawn as a bar: how high, how wide at most, and how wide a mark's line on it is. */
   --meter-high: 8px;
   --meter-wide: 140px;
+  --meter-mark: 2px;
   /* The table of the accounts taken, no wider than this, which its three short columns do not need more than. */
   --moves-wide: 720px;
 

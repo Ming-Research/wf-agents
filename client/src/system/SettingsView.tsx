@@ -1,16 +1,17 @@
-// The Settings view: the installation's settings in five sections, each in its own file under settings/: the accounts the
-// agents run under, which change at once and are no part of what the page saves; the levels; how
-// much runs at once; the projects; and the rest, in groups. This file is the frame they stand in: it reads the file, holds
-// what the owner typed and did not save (the draft, kept in the browser through a reload, a read of the file anew and a
-// save refused), works out from the draft what changed, and draws the bar at the foot of the page that says what is
-// not saved and saves it, with a restart where the owner asks for one. The sections draw their own keys and give the
-// frame the words the list of changes names them by; the frame knows nothing of what a section holds.
+// The Settings view: the installation's settings in five sections, each in its own file under settings/: the accounts
+// the agents run under, which change at once, but for their usage ceilings, which are saved with the page; the levels;
+// how much runs at once; the projects; and the rest, in groups. This file is the frame they stand in: it reads the file
+// and the accounts, holds what the owner typed and did not save (the draft, kept in the browser through a reload, a
+// read of the file anew and a save refused), works out from the draft what changed, and draws the bar at the foot of
+// the page that says what is not saved and saves it, with a restart where the owner asks for one. The sections draw
+// their own keys and give the frame the words the list of changes names them by; the frame knows nothing of what a
+// section holds.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { PanelPart, ReadFailed } from '../parts';
-import { useReading } from '../works/source';
-import { readAgainWords, SETTINGS_VIEW_WORDS as words } from '../works/words';
+import { useChanges, useReading } from '../works/source';
+import { readAgainWords, SETTINGS_ACCOUNT_WORDS, SETTINGS_VIEW_WORDS as words } from '../works/words';
 import { type OnRestart, type Saved, type SettingsPage, useSystemSource } from './api';
 import { Accounts } from './settings/AccountsSection';
 import { Dock } from './settings/Dock';
@@ -22,6 +23,12 @@ import {
   addedProblems,
   addedProjects,
   addedSets,
+  type CeilingChange,
+  ceilingChanges,
+  ceilingPendings,
+  ceilingPercent,
+  ceilingProblems,
+  ceilingsStillChanged,
   type Changeable,
   changeables,
   type Draft,
@@ -44,11 +51,15 @@ import { Look, OthersSection, othersLabels } from './settings/OthersSection';
 import { ProjectsSection, projectsLabels } from './settings/ProjectsSection';
 import { RunningSection, runningLabels } from './settings/RunningSection';
 
-/// What a request said: done, with what and what came of a restart asked for, or refused, with why.
-type Said =
-  | { ok: true; saved: Saved; keys: string[]; restart?: { works: OnRestart } | { failed: string } }
-  | { ok: false; why: string }
-  | null;
+/// What a save came to: what it wrote into the file and the keys it set, where it wrote any; what it said of each usage
+/// ceiling the engine took; what was refused of it, the file's save or a ceiling, each in its words; and what came of a
+/// restart asked for.
+type Said = {
+  wrote: { saved: Saved; keys: string[] } | null;
+  ceilings: string[];
+  refused: string[];
+  restart?: { works: OnRestart } | { failed: string };
+} | null;
 
 export function SettingsView() {
   const source = useSystemSource();
@@ -91,9 +102,20 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed. The keys a
   // model typed opens are among the keys while it stays typed.
   const [typed, setTyped] = useState<Draft>(keptDraft);
+  // The accounts, whose usage ceilings are in the draft beside the file's keys: the Accounts section draws them, and
+  // they are read again each time the engine says they changed, and after a save gives the engine a ceiling.
+  const loadAccounts = useCallback(() => source.loadAccounts(), [source]);
+  const accounts = useReading(loadAccounts);
+  const readAccounts = accounts.read;
+  useChanges((c) => {
+    if (c.accounts) readAccounts();
+  }, readAccounts);
   // default: a key not typed has the value the file gives it.
   const keys = useMemo(() => opened(written, (c) => typed[c.key] ?? c.value, priced), [written, typed, priced]);
-  const values = useMemo(() => stillChanged(typed, keys), [typed, keys]);
+  const values = useMemo(
+    () => ceilingsStillChanged(stillChanged(typed, keys), accounts.value),
+    [typed, keys, accounts.value],
+  );
   const [sending, setSending] = useState(false);
   useEffect(() => keepDraft(values), [values]);
   // default: a key not typed has the value the file gives it.
@@ -114,6 +136,10 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const dropProject = (id: number) => setTyped((current) => withoutAdded(current, id));
   const setAdded = (id: number, field: AddedField, value: string) =>
     setTyped((current) => ({ ...current, [addedKey(id, field)]: value }));
+  // An account's usage ceiling typed: a change of the draft as a key's is, which typing back the one saved takes back.
+  const setCeiling = (key: string, value: string) =>
+    setTyped((current) => ceilingsStillChanged({ ...current, [key]: value }, accounts.value));
+  const ceilings = ceilingChanges(values, accounts.value);
   // The names the list of what is not saved gives the keys, in the order the sections stand in.
   const ordered = [
     ...levelsLabels(page, keys, valueOf),
@@ -121,54 +147,93 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     ...projectsLabels(keys),
     ...othersLabels(page, keys),
   ];
-  const pending = [...pendings(changed, valueOf, ordered), ...addedPendings(added)];
+  // The Accounts section stands first on the page, and its ceilings first in the list.
+  const pending = [...ceilingPendings(ceilings), ...pendings(changed, valueOf, ordered), ...addedPendings(added)];
   const addedWrong = addedProblems(
     added,
     page.projects.map((p) => p.name),
     slotsLeast(keys),
   );
-  const problems = [...problemsOf(keys, valueOf, named), ...addedWrong];
+  const ceilingsWrong = ceilingProblems(ceilings);
+  const problems = [...problemsOf(keys, valueOf, named), ...addedWrong, ...ceilingsWrong];
   const notCommitted = page.git !== null && !page.git.committed;
+  // A save of the ceilings alone writes nothing into the file, so changes not committed in it hold back only a save
+  // that writes.
+  const writes = changed.length > 0 || added.length > 0;
   const why = problems.length > 0
     ? words.wrongValue
     : pending.some((p) => p.missing !== undefined)
       ? words.stillToGive
-      : notCommitted
+      : notCommitted && writes
         ? words.notCommittedWhy(page.file)
         : undefined;
   // Whether a change waits for a restart: without one, a restart is not asked for.
   const later = pending.some((p) => p.when === 'restart');
-  /// Writes what changed into the file, and tells how it went; the draft keeps what was not saved.
+  /// Writes what changed into the file, where a key did, then gives the engine each usage ceiling changed, one at a
+  /// time, and tells how each went; the draft keeps what was not saved: the file's keys where their save was refused,
+  /// and each ceiling the engine refused.
   const write = async (): Promise<NonNullable<Said>> => {
     setSending(true);
     onSaid(null);
+    const told: NonNullable<Said> = { wrote: null, ceilings: [], refused: [] };
     try {
-      const sets = [...changed.map((c) => ({ key: c.key, value: sent(c, valueOf(c)) })), ...addedSets(added)];
-      const saved = await source.saveSettings({ base: page.base, set: sets });
-      const left = withoutAnyAdded(
-        Object.fromEntries(Object.entries(values).filter(([key]) => !changed.some((c) => c.key === key))),
-      );
-      setTyped(left);
-      keepDraft(left);
-      return { ok: true, saved, keys: sets.map((s) => s.key) };
-    } catch (e) { // default: a save refused is said as the page's answer to it, and what was typed stays.
-      return { ok: false, why: message(e) };
+      if (writes) {
+        try {
+          const sets = [...changed.map((c) => ({ key: c.key, value: sent(c, valueOf(c)) })), ...addedSets(added)];
+          const saved = await source.saveSettings({ base: page.base, set: sets });
+          const left = withoutAnyAdded(
+            Object.fromEntries(Object.entries(values).filter(([key]) => !changed.some((c) => c.key === key))),
+          );
+          setTyped(left);
+          keepDraft(left);
+          told.wrote = { saved, keys: sets.map((s) => s.key) };
+        } catch (e) { // default: a save refused is said as the page's answer to it, and what was typed stays.
+          told.refused.push(message(e));
+        }
+      }
+      for (const c of ceilings) await giveCeiling(c, told);
+      return told;
     } finally {
       setSending(false);
     }
+  };
+  /// Gives the engine one usage ceiling changed: an empty box clears it. Taken, its draft goes and the save says so;
+  /// refused, its draft stays and the refusal is said with the save's.
+  const giveCeiling = async (c: CeilingChange, told: NonNullable<Said>) => {
+    const percent = ceilingPercent(c.typed);
+    // A ceiling that is no percentage is a problem that holds the save back, so none reaches here; were one to, it is
+    // not sent.
+    if (percent === undefined) return;
+    try {
+      await source.account({ kind: 'setUsageCeiling', name: c.account, window: c.window, percent });
+      setTyped((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== c.key)));
+      told.ceilings.push(
+        percent === null
+          ? SETTINGS_ACCOUNT_WORDS.ceilingCleared(c.account, c.window)
+          : SETTINGS_ACCOUNT_WORDS.ceilingSet(c.account, c.window, percent),
+      );
+    } catch (e) { // default: a ceiling refused is said with the save's refusals, and what was typed of it stays.
+      told.refused.push(SETTINGS_ACCOUNT_WORDS.ceilingRefused(c.account, c.window, message(e)));
+    }
+  };
+  /// After a save, the file is read again, and the accounts too where a ceiling was given, so that its row shows the
+  /// ceiling the engine holds.
+  const readAfter = () => {
+    reread();
+    if (ceilings.length > 0) readAccounts();
   };
   const save = async () => {
     if (why !== undefined || sending) return;
     const done = await write();
     onSaid(done);
-    reread();
+    readAfter();
   };
   const saveAndRestart = async (works: OnRestart) => {
     if (why !== undefined || sending || !later) return;
     const done = await write();
     onSaid(done);
-    // The engine is asked to restart only on what is saved.
-    if (done.ok) {
+    // The engine is asked to restart only on what is saved into the file.
+    if (done.wrote !== null) {
       try {
         await source.restart(works);
         onSaid({ ...done, restart: { works } });
@@ -176,7 +241,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         onSaid({ ...done, restart: { failed: message(e) } });
       }
     }
-    reread();
+    readAfter();
   };
   const own = { page, keys, valueOf, set, named, added, addedProblems: addedWrong, addProject, dropProject, setAdded };
   return (
@@ -203,7 +268,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               {words.unreadable(page.unreadable)}
             </p>
           )}
-          {said !== null && said.ok && <Told said={said} keys={keys} />}
+          {said !== null && (said.wrote !== null || said.ceilings.length > 0) && <Told said={said} keys={keys} />}
           <PanelPart
             label={
               <>
@@ -211,7 +276,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               </>
             }
           >
-            <Accounts />
+            <Accounts reading={accounts} drafts={values} problems={ceilingsWrong} onCeiling={setCeiling} />
           </PanelPart>
           <PanelPart label={words.levels}>
             <LevelsSection {...own} />
@@ -231,7 +296,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
             pendings={pending}
             why={why}
             saving={sending}
-            refused={said !== null && !said.ok ? said.why : null}
+            refused={said !== null && said.refused.length > 0 ? said.refused.join('; ') : null}
             onUndo={(key) => {
               // A project added is undone with all its fields: its pending key is `new.<id>`.
               const next = key.startsWith('new.')
@@ -254,24 +319,27 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
 }
 
 /// What a save did: what it wrote and whether it committed it, when the engine takes it, and what came of the restart asked
-/// for; the projects the engine would hold as it starts on what was written.
-function Told({ said, keys }: { said: Extract<Said, { ok: true }>; keys: Changeable[] }) {
-  const { saved, restart } = said;
-  // default: a save that names no project the engine would hold held none.
-  const held = saved.held ?? [];
+/// for; the usage ceilings the engine took; the projects the engine would hold as it starts on what was written.
+function Told({ said, keys }: { said: NonNullable<Said>; keys: Changeable[] }) {
+  const { wrote, restart } = said;
+  // default: a save that wrote nothing into the file, or names no project the engine would hold, held none.
+  const held = wrote?.saved.held ?? [];
   return (
     <div role="status">
-      <p className="said">
-        {words.saved} <span className="mono">{saved.said}</span>
-        {saved.committed ? words.andCommitted : ''}. {takes(said.keys, keys)}
-        {restart !== undefined && 'works' in restart && (
-          <>
-            {' '}
-            {words.toldToRestart}{' '}
-            {restart.works === 'GoOn' ? words.worksGoOn : words.worksWait}.
-          </>
-        )}
-      </p>
+      {wrote !== null && (
+        <p className="said">
+          {words.saved} <span className="mono">{wrote.saved.said}</span>
+          {wrote.saved.committed ? words.andCommitted : ''}. {takes(wrote.keys, keys)}
+          {restart !== undefined && 'works' in restart && (
+            <>
+              {' '}
+              {words.toldToRestart}{' '}
+              {restart.works === 'GoOn' ? words.worksGoOn : words.worksWait}.
+            </>
+          )}
+        </p>
+      )}
+      {said.ceilings.length > 0 && <p className="said">{said.ceilings.join(' ')}</p>}
       {restart !== undefined && 'failed' in restart && (
         <p className="failed" role="alert">
           {words.notRestarted(restart.failed)}
