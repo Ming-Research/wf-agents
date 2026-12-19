@@ -29,6 +29,10 @@ The policy names kinds of work, never an item or a quotation, and changes only w
 - replaced: A policy that held the owner's orders, each with its purpose, and counted a single thing the owner asks for as one, was on main; the owner changed it, because items change daily and direction in weeks, each change needing his follow, and quoting him as a reason breaks Article 9.
 - replaced: Keeping notes that hold nothing about one item was on main; the owner changed it, because the architect must keep from one session to the next which class each item not ended stands in, which no item, talk or pause holds.
 
+### decision a-class-that-waits-is-held-at-its-trees-roots
+The policy's classes stand as trees under the root, and a class that waits for now is held at the roots of its trees, never item by item.
+- replaced: Holding each item of a class that waits for now on its own, the notes alone placing it in its class, was on main; the owner changed it, because the policy sets directions and names no item, so what it holds back is a direction, a tree held at its root by one hold.
+
 ### decision the-architect-changes-items-unasked
 The architect changes items without the owner's approval and says why with every change, a written text too; the engine keeps the reason and who made it for the owner to read afterwards.
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
