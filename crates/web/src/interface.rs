@@ -31,16 +31,16 @@ use crate::attention::{Times, Wanted};
 use crate::did::{Asked, DidPart};
 use crate::items_cache::{Failure, ItemsCache};
 use crate::overseer_messages::OverseerMessages;
-use crate::plan::{Graph, HITS, Hits, PlanChanges, PlanMark, Tags, Way};
+use crate::plan::{Graph, HITS, Hits, Layer, PlanChanges, PlanMark, Tags, Way};
 use crate::pulls::Pulls;
 use crate::record::RecordPart;
 use crate::talks::Talks;
 use crate::usage::UsagePage;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, Cut, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
-    ForkLaterPage, ForkPage, HaltPage, ItemChanges, ItemsChanged, NewItem, ProjectsPage, Refusal, RoundPage, RunPage,
-    Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WorkPage, fork_later_mark,
-    warnings,
+    ForkLaterPage, ForkPage, HaltPage, ItemChanges, ItemsChanged, LayerOrdered, NewItem, ProjectsPage, Refusal,
+    RoundPage, RunPage, Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WorkPage,
+    fork_later_mark, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -128,9 +128,14 @@ pub fn router_over(
             "/api/v1/items/changes",
             post(change).layer(from_fn(crate::guard::actor)),
         )
+        .route(
+            "/api/v1/items/order-layer",
+            post(order_layer).layer(from_fn(crate::guard::actor)),
+        )
         .route("/api/v1/plan/changes", get(plan_changes))
         .route("/api/v1/plan/search", get(search))
         .route("/api/v1/plan/graph/{item}", get(graph))
+        .route("/api/v1/plan/layer/{item}", get(layer))
         .route("/api/v1/plan/tags", get(tags))
         .route("/api/v1/pulls", get(pulls))
         .route("/api/v1/projects", get(move || async move { Json(named.clone()) }))
@@ -366,6 +371,67 @@ async fn change(
             warnings: warnings(&crowded),
         })
         .into_response(),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+/// Puts the layer of an item in an order, as whoever plans the work asks, for the one reason given: all of the moves
+/// that make it or none. Answers whether each move changed the order, or why the order was refused, naming the items it
+/// leaves out or names wrongly.
+async fn order_layer(State(handle): State<Handle>, Extension(by): Extension<Actor>, body: Bytes) -> Response {
+    let asked: LayerOrdered = match serde_json::from_slice(&body) {
+        Ok(asked) => asked,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The order cannot be read: {e}.")),
+    };
+    if asked.why.trim().is_empty() {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "An order says why it is made, and this one says nothing: give a reason in a sentence.".to_string(),
+        );
+    }
+    if asked.items.is_empty() {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "No item is named to put in order.".to_string(),
+        );
+    }
+    let items = asked.items.into_iter().map(store::ItemNumber).collect();
+    match handle
+        .order_layer(asked.why, store::ItemNumber(asked.item), items, by)
+        .await
+    {
+        Ok((changed, crowded)) => Json(ItemsChanged {
+            changed,
+            warnings: warnings(&crowded),
+        })
+        .into_response(),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+/// The query of a read of a layer: the place in the list of its items to give from, counted from 1.
+#[derive(Deserialize)]
+struct Placed {
+    from: Option<usize>,
+}
+
+async fn layer(
+    State(handle): State<Handle>,
+    path: Result<Path<u64>, PathRejection>,
+    Query(query): Query<Placed>,
+) -> Response {
+    let item = match path {
+        Ok(Path(item)) => item,
+        Err(rejection) => return unreadable(&rejection),
+    };
+    // default: the layer is read from its first item where the asker names no place.
+    let from = query.from.unwrap_or(1);
+    match handle.read(move |driver| Layer::of(driver, item, from)).await {
+        Ok(Some(layer)) => Json(layer).into_response(),
+        Ok(None) => fail(
+            StatusCode::NOT_FOUND,
+            format!("There is no item {item}.", item = store::ItemNumber(item)),
+        ),
         Err(refusal) => refused(&refusal),
     }
 }

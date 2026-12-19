@@ -56,7 +56,7 @@ impl Rounds for Asking {
 
 /// The trial flow run with its script, whose host says the pull request numbered 9 of the project `trial` is merged, and
 /// the number of questions asked of it.
-fn running_asking(hindered: Option<u64>) -> (Running, Arc<AtomicUsize>) {
+pub(super) fn running_asking(hindered: Option<u64>) -> (Running, Arc<AtomicUsize>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let mut script = trial_script();
@@ -75,7 +75,7 @@ fn running_asking(hindered: Option<u64>) -> (Running, Arc<AtomicUsize>) {
     (running_carried(Box::new(store), dir, carriers), asked)
 }
 
-fn ended_as_merged(pull: u64, item: u64) -> Value {
+pub(super) fn ended_as_merged(pull: u64, item: u64) -> Value {
     json!({ "why": "Done in a session.", "changes": [{ "kind": "mergedOutside", "item": item, "pull": pull }] })
 }
 

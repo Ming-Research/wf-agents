@@ -30,6 +30,8 @@ words = '''
     hold depend on is on hold with it. `{"unhold": "#n"}` lifts its own hold. Never your root.
   - `{"order": "#n", "parent": "#p", "before": "#m"}`, or `"first": true` or `"last": true` for `before`: moves the
     item among what `parent` depends on. Free slots go to your project's items in that order, from your root down.
+  - `{"order_layer": "#p", "items": ["#a", "#b", ...]}`: puts what `#p` depends on and has not ended in that order,
+    `items` naming each of them once; an item left out or not among them refuses the batch.
   - `{"resume": "#n"}` (lifts the engine's pause, while the owner has switched on that you answer),
     `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
   - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
@@ -210,6 +212,7 @@ line = { type = "string" }
 hold = { type = "string" }
 unhold = { type = "string" }
 order = { type = "string" }
+order_layer = { type = "string" }
 resume = { type = "string" }
 go_on = { type = "string" }
 cancel = { type = "string" }
@@ -238,6 +241,7 @@ main = { type = "string" }
 repairs_main = { type = "string" }
 merged_outside = { type = "integer" }
 reason = { type = "string" }
+items = { type = "array", items = { type = "string" } }
 parent = { type = "string" }
 before = { type = "string" }
 first = { type = "boolean" }

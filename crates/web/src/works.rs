@@ -2669,6 +2669,19 @@ pub enum ChangeAsked {
     Reopen { item: u64 },
 }
 
+/// The layer of an item, the items it depends on that have not ended, put in this order, for one reason: made as the
+/// moves of an item that put it so, all of them or none, and refused where the order is not the layer's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LayerOrdered {
+    /// Why it is made, in a sentence: kept with each move.
+    pub why: String,
+    /// The item whose layer it is.
+    pub item: u64,
+    /// The items of the layer, each once, in the order they are to stand in.
+    pub items: Vec<u64>,
+}
+
 /// Whether each change of those asked together changed its item, in the order asked: it was so already where not, as
 /// when the item was at that level already; and what the changes say of each item they left with more open children
 /// than the warning, each a sentence ([`service::crowded_words`]), left out where there is none.

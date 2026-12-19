@@ -3634,3 +3634,118 @@ fn releasing_the_exchange_cannot_release_the_same_writers_calls() {
     assert_eq!(records.let_go.len(), 1);
     assert_eq!(records.exchange_releases.len(), 1);
 }
+
+/// How many moves in an order the item's changes hold.
+fn moves_of(h: &H, number: ItemNumber) -> usize {
+    (item(h, number).changes().iter())
+        .filter(|change| matches!(change.what, ItemChange::Order { .. }))
+        .count()
+}
+
+// A batch puts the layer of an item in order: what the item depends on that has not ended, each named once, an item of
+// another project among them, and an item added earlier in the batch named by its place. It is judged against the items
+// as the acts before it leave them, and leaves the items in the order asked by the moves that need making. An order
+// that leaves one out is refused with the one it leaves out, and the acts beside it are not made; the layer of an item
+// of another project is out of reach; an order the layer stands in already makes no move. Fails where the order is not
+// the one asked, an item added by the batch cannot be named, an item of another project cannot be put in the order or is
+// not asked for, or a refused order lets another act of its batch be made.
+#[test]
+fn a_batch_puts_a_layer_in_order_as_the_acts_before_it_leave_the_items_and_refuses_one_that_is_not_the_layers() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let [a, b, c] = ["a", "b", "c"].map(|title| under(&mut h, title, root).0);
+    let (other, _) = of_another_project(&mut h, "Say goodbye");
+    let added = next_item(&h);
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Change {
+            item: Named::Item(root),
+            change: Changing::DependsOn(Named::Item(other)),
+        },
+        adding("d", "plain", vec![Named::Item(root)]),
+        BatchAct::Change {
+            item: Named::Item(root),
+            change: Changing::OrderLayer(vec![
+                Named::Added(0),
+                Named::Item(other),
+                Named::Item(c),
+                Named::Item(a),
+                Named::Item(b),
+            ]),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "Put the root's layer in order.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(item(&h, root).order, [added, other, c, a, b]);
+    // The longest run that stood in the order asked, a and b, did not move.
+    assert_eq!(moves_of(&h, root), 3);
+    // Each move is kept as the architect's, with the batch's reason.
+    let made = item(&h, root);
+    let last = made.changes().last().expect("a change");
+    assert_eq!(last.why.as_deref(), Some("Put the root's layer in order."));
+    assert!(matches!(last.by, Some(Actor::Architect { .. })), "{:?}", last.by);
+
+    // An order that leaves b out is refused naming b, and the title change beside it is not made.
+    let call = asks(&mut h, keeper);
+    let acts = vec![
+        BatchAct::Change {
+            item: Named::Item(a),
+            change: Changing::Title("Not made".to_string()),
+        },
+        BatchAct::Change {
+            item: Named::Item(root),
+            change: Changing::OrderLayer(vec![
+                Named::Item(added),
+                Named::Item(other),
+                Named::Item(c),
+                Named::Item(a),
+            ]),
+        },
+    ];
+    let batched = h.act_batch(keeper, call, "Leave one out.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [(
+            Some(1),
+            BatchRefused::Failed(Failed::NotChanged {
+                asked: 1,
+                refused: vec![driver::NotMade {
+                    at: 0,
+                    item: root,
+                    why: driver::changes::Refused::Unchangeable(driver::Unchangeable::NotTheLayer {
+                        missing: vec![b],
+                        extra: vec![],
+                        twice: vec![],
+                    }),
+                }],
+            })
+        )]
+    );
+    assert_eq!(item(&h, a).title, "a");
+    assert_eq!(item(&h, root).order, [added, other, c, a, b]);
+
+    // The layer of an item of another project is out of reach.
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(other),
+        change: Changing::OrderLayer(vec![Named::Item(a)]),
+    }];
+    let batched = h.act_batch(keeper, call, "Reach too far.", acts);
+    assert_eq!(refusals(&batched), [out(0, OutOfReach::OtherProject(other))]);
+
+    // A layer that stands in the order asked makes no move.
+    let call = asks(&mut h, keeper);
+    let acts = vec![BatchAct::Change {
+        item: Named::Item(root),
+        change: Changing::OrderLayer(vec![
+            Named::Item(added),
+            Named::Item(other),
+            Named::Item(c),
+            Named::Item(a),
+            Named::Item(b),
+        ]),
+    }];
+    let batched = h.act_batch(keeper, call, "Nothing to move.", acts);
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(moves_of(&h, root), 3);
+}

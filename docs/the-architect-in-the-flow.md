@@ -422,6 +422,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 | `items [#n]` | The project's tree from its root, or from #n: one line an item, indented by depth, with its state (the cell it runs at, what it waits for, on hold, outside the running scope, paused with the first 80 characters of its reason and for how long, not begun), how long it has been still, and a mark where a round went past the engine's lines. Ended items are counted on their parent's line; a deliver item's line gives its progress: merged, open, and Stuck or Broken. An item several wait for is drawn once and pointed to elsewhere; other projects' items are marked | 48 KB, the deepest levels folded past it; Whitefoot's 142 open items come to about 34 KB, worked out from a recorded list |
 | `recent [days]` | What happened in those days, newest first, one line each: when, which item, what (added under which, changed, put on hold, taken off hold, moved, paused, let on, merged, merged outside, study ended, cancelled, reopened), who, and the first 160 characters of why; seven days unless told | 24 KB, continued from a moment |
 | `order` | The project's items not ended but its root, in the order free slots go to them, each with its level and how it stands: holding a slot or running with none and what its work does now, waiting for items it depends on, on hold by its own hold or by another's with the reason, or outside the running scope. It also gives whether main is red, and the project's slots and how many are free | 16 KB |
+| `layer #n` | The items #n depends on, in their order: first those not ended, each with its place in the order, its flow, its level and how it stands as `order` says it, then those that have ended, with no place and how they ended. An item of another project is marked. `layer 0` gives the root's | 16 KB |
 | `search <text>` | Matches in titles, backgrounds, reasons given for changes, the project's talks and observations, one line each with 100 characters either side; the project's items not ended unless told | 16 KB, with the total |
 | `observations [tag] [oldest [after n]]` or `observations On` | Observations available to take in, newest first, or oldest first with `oldest` and then only those above `after`. Each entry gives its number, title, tags, who reported it and the first three lines. Given a number, the detail gives the observation and its current taking item, if any. If the last taking item was cancelled, the detail names it in parentheses after the current state. | 16 KB |
 | `text #n <block> [version]` | A block of an item whole, the latest unless told, with its version, writer and time | 48 KB a piece, continued on request |
@@ -445,7 +446,7 @@ view's byte limit. When text remains, the view gives only the notice if the shor
 with either the remaining text or one complete character and a continuation. A continuation gives the next byte to
 read.
 
-The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `resume`, `go_on`, `cancel`, `reopen`, `follow`,
+The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `order_layer`, `resume`, `go_on`, `cancel`, `reopen`, `follow`,
 `remark`, `answer`, `talk`, `observe`, `observations`, `tell`, `close_pull`.
 
 - `add` gives a title, level, flow, the item it goes under, background, tags and what it continues; the item is added
@@ -453,6 +454,9 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `resume`, `g
   the items under it: one that depends on nothing when its work starts is delivered at once, and an add under it after
   that is refused. `hold` puts an item on hold, with a reason, and `unhold` takes off the architect's own hold; neither
   reaches the root. `order` moves an item among what an item it goes under depends on: before another, first or last.
+  `order_layer` puts what an item depends on and has not ended in the order its `items` name, each of them once, and
+  refuses the batch, naming them, where one is left out or named that is not of the layer; it makes the fewest moves,
+  each kept as the move of one item, and none where the layer stands so already.
   `change` changes the title, background, level, tags, dependencies, the main dependency,
   what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
   the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `go_on`
@@ -557,8 +561,8 @@ architect answered after returning is not built.
 Each project has its own number of slots (decision slots-in-the-scheduler). Within a project the architect sets the
 order: each item keeps the order of the items it depends on, and the engine walks the tree from the root by it, giving
 a free slot to the first item it reaches that is in the running scope, is not on hold and waits for nothing it depends
-on (decision the-order-is-each-items-order-of-what-it-depends-on). The architect moves an item with `order`, and keeps
-an item from starting with `hold`. The architect's own cells take no slot (`takes_slot = false`), so it can plan while
+on (decision the-order-is-each-items-order-of-what-it-depends-on). The architect puts a layer in order with `order_layer` and reads it with `look layer`, moves one item with `order`,
+and keeps an item from starting with `hold`. The architect's own cells take no slot (`takes_slot = false`), so it can plan while
 every slot is taken. A project's slots may be 0: then of its agents only the architect runs, and it keeps the policy
 and the items while no other work of the project does (decision a-project-may-have-no-slots). A hold on the root still
 keeps the whole project back, the architect included.

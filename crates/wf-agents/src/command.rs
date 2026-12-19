@@ -578,6 +578,33 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
+    /// Puts the layer of an item, the items it depends on that have not ended, in an order: every one of them, each
+    /// named once, the first to be done first. The free slots of a project go to its items in that order. Refused,
+    /// naming them, where an item of the layer is left out or one named is not of it; only the items that must move
+    /// are moved. `wf-agents layer` lists the layer in its order.
+    OrderLayer {
+        /// The item whose layer it is.
+        item: u64,
+        /// The items of the layer, in the order they are to stand in.
+        #[arg(required = true, value_name = "ITEM")]
+        items: Vec<u64>,
+        #[command(flatten)]
+        why: Why,
+        #[command(flatten)]
+        at: At,
+    },
+    /// The items an item depends on, in their order, a page of fifty: those that have not ended, each with its place in
+    /// the order, its flow and level and how it stands (running, whether it holds a slot, waiting for items, on hold
+    /// and by which item's hold, or outside the running scope), then those that have ended, which have no place. The
+    /// line after them says how many more there are and the command that gives them.
+    Layer {
+        item: u64,
+        /// The number in the list to give from, the first being one; the first where none is given.
+        #[arg(long, value_name = "NUMBER")]
+        from: Option<usize>,
+        #[command(flatten)]
+        at: At,
+    },
     /// Opens an item in the running scope: it and every item it depends on, directly or not, run where they are not on
     /// hold. With --all, opens the root of every project: everything runs that is not on hold, the architects among it.
     /// The owner opens items, or the overseer on their word.

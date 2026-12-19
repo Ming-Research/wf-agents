@@ -74,7 +74,9 @@ wf-agents runs coding agents through a defined flow.
   `close <item>` opens or closes one item with what it depends on; `wf-agents hold <item> --why <sentence>` puts an item
   on hold, so that its work begins no round, nor does any item only items on hold depend on, `wf-agents unhold <item>`
   lifts that hold, and `wf-agents order <item> --under <item> --before <item>` (or `--first`, `--last`) moves an item
-  among what the item it stands under depends on; `wf-agents resume <work>` lets a work on from the engine's pause, as
+  among what the item it stands under depends on, `wf-agents order-layer <item> <item>... --why <sentence>` puts all
+  that an item depends on and has not ended in the order named, and `wf-agents layer <item>` lists them in their order
+  with how each stands; `wf-agents resume <work>` lets a work on from the engine's pause, as
   after a round that failed. Whoever plans the work waits
   with `wf-agents wait` for what needs them, each answer ending with the mark to give the next: each thing the mark has
   not seen at once, once as it comes and again only where what is to be done about it changed, and never again for the

@@ -948,6 +948,7 @@ export const ACT_WORDS: ReadonlyMap<string, string> = new Map([
   ['hold', 'Put on hold'],
   ['unhold', 'Took off hold'],
   ['order', 'Moved'],
+  ['order_layer', 'Put in order what depends on'],
   ['resume', 'Let on'],
   ['go_on', 'Let go on past the limit of'],
   ['cancel', 'Cancelled'],

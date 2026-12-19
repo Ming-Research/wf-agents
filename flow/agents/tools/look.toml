@@ -16,6 +16,8 @@ words = '''
     the last d days.
   - `{"order": 0}`: your project's items not ended, in the order its free slots go to them, each with how it stands,
     and its slots.
+  - `{"layer": n}`: the items #n depends on, in their order, each with its flow, level and how it stands; those that
+    have ended follow with no place. `{"layer": 0}`, your root's.
   - `{"search": "words"}`: matches in your project's items not ended, their talks and its observations not taken in;
     `"ended": true` takes every one, and `"project"` names another project, whose titles and backgrounds it reads.
   - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
@@ -47,7 +49,7 @@ requests = 1
 new_request_is_progress = true
 
 # How much a request gives: `views` and `total` for the whole request; `item`, `items`, `text`, `recent`, `order`,
-# `search`, `observations`, `owner`, `pulls` and `main` the bytes of each kind of view; `talk`, `course` and `runs` how
+# `layer`, `search`, `observations`, `owner`, `pulls` and `main` the bytes of each kind of view; `talk`, `course` and `runs` how
 # many of the latest entries of those parts an item's view gives, `message` the bytes of each talk message it gives and
 # `datum` those of each datum of its card, which comes after the talk, so that a long card does not push the talk out;
 # `reason` the characters of a text someone wrote that a line of the tree gives, and `line_chars` those of a reason or
@@ -71,6 +73,7 @@ reason = 80
 recent = 24576
 days = 7
 order = 16384
+layer = 16384
 search = 16384
 around = 100
 observations = 16384
@@ -360,6 +363,19 @@ order_waits = "waits for items it depends on"
 order_held = "on hold: {reason}"
 order_held_from = "on hold by the hold of {from}: {reason}"
 order_out = "outside the running scope"
+# A layer, the items an item depends on: `layer_head` of `{parent}`, `{count}` its items not ended, or `layer_none`;
+# a line `layer_line` each of those, `{place}` its place in the order, from 1, `{flow}` its flow, `{level}` its level and
+# `{standing}` how it stands, as the project's order says it; then a line `layer_ended` each of those that have ended,
+# with no place, `{end}` as `layer_merged` or `layer_cancelled` says it. `layer_unknown` where `{parent}` is no item of
+# `{project}`, `{parent}` the project's root as `layer_root` says it, where none was named.
+layer_head = "The items {parent} depends on, in their order, {count} not ended; an item that has ended has no place in it:"
+layer_none = "{parent} depends on no item."
+layer_line = "{place}. {named}: flow {flow}, level {level}; {standing}"
+layer_ended = "- {named}: flow {flow}, level {level}; {end}"
+layer_merged = "merged"
+layer_cancelled = "cancelled"
+layer_unknown = "{parent} is no item of {project}: the layer of an item is read of your project's items."
+layer_root = "the root of {project}"
 red = "Main of {project} is red since {since}."
 slots = "Slots of {project}: {slots}, {free} free."
 slots_unknown = "Slots of {project}: not known."
@@ -544,4 +560,4 @@ accounts_cannot_run = "; the program cannot run under the account"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

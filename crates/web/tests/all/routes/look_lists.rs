@@ -1,7 +1,8 @@
 //! The views of the tool `look` that list what stands in a project: what happened in it (`recent`), its items in the
-//! order its free slots go to them (`order`), where a text is mentioned (`search`), the observations no item has taken
-//! in (`observations`) and what waits on the owner (`owner`). Each is worked out from a driver over a store of items added
-//! here, in the words of the repository's file of the tool, as the views of `routes::look` are.
+//! order its free slots go to them (`order`), what an item depends on in its order (`layer`), where a text is
+//! mentioned (`search`), the observations no item has taken in (`observations`) and what waits on the owner (`owner`).
+//! Each is worked out from a driver over a store of items added here, in the words of the repository's file of the
+//! tool, as the views of `routes::look` are.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -310,6 +311,168 @@ fn the_order_gives_the_projects_items_in_the_order_slots_go_to_them_each_with_ho
     for not in [o, root] {
         assert!(!view.contains(&format!("- {not} ")), "{not}: {view}");
     }
+}
+
+// The view of a layer gives what an item depends on in its order: each that has not ended with its place, flow, level and
+// how it stands, as the project's order says it, one of another project among them with its project named; then each
+// that has ended, with none. `layer` of 0 is the root's. Of an item that waits for items, one on hold by its own hold or
+// by another's, and one outside the running scope, then a cancelled one and a merged one, in that order. Put in another
+// order, the view follows it. Fails where an item stands in another place or says another standing, the cancelled or
+// merged one has a place or is counted among those not ended, the item of another project is left out, the root is not
+// found by 0, or the view does not follow an order made.
+#[test]
+fn the_layer_gives_what_an_item_depends_on_in_its_order_each_with_its_place_and_how_it_stands() {
+    let (_dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let other = home(&mut driver, "other");
+    let (x, _) = add(&mut driver, ("Use the greeting", "trial", "Use it."), &[root], &[]);
+    add(&mut driver, ("Write the greeting", "trial", "Greet."), &[x], &[]);
+    let (b, _) = add(&mut driver, ("Write the farewell", "trial", "Part."), &[root], &[]);
+    let (d, _) = add(
+        &mut driver,
+        ("Choose the farewell's words", "trial", "Words."),
+        &[b],
+        &[],
+    );
+    let (e, _) = add(&mut driver, ("Say thanks", "trial", "Thanks."), &[root], &[]);
+    let (c, _) = add(&mut driver, ("Drop this", "trial", "Never."), &[root], &[]);
+    let (m, _) = add(&mut driver, ("Ship it", "trial", "Shipped."), &[root], &[]);
+    let (o, _) = add(&mut driver, ("Other work", "other", "Elsewhere."), &[other], &[]);
+    let depends = driver::Asked::Item(store::ItemChange::DependsOn(o));
+    change(
+        &mut driver,
+        START + S,
+        "The root needs the other work.",
+        vec![(root, depends)],
+    );
+    driver.open_item(Time(START + S), x, &Actor::Owner).unwrap();
+    driver.open_item(Time(START + S), b, &Actor::Owner).unwrap();
+    let hold = driver::Asked::Item(store::ItemChange::Hold(Some("The words are not chosen".to_string())));
+    change(&mut driver, START + 2 * S, "Wait for the words.", vec![(b, hold)]);
+    change(
+        &mut driver,
+        START + 3 * S,
+        "Not wanted.",
+        vec![(c, driver::Asked::Cancel), (m, driver::Asked::MergedOutside(559))],
+    );
+    let looking = looking(|_| {});
+    for asked in [format!(r#"[{{"layer": {}}}]"#, root.0), r#"[{"layer": 0}]"#.to_string()] {
+        let result = look(&driver, &looking, START + HOUR, "trial", &asked);
+        let view = first_view(&result);
+        let head = format!(
+            "The items {root} \"Deliver trial\" depends on, in their order, 4 not ended; an item that has ended has no \
+             place in it:"
+        );
+        assert!(view.starts_with(&head), "{view}");
+        in_order(
+            view,
+            &[
+                format!("\n1. {x} \"Use the greeting\": flow trial, level 2; waits for items it depends on"),
+                format!("\n2. {b} \"Write the farewell\": flow trial, level 2; on hold: The words are not chosen"),
+                format!("\n3. {e} \"Say thanks\": flow trial, level 2; outside the running scope"),
+                format!("\n4. {o} \"Other work\", of other: flow trial, level 2; outside the running scope"),
+                format!("\n- {c} \"Drop this\": flow trial, level 2; cancelled"),
+                format!("\n- {m} \"Ship it\": flow trial, level 2; merged"),
+            ],
+        );
+        assert!(
+            !view.contains(&format!("{d} ")),
+            "an item of the layer below is given: {view}"
+        );
+    }
+    // The layer of an item: what is on hold with it says whose hold it is.
+    let result = look(
+        &driver,
+        &looking,
+        START + HOUR,
+        "trial",
+        &format!(r#"[{{"layer": {}}}]"#, b.0),
+    );
+    let view = first_view(&result);
+    let held = format!(
+        "\n1. {d} \"Choose the farewell's words\": flow trial, level 2; on hold by the hold of {b}: The words are not \
+         chosen"
+    );
+    assert!(view.contains(&held), "{view}");
+    // Put in another order, the layer follows: the order asked is the order given, the cancelled item still after.
+    let (changed, _, _) = driver
+        .order_layer(
+            Time(START + 4 * S),
+            Some("Others first."),
+            &Actor::Owner,
+            root,
+            &[o, e, b, x],
+        )
+        .unwrap();
+    assert!(!changed.is_empty());
+    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"layer": 0}]"#);
+    in_order(
+        first_view(&result),
+        &[
+            format!("\n1. {o} "),
+            format!("\n2. {e} "),
+            format!("\n3. {b} "),
+            format!("\n4. {x} "),
+            format!("\n- {c} "),
+            format!("\n- {m} "),
+        ],
+    );
+}
+
+// A layer of an item that is not one of the project's, or of an item that is not there, is not given, and says whose
+// layer it was asked of; past the view's bound it is cut at a line, and says how many lines are left out. Fails where
+// another project's layer is read, or where the view passes its bound or leaves lines out unsaid.
+#[test]
+fn a_layer_of_an_item_not_of_the_project_is_not_given_and_one_past_the_bound_says_what_is_left_out() {
+    let (_dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let other = home(&mut driver, "other");
+    for n in 0..4 {
+        add(
+            &mut driver,
+            (&format!("Write part {n}"), "trial", "A part."),
+            &[root],
+            &[],
+        );
+    }
+    let all = looking(|_| {});
+    let unknown = "is no item of trial: the layer of an item is read of your project's items.";
+    let result = look(
+        &driver,
+        &all,
+        START + HOUR,
+        "trial",
+        &format!(r#"[{{"layer": {}}}]"#, other.0),
+    );
+    assert_eq!(
+        first_view(&result),
+        format!("{other} \"Deliver other\", of other {unknown}")
+    );
+    let result = look(&driver, &all, START + HOUR, "trial", r#"[{"layer": 9999}]"#);
+    assert_eq!(
+        first_view(&result),
+        format!("{} \"not known\" {unknown}", ItemNumber(9999))
+    );
+    let bound = 330;
+    let looking = looking(|bounds| bounds.layer = bound);
+    let result = look(
+        &driver,
+        &looking,
+        START + HOUR,
+        "trial",
+        &format!(r#"[{{"layer": {}}}]"#, root.0),
+    );
+    let view = first_view(&result);
+    assert!(view.len() <= bound, "{} bytes: {view}", view.len());
+    assert!(view.contains(" 4 not ended"), "{view}");
+    let left = (view.lines().last())
+        .and_then(|line| line.strip_prefix("(Lines left out past the view's bound: "))
+        .and_then(|rest| rest.strip_suffix(".)"))
+        .and_then(|count| count.parse::<usize>().ok())
+        .expect("the last line says how many are left out");
+    let given = view.lines().filter(|line| line.contains(". #")).count();
+    assert!(given > 0 && left > 0, "{view}");
+    assert_eq!(given + left, 4, "{view}");
 }
 
 // An order changed moves the item among what its parent depends on, first, last or before another, and the view gives
@@ -1818,6 +1981,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
     let looking = looking(|_| {});
     for (input, why) in [
         (r#"{"order": 3}"#, "`order` holds 3, which it does not take"),
+        (r#"{"layer": "x"}"#, "`layer` holds \"x\", which it does not take"),
         (r#"{"owner": 1}"#, "`owner` holds 1, which it does not take"),
         (r#"{"accounts": 3}"#, "`accounts` holds 3, which it does not take"),
         (r#"{"search": "  "}"#, "`search` holds no words"),
@@ -1833,7 +1997,7 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
         ),
         (
             r#"{"nothing": 1}"#,
-            "it names no view: the views are `item`, `items`, `text`, `recent`, `order`, `search`, \
+            "it names no view: the views are `item`, `items`, `text`, `recent`, `order`, `layer`, `search`, \
              `observations`, `owner`, `pulls`, `main`, `accounts`",
         ),
     ] {

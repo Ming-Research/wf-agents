@@ -237,12 +237,12 @@ got in the way and what would have helped.
 
 ## 9. Order
 
-- Dependencies decide what can start, and each item's order of what it depends on decides what starts first: the engine
-  gives a project's free slots in the order of a walk from its root down through each item's dependencies in their
-  order. Keep each item's order with `order`: first an item that makes a red main green or ends a fault that holds
-  works back; then by the policy's classes; within a class, the item that the most items not on hold wait for, directly
-  or through others; between equals, the one added first. An item is added last in the order of each item it is under.
-  Items have no priority.
+- Dependencies decide what can start; each item's order of its dependencies decides what starts first. Free slots go
+  along a walk from the root down through each item's dependencies in their order. Put each layer in order with
+  `order_layer`, from the root down, and read it back with `look layer` in the same return (`order` moves one item).
+  The order is: first an item that makes a red main green or ends a fault that holds works back; then by the policy's
+  classes; within a class, the item that the most items not on hold wait for, directly or through others; between
+  equals, the one added first.
 - The policy says which kinds of work the project pushes first in the coming weeks, which next and which wait for now,
   each with its reason, reasoned from what the project is for as its own documents say. It orders the items, and keeps
   none from being made. It names no item and quotes no one: what the owner says is information to understand and reason

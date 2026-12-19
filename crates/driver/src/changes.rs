@@ -143,6 +143,14 @@ pub enum Unchangeable {
     NotHeld,
     /// It is to be put in an order among what this item depends on, and that item does not depend on it.
     NotAmong(ItemNumber),
+    /// Its layer, the items it depends on that have not ended, was to be put in an order that is not of that layer: the
+    /// items it depends on and the order leaves out, the items the order names that it does not depend on or that
+    /// have ended, and the items the order names more than once, each in the order of their numbers.
+    NotTheLayer {
+        missing: Vec<ItemNumber>,
+        extra: Vec<ItemNumber>,
+        twice: Vec<ItemNumber>,
+    },
 }
 
 /// Why a change was not made: there is no item it names, what it gives is not what an item takes, or it may not be
@@ -207,6 +215,88 @@ pub fn take(items: &mut BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked
         made(items, number, asked)?;
     }
     Ok(changes)
+}
+
+/// The changes that put the layer of an item, the items it depends on that have not ended, in this order, each judged
+/// as the change it is: none where the layer stands so already, and else the fewest moves, each of an item to just
+/// before the one that follows it in the order, or last. The items that already stand in the order's order among
+/// themselves, the longest run of them, are not moved, and nor is an item that has ended. Refused where the item has
+/// ended, or where the order is not the layer's: it names an item more than once, one the item does not depend on or
+/// one that has ended, or leaves one of the layer out.
+pub fn order_layer(
+    items: &BTreeMap<ItemNumber, Planned>,
+    parent: ItemNumber,
+    wanted: &[ItemNumber],
+) -> Result<Vec<ItemChange>, Refused> {
+    let Some(planned) = items.get(&parent) else {
+        return Err(Refused::NoSuchItem(parent));
+    };
+    if let Some(end) = planned.ended {
+        return Err(Refused::Unchangeable(Unchangeable::Ended(end)));
+    }
+    let ended = |item: ItemNumber| items.get(&item).is_some_and(|other| other.ended.is_some());
+    layer_moves(&planned.item.order, ended, wanted)
+}
+
+/// The moves [`order_layer`] makes, from the order of what an item depends on, ended items among it, and which of them
+/// have ended.
+pub fn layer_moves(
+    order: &[ItemNumber],
+    ended: impl Fn(ItemNumber) -> bool,
+    wanted: &[ItemNumber],
+) -> Result<Vec<ItemChange>, Refused> {
+    let layer: Vec<ItemNumber> = order.iter().copied().filter(|item| !ended(*item)).collect();
+    let mut seen = BTreeSet::new();
+    let twice: BTreeSet<ItemNumber> = wanted.iter().copied().filter(|item| !seen.insert(*item)).collect();
+    let mut missing: Vec<ItemNumber> = layer.iter().copied().filter(|item| !seen.contains(item)).collect();
+    missing.sort_unstable();
+    let extra: Vec<ItemNumber> = seen.iter().copied().filter(|item| !layer.contains(item)).collect();
+    if !(missing.is_empty() && extra.is_empty() && twice.is_empty()) {
+        return Err(Refused::Unchangeable(Unchangeable::NotTheLayer {
+            missing,
+            extra,
+            twice: twice.into_iter().collect(),
+        }));
+    }
+    // Where each item stands now, in the order the layer is in, and so the places the wanted order asks for them in.
+    let now: BTreeMap<ItemNumber, usize> = layer.iter().enumerate().map(|(at, item)| (*item, at)).collect();
+    let places: Vec<usize> = wanted.iter().map(|item| now[item]).collect();
+    let stays = longest_rising(&places);
+    let mut moves = Vec::new();
+    for at in (0..wanted.len()).rev() {
+        if stays[at] {
+            continue;
+        }
+        let to = match wanted.get(at + 1) {
+            Some(next) => Place::Before(*next),
+            None => Place::Last,
+        };
+        moves.push(ItemChange::Order { item: wanted[at], to });
+    }
+    Ok(moves)
+}
+
+/// Which of the places belong to a longest run of them that rises, one of them where there are several: those are the
+/// items that need not move.
+fn longest_rising(places: &[usize]) -> Vec<bool> {
+    // The end of the best run of each length found so far, and the place before each place in the run it ends.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = vec![None; places.len()];
+    for (at, place) in places.iter().enumerate() {
+        let length = ends.partition_point(|end| places[*end] < *place);
+        before[at] = length.checked_sub(1).map(|shorter| ends[shorter]);
+        match ends.get_mut(length) {
+            Some(end) => *end = at,
+            None => ends.push(at),
+        }
+    }
+    let mut stays = vec![false; places.len()];
+    let mut at = ends.last().copied();
+    while let Some(on) = at {
+        stays[on] = true;
+        at = before[on];
+    }
+    stays
 }
 
 /// How many open children an act may leave an item with, as the installation sets it: past `warn` the act is done and

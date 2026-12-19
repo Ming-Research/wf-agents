@@ -444,6 +444,26 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
              of them does"
         ),
         Unchangeable::NotAmong(on) => format!("{item} does not depend on {on}, so {on} has no place in its order"),
+        Unchangeable::NotTheLayer { missing, extra, twice } => {
+            let mut faults = Vec::new();
+            if !missing.is_empty() {
+                faults.push(format!("it leaves out {}, which {item} depends on", items(missing)));
+            }
+            if !extra.is_empty() {
+                let be = if extra.len() == 1 { "is" } else { "are" };
+                faults.push(format!(
+                    "{} {be} not among the items {item} depends on that have not ended",
+                    items(extra)
+                ));
+            }
+            if !twice.is_empty() {
+                faults.push(format!("it names {} more than once", items(twice)));
+            }
+            format!(
+                "the order of {item}'s layer names each item {item} depends on that has not ended, once: {}",
+                faults.join("; ")
+            )
+        }
     }
 }
 

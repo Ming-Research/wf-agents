@@ -1173,3 +1173,168 @@ fn an_item_on_a_flow_whose_items_stand_at_a_root_is_none_of_the_items_at_a_root_
     let rooted = BTreeSet::from([ItemNumber(1), ItemNumber(2)]);
     assert_eq!(new_orphans((&before, &nothing), (&after, &nothing), &rooted, None), []);
 }
+
+fn put(order: &[u64], ended: &[u64], wanted: &[u64]) -> Result<Vec<ItemChange>, Refused> {
+    layer_moves(&n(order), |item| ended.contains(&item.0), &n(wanted))
+}
+
+fn not_the_layer(missing: &[u64], extra: &[u64], twice: &[u64]) -> Result<Vec<ItemChange>, Refused> {
+    Err(Refused::Unchangeable(Unchangeable::NotTheLayer {
+        missing: n(missing),
+        extra: n(extra),
+        twice: n(twice),
+    }))
+}
+
+/// The order of what an item depends on once these moves are made to it, one after another, as the store makes them.
+fn after(order: &[u64], moves: &[ItemChange]) -> Vec<u64> {
+    let mut item = planned(100, order, Gone::Going).item;
+    for change in moves {
+        item.is(change);
+    }
+    item.order.iter().map(|on| on.0).collect()
+}
+
+/// The length of the longest run of the numbers that rises, worked out by the slow way, as an oracle for the fast one.
+fn longest_run(places: &[usize]) -> usize {
+    let mut best = vec![1; places.len()];
+    for at in 0..places.len() {
+        for before in 0..at {
+            if places[before] < places[at] {
+                best[at] = best[at].max(best[before] + 1);
+            }
+        }
+    }
+    best.into_iter().max().unwrap_or(0)
+}
+
+/// Every order of the numbers.
+fn orders(numbers: &[u64]) -> Vec<Vec<u64>> {
+    match numbers.split_first() {
+        None => vec![Vec::new()],
+        Some((first, rest)) => orders(rest)
+            .into_iter()
+            .flat_map(|order| {
+                (0..=order.len()).map(move |at| {
+                    let mut order = order.clone();
+                    order.insert(at, *first);
+                    order
+                })
+            })
+            .collect(),
+    }
+}
+
+// A layer put in the order it stands in makes no move, and an item put at the end or at the front of the rest is one
+// move, to the end or before the one it went before. Fails where the layer is moved item by item to the place each is
+// given, which moves the items that stood right and keeps a move in the course of each, as 3 moves for [4, 1, 2, 3] put
+// as [1, 2, 3, 4].
+#[test]
+fn a_layer_in_its_order_makes_no_move_and_one_item_out_of_place_makes_one() {
+    assert_eq!(put(&[1, 2, 3], &[], &[1, 2, 3]), Ok(vec![]));
+    assert_eq!(
+        put(&[4, 1, 2, 3], &[], &[1, 2, 3, 4]),
+        Ok(vec![ItemChange::Order {
+            item: ItemNumber(4),
+            to: Place::Last
+        }])
+    );
+    assert_eq!(
+        put(&[1, 2, 3, 4], &[], &[4, 1, 2, 3]),
+        Ok(vec![ItemChange::Order {
+            item: ItemNumber(4),
+            to: Place::Before(ItemNumber(1))
+        }])
+    );
+}
+
+// Each order a layer can be put in, with an item between that has ended, leaves the items that have not ended in the
+// order asked, by as many moves as the items less the longest run that stands in that order already, none of an item
+// that ended, so that each of those stands where it did among the items that did not move. Fails where an order is not
+// reached, more moves are made than that, or an item that ended is moved.
+#[test]
+fn every_order_of_a_layer_is_reached_by_the_fewest_moves_and_no_item_that_ended_is_moved() {
+    let order = [1, 2, 3, 4, 5, 6];
+    let ended = [2, 5];
+    for wanted in orders(&[1, 3, 4, 6]) {
+        let moves = put(&order, &ended, &wanted).expect("the order is the layer's");
+        let now = [1u64, 3, 4, 6];
+        let places: Vec<usize> = wanted
+            .iter()
+            .map(|item| now.iter().position(|n| n == item).unwrap())
+            .collect();
+        assert_eq!(moves.len(), wanted.len() - longest_run(&places), "moves for {wanted:?}");
+        let made = after(&order, &moves);
+        let open: Vec<u64> = made.iter().copied().filter(|item| !ended.contains(item)).collect();
+        assert_eq!(open, wanted, "the order made for {wanted:?}");
+        let moved: Vec<u64> = moves
+            .iter()
+            .map(|change| match change {
+                ItemChange::Order { item, .. } => item.0,
+                other => panic!("a move that is no order: {other:?}"),
+            })
+            .collect();
+        assert!(
+            moved.iter().all(|item| !ended.contains(item)),
+            "{moved:?} moves an ended item"
+        );
+        // Each item that ended stands before and after each item that did not move as it did.
+        for end in ended {
+            for stays in now.iter().filter(|item| !moved.contains(item)) {
+                let at = |order: &[u64], item: u64| order.iter().position(|n| *n == item).unwrap();
+                assert_eq!(
+                    at(&order, end) < at(&order, *stays),
+                    at(&made, end) < at(&made, *stays),
+                    "{end} and {stays} for {wanted:?}"
+                );
+            }
+        }
+    }
+}
+
+// The order that puts a layer in order names each item of it that has not ended once: one left out, one that the item
+// does not depend on or that has ended, and one named twice are each named in the refusal, with all that is wrong at
+// once. Fails where such an order is taken, or the refusal names less or more than is wrong.
+#[test]
+fn an_order_that_is_not_the_layers_is_refused_naming_what_is_wrong() {
+    assert_eq!(put(&[1, 2, 3], &[], &[1, 2]), not_the_layer(&[3], &[], &[]));
+    assert_eq!(put(&[1, 2, 3], &[], &[1, 2, 3, 9]), not_the_layer(&[], &[9], &[]));
+    assert_eq!(put(&[1, 2, 3], &[2], &[1, 2, 3]), not_the_layer(&[], &[2], &[]));
+    assert_eq!(put(&[1, 3], &[], &[1, 1, 3]), not_the_layer(&[], &[], &[1]));
+    assert_eq!(
+        put(&[3, 1, 2, 5], &[], &[7, 1, 1]),
+        not_the_layer(&[2, 3, 5], &[7], &[1])
+    );
+}
+
+// A layer is put in order as the items stand: an item that has ended takes none, one that is not there is no layer, and
+// the moves of a layer are the ones that make it. Fails where an item that has ended takes an order that leaves its
+// layer as it is, or an item that is not there is taken.
+#[test]
+fn the_layer_of_an_item_is_judged_as_the_items_stand() {
+    // 4 depends on 1 and 3, in that order.
+    assert_eq!(
+        order_layer(&graph(), ItemNumber(4), &n(&[3, 1])),
+        Ok(vec![ItemChange::Order {
+            item: ItemNumber(3),
+            to: Place::Before(ItemNumber(1))
+        }])
+    );
+    assert_eq!(order_layer(&graph(), ItemNumber(4), &n(&[1, 3])), Ok(vec![]));
+    let merged = with(graph(), 4, Gone::Ended(End::Merged));
+    assert_eq!(
+        order_layer(&merged, ItemNumber(4), &n(&[1, 3])),
+        Err(Refused::Unchangeable(Unchangeable::Ended(End::Merged)))
+    );
+    assert_eq!(
+        order_layer(&graph(), ItemNumber(99), &n(&[1])),
+        Err(Refused::NoSuchItem(ItemNumber(99)))
+    );
+    // An item that has ended is not of the layer: 3 merged leaves 1.
+    let three = with(graph(), 3, Gone::Ended(End::Merged));
+    assert_eq!(order_layer(&three, ItemNumber(4), &n(&[1])), Ok(vec![]));
+    assert_eq!(
+        order_layer(&three, ItemNumber(4), &n(&[3, 1])),
+        not_the_layer(&[], &[3], &[])
+    );
+}

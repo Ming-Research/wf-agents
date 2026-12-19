@@ -379,6 +379,16 @@ pub enum Message {
         by: Actor,
         reply: oneshot::Sender<Result<ItemsChanged, Refusal>>,
     },
+    /// Whoever plans the work puts the layer of an item, the items it depends on that have not ended, in this order, for
+    /// one reason: the reply says whether each move that makes it changed the order, as `Change` says it of each change,
+    /// and each item they left with more open children than the warning.
+    OrderLayer {
+        why: String,
+        item: ItemNumber,
+        items: Vec<ItemNumber>,
+        by: Actor,
+        reply: oneshot::Sender<Result<ItemsChanged, Refusal>>,
+    },
     /// The overseer, said by `by`, tells the architect of the project of this name these words, as having read the
     /// project's messages with the overseer up to the one numbered `after`: answered with the number the words took
     /// among them.
@@ -1943,6 +1953,32 @@ impl Service {
                         self.hand(now, told.todos)?;
                     }
                     Err(refusal) => {
+                        let stopped = stopped(&refusal);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Err(refusal));
+                        if let Some(fault) = stopped {
+                            return Err(fault);
+                        }
+                    }
+                }
+            }
+            Message::OrderLayer {
+                why,
+                item,
+                items: wanted,
+                by,
+                reply,
+            } => {
+                let now = self.now()?;
+                match self.driver.order_layer(now, Some(&why), &by, item, &wanted) {
+                    Ok((changed, todos, crowded)) => {
+                        items = changed.iter().any(|changed| *changed);
+                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                        let _ = reply.send(Ok((changed, crowded)));
+                        self.hand(now, todos)?;
+                    }
+                    Err(failed) => {
+                        let refusal = Refusal::Failed(failed);
                         let stopped = stopped(&refusal);
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                         let _ = reply.send(Err(refusal));
@@ -3777,6 +3813,28 @@ impl Handle {
         (self.to.send(Message::Change {
             why,
             changes,
+            by,
+            reply,
+        }))
+        .map_err(|_| Refusal::Gone)?;
+        answer.await.map_err(|_| Refusal::Gone)?
+    }
+
+    /// Puts the layer of an item, the items it depends on that have not ended, in this order, for this reason, and says
+    /// whether each move that makes it changed the order, with each item it left with more open children than the
+    /// warning; refused, naming the items it leaves out or names wrongly, where the order is not the layer's.
+    pub async fn order_layer(
+        &self,
+        why: String,
+        item: ItemNumber,
+        items: Vec<ItemNumber>,
+        by: Actor,
+    ) -> Result<ItemsChanged, Refusal> {
+        let (reply, answer) = oneshot::channel();
+        (self.to.send(Message::OrderLayer {
+            why,
+            item,
+            items,
             by,
             reply,
         }))

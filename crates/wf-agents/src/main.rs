@@ -508,6 +508,22 @@ fn main() -> ExitCode {
                 first,
             },
         ),
+        Command::OrderLayer { item, items, why, at } => talk::ask(
+            at.port,
+            Asked::OrderLayer {
+                why: why.why,
+                item,
+                items,
+            },
+        ),
+        Command::Layer { item, from, at } => talk::ask(
+            at.port,
+            Asked::Layer {
+                item,
+                // default: the layer is read from its first item where no place is named.
+                from: from.unwrap_or(1),
+            },
+        ),
         Command::Open { item, all: _, at } => talk::ask(at.port, Asked::Open(item)),
         Command::Close { item, all: _, at } => talk::ask(at.port, Asked::Close(item)),
         Command::Stop { now, yes, at } => talk::ask(at.port, Asked::Stop { now, yes }),
@@ -1407,6 +1423,34 @@ mod tests {
         let registered = programs();
         assert_eq!(registered.names().collect::<Vec<_>>(), [claude::NAME, codex::NAME]);
         assert_eq!(registered.earlier().name(), claude::NAME);
+    }
+
+    // `order-layer` takes the item whose layer it is first, then each item of the layer in the order they are to stand in,
+    // and a reason; `layer` takes the item and, where asked, the place of the list to give from. Fails where the first
+    // number is read as an item of the layer, a reason or an item to put in order is not asked for, or `--from` is lost.
+    #[test]
+    fn order_layer_reads_the_item_then_its_items_in_order_and_layer_reads_the_item_and_a_place() {
+        use clap::Parser;
+        let read = |args: &[&str]| Cli::try_parse_from(["wf-agents"].into_iter().chain(args.iter().copied()));
+        let Command::OrderLayer { item, items, why, .. } =
+            read(&["order-layer", "656", "854", "701", "--why", "Policy."])
+                .expect("the command is read")
+                .command
+        else {
+            panic!("`order-layer` is not the command that puts a layer in order");
+        };
+        assert_eq!((item, items, why.why.as_str()), (656, vec![854, 701], "Policy."));
+        assert!(read(&["order-layer", "656", "--why", "Policy."]).is_err());
+        assert!(read(&["order-layer", "656", "854"]).is_err());
+        for (args, expected) in [
+            (&["layer", "656"][..], None),
+            (&["layer", "656", "--from", "51"], Some(51)),
+        ] {
+            let Command::Layer { item, from, .. } = read(args).expect("the command is read").command else {
+                panic!("`layer` is not the command that lists a layer");
+            };
+            assert_eq!((item, from), (656, expected));
+        }
     }
 
     #[test]

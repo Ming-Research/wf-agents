@@ -3409,6 +3409,20 @@ impl H {
         (changed[0], todos)
     }
 
+    /// Whoever plans the work puts the layer of an item in this order, for one reason; gives whether each move that
+    /// makes it changed its item, and what is to be done, or why the order was refused.
+    pub fn order_layer(&mut self, parent: ItemNumber, wanted: &[ItemNumber]) -> Result<(Vec<bool>, Vec<Todo>), Failed> {
+        let now = self.now();
+        let (changed, todos, _) =
+            self.dm()
+                .order_layer(now, Some("the planner says why"), &work::Actor::Owner, parent, wanted)?;
+        self.given(&todos);
+        if self.checking {
+            self.check();
+        }
+        Ok((changed, todos))
+    }
+
     /// Whoever plans the work makes changes together, for one reason; gives whether each changed its item, and what is
     /// to be done, or why they were refused.
     pub fn changes(&mut self, asked: Vec<(ItemNumber, Asked)>) -> Result<(Vec<bool>, Vec<Todo>), Failed> {

@@ -436,6 +436,14 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "order_held",
             "order_held_from",
             "order_out",
+            "layer_head",
+            "layer_none",
+            "layer_unknown",
+            "layer_root",
+            "layer_line",
+            "layer_ended",
+            "layer_merged",
+            "layer_cancelled",
             "red",
             "slots",
             "slots_unknown",
@@ -3110,6 +3118,8 @@ pub struct ViewBounds {
     pub days: u64,
     /// The most bytes the view of the project's items in the order its free slots go to them gives, with its slots.
     pub order: usize,
+    /// The most bytes the view of the items an item depends on, in their order, gives.
+    pub layer: usize,
     /// The most bytes a search gives, with how many matches it found in all.
     pub search: usize,
     /// How many characters a match of a search gives on either side of the text it found.

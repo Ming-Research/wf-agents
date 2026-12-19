@@ -6,13 +6,14 @@
 //! was, and what the engine does not know is said as not known.
 //!
 //! The views built here are `item` ([`item`]), `items` ([`items`]), `text` ([`text`]), `recent` ([`recent`]),
-//! `order` ([`order`]), `search` ([`search`]), `observations` ([`observations`]), `owner` ([`owner`]),
+//! `order` ([`order`]), `layer` ([`layer`]), `search` ([`search`]), `observations` ([`observations`]), `owner` ([`owner`]),
 //! `pulls` ([`pulls`]), `main` ([`main`]) and `accounts` ([`accounts`]). `pulls` reads the host of the asking work's project, which the loop reads
 //! once for the request, off the loop, before the views are worked out ([`service::HostRead`]).
 
 mod accounts;
 mod item;
 mod items;
+mod layer;
 mod main;
 mod observations;
 mod order;
@@ -38,12 +39,13 @@ use crate::works::{Halt, Maker, Now, Obstacle, Outages, Pauser, Summary, Waited,
 const LEAST_ROOM: usize = 2048;
 
 /// The views a request may name, each by its key.
-const VIEWS: [&str; 11] = [
+const VIEWS: [&str; 12] = [
     "item",
     "items",
     "text",
     "recent",
     "order",
+    "layer",
     "search",
     "observations",
     "owner",
@@ -97,6 +99,9 @@ enum View {
     Recent { days: u64, to: Option<u64> },
     /// The project's items not ended in the order its free slots go to them, each with how it stands, and its slots.
     Order,
+    /// The items the item of this number depends on, in their order, each with how it stands; the project's root where
+    /// the number is 0.
+    Layer { parent: u64 },
     /// Where a text is mentioned: in the asking work's project, or in another project's titles and backgrounds; in
     /// every item where `ended` says, else in those not ended.
     Search {
@@ -274,6 +279,7 @@ impl Looking {
             }) => text::view(driver, said, (item, &block, version, from), left.min(self.bounds.text)),
             Ok(View::Recent { days, to }) => recent::view(driver, said, (days, to), left.min(self.bounds.recent)),
             Ok(View::Order) => order::view(driver, &self.levels, said, left.min(self.bounds.order)),
+            Ok(View::Layer { parent }) => layer::view(driver, &self.levels, said, parent, left.min(self.bounds.layer)),
             Ok(View::Search { text, ended, project }) => search::view(
                 driver,
                 said,
@@ -432,6 +438,7 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         // names none.
         "order" | "owner" | "pulls" | "main" | "accounts" if own != 0 => Err(not_a_value(said, name, &object[name])),
         "order" => Ok(View::Order),
+        "layer" => Ok(View::Layer { parent: own }),
         "owner" => Ok(View::Owner {
             wait: named_by("wait")?,
         }),

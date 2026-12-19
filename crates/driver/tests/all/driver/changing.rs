@@ -1076,3 +1076,64 @@ fn the_root_of_a_project_is_put_on_hold_as_any_item_and_holds_every_item_of_the_
     assert_eq!(made, [true]);
     assert_eq!((hold_of(&h, root), hold_of(&h, a)), (None, None));
 }
+
+// The layer of an item, what it depends on that has not ended, is put in an order the driver is given: the moves that
+// make it are made together, each kept as a change of the item with the reason, none where it stands so already, and
+// an order that is not the layer's is refused, naming what is wrong, with nothing changed. Fails where an item that stood
+// right is moved, a move is made for a layer that stands in its order, or a refused order changes anything.
+#[test]
+fn a_layer_is_put_in_order_by_the_fewest_moves_and_an_order_that_is_not_its_own_is_refused() {
+    let mut h = H::new();
+    let ids: Vec<(ItemNumber, WorkNumber)> = ["a", "b", "c", "d"]
+        .iter()
+        .map(|title| h.add(new_item(title, &[], "plain")))
+        .collect();
+    let [a, b, c, d] = [ids[0].0, ids[1].0, ids[2].0, ids[3].0];
+    let (top, top_work) = h.add(new_item("top", &[a, b, c, d], "plain"));
+    // Stood so already: no move, and nothing kept.
+    assert_eq!(h.order_layer(top, &[a, b, c, d]), Ok((vec![], vec![])));
+    assert!(changes(&h, top_work).is_empty());
+    // One item out of place is one move.
+    let (changed, _) = h.order_layer(top, &[d, a, b, c]).expect("the order is the layer's");
+    assert_eq!(changed, [true]);
+    assert_eq!(h.d().work(top_work).unwrap().item.order, [d, a, b, c]);
+    let made = changes(&h, top_work);
+    assert_eq!(
+        made.iter().map(|c| c.what.clone()).collect::<Vec<_>>(),
+        [ItemChange::Order {
+            item: d,
+            to: store::Place::Before(a)
+        }]
+    );
+    assert_eq!(made[0].why.as_deref(), Some("the planner says why"));
+    // A reversed layer is as many moves as it takes, each of an item that has to move.
+    let (changed, _) = h.order_layer(top, &[c, b, a, d]).expect("the order is the layer's");
+    assert_eq!(changed.len(), 3);
+    assert_eq!(h.d().work(top_work).unwrap().item.order, [c, b, a, d]);
+    // An order that is not the layer's is refused whole.
+    let order = h.d().work(top_work).unwrap().item.order.clone();
+    let why = h.refused(|driver, now| {
+        driver
+            .order_layer(now, Some("why not"), &work::Actor::Owner, top, &[a, b, c])
+            .map(drop)
+    });
+    assert_eq!(
+        why,
+        unchangeable(
+            top,
+            Unchangeable::NotTheLayer {
+                missing: vec![d],
+                extra: vec![],
+                twice: vec![]
+            }
+        )
+    );
+    assert_eq!(h.d().work(top_work).unwrap().item.order, order);
+    // An item that is not there is refused, as an item to put in order is.
+    let why = h.refused(|driver, now| {
+        driver
+            .order_layer(now, Some("why not"), &work::Actor::Owner, ItemNumber(999), &[a])
+            .map(drop)
+    });
+    assert_eq!(why, not_made(ItemNumber(999), Refused::NoSuchItem(ItemNumber(999))));
+}

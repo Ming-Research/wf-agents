@@ -1,9 +1,12 @@
 //! The reads of the plan, under `/api/v1/plan/`: what changed since a mark, where a text is mentioned, what an item
-//! waits for and what waits for it, and the tags.
+//! waits for and what waits for it, the items an item depends on in their order, and the tags; and the order of such
+//! a layer put in whole, under `/api/v1/items/order-layer`.
 
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::routes::look::{add, home, opened};
+use crate::routes::merging_outside::{ended_as_merged, running_asking};
 use crate::routes::{add_item, ask, get_json, pass, post, post_as, rooted, running};
 
 /// An item of the trial flow, depending on these, carrying these tags, its request saying this. Added with
@@ -94,6 +97,118 @@ async fn a_walk_goes_up_to_what_an_item_depends_on_and_down_to_what_depends_on_i
         ask(router, Method::GET, "/api/v1/plan/graph/5?way=sideways").await.0,
         StatusCode::BAD_REQUEST
     );
+}
+
+/// The items of a layer as the answer gives them: each item with its place.
+fn placed(layer: &Value) -> Vec<(u64, Option<u64>)> {
+    (layer["items"].as_array().expect("the items are given").iter())
+        .map(|item| (item["item"].as_u64().unwrap(), item["place"].as_u64()))
+        .collect()
+}
+
+// The layer of an item is read in its order, each item with its place, and put in an order by one request that names
+// each of its items once: it is made as the fewest moves, the layer read after it follows, an order that leaves one out
+// is refused naming it with nothing changed, and an order the layer stands in already changes nothing. Fails where the
+// order read is not the order made, the refusal names no item or lets a move be made, or an order that stands is made
+// again. An item that ended as merged outside stands after those that have not, with no place and the standing
+// `merged`; the order of the others is made without naming it, and one that names it is refused naming it. Fails where
+// the ended item has a place or another standing, comes before an item that has not ended, or must be named.
+#[tokio::test(start_paused = true)]
+async fn a_layer_is_read_in_its_order_and_put_in_order_whole_by_a_request_naming_each_item() {
+    let (running, _) = running_asking(None);
+    let router = &running.router;
+    // The root of the project is #1, A is #3, B #5, C #7 and D #9, which depends on the three, in that order.
+    rooted(router, "trial").await;
+    for (title, on) in [
+        ("A", json!([])),
+        ("B", json!([])),
+        ("C", json!([])),
+        ("D", json!([3, 5, 7])),
+    ] {
+        add_item(router, &item(title, on, json!([]), "Please.")).await;
+    }
+    let layer = get_json(router, "/api/v1/plan/layer/9").await;
+    assert_eq!((layer["item"].as_u64(), layer["title"].as_str()), (Some(9), Some("D")));
+    assert_eq!((layer["total"].as_u64(), layer["going"].as_u64()), (Some(3), Some(3)));
+    assert_eq!(placed(&layer), [(3, Some(1)), (5, Some(2)), (7, Some(3))]);
+    assert_eq!(layer["items"][0]["flow"], "trial");
+    const ORDER: &str = "/api/v1/items/order-layer";
+    let asked = |items: Value| json!({ "why": "C first", "item": 9, "items": items });
+    assert_eq!(
+        post(router, ORDER, &asked(json!([7, 3, 5]))).await,
+        (StatusCode::OK, json!({ "changed": [true] }))
+    );
+    let layer = get_json(router, "/api/v1/plan/layer/9").await;
+    assert_eq!(placed(&layer), [(7, Some(1)), (3, Some(2)), (5, Some(3))]);
+    // The same order again changes nothing.
+    assert_eq!(
+        post(router, ORDER, &asked(json!([7, 3, 5]))).await,
+        (StatusCode::OK, json!({ "changed": [] }))
+    );
+    // An order that leaves B out is refused naming it, and the layer is as it was.
+    let (status, body) = post(router, ORDER, &asked(json!([5, 3]))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let words = body["error"].as_str().expect("the refusal says why");
+    assert!(words.contains("it leaves out #7"), "{words}");
+    let layer = get_json(router, "/api/v1/plan/layer/9").await;
+    assert_eq!(placed(&layer), [(7, Some(1)), (3, Some(2)), (5, Some(3))]);
+    // A page begins at the place asked.
+    let layer = get_json(router, "/api/v1/plan/layer/9?from=3").await;
+    assert_eq!((layer["from"].as_u64(), layer["total"].as_u64()), (Some(3), Some(3)));
+    assert_eq!(placed(&layer), [(5, Some(3))]);
+    // What is not there, or says nothing to put in order, is refused.
+    let (status, _, _) = ask(router, Method::GET, "/api/v1/plan/layer/99").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = post(router, ORDER, &asked(json!([]))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = post(router, ORDER, &json!({ "why": " ", "item": 9, "items": [3] })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // A merged one has no place and follows the others, whatever its place in the order was; the order of the others is
+    // made without it, and naming it is refused.
+    assert_eq!(
+        post(router, "/api/v1/items/changes", &ended_as_merged(9, 3)).await,
+        (StatusCode::OK, json!({ "changed": [true] }))
+    );
+    let layer = get_json(router, "/api/v1/plan/layer/9").await;
+    assert_eq!((layer["total"].as_u64(), layer["going"].as_u64()), (Some(3), Some(2)));
+    assert_eq!(placed(&layer), [(7, Some(1)), (5, Some(2)), (3, None)]);
+    assert_eq!(layer["items"][2]["standing"]["kind"], "merged");
+    assert_eq!(
+        post(router, ORDER, &asked(json!([5, 7]))).await,
+        (StatusCode::OK, json!({ "changed": [true] }))
+    );
+    let layer = get_json(router, "/api/v1/plan/layer/9").await;
+    assert_eq!(placed(&layer), [(5, Some(1)), (7, Some(2)), (3, None)]);
+    let (status, body) = post(router, ORDER, &asked(json!([5, 7, 3]))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let words = body["error"].as_str().expect("the refusal says why");
+    assert!(words.contains("#3"), "{words}");
+}
+
+// A page of a layer holds at most the items asked for and says how many there are in all, and the next page begins at the
+// place after the last item given; the answers of the plan hold a page of `LAYERED`. Fails where a layer of more items
+// than a page holds gives them all, or the next page begins elsewhere.
+#[test]
+fn a_page_of_a_layer_holds_at_most_the_items_asked_for_and_the_next_begins_after_it() {
+    let (_dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let parts: Vec<u64> = (0..3)
+        .map(|n| {
+            add(&mut driver, (&format!("Part {n}"), "trial", "A part."), &[root], &[])
+                .0
+                .0
+        })
+        .collect();
+    let page = web::plan::Layer::page(&driver, root.0, 1, 2).expect("the layer is there");
+    assert_eq!((page.total, page.going, page.from), (3, 3, 1));
+    let items: Vec<u64> = page.items.iter().map(|item| item.item).collect();
+    assert_eq!(items, parts[..2]);
+    let page = web::plan::Layer::page(&driver, root.0, 3, 2).expect("the layer is there");
+    assert_eq!((page.total, page.from), (3, 3));
+    let items: Vec<(u64, Option<usize>)> = page.items.iter().map(|item| (item.item, item.place)).collect();
+    assert_eq!(items, [(parts[2], Some(3))]);
+    let all = web::plan::Layer::of(&driver, root.0, 1).expect("the layer is there");
+    assert_eq!(all.items.len(), 3);
 }
 
 #[tokio::test(start_paused = true)]

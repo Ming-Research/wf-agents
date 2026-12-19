@@ -7,8 +7,8 @@ use flow::agents::sentence;
 use hyper::Method;
 use web::pulls::{OpenPull, Pulls};
 use web::works::{
-    Added, ChangeAsked, Continues, Engine, ItemChanges, Items, ItemsChanged, NewItem, NewWrite, Now, ProjectsPage,
-    State,
+    Added, ChangeAsked, Continues, Engine, ItemChanges, Items, ItemsChanged, LayerOrdered, NewItem, NewWrite, Now,
+    ProjectsPage, State,
 };
 
 use super::present::{self, shared_wait};
@@ -62,6 +62,28 @@ pub(super) async fn ask_change(address: SocketAddr, why: String, changes: Vec<Ch
         false => None,
     };
     Ok(warned(changed(&changes, &done.changed, works.as_ref()), &done.warnings))
+}
+
+/// Puts the layer of the item in this order, for this reason.
+pub(super) async fn ask_order_layer(
+    address: SocketAddr,
+    why: String,
+    item: u64,
+    items: Vec<u64>,
+) -> Result<String, String> {
+    let asked = LayerOrdered { why, item, items };
+    let done: ItemsChanged = send(address, Method::POST, "/api/v1/items/order-layer", Some(&asked)).await?;
+    Ok(warned(layer_ordered(item, done.changed.len()), &done.warnings))
+}
+
+/// What an order of a layer made: how many moves, none where the layer stood so already.
+fn layer_ordered(item: u64, moves: usize) -> String {
+    let item = item_number(item);
+    match moves {
+        0 => format!("What {item} depends on stood in that order already."),
+        1 => format!("What {item} depends on is in that order: one item moved."),
+        n => format!("What {item} depends on is in that order: {n} items moved."),
+    }
 }
 
 /// The pull requests open on the hosts of the projects.

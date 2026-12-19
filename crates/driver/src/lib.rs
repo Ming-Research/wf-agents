@@ -193,7 +193,7 @@ use flow::Compiled;
 use flow::agents::{Tool, fill};
 pub use outage::{Candidate, Check, Checked, Found, LatestLimit, Limit, Move, Outage, OutsideSpan, Service, Until};
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
-pub use running::Ordered;
+pub use running::{Layer, Layered, Ordered};
 use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
     ItemNumber, Mains, NewObservation, OnRestart, StopAct, StopRecord, Storage, WorkHead, WorkNumber,
@@ -2708,6 +2708,35 @@ impl Driver {
         let scoped = self.open_watch_by(Some(by))?;
         let done = self.change_in_scope(now, why, by, asked);
         self.close_watch(scoped, done)
+    }
+
+    /// Puts the layer of an item, the items it depends on that have not ended, in this order, for this reason, as
+    /// [`Driver::change`] makes the moves of an item that [`changes::order_layer`] gives, all of them or none, worked
+    /// out from the items as they stand as the change is made. Refused, naming the items it leaves out or names wrongly,
+    /// where the order is not the layer's. A layer in that order already makes no move, and keeps nothing.
+    #[allow(clippy::type_complexity)]
+    pub fn order_layer(
+        &mut self,
+        now: Time,
+        why: Option<&str>,
+        by: &Actor,
+        parent: ItemNumber,
+        wanted: &[ItemNumber],
+    ) -> Result<(Vec<bool>, Vec<Todo>, Vec<Crowded>), Failed> {
+        self.going()?;
+        let moves = changes::order_layer(&self.planned(), parent, wanted).map_err(|why| Failed::NotChanged {
+            asked: 1,
+            refused: vec![NotMade {
+                at: 0,
+                item: parent,
+                why,
+            }],
+        })?;
+        if moves.is_empty() {
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
+        }
+        let asked = moves.into_iter().map(|change| (parent, Asked::Item(change))).collect();
+        self.change(now, why, by, asked)
     }
 
     fn account_pin(&self, name: &str) -> Result<store::Pin, Failed> {

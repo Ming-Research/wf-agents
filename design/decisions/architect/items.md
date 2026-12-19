@@ -35,3 +35,12 @@ A step no work of the engine can do is an item on the flow `outside`, which the 
 - replaced: Writing such a step in the item it follows, for the owner, was on main; the owner changed it, because a step written so was done by no one, and the owner's count of what waits did not see it.
 - rejected: an agent proposed a flow with no cell for the step; the owner rejected it, because the compiler and the walk both refuse a flow with no cell, and it would need a new kind of ending and a new table.
 - rejected: an agent proposed a block that people write as the precondition of the step from the start; the owner rejected it, because the step would then count as the owner's the moment it is added.
+
+### decision a-layer-is-put-in-order-whole-by-a-list-naming-each-item
+A layer, what an item depends on that has not ended, is put in order whole by a list naming each of them once, refused where one is left out or not of it; one item can still be moved alone.
+- rejected: an agent proposed taking away the move of one item; the architect rejected it for the owner, because one way would check the whole layer each time, but even one item would need a look at the layer and a list of it, and the command, rules and tests would change.
+
+### decision the-view-of-a-layer-gives-flow-and-level-not-class
+The view of a layer gives each item its flow, its level and how it stands, and no class of the architect's policy, which the engine does not know.
+- rejected: an agent proposed giving each item's tags as its class; the architect rejected it for the owner, because a tag is not made for the policy's classes and most items have none, so the view would often show nothing.
+- rejected: an agent proposed a field for the policy's class, written by the architect and shown in the view; the architect rejected it for the owner, because it is new stored data and a new write to keep the same as the architect's notes, a large change that is hard to take back.

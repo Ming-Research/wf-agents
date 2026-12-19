@@ -3,9 +3,9 @@
 use std::net::SocketAddr;
 
 use hyper::Method;
-use web::plan::{Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
+use web::plan::{Field, Graph, Hits, Layer, LayerStanding, Node, PlanChange, PlanChanges, Row, Standing};
 
-use super::said::{item_changed, item_ref, level, utc, who};
+use super::said::{cut_title, item_changed, item_ref, level, utc, who};
 use super::{encoded, item_number, send};
 
 /// What changed in the plan since the mark.
@@ -38,6 +38,13 @@ pub(super) async fn ask_graph(
     }
     let graph: Graph = send(address, Method::GET, &path, None::<&()>).await?;
     Ok(graph_said(&graph, depth, way))
+}
+
+/// The items the item depends on, in their order, from this place of the list.
+pub(super) async fn ask_layer(address: SocketAddr, item: u64, from: usize) -> Result<String, String> {
+    let path = format!("/api/v1/plan/layer/{item}?from={from}");
+    let layer: Layer = send(address, Method::GET, &path, None::<&()>).await?;
+    Ok(layer_said(&layer))
 }
 
 /// Changes of the plan made together: at one time, for one reason, by one maker, each said.
@@ -214,6 +221,57 @@ pub(super) fn graph_said(graph: &Graph, depth: usize, way: Option<&str>) -> Stri
         lines.push(format!(
             "And {} more past the depth of {depth}: walk from an item above, or give a greater --depth.",
             graph.left_out
+        ));
+    }
+    lines.join("\n")
+}
+
+/// A layer: what the item depends on, in its order, a line for each: those not ended with their places, then those
+/// that have ended, with none; and, where the page ends before the list does, how many more there are and the command
+/// that gives them. Each line begins with the item it says, as every command that lists items does.
+pub(super) fn layer_said(layer: &Layer) -> String {
+    let item = item_ref(layer.item, layer.project.as_deref());
+    let mut lines = match layer.total {
+        0 => vec![format!("{item} \"{}\" depends on no item.", layer.title)],
+        total => vec![format!(
+            "{item} \"{}\" depends on {total} items, {} not ended, in their order; an item that has ended has no place in it:",
+            layer.title, layer.going
+        )],
+    };
+    for on in &layer.items {
+        let standing = match &on.standing {
+            LayerStanding::Merged => "merged".to_string(),
+            LayerStanding::Cancelled => "cancelled".to_string(),
+            LayerStanding::OnHold { from, reason } if *from == on.item => {
+                format!("on hold: {}", cut_title(reason))
+            }
+            LayerStanding::OnHold { from, reason } => {
+                format!("on hold by the hold of {}: {}", item_number(*from), cut_title(reason))
+            }
+            LayerStanding::OutOfScope => "outside the running scope".to_string(),
+            LayerStanding::WaitsForItems => "waits for items it depends on".to_string(),
+            LayerStanding::Runs { slot: true } => "runs, holding a slot".to_string(),
+            LayerStanding::Runs { slot: false } => "runs, holding no slot".to_string(),
+        };
+        let place = match on.place {
+            Some(place) => format!("place {place}"),
+            None => "no place".to_string(),
+        };
+        lines.push(format!(
+            "{} \"{}\": {place}; flow {}, {}; {standing}",
+            item_ref(on.item, on.project.as_deref()),
+            cut_title(&on.title),
+            on.flow,
+            level(on.level.as_deref())
+        ));
+    }
+    let given = layer.from - 1 + layer.items.len();
+    if given < layer.total {
+        lines.push(format!(
+            "And {} more: `wf-agents layer {} --from {}`.",
+            layer.total - given,
+            layer.item,
+            given + 1
         ));
     }
     lines.join("\n")

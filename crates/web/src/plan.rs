@@ -1,6 +1,6 @@
 //! What whoever plans the work reads to plan it, each read answering one question, bounded, as the planner's commands
 //! show it (principle `a-look-brings-back-little`): what changed in the plan since they last looked ([`PlanChanges`]),
-//! where a text is mentioned ([`Hits`]), what an item waits for and what waits for it ([`Graph`]), and the tags items
+//! where a text is mentioned ([`Hits`]), what an item waits for and what waits for it ([`Graph`]), the items an item depends on in their order ([`Layer`]), and the tags items
 //! carry ([`Tags`]). Each is worked out of what the driver holds, and
 //! decides nothing.
 
@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use decide::{Decision, End, Writer};
-use driver::{Driver, Kept};
+use driver::{Driver, Kept, Layered};
 use serde::{Deserialize, Serialize};
+use store::standing::ItemStanding;
 
 use crate::works::ItemChanged;
 
@@ -252,6 +253,136 @@ impl Walked<'_> {
             });
         }
         nodes
+    }
+}
+
+/// The most items of a layer an answer holds; the rest come again from the place it gives.
+pub const LAYERED: usize = 50;
+
+/// The items an item depends on, in their order, a page of them ([`Driver::layer`]): those that have not ended, each
+/// with its place in the order, then those that have, with none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Layer {
+    /// The item whose layer it is, with its title and project.
+    pub item: u64,
+    pub title: String,
+    pub project: Option<String>,
+    /// How many items the layer holds, and how many of them have not ended.
+    pub total: usize,
+    pub going: usize,
+    /// The place in the layer's list the items given begin at, counted from 1.
+    pub from: usize,
+    pub items: Vec<LayerItem>,
+}
+
+/// An item of a layer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LayerItem {
+    pub item: u64,
+    pub title: String,
+    /// The name of the flow its work runs on.
+    pub flow: String,
+    pub level: Option<String>,
+    /// The project it belongs to; none for an item added before items had projects.
+    pub project: Option<String>,
+    /// Its place in the order, counted from 1; none for one that has ended.
+    pub place: Option<usize>,
+    pub standing: LayerStanding,
+}
+
+/// How an item of a layer stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum LayerStanding {
+    Merged,
+    Cancelled,
+    /// It is on hold: `from` is the item whose hold it is, itself or an item that depends on it, and `reason` the
+    /// hold's.
+    OnHold {
+        from: u64,
+        reason: String,
+    },
+    /// It is outside the running scope.
+    OutOfScope,
+    /// Its work waits for the items it depends on.
+    WaitsForItems,
+    /// Its item runs, and its work holds a slot of its project or does not.
+    Runs {
+        slot: bool,
+    },
+}
+
+impl Layer {
+    /// The page of the layer of the item that begins at this place of its list, counted from 1, of at most
+    /// [`LAYERED`] items; none where there is no such item.
+    pub fn of(driver: &Driver, item: u64, from: usize) -> Option<Layer> {
+        Layer::page(driver, item, from, LAYERED)
+    }
+
+    /// The page of the layer of the item that begins at this place of its list, counted from 1, of at most `most`
+    /// items; none where there is no such item.
+    pub fn page(driver: &Driver, item: u64, from: usize, most: usize) -> Option<Layer> {
+        let number = store::ItemNumber(item);
+        let layer = driver.layer(number)?;
+        let parent = driver.work(driver.work_of_item(number)?)?;
+        let going = layer
+            .items
+            .iter()
+            .filter(|row| matches!(row, Layered::Going { .. }))
+            .count();
+        let items = (layer.items.iter())
+            .skip(from.saturating_sub(1))
+            .take(most)
+            .filter_map(|row| {
+                let (work, place, standing) = match row {
+                    Layered::Going { place, ordered } => {
+                        let standing = match &ordered.standing {
+                            ItemStanding::OnHold(hold) => LayerStanding::OnHold {
+                                from: hold.from.0,
+                                reason: hold.reason.clone(),
+                            },
+                            ItemStanding::Out => LayerStanding::OutOfScope,
+                            ItemStanding::Running if ordered.waits => LayerStanding::WaitsForItems,
+                            ItemStanding::Running => LayerStanding::Runs { slot: ordered.slot },
+                        };
+                        (ordered.work, Some(*place), standing)
+                    }
+                    Layered::Ended { work, end } => {
+                        let standing = match end {
+                            End::Cancelled => LayerStanding::Cancelled,
+                            End::Merged | End::MergedOutside => LayerStanding::Merged,
+                        };
+                        (*work, None, standing)
+                    }
+                };
+                let kept = driver.work(work)?;
+                Some(LayerItem {
+                    item: kept.item.number.0,
+                    title: kept.item.title.clone(),
+                    flow: kept.head.flow.clone(),
+                    level: kept.item.level.clone(),
+                    project: kept.item.project.clone(),
+                    place,
+                    standing,
+                })
+            })
+            .collect();
+        Some(Layer {
+            item,
+            title: parent.item.title.clone(),
+            project: parent.item.project.clone(),
+            total: layer.items.len(),
+            going,
+            from: from.max(1),
+            items,
+        })
     }
 }
 

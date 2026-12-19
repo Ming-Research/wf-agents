@@ -93,6 +93,17 @@ pub enum Asked {
         why: String,
         changes: Vec<ChangeAsked>,
     },
+    /// The layer of the item put in this order, for this reason.
+    OrderLayer {
+        why: String,
+        item: u64,
+        items: Vec<u64>,
+    },
+    /// The items the item depends on, in their order, from this place of the list, counted from 1.
+    Layer {
+        item: u64,
+        from: usize,
+    },
     /// What changed in the plan since the mark.
     Changes {
         since: Option<String>,
@@ -195,6 +206,8 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
             Asked::Add(item) => items::ask_add(address, item).await,
             Asked::List(listing) => items::ask_list(address, listing).await,
             Asked::Change { why, changes } => items::ask_change(address, why, changes).await,
+            Asked::OrderLayer { why, item, items } => items::ask_order_layer(address, why, item, items).await,
+            Asked::Layer { item, from } => plan::ask_layer(address, item, from).await,
             Asked::Changes { since } => plan::ask_changes(address, since).await,
             Asked::Pulls { project, from } => items::ask_pulls(address, project, from).await,
             Asked::Search { text, limit } => plan::ask_search(address, text, limit).await,
@@ -440,12 +453,14 @@ fn millis(since: Result<std::time::Duration, std::time::SystemTimeError>) -> u64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use web::plan::{Field, Graph, Hits, Node, PlanChange, PlanChanges, Row, Standing};
+    use web::plan::{
+        Field, Graph, Hits, Layer, LayerItem, LayerStanding, Node, PlanChange, PlanChanges, Row, Standing,
+    };
     use web::works::{ItemChanged, Now, Pauser};
 
     use super::fixtures::{item, items, listed_doing, record, work};
     use super::items::list;
-    use super::plan::{graph_said, hits_said, plan_changes};
+    use super::plan::{graph_said, hits_said, layer_said, plan_changes};
     use super::said::item_ref;
     use super::works::show;
 
@@ -605,6 +620,27 @@ mod tests {
         };
         said.push(("graph", graph_said(&graph, 3, None)));
 
+        let layer = Layer {
+            item: 1,
+            title: "item 1".to_string(),
+            project: projects[0].map(str::to_string),
+            total: 2,
+            going: 1,
+            from: 1,
+            items: (2..=3)
+                .map(|n| LayerItem {
+                    item: n,
+                    title: format!("item {n}"),
+                    flow: "engineer".to_string(),
+                    level: Some("1".to_string()),
+                    project: projects[n as usize - 2].map(str::to_string),
+                    place: (n == 2).then_some(1),
+                    standing: LayerStanding::Merged,
+                })
+                .collect(),
+        };
+        said.push(("layer", layer_said(&layer)));
+
         for (command, said) in said {
             let items: Vec<&str> = said
                 .lines()
@@ -620,6 +656,87 @@ mod tests {
         // Each is written as `#n (project p)`, the project of an item kept before projects as none.
         assert_eq!(item_ref(7, Some("alpha")), "#7 (project alpha)");
         assert_eq!(item_ref(7, None), "#7 (no project)");
+    }
+
+    // A layer is said a line for each item, those not ended with their places and those that have ended with none, each
+    // standing in its words, one on hold by another item's hold naming that item; and a page that ends before the list
+    // does says how many are left and the command that gives them, from the place after the last given. Fails where a
+    // standing is said as another, an ended item has a place, or the rest of a layer is left unsaid.
+    #[test]
+    fn a_layer_is_said_in_its_order_a_page_at_a_time_and_says_what_is_left_and_how_to_ask_for_it() {
+        let on = |item: u64, place: Option<usize>, standing: LayerStanding| LayerItem {
+            item,
+            title: format!("item {item}"),
+            flow: "engineer".to_string(),
+            level: Some("2".to_string()),
+            project: Some("alpha".to_string()),
+            place,
+            standing,
+        };
+        let layer = Layer {
+            item: 9,
+            title: "the parent".to_string(),
+            project: Some("alpha".to_string()),
+            total: 7,
+            going: 5,
+            from: 1,
+            items: vec![
+                on(1, Some(1), LayerStanding::Runs { slot: true }),
+                on(
+                    2,
+                    Some(2),
+                    LayerStanding::OnHold {
+                        from: 2,
+                        reason: "waits for the words".to_string(),
+                    },
+                ),
+                on(
+                    3,
+                    Some(3),
+                    LayerStanding::OnHold {
+                        from: 4,
+                        reason: "waits for the words".to_string(),
+                    },
+                ),
+                on(5, Some(4), LayerStanding::WaitsForItems),
+                on(6, None, LayerStanding::Cancelled),
+            ],
+        };
+        assert_eq!(
+            layer_said(&layer),
+            [
+                "#9 (project alpha) \"the parent\" depends on 7 items, 5 not ended, in their order; an item that has ended has no place in it:",
+                "#1 (project alpha) \"item 1\": place 1; flow engineer, level 2; runs, holding a slot",
+                "#2 (project alpha) \"item 2\": place 2; flow engineer, level 2; on hold: waits for the words",
+                "#3 (project alpha) \"item 3\": place 3; flow engineer, level 2; on hold by the hold of #4: waits for the words",
+                "#5 (project alpha) \"item 5\": place 4; flow engineer, level 2; waits for items it depends on",
+                "#6 (project alpha) \"item 6\": no place; flow engineer, level 2; cancelled",
+                "And 2 more: `wf-agents layer 9 --from 6`.",
+            ]
+            .join("\n")
+        );
+        // The page from the place named gives the rest, and no line of more.
+        let rest = Layer {
+            from: 6,
+            items: vec![
+                on(7, Some(5), LayerStanding::OutOfScope),
+                on(8, None, LayerStanding::Merged),
+            ],
+            ..layer
+        };
+        let said = layer_said(&rest);
+        assert!(said.ends_with("merged"), "{said}");
+        assert!(!said.contains("And "), "{said}");
+        let none = Layer {
+            total: 0,
+            going: 0,
+            items: Vec::new(),
+            ..rest
+        };
+        assert_eq!(
+            layer_said(&none),
+            "#9 (project alpha) \"the parent\" depends on no item."
+        );
     }
 
     #[test]

@@ -26,7 +26,7 @@ use store::{Continues, ItemNumber, PullClosing};
 use crate::{Levels, PullClosed, PullClosedSaid};
 
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
-pub const ACTS: [(&str, &[&str]); 19] = [
+pub const ACTS: [(&str, &[&str]); 20] = [
     ("add", &["as", "level", "flow", "under", "write", "tags", "continues"]),
     (
         "change",
@@ -50,6 +50,7 @@ pub const ACTS: [(&str, &[&str]); 19] = [
     ("hold", &["reason"]),
     ("unhold", &[]),
     ("order", &["parent", "before", "first", "last"]),
+    ("order_layer", &["items"]),
     ("resume", &[]),
     ("go_on", &[]),
     ("cancel", &[]),
@@ -442,6 +443,22 @@ impl Reader<'_> {
                     acts.push(BatchAct::Change {
                         item: parent,
                         change: Changing::Order { moved, to },
+                    });
+                }
+            }
+            "order_layer" => {
+                let parent = self.item(name, faults);
+                // A layer is put in an order of at least one item.
+                let listed =
+                    (self.act.get("items")).is_some_and(|items| items.as_array().is_none_or(|items| !items.is_empty()));
+                if !listed {
+                    faults.push(self.said("missing", &[("act", name), ("key", "items")]));
+                }
+                let layer = self.items("items", faults);
+                if let (Some(parent), true) = (parent, listed) {
+                    acts.push(BatchAct::Change {
+                        item: parent,
+                        change: Changing::OrderLayer(layer),
                     });
                 }
             }

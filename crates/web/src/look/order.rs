@@ -4,12 +4,41 @@
 //! depend on it, with the hold's reason; or outside the running scope. Then whether the project's main is red, and the
 //! project's slots and how many are free.
 
-use driver::Driver;
+use driver::{Driver, Kept, Ordered};
 use service::Levels;
 use store::standing::ItemStanding;
 
 use super::{Said, fit};
 use crate::works::{EveryWork, Item};
+
+/// How an item stands, in the words of the tool's file: what its work does now and whether it holds a slot; that it
+/// waits for the items it depends on; that it is on hold, by its own hold or by that of another item, with the hold's
+/// reason; or that it is outside the running scope. The view of the project's order and the view of a layer say it so.
+pub(super) fn standing(
+    driver: &Driver,
+    levels: &Levels,
+    said: &Said<'_>,
+    every: &EveryWork,
+    (kept, ordered): (Kept<'_>, &Ordered),
+) -> String {
+    match &ordered.standing {
+        ItemStanding::OnHold(hold) if hold.from == kept.item.number => {
+            said.text("order_held", &[("reason", &hold.reason)])
+        }
+        ItemStanding::OnHold(hold) => said.text(
+            "order_held_from",
+            &[("from", &hold.from.to_string()), ("reason", &hold.reason)],
+        ),
+        ItemStanding::Out => said.text("order_out", &[]),
+        ItemStanding::Running if ordered.waits => said.text("order_waits", &[]),
+        ItemStanding::Running => {
+            let item = Item::of(kept, driver, every, levels, said.now);
+            let state = said.doing(kept, &item.work, true);
+            let words = if ordered.slot { "order_slot" } else { "order_runs" };
+            said.text(words, &[("state", &state)])
+        }
+    }
+}
 
 /// What the view of the project's order gives, in at most `room` bytes.
 pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usize) -> String {
@@ -23,23 +52,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, room: usiz
         let Some(kept) = driver.work(ordered.work) else {
             continue;
         };
-        let standing = match &ordered.standing {
-            ItemStanding::OnHold(hold) if hold.from == kept.item.number => {
-                said.text("order_held", &[("reason", &hold.reason)])
-            }
-            ItemStanding::OnHold(hold) => said.text(
-                "order_held_from",
-                &[("from", &hold.from.to_string()), ("reason", &hold.reason)],
-            ),
-            ItemStanding::Out => said.text("order_out", &[]),
-            ItemStanding::Running if ordered.waits => said.text("order_waits", &[]),
-            ItemStanding::Running => {
-                let item = Item::of(kept, driver, &every, levels, said.now);
-                let state = said.doing(kept, &item.work, true);
-                let words = if ordered.slot { "order_slot" } else { "order_runs" };
-                said.text(words, &[("state", &state)])
-            }
-        };
+        let standing = standing(driver, levels, said, &every, (kept, ordered));
         let named = said.named(kept.item.number.0, &kept.item.title, kept.item.project.as_deref());
         // default: an item added before items had levels is at a level not known.
         let level = kept.item.level.as_deref().unwrap_or(&unknown);

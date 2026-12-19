@@ -223,6 +223,44 @@ fn an_order_reads_its_parent_and_its_one_place_and_a_hold_needs_a_reason() {
     assert!(no_reason.contains("`hold` needs `reason`"), "{no_reason}");
 }
 
+// An order of a layer names the item whose layer it is and the items of it in the order they are to stand in, one act
+// with all of them, a change of the item; one that names no item, names a thing that is no item, has a key it does not
+// take or gives its items as no list is refused with why. Fails where the items are read in another order or the
+// parent is read as one of them, or where an order of nothing, or one of no item, is read.
+#[test]
+fn an_order_of_a_layer_reads_the_item_and_its_items_in_their_order_and_refuses_none_or_what_is_no_list() {
+    let input = request(r##"{"order_layer": "#2", "items": ["#5", "#3", "#4"]}"##);
+    assert_eq!(
+        acts(&input),
+        [change(2, Changing::OrderLayer(vec![item(5), item(3), item(4)]))]
+    );
+    // An item an earlier add of the batch made is named by its `as`.
+    let input = request(concat!(
+        r##"{"add": "Greet the user", "as": "a", "flow": "engineer", "under": ["#2"]}, "##,
+        r##"{"order_layer": "#2", "items": ["a", "#3"]}"##,
+    ));
+    let acts = acts(&input);
+    assert_eq!(acts[1], change(2, Changing::OrderLayer(vec![Named::Added(0), item(3)])));
+    for bad in [r##"{"order_layer": "#2"}"##, r##"{"order_layer": "#2", "items": []}"##] {
+        let said = refused(&request(bad));
+        assert!(said.contains("`order_layer` needs `items`"), "{bad}: {said}");
+    }
+    for bad in [
+        r##"{"order_layer": "#2", "items": "#3"}"##,
+        r##"{"order_layer": "#2", "items": [3]}"##,
+    ] {
+        let said = refused(&request(bad));
+        assert!(
+            said.contains("`items`") && said.contains("does not take"),
+            "{bad}: {said}"
+        );
+    }
+    let said = refused(&request(r##"{"order_layer": "#2", "items": ["#3", "nothing"]}"##));
+    assert!(said.contains("\"nothing\" names no item"), "{said}");
+    let said = refused(&request(r##"{"order_layer": "#2", "items": ["#3"], "first": true}"##));
+    assert!(said.contains("`order_layer` takes no `first`"), "{said}");
+}
+
 #[test]
 fn an_item_message_without_a_recipient_is_refused() {
     let input = request(r##"{"talk": "#2", "after": 0, "text": "Please check the application rules."}"##);

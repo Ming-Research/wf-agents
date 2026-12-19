@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use decide::BlockId;
+use decide::{BlockId, End};
 use engine::Event;
 use flow::Compiled;
 use flow::agents::fill;
@@ -137,6 +137,40 @@ impl Driver {
                 })
             })
             .collect()
+    }
+
+    /// The items an item depends on, whichever project they are of, in its order of them: first those that have not
+    /// ended, each with its place among them and how it stands as the project's order lists it ([`Ordered`]), then
+    /// those that have, each with how it ended. None where the driver holds no such item.
+    pub fn layer(&self, parent: ItemNumber) -> Option<Layer> {
+        let held = self.works.get(self.of_item.get(&parent)?)?;
+        let items = self.standings();
+        let (mut going, mut ended) = (Vec::new(), Vec::new());
+        for on in &held.item.order {
+            let Some(work) = self.of_item.get(on) else {
+                continue;
+            };
+            let Some(kept) = self.works.get(work) else {
+                continue;
+            };
+            match kept.standing {
+                Standing::Ended(end) => ended.push(Layered::Ended { work: *work, end }),
+                _ => going.push(Layered::Going {
+                    place: going.len() + 1,
+                    ordered: Ordered {
+                        work: *work,
+                        standing: items.standing(*on),
+                        slot: holds_slot(kept),
+                        waits: waits_for_items(&kept.flow, &kept.work),
+                    },
+                }),
+            }
+        }
+        going.extend(ended);
+        Some(Layer {
+            project: held.item.project.clone(),
+            items: going,
+        })
     }
 
     /// The roots of the projects, the items of the works of flows whose items stand at a root that have not ended: what
@@ -292,6 +326,24 @@ pub struct Ordered {
     pub slot: bool,
     /// Whether its block of dependencies says it waits for items it depends on.
     pub waits: bool,
+}
+
+/// The items an item depends on, in its order of them ([`Driver::layer`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layer {
+    /// The project of the item, none for one added before items had projects.
+    pub project: Option<String>,
+    pub items: Vec<Layered>,
+}
+
+/// An item of a layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Layered {
+    /// Its work has not ended: its place among the items of the layer that have not, counted from 1, and how its work
+    /// stands as the project's order lists it.
+    Going { place: usize, ordered: Ordered },
+    /// Its work ended so: it has no place in the order.
+    Ended { work: WorkNumber, end: End },
 }
 
 /// Whether the work holds a slot: the driver gave it one and has not taken it back, while it is going on, or a round of

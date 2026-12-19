@@ -134,6 +134,9 @@ pub enum Changing {
         moved: Named,
         to: Spot,
     },
+    /// What this item depends on that has not ended is put in this order, each named once: the changes of the order
+    /// that make it, as few as do.
+    OrderLayer(Vec<Named>),
     Cancel,
     Reopen,
     MergedOutside(u64),
@@ -1369,6 +1372,7 @@ impl OnCopies<'_> {
                             Spot::Before(before) => Place::Before(self.named(copies, adds, before)?),
                         },
                     }),
+                    Changing::OrderLayer(wanted) => return self.order_layer(at, adds, item, wanted, &acted, copies),
                     Changing::Cancel => Asked::Cancel,
                     Changing::Reopen => Asked::Reopen,
                     Changing::MergedOutside(pull) => Asked::MergedOutside(pull),
@@ -2020,6 +2024,33 @@ impl OnCopies<'_> {
         *held = trial;
         let todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         copies.effects.extend(todos);
+        Ok(())
+    }
+
+    /// Puts the layer of an item, what it depends on that has not ended, in the order the act names, as the acts so far
+    /// leave it: refused, with the items it leaves out or names wrongly, where the order is not the layer's, and else
+    /// made as the moves of an item that [`changes::order_layer`] gives, each judged as an order of one item is.
+    fn order_layer(
+        &self,
+        at: usize,
+        adds: usize,
+        item: ItemNumber,
+        wanted: Vec<Named>,
+        acted: &Acted,
+        copies: &mut Copies,
+    ) -> Result<(), BatchRefused> {
+        let wanted = (wanted.into_iter())
+            .map(|named| self.named(copies, adds, named))
+            .collect::<Result<Vec<_>, _>>()?;
+        let moves = changes::order_layer(&self.planned(copies), item, &wanted).map_err(|why| {
+            BatchRefused::Failed(Failed::NotChanged {
+                asked: 1,
+                refused: vec![NotMade { at: 0, item, why }],
+            })
+        })?;
+        for change in moves {
+            self.change(at, item, Asked::Item(change), acted, copies)?;
+        }
         Ok(())
     }
 
