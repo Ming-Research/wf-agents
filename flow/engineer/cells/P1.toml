@@ -24,7 +24,7 @@ In the why of `plan_ok`, answer each point by its number: none, or what you foun
 with in `plan_review`, all at once. If `plan_ok` is yes, leave `plan_review` out of your return. Leave out anything you
 are not sure is better.
 '''
-watches = ["plan", "plan_review", "plan_reviewer_owner_messages", "plan_reviewer_agent_messages"]
+watches = ["plan", "plan_review", "plan_reviewer_agent_messages"]
 reads = ["background", "found", "tree", "tree_entries"]
 outputs = ["plan_review", "plan_ok"]
 must_write = ["plan_ok"]
@@ -38,7 +38,6 @@ plan_review = """Where the writer answered an earlier point in `plan_review`, ac
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest.
 [kinds]
-plan_reviewer_owner_messages = { new_entries = 3 }
 plan_reviewer_agent_messages = { new_entries = 3 }
 # Given as the files that changed since the tree this session read.
 tree = "last_and_latest"

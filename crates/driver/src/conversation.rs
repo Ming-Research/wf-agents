@@ -242,8 +242,10 @@ pub fn page<'a>(
 /// Every role the owner may write to on the item, in the order the owner's page offers them, each with why it cannot
 /// take a message now, where it cannot. The architect comes first and always can. Then, except on an item at a root,
 /// come the lines of the work's version, in the order of the walk. A line is offered where one of its cells takes the
-/// owner's messages. A work that no flow decides now has ended, and each line of its version is offered as ended.
-/// The roles that can take a message now are those [`recipients`] gives the owner.
+/// owner's messages; a line whose cells ask the owner nothing, as one that reviews or tests, is never offered
+/// (principle who-asks-can-be-spoken-to). A work that no flow decides now has ended, and each line of its version one
+/// of whose cells may ask the owner is offered as ended. The roles that can take a message now are those
+/// [`recipients`] gives the owner.
 pub fn offered_to_owner(kept: Kept<'_>) -> Vec<(Who, Option<engine::spoken::NoOne>)> {
     let mut offered = vec![(Who::Architect, None)];
     if kept.on.stands_at_root() {
@@ -269,6 +271,11 @@ pub fn offered_to_owner(kept: Kept<'_>) -> Vec<(Who, Option<engine::spoken::NoOn
             let to = engine::spoken::To::Line(line.to_string());
             engine::spoken::receiver(kept.flow, kept.work, &to).err()
         } else {
+            // The version's outline says which cells may ask the owner, and not which take the owner's messages.
+            let asks = (outline.cells.iter()).any(|c| c.line.as_deref() == Some(line) && c.questions.is_some());
+            if !asks {
+                continue;
+            }
             Some(engine::spoken::NoOne::Ended)
         };
         offered.push((Who::Line(line.to_string()), refused));
@@ -291,9 +298,7 @@ pub fn recipients(kept: Kept<'_>, sender: &Who) -> Vec<Who> {
             }
             let to = engine::spoken::To::Line(line.clone());
             // Only offer a line that accepts this sender's kind of messages now.
-            if engine::spoken::receiver(kept.flow, kept.work, &to)
-                .is_ok_and(|cell| kept.flow.flow.line_input(&cell, *sender == Who::Owner).is_some())
-            {
+            if engine::spoken::receiver_of(kept.flow, kept.work, &to, *sender == Who::Owner).is_ok() {
                 roles.push(role);
             }
         }

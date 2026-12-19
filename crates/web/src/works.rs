@@ -1557,13 +1557,14 @@ impl SpokenTo {
 }
 
 impl Speaking {
-    /// Where the owner's words would go now, to each line of the work's flow and to each cell the owner can speak to,
-    /// whose line takes them.
+    /// Where the owner's words would go now, to each line of the work's flow and to each cell the owner can speak to:
+    /// a line one of whose cells takes them, and no other (principle who-asks-can-be-spoken-to).
     fn all(kept: &Kept) -> Vec<Speaking> {
-        let lines = (kept.flow.lines.keys()).map(|line| SpokenTo::Line { line: line.clone() });
-        let cells = (kept.flow.cells.iter())
-            .filter(|c| engine::spoken::spoken_to(kept.flow, &c.id))
-            .map(|c| SpokenTo::Cell { cell: c.id.to_string() });
+        let spoken_to = (kept.flow.cells.iter()).filter(|c| engine::spoken::spoken_to(kept.flow, &c.id));
+        let lines = (kept.flow.lines.keys())
+            .filter(|line| spoken_to.clone().any(|c| c.line.as_ref() == Some(*line)))
+            .map(|line| SpokenTo::Line { line: line.clone() });
+        let cells = spoken_to.clone().map(|c| SpokenTo::Cell { cell: c.id.to_string() });
         (lines.chain(cells))
             .map(|to| {
                 let chosen = engine::spoken::receiver(kept.flow, kept.work, &to.clone().taken());

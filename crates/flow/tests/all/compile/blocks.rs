@@ -531,8 +531,9 @@ fn a_cell_that_writes_its_questions_watches_them_and_its_lines_owner_messages() 
 
 // Each cell's questions and each line's owner messages record entries and turn to the cells they run; each line's
 // agent messages record entries and do not. Test and fork calls also record entries, so the test review can take a
-// bounded number of them. A cell that takes its line's owner messages takes its agent messages too, each as a queue,
-// and no other line's.
+// bounded number of them. Every line takes its agent messages, and only the lines that may ask the owner take the
+// owner's (principle who-asks-can-be-spoken-to): a cell that takes either takes it as a queue, and no other line's.
+// Fails where a line that reviews or tests takes the owner's messages.
 #[test]
 fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
@@ -580,7 +581,8 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
         "plan_reviewer",
         "tester",
     ];
-    let owner_messages = lines.map(|name| format!("{name}_owner_messages"));
+    let asking = ["deep_researcher", "engineer"];
+    let owner_messages = asking.map(|name| format!("{name}_owner_messages"));
     let messages = lines.map(|name| format!("{name}_agent_messages"));
     recorded.extend(owner_messages.iter().chain(&messages).map(String::as_str));
     recorded.extend(["fork_runs", "test_runs"]);
@@ -598,13 +600,13 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
         let Some(line) = &cell.line else { continue };
         let deciding = &compiled.flow.cells()[compiled.flow.place(&cell.id).unwrap()];
         let queues = &deciding.told_at_most;
-        let receives = (deciding.runs_on).contains(&decide::BlockId(format!("{line}_owner_messages")));
+        let receives = (deciding.runs_on).contains(&decide::BlockId(format!("{line}_agent_messages")));
         for other in lines {
-            for source in ["owner_messages", "agent_messages"] {
+            for (source, takes) in [("owner_messages", asking.contains(&other)), ("agent_messages", true)] {
                 let block = decide::BlockId(format!("{other}_{source}"));
                 assert_eq!(
                     queues.contains_key(&block),
-                    receives && line == other,
+                    receives && line == other && takes,
                     "{:?} {block:?}",
                     cell.id
                 );

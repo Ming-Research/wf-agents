@@ -937,7 +937,7 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::NoSuchEntryKind { name } => {
             format!("the line names the kind of entries {name}, but tree.toml beside the flows has no kind {name}")
         }
-        F::InvalidMessagesTask => "the line may have one unconditional read-only messages task before ending, watching both queues and writing only its answer".to_string(),
+        F::InvalidMessagesTask => "the line may have one unconditional read-only messages task before ending, watching each of the line's queues, other agents' messages always, and writing only its answer".to_string(),
         F::ReadsOnlyAndTestsOnly => {
             "the line says its agents change only the project's tests, and that they only read, which changes no file"
                 .to_string()

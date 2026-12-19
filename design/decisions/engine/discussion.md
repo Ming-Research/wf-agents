@@ -3,7 +3,8 @@
 How the owner's and other agents' messages reach a line of a work, and how the line answers them.
 
 ### decision the-owner-speaks-to-a-line
-The owner's words to a work are an item message to one line, kept once and given by reference to the line's receiving cell, which replies at once with a message and deals with it once done.
+The owner's words to a work are an item message to a line that may ask the owner, kept once, given by reference to its receiving cell, which replies at once with a message and deals with it once done.
+- replaced: Letting the owner speak to every line that joined the work, reviewing and testing lines too, was on main; the owner changed it, because the owner speaks only to lines that may ask the owner, and that change reached main in a protected-files approval that did not name it.
 - replaced: A reply written in the cell's own words, in the same return that named the owner's words dealt with, was on main; the owner changed it, because the reply and the work it promised were one act, so a promised change could be left undone.
 - replaced: One record of everything said in the work, `discussion`, with a block made to wake each cell spoken to, was on main; the owner changed it, because only the cell spoken to watches its own words, so they wake only that cell and no block is made to wake it.
 - replaced: A datum of the owner's words for each cell that may ask, given to every agent cell, was on main; the owner changed it, because others' talk filled every agent's input, while what binds the work reaches every cell through the background, questions and reviews.

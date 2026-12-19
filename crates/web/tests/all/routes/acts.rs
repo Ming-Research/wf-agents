@@ -675,9 +675,9 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
 }
 
 // The owner's words to a line of a work that has run nothing, as one added and not opened yet, are refused: no cell of
-// the line has joined the work (principle who-takes-part-can-be-spoken-to). The page's reading of where they would go
-// names no cell and says why, the act is refused in the same words, and nothing of them is kept in the item's
-// conversation. Fails where words to a line no cell of which has run are taken, as they once were.
+// the line has joined the work. The page's reading of where they would go names no cell and says why, the act is
+// refused in the same words, and nothing of them is kept in the item's conversation. Fails where words to a line no
+// cell of which has run are taken, as they once were.
 #[tokio::test(start_paused = true)]
 async fn words_to_a_line_of_a_work_that_has_run_nothing_are_refused_and_kept_nowhere() {
     let dir = tempfile::tempdir().unwrap();

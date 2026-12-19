@@ -647,19 +647,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
             "earlier": null,
             // No question of the work's own is asked.
             "questions": [],
-            // No cell of the trial flow takes the owner's messages.
-            "speaking": [
-                {
-                    "to": { "kind": "line", "line": "engineer" },
-                    "cell": null,
-                    "refused": "no cell of the line `engineer` takes the owner's messages",
-                },
-                {
-                    "to": { "kind": "line", "line": "reviewer" },
-                    "cell": null,
-                    "refused": "no cell of the line `reviewer` takes the owner's messages",
-                },
-            ],
+            // No cell of the trial flow takes the owner's messages, so no line of it is one the owner speaks to.
+            "speaking": [],
         })
     );
 }

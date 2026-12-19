@@ -197,6 +197,11 @@ fn receiver(sim: &Sim, to: To) -> Result<CellId, NoOne> {
     spoken::receiver(&sim.flow, &sim.work, &to)
 }
 
+/// Where another agent's message would go now.
+fn agents_receiver(sim: &Sim, to: To) -> Result<CellId, NoOne> {
+    spoken::receiver_of(&sim.flow, &sim.work, &to, false)
+}
+
 /// Each version of the block in the message, up to the next heading of the message, as the cell is given it.
 fn record_given<'t>(text: &'t str, block: &str) -> Vec<&'t str> {
     let heading = format!("## `{block}`");
@@ -216,8 +221,12 @@ fn names_a_cell(flow: &Compiled, text: &str) -> bool {
     (flow.cells.iter()).any(|c| text.contains(c.id.as_str()))
 }
 
+// A line takes a message only once it has joined the work, and takes the owner's only where one of its cells may ask
+// the owner (principle who-asks-can-be-spoken-to): the plan's reviewer, which has run, takes other agents' messages and
+// none of the owner's, and the lines that review the code or test it take the owner's at no time. Fails where the owner
+// can speak to a line that reviews or tests, or an agent cannot reach the plan's reviewer once it has run.
 #[test]
-fn a_line_can_receive_only_after_it_joins_the_work_even_when_it_asks_no_questions() {
+fn a_line_can_receive_only_after_it_joins_the_work_and_the_owner_speaks_only_to_one_that_may_ask() {
     for sim in [support::sim_of(engineer(), support::words()), until("S1").0] {
         assert!(
             receiver(&sim, To::Line("engineer".into())).is_err(),
@@ -226,9 +235,17 @@ fn a_line_can_receive_only_after_it_joins_the_work_even_when_it_asks_no_question
     }
     let (sim, _) = until("I1");
     assert_eq!(receiver(&sim, To::Line("engineer".into())), Ok("I1".into()));
-    assert_eq!(receiver(&sim, To::Line("plan_reviewer".into())), Ok("P2".into()));
-    assert!(receiver(&sim, To::Line("code_reviewer".into())).is_err());
-    assert!(receiver(&sim, To::Line("tester".into())).is_err());
+    assert_eq!(agents_receiver(&sim, To::Line("engineer".into())), Ok("I1".into()));
+    assert_eq!(agents_receiver(&sim, To::Line("plan_reviewer".into())), Ok("P2".into()));
+    assert!(agents_receiver(&sim, To::Line("code_reviewer".into())).is_err());
+    assert!(agents_receiver(&sim, To::Line("tester".into())).is_err());
+    for line in ["plan_reviewer", "code_reviewer", "tester"] {
+        assert_eq!(
+            receiver(&sim, To::Line(line.into())),
+            Err(NoOne::NoneOfTheLine(line.into())),
+            "{line}"
+        );
+    }
 }
 
 #[test]
@@ -639,8 +656,9 @@ fn a_work_with_no_entries_has_each_cell_that_reads_the_tree_read_it_for_itself()
 fn words_to_an_earlier_cell_tell_the_round_under_way_to_hand_in_what_it_has_without_reading_them() {
     let (mut sim, implement) = deeply_until("I1");
     tried(&mut sim, &implement);
-    assert_eq!(receiver(&sim, To::Line("plan_reviewer".into())), Ok("P2".into()));
-    assert!(receiver(&sim, To::Line("code_reviewer".into())).is_err());
+    assert_eq!(agents_receiver(&sim, To::Line("plan_reviewer".into())), Ok("P2".into()));
+    assert!(receiver(&sim, To::Line("plan_reviewer".into())).is_err());
+    assert!(agents_receiver(&sim, To::Line("code_reviewer".into())).is_err());
     let effects = sim.take(Event::Said {
         to: To::Line("engineer".into()),
         words: "Look at the names too.".to_string(),
@@ -2463,6 +2481,22 @@ fn item_message(who: work::talk::Who, line: &str, text: &str) -> Event {
     }
 }
 
+/// What the research hands in where the work needs no deep research: that it needs none, and the plan.
+const RESEARCHED: [(&str, &str, Option<&str>); 4] = [
+    ("deep_needed", "", Some("no")),
+    ("plan_owner", "Greet by name.", None),
+    ("plan_agent", "Add the name to the greeting.", None),
+    ("acceptance", "The greeting names the user.", None),
+];
+
+/// [`RESEARCHED`], as a return writes it.
+fn researched() -> Vec<Handed> {
+    RESEARCHED
+        .iter()
+        .map(|(block, content, value)| handed(block, content, *value))
+        .collect()
+}
+
 // A request to the engineer while a reviewer is working must survive the review. It may be
 // consumed silently. Neither the other reviewer nor the next cell of the engineer gets a copy.
 #[test]
@@ -2499,15 +2533,16 @@ fn the_architects_check_reaches_only_the_engineer_and_can_be_consumed_silently()
     assert!(!sim.enter(&choices, true).text.contains(check));
 }
 
-// An owner message arrives in a running review through the hook. The reply goes in the same item conversation.
-// Neither body is repeated in a watched block or a formal verdict. The review was run by the plan as well, so a return
-// with the reply alone is sent back, its verdict owed, and the round goes on in the same run.
+// An owner message arrives in a running research through the hook: the owner speaks to the engineer's line, whose
+// research may ask the owner (principle who-asks-can-be-spoken-to). The reply goes in the same item conversation.
+// Neither body is repeated in a watched block or in what the research hands in. The research was run by the
+// background as well, which a return with the reply alone does not deal with, so the research is entered again for it.
 #[test]
 fn an_owner_message_and_its_answer_each_have_one_copy_in_the_items_talk() {
     use work::talk::Who;
-    let (mut sim, review) = until("P1");
+    let (mut sim, review) = until("R1");
     tried(&mut sim, &review);
-    let line = "plan_reviewer";
+    let line = "engineer";
     let question = "Why are there two checks for the premises?";
     let answer = "The second rules out empty arguments.";
     let effects = sim.take(item_message(Who::Owner, line, question));
@@ -2539,19 +2574,14 @@ fn an_owner_message_and_its_answer_each_have_one_copy_in_the_items_talk() {
             .values()
             .any(|entry| entry.contains(question) || entry.contains(answer))
     );
-    assert!(sim.versions("plan_ok").is_empty());
-    let next = sim.round().expect("the verdict is still due");
+    assert!(sim.versions("plan_owner").is_empty());
+    let next = sim.round().expect("the background is still new to the research");
     assert_eq!(
-        (next.cell.as_str(), next.run),
-        ("P1", review.run),
-        "the answer with no verdict was taken, not sent back"
+        next.cell.as_str(),
+        "R1",
+        "the research was not entered again for the background"
     );
-    let given = sim.work.given.get(&(next.run, next.number));
-    assert!(
-        matches!(given, Some(work::Given::SentBack(unmet))
-            if unmet.contains(&decide::run::Unmet::NotHandedIn { block: "plan_ok".into() })),
-        "{given:?}"
-    );
+    assert!(sim.enter(&next, true).text.contains("Greet the user by name."));
 }
 
 // After a hook is missed, neither a later hook nor the fact that a reply came later in
@@ -2559,9 +2589,9 @@ fn an_owner_message_and_its_answer_each_have_one_copy_in_the_items_talk() {
 #[test]
 fn a_reply_covers_only_the_owner_messages_actually_given_before_a_gap() {
     use work::talk::Who;
-    let (mut sim, review) = until("P1");
+    let (mut sim, review) = until("R1");
     tried(&mut sim, &review);
-    let owner_message = |body| item_message(Who::Owner, "plan_reviewer", body);
+    let owner_message = |body| item_message(Who::Owner, "engineer", body);
     let first = sim.take(owner_message("First premise?"));
     let hook = tellings(&first)[0];
     sim.take(Event::SaidToRound {
@@ -2573,19 +2603,16 @@ fn a_reply_covers_only_the_owner_messages_actually_given_before_a_gap() {
     // There was no acknowledgement of the second hook.
     assert!(tellings(&sim.take(owner_message("Third premise?"))).is_empty());
     sim.replies(review.run, "First only.");
-    // The review was run by the plan as well, and hands in its verdict with the message it dealt with.
+    // The research was run by the background as well, and hands in the plan with the message it dealt with.
     sim.returns(
         &review,
-        Came::works(
-            vec![hook.block.clone(), BlockId::from("plan")],
-            vec![handed("plan_ok", "", Some("yes"))],
-        ),
+        Came::works(vec![hook.block.clone(), BlockId::from("background")], researched()),
         0,
     );
     assert_eq!(sim.work.talked[3].after, 1);
-    // The line's messages reach the cell of it that ran last, the review, run by them alone.
+    // The line's messages reach the cell of it that ran last, the research, run by them alone.
     let next = sim.round().expect("the gap and its suffix stay pending");
-    assert_eq!((next.cell.as_str(), next.run == review.run), ("P1", false));
+    assert_eq!((next.cell.as_str(), next.run == review.run), ("R1", false));
     let input = sim.enter(&next, true);
     assert!(!input.text.contains("First premise?"));
     assert!(!input.text.contains("First only."));
@@ -2606,37 +2633,37 @@ fn a_reply_covers_only_the_owner_messages_actually_given_before_a_gap() {
 #[test]
 fn a_reply_from_a_round_that_was_never_given_the_owner_message_is_kept_and_covers_nothing() {
     use work::talk::Who;
-    let (mut sim, review) = until("P1");
+    let (mut sim, review) = until("R1");
     tried(&mut sim, &review);
-    let effects = sim.take(item_message(Who::Owner, "plan_reviewer", "Why two checks?"));
+    let effects = sim.take(item_message(Who::Owner, "engineer", "Why two checks?"));
     let told = tellings(&effects);
     assert_eq!(told.len(), 1, "the round is told of the owner message");
     let block = told[0].block.clone();
     // No `SaidToRound`: the hook never reached the round.
     sim.replies(review.run, "The second rules out empty arguments.");
-    sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
+    sim.hands_in(&review, &RESEARCHED);
     let messages = &sim.work.talked;
     assert_eq!(messages.len(), 2, "the reply was not kept: {messages:?}");
     assert_eq!(messages[1].after, 0, "the reply read a message it was not given");
-    assert_eq!(spoken::replied_through(&sim.work, &block, "plan_reviewer"), None);
+    assert_eq!(spoken::replied_through(&sim.work, &block, "engineer"), None);
     let next = sim.round().expect("the line's next round is run");
-    assert_eq!((next.cell.as_str(), next.run == review.run), ("P1", false));
+    assert_eq!((next.cell.as_str(), next.run == review.run), ("R1", false));
     let text = sim.enter(&next, true).text;
-    let message = "Message 1, from owner to plan_reviewer. Reply now with `conversation`. If it asks for work, do it, \
+    let message = "Message 1, from owner to engineer. Reply now with `conversation`. If it asks for work, do it, \
                    then report the result.\n\nWhy two checks?";
     assert!(text.contains(message), "{}", test_support::cut(&text, 3_000));
 }
 
-// An owner message and the review's own verdict arrive in one round. Both are kept: the reply is the line's message to
-// the owner, and the verdict carries the work on past the review, as a return that replies to nothing would: a round
-// run by a formal input as well keeps all its obligations. Fails where the reply stops the verdict from counting, or
-// the verdict drops the reply.
+// An owner message and the research's own plan arrive in one round. Both are kept: the reply is the line's message to
+// the owner, and the plan carries the work on past the research, as a return that replies to nothing would: a round
+// run by a formal input as well keeps all its obligations. Fails where the reply stops the plan from counting, or the
+// plan drops the reply.
 #[test]
-fn a_reply_and_the_verdict_in_one_round_are_both_kept() {
+fn a_reply_and_the_plan_in_one_round_are_both_kept() {
     use work::talk::Who;
-    let (mut sim, review) = until("P1");
+    let (mut sim, review) = until("R1");
     tried(&mut sim, &review);
-    let effects = sim.take(item_message(Who::Owner, "plan_reviewer", "Why two checks?"));
+    let effects = sim.take(item_message(Who::Owner, "engineer", "Why two checks?"));
     let told = tellings(&effects);
     assert_eq!(told.len(), 1);
     sim.take(Event::SaidToRound {
@@ -2647,28 +2674,29 @@ fn a_reply_and_the_verdict_in_one_round_are_both_kept() {
     sim.replies(review.run, "The second rules out empty arguments.");
     sim.returns(
         &review,
-        Came::works(
-            vec![owner_messages, BlockId::from("plan")],
-            vec![handed("plan_ok", "", Some("yes"))],
-        ),
+        Came::works(vec![owner_messages, BlockId::from("background")], researched()),
         0,
     );
     let messages = &sim.work.talked;
     assert_eq!(messages.len(), 2, "{messages:?}");
     assert_eq!(
         (&messages[1].who, &messages[1].to, messages[1].after),
-        (&Who::Line("plan_reviewer".into()), &Who::Owner, 1)
+        (&Who::Line("engineer".into()), &Who::Owner, 1)
     );
-    assert_eq!(sim.versions("plan_ok").len(), 1, "the verdict was dropped");
+    assert_eq!(sim.versions("plan_owner").len(), 1, "the plan was dropped");
     let next = sim.round().expect("the work goes on");
-    assert_eq!(next.cell.as_str(), "P2", "the review ran again after it passed");
+    assert_eq!(
+        next.cell.as_str(),
+        "R2",
+        "the research ran again after it handed in the plan"
+    );
 }
 
 // Agent messages must not borrow the owner's exception to the pause, even on the same line.
 #[test]
 fn only_the_owner_messages_are_delivered_while_the_line_is_paused() {
     use work::talk::Who;
-    let (mut sim, review) = until("P1");
+    let (mut sim, review) = until("R1");
     tried(&mut sim, &review);
     sim.take(Event::Paused {
         by: decide::Pauser::Engine,
@@ -2676,13 +2704,13 @@ fn only_the_owner_messages_are_delivered_while_the_line_is_paused() {
         waits_for: vec![],
         batch: None,
     });
-    sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
+    sim.hands_in(&review, &RESEARCHED);
     assert!(sim.round().is_none());
-    let line = "plan_reviewer";
+    let line = "engineer";
     sim.take(item_message(Who::Architect, line, "Check the next premise."));
     assert!(sim.round().is_none());
     sim.take(item_message(Who::Owner, line, "Why did this pass?"));
-    let owner = sim.round().expect("the reviewer was already running before the pause");
+    let owner = sim.round().expect("the research was already running before the pause");
     let input = sim.enter(&owner, true);
     assert!(input.text.contains("Why did this pass?"));
     assert!(!input.text.contains("Check the next premise."));
@@ -2692,7 +2720,7 @@ fn only_the_owner_messages_are_delivered_while_the_line_is_paused() {
     assert!(sim.round().is_none());
     sim.take(Event::Resumed);
     let pending = sim.round().expect("the architect's words were left pending");
-    assert_eq!(pending.cell.as_str(), "P1");
+    assert_eq!(pending.cell.as_str(), "R1");
     let text = sim.enter(&pending, true).text;
     assert!(text.contains("Check the next premise."));
     assert!(!text.contains("Why did this pass?"));
@@ -2707,7 +2735,7 @@ fn only_the_owner_messages_are_delivered_while_the_line_is_paused() {
 #[test]
 fn an_owner_message_asking_for_a_change_while_the_work_is_paused_is_replied_to_at_once_and_done_once_it_is_let_on() {
     use work::talk::Who;
-    let (mut sim, review) = until("P1");
+    let (mut sim, review) = until("R1");
     tried(&mut sim, &review);
     sim.take(Event::Paused {
         by: decide::Pauser::Engine,
@@ -2715,14 +2743,14 @@ fn an_owner_message_asking_for_a_change_while_the_work_is_paused_is_replied_to_a
         waits_for: vec![],
         batch: None,
     });
-    sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
+    sim.hands_in(&review, &RESEARCHED);
     assert!(sim.round().is_none());
     let asks = "Check the premises again.";
-    sim.take(item_message(Who::Owner, "plan_reviewer", asks));
-    let paused = sim.round().expect("the reviewer ran before the pause");
+    sim.take(item_message(Who::Owner, "engineer", asks));
+    let paused = sim.round().expect("the research ran before the pause");
     let input = sim.enter(&paused, true);
     let message = format!(
-        "Message 1, from owner to plan_reviewer. Reply now with `conversation`. The work is held back: \
+        "Message 1, from owner to engineer. Reply now with `conversation`. The work is held back: \
          change nothing.\n\n{asks}"
     );
     assert!(
@@ -2732,40 +2760,37 @@ fn an_owner_message_asking_for_a_change_while_the_work_is_paused_is_replied_to_a
     );
     sim.tries(&paused, 1, input.fills);
     sim.replies(paused.run, "I will check them once the work goes on.");
-    let review_points = vec![handed("plan_review", "A: the first premise.", None)];
-    sim.returns(&paused, Came::works(vec![], review_points), 0);
+    let changed_plan = vec![handed("plan_owner", "Greet by first name.", None)];
+    sim.returns(&paused, Came::works(vec![], changed_plan), 0);
     let again = sim.round().expect("the write is sent back");
     assert_eq!(again.run, paused.run);
     let given = sim.work.given.get(&(again.run, again.number));
     let changed = decide::run::Unmet::ChangedWhileHeldBack {
-        blocks: vec!["plan_review".into()],
+        blocks: vec!["plan_owner".into()],
     };
     assert!(
         matches!(given, Some(work::Given::SentBack(unmet)) if unmet.contains(&changed)),
         "{given:?}"
     );
     sim.returns(&again, Came::works(vec![], vec![]), 0);
-    assert!(
-        sim.versions("plan_review").is_empty(),
-        "the paused round changed the review"
-    );
+    assert_eq!(sim.versions("plan_owner").len(), 1, "the paused round changed the plan");
     assert!(sim.round().is_none(), "the message ran a cell again under the pause");
     sim.take(Event::Resumed);
     let after = sim.round().expect("the message runs the line once the work is let on");
-    assert_eq!((after.cell.as_str(), after.run == paused.run), ("P1", false));
+    assert_eq!((after.cell.as_str(), after.run == paused.run), ("R1", false));
     let text = sim.enter(&after, true).text;
     let message = format!(
-        "Message 1, from owner to plan_reviewer. You replied; now do what it asks, then report the \
+        "Message 1, from owner to engineer. You replied; now do what it asks, then report the \
          result.\n\n{asks}"
     );
     assert!(text.contains(&message), "{}", test_support::cut(&text, 3_000));
     // A session that holds the message already is given its title alone, which says that the line replied.
     let held = sim.enter(&after, false).text;
     let title = (held.lines())
-        .find(|line| line.starts_with("## `plan_reviewer_owner_messages`"))
+        .find(|line| line.starts_with("## `engineer_owner_messages`"))
         .unwrap_or_else(|| panic!("the message's title: {}", test_support::cut(&held, 3_000)));
     assert!(
-        title.starts_with("## `plan_reviewer_owner_messages`, version 1 (you replied), earlier in this session"),
+        title.starts_with("## `engineer_owner_messages`, version 1 (you replied), earlier in this session"),
         "{title}"
     );
     assert!(!held.contains(asks), "{}", test_support::cut(&held, 3_000));
@@ -2781,19 +2806,19 @@ fn pause(sim: &mut Sim, why: Option<&str>) {
     });
 }
 
-/// A paused work whose reviewer, run during the pause by an owner message that asks for a change, then sees the pause
+/// A paused work whose research, run during the pause by an owner message that asks for a change, then sees the pause
 /// made again while its round is under way (the engine accepts a pause of a paused work, as one that updates its
 /// reason): gives the work and that round, with the owner's asking message.
 fn repaused_during_a_paused_round() -> (Sim, support::Given, &'static str) {
     use work::talk::Who;
-    let (mut sim, review) = until("P1");
+    let (mut sim, review) = until("R1");
     tried(&mut sim, &review);
     pause(&mut sim, None);
-    sim.hands_in(&review, &[("plan_ok", "", Some("yes"))]);
+    sim.hands_in(&review, &RESEARCHED);
     assert!(sim.round().is_none());
     let asks = "Check the premises again.";
-    sim.take(item_message(Who::Owner, "plan_reviewer", asks));
-    let paused = sim.round().expect("the reviewer ran before the pause");
+    sim.take(item_message(Who::Owner, "engineer", asks));
+    let paused = sim.round().expect("the research ran before the pause");
     let input = sim.enter(&paused, true);
     assert!(
         input.text.contains("The work is held back: change nothing."),
@@ -2817,17 +2842,18 @@ fn repaused_during_a_paused_round() -> (Sim, support::Given, &'static str) {
 fn a_run_begun_during_a_pause_changes_nothing_after_the_pause_is_made_again() {
     let (mut sim, paused, _) = repaused_during_a_paused_round();
     sim.replies(paused.run, "I will check them once the work goes on.");
-    let review_points = vec![handed("plan_review", "A: the first premise.", None)];
-    sim.returns(&paused, Came::works(vec![], review_points), 0);
-    assert!(
-        sim.versions("plan_review").is_empty(),
-        "a run begun during the pause changed the review because the pause was made again"
+    let changed_plan = vec![handed("plan_owner", "Greet by first name.", None)];
+    sim.returns(&paused, Came::works(vec![], changed_plan), 0);
+    assert_eq!(
+        sim.versions("plan_owner").len(),
+        1,
+        "a run begun during the pause changed the plan because the pause was made again"
     );
     let again = sim.round().expect("the write is sent back");
     assert_eq!(again.run, paused.run);
     let given = sim.work.given.get(&(again.run, again.number));
     let changed = decide::run::Unmet::ChangedWhileHeldBack {
-        blocks: vec!["plan_review".into()],
+        blocks: vec!["plan_owner".into()],
     };
     assert!(
         matches!(given, Some(work::Given::SentBack(unmet)) if unmet.contains(&changed)),
@@ -2842,14 +2868,10 @@ fn a_run_begun_during_a_pause_changes_nothing_after_the_pause_is_made_again() {
 fn a_run_begun_during_a_pause_is_told_the_work_is_paused_after_the_pause_is_made_again() {
     use work::talk::Who;
     let (mut sim, _, _) = repaused_during_a_paused_round();
-    let effects = sim.take(item_message(
-        Who::Owner,
-        "plan_reviewer",
-        "Also look at the second premise.",
-    ));
+    let effects = sim.take(item_message(Who::Owner, "engineer", "Also look at the second premise."));
     let told = tellings(&effects);
     assert_eq!(told.len(), 1, "the round under way is told the second message");
-    let message = "Message 2, from owner to plan_reviewer. Reply now with `conversation`. The work is \
+    let message = "Message 2, from owner to engineer. Reply now with `conversation`. The work is \
                    held back: change nothing.\n\nAlso look at the second premise.";
     assert!(told[0].entry.contains(message), "{}", told[0].entry);
 }
@@ -2880,8 +2902,11 @@ fn a_line_takes_each_bounded_prefix_before_moving_on() {
     assert_eq!(sim.round().expect("review continues").cell.as_str(), "P2");
 }
 
-// T4 has run but a new review changes its condition while it has messages. Even owner messages
-// cannot start a different cell of that line for the first time during a pause.
+// T4 has run but a new review changes its condition while its line holds an agent's message. The message cannot start
+// a different cell of that line for the first time during a pause: the tester's messages task, which watches the
+// agents' messages alone, handles it once the work is let on. The owner speaks to no line that tests (principle
+// who-asks-can-be-spoken-to), so the owner's message to it is refused. Fails where the owner can write to the tester,
+// or where the tester's messages task runs under the pause or not at all.
 #[test]
 fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() {
     use work::talk::Who;
@@ -2908,7 +2933,12 @@ fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() 
     assert_eq!(sim.versions("testing_ok").len(), 1);
     tried(&mut sim, &review);
     sim.take(item_message(Who::Architect, "tester", "Check the old report."));
-    sim.take(item_message(Who::Owner, "tester", "What was tested?"));
+    let refused = sim.try_take(item_message(Who::Owner, "tester", "What was tested?"));
+    assert_eq!(
+        refused.map(|_| ()),
+        Err(engine::Refused::NoOneSpokenTo(NoOne::NoneOfTheLine("tester".into())))
+    );
+    assert_eq!(sim.work.talked.len(), 1, "the refused message was kept");
     sim.take(Event::Paused {
         by: decide::Pauser::Engine,
         why: None,
@@ -2921,7 +2951,7 @@ fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() 
     );
     assert!(sim.round().is_none(), "the pause forbids a first round on the new task");
     let line = To::Line("tester".to_string());
-    assert!(receiver(&sim, line.clone()).is_err());
+    assert!(agents_receiver(&sim, line.clone()).is_err());
     let prior = sim.versions("testing_ok").len();
     sim.take(Event::Resumed);
     loop {
@@ -2935,17 +2965,12 @@ fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() 
                 assert_eq!(sim.line(&round), "tester");
                 assert!(sim.cell(&round).reads_only && !sim.cell(&round).tests_only);
                 assert!(
-                    receiver(&sim, line).is_err(),
+                    agents_receiver(&sim, line).is_err(),
                     "handling old messages must not open the line"
                 );
                 let input = sim.enter(&round, false);
-                assert!(
-                    input.text.contains("What was tested?") && input.text.contains("Check the old report."),
-                    "{}",
-                    input.text
-                );
+                assert!(input.text.contains("Check the old report."), "{}", input.text);
                 sim.tries(&round, 1, input.fills);
-                sim.replies(round.run, "The original change was tested.");
                 sim.hands_in(&round, &[]);
                 break;
             }
@@ -2953,7 +2978,6 @@ fn when_testing_stops_the_tester_handles_accepted_messages_only_after_release() 
         }
     }
     assert_eq!(sim.versions("testing_ok").len(), prior);
-    assert_eq!(sim.work.talked.last().unwrap().to, Who::Owner);
     assert!(
         sim.round()
             .is_none_or(|r| sim.cell(&r).line.as_deref() != Some("tester"))

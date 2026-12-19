@@ -366,15 +366,17 @@ new session lacks it.
     Every message of an item is kept once in the item's conversation, from one role to one role: the owner, the
     project's architect, or a line of the item's work (decision
     an-items-conversation-holds-every-message-of-its-participants). A line that has joined the work and can still
-    receive can be written to (principle who-takes-part-can-be-spoken-to); before the work starts and after it ends,
-    only the architect can. Every participant reads the whole conversation on demand, a page at a time, with the tool
-    `conversation`, and reading it gives no version and owes nothing.
+    receive can be written to by another agent, and by the owner only where one of its cells may ask the owner
+    (principle who-asks-can-be-spoken-to): the owner writes to no line that reviews or tests. Before the work starts
+    and after it ends, only the architect can be written to. Every participant reads the whole conversation on demand,
+    a page at a time, with the tool `conversation`, and reading it gives no version and owes nothing.
 
     - A message to a line is a version of that line's data, `{line}_owner_messages` for the owner's and `{line}_agent_messages`
       for an agent's, each a reference to the message in the conversation, not a copy. The cells of the line that may
-      receive watch both, and only the cell the line has reached takes a new version: the one running or holding the
-      work on that line, else the one waiting there, else the one that ran last. A version a run of the line dealt
-      with is taken, and no later cell of the line is given it again (8). Where no cell of the line can take a message
+      receive watch its agents' messages, and its owner's messages too where a cell of the line may ask the owner; a
+      line has `{line}_owner_messages` only then. Only the cell the line has reached takes a new version: the one
+      running or holding the work on that line, else the one waiting there, else the one that ran last. A version a run
+      of the line dealt with is taken, and no later cell of the line is given it again (8). Where no cell of the line can take a message
       it is refused as it is sent, and the sender chooses again: it never goes to another role unsaid. The owner's
       words to a cell of a line that takes owner messages are the owner's message to that line: the cell only names the line.
     - Each message is given as its title, which names its sender and recipient and ends with a header that says what
@@ -505,8 +507,8 @@ new session lacks it.
     `acceptance`; "change" the group of `code`, `title`, `evidence`, `tests` and `head`.
     A dialogue is named by the datum its two sides write. Every agent's cell reads every cell's questions (33); each
     cell that may ask also watches its own questions, or another cell of its line does, and each cell that receives
-    watches its line's `{line}_owner_messages` and `{line}_agent_messages` and replies with `conversation` (30, 35); a
-    cell that
+    watches its line's `{line}_agent_messages`, and its `{line}_owner_messages` where the line may ask the owner, and
+    replies with `conversation` (30, 35); a cell that
     reads `tree_entries` is given the entries it names whole, and reads the tree further as its rules say (25). None of
     this is repeated in the table, and a blank under "Runs where" is every work.
 
@@ -529,7 +531,7 @@ new session lacks it.
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
     | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
     | D3 Handle outstanding messages | the deep research line holds messages it accepted and none of its other cells applies | `deep_researcher_owner_messages`, `deep_researcher_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
-    | T5 Handle outstanding messages | the tester line holds messages it accepted and none of its other cells applies | `tester_owner_messages`, `tester_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
+    | T5 Handle outstanding messages | the tester line holds messages it accepted and none of its other cells applies | `tester_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
     | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot` | `code` | `checked`, `check` |
     | M2 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
     | M3 Merge | `checked` is yes | `checked` | `title` | `merged` |
