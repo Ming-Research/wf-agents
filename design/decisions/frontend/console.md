@@ -93,6 +93,10 @@ An item's draft goes to the recipient chosen among buttons, the architect by def
 A message of the item window is sent by its Send button or by Command+Enter, or Control+Enter, in its box, and Enter starts a new line.
 - replaced: Enter sending, Shift+Enter starting a new line, was on main; the owner changed it, because the owner sends with Command and Enter, and no record shows the owner asked for Enter to send.
 
+### decision an-architects-question-in-an-item-is-picked-then-sent
+An architect's question in an item's talk is answered as a cell's is: a press on an option picks it, and the window's Send sends it with every other question picked.
+- replaced: Answering an architect's question in an item by one press, sent at once, was on main; the owner changed it, because the owner picks and then confirms with Send, as for a cell's questions, and an option that lets an item go or cancels it must not act on a slip.
+
 ### decision a-quote-goes-into-the-item-draft
 Quote puts a passage into the item's draft and keeps its recipient; Discuss also selects the line that asked, where it can receive, and only prepares the draft, answering nothing.
 - replaced: Quote into Agents' box where drawn, else the talk's, and Discuss into its cell's words box, was on main; the owner changed it, because the item has one draft, whose recipient the owner chooses.

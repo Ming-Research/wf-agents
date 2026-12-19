@@ -341,6 +341,13 @@ describe('an item question in the architect’s talk', () => {
     const controls = question()?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
     expect(controls?.[0]?.textContent).toContain('Recommended');
     controls?.[0]?.click();
+    // The press picks the option; Send, which counts both questions that wait, sends it.
+    await expect.poll(() => controls?.[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(sent).toEqual([]);
+    const sendAnswers = [...(question()?.querySelectorAll('button') ?? [])]
+      .find((b) => b.textContent?.startsWith('Send ('));
+    expect(sendAnswers?.textContent).toBe('Send (1/2)');
+    sendAnswers?.click();
     await expect.poll(() => message(host, 2)?.querySelector('.cw-settled-taken')?.textContent).toContain(options[0].does);
     expect(sent).toEqual([[fixtureItems().items.find((i) => i.number === 2)?.work.number, {
       kind: 'answerItemQuestion', message: 2, version: 1, option: 1,
@@ -355,6 +362,55 @@ describe('an item question in the architect’s talk', () => {
     await expect.poll(() => message(host, count)).not.toBeNull();
     expect(message(host, count + 1)).not.toBeNull();
     expect(message(host, 2)).toBeNull();
+  });
+
+  // An option of the architect's question may let an item go or cancel it, so a press only picks it, as on a cell's
+  // question, and nothing acts until the owner presses Send.
+  it('picks an option at a press, sending nothing, changes the pick, and sends the one picked at Send', async () => {
+    const ask = 'Should the item start?';
+    const options = [
+      { does: 'Unhold', follows: 'The item starts.' },
+      { does: 'Cancel', follows: 'The item ends.' },
+    ];
+    const sent: Act[] = [];
+    let answer: number | null = null;
+    const shown = long(30);
+    const wait = { key: 'item-question-2', why: ask, ends: { kind: 'itemAnswer' as const, message: 2 } };
+    const { host } = draw(30, [], false, ['architect'], undefined, {
+      messages: () => shown.map((m) => m.n === 2 ? {
+        ...m, text: '', question: { version: 1, ask, options, recommends: 1, why: 'Its research is done.', answer },
+      } : m),
+      waits: [wait],
+      wait: wait.key,
+      act: (_, action) => {
+        sent.push(action);
+        if (action.kind === 'answerItemQuestion') answer = action.option;
+      },
+      say: () => { throw new Error('no message was sent'); },
+    });
+    const card = () => message(host, 2)?.querySelector<HTMLElement>('[data-wait="item-question-2"]');
+    await expect.poll(() => card()?.textContent ?? '', { interval: 10 }).toContain(ask);
+    const option = (i: number) => card()?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[i];
+    const send = () => [...(card()?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.startsWith('Send ('));
+    expect(send()?.textContent).toBe('Send (0/1)');
+    expect(send()?.disabled).toBe(true);
+    option(1)?.click();
+    await expect.poll(() => option(1)?.getAttribute('aria-checked'), { interval: 10 }).toBe('true');
+    expect(option(1)?.classList.contains('on')).toBe(true);
+    expect(sent).toEqual([]);
+    option(0)?.click();
+    await expect.poll(() => option(0)?.getAttribute('aria-checked'), { interval: 10 }).toBe('true');
+    expect(option(1)?.getAttribute('aria-checked')).toBe('false');
+    option(0)?.click();
+    await expect.poll(() => option(0)?.getAttribute('aria-checked'), { interval: 10 }).toBe('false');
+    expect(send()?.disabled).toBe(true);
+    option(1)?.click();
+    await expect.poll(() => send()?.textContent, { interval: 10 }).toBe('Send (1/1)');
+    expect(sent).toEqual([]);
+    send()?.click();
+    await expect.poll(() => message(host, 2)?.querySelector('.cw-settled-taken')?.textContent, { interval: 10 })
+      .toContain(options[1].does);
+    expect(sent).toEqual([{ kind: 'answerItemQuestion', message: 2, version: 1, option: 2 }]);
   });
 
   it('keeps the read position across two replies from an old question', async () => {
