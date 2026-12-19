@@ -58,6 +58,7 @@ import {
   FOLLOW_STAR,
   FOLD_MS,
   HOLD_MARK,
+  HOLD_ROOM,
   KEEP,
   NODE_W,
   PITCH,
@@ -894,14 +895,15 @@ describe('the tree', () => {
     expect([...stars().keys()]).toEqual([32]);
   });
 
-  // Reference: decision an-item-put-on-hold-itself-is-marked-beside-the-star. Fails where an item held only with
-  // another is marked, the mark stands on the star, or it does not shrink with the tree as the star does.
-  it('draws the mark of a hold beside the star of each item put on hold itself, never on it, and none of an item held with another', () => {
-    // Sixty roots, the middle ones on the screen: 30 put on hold and followed, 31 put on hold alone, 32 followed alone,
-    // and 33 on hold only with another, which marks nothing.
+  // Reference: decision an-item-put-on-hold-itself-is-marked-on-its-cards-top-right-corner. Fails where an item held
+  // only with another is marked, the mark stands anywhere but on the card's top right corner, it does not shrink with
+  // the tree as the star does, or it grows over the count tags as the tree is drawn smaller.
+  it('draws the mark of a hold on the top right corner of the card of each item put on hold itself, and none of an item held with another', () => {
+    // Sixty roots, the middle ones on the screen: 30 put on hold and followed, 31 put on hold alone with a count tag,
+    // 32 followed alone, and 33 on hold only with another, which marks nothing.
     const roots = Array.from({ length: 60 }, (_, k): Shown => {
       const id = k + 1;
-      return { ...card(id), followed: id === 30 || id === 32, held: id === 30 || id === 31 };
+      return { ...card(id), followed: id === 30 || id === 32, held: id === 30 || id === 31, asks: id === 31 ? 2 : 0 };
     });
     scene.show(roots);
     settle(scene);
@@ -912,22 +914,21 @@ describe('the tree', () => {
     const mark = holds().get(30);
     if (star === undefined || mark === undefined) throw new Error('item 30 has no star or no mark');
     expect(mark.r).toBe(HOLD_MARK);
-    // Level with the star and right of it, clear of its points.
+    // Level with the star, which stands on the card's top left corner, and a card's width right of it.
     expect(mark.y).toBe(star.y);
-    expect(mark.x - mark.r).toBeGreaterThan(star.x + star.r);
-    // An item that is not followed has its mark where it would stand beside a star: as far along as 30's, whose card
-    // stands in the same column.
+    expect(mark.x - star.x).toBeCloseTo(NODE_W, 6);
+    // An item that is not followed has its mark on the same corner of its own card.
     expect(holds().get(31)?.x).toBe(mark.x);
-    // Drawn smaller, the mark shrinks as the star does, and still clear of it.
+    // Drawn smaller, the mark shrinks on the screen, slower than its card, and never past the room the count tags
+    // leave it.
     scene.zoomAt(1 / 3, WIDTH / 2, line);
     settle(scene);
     const z = scene.place().zoom;
-    const small = holds().get(30);
-    const smallStar = scene.drawnStars().get(30);
-    if (small === undefined || smallStar === undefined) throw new Error('item 30 lost its star or its mark');
+    const small = holds().get(31);
+    if (small === undefined) throw new Error('item 31 lost its mark');
     expect(small.r * z).toBeLessThan(HOLD_MARK);
     expect(small.r * z).toBeGreaterThan(HOLD_MARK * z);
-    expect(small.x - small.r).toBeGreaterThan(smallStar.x + smallStar.r);
+    expect(small.r).toBeLessThanOrEqual(HOLD_ROOM);
   });
 
   it('frames on the map the part of the tree the screen shows, the shape of the screen, after a scroll, a pan and a zoom', () => {

@@ -29,7 +29,7 @@ const MEANINGS = [
   '--red-text',
   '--orange',
   '--orange-text',
-  '--on-hold',
+  '--hold',
   '--yellow',
   '--green',
   '--green-text',

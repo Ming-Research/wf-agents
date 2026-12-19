@@ -202,17 +202,17 @@ describe('the tokens', () => {
   // answer ahead, is not deeper than it, changes with the theme, or its white bars do not read on it at 3 to 1, the
   // least WCAG asks of a mark.
   it('give a hold an orange of its own, deeper than the orange of what may be answered ahead, on which its white bars read in both themes', () => {
-    const hold = LIGHT['on-hold'];
+    const hold = LIGHT['hold'];
     expect(hold).toMatch(/^#[0-9a-f]{6}$/i);
     expect(hold).not.toBe(LIGHT.orange);
-    expect(LIGHT['on-hold-bars']).toBe('#ffffff');
+    expect(LIGHT['hold-bars']).toBe('#ffffff');
     for (const block of [DARK, SYSTEM_DARK]) {
-      expect(block['on-hold']).toBeUndefined();
-      expect(block['on-hold-bars']).toBeUndefined();
+      expect(block['hold']).toBeUndefined();
+      expect(block['hold-bars']).toBeUndefined();
     }
     expect(contrast(hold, '#ffffff')).toBeGreaterThan(contrast(LIGHT.orange, '#ffffff'));
     expect(contrast(hold, '#ffffff')).toBeGreaterThan(contrast(DARK.orange, '#ffffff'));
-    expect(contrast(hold, LIGHT['on-hold-bars'])).toBeGreaterThanOrEqual(3);
+    expect(contrast(hold, LIGHT['hold-bars'])).toBeGreaterThanOrEqual(3);
   });
 
   it('give every colour of theirs a place: a tone of the accent, what follows it, a grey or a ground, or a meaning the accent keeps clear of', () => {
@@ -230,7 +230,7 @@ describe('the tokens', () => {
       'shadow-up',
       'scrim',
       'on-colour',
-      'on-hold-bars',
+      'hold-bars',
       'track-ground',
       'track-gap',
     ];

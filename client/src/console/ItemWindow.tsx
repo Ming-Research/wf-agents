@@ -255,7 +255,7 @@ const DOT_TONES: Partial<Record<Tone, string>> = {
   open: 'dot-running',
   running: 'dot-running',
   calling: 'dot-calling',
-  onHold: 'dot-on-hold',
+  onHold: 'dot-hold',
   done: 'dot-added',
   owner: 'dot-removed',
   failed: 'dot-removed',

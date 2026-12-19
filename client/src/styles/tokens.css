@@ -231,9 +231,9 @@
   --follow-star: #f0b400;
   /* An item's hold, wherever the page marks it: the mark of an item put on hold itself, a disc of this colour with two
      bars of the next, and the state On hold. A deeper orange than the orange of what the owner may answer ahead, so
-     that the two are not read as one, and the same in both themes, so that the white bars read on it (3.6 to 1). */
-  --on-hold: #e8590c;
-  --on-hold-bars: #ffffff;
+     that the two are not read as one, and the same in both themes, so that the white bars read on it (4.3 to 1). */
+  --hold: #d9480f;
+  --hold-bars: #ffffff;
 
   /* Where a work's time went, in the colours a card takes for who moves it: what the system did in the accent, a
      model's stretches in the accent itself and the tools' in its light step; those nothing ran in a light grey, on a

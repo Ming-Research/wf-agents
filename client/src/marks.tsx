@@ -406,14 +406,14 @@ function FollowStar() {
   );
 }
 
-/// The mark of an item put on hold itself, as the console draws it beside the star at a card's top left corner: a disc
-/// in the orange of a hold with two white bars, drawn and no character (principle marks-are-drawn-not-typed).
+/// The mark of an item put on hold itself, as the console draws it centred on a card's top right corner: a disc in the
+/// orange of a hold with two white bars, drawn and no character (principle marks-are-drawn-not-typed).
 function HoldMark() {
   return (
     <svg className="legend-hold" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
       <circle cx="6" cy="6" r="6" />
-      <rect x="3.3" y="2.85" width="1.8" height="6.3" />
-      <rect x="6.9" y="2.85" width="1.8" height="6.3" />
+      <rect x="3.48" y="3" width="1.68" height="6" />
+      <rect x="6.84" y="3" width="1.68" height="6" />
     </svg>
   );
 }

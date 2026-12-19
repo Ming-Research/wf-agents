@@ -45,10 +45,11 @@ The item's window puts its item on hold, one on hold with another too, and takes
 Under the item's line and the work's, the item's window writes the reason of the work's state, a hold's or an end's, whole, then who gave it and when; a state with none has no line.
 - replaced: The reason of a hold, and a cancel's reason or that none was given, written on the work's line was on main; the owner changed it, because the line is full, and a long reason pushed what else it says away.
 
-### decision an-item-put-on-hold-itself-is-marked-beside-the-star
-A card of an item put on hold itself has, right of where its star stands or would, a disc in the orange of a hold with two white bars; one on hold only with others has none.
+### decision an-item-put-on-hold-itself-is-marked-on-its-cards-top-right-corner
+A card of an item put on hold itself has, centred on its top right corner, a disc in the orange of a hold with two white bars, clear of the count tags; one held only with others has none.
 - replaced: Nothing on the tree marking an item put on hold, its card grey as any that does not move by itself, was on main; the owner changed it, because grey on an item is hard to see, and the items put on hold could not be told from the rest.
 - rejected: the owner proposed that pointing at the mark say the hold's reason, who and when; the owner rejected it, because the reason is read in the window's reason line, and the console's legend says what the mark is.
+- rejected: the owner proposed the mark beside the follow star, on the card's top left corner; the owner rejected it, because among the options shown the top right corner is easier to recognise.
 
 ### decision which-dependent-is-main
 Of the items that depend on an item, the store keeps as its main dependent one of its own project first where the item is cancelled, and one not cancelled first where it is not.

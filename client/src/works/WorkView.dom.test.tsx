@@ -499,11 +499,12 @@ describe('the filter of the list of works by state', () => {
       ['1', 'false', 'Merged: 1 work, hidden. Press to show it'],
       ['1', 'false', 'Cancelled: 1 work, hidden. Press to show it'],
     ].map(([count, pressed, says]) => [says.split(':')[0], count, pressed === 'true' ? 'Shown' : 'Hidden', pressed, says, says]));
-    // Each button's sign is the dot of its state, in the tone the state lines of its works take.
+    // Each button's sign is the dot of its state, in the tone the state lines of its works take: On hold's in the
+    // orange of a hold (decision a-hold-has-an-orange-of-its-own).
     const dots = [...page.querySelectorAll('.state-choices button .now')].map((d) => d.className);
     expect(dots).toEqual([
       'now now-owner', 'now now-failed', 'now now-running', 'now now-quiet', 'now now-quiet',
-      'now now-quiet', 'now now-quiet', 'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet',
+      'now now-quiet', 'now now-onHold', 'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet',
     ]);
   });
 

@@ -787,8 +787,8 @@ textarea:disabled {
 }
 
 /* A work its item's hold keeps back: the orange of a hold. */
-.dot-on-hold {
-  background: var(--on-hold);
+.dot-hold {
+  background: var(--hold);
 }
 
 .drawer-body {
@@ -1309,7 +1309,7 @@ textarea:disabled {
 .us-onHold {
   background: repeating-linear-gradient(
     -45deg,
-    var(--on-hold) 0 var(--stripe-width),
+    var(--hold) 0 var(--stripe-width),
     var(--track-gap) var(--stripe-width) var(--stripe-period)
   );
 }

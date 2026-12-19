@@ -1112,7 +1112,7 @@ mod tests {
             ran: false,
             hold: web::works::ItemHold {
                 from: 9,
-                reason: "After the release.".to_string(),
+                reason: "After the release".to_string(),
                 by: Some(service::Actor::Owner),
                 time: 0,
             },
@@ -1145,7 +1145,7 @@ mod tests {
         let held_words = present::now(&held, 1, Fit::Excerpt(101));
         assert_eq!(
             held_words,
-            "not started, on hold with #9 at plan, held by the owner since 1970-01-01 00:00 UTC: After the release."
+            "not started, on hold with #9 at plan, held by the owner since 1970-01-01 00:00 UTC: After the release"
         );
         let waiting_words = present::now(&waiting, 2, Fit::Excerpt(102));
         assert_eq!(

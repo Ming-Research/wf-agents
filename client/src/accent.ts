@@ -39,7 +39,7 @@ export const TONES: Record<Theme, Record<string, Kind>> = {
 /// turn; green, what is done.
 export const MEANINGS = {
   red: ['red', 'red-text'],
-  orange: ['orange', 'orange-text', 'on-hold'],
+  orange: ['orange', 'orange-text', 'hold'],
   yellow: ['yellow', 'yellow-text'],
   green: ['green', 'green-text'],
 } as const;

@@ -34,9 +34,11 @@ The Settings view offers four accent colours, Blue, Violet, Magenta and Cyan, an
 - replaced: Offering Blue, Indigo, Violet and Purple with a colour of the owner's own was on main; the owner changed it, because only four colours are kept, those whose hues stand 45 degrees or more from red, orange, yellow and green, as the page's rule for the accent asks.
 
 ### decision a-hold-has-an-orange-of-its-own
-An item's hold is marked in an orange of its own, deeper than the orange of what the owner may answer ahead: the dot of the state On hold, its time on a work's bar and the mark of a hold.
+An item's hold is marked in an orange of its own, #d9480f in both themes, deeper than the orange of what may be answered ahead: the dot of On hold, its time on a bar and the mark.
 - replaced: The state On hold in the muted grey of a pause, its dot grey and its time on a work's bar in grey stripes, was on main; the owner changed it, because grey on an item is hard to see.
 - rejected: an agent proposed giving what the owner may answer ahead another colour, so that a hold could take its orange; the owner rejected it, because among the options the owner chose a deeper orange of a hold's own.
+- rejected: an agent proposed #e8590c for a hold's orange; the owner rejected it, because among the options shown the owner chose #d9480f.
+- rejected: an agent proposed #c2410c for a hold's orange; the owner rejected it, because among the options shown the owner chose #d9480f.
 
 ### decision the-page-changes-every-key-but-four-of-a-projects
 The Settings view changes each key of the engine's table but a project's allowed_config, github.remote, github.start_minutes, github.gh and, where its table is missing, its slots: only the file does.

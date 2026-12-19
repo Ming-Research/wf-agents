@@ -352,15 +352,20 @@ const FOLLOW_EDGE = 1.2;
 const FOLLOW_HALO = 1.2;
 const FOLLOW_HALO_ALPHA = 0.35;
 const FOLLOW_HALO_BLUR = 6;
-/// The mark of an item put on hold itself, beside the star at its card's top left corner, where the star stands or would
-/// stand, never on it: a disc this far out, in pixels of the screen at the tree's full size, smaller with the tree as
-/// the star is; its two bars, as parts of the disc's radius, this wide, this far apart and this tall; and the room
-/// between the star's points and the disc.
-export const HOLD_MARK = 6;
-const HOLD_BAR_WIDE = 0.3;
-const HOLD_BAR_APART = 0.3;
-const HOLD_BAR_HIGH = 1.05;
-const HOLD_BESIDE = 2;
+/// The count tags at the right of a card's first row: how far in from the card's right edge the first ends, and how far
+/// each reaches up and down from the row's middle, in the card's own measure.
+const TAG_INSET = 8;
+const TAG_HALF = 8;
+/// The mark of an item put on hold itself, centred on its card's top right corner as the star is on its top left: a
+/// disc this far out, in pixels of the screen at the tree's full size, smaller with the tree as the star is
+/// ([`FOLLOW_SHRINK`]); its two bars, as parts of the disc's radius, this wide, this far apart and this tall. However
+/// small the tree is drawn, the disc reaches no further, in its card's own measure, than this short of the corner of
+/// the count tag nearest it, so that it never covers the tags.
+export const HOLD_MARK = 7;
+const HOLD_BAR_WIDE = 0.28;
+const HOLD_BAR_APART = 0.28;
+const HOLD_BAR_HIGH = 1;
+export const HOLD_ROOM = Math.hypot(TAG_INSET, NODE_H / 2 - TAG_HALF) - 1.5;
 /// How strong the light round the edges of a card whose own work moves is, in its tone, as a part of a lit way's.
 const TONE_EDGE = 0.8;
 /// How bright the glow in yellow is drawn, as a part of the yellow: where the page is dark, the yellow taken this far
@@ -569,8 +574,8 @@ const LIGHT = {
   /// The star of an item the owner follows: the page's gold.
   followStar: '#f0b400',
   /// The mark of an item put on hold itself: a disc in the orange of a hold, with white bars.
-  onHold: '#e8590c',
-  onHoldBars: '#ffffff',
+  hold: '#d9480f',
+  holdBars: '#ffffff',
   green: '#2f9e6e',
   /// The pointer's blue: the lines at the edges of the column under it, and the own colour of an item with no work of
   /// its own above a work, ringed and lit in it.
@@ -852,8 +857,8 @@ export function themed(): typeof LIGHT {
     red: token('--red', LIGHT.red),
     orange: token('--orange', LIGHT.orange),
     followStar: token('--follow-star', LIGHT.followStar),
-    onHold: token('--on-hold', LIGHT.onHold),
-    onHoldBars: token('--on-hold-bars', LIGHT.onHoldBars),
+    hold: token('--hold', LIGHT.hold),
+    holdBars: token('--hold-bars', LIGHT.holdBars),
     green: token('--green', LIGHT.green),
     amber: token('--orange-text', LIGHT.amber),
     onTag: token('--on-colour', LIGHT.onTag),
@@ -2409,7 +2414,7 @@ export class SnapScene {
     // which hold the work at nothing yet, white on orange; and its replies unread, white on the accent. What an item
     // waits for stands under it in the tree, and no tag counts it again. Its returns sent back are counted on the
     // System view and marked on the work's history, not on the card.
-    let right = NODE_W - 8;
+    let right = NODE_W - TAG_INSET;
     const tags: DrawnTag[] = [];
     const tag = (text: string, fill: string) => {
       tags.push({ text, fill });
@@ -2418,7 +2423,7 @@ export class SnapScene {
       const w = t.width + 2 * pad;
       right -= w;
       const g = new Graphics();
-      g.roundRect(right, row1 - 8, w, 16, 3).fill(fill);
+      g.roundRect(right, row1 - TAG_HALF, w, 2 * TAG_HALF, 3).fill(fill);
       t.position.set(right + pad, row1 - t.height / 2);
       view.addChild(g, t);
       right -= 6;
@@ -4655,19 +4660,20 @@ export class SnapScene {
       this.starGlow.children.forEach((c, k) => {
         c.visible = k < halos;
       });
-      // Each item put on hold itself has, right of where its star stands or would stand, a disc in the orange of a
-      // hold with two white bars, over everything, shrinking with the tree as the star does. An item may show both.
+      // Each item put on hold itself has, centred on its card's top right corner, a disc in the orange of a hold with
+      // two white bars, over everything, shrinking with the tree as the star does and never over the count tags. An
+      // item may show both the star and the mark.
       this.holds.clear();
       this.holdsDrawn.clear();
-      const hr = HOLD_MARK * onScreen;
-      const [wide, apart, high] = [HOLD_BAR_WIDE * hr, HOLD_BAR_APART * hr, HOLD_BAR_HIGH * hr];
       for (const i of drawn) {
         if (!this.shownItems[i].held || !isWhole(i)) continue;
         const b = cardBox(i);
-        const [x, y] = [b.x + r + HOLD_BESIDE * onScreen + hr, b.y - b.h];
-        this.holds.circle(x, y, hr).fill(PALETTE.onHold);
-        this.holds.rect(x - apart / 2 - wide, y - high / 2, wide, high).fill(PALETTE.onHoldBars);
-        this.holds.rect(x + apart / 2, y - high / 2, wide, high).fill(PALETTE.onHoldBars);
+        const hr = Math.min(HOLD_MARK * onScreen, HOLD_ROOM * cardSize(i));
+        const [wide, apart, high] = [HOLD_BAR_WIDE * hr, HOLD_BAR_APART * hr, HOLD_BAR_HIGH * hr];
+        const [x, y] = [b.x + b.w, b.y - b.h];
+        this.holds.circle(x, y, hr).fill(PALETTE.hold);
+        this.holds.rect(x - apart / 2 - wide, y - high / 2, wide, high).fill(PALETTE.holdBars);
+        this.holds.rect(x + apart / 2, y - high / 2, wide, high).fill(PALETTE.holdBars);
         this.holdsDrawn.set(this.ids[i], { x, y, r: hr });
       }
       // The item under the pointer and the item selected are lit by the light along their edges, drawn at every frame
