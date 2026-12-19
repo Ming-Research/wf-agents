@@ -290,6 +290,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             since,
             waits,
             now: is,
+            ..
         } => {
             let at = match is {
                 Now::Waits { at, .. } | Now::Stalled { at, .. } | Now::Paused { at, .. } => format!(" at {at}"),
@@ -299,18 +300,20 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             let waited = duration(now.saturating_sub(*since));
             let project = waits.first().and_then(|wait| wait.architect.as_deref());
             let same = waits.iter().all(|wait| wait.architect.as_deref() == project);
-            let why = waits
-                .iter()
-                .map(|wait| {
-                    let reason = excerpt(&wait.why, of.work);
-                    if same {
-                        sentence(&reason)
-                    } else {
-                        format!("{} ({})", sentence(&reason), wait_makers(wait.architect.as_deref()))
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
+            // A question asked again in the same words while the first stands is said once.
+            let mut said: Vec<String> = Vec::new();
+            for wait in waits {
+                let reason = excerpt(&wait.why, of.work);
+                let reason = if same {
+                    sentence(&reason)
+                } else {
+                    format!("{} ({})", sentence(&reason), wait_makers(wait.architect.as_deref()))
+                };
+                if !said.contains(&reason) {
+                    said.push(reason);
+                }
+            }
+            let why = said.join(" ");
             let waits_for = if same {
                 format!("waits for {}{at}", wait_makers(project))
             } else {
@@ -1448,6 +1451,37 @@ mod tests {
         );
     }
 
+    // A question asked again in the item's talk in the same words, while the first asking stands, is said once in the
+    // line of what waits on the owner. Fails where the line says the same question twice.
+    #[test]
+    fn a_question_asked_again_in_the_same_words_is_said_once() {
+        let wait = |message: u64| web::works::Wait {
+            key: format!("item-question-{message}"),
+            why: "Open it?".to_string(),
+            architect: None,
+            ends: web::works::Ends::ItemAnswer {
+                message,
+                starts: true,
+                place: Some(message),
+            },
+        };
+        let line = Line::ForAPerson {
+            of: web::attention::Of {
+                work: 5,
+                item: 40,
+                title: "Greet".to_string(),
+            },
+            since: 0,
+            waits: vec![wait(1), wait(2)],
+            now: Now::Next {
+                cell: "plan".to_string(),
+            },
+            began: Vec::new(),
+        };
+        let said = heed(&line, 0);
+        assert_eq!(said.matches("Open it?").count(), 1, "{said}");
+    }
+
     // A line of `wait` for what waits on the owner, and the lines of a halt, give the first line of a reason, say it was
     // cut and where the whole is.
     #[test]
@@ -1472,6 +1506,7 @@ mod tests {
             now: Now::Next {
                 cell: "plan".to_string(),
             },
+            began: Vec::new(),
         };
         let said = heed(&for_a_person, 0);
         assert!(said.contains("(cut; more in `wf-agents show 5`)"), "{said}");

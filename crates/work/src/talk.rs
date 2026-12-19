@@ -158,6 +158,18 @@ pub fn question(work: &Work, message: u64) -> Option<&ItemQuestion> {
     self::message(work, message)?.question.as_ref()
 }
 
+/// The message from which the item's talk has asked what the question at this message asks: the earliest message, up
+/// to this one, whose question is not answered and asks it in the same words and with the same options, where it was
+/// first asked as it is asked now. The message itself where no earlier one does; none where it asks no question.
+pub fn asked_alike_since(work: &Work, message: u64) -> Option<&Talked> {
+    let asked = question(work, message)?;
+    let first = (pending(work).take_while(|(n, _)| *n <= message))
+        .find(|(_, other)| other.ask == asked.ask && other.options == asked.options)
+        // default: where no message up to it that stands asks alike, as of one answered, it was first asked at its own.
+        .map_or(message, |(n, _)| n);
+    self::message(work, first)
+}
+
 /// The recorded answer to the question at this message and version.
 pub fn answer(work: &Work, message: u64, version: u64) -> Option<&ItemAnswer> {
     work.talk_questions
@@ -187,5 +199,69 @@ impl ItemQuestion {
     /// choice.
     pub fn controls_start(&self) -> bool {
         self.options.iter().any(|option| !option.action.records())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The architect asks this in the talk's message of this number, with options that say this of what follows.
+    fn asks(work: &mut Work, n: u64, ask: &str, follows: &str) {
+        let way = |does: &str| {
+            ItemOption::from(Way {
+                does: does.to_string(),
+                follows: follows.to_string(),
+            })
+        };
+        let question = ItemQuestion {
+            version: 1,
+            ask: ask.to_string(),
+            options: vec![way("Open it"), way("Keep it held")],
+            recommends: 1,
+            why: "Its items are ready.".to_string(),
+            pause: None,
+        };
+        keep_message(
+            work,
+            Talked {
+                at: Seq(n * 10),
+                n,
+                who: Who::Architect,
+                to: Who::Owner,
+                after: 0,
+                text: String::new(),
+                question: Some(question),
+            },
+        );
+    }
+
+    // A question in the talk asked again in the same words and with the same options, while the first asking stands
+    // unanswered, was first asked at the first; one asked in other words, with other options, or after the first was
+    // answered, at its own message. Fails where an asking alike is taken for a new question, or one that differs, or
+    // follows an answer, for the same.
+    #[test]
+    fn a_question_in_the_talk_was_first_asked_at_the_earliest_message_that_asks_it_alike_and_stands() {
+        let mut work = Work::default();
+        asks(&mut work, 1, "Open it?", "It runs.");
+        asks(&mut work, 2, "Open it?", "It runs.");
+        asks(&mut work, 3, "Open it now?", "It runs.");
+        asks(&mut work, 4, "Open it?", "It waits.");
+        let first = |work: &Work, message| asked_alike_since(work, message).map(|talked| talked.n);
+        assert_eq!(first(&work, 1), Some(1));
+        assert_eq!(first(&work, 2), Some(1), "asked again alike");
+        assert_eq!(first(&work, 3), Some(3), "in other words");
+        assert_eq!(first(&work, 4), Some(4), "with other options");
+        keep_answer(
+            &mut work,
+            ItemAnswer {
+                at: Seq(50),
+                message: 1,
+                version: 1,
+                option: 1,
+            },
+        );
+        assert_eq!(first(&work, 2), Some(2), "the first answered");
+        assert_eq!(first(&work, 9), None, "no such message");
     }
 }

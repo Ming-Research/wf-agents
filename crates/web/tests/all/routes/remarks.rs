@@ -18,7 +18,7 @@ use crate::routes::{Running, START, add_item, get_json, levels, pass, post, post
 const ACTS: &str = "/api/v1/works/2/acts";
 
 /// A question, which the plan waits for or not, with two options, the first recommended.
-fn asked(name: &str, waits: bool) -> Question {
+pub(super) fn asked(name: &str, waits: bool) -> Question {
     let way = |does: &str| Way {
         does: does.to_string(),
         follows: "it takes less".to_string(),
@@ -84,7 +84,7 @@ impl Rounds for Asking {
 
 /// The work of an item the owner follows, let on a second after the start, whose plan asks these questions, a list for
 /// each of its rounds, the first as it is let on.
-async fn asking(rounds: Vec<Vec<Question>>) -> Running {
+pub(super) async fn asking(rounds: Vec<Vec<Question>>) -> Running {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let (flow, script) = trial_with_messages();
@@ -119,7 +119,7 @@ async fn act(router: &Router, act: Value) {
 }
 
 /// The owner says something to the plan, whose next run replies, and the run of the reply's result ends as it is given.
-async fn speaks(router: &Router) {
+pub(super) async fn speaks(router: &Router) {
     let words = json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": "Look again." });
     act(router, words).await;
 }

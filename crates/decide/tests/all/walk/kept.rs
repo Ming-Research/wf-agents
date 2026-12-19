@@ -3,7 +3,7 @@
 //! a reading that renames entries in place. Built with debug assertions, as the tests are, every reading that catches
 //! the index kept up by the entries added also holds it to the one built anew, and its check to the whole check.
 
-use decide::questions::{Standing, questions_before};
+use decide::questions::{Standing, asked_alike_since, questions_before};
 use decide::{
     Answered, CellId, Finished, Halted, Lists, Pause, Questioned, Reading, Records, Room, Started, Writer, decide_in,
     entries_read, indexes_built, latest_by_cell, latest_letting_on, latest_ruled, latest_version, lettings_on, runs_on,
@@ -1028,4 +1028,65 @@ fn a_question_asked_again_answered_in_an_earlier_version_and_withdrawn_reads_as_
     assert_eq!(way(10), Some((8, true, Some(9))));
     let other = questions_before(&records, Seq(10)).get("other").map(|s| s.latest.at);
     assert_eq!(other, Some(Seq(3)), "the question asked once beside it");
+}
+
+// The version from which a question has asked what it asks now is found back from its latest version, through the
+// versions before it that ask as the one after each does and were neither answered nor withdrawn: a question asked
+// again in the same words was first asked so at the first of them, and one asked after another wording, an answer or a
+// withdrawal, at the version after that. Fails where the walk passes a version that asks otherwise, one answered or one
+// withdrawn, or stops short of one that asks alike.
+#[test]
+fn a_question_was_first_asked_as_it_is_asked_now_at_the_earliest_version_alike_with_no_answer_or_withdrawal_since() {
+    let run = RunId(1);
+    let asked = |at: u64, withdrawn: bool| Questioned {
+        name: "way".to_string(),
+        cell: "a".into(),
+        run,
+        engine: false,
+        waits: true,
+        withdrawn,
+        at: Seq(at),
+    };
+    // What each version asks, by its place: the version at 3 alone asks in other words.
+    let words = |at: Seq| if at == Seq(3) { "Which way now?" } else { "Which way?" };
+    let first = |questions: Vec<Questioned>, answered: &[u64]| {
+        let records = Records::from(Lists {
+            started: vec![Started {
+                run,
+                cell: "a".into(),
+                at: Seq(1),
+                because: vec![Cause::NoRecord],
+                basis: BTreeMap::new(),
+            }]
+            .into(),
+            questions: questions.into(),
+            answers: (answered.iter())
+                .map(|version| Answered {
+                    question: "way".to_string(),
+                    version: Seq(*version),
+                    option: 1,
+                    why: None,
+                    at: Seq(version + 1),
+                })
+                .collect::<Vec<_>>()
+                .into(),
+            ..Lists::default()
+        });
+        let since = asked_alike_since(&records, "way", |one, other| words(one.at) == words(other.at));
+        let none = asked_alike_since(&records, "other", |_, _| true);
+        assert_eq!(none, None, "a question never asked");
+        since.map(|version| version.at.0)
+    };
+    assert_eq!(first(vec![asked(2, false)], &[]), Some(2), "asked once");
+    let alike = vec![asked(2, false), asked(4, false), asked(6, false)];
+    assert_eq!(first(alike, &[]), Some(2), "asked thrice alike");
+    let reworded = vec![asked(2, false), asked(3, false), asked(4, false)];
+    assert_eq!(first(reworded, &[]), Some(4), "asked otherwise between");
+    assert_eq!(
+        first(vec![asked(2, false), asked(4, false)], &[2]),
+        Some(4),
+        "answered between"
+    );
+    let withdrawn = vec![asked(2, false), asked(5, true), asked(6, false)];
+    assert_eq!(first(withdrawn, &[]), Some(6), "withdrawn between");
 }
