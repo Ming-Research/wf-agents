@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { Shell } from './App';
 import { SystemSourceContext } from './system/api';
-import { fixtureAccounts } from './system/fixtures';
+import { fixtureAccounts, fixtureSettingsOfAccounts } from './system/fixtures';
 import { accountRows, cleanUp, settingsEngine, settingsSource, settle } from './system/settings/harness';
 import { SettingsView } from './system/SettingsView';
 import { fixtureItems } from './works/fixtures';
@@ -21,7 +21,8 @@ afterEach(cleanUp);
 // Fails where the shell gives the view no windows, or the view reads them from another place than the items.
 describe('the windows that run out before they reset', () => {
   it("reach the Settings view the shell holds from the items the bar reads, and mark the row of that account alone", async () => {
-    const s = settingsSource();
+    // The test looks at the rows of the accounts: the page needs no more of the file than its `owner` table.
+    const s = settingsSource(fixtureSettingsOfAccounts());
     const base = fixtureAccounts();
     s.accounts = base;
     const runouts: Runout[] = [

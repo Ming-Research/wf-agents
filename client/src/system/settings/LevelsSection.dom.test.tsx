@@ -7,9 +7,26 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { fixtureSettings, fixtureSettingsWithCodex, fixtureSettingsWithUnwrittenCodex, fixtureSystem } from '../fixtures';
 import type { SettingsKey, SettingsPage, System } from '../api';
 import { OTHER } from './ProgramLevels';
-import { box, cleanUp, dock, dockButton, draw, part, save, settingsSource, settle, type, withCodex } from './harness';
+import {
+  box,
+  cleanUp,
+  pageOfThisFile,
+  dock,
+  dockButton,
+  draw,
+  part,
+  save,
+  settingsSource,
+  settle,
+  type,
+  withCodex,
+} from './harness';
 
 afterEach(cleanUp);
+
+// The tests of this section look at the table of the levels and a table for each agents' program, and the bar.
+// The levels a new item and a project's root item start at are keys of the Others section that the radios of the table bound.
+pageOfThisFile({ sections: ['levels'], keys: ['agents.programs.', 'items.default_level', 'items.root_level'], programs: true });
 
 const name = { kind: 'name' } as const;
 const count = { kind: 'count' } as const;
@@ -94,13 +111,15 @@ describe("the Settings view's Levels section: the table of the levels", () => {
   });
 
   // With no line that runs above its item given, the column is not drawn, with its head: nothing would stand in it.
-  it('draws no column of the lines above their item where the engine gives none, and names the lines the engine gives', async () => {
+  it('draws no column of the lines above their item where the engine gives none', async () => {
     const none = fixtureSettings();
     none.raisedLines = [];
     const without = draw(settingsSource(none).source);
     await settle();
     expect(heads(without)).toEqual(['Level', 'Items up to', 'Rounds up to', 'Last 7 days', 'What it is for', 'New session']);
-    cleanUp();
+  });
+
+  it('names the lines the engine gives in the head of their column', async () => {
     const one = fixtureSettings();
     one.raisedLines = [{ line: 'study', above: 1 }];
     const page = draw(settingsSource(one).source);
@@ -132,7 +151,9 @@ describe("the Settings view's Levels section: the table of the levels", () => {
     expect(rows(page)[3].querySelector('.settings-tag')?.getAttribute('title')).toBe(
       'The file leaves this out: the engine runs with this value',
     );
-    cleanUp();
+  });
+
+  it('takes the rounds’ highest level the file writes, and tags no column', async () => {
     const written = draw(settingsSource(roundsUpTo(withFourLevels(), '3')).source);
     await settle();
     expect(radio(written, 'Rounds up to', '3').checked).toBe(true);
@@ -223,15 +244,16 @@ describe("the Settings view's Levels section: the table of the levels", () => {
 
   // The column of what the lines above their item run at: the level, for an item at each level, and the top level and the
   // levels no item is put at have none.
-  it('says what the lines above their item run at for an item at each level, and none for the top and the levels no item is at', async () => {
+  it('says what the lines above their item run at for an item at each level, and none for the levels no item is at', async () => {
     const page = draw(settingsSource(withFourLevels()).source);
     await settle();
     const runAt = () => rows(page).map((r) => cells(r)[3].textContent);
     expect(runAt()).toEqual(['2', '3', '4', '—']);
     expect(cells(rows(page)[3])[3].querySelector('[title]')?.getAttribute('title')).toBe('No item is put at this level');
-    take(radio(page, 'Items up to', '3'));
-    // Items up to the top level: the top row says that no level is above it.
-    cleanUp();
+  });
+
+  // Items up to the top level: the top row says that no level is above it.
+  it('says that no level is above the top one, where the items go up to it', async () => {
     const topItems = withFourLevels();
     topItems.tables.find((t) => t.name === 'items')!.keys.find((k) => k.key === 'highest_level')!.written = '"4"';
     const top = draw(settingsSource(topItems).source);
@@ -241,7 +263,7 @@ describe("the Settings view's Levels section: the table of the levels", () => {
   });
 
   // Rounds that stop lower hold a line down: unsaved, the new level and the old struck out; saved, the tag that says from where.
-  it('shows a line held down by the rounds’ highest as the new level and the old struck out, and once saved as held down from', async () => {
+  it('shows a line held down by the rounds’ highest as the new level and the old struck out', async () => {
     const page = draw(settingsSource(withFourLevels()).source);
     await settle();
     take(radio(page, 'Rounds up to', '3'));
@@ -252,7 +274,9 @@ describe("the Settings view's Levels section: the table of the levels", () => {
     expect(third.querySelector('.settings-tag')).toBeNull();
     // Levels below are not moved by it.
     expect(cells(rows(page)[0])[3].querySelector('.old')).toBeNull();
-    cleanUp();
+  });
+
+  it('shows a line held down by the rounds’ highest as held down from the level it was at, once saved', async () => {
     const saved = draw(settingsSource(roundsUpTo(withFourLevels(), '3')).source);
     await settle();
     const held = cells(rows(saved)[2])[3];

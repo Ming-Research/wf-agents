@@ -1,6 +1,6 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { vi } from 'vitest';
+import { beforeAll, vi } from 'vitest';
 
 import { pickAccent, startAccent } from '../../accent';
 import { RunoutsProvider } from '../../runouts';
@@ -18,18 +18,62 @@ import type {
   WorksSpent,
 } from '../api';
 import { SystemSourceContext } from '../api';
-import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureWorksSpent } from '../fixtures';
+import {
+  fixtureAccounts,
+  fixtureSettings,
+  fixtureSettingsOf,
+  type SettingsSlice,
+  fixtureSystem,
+  fixtureWorksSpent,
+} from '../fixtures';
 import { SettingsView } from '../SettingsView';
 
 let unmounts: (() => void)[] = [];
 
+/// The most nodes a page a test draws may have, unless the test says it needs the whole page: a little over the nodes of the
+/// largest cut the tests draw (564, a test of the Projects section that adds rows to its table). The whole page has 728. The
+/// time of a draw, and of each press and each typed value after it, goes with the nodes drawn, so a test that looks at one
+/// part of the page draws that part and no more.
+export const MOST_NODES = 600;
+
+/// How many nodes the page a test drew has.
+export const nodesOf = (container: ParentNode) => container.querySelectorAll('*').length;
+
+/// What a test that drew a page with this many nodes is told, or none where the page is within the limit or the test said it
+/// needs the whole page.
+export function tooManyNodes(nodes: number, whole: boolean): string | null {
+  if (whole || nodes <= MOST_NODES) return null;
+  return `the page drew ${nodes} nodes, over the ${MOST_NODES} a test may draw: cut the page to what the test looks at ` +
+    "(`pageOfThisFile` for a file, or a cut given to `settingsSource`), or say `'whole'` where the test needs the whole page";
+}
+
+/// The pages drawn since the last check, each with whether its test said it needs the whole page.
+let drawn: { container: ParentNode; whole: boolean }[] = [];
+/// What the checks found, said when the test ends.
+let faults: string[] = [];
+
+/// Notes a page a test drew, to be counted before it is taken down.
+export function counted(container: ParentNode, whole: boolean) {
+  drawn.push({ container, whole });
+}
+
+function checkDrawn() {
+  for (const { container, whole } of drawn) {
+    const fault = tooManyNodes(nodesOf(container), whole);
+    if (fault !== null) faults.push(fault);
+  }
+  drawn = [];
+}
+
 /// Takes down the pages drawn, as when the page is left.
 export function unmountAll() {
+  checkDrawn();
   for (const u of unmounts) u();
   unmounts = [];
 }
 
-/// What each test file of the view does after each test: takes the page down and forgets what the browser kept.
+/// What each test file of the view does after each test: takes the page down and forgets what the browser kept; it fails the
+/// test where a page it drew had more nodes than a test may draw.
 export function cleanUp() {
   unmountAll();
   document.body.innerHTML = '';
@@ -38,6 +82,40 @@ export function cleanUp() {
   localStorage.clear();
   document.documentElement.removeAttribute('style');
   startAccent();
+  const found = faults;
+  faults = [];
+  if (found.length > 0) throw new Error(found.join('\n'));
+}
+
+/// How a file cuts the page its tests draw: to a slice of the fixture, or `'whole'` for the page as the fixture has it.
+export type Cut = SettingsSlice | 'whole';
+let cutOfFile: Cut | undefined;
+const wholeSources = new WeakSet<SystemSource>();
+
+/// How many times the page was drawn before the tests of a file to warm it, in this file.
+let warmUps = 0;
+export const warmUpsRun = () => warmUps;
+
+/// Says once, at the top of a test file, the page its tests draw: `settingsSource` cuts the page it is given to the part the
+/// tests look at, unless a test gives a cut of its own, and the page is drawn, typed in and pressed twice before the first test
+/// of the file. The code a page runs for the first time in a process costs a hundred milliseconds or more, which the test
+/// that happens to run first would otherwise pay: a test then reads what its own work takes, in whatever place of the file and
+/// whether it is run alone or not.
+export function pageOfThisFile(cut: Cut) {
+  cutOfFile = cut;
+  beforeAll(async () => {
+    for (let drawn = 0; drawn < 2; drawn += 1) {
+      const warm = draw(settingsSource().source);
+      await settle();
+      if (warm.querySelector('section.panel-part') === null) throw new Error('the page drawn to warm the file did not draw');
+      const box = warm.querySelector<HTMLInputElement | HTMLSelectElement>('input[aria-label], select[aria-label]');
+      if (box !== null) type(box, box.value);
+      const button = warm.querySelector<HTMLButtonElement>('button');
+      if (button !== null) act(() => button.click());
+      cleanUp();
+      warmUps += 1;
+    }
+  });
 }
 
 /// The engine as the fixtures' projects have it: `wf-agents` runs 2 of its slots (the file says 3) with one taken, `site` and
@@ -131,7 +209,8 @@ export function withCodex(): AccountsPage {
 }
 
 /// The settings' fixtures, with what is sent kept, a save answered as the test says, and the file read anew after it.
-export function settingsSource(page: SettingsPage = fixtureSettings()): SettingsSource {
+export function settingsSource(page: SettingsPage = fixtureSettings(), cut: Cut | undefined = cutOfFile): SettingsSource {
+  if (cut !== undefined && cut !== 'whole') page = fixtureSettingsOf(cut, page);
   const sent: SettingsChange[] = [];
   const asked: AccountAsked[] = [];
   const listening = new Set<(changed: Changed) => void>();
@@ -203,6 +282,7 @@ export function settingsSource(page: SettingsPage = fixtureSettings()): Settings
       },
     },
   };
+  if (cut === 'whole') wholeSources.add(s.source);
   return s;
 }
 
@@ -233,6 +313,7 @@ export function draw(source: SystemSource, works?: Source, runouts: Runout[] = [
     ),
   );
   unmounts.push(() => act(() => root.unmount()));
+  counted(container, wholeSources.has(source));
   return container;
 }
 

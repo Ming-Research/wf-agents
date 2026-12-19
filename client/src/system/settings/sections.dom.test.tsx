@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import keysRs from '../../../../crates/carry_base/src/settings/keys.rs?raw';
 import type { SettingsKey, SettingsPage } from '../api';
 import { fixtureSettings } from '../fixtures';
-import { cleanUp, draw, known, settingsSource, settle } from './harness';
+import { cleanUp, draw, known, pageOfThisFile, settingsSource, settle } from './harness';
 import { levelsLabels } from './LevelsSection';
 import { changeables, type Changeable, type Label, machinesOf } from './model';
 import { othersLabels } from './OthersSection';
@@ -14,6 +14,9 @@ import { projectsLabels } from './ProjectsSection';
 import { runningLabels } from './RunningSection';
 
 afterEach(cleanUp);
+
+// The one test that draws draws the whole page: it is warmed with the whole page.
+pageOfThisFile('whole');
 
 /// The paths of the keys of the engine's table as it writes them (`_` stands for any name), and those of them it names as the
 /// file's alone, which the page has no box for.
@@ -126,22 +129,29 @@ describe("the keys of the engine's table and the sections of the Settings view",
     ]);
   });
 
+  // The page drawn is the whole page, with a second program: every key of every section has its control, and the one control.
   it('draws a control for each key the page changes, once, in the section that names it', async () => {
     const page0 = completePage();
-    const page = draw(settingsSource(page0).source);
+    const page = draw(settingsSource(page0, 'whole').source);
     await settle();
     const columns = machinesOf(changeables(page0)).length;
+    // How many controls each name has: a control is named by its key, or is one of the boxes that hold the key between them
+    // (a list of machines is a box to tick for each machine of the table, so it has as many boxes as the table has columns).
+    // One pass over the page counts them all; an element named both ways counts once for each name.
+    const controls = new Map<string, number>();
+    for (const e of page.querySelectorAll('[aria-label], input[data-key]')) {
+      const names = new Set([e.getAttribute('aria-label'), e.matches('input[data-key]') ? e.getAttribute('data-key') : null]);
+      for (const name of names) if (name !== null) controls.set(name, (controls.get(name) ?? 0) + 1);
+    }
     // The highest level of items and of rounds is a radio for each level, each named by the column and the level; every
     // other key is one control named by its key.
     const radios: Record<string, string> = { 'items.highest_level': 'Items up to', 'agents.highest_level': 'Rounds up to' };
     for (const c of changeables(page0)) {
       const names = c.key in radios ? page0.levels.map((l) => `${radios[c.key]} ${l}`) : [c.key];
       for (const name of names) {
-        // A control is named by its key, or is one of the boxes that hold the key between them: a list of machines is a box to
-        // tick for each machine of the table, so it has as many boxes as the table has columns.
-        const controls = page.querySelectorAll(`[aria-label="${name}"], input[data-key="${name}"]`).length;
-        expect(controls, `no control for ${c.key}: ${name}`).toBeGreaterThan(0);
-        expect(controls, `${name} drawn once`).toBe(c.key.endsWith('.github.runners') ? columns : 1);
+        const drawn = controls.get(name) ?? 0;
+        expect(drawn, `no control for ${c.key}: ${name}`).toBeGreaterThan(0);
+        expect(drawn, `${name} drawn once`).toBe(c.key.endsWith('.github.runners') ? columns : 1);
       }
     }
   });

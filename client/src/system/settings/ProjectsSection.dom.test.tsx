@@ -4,13 +4,35 @@ import '../../dom-setup';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { type SettingsSlice } from '../fixtures';
 import dockSource from './Dock.tsx?raw';
 import projectsSource from './ProjectsSection.tsx?raw';
 import runningSource from './RunningSection.tsx?raw';
 import { SETTINGS_PROJECT_WORDS, SETTINGS_RUNNING_WORDS } from '../../works/words';
-import { box, button, cleanUp, dock, dockButton, draw, part, save, settingsSource, settle, tick, type } from './harness';
+import {
+  box,
+  button,
+  cleanUp,
+  pageOfThisFile,
+  dock,
+  dockButton,
+  draw,
+  part,
+  save,
+  settingsSource,
+  settle,
+  tick,
+  type,
+} from './harness';
 
 afterEach(cleanUp);
+
+// The tests of this section look at the table of the projects and the bar at the foot; the one that looks at the slots a
+// project added takes in the table of the Running section draws that section too.
+const PROJECTS = ['wf-agents', 'site', 'notes', 'drafts'];
+// The tests of adding a project look at the new row and the two projects of the file that name every machine between them.
+const TWO: SettingsSlice = { sections: ['projects'], projects: ['wf-agents', 'site'] };
+pageOfThisFile({ sections: ['projects'], projects: PROJECTS });
 
 const table = (root: ParentNode) => part(root, 'Projects').querySelector('table[aria-label="The projects"]')!;
 const rows = (root: ParentNode) => [...table(root).querySelectorAll('tbody tr')];
@@ -68,7 +90,7 @@ describe("the Settings view's Projects section", () => {
   // The check after a checkout is the engine's word of the directory the file gives, and stands only while the box holds what
   // the file gives. Fails where it stands over a changed box, is drawn for a checkout git does not find, or is missing for
   // one it does.
-  it('draws a check after a checkout git finds, and a warning with git’s words after one it does not, neither once the box is changed', async () => {
+  it('draws a check after a checkout git finds, and a warning with git’s words after one it does not', async () => {
     const page = draw(settingsSource().source);
     await settle();
     const found = rowOf(page, 'wf-agents').children[1].querySelector('.mark')!;
@@ -80,6 +102,11 @@ describe("the Settings view's Projects section", () => {
     expect(missing.getAttribute('title')).toBe(
       'Not a git checkout with its main branch found: git rev-parse --verify --quiet refs/heads/main^{commit}: fatal: not a git repository',
     );
+  });
+
+  it('draws neither the check nor the warning once the box is changed, and the check again where the file’s value is typed back', async () => {
+    const page = draw(settingsSource().source);
+    await settle();
     type(box(page, 'projects.wf-agents.repo'), '/elsewhere');
     expect(rowOf(page, 'wf-agents').children[1].querySelector('.mark')).toBeNull();
     type(box(page, 'projects.wf-agents.repo'), '/path/to/wf-agents');
@@ -142,7 +169,7 @@ describe("the Settings view's Projects section: adding a project", () => {
   // The button stands under the table, not in the header; a press adds one row to fill in, and the same project to the table
   // of slots. Fails where it stands elsewhere or adds a project with no row in the slots.
   it('adds a row of four empty boxes under the table with every machine ticked, and the project to the table of slots', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, { sections: ['projects', 'running'], projects: PROJECTS }).source);
     await settle();
     const add = button(part(page, 'Projects'), 'Add project');
     expect(add.closest('table')).toBeNull();
@@ -167,7 +194,7 @@ describe("the Settings view's Projects section: adding a project", () => {
 
   // The bar says in red what is still to be given, in the words of the catalogue, and holds both saves back until it is.
   it('says in red what a new project still needs, shortened to what lacks, and holds both saves back until it is given', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, TWO).source);
     await settle();
     pressed(page);
     expect(red(page)).toEqual(['New project · new project needs a name, a checkout and a GitHub repository']);
@@ -187,23 +214,34 @@ describe("the Settings view's Projects section: adding a project", () => {
     expect(box(page, 'New project 1 main branch').classList.contains('unsaved')).toBe(true);
   });
 
-  // One request holds the five keys of the new project, as the file writes them, and the engine takes the project as it starts
-  // again; what was typed is dropped only where the save was taken.
-  it('saves a new project in one request of exactly its five keys, and drops the row only once the save is taken', async () => {
-    const s = settingsSource();
-    s.refuse = 'install.toml changed since the page read it: read it again, and change it then';
-    const page = draw(s.source);
-    await settle();
+  /// A new project given its name, checkout and repository, as the owner gives them.
+  const given = (page: ParentNode) => {
     pressed(page);
     type(box(page, 'New project 1 name'), 'docs');
     type(box(page, 'New project 1 checkout'), '/path/to/docs');
     type(box(page, 'New project 1 GitHub repository'), 'owner/docs');
-    tick(page, 'New project 1 checks run on nuc');
+  };
+
+  // One request holds the five keys of the new project, as the file writes them, and the engine takes the project as it starts
+  // again; what was typed is dropped only where the save was taken.
+  it('keeps the new row with what was typed in it where the save is refused', async () => {
+    const s = settingsSource(undefined, TWO);
+    s.refuse = 'install.toml changed since the page read it: read it again, and change it then';
+    const page = draw(s.source);
+    await settle();
+    given(page);
     act(() => save(page).click());
     await settle();
-    expect(rows(page)).toHaveLength(5);
+    expect(rows(page)).toHaveLength(3);
     expect(box(page, 'New project 1 name').value).toBe('docs');
-    s.refuse = null;
+  });
+
+  it('saves a new project in one request of exactly its five keys, and drops the row once the save is taken', async () => {
+    const s = settingsSource(undefined, TWO);
+    const page = draw(s.source);
+    await settle();
+    given(page);
+    tick(page, 'New project 1 checks run on nuc');
     act(() => save(page).click());
     await settle();
     expect(s.sent.at(-1)).toEqual({
@@ -216,13 +254,13 @@ describe("the Settings view's Projects section: adding a project", () => {
         { key: 'projects.docs.github.runners', value: ['github', '14900k'] },
       ],
     });
-    expect(rows(page)).toHaveLength(4);
+    expect(rows(page)).toHaveLength(2);
     expect(dock(page)).toBeNull();
     expect(page.querySelector('.said')?.textContent).toContain('The engine takes it as it starts again.');
   });
 
   it('keeps the new row through a reload, with what was typed in it', async () => {
-    const s = settingsSource();
+    const s = settingsSource(undefined, TWO);
     const page = draw(s.source);
     await settle();
     pressed(page);
@@ -236,21 +274,21 @@ describe("the Settings view's Projects section: adding a project", () => {
   });
 
   it('takes a new row out with its cross, and with it what was typed in it', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, TWO).source);
     await settle();
     pressed(page);
     type(box(page, 'New project 1 name'), 'docs');
-    const out = rows(page)[4].querySelector<HTMLButtonElement>('button.row-out')!;
+    const out = rows(page)[2].querySelector<HTMLButtonElement>('button.row-out')!;
     expect(out.title).toBe('Take this new project out');
     expect(out.querySelector('svg path')).not.toBeNull();
     act(() => out.click());
-    expect(rows(page)).toHaveLength(4);
+    expect(rows(page)).toHaveLength(2);
     expect(dock(page)).toBeNull();
     expect(localStorage.getItem('settings-draft')).toBeNull();
   });
 
   it('undoes a new project from the bar, with all of it', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, TWO).source);
     await settle();
     pressed(page);
     type(box(page, 'New project 1 name'), 'docs');
@@ -260,22 +298,29 @@ describe("the Settings view's Projects section: adding a project", () => {
       ['New project · docs', '/path/to/docs', 'after a restart', 'Undo'],
     ]);
     act(() => button(dock(page)!, 'Undo').click());
-    expect(rows(page)).toHaveLength(4);
+    expect(rows(page)).toHaveLength(2);
     expect(dock(page)).toBeNull();
   });
 
   // What was typed that the engine would refuse is said under the table and holds the saves back. Fails where a name the file
   // has is taken for a new project, or a repository that is not owner/name is written.
-  it('refuses a name a project has already, and a repository that is not owner/name', async () => {
-    const page = draw(settingsSource().source);
+  it('refuses a name a project has already, and says it once where two new projects have it', async () => {
+    const page = draw(settingsSource(undefined, TWO).source);
     await settle();
     pressed(page);
     pressed(page);
     type(box(page, 'New project 1 name'), 'site');
     type(box(page, 'New project 2 name'), 'site');
-    type(box(page, 'New project 1 checkout'), '/a');
+    expect([...part(page, 'Projects').querySelectorAll('ul.failed li')].map((l) => l.textContent)).toEqual(['site is already a project']);
+    expect(dockButton(page, 'Save').disabled).toBe(true);
+  });
+
+  it('refuses a repository that is not owner/name, beside the name a project has already', async () => {
+    const page = draw(settingsSource(undefined, TWO).source);
+    await settle();
+    pressed(page);
+    type(box(page, 'New project 1 name'), 'site');
     type(box(page, 'New project 1 GitHub repository'), 'not-a-repository');
-    // Two new projects named as the file's `site` say it once.
     expect([...part(page, 'Projects').querySelectorAll('ul.failed li')].map((l) => l.textContent)).toEqual([
       'site is already a project',
       'not-a-repository is no GitHub repository: it is owner/name',

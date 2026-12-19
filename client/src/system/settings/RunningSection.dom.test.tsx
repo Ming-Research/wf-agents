@@ -9,10 +9,11 @@ import { Engine } from '../../Engine';
 import { fixtureItems } from '../../works/fixtures';
 import { SourceContext } from '../../works/source';
 import type { Changed } from '../../works-api';
-import { fixtureSettings } from '../fixtures';
+import { fixtureSettings, fixtureSettingsOf, type SettingsSlice } from '../fixtures';
 import {
   box,
   cleanUp,
+  pageOfThisFile,
   dock,
   dockButton,
   draw,
@@ -26,6 +27,10 @@ import {
 } from './harness';
 
 afterEach(cleanUp);
+
+// The tests of this section look at the slots of the projects and the money, and the bar at the foot.
+const CUT: SettingsSlice = { sections: ['running'], projects: ['wf-agents', 'site', 'notes', 'drafts'] };
+pageOfThisFile(CUT);
 
 const quiet: Changed = { works: [], items: false, copies: false, accounts: false, observations: false };
 
@@ -338,7 +343,7 @@ describe("the Settings view's Running section: the spending", () => {
     expect(s.spentReads).toBe(1);
     stepTo(page, 'projects.wf-agents.slots', 4);
     // The engine answers the next read of the settings with the file as it is then, a page of its own.
-    s.page = fixtureSettings();
+    s.page = fixtureSettingsOf(CUT);
     act(() => dockButton(page, 'Save').click());
     await settle();
     expect(s.reads).toBe(2);

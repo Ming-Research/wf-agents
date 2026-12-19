@@ -6,10 +6,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { MINUS, PLUS } from '../../parts';
 import type { SettingsPage } from '../api';
-import { fixtureSettings } from '../fixtures';
-import { box, cleanUp, dock, dockButton, draw, known, save, settingsSource, settle, type } from './harness';
+import { fixtureSettings, type SettingsSlice } from '../fixtures';
+import { box, cleanUp, pageOfThisFile, dock, dockButton, draw, known, save, settingsSource, settle, type } from './harness';
 
 afterEach(cleanUp);
+
+// The tests of this section look at the groups of the Others section, the agents' programs it names a row for, and the bar.
+// The highest level of items is a key of the Levels section that the rows of the levels a new item starts at are bound by.
+const CUT: SettingsSlice = { sections: ['others'], keys: ['items.highest_level'], programs: true };
+pageOfThisFile(CUT);
+
+/// A cut of the page to these keys alone, for a test that looks at a few rows of the section and not at the section.
+const only = (...keys: string[]): SettingsSlice => ({ sections: [], keys });
 
 const el = (root: ParentNode, key: string) => box(root, key) as unknown as HTMLElement;
 const group = (root: ParentNode, name: string) =>
@@ -73,7 +81,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('draws a count as a number alone between a button that lessens it and one that increases it, its unit outside', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, only('items.title_max', 'wait.turn_minutes')).source);
     await settle();
     const stepper = el(page, 'items.title_max');
     expect(number(page, 'items.title_max')).toBe('20');
@@ -93,7 +101,7 @@ describe("the Settings view's Others section", () => {
   it('moves a count by a press, by its step, and greys the end it has reached, saying why on pointing at it', async () => {
     const page0 = fixtureSettings();
     writing(page0, 'items', 'title_max', '60');
-    const page = draw(settingsSource(page0).source);
+    const page = draw(settingsSource(page0, only('items.title_max', 'wait.turn_minutes')).source);
     await settle();
     expect(end(page, 'items.title_max', 'More').disabled).toBe(true);
     expect(end(page, 'items.title_max', 'More').title).toBe('No higher than 60');
@@ -103,9 +111,10 @@ describe("the Settings view's Others section", () => {
     // A minute count moves by five.
     press(end(page, 'wait.turn_minutes', 'More'));
     expect(number(page, 'wait.turn_minutes')).toBe('35');
-    // What was typed is kept in the browser: the next page starts from none of it.
-    cleanUp();
-    const low = draw(settingsSource(writing(fixtureSettings(), 'items', 'title_max', '5')).source);
+  });
+
+  it('greys the end of a count at its least, saying why on pointing at it, and the other end has no reason to give', async () => {
+    const low = draw(settingsSource(writing(fixtureSettings(), 'items', 'title_max', '5'), only('items.title_max')).source);
     await settle();
     expect(end(low, 'items.title_max', 'Less').disabled).toBe(true);
     expect(end(low, 'items.title_max', 'Less').title).toBe('No lower than 5');
@@ -113,7 +122,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('shows a value the file holds beyond the page’s range as it is, and lets it go back within the range only', async () => {
-    const page = draw(settingsSource(writing(fixtureSettings(), 'items', 'title_max', '100')).source);
+    const page = draw(settingsSource(writing(fixtureSettings(), 'items', 'title_max', '100'), only('items.title_max')).source);
     await settle();
     expect(number(page, 'items.title_max')).toBe('100');
     expect(end(page, 'items.title_max', 'More').disabled).toBe(true);
@@ -122,7 +131,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('bounds the warning by the refusal and the refusal by the warning, as the engine’s table says', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, only('items.children_warn', 'items.children_max')).source);
     await settle();
     expect(number(page, 'items.children_warn')).toBe('10');
     expect(number(page, 'items.children_max')).toBe('15');
@@ -137,7 +146,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('does not offer a number of copies kept under the least the engine takes', async () => {
-    const page = draw(settingsSource(writing(fixtureSettings(), 'backup', 'keep', '1')).source);
+    const page = draw(settingsSource(writing(fixtureSettings(), 'backup', 'keep', '1'), only('backup.keep')).source);
     await settle();
     expect(number(page, 'backup.keep')).toBe('1');
     expect(end(page, 'backup.keep', 'Less').disabled).toBe(true);
@@ -145,7 +154,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('does not let a new item start above the highest level an item may be at, and says why on pointing at the level', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, only('items.')).source);
     await settle();
     const levels = () => [...el(page, 'items.default_level').querySelectorAll('button')];
     expect(levels().map(text)).toEqual(['1', '2', '3']);
@@ -158,7 +167,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('does not let a project’s root item be above the highest level an item may be at', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, only('items.')).source);
     await settle();
     const levels = () => [...el(page, 'items.root_level').querySelectorAll('button')];
     expect(levels().map(text)).toEqual(['1', '2', '3']);
@@ -168,8 +177,10 @@ describe("the Settings view's Others section", () => {
     expect(levels()[2].title).toBe('No higher than 2: the highest level an item may be at (items.highest_level)');
   });
 
-  it('keeps a session warm for fewer minutes than the program keeps it in its cache, and draws no row for a program with none', async () => {
-    const page = draw(settingsSource().source);
+  const warm: SettingsSlice = { sections: [], keys: ['agents.programs.'], programs: true };
+
+  it('keeps a session warm for fewer minutes than the program keeps it in its cache', async () => {
+    const page = draw(settingsSource(undefined, warm).source);
     await settle();
     // Claude keeps a session 60 minutes in its cache: the most is the step below it.
     expect(number(page, 'agents.programs.claude.warm_minutes')).toBe('55');
@@ -179,20 +190,22 @@ describe("the Settings view's Others section", () => {
     );
     press(end(page, 'agents.programs.claude.warm_minutes', 'Less'));
     expect(number(page, 'agents.programs.claude.warm_minutes')).toBe('50');
+  });
 
-    cleanUp();
+  it('keeps a session warm for no more than the file writes where that is less than the cache allows', async () => {
     const short = fixtureSettings();
     short.programs[0].cacheMinutes = 7;
     writing(short, 'agents.programs.claude', 'warm_minutes', '5');
-    const little = draw(settingsSource(short).source);
+    const little = draw(settingsSource(short, warm).source);
     await settle();
     expect(end(little, 'agents.programs.claude.warm_minutes', 'More').disabled).toBe(true);
     expect(end(little, 'agents.programs.claude.warm_minutes', 'More').title).toContain('No higher than 5:');
+  });
 
-    cleanUp();
+  it('draws no row for how long to keep a session warm for a program that keeps none in its cache', async () => {
     const none = fixtureSettings();
     none.programs[0].cacheMinutes = null;
-    const without = draw(settingsSource(none).source);
+    const without = draw(settingsSource(none, warm).source);
     await settle();
     expect(row(without, 'agents.programs.claude.warm_minutes')).toBeNull();
     expect(box(without, 'agents.programs.claude.warm_minutes')).toBeNull();
@@ -206,7 +219,7 @@ describe("the Settings view's Others section", () => {
       leftOut: false,
       keys: [{ key: 'warm_minutes', written: '25', running: null, change: { kind: 'count' }, takes: 'atStart' }],
     });
-    const page = draw(settingsSource(two).source);
+    const page = draw(settingsSource(two, { sections: [], keys: ['owner.', 'agents.'], programs: true }).source);
     await settle();
     expect([...group(page, 'Agents').querySelectorAll('.settings-field-label')].map(text)).toEqual([
       'Agents write to the owner in',
@@ -221,7 +234,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('says in red under an id that is not a whole number of at least one, and holds the save back', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, only('github_app.app_id')).source);
     await settle();
     const problem = () => row(page, 'github_app.app_id').querySelector('.settings-field-problem')?.textContent;
     expect(problem()).toBeUndefined();
@@ -236,7 +249,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('says that the engine runs with its own value of a key the file leaves out, until the key is changed', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, only('wait.', 'items.')).source);
     await settle();
     const tag = (key: string) => row(page, key).querySelector('.settings-tag')?.textContent;
     // Left out of the file: the tag; written in it, though the engine has a default too: none.
@@ -253,7 +266,7 @@ describe("the Settings view's Others section", () => {
   });
 
   it('marks what is not saved at the row and on the control, and says on pointing what the file holds', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, only('owner.', 'commits.', 'items.')).source);
     await settle();
     const select = el(page, 'owner.language');
     expect(select.title).toBe('owner.language');
@@ -283,7 +296,8 @@ describe("the Settings view's Others section", () => {
 
   it('keeps a language the file names that the list does not, as it is among the choices', async () => {
     const page0 = writing(fixtureSettings(), 'owner', 'language', '"French"');
-    const page = draw(settingsSource(page0).source);
+    // The choices of the project the engine's observations go to are the file's projects, whose names are all the test needs.
+    const page = draw(settingsSource(page0, { ...CUT, projects: ['wf-agents', 'site', 'notes', 'drafts'] }).source);
     await settle();
     const select = box(page, 'owner.language') as unknown as HTMLSelectElement;
     expect([...select.options].map(text)).toEqual(['French', 'Chinese', 'English', 'Japanese']);
@@ -301,7 +315,7 @@ describe("the Settings view's lists of names", () => {
     act(() => tags(page, key).querySelector<HTMLButtonElement>('button.link')!.click());
 
   it('draws each name as a tag with a drawn cross that takes it out, and saves the list that is left', async () => {
-    const s = settingsSource();
+    const s = settingsSource(undefined, only('agents.env'));
     const page = draw(s.source);
     await settle();
     const out = tags(page, 'agents.env').querySelector<HTMLButtonElement>('[aria-label="Take HTTPS_PROXY out"]')!;
@@ -315,7 +329,7 @@ describe("the Settings view's lists of names", () => {
   });
 
   it('keeps what was typed in the box that adds a name and was not added, by its key, through a reload, and forgets it as it is added or cancelled', async () => {
-    const s = settingsSource();
+    const s = settingsSource(undefined, only('machines.', 'items.title_max'));
     const page = draw(s.source);
     await settle();
     pressAdd(page, 'machines.engine_only');

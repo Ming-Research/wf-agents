@@ -6,9 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ownName, PRESETS, startAccent, type Theme, TONES, tones } from '../../accent';
 import type { SettingsPage } from '../api';
-import { cleanUp, dock, draw, settingsSource, settle, unmountAll } from './harness';
+import { cleanUp, pageOfThisFile, dock, draw, settingsSource, settle, unmountAll } from './harness';
 
 afterEach(cleanUp);
+
+// The tests of the Look group look at the group, which stands in the Others section, and at the bar: the file's `owner` table
+// is the one key the section needs to be drawn.
+pageOfThisFile({ sections: [], keys: ['owner.'] });
 
 /// The tones the root has of the accent, each by its name, or none where it has none set.
 function onRoot(): Record<string, string> {

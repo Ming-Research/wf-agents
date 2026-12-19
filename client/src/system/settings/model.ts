@@ -50,7 +50,7 @@ export function unquoted(text: string): string {
   return text;
 }
 
-const joined = (table: string, key: string) => (table === '' ? key : `${table}.${key}`);
+export const joined = (table: string, key: string) => (table === '' ? key : `${table}.${key}`);
 
 /// The keys the page changes, in the order the file has them: the installation's own, then each project's, with the
 /// project.

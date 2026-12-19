@@ -74,10 +74,10 @@ async function drawn(
       </SystemSourceContext.Provider>
     </SourceContext.Provider>,
   );
-  await expect.poll(() => host!.querySelectorAll('table[aria-label="The accounts"] tbody tr').length).toBeGreaterThan(0);
+  await expect.poll(() => host!.querySelectorAll('table[aria-label="The accounts"] tbody tr').length, { interval: 5 }).toBeGreaterThan(0);
   if (open) {
     [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add account')!.click();
-    await expect.poll(() => host!.querySelectorAll('.account-form').length).toBe(1);
+    await expect.poll(() => host!.querySelectorAll('.account-form').length, { interval: 5 }).toBe(1);
   }
   return host;
 }
@@ -176,7 +176,7 @@ describe('the accounts at the widths of the window', () => {
     expect(fold.textContent).toBe('Moves in the last 7 days (3)');
     expect(getComputedStyle(caret).transform).toBe('none');
     fold.click();
-    await expect.poll(() => getComputedStyle(caret).transform).not.toBe('none');
+    await expect.poll(() => getComputedStyle(caret).transform, { interval: 5 }).not.toBe('none');
     const table = page.querySelector<HTMLElement>('table[aria-label="The accounts taken in the last 7 days"]')!;
     expect(table.querySelectorAll('tbody tr')).toHaveLength(3);
     expect(table.getBoundingClientRect().right).toBeLessThanOrEqual(page.getBoundingClientRect().right);
@@ -212,7 +212,7 @@ describe('the program an account is added for', () => {
     const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
     set.call(pick, 'codex');
     pick.dispatchEvent(new Event('change', { bubbles: true }));
-    await expect.poll(() => page.querySelectorAll('.account-login-line').length).toBe(1);
+    await expect.poll(() => page.querySelectorAll('.account-login-line').length, { interval: 5 }).toBe(1);
     expect(page.querySelector('.account-login')?.textContent).toContain('codex login');
     const row = [...page.querySelectorAll<HTMLElement>('table[aria-label="The accounts"] tbody tr')].find((r) =>
       r.children[1]?.textContent?.startsWith('plan'),
@@ -242,17 +242,17 @@ describe('the keys of a program that reports no cost', () => {
     const view = page.querySelector<HTMLElement>('.view-page')!;
     const pick = () => page.querySelector<HTMLSelectElement>('select[aria-label="agents.programs.codex.models.1"]');
     const model = () => page.querySelector<HTMLInputElement>('input[aria-label="agents.programs.codex.models.1"]');
-    await expect.poll(pick).not.toBeNull();
+    await expect.poll(pick, { interval: 5 }).not.toBeNull();
     // A model the file does not name is typed where the pick says Other.
     const chosen = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
     chosen.call(pick()!, OTHER);
     pick()!.dispatchEvent(new Event('change', { bubbles: true }));
-    await expect.poll(model).not.toBeNull();
+    await expect.poll(model, { interval: 5 }).not.toBeNull();
     const typed = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     typed.call(model()!, 'gpt-6.2-a-model-with-a-rather-long-name');
     model()!.dispatchEvent(new Event('input', { bubbles: true }));
     const prices = () => page.querySelectorAll('[aria-label^="agents.programs.codex.prices."]');
-    await expect.poll(() => prices().length).toBe(3);
+    await expect.poll(() => prices().length, { interval: 5 }).toBe(3);
     const room = page.getBoundingClientRect();
     for (const box of page.querySelectorAll<HTMLElement>('[aria-label^="agents.programs.codex."]')) {
       const at = box.getBoundingClientRect();

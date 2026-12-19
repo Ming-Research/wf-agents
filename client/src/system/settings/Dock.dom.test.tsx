@@ -4,10 +4,34 @@ import '../../dom-setup';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { type SettingsSlice } from '../fixtures';
 import { OTHER } from './ProgramLevels';
-import { box, cleanUp, dock, dockButton, draw, known, save, settingsSource, settle, stepperValue, stepTo, type } from './harness';
+import {
+  box,
+  cleanUp,
+  pageOfThisFile,
+  dock,
+  dockButton,
+  draw,
+  known,
+  save,
+  settingsSource,
+  settle,
+  stepperValue,
+  stepTo,
+  type,
+} from './harness';
 
 afterEach(cleanUp);
+
+// The tests of the bar change the slots of one project and three keys of the Others section, and the Codex test adds the
+// tables of a program to what it draws.
+const CUT: SettingsSlice = {
+  sections: ['running'],
+  keys: ['owner.', 'items.title_max', 'github_app.app_id'],
+  projects: ['wf-agents'],
+};
+pageOfThisFile(CUT);
 
 const says = (root: ParentNode) => dock(root)?.querySelector('.dock-says')?.textContent;
 const rows = (root: ParentNode) =>
@@ -50,7 +74,7 @@ describe('the bar at the foot of the Settings view', () => {
     expect(dockButton(page, 'Show changes')).toBeDefined();
   });
 
-  it('takes one change back with its Undo and all of them with Undo all, and then the bar is gone', async () => {
+  it('takes one change back with its Undo', async () => {
     const page = draw(settingsSource().source);
     await settle();
     type(box(page, 'owner.language'), 'English');
@@ -61,6 +85,12 @@ describe('the bar at the foot of the Settings view', () => {
     expect(stepperValue(page, 'projects.wf-agents.slots')).toBe('3');
     expect(box(page, 'owner.language').value).toBe('English');
     expect(says(page)).toBe('1 change not saved · 1 takes effect only after a restart');
+  });
+
+  it('takes all of the changes back with Undo all, and then the bar is gone', async () => {
+    const page = draw(settingsSource().source);
+    await settle();
+    type(box(page, 'owner.language'), 'English');
     stepTo(page, 'projects.wf-agents.slots', 5);
     act(() => dockButton(page, 'Undo all').click());
     expect(dock(page)).toBeNull();
@@ -218,7 +248,8 @@ describe('the bar at the foot of the Settings view', () => {
 
   it('says in red what is still to be given, and holds both saves back, where a key is opened and has no value yet', async () => {
     const page0 = settingsSourceWithCodex();
-    const s = settingsSource(page0);
+    // The tables of the program were added to the page the file's cut left: this test keeps them.
+    const s = settingsSource(page0, { ...CUT, keys: [...CUT.keys!, 'agents.programs.'], programs: true });
     const page = draw(s.source);
     await settle();
     // A level given a model the file gives no prices of opens its three prices, to be written with it.

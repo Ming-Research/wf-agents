@@ -14,6 +14,7 @@ import {
   button,
   buttons,
   cleanUp,
+  pageOfThisFile,
   dock,
   dockButton,
   draw,
@@ -27,6 +28,10 @@ import {
 } from './harness';
 
 afterEach(cleanUp);
+
+// The tests of the accounts look at the rows of the accounts and the bar at the foot: the file's `owner` table is the one key
+// of the page the bar needs a change of.
+pageOfThisFile({ sections: [], keys: ['owner.'] });
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -153,16 +158,13 @@ describe("the Settings view's accounts", () => {
     expect(dock(page)).toBeNull();
   });
 
-  // A ceiling typed is a change not saved, like a key of the file: nothing is sent as it is typed, the bar lists it
-  // from the ceiling saved to the one typed, its box and row are marked, Undo takes it back, a value that is no
-  // percentage from 0 to 100 holds Save back and says why under the table, and Save gives the engine the ceiling, an
-  // empty box clearing it, writes nothing into the file and reads the accounts again. Fails where typing sends
-  // anything, where a wrong value can be saved, or where a save sends no ceiling, the wrong one, or writes the file.
-  it('lists a ceiling typed in the bar as a change not saved, and Save gives it to the engine, an empty box clearing it', async () => {
+  /// The page of an engine whose account `work` has a weekly ceiling of `percent`, 90% unless a test says another, which a save
+  /// gives or clears as the engine does.
+  async function withCeiling(percent = 90) {
     const s = settingsSource(fixtureSettingsOfAccounts());
     const base = fixtureAccounts();
     const [work, ...others] = base.accounts;
-    s.accounts = { ...base, accounts: [{ ...work, ceilings: [{ window: 'seven_day', percent: 90 }] }, ...others] };
+    s.accounts = { ...base, accounts: [{ ...work, ceilings: [{ window: 'seven_day', percent }] }, ...others] };
     s.answer = async (asked) => {
       if (asked.kind !== 'setUsageCeiling') throw new Error('expected a ceiling');
       const ceilings = asked.percent === null ? [] : [{ window: asked.window, percent: asked.percent }];
@@ -173,6 +175,16 @@ describe("the Settings view's accounts", () => {
     const page = draw(s.source, s.works);
     await settle();
     const weekly = () => box(page, 'work weekly ceiling in percent');
+    return { s, page, weekly };
+  }
+
+  // A ceiling typed is a change not saved, like a key of the file: nothing is sent as it is typed, the bar lists it
+  // from the ceiling saved to the one typed, its box and row are marked, Undo takes it back, a value that is no
+  // percentage from 0 to 100 holds Save back and says why under the table, and Save gives the engine the ceiling, an
+  // empty box clearing it, writes nothing into the file and reads the accounts again. Fails where typing sends
+  // anything, where a wrong value can be saved, or where a save sends no ceiling, the wrong one, or writes the file.
+  it('lists a ceiling typed in the bar as a change not saved, and takes it back with Undo, and holds Save back for a value that is no percentage', async () => {
+    const { s, page, weekly } = await withCeiling();
     const listed = () =>
       [...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
     type(weekly(), '92');
@@ -198,6 +210,10 @@ describe("the Settings view's accounts", () => {
     );
     expect(save(page).disabled).toBe(true);
     expect(save(page).title).toBe('A value is not one the key may have');
+  });
+
+  it('gives the engine the ceiling typed with Save, and writes nothing into the file', async () => {
+    const { s, page, weekly } = await withCeiling();
     type(weekly(), '92');
     act(() => save(page).click());
     await settle();
@@ -206,13 +222,19 @@ describe("the Settings view's accounts", () => {
     expect(page.querySelector('.said')?.textContent).toBe("Set work's weekly ceiling to 92%.");
     expect(dock(page)).toBeNull();
     expect([weekly().value, weekly().classList.contains('unsaved')]).toEqual(['92', false]);
-    // Emptied and saved, the ceiling is cleared.
+  });
+
+  // Emptied and saved, the ceiling is cleared.
+  it('clears the ceiling of an account where its box is emptied and saved', async () => {
+    const { s, page, weekly } = await withCeiling(92);
+    const listed = () =>
+      [...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
     type(weekly(), '');
     act(() => dockButton(page, 'Show changes').click());
     expect(listed()).toEqual([['work weekly ceiling', '92% → none', 'when saved', 'Undo']]);
     act(() => save(page).click());
     await settle();
-    expect(s.asked.at(-1)).toEqual({ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent: null });
+    expect(s.asked).toEqual([{ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent: null }]);
     expect(page.querySelector('.said')?.textContent).toBe("Cleared work's weekly ceiling.");
     expect([weekly().value, weekly().placeholder]).toEqual(['', 'none']);
   });
@@ -221,11 +243,8 @@ describe("the Settings view's accounts", () => {
   // file, so changes not committed in it do not hold it back. A ceiling typed stays through a reload, and one the
   // engine refuses stays in the draft, its refusal said in the bar. Fails where a ceiling is written into the file,
   // where the file's state holds back a save that does not write it, or where a ceiling typed or refused is lost.
-  it('saves the ceilings with the keys of the file, keeps one typed through a reload and one refused, and says why', async () => {
+  it('keeps a ceiling typed through a reload, and is not held back by changes not committed in the file', async () => {
     const s = settingsSource({ ...fixtureSettingsOfAccounts(), git: { committed: false } });
-    s.answer = async () => {
-      throw new Error('the store is read-only');
-    };
     const page = draw(s.source, s.works);
     await settle();
     type(box(page, 'home weekly ceiling in percent'), '80');
@@ -234,14 +253,26 @@ describe("the Settings view's accounts", () => {
     const again = draw(s.source, s.works);
     await settle();
     expect(box(again, 'home weekly ceiling in percent').value).toBe('80');
-    act(() => save(again).click());
+  });
+
+  it('keeps a ceiling the engine refuses in the draft, and says why in the bar', async () => {
+    const s = settingsSource({ ...fixtureSettingsOfAccounts(), git: { committed: false } });
+    s.answer = async () => {
+      throw new Error('the store is read-only');
+    };
+    const page = draw(s.source, s.works);
+    await settle();
+    type(box(page, 'home weekly ceiling in percent'), '80');
+    act(() => save(page).click());
     await settle();
     expect(s.asked).toEqual([{ kind: 'setUsageCeiling', name: 'home', window: 'seven_day', percent: 80 }]);
-    expect([...dock(again)!.querySelectorAll('[role="alert"]')].map((a) => a.textContent)).toEqual([
+    expect([...dock(page)!.querySelectorAll('[role="alert"]')].map((a) => a.textContent)).toEqual([
       'Refused: home weekly ceiling: the store is read-only',
     ]);
-    expect(box(again, 'home weekly ceiling in percent').value).toBe('80');
-    // With the file committed, one Save writes the key into it and gives the engine the ceiling.
+    expect(box(page, 'home weekly ceiling in percent').value).toBe('80');
+  });
+
+  it('saves the ceilings with the keys of the file in one Save, with the file committed', async () => {
     const s2 = settingsSource(fixtureSettingsOfAccounts());
     const page2 = draw(s2.source, s2.works);
     await settle();

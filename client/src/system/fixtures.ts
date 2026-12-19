@@ -25,6 +25,7 @@ import type {
   Week,
   WorksSpent,
 } from './api';
+import { joined, type SectionId, sectionOf } from './settings/model';
 import { wholeOf } from './standing';
 
 const nothing = (): Spent => ({
@@ -428,12 +429,38 @@ export function fixtureSettings(): SettingsPage {
   };
 }
 
+/// What a page of the settings keeps of the fixture: the keys of these sections, and the keys named (a name ending in a dot
+/// stands for every key under it), and of the projects only those named. `programs` keeps the agents' programs the Levels
+/// and Others sections draw their tables of.
+export interface SettingsSlice {
+  sections: SectionId[];
+  keys?: string[];
+  projects?: string[];
+  programs?: boolean;
+}
+
+/// The settings page of [`fixtureSettings`], or of the page given, cut to a slice, for a test that looks at one part of
+/// the page: the rest takes most of the time of drawing and typing in such a test and none of what it asserts. A key stays
+/// in the table the file has it in, and a table with no key left is dropped, so what remains is a page the engine could give.
+export function fixtureSettingsOf(slice: SettingsSlice, page: SettingsPage = fixtureSettings()): SettingsPage {
+  const kept = (key: string) =>
+    slice.sections.includes(sectionOf(key)) ||
+    (slice.keys ?? []).some((k) => (k.endsWith('.') ? key.startsWith(k) : key === k));
+  const keep = (tables: SettingsTable[]) =>
+    tables.map((t) => ({ ...t, keys: t.keys.filter((k) => kept(joined(t.name, k.key))) })).filter((t) => t.keys.length > 0);
+  return {
+    ...page,
+    programs: slice.programs === true ? page.programs : [],
+    projects: page.projects
+      .filter((p) => (slice.projects ?? []).includes(p.name))
+      .map((p) => ({ ...p, tables: keep(p.tables) })),
+    tables: keep(page.tables),
+  };
+}
+
 /// The settings page with the file's `owner` table alone and no project, for a test that looks at the accounts' rows and the
 /// bar at the foot: the rest of the page takes most of the time of drawing and typing in such a test and none of what it asserts.
-export function fixtureSettingsOfAccounts(): SettingsPage {
-  const page = fixtureSettings();
-  return { ...page, projects: [], tables: page.tables.filter((table) => table.name === 'owner') };
-}
+export const fixtureSettingsOfAccounts = (): SettingsPage => fixtureSettingsOf({ sections: [], keys: ['owner.'] });
 
 /// The settings with a second agents' program, `codex`, which reports no cost of its rounds: the file gives a model, the
 /// context to compact at and a model's prices for each level, and no account of it is among the fixture's accounts.

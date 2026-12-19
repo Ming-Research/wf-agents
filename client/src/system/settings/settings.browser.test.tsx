@@ -26,6 +26,7 @@ import {
   fixtureAccounts,
   fixtureProjects,
   fixtureSettings,
+  fixtureSettingsOf,
   fixtureSettingsOfAccounts,
   fixtureSettingsWithCodex,
   fixtureSettingsWithUnwrittenCodex,
@@ -95,7 +96,7 @@ async function drawn(
       </SystemSourceContext.Provider>
     </SourceContext.Provider>,
   );
-  await expect.poll(() => view.querySelectorAll('.settings-group').length).toBeGreaterThan(0);
+  await expect.poll(() => view.querySelectorAll('.settings-group').length, { interval: 5 }).toBeGreaterThan(0);
   return view;
 }
 
@@ -247,7 +248,7 @@ describe('the Settings view', () => {
       expect([on.textContent, off.textContent, on.getAttribute('aria-pressed')]).toEqual(['On', 'Off', 'true']);
       // The fill of the choice taken stands under it, as wide, and is not clear.
       const fill = mark.querySelector<HTMLElement>('.switch-taken')!;
-      await expect.poll(() => fill.hidden).toBe(false);
+      await expect.poll(() => fill.hidden, { interval: 5 }).toBe(false);
       expect(Math.abs(fill.getBoundingClientRect().left - on.getBoundingClientRect().left)).toBeLessThanOrEqual(1);
       expect(Math.abs(fill.getBoundingClientRect().width - on.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
       expect(getComputedStyle(fill).backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
@@ -290,10 +291,10 @@ describe('the Settings view', () => {
     const page = await drawn(width, settings);
     // A change is made, so that the bar at the foot is in the window too.
     typed(boxOf(page, 'owner.language'), 'English');
-    await expect.poll(() => page.querySelector('.dock')).not.toBeNull();
+    await expect.poll(() => page.querySelector('.dock'), { interval: 5 }).not.toBeNull();
     // A project is added, with a checkout of 120 characters, so that its row is in the window too.
     [...page.querySelectorAll('button')].find((b) => b.textContent === 'Add project')!.click();
-    await expect.poll(() => boxOf(page, 'New project 1 checkout')).not.toBeNull();
+    await expect.poll(() => boxOf(page, 'New project 1 checkout'), { interval: 5 }).not.toBeNull();
     typed(boxOf(page, 'New project 1 name'), `a-new-project-${'n'.repeat(40)}`);
     typed(boxOf(page, 'New project 1 checkout'), `/${'a-directory/'.repeat(10)}`);
     const view = page.querySelector<HTMLElement>('.view-page')!;
@@ -331,7 +332,7 @@ describe('the Settings view', () => {
     const view = page.querySelector<HTMLElement>('.view-page')!;
     expect(page.querySelector('.dock')).toBeNull();
     typed(boxOf(page, 'owner.language'), 'English');
-    await expect.poll(() => page.querySelector('.dock')).not.toBeNull();
+    await expect.poll(() => page.querySelector('.dock'), { interval: 5 }).not.toBeNull();
     const dock = page.querySelector<HTMLElement>('.dock')!;
     const style = getComputedStyle(dock);
     // The page's ground, where the page itself is on the card: a line of the accent over it and a shadow that falls upward.
@@ -348,7 +349,7 @@ describe('the Settings view', () => {
       if (open) {
         const show = [...dock.querySelectorAll('button')].find((b) => b.textContent === 'Show changes')!;
         show.click();
-        await expect.poll(() => dock.querySelector('.dock-list')).not.toBeNull();
+        await expect.poll(() => dock.querySelector('.dock-list'), { interval: 5 }).not.toBeNull();
       }
       view.scrollTop = view.scrollHeight;
       await expect
@@ -381,7 +382,7 @@ describe('the Settings view', () => {
     slotsBox.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click();
     title.querySelector<HTMLButtonElement>('[aria-label="More"]')!.click();
     level.querySelectorAll('button')[0].click();
-    await expect.poll(() => fill(language)).toBe(filled);
+    await expect.poll(() => fill(language), { interval: 5 }).toBe(filled);
     expect(fill(name)).toBe(filled);
     expect(fill(slots)).toBe(filled);
     expect(fill(title.querySelector('.stepper-value')!)).toBe(filled);
@@ -407,7 +408,7 @@ describe('the two blocks of a section', () => {
     await browserPage.viewport(width, 800);
     const view = column();
     root!.render(<SettingsTwo widthKey={KEY} first={<p>The first block</p>} second={<p>The second block</p>} />);
-    await expect.poll(() => view.querySelector('.settings-two')).not.toBeNull();
+    await expect.poll(() => view.querySelector('.settings-two'), { interval: 5 }).not.toBeNull();
     return view.querySelector<HTMLElement>('.settings-two')!;
   }
 
@@ -448,7 +449,7 @@ describe('the two blocks of a section', () => {
     edge().dispatchEvent(new PointerEvent('pointerdown', at(from)));
     edge().dispatchEvent(new PointerEvent('pointermove', at(from + 100)));
     edge().dispatchEvent(new PointerEvent('pointerup', at(from + 100)));
-    await expect.poll(() => Math.round(first().getBoundingClientRect().width)).toBe(Math.round(half + 100));
+    await expect.poll(() => Math.round(first().getBoundingClientRect().width), { interval: 5 }).toBe(Math.round(half + 100));
     expect(localStorage.getItem(KEY)).toBe(String(Math.round(half + 100)));
   });
 
@@ -459,7 +460,7 @@ describe('the two blocks of a section', () => {
     const second = block.querySelector<HTMLElement>('.settings-two-second')!;
     expect(Math.round(first.getBoundingClientRect().width)).toBe(600);
     block.querySelector<HTMLElement>('.edge')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
-    await expect.poll(() => Math.abs(first.getBoundingClientRect().width - second.getBoundingClientRect().width)).toBeLessThan(1);
+    await expect.poll(() => Math.abs(first.getBoundingClientRect().width - second.getBoundingClientRect().width), { interval: 5 }).toBeLessThan(1);
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 });
@@ -505,7 +506,7 @@ describe("the Settings view's Running and Projects sections", () => {
     expect(getComputedStyle(unit).color).toBe(computed('color', 'var(--muted)'));
     // The meter of the slots, not one of the accounts' bars, which stand above it on the page.
     const slots = 'table[aria-label="The slots of each project"] .meter';
-    await expect.poll(() => page.querySelector(slots)).not.toBeNull();
+    await expect.poll(() => page.querySelector(slots), { interval: 5 }).not.toBeNull();
     const meter = page.querySelector<HTMLElement>(slots)!;
     expect(getComputedStyle(meter).backgroundColor).toBe(computed('background-color', 'var(--meter-track)'));
     const fill = meter.querySelector('i')!;
@@ -530,7 +531,7 @@ describe("the Settings view's Running and Projects sections", () => {
     const add = [...page.querySelectorAll('button')].find((b) => b.textContent === 'Add project')!;
     expect(rect(add).top).toBeGreaterThanOrEqual(rect(table).bottom);
     add.click();
-    await expect.poll(() => boxOf(page, 'New project 1 name')).not.toBeNull();
+    await expect.poll(() => boxOf(page, 'New project 1 name'), { interval: 5 }).not.toBeNull();
     const out = page.querySelector<HTMLButtonElement>('button.row-out')!;
     expect(out.querySelector('svg path')).not.toBeNull();
     expect(rect(out).width).toBeGreaterThan(0);
@@ -541,7 +542,8 @@ describe("the Settings view's Running and Projects sections", () => {
   // A box ticked shows its tick and one not does not; the keyboard's place on one is a ring in the accent. A box not saved is
   // in the one fill of what is not saved.
   it('draws a box with its tick only where it is ticked, rings the one the keyboard is on and fills one not saved', async () => {
-    const page = await drawn(1280);
+    // The boxes are the Projects section's: the rest of the page takes time to draw and none of what is asserted.
+    const page = await drawn(1280, fixtureSettingsOf({ sections: ['projects'], projects: ['wf-agents', 'site', 'notes', 'drafts'] }));
     const ticked = boxOf<HTMLInputElement>(page, 'wf-agents checks run on github');
     const unticked = boxOf<HTMLInputElement>(page, 'wf-agents checks run on nuc');
     const mark = (box: HTMLInputElement) => box.nextElementSibling!.querySelector('svg')!;
@@ -549,14 +551,14 @@ describe("the Settings view's Running and Projects sections", () => {
     expect(getComputedStyle(mark(ticked)).visibility).toBe('visible');
     expect(getComputedStyle(mark(unticked)).visibility).toBe('hidden');
     await userEvent.click(unticked);
-    await expect.poll(() => getComputedStyle(mark(unticked)).visibility).toBe('visible');
+    await expect.poll(() => getComputedStyle(mark(unticked)).visibility, { interval: 5 }).toBe('visible');
     expect(getComputedStyle(unticked.nextElementSibling!).backgroundColor).toBe(computed('background-color', 'var(--unsaved)'));
     expect(getComputedStyle(ticked.nextElementSibling!).backgroundColor).not.toBe(computed('background-color', 'var(--unsaved)'));
     ticked.focus();
     await userEvent.keyboard('{Shift}');
     ticked.blur();
     ticked.focus();
-    await expect.poll(() => getComputedStyle(ticked.nextElementSibling!).outlineStyle).toBe('solid');
+    await expect.poll(() => getComputedStyle(ticked.nextElementSibling!).outlineStyle, { interval: 5 }).toBe('solid');
     expect(getComputedStyle(ticked.nextElementSibling!).outlineColor).toBe(computed('color', 'var(--accent)'));
   });
 });
@@ -565,7 +567,7 @@ describe("the Settings view's Levels section", () => {
   /// The table of the levels and the tables of the programs of a page drawn in a window `width` wide.
   async function levelsAt(width: number, settings: SettingsPage = fixtureSettingsWithCodex()) {
     const page = await drawn(width, settings);
-    await expect.poll(() => page.querySelectorAll('.program-levels').length).toBeGreaterThan(0);
+    await expect.poll(() => page.querySelectorAll('.program-levels').length, { interval: 5 }).toBeGreaterThan(0);
     const section = [...page.querySelectorAll<HTMLElement>('section.panel-part')].find(
       (p) => p.querySelector('h3')?.textContent === 'Levels',
     )!;
@@ -614,7 +616,7 @@ describe("the Settings view's Levels section", () => {
     const ground = (n: number) => table.querySelectorAll('tbody tr')[n].querySelectorAll('td')[1].querySelector('.radio-ground')!;
     expect(getComputedStyle(ground(1)).backgroundColor).toBe(computed('background-color', 'var(--card)'));
     table.querySelectorAll('tbody tr')[1].querySelectorAll('td')[1].querySelector<HTMLInputElement>('input')!.click();
-    await expect.poll(() => getComputedStyle(ground(1)).backgroundColor).toBe(computed('background-color', 'var(--unsaved)'));
+    await expect.poll(() => getComputedStyle(ground(1)).backgroundColor, { interval: 5 }).toBe(computed('background-color', 'var(--unsaved)'));
   });
 
   // The levels no round runs at have their number and words faint, as the look names; the rest of their rows is as any other.

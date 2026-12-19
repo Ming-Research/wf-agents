@@ -4,10 +4,11 @@ import '../dom-setup';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { fixtureSettings } from './fixtures';
+import { fixtureSettings, fixtureSettingsOf, fixtureSettingsOfAccounts, type SettingsSlice } from './fixtures';
 import {
   box,
   cleanUp,
+  pageOfThisFile,
   dock,
   dockButton,
   draw,
@@ -24,9 +25,28 @@ import {
 
 afterEach(cleanUp);
 
+// What the frame's tests look at: the keys they change (the slots of one project, the language, a title's length, the names
+// passed on to agents, the money a work is let on with, and how long a session is kept warm), the bar and the file's facts.
+// The test of the page's sections draws the whole page.
+const CUT: SettingsSlice = {
+  sections: [],
+  keys: [
+    'owner.',
+    'projects.wf-agents.slots',
+    'items.title_max',
+    'agents.env',
+    'agents.let_on_allowance_usd',
+    'agents.programs.claude.warm_minutes',
+  ],
+  projects: ['wf-agents'],
+  programs: true,
+};
+pageOfThisFile(CUT);
+
 describe('the Settings view', () => {
+  // The sections' order and the keys each draws are of the whole page, which this test draws.
   it('stands in five sections, in order, each with its own keys, the accounts saying that they take effect at once', async () => {
-    const page = draw(settingsSource().source);
+    const page = draw(settingsSource(undefined, 'whole').source);
     await settle();
     expect(labels(page)).toEqual([
       'Accounts take effect at once; their ceilings are saved with the page',
@@ -54,16 +74,23 @@ describe('the Settings view', () => {
     expect(part(page, 'Accounts take effect at once; their ceilings are saved with the page').querySelector('table[aria-label="The accounts"]')).not.toBeNull();
   });
 
-  it('writes the settings file’s path, and that git keeps it committed, or that changes in it are not committed', async () => {
-    const page = draw(settingsSource().source);
+  // The facts under the title are of the file alone: the page of the accounts is page enough.
+  it('writes the settings file’s path, and that git keeps it committed', async () => {
+    const page = draw(settingsSource(fixtureSettingsOfAccounts()).source);
     await settle();
     expect(page.querySelector('.view-facts')?.textContent).toBe('/data/install.toml');
     expect(page.querySelector('.view-line')?.textContent).toContain('committed in git');
     expect(page.querySelector('.view-line')?.textContent).not.toContain('not committed');
-    const uncommitted = draw(settingsSource({ ...fixtureSettings(), git: { committed: false } }).source);
+  });
+
+  it('says that changes in the settings file are not committed where git says so', async () => {
+    const uncommitted = draw(settingsSource({ ...fixtureSettingsOfAccounts(), git: { committed: false } }).source);
     await settle();
     expect(uncommitted.querySelector('.view-line')?.textContent).toContain('changes not committed in git');
-    const outside = draw(settingsSource({ ...fixtureSettings(), git: null }).source);
+  });
+
+  it('says nothing of git where the settings file is outside it', async () => {
+    const outside = draw(settingsSource({ ...fixtureSettingsOfAccounts(), git: null }).source);
     await settle();
     expect(outside.querySelector('.view-line')?.textContent).not.toContain('git');
   });
@@ -95,7 +122,7 @@ describe('the Settings view', () => {
     expect(s.reads).toBe(2);
   });
 
-  it('sends a list of names as a list and dollars as a number, and says only the slots are run now where it saved other keys too', async () => {
+  it('sends a list of names as a list and dollars as a number, and says the engine takes them as it starts again', async () => {
     const s = settingsSource();
     const page = draw(s.source);
     await settle();
@@ -116,6 +143,12 @@ describe('the Settings view', () => {
       },
     ]);
     expect(page.querySelector('.said')?.textContent).toContain('The engine takes it as it starts again.');
+  });
+
+  it('says only the slots are run now where it saved other keys too', async () => {
+    const s = settingsSource();
+    const page = draw(s.source);
+    await settle();
     stepTo(page, 'projects.wf-agents.slots', 4);
     type(box(page, 'agents.let_on_allowance_usd'), '8');
     act(() => save(page).click());
@@ -153,7 +186,7 @@ describe('the Settings view', () => {
     );
   });
 
-  it('keeps what was typed through a refusal, the file changed under it, and a reload, and drops a key the file now has', async () => {
+  it('keeps what was typed through a refusal and the file changed under it', async () => {
     const s = settingsSource();
     s.refuse = 'install.toml changed since the page read it: read it again, and change it then';
     const page = draw(s.source);
@@ -161,7 +194,7 @@ describe('the Settings view', () => {
     type(box(page, 'owner.language'), 'English');
     stepTo(page, 'projects.wf-agents.slots', 5);
     // Someone changed the file: the save is refused, the file read anew, and what was typed stays on it.
-    const changed = fixtureSettings();
+    const changed = fixtureSettingsOf(CUT);
     changed.base = 'changed';
     const items = changed.tables.find((t) => t.name === 'items')!;
     items.keys = items.keys.map((k) => (k.key === 'title_max' ? { ...k, written: '30' } : k));
@@ -182,11 +215,16 @@ describe('the Settings view', () => {
         { key: 'projects.wf-agents.slots', value: 5 },
       ],
     });
-    // Typed again and the page drawn anew, as on a reload: what was typed comes back, but a key whose value the file
-    // now has is no longer a change.
+  });
+
+  // The page drawn anew, as on a reload: what was typed comes back, but a key whose value the file now has is no longer a change.
+  it('keeps what was typed through a reload, and drops a key the file now has', async () => {
+    const s = settingsSource();
+    const page = draw(s.source);
+    await settle();
     type(box(page, 'owner.language'), 'Japanese');
     stepTo(page, 'projects.wf-agents.slots', 6);
-    const later = fixtureSettings();
+    const later = fixtureSettingsOf(CUT);
     later.base = 'later';
     const own = later.projects.find((p) => p.name === 'wf-agents')!.tables[0];
     own.keys = own.keys.map((k) => (k.key === 'slots' ? { ...k, written: '6' } : k));
