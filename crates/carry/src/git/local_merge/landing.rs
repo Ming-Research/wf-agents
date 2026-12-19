@@ -1,4 +1,5 @@
-//! Putting a commit made away from the owner's checkout into it, a merge commit or a commit main is moved forward to.
+//! Putting a commit made away from a checkout into it, a merge commit or a commit a branch is moved forward to, in the
+//! owner's checkout for main and in a work's own worktree for its branch.
 //! Git cannot move a branch and write the files of a checkout as one act, so the update holds each thing it depends on
 //! while it runs, and stops where it cannot tell what it has done:
 //!
@@ -10,20 +11,21 @@
 //! 3. What the merge was prepared on is read again under both: the settings and files it was made by, the checkout, the
 //!    branch and the head.
 //! 4. The files are written by `git checkout --no-overwrite-ignore`, which keeps every file Git ignores, with the
-//!    private repository's metadata, the owner's files and a copy of the owner's index. The copy is put in the
-//!    index's place only after that.
+//!    private repository's metadata, the checkout's files and a copy of its index. The copy is put in the index's
+//!    place only after that.
 //! 5. The change of the branch is committed, and the reservation is let go of.
 //!
 //! A stop before step 4 changes nothing and is said. A stop from step 4 on may leave the files or the index changed
-//! with the branch not moved, or the other way, and is not undone or finished by the engine: it is told to the owner
-//! with what was done, and what it holds stays until the owner looks at it.
+//! with the branch not moved, or the other way, and is not undone or finished by the engine: it is told, with what was
+//! done, to whoever owns the checkout (the owner for main's, the work's agent for a work's branch's), and what it
+//! holds stays until they look at it.
 
 use std::hash::Hasher;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::Prepared;
-use super::scratch::{APPLICATION, Application, Kind, on_main};
+use super::scratch::{APPLICATION, Application, Kind, on_branch};
 use crate::git::{
     Git, LIMIT, NotMerged, Project, With, bytes_with, checkout_changes_with, command, fit_checkout_with, git_with,
     said, said_with, text, verbatim,
@@ -33,9 +35,9 @@ use crate::process::{Dialogue, Unrun};
 /// How an update ended where it did not land the commit.
 #[derive(Debug)]
 pub(crate) enum Stopped {
-    /// Nothing of the owner's checkout was changed, and what the update held is let go of.
+    /// Nothing of the checkout was changed, and what the update held is let go of.
     Refused(NotMerged),
-    /// The update may have changed the checkout: what it holds is left, with what the owner is to look at.
+    /// The update may have changed the checkout: what it holds is left, with what is to be looked at.
     Uncertain(String),
 }
 
@@ -80,7 +82,7 @@ impl Progress {
 /// How a step of the update failed.
 #[derive(Debug)]
 pub(super) enum Failure {
-    /// Nothing of the owner's checkout was changed.
+    /// Nothing of the checkout was changed.
     Refused(NotMerged),
     /// The checkout may have been changed: why.
     Uncertain(String),
@@ -108,15 +110,18 @@ impl Failure {
     }
 }
 
-/// Puts the commit into the owner's checkout: the branch moves from the head the commit was prepared on to the commit,
-/// and the files and the index with it, where nothing the checkout holds that Git ignores is overwritten and nothing
-/// the commit was prepared on has changed. Gives how it stopped where it did not.
+/// Puts the commit into the checkout it was prepared for, the owner's for main and a work's own worktree for its
+/// branch: the branch moves from the head the commit was prepared on to the commit, and the files and the index with
+/// it, where nothing the checkout holds that Git ignores is overwritten and nothing the commit was prepared on has
+/// changed. Gives how it stopped where it did not.
 pub(super) async fn land(project: &Project, prepared: &Prepared) -> Result<(), Stopped> {
     let application = Application {
         kind: prepared.kind,
         work: prepared.work.clone(),
-        main: prepared.main.clone(),
+        branch: prepared.branch.clone(),
+        base: prepared.base.clone(),
         candidate: prepared.candidate.clone(),
+        checkout: prepared.checkout.clone(),
         index: prepared.paths.index.clone(),
     };
     let record = application.to_bytes();
@@ -130,17 +135,15 @@ pub(super) async fn land(project: &Project, prepared: &Prepared) -> Result<(), S
     }
     match apply(project, prepared, &application, &mut progress).await {
         Ok(()) => {
-            // The commit is on main. What could not be let go of is said, and is settled the next time the update is
-            // looked at, or as the work ends; it makes the update no less landed.
+            // The commit is on the branch. What could not be let go of is said, and is settled the next time the update
+            // is looked at, or as the work ends; it makes the update no less landed.
             if let Err(why) = release(&lock, &record) {
                 engine_log::say!("the update landed, and its reservation of the index could not be let go of: {why}");
             }
             Ok(())
         }
         Err(Failure::Refused(why)) => Err(Stopped::Refused(disposed(why, &application, &record))),
-        Err(Failure::Uncertain(why)) => Err(Stopped::Uncertain(
-            unsure(project, prepared, &application, progress, &why).await,
-        )),
+        Err(Failure::Uncertain(why)) => Err(Stopped::Uncertain(unsure(prepared, &application, progress, &why).await)),
     }
 }
 
@@ -261,9 +264,9 @@ fn quiet() -> With {
     with
 }
 
-/// What a command that applies the merge to the owner's files is given: the private repository's settings and
-/// metadata, the owner's files, and the index the update writes, which is a copy. Split index output is off: the
-/// shared base of a split index is written where the index is, by the owner's own repository, afterwards.
+/// What a command that applies the merge to the checkout's files is given: the private repository's settings and
+/// metadata, the checkout's files, and the index the update writes, which is a copy. Split index output is off: the
+/// shared base of a split index is written where the index is, by the checkout's own repository, afterwards.
 fn applying(prepared: &Prepared, pending: &Path) -> Result<With, String> {
     let utf8 = |path: &Path| {
         path.to_str().map(str::to_string).ok_or_else(|| {
@@ -275,13 +278,13 @@ fn applying(prepared: &Prepared, pending: &Path) -> Result<With, String> {
     };
     let mut with = prepared.private.with.clone();
     with.env.push(("GIT_DIR".to_string(), utf8(&prepared.private.git_dir)?));
-    with.env.push(("GIT_WORK_TREE".to_string(), utf8(&prepared.owner)?));
+    with.env.push(("GIT_WORK_TREE".to_string(), utf8(&prepared.checkout)?));
     with.env.push(("GIT_INDEX_FILE".to_string(), utf8(pending)?));
     with.settings.push("core.splitIndex=false".to_string());
     Ok(with)
 }
 
-/// What a read of the owner's checkout gives where the update has the branch and the index held.
+/// What a read of the checkout gives where the update has the branch and the index held.
 struct Held {
     tip: String,
     destination: String,
@@ -296,10 +299,10 @@ async fn apply(
     application: &Application,
     progress: &mut Progress,
 ) -> Result<(), Failure> {
-    let repo = &prepared.owner;
+    let repo = &prepared.checkout;
     let (index, pending) = (&prepared.paths.index, application.pending());
     let original = copy_index(index, &pending).map_err(|e| format!("{}: {e}", pending.display()))?;
-    let talk = transact(project, prepared).await?;
+    let talk = transact(prepared).await?;
     *progress = Progress::Prepared;
 
     let held = match reread(project, prepared).await {
@@ -324,7 +327,7 @@ async fn apply(
                 "git checkout --detach {candidate} refused to write the commit into {}: {said}",
                 repo.display()
             );
-            let failure = match unchanged(project, prepared, original).await {
+            let failure = match unchanged(prepared, original).await {
                 Ok(()) => Failure::Refused(said.into()),
                 Err(why) => Failure::Uncertain(format!(
                     "{said}\nThe checkout could not be shown to be as it was: {why}"
@@ -370,7 +373,7 @@ async fn apply(
             Ok(true) => {
                 engine_log::say!(
                     "the change of {} was committed but not acknowledged ({why}); {} is on it",
-                    project.main,
+                    prepared.branch,
                     prepared.candidate
                 );
                 Ok(())
@@ -378,7 +381,7 @@ async fn apply(
             Ok(false) => Err(Failure::Uncertain(why)),
             Err(read) => Err(Failure::Uncertain(format!(
                 "{why}; and whether the commit is on {} could not be read: {read}",
-                project.main
+                prepared.branch
             ))),
         },
     }
@@ -387,14 +390,15 @@ async fn apply(
 /// Prepares the change of the branch in one `git update-ref --stdin`, and keeps it prepared: the branch `HEAD` names
 /// moves from the head the merge was made on to the merge commit, the recovery reference `ORIG_HEAD` is set to the old
 /// head, as a merge sets it, and no cherry-pick may be under way. The change is held until it is committed or given up.
-pub(super) async fn transact(project: &Project, prepared: &Prepared) -> Result<Dialogue, Failure> {
-    let repo = &prepared.owner;
+pub(super) async fn transact(prepared: &Prepared) -> Result<Dialogue, Failure> {
+    let repo = &prepared.checkout;
     let started = Dialogue::begin(
         command(Git::Change, repo, &With::default(), &["update-ref", "--stdin"]),
         LIMIT,
     );
     let mut talk = started.map_err(|e| Failure::Refused(String::from(e).into()))?;
-    let (new, old) = (prepared.candidate.as_str(), prepared.main.as_str());
+    let (new, old) = (prepared.candidate.as_str(), prepared.base.as_str());
+    let branch = prepared.branch.as_str();
     let zero = "0".repeat(new.len());
     let asked = async {
         talk.say("start\n").await?;
@@ -413,19 +417,17 @@ pub(super) async fn transact(project: &Project, prepared: &Prepared) -> Result<D
     drop(talk);
     let stuck = matches!(unrun, Unrun::Timeout(_));
     let why = String::from(unrun);
-    // Where git ended by itself it let go of what it locked. Whether main moved is what is said of the refusal.
+    // Where git ended by itself it let go of what it locked. Whether the branch moved is what is said of the refusal.
     match said(Git::Read, repo, &["rev-parse", "HEAD"]).await {
         Ok(now) if now.ok && now.out != old => Err(Failure::Refused(NotMerged::refused(format!(
-            "{} moved from {old} to {} while the update was being prepared",
-            project.main, now.out
+            "{branch} moved from {old} to {} while the update was being prepared",
+            now.out
         )))),
         _ if stuck => Err(Failure::Uncertain(format!(
-            "git update-ref was stopped while it prepared the change of {}, and may have left a lock: {why}",
-            project.main
+            "git update-ref was stopped while it prepared the change of {branch}, and may have left a lock: {why}"
         ))),
         _ => Err(Failure::Refused(NotMerged::refused(format!(
-            "git did not prepare the change of {} from {old} to {new}: {why}",
-            project.main
+            "git did not prepare the change of {branch} from {old} to {new}: {why}"
         )))),
     }
 }
@@ -481,9 +483,9 @@ pub(super) async fn commit(mut talk: Dialogue) -> Result<(), String> {
     }
 }
 
-/// Whether the commit is on main now ([`on_main`]).
+/// Whether the commit is on the branch now ([`on_branch`]).
 pub(super) async fn landed(project: &Project, prepared: &Prepared) -> Result<bool, String> {
-    on_main(project, prepared.kind, &prepared.candidate).await
+    on_branch(project, &prepared.branch, prepared.kind, &prepared.candidate).await
 }
 
 /// Reads the checkout again, with the branch and the index held, and refuses where anything the merge was prepared on
@@ -491,8 +493,8 @@ pub(super) async fn landed(project: &Project, prepared: &Prepared) -> Result<boo
 /// branch it is on and the head that branch is at. Nothing is written by these reads. Gives where a split index's shared
 /// base is, where the checkout has one.
 async fn reread(project: &Project, prepared: &Prepared) -> Result<Held, NotMerged> {
-    let repo = &prepared.owner;
-    let mut again = super::Inputs::new(&project.main, repo);
+    let repo = &prepared.checkout;
+    let mut again = super::Inputs::new(&prepared.branch, repo);
     crate::git::refused(project, &prepared.dirs, Some(&mut again)).await?;
     let lent = again.lent()?;
     let changed = prepared.lent.differs(&lent);
@@ -503,7 +505,7 @@ async fn reread(project: &Project, prepared: &Prepared) -> Result<Held, NotMerge
         )));
     }
     let quiet = quiet();
-    fit_checkout_with(project, repo, &quiet).await?;
+    fit_checkout_with(project, repo, &prepared.branch, &quiet).await?;
     let read = bytes_with(
         repo,
         &quiet,
@@ -517,13 +519,13 @@ async fn reread(project: &Project, prepared: &Prepared) -> Result<Held, NotMerge
     )
     .await?;
     let held = held_from(&read)?;
-    if held.tip != prepared.main {
+    if held.tip != prepared.base {
         return Err(NotMerged::refused(format!(
             "{} moved from {} to {} while the update was being prepared",
-            project.main, prepared.main, held.tip
+            prepared.branch, prepared.base, held.tip
         )));
     }
-    let reference = format!("refs/heads/{}", project.main);
+    let reference = format!("refs/heads/{}", prepared.branch);
     if held.destination != reference {
         return Err(NotMerged::refused(format!(
             "HEAD of the repository's checkout {} leads to {}, not to {reference}",
@@ -532,7 +534,7 @@ async fn reread(project: &Project, prepared: &Prepared) -> Result<Held, NotMerge
         )));
     }
     // Only a merge is made by the untracked attribute files; a commit that is moved to is written by Git from the
-    // owner's files as they stand.
+    // checkout's files as they stand.
     let rules = super::inputs::discover(repo, &lent, &prepared.paths.common, prepared.kind == Kind::Merge).await?;
     let changed = prepared.rules.differs(&rules);
     if !changed.is_empty() {
@@ -569,16 +571,16 @@ fn held_from(read: &[u8]) -> Result<Held, String> {
 /// Whether the checkout is as it was before a refused write: the index is the copy's original, the head is where it
 /// was, and no tracked file changed. Git checks every path before it writes any, so an obstruction leaves all three; a
 /// failure that wrote a tracked file shows here.
-async fn unchanged(project: &Project, prepared: &Prepared, original: Digest) -> Result<(), String> {
-    let repo = &prepared.owner;
+async fn unchanged(prepared: &Prepared, original: Digest) -> Result<(), String> {
+    let repo = &prepared.checkout;
     let index = digest_of(&prepared.paths.index).map_err(|e| format!("{}: {e}", prepared.paths.index.display()))?;
     if index != original {
         return Err(format!("{} is not the index it was", prepared.paths.index.display()));
     }
     let quiet = quiet();
     let tip = git_with(Git::Read, repo, &quiet, &["rev-parse", "HEAD"]).await?;
-    if tip != prepared.main {
-        return Err(format!("{} is at {tip}, not at {}", project.main, prepared.main));
+    if tip != prepared.base {
+        return Err(format!("{} is at {tip}, not at {}", prepared.branch, prepared.base));
     }
     let changes = checkout_changes_with(repo, &quiet).await?;
     if !changes.is_empty() {
@@ -592,7 +594,7 @@ async fn unchanged(project: &Project, prepared: &Prepared, original: Digest) -> 
 /// the merge moved reads as changed after the write, as it does after Git's own merge, and its changes are not asked of
 /// the status.
 async fn checked_out(prepared: &Prepared, with: &With) -> Result<(), String> {
-    let repo = &prepared.owner;
+    let repo = &prepared.checkout;
     let head = git_with(Git::Read, repo, with, &["rev-parse", "HEAD"]).await?;
     if head != prepared.candidate {
         return Err(format!(
@@ -620,11 +622,11 @@ async fn checked_out(prepared: &Prepared, with: &With) -> Result<(), String> {
     Ok(())
 }
 
-/// Makes the index the update wrote a split index again, as the owner's was: git, given the owner's repository and the
-/// index it wrote, writes the new shared base there, and keeps the older ones, which other indexes may use. The owner's
-/// repository is then shown to read the index as the merge's.
+/// Makes the index the update wrote a split index again, as the checkout's was: git, given the checkout's repository
+/// and the index it wrote, writes the new shared base there, and keeps the older ones, which other indexes may use. The
+/// checkout's repository is then shown to read the index as the merge's.
 async fn split(prepared: &Prepared, pending: &Path) -> Result<(), String> {
-    let repo = &prepared.owner;
+    let repo = &prepared.checkout;
     let mut with = With::default();
     with.env.push((
         "GIT_INDEX_FILE".to_string(),
@@ -645,7 +647,7 @@ async fn split(prepared: &Prepared, pending: &Path) -> Result<(), String> {
     .await?;
     if !read.ok {
         return Err(format!(
-            "the owner's repository does not read the new split index as the commit: {}",
+            "the checkout's repository does not read the new split index as the commit: {}",
             read.err
         ));
     }
@@ -653,15 +655,9 @@ async fn split(prepared: &Prepared, pending: &Path) -> Result<(), String> {
 }
 
 /// What is said of an update that stopped where it cannot tell what it did: how far it was confirmed, where the branch
-/// and the recovery reference stand where they can be read, and what is left for the owner to look at.
-async fn unsure(
-    project: &Project,
-    prepared: &Prepared,
-    application: &Application,
-    progress: Progress,
-    why: &str,
-) -> String {
-    let repo = &prepared.owner;
+/// and the recovery reference stand where they can be read, and what is left to look at, for whoever owns the checkout.
+async fn unsure(prepared: &Prepared, application: &Application, progress: Progress, why: &str) -> String {
+    let repo = &prepared.checkout;
     let tip = match said(Git::Read, repo, &["rev-parse", "HEAD"]).await {
         Ok(now) if now.ok => now.out,
         Ok(now) => format!("not readable ({})", now.err),
@@ -681,12 +677,12 @@ async fn unsure(
          update was prepared in, {scratch}. Look at the checkout with `git status`: the files and the index may hold \
          part of the update. Once it is as it should be, and no git command runs in it, remove {lock}; the engine then \
          goes on from there, and makes the update again if it did not land.",
-        title = application.title(&project.main),
-        main = project.main,
+        title = application.title(),
+        main = prepared.branch,
         why = why.trim_end(),
         done = progress.said(),
         candidate = prepared.candidate,
-        base = prepared.main,
+        base = prepared.base,
         repo = repo.display(),
         lock = application.lock().display(),
         pending = text(&pending),

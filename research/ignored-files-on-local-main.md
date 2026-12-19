@@ -481,3 +481,30 @@ submodule's directory and its changed file as they were. With ignored `notes` in
 left the files and the copy as they were; without it, it wrote the files.
 
 The engine moves main by that update, which #1454 made for the merge it prepares ([landing](../crates/carry/src/git/local_merge/landing.rs)).
+
+## The commit of a work's lock files in the work's worktree (#1505)
+
+The engine put the commit of a work's lock files into the work's worktree with `git merge --ff-only <commit>` there. It
+was tried on December 18, 2026 with Git 2.56.1 in temporary repositories (no owner's data), with `GIT_CONFIG_GLOBAL` and
+`GIT_CONFIG_SYSTEM` off: a repository with `main`, the work's branch `work` checked out in a linked worktree, and, in
+a second detached worktree of the repository, a commit on the branch's head that adds `Cargo.lock` and `dir/new`. The
+settings were written to the repository's own configuration.
+
+| Setting | Result of `merge --ff-only <commit>` in the work's worktree |
+| --- | --- |
+| none | Exit 0, the head is the commit, one parent |
+| `branch.work.mergeOptions=-s subtree` | Exit 0, a merge commit with two parents, the worktree holds `new` and not `base`, `Cargo.lock` or `dir` |
+| `pull.twohead=subtree` | The same |
+| `branch.work.mergeOptions=-s ours` | Exit 0, a merge commit, the worktree holds `base` and not `Cargo.lock` or `dir`: the lock files' change was lost |
+| `pull.twohead=ours` | The same |
+
+With `Cargo.lock` ignored by the repository's `info/exclude` and holding `mine` in the worktree, the same command
+overwrote it with the commit's bytes with no setting, under `-s subtree` and under `pull.twohead=subtree`; under `-s
+ours` it kept `mine` and made the merge commit. The exclude file is the repository's, so the checkout the lock commands
+run in reads it too, and `git add -A -- Cargo.lock` there exited 1 on the ignored path. With the rule in an untracked
+`.gitignore` of the worktree alone, which ignores itself and `Cargo.lock`, the worktree's `git status --porcelain` was
+empty, `git add -A -- Cargo.lock` in the other checkout exited 0, and `merge --ff-only` of the commit it made overwrote
+the worktree's `Cargo.lock`: a test of this case ignores the file that way.
+
+The update of a checked-out branch ([landing](../crates/carry/src/git/local_merge/landing.rs)) moves the work's branch
+as it moves main: no merge is made, so none of these settings is read for it.

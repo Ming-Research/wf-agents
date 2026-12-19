@@ -1325,28 +1325,29 @@ async fn guarded_main_checkout(
     // The configuration is refused first: the look at what the owner's checkout holds uncommitted runs the filters it
     // names on a file whose time changed.
     refused(project, &configuration_dirs(project, place), merge).await?;
-    fit_checkout(project, repo).await?;
+    fit_checkout(project, repo, &project.main).await?;
     Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
 }
 
-/// Refuses a checkout in `dir` that is off main, holds an uncommitted tracked change, or has a merge under way.
+/// Refuses a checkout in `dir` that is off the branch, holds an uncommitted tracked change, or has a merge under way.
 /// The caller checks the repository's configuration first, since looking for uncommitted changes can run the filters
-/// it names. This is the rule for landing checked work and following fetched main ([`follow_main`]). Git checks for
+/// it names. This is the rule for landing checked work and following fetched main ([`follow_main`]) in the owner's
+/// checkout, and for taking the commit of a work's lock files into its worktree ([`advance_work`]). Git checks for
 /// untracked files it would overwrite during the update itself ([`advance_main`]).
-async fn fit_checkout(project: &Project, dir: &Path) -> Result<(), Failed> {
-    fit_checkout_with(project, dir, &verbatim()).await
+async fn fit_checkout(project: &Project, dir: &Path, branch: &str) -> Result<(), Failed> {
+    fit_checkout_with(project, dir, branch, &verbatim()).await
 }
 
 /// Refuses a checkout as [`fit_checkout`] does, with what is given beside git's arguments: a look that must leave the
 /// index as it is gives `GIT_OPTIONAL_LOCKS=0`, which has the status take no lock to refresh it. The settings must keep
 /// the names as written ([`verbatim`]).
-async fn fit_checkout_with(project: &Project, dir: &Path, with: &With) -> Result<(), Failed> {
+async fn fit_checkout_with(project: &Project, dir: &Path, branch: &str, with: &With) -> Result<(), Failed> {
     let on = git(Git::Read, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
-    if on != project.main {
+    if on != branch {
+        let kind = if branch == project.main { "the main branch " } else { "" };
         return Err(Failed::refused(format!(
-            "the repository's checkout {} is on {on}, not on the main branch {}",
+            "the repository's checkout {} is on {on}, not on {kind}{branch}",
             dir.display(),
-            project.main
         )));
     }
     let changes = checkout_changes_with(dir, with).await?;
@@ -1368,13 +1369,13 @@ async fn fit_checkout_with(project: &Project, dir: &Path, with: &With) -> Result
     Ok(())
 }
 
-/// Why main was not moved forward, where the move stopped.
+/// Why a branch, main or a work's, was not moved forward, where the move stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unmoved {
-    /// Nothing of the checkout was changed: the checkout, main and the files are as they were, for these words.
+    /// Nothing of the checkout was changed: the checkout, the branch and the files are as they were, for these words.
     Refused(String),
-    /// The update stopped where it cannot tell what it did, and what it holds is left for the owner: these words say what
-    /// was done, and what to look at.
+    /// The update stopped where it cannot tell what it did, and what it holds is left for whoever owns the checkout:
+    /// the owner for main's, the work's agent for a work's. These words say what was done, and what to look at.
     Uncertain(String),
 }
 
@@ -1392,12 +1393,35 @@ impl From<Unmoved> for NotMerged {
 /// where it is main at `from`. Where it cannot be moved, why, with the checkout, main and the files as they were, or,
 /// where the engine cannot tell what an interrupted update did, what it left.
 pub(crate) async fn advance_main(project: &Project, dir: &Path, from: &str, to: &str) -> Result<(), Unmoved> {
-    match local_merge::advance(project, dir, from, to).await {
+    advance_on(project, dir, &local_merge::Moving::main(project), from, to).await
+}
+
+/// Moves the work's branch, checked out in the work's worktree at `from`, forward to `to`, a commit that holds it, as
+/// [`advance_main`] moves main: the commit itself becomes the branch's head, the files of the worktree go with it, a
+/// file the worktree ignores is never overwritten, and no merge is made, whatever the repository's settings say of
+/// one. The update is prepared in the work's own place ([`checking`]), which the work's end takes away, so that the
+/// updates of different works wait for none of them and one that stopped holds only its work.
+pub(crate) async fn advance_work(project: &Project, place: &Place, from: &str, to: &str) -> Result<(), Unmoved> {
+    let scratch = checking(place);
+    let moving = local_merge::Moving::work(&place.branch, &scratch);
+    advance_on(project, &place.dir, &moving, from, to).await
+}
+
+/// Moves the branch `moving` names, as [`advance_main`] and [`advance_work`] say, and gives how it stopped where it did
+/// not.
+async fn advance_on(
+    project: &Project,
+    dir: &Path,
+    moving: &local_merge::Moving<'_>,
+    from: &str,
+    to: &str,
+) -> Result<(), Unmoved> {
+    match local_merge::advance(project, dir, moving, from, to).await {
         Ok(()) => Ok(()),
         Err(local_merge::Stopped::Refused(NotMerged::Failed(failed))) => Err(Unmoved::Refused(failed.why)),
         Err(local_merge::Stopped::Refused(NotMerged::Moved { main, checked })) => Err(Unmoved::Refused(format!(
             "{} is at {main}, which {checked} was not made on",
-            project.main
+            moving.branch()
         ))),
         Err(local_merge::Stopped::Uncertain(why)) => Err(Unmoved::Uncertain(why)),
     }

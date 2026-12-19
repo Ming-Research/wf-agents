@@ -391,6 +391,15 @@ lock, and takes the merge for landed if main holds it, and otherwise makes it ag
 an update itself, and it takes away the temporary repository, and the reservation if it is its own and the merge
 landed, only when the update is known to be over.
 
+The commit of a work's lock files (`"lock": true` in a request of `run_tests`) is taken into the work's own worktree by
+the same update, with the work's branch in place of main: the branch becomes exactly that commit, whatever
+`branch.<the work's branch>.mergeOptions` or `pull.twohead` of the repository name, and a file the worktree ignores is
+never overwritten; the request is refused, saying the file, with the branch, the index and the file as they were. The
+update is prepared in the work's own directory beside its worktree (`<worktree>.check`), which the work's end takes
+away. Where it stops with the engine unable to tell what it did, the request's answer tells the agent, who owns the
+worktree, what it left (the reservation `index.lock` of the worktree's index among it) and what to look at, and the
+requests for the lock files after it are refused with the same words until the reservation is removed.
+
 A project may let several works be checked and merged together, as a lot (`lot_most` of `[pull_request]`, 1 where left
 out): the works that have waited longest for the project's turn, in that order, each told the list. Each work's commit
 is made on the commit of the work before it, the first on main, and the full workflows run on the last commit alone,

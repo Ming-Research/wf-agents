@@ -1,7 +1,8 @@
-//! What the owner's checkout lends an unchecked local merge, which is made in a repository of its own: the settings Git
-//! reads there for a merge, and the files outside the tree that change what a merge makes or writes. Both are read in
-//! the owner's checkout and given to the private repository, so that it merges as the checkout would, and read again
-//! before the result is put into the checkout, so that a change in between is found and no stale result lands.
+//! What a checkout lends an unchecked local merge or a move of a branch forward, which are made in a repository of its
+//! own: the settings Git reads there for a merge, and the files outside the tree that change what a merge makes or
+//! writes. Both are read in the checkout and given to the private repository, so that it merges as the checkout would,
+//! and read again before the result is put into the checkout, so that a change in between is found and no stale result
+//! lands.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -30,7 +31,7 @@ pub(super) async fn path_of(dir: &Path, args: &[&str]) -> Result<PathBuf, String
     Ok(PathBuf::from(OsString::from_vec(printed)))
 }
 
-/// A setting as the owner's checkout has it: its key, as Git lists it, and its value, none for a key given with no `=`,
+/// A setting as the checkout has it: its key, as Git lists it, and its value, none for a key given with no `=`,
 /// which Git reads as a missing value and not as an empty one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
@@ -38,7 +39,7 @@ pub(super) struct Entry {
     pub(super) value: Option<OsString>,
 }
 
-/// The settings of the owner's checkout that a merge reads, collected as the guard reads its configuration.
+/// The settings of the checkout that a merge reads, collected as the guard reads its configuration.
 pub(crate) struct Inputs {
     branch_key: String,
     repo: PathBuf,
@@ -84,7 +85,7 @@ impl Inputs {
         }
     }
 
-    /// Takes the entry of the owner's checkout where a merge reads it. Git folds the section and variable names, and
+    /// Takes the entry of the checkout where a merge reads it. Git folds the section and variable names, and
     /// keeps a branch's or a driver's name as it is.
     pub(crate) fn read(&mut self, key: &str, value: Option<&[u8]>) {
         if let Some(lent) = self.lends(key) {
@@ -117,8 +118,8 @@ impl Inputs {
     }
 
     /// What the private repository is given, with the attributes file where it is a relative path made one from the
-    /// owner's checkout, as Git reads it there. Refused where Git cannot be given an entry as the checkout has it, saying
-    /// the key and never the value.
+    /// checkout, as Git reads it there. Refused where Git cannot be given an entry as the checkout has it, saying the
+    /// key and never the value.
     pub(crate) fn lent(self) -> Result<Lent, String> {
         let mut entries = self.entries;
         for entry in &mut entries {
@@ -161,7 +162,7 @@ impl Inputs {
     }
 }
 
-/// The settings the owner's checkout lends the merge, ready to give the private repository, in the checkout's order.
+/// The settings the checkout lends the merge, ready to give the private repository, in the checkout's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Lent {
     entries: Vec<Entry>,
@@ -238,8 +239,8 @@ impl Lent {
 
     /// Whether the private repository's configuration, as `git config --list --show-scope --null` lists it there, is the
     /// settings this holds and nothing else Git reads: no system, global or worktree scope; in the repository's own, only
-    /// what `git init` writes; and in the command's, the engine's safe settings and these. A setting of the owner's
-    /// checkout that is not lent, or an include, would show here as another entry. Says the key and never the value.
+    /// what `git init` writes; and in the command's, the engine's safe settings and these. A setting of the checkout
+    /// that is not lent, or an include, would show here as another entry. Says the key and never the value.
     pub(super) fn verified(&self, listed: &[u8]) -> Result<(), String> {
         const INIT: [&str; 9] = [
             "core.repositoryformatversion",
@@ -270,7 +271,7 @@ impl Lent {
                 _ => {
                     return Err(format!(
                         "the repository the merge is made in reads {key} from its {scope} configuration, which the \
-                         owner's checkout did not lend it"
+                         checkout did not lend it"
                     ));
                 }
             }
@@ -293,7 +294,7 @@ impl Lent {
                 })
                 .collect();
             return Err(format!(
-                "the repository the merge is made in does not read the settings the owner's checkout lent it: {}",
+                "the repository the merge is made in does not read the settings the checkout lent it: {}",
                 differing.join(", ")
             ));
         }
@@ -371,7 +372,7 @@ impl Rules {
     }
 }
 
-/// Reads the rules as they stand in the owner's checkout: the untracked attribute files Git opens, wherever the
+/// Reads the rules as they stand in the checkout: the untracked attribute files Git opens, wherever the
 /// ignore rules hide them, the attributes files outside the tree, and the sparse selection. One start of git lists the
 /// untracked names, and a second says where the selection is where the checkout is sparse. Where `untracked` is false
 /// the untracked attribute files are not listed, which looks through every directory the checkout holds, the ignored

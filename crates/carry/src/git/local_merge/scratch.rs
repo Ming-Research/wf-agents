@@ -1,8 +1,9 @@
-//! The directory an update of the owner's checkout is prepared in: an unchecked local merge's, beside the work's
-//! worktree ([`checking`]), or the move of main forward's, in the repository's git directory. It is a repository of its
-//! own with a marker that says the engine made it for this project. Only a directory with that marker is taken away,
-//! and never while the update of the owner's checkout it was made for stopped partway and the commit is not on main:
-//! what such an update left is for the owner to look at, and the evidence of it is kept, with the directory, until then.
+//! The directory an update of a checkout is prepared in: an unchecked local merge's or the move of a work's branch
+//! forward, beside the work's worktree ([`checking`]), or the move of main forward's, in the repository's git directory.
+//! It is a repository of its own with a marker that says the engine made it for this project. Only a directory with
+//! that marker is taken away, and never while the update of the checkout it was made for stopped partway and the commit
+//! is not on the branch it moves: what such an update left is for whoever owns the checkout to look at, the owner for
+//! main's and the work's agent for the work's branch, and the evidence of it is kept, with the directory, until then.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -14,7 +15,7 @@ use crate::settings::Project;
 /// The file of the directory that says whose it is. It lies outside the private repository, which is disposable.
 const MARKER: &str = "scratch-of";
 
-/// The file that says an update of the owner's checkout was begun, and what it was for, until it ends.
+/// The file that says an update of a checkout was begun, and what it was for, until it ends.
 pub(super) const APPLICATION: &str = "application";
 
 /// The private repository's directory, inside the scratch.
@@ -94,13 +95,14 @@ pub(super) async fn vacate_advance(project: &Project, dir: &Path) -> Result<(), 
     }
 }
 
-/// What an update of the owner's checkout is for, which says how it is known to have landed.
+/// What an update of a checkout is for, which says how it is known to have landed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// An unchecked local merge: the commit is a merge made for a work, which is on main's line of first parents once it
     /// has landed.
     Merge,
-    /// The move of main forward to a commit that is made already: it landed where main holds it.
+    /// The move of a branch, main or a work's, forward to a commit that is made already: it landed where the branch
+    /// holds it.
     Advance,
 }
 
@@ -121,30 +123,39 @@ impl Kind {
     }
 }
 
-/// What the update of the owner's checkout held, as it writes it where it holds it and keeps it in the scratch: the
-/// reservation of the index names it, so that a reservation is known as the update's own by its content.
+/// What the update of a checkout held, as it writes it where it holds it and keeps it in the scratch: the reservation
+/// of the index names it, so that a reservation is known as the update's own by its content.
 pub(super) struct Application {
     pub(super) kind: Kind,
-    /// The work's branch for a merge; empty for a move of main.
+    /// The work's branch for a merge; empty for a move of a branch forward.
     pub(super) work: String,
-    /// The head of main the update was made on, and the commit it puts in.
-    pub(super) main: String,
+    /// The branch the update moves: main for a merge, and for a move forward main or a work's branch.
+    pub(super) branch: String,
+    /// The head of the branch the update was made on, and the commit it puts in.
+    pub(super) base: String,
     pub(super) candidate: String,
-    /// The index of the owner's checkout, whose reservation is [`Application::lock`].
+    /// The directory of the checkout the update writes, which holds the branch.
+    pub(super) checkout: PathBuf,
+    /// The index of that checkout, whose reservation is [`Application::lock`].
     pub(super) index: PathBuf,
 }
 
 impl Application {
     const HEAD: &'static str = "wf-agents: the update of this checkout for a local update\n";
 
+    /// The record. The head the update was made on is written under `main`, the name a record of an update of main had
+    /// before an update could move another branch; the checkout's directory is in hexadecimal, so that a name with a
+    /// line break in it reads back whole.
     pub(super) fn to_bytes(&self) -> Vec<u8> {
         let mut held = format!(
-            "{}kind: {}\nwork: {}\nmain: {}\ncandidate: {}\nindex: ",
+            "{}kind: {}\nwork: {}\nbranch: {}\nmain: {}\ncandidate: {}\ncheckout: {}\nindex: ",
             Self::HEAD,
             self.kind.name(),
             self.work,
-            self.main,
-            self.candidate
+            self.branch,
+            self.base,
+            self.candidate,
+            hex(self.checkout.as_os_str().as_bytes()),
         )
         .into_bytes();
         held.extend_from_slice(self.index.as_os_str().as_bytes());
@@ -152,7 +163,7 @@ impl Application {
         held
     }
 
-    fn parse(held: &[u8]) -> Option<Application> {
+    pub(super) fn parse(held: &[u8]) -> Option<Application> {
         // The index path comes last, where a line break in it is part of it.
         let at = held.windows(8).position(|window| window == b"\nindex: ")?;
         // default: a record that is not UTF-8 is none the update wrote, which the caller says it cannot read.
@@ -167,18 +178,26 @@ impl Application {
         Some(Application {
             kind: Kind::from_name(&field("kind: ")?)?,
             work: field("work: ")?,
-            main: field("main: ")?,
+            branch: field("branch: ")?,
+            base: field("main: ")?,
             candidate: field("candidate: ")?,
+            checkout: PathBuf::from(OsString::from_vec(unhex(&field("checkout: ")?)?)),
             index: PathBuf::from(OsString::from_vec(path)),
         })
     }
 
-    /// What the update was for, in words: the merge of the work into main, or the move of main to the commit.
-    pub(super) fn title(&self, main: &str) -> String {
+    /// What the update was for, in words: the merge of the work into main, or the move of the branch to the commit.
+    pub(super) fn title(&self) -> String {
         match self.kind {
-            Kind::Merge => format!("local merge of {} into {main}", self.work),
-            Kind::Advance => format!("move of {main} forward to {}", self.candidate),
+            Kind::Merge => format!("local merge of {} into {}", self.work, self.branch),
+            Kind::Advance => format!("move of {} forward to {}", self.branch, self.candidate),
         }
+    }
+
+    /// Whether the checkout is the owner's, which holds main, and not a work's own worktree: whom what an update left is
+    /// for.
+    fn of_owner(&self, project: &Project) -> bool {
+        self.branch == project.main
     }
 
     /// The reservation of the index: the file git makes to write it, which no other command of git writes while it is
@@ -187,7 +206,7 @@ impl Application {
         beside(&self.index, ".lock")
     }
 
-    /// The index the update writes, beside the owner's index until it is put in its place.
+    /// The index the update writes, beside the checkout's index until it is put in its place.
     pub(super) fn pending(&self) -> PathBuf {
         beside(&self.index, ".wf-agents-pending")
     }
@@ -199,6 +218,24 @@ impl Application {
     }
 }
 
+/// The bytes as lower-case hexadecimal.
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The bytes a [`hex`] text stands for; none where it is none.
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        // default: a pair of characters that is no hexadecimal number is no record the engine wrote, which the caller
+        // says it cannot read.
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
+}
+
 /// The path with this added to its last name.
 fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
@@ -206,10 +243,10 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Looks for what an update of the owner's checkout left in the scratch, and settles it where it can be known to be
-/// over: where the merge commit is on main, what the update held is let go of, the reservation if its content is the
-/// update's own; where nothing of it is held, its leftovers are taken away. Where the reservation is held and the merge
-/// is not on main, the update stopped partway: that is said, with where everything stands, and nothing is touched.
+/// Looks for what an update of a checkout left in the scratch, and settles it where it can be known to be over: where
+/// the commit is on the branch it moves, what the update held is let go of, the reservation if its content is the
+/// update's own; where nothing of it is held, its leftovers are taken away. Where the reservation is held and the commit
+/// is not on the branch, the update stopped partway: that is said, with where everything stands, and nothing is touched.
 pub(crate) async fn settle(project: &Project, dir: &Path) -> Result<(), String> {
     if !owned(project, dir) {
         return Ok(());
@@ -222,10 +259,9 @@ pub(crate) async fn settle(project: &Project, dir: &Path) -> Result<(), String> 
     };
     let Some(application) = Application::parse(&held) else {
         return Err(format!(
-            "the record {} of an update of the checkout {} cannot be read, so whether it finished is not known: \
-             look at the checkout and at {}, and take the directory away once they are as they should be",
+            "the record {} of an update of a checkout cannot be read, so whether it finished is not known: look at \
+             the checkout the update was for and at {}, and take the directory away once they are as they should be",
             record.display(),
-            project.repo.display(),
             dir.display()
         ));
     };
@@ -233,8 +269,13 @@ pub(crate) async fn settle(project: &Project, dir: &Path) -> Result<(), String> 
     let holding = std::fs::read(&lock).is_ok_and(|content| content == held);
     if holding {
         let repo = &project.repo;
-        let tip = git(Git::Read, repo, &["rev-parse", &format!("refs/heads/{}", project.main)]).await?;
-        if !on_main(project, application.kind, &application.candidate).await? {
+        let tip = git(
+            Git::Read,
+            repo,
+            &["rev-parse", &format!("refs/heads/{}", application.branch)],
+        )
+        .await?;
+        if !on_branch(project, &application.branch, application.kind, &application.candidate).await? {
             return Err(stopped(project, dir, &application, &tip));
         }
         remove_file(&lock)?;
@@ -253,11 +294,11 @@ fn remove_file(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Whether the commit an update puts in is on main now: a merge is on main's line of first parents, as its second parent
-/// is the work's head; a commit main was moved to is held by main, whatever came after it.
-pub(super) async fn on_main(project: &Project, kind: Kind, candidate: &str) -> Result<bool, String> {
+/// Whether the commit an update puts in is on the branch now: a merge is on main's line of first parents, as its second
+/// parent is the work's head; a commit a branch was moved to is held by the branch, whatever came after it.
+pub(super) async fn on_branch(project: &Project, branch: &str, kind: Kind, candidate: &str) -> Result<bool, String> {
     let repo = &project.repo;
-    let reference = format!("refs/heads/{}", project.main);
+    let reference = format!("refs/heads/{branch}");
     match kind {
         Kind::Merge => {
             let tip = git(Git::Read, repo, &["rev-parse", &reference]).await?;
@@ -271,25 +312,36 @@ pub(super) async fn on_main(project: &Project, kind: Kind, candidate: &str) -> R
     }
 }
 
-/// What is said of an update that stopped partway: what it left, where main stands, and what the owner is to look at.
+/// What is said of an update that stopped partway: what it left, where the branch stands, and what is to be looked at, by
+/// the owner where the checkout is the owner's and by the work's agent where it is the work's own worktree.
 fn stopped(project: &Project, dir: &Path, application: &Application, tip: &str) -> String {
-    format!(
-        "An earlier {title} in {repo} stopped before it was known to be done, and what it held is left as it is. It was \
-         putting the commit {candidate}, made on {base}, into the checkout. {main} is at {tip}, which does not hold that \
-         commit. The files and the index of the checkout may hold part of it. What it left: the reservation of the \
-         index, {lock}, whose content names this update; the index it was writing, {pending}, if it was written; and the \
-         repository it was made in, {dir}. Look at the checkout with `git status`. Where it is as it was before the \
-         update, or holds all of it, and no git command is running in it, remove {lock}; the engine goes on from there, \
-         and makes the update again if it did not land. If Git then names a lock it left on a reference (`HEAD.lock`, \
-         `ORIG_HEAD.lock`, `CHERRY_PICK_HEAD.lock` or the lock of {main} in the git directory), remove that too.",
-        title = application.title(&project.main),
-        main = project.main,
-        repo = project.repo.display(),
-        candidate = application.candidate,
-        base = application.main,
-        lock = application.lock().display(),
-        pending = application.pending().display(),
+    let (lock, pending) = (application.lock(), application.pending());
+    let left = format!(
+        "What it left: the reservation of the index, {lock}, whose content names this update; the index it was writing, \
+         {pending}, if it was written; and the repository it was made in, {dir}. Look at the checkout with `git status`. \
+         Where it is as it was before the update, or holds all of it, and no git command is running in it, remove \
+         {lock}; ",
+        lock = lock.display(),
+        pending = pending.display(),
         dir = dir.display(),
+    );
+    let then = if application.of_owner(project) {
+        "the engine goes on from there, and makes the update again if it did not land."
+    } else {
+        "the engine goes on from there when the lock files are asked for again, and makes the update again if it did not \
+         land."
+    };
+    format!(
+        "An earlier {title} in {checkout} stopped before it was known to be done, and what it held is left as it is. It \
+         was putting the commit {candidate}, made on {base}, into the checkout. {branch} is at {tip}, which does not hold \
+         that commit. The files and the index of the checkout may hold part of it. {left}{then} If Git then names a lock \
+         it left on a reference (`HEAD.lock`, `ORIG_HEAD.lock`, `CHERRY_PICK_HEAD.lock` or the lock of {branch} in the \
+         git directory), remove that too.",
+        title = application.title(),
+        checkout = application.checkout.display(),
+        branch = application.branch,
+        candidate = application.candidate,
+        base = application.base,
     )
 }
 

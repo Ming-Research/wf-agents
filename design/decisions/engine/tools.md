@@ -64,6 +64,10 @@ A fork tool result with no answer gives what it knows: start, stage, recognized 
 No cell of a flow runs the tests a cell asks for: they stay a call within that cell's run.
 - rejected: an agent proposed a cell of the engine that runs the tests each cell asks for, with the request and the result as data; the owner rejected it, because it was there only to show a cell's CI run on the page, and a row for each tool on the chart shows that just as well.
 
+### decision the-commit-of-the-lock-files-is-put-in-the-worktree-by-the-locked-update
+The commit of a work's lock files is put into its worktree by the update of decision a-checked-out-main-moves-only-by-the-locked-update, with the work's branch in place of main; no `git merge` is run.
+- replaced: Taking the commit into the worktree by `git merge --ff-only` was on main; the architect changed it for the owner, because under `-s ours`, `-s subtree` or `pull.twohead` it made an extra merge commit and overwrote an ignored file (data: `research/ignored-files-on-local-main.md`).
+
 ### decision a-workflow-a-push-starts-is-read-when-the-request-names-it
 When `run_tests` names a workflow file in its commit, the engine follows only the run its branch push started, by number, and reports GitHub's conclusion, jobs, steps and printed text.
 - rejected: an agent proposed reading every run the push started with no workflow named; the architect rejected it for the owner, because the engine cannot know how many runs will appear or when all are there, so calls would wait extra or miss one.

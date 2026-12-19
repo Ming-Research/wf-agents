@@ -90,8 +90,10 @@ fn application_of(prepared: &Prepared, place: &Place) -> Application {
     Application {
         kind: Kind::Merge,
         work: place.branch.clone(),
-        main: prepared.main.clone(),
+        branch: prepared.branch.clone(),
+        base: prepared.base.clone(),
         candidate: prepared.candidate.clone(),
+        checkout: prepared.checkout.clone(),
         index: prepared.paths.index.clone(),
     }
 }
@@ -118,9 +120,7 @@ async fn a_held_change_of_the_branch_keeps_the_branch_the_head_and_the_index_aga
     let application = application_of(&prepared, &place);
     let record = application.to_bytes();
     landing::reserve(&application.lock(), &record).expect("the index is reserved");
-    let talk = landing::transact(&repo.project, &prepared)
-        .await
-        .expect("the change is prepared");
+    let talk = landing::transact(&prepared).await.expect("the change is prepared");
 
     let competing: [Vec<&str>; 4] = [
         vec!["switch", "-c", "other"],
@@ -338,8 +338,10 @@ async fn a_merge_is_made_afresh_once_the_owner_has_taken_the_reservation_of_a_st
     let application = Application {
         kind: Kind::Merge,
         work: place.branch.clone(),
-        main: main.clone(),
+        branch: "main".to_string(),
+        base: main.clone(),
         candidate: work.clone(),
+        checkout: dir.clone(),
         index: dir.join(".git/index"),
     };
     let scratch = crate::git::checking(&place);
@@ -535,8 +537,10 @@ async fn a_landed_merge_whose_reservation_was_left_is_found_and_the_reservation_
     let application = Application {
         kind: Kind::Merge,
         work: place.branch.clone(),
-        main,
+        branch: "main".to_string(),
+        base: main,
         candidate: merged.clone(),
+        checkout: dir.clone(),
         index: dir.join(".git/index"),
     };
     let record = application.to_bytes();
@@ -580,8 +584,10 @@ async fn a_reservation_that_is_not_the_updates_own_is_never_let_go_of() {
     let application = Application {
         kind: Kind::Merge,
         work: place.branch.clone(),
-        main,
+        branch: "main".to_string(),
+        base: main,
         candidate: merged.clone(),
+        checkout: dir.clone(),
         index: dir.join(".git/index"),
     };
     let scratch = crate::git::checking(&place);
@@ -669,8 +675,10 @@ async fn the_works_end_takes_away_the_merge_repository_and_keeps_what_an_update_
     let application = Application {
         kind: Kind::Merge,
         work: place.branch.clone(),
-        main,
+        branch: "main".to_string(),
+        base: main,
         candidate: work,
+        checkout: dir.clone(),
         index: dir.join(".git/index"),
     };
     let record = application.to_bytes();
@@ -950,7 +958,7 @@ fn aheadable() -> (Repo, String, String) {
 async fn a_prepared_advance_refuses_a_checkout_switched_to_another_branch_at_the_same_head() {
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
-    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
         .await
         .expect("the move is prepared");
     run(dir, &["switch", "-q", "-c", "other"]);
@@ -978,13 +986,13 @@ async fn an_advance_is_refused_where_main_moved_or_the_target_does_not_hold_it()
     let dir = &repo.project.repo;
     let later = commit(dir, "later", "Later.\n");
 
-    let moved = advance(&repo.project, dir, &from, &to).await;
+    let moved = advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to).await;
     let Err(Stopped::Refused(NotMerged::Failed(why))) = moved else {
         panic!("expected a refusal for the moved main, got {moved:?}");
     };
     assert!(why.why.contains(&later) && why.why.contains(&from), "{}", why.why);
 
-    let apart = advance(&repo.project, dir, &later, &to).await;
+    let apart = advance(&repo.project, dir, &Moving::main(&repo.project), &later, &to).await;
     let Err(Stopped::Refused(NotMerged::Failed(why))) = apart else {
         panic!("expected a refusal for a target that does not hold main, got {apart:?}");
     };
@@ -1013,7 +1021,8 @@ async fn an_advance_stopped_during_the_write_is_reported_and_neither_undone_fini
     let wait = format!("touch '{}'; sleep 30; cat", started.display());
     run(&dir, &["config", "filter.slow.smudge", &wait]);
     {
-        let moving = advance(&repo.project, &dir, &from, &to);
+        let main = Moving::main(&repo.project);
+        let moving = advance(&repo.project, &dir, &main, &from, &to);
         tokio::pin!(moving);
         tokio::select! {
             done = &mut moving => panic!("the move ended before its write began: {done:?}"),
@@ -1028,7 +1037,7 @@ async fn an_advance_stopped_during_the_write_is_reported_and_neither_undone_fini
         held.contains("kind: advance") && held.contains(&format!("candidate: {to}")),
         "{held}"
     );
-    let retried = advance(&repo.project, &dir, &from, &to).await;
+    let retried = advance(&repo.project, &dir, &Moving::main(&repo.project), &from, &to).await;
     let Err(Stopped::Refused(NotMerged::Failed(stopped))) = retried else {
         panic!("expected the stopped update to be reported, got {retried:?}");
     };
@@ -1050,7 +1059,7 @@ async fn an_advance_refused_after(setup: impl FnOnce(&Path), change: impl FnOnce
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
     setup(dir);
-    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
         .await
         .expect("the move is prepared");
     change(dir);
@@ -1130,7 +1139,7 @@ async fn a_prepared_advance_refuses_a_setting_that_decides_the_files_changed_aft
 async fn a_prepared_advance_refuses_a_main_that_moved_after_it_was_prepared() {
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
-    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
         .await
         .expect("the move is prepared");
     let later = commit(dir, "later", "Later.\n");
@@ -1171,7 +1180,7 @@ async fn a_prepared_advance_leaves_an_index_reservation_that_appeared_after_it_w
 async fn a_prepared_advance_writes_by_the_attributes_the_checkout_has_when_it_writes() {
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
-    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
         .await
         .expect("the move is prepared");
     write_ignored(dir, ".gitattributes", "addition text eol=crlf\n");
@@ -1186,4 +1195,258 @@ async fn a_prepared_advance_writes_by_the_attributes_the_checkout_has_when_it_wr
         b"From ahead.\r\n".to_vec()
     );
     assert!(!dir.join(".git/index.lock").exists());
+}
+
+/// A work whose branch is at `from` in its own worktree, and `to`, a commit on `from` that adds a file, made in a checkout
+/// of its own, as the commit of a work's lock files is, so that the branch holds it nowhere.
+async fn workable(work: store::WorkNumber) -> (Repo, Place, String, String) {
+    let repo = Repo::new("true");
+    let (place, from, to) = work_in(&repo, work).await;
+    (repo, place, from, to)
+}
+
+/// The same, in this repository.
+async fn work_in(repo: &Repo, work: store::WorkNumber) -> (Place, String, String) {
+    let place = repo.place(work);
+    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    let from = run(&place.dir, &["rev-parse", "HEAD"]);
+    let side = repo.data.join(format!("side-{}", work.0));
+    run(
+        &repo.project.repo,
+        &["worktree", "add", "-q", "--detach", &side.display().to_string(), &from],
+    );
+    let to = commit(&side, "addition", "From the lock files.\n");
+    run(
+        &repo.project.repo,
+        &["worktree", "remove", "--force", &side.display().to_string()],
+    );
+    (place, from, to)
+}
+
+// A work's branch is moved forward in the work's own worktree to a commit made already, which becomes its head with no
+// merge made, and nothing else moves: main, the owner's checkout and the repository's git directory are as they were,
+// and the place the update was prepared in is taken away. Fails where the branch is not moved, where main moves, or where
+// the place is left.
+#[tokio::test]
+async fn a_works_branch_is_moved_forward_in_its_worktree_and_only_it() {
+    let (repo, place, from, to) = workable(WORK).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let scratch = crate::git::checking(&place);
+
+    advance(
+        &repo.project,
+        &place.dir,
+        &Moving::work(&place.branch, &scratch),
+        &from,
+        &to,
+    )
+    .await
+    .expect("the branch is moved");
+
+    assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), to);
+    assert_eq!(run(&place.dir, &["rev-parse", &place.reference()]), to);
+    assert_eq!(
+        std::fs::read_to_string(place.dir.join("addition")).unwrap(),
+        "From the lock files.\n"
+    );
+    assert!(run(&place.dir, &["status", "--porcelain"]).is_empty());
+    assert_eq!(run(&repo.project.repo, &["rev-parse", "main"]), main);
+    assert!(!repo.project.repo.join("addition").exists());
+    assert!(!scratch.exists(), "the place the update was prepared in is taken away");
+    assert!(!repo.project.repo.join(".git").join(ADVANCING).exists());
+}
+
+// A file the work's worktree ignores that the commit writes is kept, and the move is refused with the branch, the index
+// and the file as they were; the place it was prepared in is taken away. Fails where the file is overwritten.
+#[tokio::test]
+async fn an_ignored_file_of_the_worktree_in_the_way_of_the_move_of_its_branch_is_kept() {
+    let (repo, place, from, to) = workable(WORK).await;
+    // The rule is the worktree's alone, and ignores itself.
+    std::fs::write(place.dir.join(".gitignore"), ".gitignore\naddition\n").unwrap();
+    std::fs::write(place.dir.join("addition"), "Mine.\n").unwrap();
+    let index = run(&place.dir, &["ls-files", "--stage"]);
+    let scratch = crate::git::checking(&place);
+
+    let refused = advance(
+        &repo.project,
+        &place.dir,
+        &Moving::work(&place.branch, &scratch),
+        &from,
+        &to,
+    )
+    .await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal for the ignored file, got {refused:?}");
+    };
+    assert!(why.why.contains("addition"), "{}", why.why);
+    assert_eq!(std::fs::read_to_string(place.dir.join("addition")).unwrap(), "Mine.\n");
+    assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), from);
+    assert_eq!(run(&place.dir, &["rev-parse", &place.reference()]), from);
+    assert_eq!(run(&place.dir, &["ls-files", "--stage"]), index);
+    assert!(!scratch.exists());
+}
+
+// A worktree on another branch than the work's is refused, as a checkout of main on another branch is, naming the branch
+// it should be on. Fails where the worktree's own branch is not looked at, which moves the other branch.
+#[tokio::test]
+async fn a_worktree_on_another_branch_is_refused_the_move_of_the_works_branch() {
+    let (repo, place, from, to) = workable(WORK).await;
+    run(&place.dir, &["switch", "-q", "-c", "other"]);
+    let scratch = crate::git::checking(&place);
+
+    let refused = advance(
+        &repo.project,
+        &place.dir,
+        &Moving::work(&place.branch, &scratch),
+        &from,
+        &to,
+    )
+    .await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal for the other branch, got {refused:?}");
+    };
+    assert!(
+        why.why.contains("other") && why.why.contains(&place.branch),
+        "{}",
+        why.why
+    );
+    assert_eq!(run(&place.dir, &["rev-parse", "other"]), from);
+    assert_eq!(run(&place.dir, &["rev-parse", &place.reference()]), from);
+    assert!(!place.dir.join("addition").exists());
+}
+
+// The moves of the branches of two works, each prepared in its own work's place, wait for none of them, and each moves
+// only its own branch. Fails where the two share a place, which one of them finds held.
+#[tokio::test]
+async fn the_moves_of_two_works_branches_are_prepared_in_places_of_their_own() {
+    let repo = Repo::new("true");
+    let (one, one_from, one_to) = work_in(&repo, store::WorkNumber(1)).await;
+    let (two, two_from, two_to) = work_in(&repo, store::WorkNumber(2)).await;
+    let (one_scratch, two_scratch) = (crate::git::checking(&one), crate::git::checking(&two));
+    let (one_moving, two_moving) = (
+        Moving::work(&one.branch, &one_scratch),
+        Moving::work(&two.branch, &two_scratch),
+    );
+
+    let (first, second) = tokio::join!(
+        advance(&repo.project, &one.dir, &one_moving, &one_from, &one_to),
+        advance(&repo.project, &two.dir, &two_moving, &two_from, &two_to),
+    );
+
+    first.expect("the first work's branch is moved");
+    second.expect("the second work's branch is moved");
+    assert_eq!(run(&one.dir, &["rev-parse", "HEAD"]), one_to);
+    assert_eq!(run(&two.dir, &["rev-parse", "HEAD"]), two_to);
+    assert!(!one_scratch.exists() && !two_scratch.exists());
+}
+
+/// The state a stop where the update cannot tell what it did leaves for a work's branch: the place it was prepared in,
+/// with the record of the update, and the reservation of the worktree's own index, which is in the worktree's part of the
+/// repository's git directory, holding the same record.
+fn stopped_in_worktree(repo: &Repo, place: &Place, from: &str, to: &str) -> Application {
+    let scratch = crate::git::checking(place);
+    scratch::make(&repo.project, &scratch).unwrap();
+    let index = run(
+        &place.dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    );
+    let application = Application {
+        kind: Kind::Advance,
+        work: String::new(),
+        branch: place.branch.clone(),
+        base: from.to_string(),
+        candidate: to.to_string(),
+        checkout: place.dir.clone(),
+        index: PathBuf::from(index),
+    };
+    let record = application.to_bytes();
+    std::fs::write(scratch.join(APPLICATION), &record).unwrap();
+    std::fs::write(application.lock(), &record).unwrap();
+    application
+}
+
+// An update of a work's branch that stopped where it cannot tell what it did is said by the work's worktree and branch,
+// not by the owner's checkout, and is kept, with the place it was prepared in, until the work's agent has taken the
+// reservation of the index away: the checkout the next request for its lock files makes in the place is refused with
+// the words, and made once the reservation is gone. Fails where the words name the owner's checkout or main, where the
+// place is taken away with the reservation held, or where the checkout is made while it is.
+#[tokio::test]
+async fn a_stopped_update_of_a_works_branch_is_said_by_its_worktree_and_kept_until_it_is_settled() {
+    let (repo, place, from, to) = workable(WORK).await;
+    let scratch = crate::git::checking(&place);
+    let application = stopped_in_worktree(&repo, &place, &from, &to);
+
+    // The request for the lock files makes its checkout in the place first, and is refused there with the words.
+    let why = crate::git::check_out(&repo.project, &place, crate::git::checking(&place), &from)
+        .await
+        .expect_err("the update stopped partway");
+
+    assert!(why.contains("stopped before it was known to be done"), "{why}");
+    // The checkout it names is the work's worktree, not the repository's own, whose git directory still holds the
+    // reservation of the worktree's index.
+    assert!(
+        why.contains(&format!("in {} stopped before", place.dir.display())),
+        "{why}"
+    );
+    assert!(why.contains(&format!("{} is at ", place.branch)), "{why}");
+    assert!(
+        !why.contains(&format!("in {} stopped", repo.project.repo.display())),
+        "{why}"
+    );
+    assert!(scratch.join(APPLICATION).is_file());
+    assert!(application.lock().is_file());
+
+    std::fs::remove_file(application.lock()).unwrap();
+    let checkout = crate::git::check_out(&repo.project, &place, crate::git::checking(&place), &from)
+        .await
+        .expect("the checkout is made once the reservation is gone");
+    crate::git::take_away_check(&repo.project, &checkout).await.unwrap();
+    assert!(!scratch.exists());
+}
+
+// The work's end takes the worktree away first, and with it the reservation of its index, which is in the worktree's own
+// part of the git directory: the place the update was prepared in is then settled and taken away, so that the work ends
+// with nothing left that needs looking at. Fails where the place is taken away first, which finds the reservation held and
+// keeps the work from ending.
+#[tokio::test]
+async fn the_works_end_takes_away_a_stopped_update_of_its_own_branch_with_its_worktree() {
+    let (repo, place, from, to) = workable(WORK).await;
+    let application = stopped_in_worktree(&repo, &place, &from, &to);
+    assert!(application.lock().is_file());
+
+    crate::git::remove(&repo.project, &place)
+        .await
+        .expect("the worktree goes with the reservation, and the work ends");
+
+    assert!(!place.dir.exists());
+    assert!(!crate::git::checking(&place).exists());
+}
+
+// The record of an update names the branch it moves and the checkout it writes, and reads back whole, a path with a line
+// break and bytes that are no text included. Fails where the record keeps no branch, or where a path is read by its
+// lines.
+#[test]
+fn the_record_of_an_update_reads_back_with_its_branch_and_its_checkout() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let application = Application {
+        kind: Kind::Advance,
+        work: String::new(),
+        branch: "work-7-0123abcd".to_string(),
+        base: "a".repeat(40),
+        candidate: "b".repeat(40),
+        checkout: PathBuf::from(std::ffi::OsString::from_vec(b"/data/a\nindex: b\xff".to_vec())),
+        index: PathBuf::from("/data/.git/worktrees/a/index"),
+    };
+
+    let read = Application::parse(&application.to_bytes()).expect("the record is read");
+
+    assert!(read.kind == Kind::Advance);
+    assert_eq!(read.branch, application.branch);
+    assert_eq!(read.base, application.base);
+    assert_eq!(read.candidate, application.candidate);
+    assert_eq!(read.checkout, application.checkout);
+    assert_eq!(read.index, application.index);
 }

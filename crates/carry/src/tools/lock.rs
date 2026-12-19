@@ -1,14 +1,18 @@
 //! What the agents' tool `run_tests` does for a request with `"lock": true`, before anything else the request names: the
 //! project's lock commands (`[[lock]]` of its declaration) are run on a checkout of the head of the work's branch, and
 //! the lock files they change, the files the declaration names and no others, are committed there by the engine and
-//! taken into the worktree by one fast-forward. The commands read the committed files only, so what the worktree holds
-//! besides its head is not in the lock files; they run on the engine's machine as the declaration names them, which is
-//! the one case, with the local check, where what an agent wrote in a committed file may name a program the engine runs
+//! put into the worktree, once the checkout is taken away, by the update that moves a checked-out branch to a commit
+//! made already ([`git::advance_work`]): no merge is made, whatever the repository's settings say of one, and no file
+//! the worktree ignores is overwritten. The commands read the committed files only, so what the worktree holds besides
+//! its head is not in the lock files; they run on the engine's machine as the declaration names them, which is the one
+//! case, with the local check, where what an agent wrote in a committed file may name a program the engine runs
 //! (principle agent-writing-is-data).
 //!
-//! The fast-forward is the only step that changes the branch: a step stopped before it leaves the worktree as it was, and
-//! one stopped after it leaves a commit that the same request, asked again, finds its files already in. Every refusal is
-//! said before a command is run.
+//! The update is the only step that changes the branch: a step stopped before it leaves the worktree as it was, one
+//! the update refused leaves it as it was and says why, and one stopped after it leaves a commit that the same request,
+//! asked again, finds its files already in. An update that stopped where it cannot tell what it did is said to the
+//! agent, which owns the worktree, with what it left. Every refusal of the request itself is said before a command is
+//! run.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -147,34 +151,40 @@ pub(crate) async fn update(
         let _held = locking.repository.lock().await;
         git::check_out(request.project, place, git::checking(place), &head).await?
     };
-    let ran = make(locking, request, &checkout, &dir, &files, stop).await;
+    let ran = prepare(locking, request, &checkout, &files, stop).await;
     let taken = {
         let _held = locking.repository.lock().await;
         git::take_away_check(request.project, &checkout).await
     };
-    let made = ran?;
+    let prepared = ran?;
     taken.map_err(|why| {
         Failed::from(format!(
             "the checkout the lock commands ran on could not be taken away: {why}"
         ))
     })?;
-    match made {
-        Made::Said(said) => Ok(Updated::Said(said)),
-        Made::Withdrawn => Ok(Updated::Withdrawn),
-        Made::Landed(landed) => {
-            // The commit the worktree took by a fast-forward is its head; with none taken, its head is read.
-            let commit = match landed {
-                Some(commit) => commit,
-                None => git::git(Git::Read, &dir, &["rev-parse", "HEAD"]).await?,
-            };
-            let mut said = fill(&words.standing, &[("commit", &commit)]);
-            let untracked = git::untracked(&dir).await?;
-            if !untracked.trim().is_empty() {
-                said = format!("{said}\n\n{}", fill(&words.untracked, &[("files", &untracked)]));
-            }
-            Ok(Updated::Standing(said))
+    let commit = match prepared {
+        Prepared::Said(said) => return Ok(Updated::Said(said)),
+        Prepared::Withdrawn => return Ok(Updated::Withdrawn),
+        // Nothing was committed: the worktree's head is as it was.
+        Prepared::Nothing => head,
+        // The worktree takes the commit once the checkout is away, which is the place the update is prepared in. A
+        // refusal of the update, a file the worktree ignores in the way, and one that stopped where it cannot tell
+        // what it did are both told to the agent as a fault of the engine's own acts, in the update's own words.
+        Prepared::Commit(commit) => {
+            git::advance_work(request.project, place, &head, &commit)
+                .await
+                .map_err(|unmoved| match unmoved {
+                    git::Unmoved::Refused(why) | git::Unmoved::Uncertain(why) => Failed::from(why),
+                })?;
+            commit
         }
+    };
+    let mut said = fill(&words.standing, &[("commit", &commit)]);
+    let untracked = git::untracked(&dir).await?;
+    if !untracked.trim().is_empty() {
+        said = format!("{said}\n\n{}", fill(&words.untracked, &[("files", &untracked)]));
     }
+    Ok(Updated::Standing(said))
 }
 
 /// Why the request is refused, in the tool's words, before anything is run; none where it is not.
@@ -230,14 +240,6 @@ async fn status_of(dir: &Path, files: &[String]) -> Result<String, String> {
     git::git(Git::Read, dir, &args).await
 }
 
-/// How the commands and the commit ended, with the checkout still made.
-enum Made {
-    Said(String),
-    Withdrawn,
-    /// The commit, if any, is on the work's branch: the one the engine made, which the worktree took by a fast-forward.
-    Landed(Option<String>),
-}
-
 /// What came of the commands in the checkout.
 #[derive(Debug, PartialEq, Eq)]
 enum Prepared {
@@ -247,27 +249,6 @@ enum Prepared {
     Nothing,
     /// The commit the engine made in the checkout, which no branch holds yet.
     Commit(String),
-}
-
-/// Runs the commands in the checkout, in order; then commits the declared files that changed there and has the worktree
-/// take the commit by a fast-forward.
-async fn make(
-    locking: &Locking,
-    request: &Update<'_>,
-    checkout: &Path,
-    worktree: &Path,
-    files: &[String],
-    stop: &mut Stop,
-) -> Result<Made, Failed> {
-    Ok(match prepare(locking, request, checkout, files, stop).await? {
-        Prepared::Said(said) => Made::Said(said),
-        Prepared::Withdrawn => Made::Withdrawn,
-        Prepared::Nothing => Made::Landed(None),
-        Prepared::Commit(commit) => {
-            git::git(Git::Change, worktree, &["merge", "--ff-only", &commit]).await?;
-            Made::Landed(Some(commit))
-        }
-    })
 }
 
 /// Runs the commands in the checkout, in order, and commits there the declared files they changed, by the engine's
@@ -304,9 +285,9 @@ async fn prepare(
             }
         }
     }
-    // What the commands wrote is added, which runs the clean filters the configuration names, and the commit made of
-    // it is taken into the worktree, which runs its smudge filters: the configuration is refused again after the
-    // commands, which another work's agent may have written meanwhile.
+    // What the commands wrote is added, which runs the clean filters the configuration names: the configuration is
+    // refused again after the commands, which another work's agent may have written meanwhile. The update that takes
+    // the commit into the worktree, which runs its smudge filters, refuses it once more before it writes.
     git::configuration(request.project, request.branch.place).await?;
     let present = present(checkout, files).await?;
     if present.is_empty() {
@@ -516,8 +497,101 @@ mod tests {
         assert!(!marked.exists(), "the smudge filter was run");
     }
 
+    // The worktree takes the commit the engine made as the head of the work's branch, whatever the repository's settings
+    // say of a merge on that branch: `-s ours` set for the branch, which makes a merge commit of a fast-forward and loses
+    // the lock files' change, and `pull.twohead=subtree` as the repository's default, which `git merge` takes for the
+    // strategy where the branch names none, add no commit, no parent and no change to the files. Both are set, so that
+    // the commit is taken itself only where neither reaches the update. Fails where the worktree takes it by
+    // `git merge`, which makes an extra merge commit.
+    #[tokio::test]
+    async fn the_worktree_takes_the_commit_itself_whatever_the_branch_and_the_repository_say_of_a_merge() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        let option = format!("branch.{}.mergeOptions", place.branch);
+        run(&repo.project.repo, &["config", &option, "-s ours"]);
+        run(&repo.project.repo, &["config", "pull.twohead", "subtree"]);
+        let before = head(&place);
+        let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
+
+        let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true).await;
+
+        assert!(matches!(said, Ok(Updated::Standing(_))), "{said:?}");
+        // One commit after the branch's head, whose only parent that head is.
+        let commits = run(&place.dir, &["rev-list", "--parents", &format!("{before}..HEAD")]);
+        assert_eq!(commits.lines().count(), 1, "{commits}");
+        assert!(commits.ends_with(&format!(" {before}")), "{commits}");
+        assert_eq!(std::fs::read_to_string(place.dir.join("a.lock")).unwrap(), "one\n");
+        assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // A file the worktree ignores that a lock file is written over is kept: the request is refused, saying the file, and
+    // the branch, the index and the bytes are as they were, with no checkout left. The rule is the worktree's alone, so
+    // the checkout the commands run in does not see it and commits the file. Fails where the worktree takes the commit
+    // with `git merge --ff-only`, which writes the commit's bytes over the file.
+    #[tokio::test]
+    async fn a_file_the_worktree_ignores_where_a_lock_file_is_written_is_kept_and_the_request_refused() {
+        let repo = Repo::new("true");
+        let place = made(&repo).await;
+        std::fs::write(place.dir.join(".gitignore"), ".gitignore\na.lock\n").unwrap();
+        std::fs::write(place.dir.join("a.lock"), "mine\n").unwrap();
+        let before = head(&place);
+        let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
+
+        let refused = updated(&repo, &place, &commands, &asking_for_the_lock(), true).await;
+
+        assert!(
+            matches!(&refused, Err(failed) if failed.why.contains("a.lock")),
+            "{refused:?}"
+        );
+        assert_eq!(std::fs::read_to_string(place.dir.join("a.lock")).unwrap(), "mine\n");
+        assert_eq!(head(&place), before);
+        assert!(!a_checkout_is_left(&repo, &place));
+    }
+
+    // An update that stops where it cannot tell what it did is told to the agent, which owns the worktree, as the update's
+    // own words: what differs, the worktree and the branch it was for, and the reservation of the worktree's own index,
+    // which the agent can see, not the repository's. The stop is made by a filter that, as the commit is written into the
+    // worktree, changes a tracked file there. Fails where the stop is not told, or is said by the owner's checkout.
+    #[tokio::test]
+    async fn an_update_that_cannot_tell_what_it_did_is_told_to_the_agent_by_its_worktree() {
+        let mut repo = Repo::new("true");
+        repo.project.allowed_config.push("filter.*".into());
+        let place = made(&repo).await;
+        std::fs::write(repo.project.repo.join(".git/info/attributes"), "*.lock filter=slow\n").unwrap();
+        let smudge = "case \"$PWD\" in */repository) cat;; *) echo changed >> greeting.txt; cat;; esac";
+        run(&repo.project.repo, &["config", "filter.slow.smudge", smudge]);
+        let before = head(&place);
+        let commands = locking(vec![entry("echo one > a.lock", &["a.lock"])]);
+
+        let told = updated(&repo, &place, &commands, &asking_for_the_lock(), true).await;
+
+        let Err(failed) = told else {
+            panic!("the stop was not told to the agent: {told:?}");
+        };
+        let index = run(
+            &place.dir,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        );
+        let why = failed.why;
+        assert!(
+            why.contains("the files differ from the commit after the write"),
+            "{why}"
+        );
+        assert!(why.contains("Whether they are the commit's was not confirmed"), "{why}");
+        assert!(why.contains(&place.dir.display().to_string()), "{why}");
+        // The update says where the branch stands in its own words: the work's branch, not main.
+        assert!(why.contains(&format!("{} is at ", place.branch)), "{why}");
+        assert!(why.contains(&format!("{index}.lock")), "{why}");
+        let owners = format!("{}/.git/index.lock", repo.project.repo.display());
+        assert!(!why.contains(&owners), "{why}");
+        assert_eq!(head(&place), before);
+    }
+
     // How often a request for the lock files that lands a commit starts git: the look at the worktree, the checkout, the
-    // commit made there, the worktree taking it, and the checkout taken away.
+    // commit made there, the checkout taken away, and the update that puts the commit into the worktree. The update
+    // reads the configuration, the branch, the changes and the head again under the locks it holds, and Git checks out
+    // the commit in a repository of its own, so it is the greater part. A request runs commands of seconds and starts
+    // the update once.
     #[tokio::test]
     async fn a_request_for_the_lock_files_that_lands_a_commit_starts_git_this_often() {
         let repo = Repo::new("true");
@@ -530,8 +604,8 @@ mod tests {
         crate::git::tests::starts::made(
             &starts,
             &[
-                ("git read", 16),
-                ("git change", 5),
+                ("git read", 34),
+                ("git change", 8),
                 ("declared", 1),
                 ("group stopper", 1),
             ],
@@ -1007,7 +1081,7 @@ mod tests {
 
     // The engine may stop after the commit is made in the checkout and before the worktree takes it: then the worktree
     // is as it was, no state it holds is one the request refuses, and the same request asked again makes the one commit.
-    // Stopped after the worktree took it, the checkout still made, the same request makes no second commit.
+    // Stopped after the worktree took it, the checkout taken away, the same request makes no second commit.
     #[tokio::test]
     async fn a_request_stopped_between_the_commit_and_the_fast_forward_is_carried_out_when_asked_again() {
         let repo = Repo::new("true");
@@ -1041,7 +1115,7 @@ mod tests {
         assert_eq!(commits_since(&place, &before), 1);
         assert!(!a_checkout_is_left(&repo, &place));
 
-        // The second scene: the worktree took the commit, and the engine stopped before it took the checkout away.
+        // The second scene: the worktree took the commit, and the engine stopped before it answered.
         let again = Repo::new("true");
         let place = made(&again).await;
         let before = head(&place);
@@ -1062,7 +1136,10 @@ mod tests {
         else {
             panic!("a commit is made");
         };
-        run(&place.dir, &["merge", "--ff-only", &commit]);
+        git::take_away_check(&again.project, &checkout).await.unwrap();
+        git::advance_work(&again.project, &place, &before, &commit)
+            .await
+            .expect("the worktree takes the commit");
         let said = updated(&again, &place, &commands, &asking_for_the_lock(), true)
             .await
             .unwrap();
