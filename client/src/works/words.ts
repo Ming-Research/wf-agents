@@ -800,6 +800,14 @@ export const ARCHITECT_ANSWERS_WORDS = {
     "Each project's architect can still answer how to split the work and leave remarks. Other questions and works held by the engine wait for the owner.",
 } as const;
 
+/// The button that closes the framed box where an act asks why before it is sent, the same for every such act, and what
+/// it does on pointing at it: it acts on nothing and keeps the reason typed (decision
+/// an-items-acts-ask-in-a-framed-box-under-them).
+export const ASK_CANCEL = {
+  label: 'Cancel',
+  title: 'Close this without changing anything; what you typed is kept',
+} as const;
+
 /// What the item window says of an item's hold: the two acts, each asking why (decision
 /// a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold), in the words of every act that asks why;
 /// what Hold says on pointing at it where the item is on hold with another, whose hold its own outlasts; what pointing
@@ -813,11 +821,9 @@ export const HOLD_WORDS = {
     does: 'The items only held items depend on are put on hold with it. A round under way ends as it would; a check or merge under way goes on to its end',
     reason: 'Why it is put on hold',
     why: 'Why it is put on hold, in a sentence',
-    dismiss: 'Keep it going',
     confirm: 'Put on hold',
     needReason: 'Write a reason to put the item on hold',
     pending: 'Waiting for the engine to put the item on hold',
-    switching: 'Waiting for the engine to cancel the work',
   },
   unhold: {
     trigger: 'Unhold',
@@ -826,11 +832,9 @@ export const HOLD_WORDS = {
     does: 'The items it depends on are let go on with it, unless another hold keeps them',
     reason: 'Why it is taken off hold',
     why: 'Why it is taken off hold, in a sentence',
-    dismiss: 'Keep it on hold',
     confirm: 'Take off hold',
     needReason: 'Write a reason to take the item off hold',
     pending: 'Waiting for the engine to take the item off hold',
-    switching: 'Waiting for the engine to cancel the work',
   },
   holdWithTitle: (item: number): string =>
     `Put a hold of its own on the item, so that it stays on hold when ${itemName(item)} is taken off hold`,
@@ -1808,12 +1812,12 @@ export const CANCEL_DOES = 'Nothing of it goes on until its item is reopened, an
 /// What the owner is asked for as they cancel a work, which is kept with the cancel.
 export const CANCEL_WHY = 'Why it is cancelled, in a sentence, such as the item it was joined into';
 
+/// The item window's act that cancels the work and its item, asking why (decision the-items-cancel-says-cancel-item).
 export const CANCEL_WORK = {
-  trigger: 'Cancel',
+  trigger: 'Cancel item',
   title: 'Cancel the work and its item',
   question: 'Cancel this work?',
   reason: 'Why it is cancelled',
-  dismiss: 'Keep the work',
   confirm: 'Cancel the work',
   needReason: 'Write a reason to cancel the work',
   pending: 'Waiting for the engine to cancel the work',

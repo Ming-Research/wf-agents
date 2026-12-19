@@ -10,7 +10,7 @@ import { page as browserPage, userEvent } from 'vitest/browser';
 import { ItemTitlesProvider } from '../itemNumbers';
 import { outlineOf } from '../testing';
 import { FIXTURES, type Source, SourceContext } from '../works/source';
-import { CANCEL_DOES, CANCEL_WORK, HOLD_WORDS, MESSAGE_BOX, TALK_WORDS } from '../works/words';
+import { ASK_CANCEL, CANCEL_DOES, CANCEL_WORK, HOLD_WORDS, MESSAGE_BOX, TALK_WORDS } from '../works/words';
 import type { Item, WorkPage } from '../works-api';
 import { DraftScope, Drafts, storedDraft } from './drafts';
 import { FLOW, fixtureItems } from './fixtures';
@@ -97,7 +97,7 @@ function draw(number: number, handlers: Handlers = {}, source: Source = FIXTURES
   flushSync(() => current.render(panel(number, handlers, drafts, source)));
 }
 
-const cancel = () => browserPage.getByRole('button', { name: 'Cancel', exact: true });
+const cancel = () => browserPage.getByRole('button', { name: 'Cancel item', exact: true });
 const reason = () => browserPage.getByRole('textbox', { name: 'Why it is cancelled' });
 const talkBox = () => browserPage.getByRole('textbox', { name: TALK_WORDS.box });
 const architectChoice = () =>
@@ -159,17 +159,23 @@ describe('the item window drafts', () => {
     expect((talkBox().element() as HTMLTextAreaElement).value).toBe('Talk for item 2');
   });
 
-  it('asks for the cancellation reason beside the work controls', () => {
+  // Decision an-items-acts-ask-in-a-framed-box-under-them: the box stands right under the acts row, which keeps its
+  // buttons, and covers nothing.
+  it('asks for the cancellation reason in a framed box under the work controls', () => {
     draw(2);
     click(cancel().element() as HTMLElement);
     const field = reason().element() as HTMLTextAreaElement;
     expect(document.querySelector('dialog:modal')).toBeNull();
-    const row = field.closest('.cw-acts');
-    if (row === null || host === undefined) throw new Error('No work controls');
+    const row = field.closest('.cw-ask');
+    if (row === null || host === undefined) throw new Error('No box under the work controls');
     expect(row.textContent).toContain(CANCEL_DOES);
     expect(row.contains(confirm())).toBe(true);
     expect(confirm().disabled).toBe(true);
-    const status = row.previousElementSibling;
+    const acts = row.previousElementSibling;
+    expect(acts?.classList.contains('cw-acts')).toBe(true);
+    expect([...(acts?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual(['Hold', 'Cancel item']);
+    expect(getComputedStyle(row).borderTopStyle).toBe('solid');
+    const status = acts?.previousElementSibling;
     expect(status?.classList.contains('status-line')).toBe(true);
     expect(status?.getBoundingClientRect().height).toBeGreaterThan(0);
     for (const width of [720, 320]) {
@@ -195,9 +201,9 @@ describe('the item window drafts', () => {
     const submit = confirm();
     submit.focus();
     click(submit);
-    const pending = () => document.querySelector('.cw-acts [role="status"]');
+    const pending = () => document.querySelector('.cw-ask [role="status"]');
     expect(pending()?.textContent).toBe(CANCEL_WORK.pending);
-    const stay = browserPage.getByRole('button', { name: CANCEL_WORK.dismiss }).element() as HTMLButtonElement;
+    const stay = browserPage.getByRole('button', { name: ASK_CANCEL.label, exact: true }).element() as HTMLButtonElement;
     expect(stay.disabled).toBe(true);
     click(stay);
     expect(document.activeElement).toBe(pending());
@@ -706,7 +712,7 @@ describe('the item window drafts', () => {
   });
 
   // Principle a-control-says-what-it-does: a control that cannot be used now says why.
-  it('says why Cancel cannot be pressed while a hold waits for its receipt', () => {
+  it('says why Cancel item cannot be pressed while a hold waits for its receipt', () => {
     const changeItems = vi.fn<NonNullable<Source['changeItems']>>().mockReturnValue(new Promise(() => undefined));
     draw(2, {}, { ...FIXTURES, changeItems });
     click(browserPage.getByRole('button', { name: 'Hold', exact: true }).element() as HTMLElement);
@@ -714,6 +720,7 @@ describe('the item window drafts', () => {
     type(why, 'Not this week');
     click(browserPage.getByRole('button', { name: 'Put on hold', exact: true }).element() as HTMLElement);
     expect(changeItems).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.cw-ask [role="status"]')?.textContent).toBe(HOLD_WORDS.hold.pending);
     const trigger = cancel().element() as HTMLButtonElement;
     expect(trigger.disabled).toBe(true);
     expect(trigger.title).toBe(HOLD_WORDS.hold.pending);

@@ -254,22 +254,27 @@
   margin-top: var(--space-12);
 }
 
-.cw-cancel {
+/* The box where an act asks why before it is sent, under the acts row: the page's plain frame, a hairline in the grey
+   of lines with its corner, as the console's other framed boxes have, and no colour, for it marks no state. Its question,
+   its reason and its buttons stand one under another. */
+.cw-ask {
   display: flex;
-  flex: 1 1 var(--field-label);
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-8);
+  margin-top: var(--space-8);
+  padding: var(--space-12);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--corner);
+}
+
+.cw-ask textarea {
   min-width: 0;
 }
 
-.cw-cancel-effect {
-  flex: 1 1 var(--field-label);
-}
-
-.cw-cancel textarea {
-  flex: 1 1 var(--box-short);
-  min-width: 0;
+/* The confirm and Cancel of the box, side by side. */
+.cw-ask-acts {
+  display: flex;
+  gap: var(--space-8);
 }
 
 /* The window's tabs, over what it shows. */
