@@ -1450,11 +1450,38 @@ function ItemView({
     const q = after[at - own.length];
     if (q !== undefined) pickQuestion(q, option);
   };
+  // The architect's questions in the talk drawn that wait for an answer, each by the message that asks it, with the
+  // wait its answer ends, which its card carries, and the option the owner picked and has not sent, kept by the message
+  // and the version it answers, as a cell's question's pick is.
+  const itemWaits = new Map(
+    waitsOf(work).flatMap((w): [number, string][] => (w.ends.kind === 'itemAnswer' ? [[w.ends.message, w.key]] : [])),
+  );
+  const [itemPicks, setItemPicks] = useState<Record<string, number | null>>({});
+  const itemPickKey = (message: number, version: number) => `${message}/${version}`;
+  const itemToAnswer = talkShown.flatMap((m) =>
+    m.question !== undefined && m.question.answer === null && itemWaits.has(m.n)
+      // default: a question with no pick yet has none chosen.
+      ? [{ message: m.n, version: m.question.version, chosen: itemPicks[itemPickKey(m.n, m.question.version)] ?? null }]
+      : [],
+  );
+  // A press on an option of the architect's question picks it, and a press on the one picked lets it go.
+  const pickItemQuestion = (key: string, option: number) =>
+    setItemPicks((was) => ({ ...was, [key]: was[key] === option ? null : option }));
+  // An answer to the architect's question is sent, and the question read again, so that it shows as settled.
+  const answerTalkQuestion = async (what: Extract<Act, { kind: 'answerItemQuestion' }>) => {
+    await send(what);
+    // default: a question the window no longer holds is read again where its number places it.
+    const asked = cursor(talkNow.current?.messages.find((m) => m.words === undefined && m.n === what.message)) ?? what.message;
+    await refreshTalkQuestion(what.message, what.version, asked);
+  };
   // Every question picked is sent, from whichever card: each answer, one after another, as the option picked, counted
-  // from one, to the version of the work's question. Those not picked stay as they stand.
-  const answering = useSending(send);
+  // from one, to the version of the work's question or of the architect's. Those not picked stay as they stand.
+  const answering = useSending((what: Act) =>
+    what.kind === 'answerItemQuestion' ? answerTalkQuestion(what) : send(what),
+  );
   const [sentFrom, setSentFrom] = useState<string | null>(null);
   const picked = toAnswer.filter(answered);
+  const itemPicked = itemToAnswer.filter((q) => q.chosen !== null);
   const sendAnswers = async (from: string) => {
     setSentFrom(from);
     for (const q of picked) {
@@ -1468,10 +1495,20 @@ function ItemView({
       });
       if (!taken) return;
     }
+    for (const q of itemPicked) {
+      const taken = await answering.send({
+        kind: 'answerItemQuestion',
+        message: q.message,
+        version: q.version,
+        // default: only the questions picked are sent, so a choice is always there and 0 is never taken.
+        option: (q.chosen ?? 0) + 1,
+      });
+      if (!taken) return;
+    }
   };
   const answersToSend = {
-    picked: picked.length,
-    all: toAnswer.length,
+    picked: picked.length + itemPicked.length,
+    all: toAnswer.length + itemToAnswer.length,
     waiting: answering.waiting,
     refused: answering.refused,
     pressed: sentFrom,
@@ -1604,12 +1641,6 @@ function ItemView({
       (e: unknown) => setTalkFailed({ why: refusal(e), at: placeNow.current }),
     );
   };
-  const answerTalkQuestion = async (what: Extract<Act, { kind: 'answerItemQuestion' }>) => {
-    await send(what);
-    // default: a question the window no longer holds is read again where its number places it.
-    const asked = cursor(talkNow.current?.messages.find((m) => m.words === undefined && m.n === what.message)) ?? what.message;
-    await refreshTalkQuestion(what.message, what.version, asked);
-  };
   // An old reply retains its original block and version when marked.
   const talkPart = (
     <Talk
@@ -1642,14 +1673,15 @@ function ItemView({
       }}
       question={(m) => {
         if (m.question === undefined) return null;
-        const key = waitsOf(work).find((w) => w.ends.kind === 'itemAnswer' && w.ends.message === m.n)?.key;
+        const picks = itemPickKey(m.n, m.question.version);
         return (
           <ItemQuestionCard
             key={`${m.n}-${m.question.version}`}
-            message={m.n}
             question={m.question}
-            wait={key}
-            answer={answerTalkQuestion}
+            wait={itemWaits.get(m.n)}
+            // default: a question with no pick yet has none chosen.
+            chosen={itemPicks[picks] ?? null}
+            pick={(option) => pickItemQuestion(picks, option)}
             discuss={() => m.question !== undefined && quoteInto(m.question.ask, 'architect')}
           />
         );
@@ -2626,7 +2658,7 @@ function millisecondsOf(value: string): number {
 /// which takes it to Agents, answered or not; under its options, how many messages are about it, which brings the first
 /// into view. A question the engine's list names holds the work, at its cell or at the merge: on the
 /// red tint, framed in red, the look of every stop.
-function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, ownerWait, reason, failed }: {
+function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, ownerWait, reason }: {
   p: Choice;
   /// The cell it belongs to and the line that cell is on; none of a choice of the plan, which belongs to no cell.
   by?: { cell: string; line: string | null };
@@ -2638,9 +2670,10 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
   jump?: (at: number) => void;
   /// What its words draw at a pointer to another question: a link.
   links?: Pointers;
+  /// The wait of the architect's question it shows, which a press on Send answers; none of a cell's question, which
+  /// carries its own.
   ownerWait?: string;
   reason?: string;
-  failed?: string | null;
 }) {
   // A question the owner has answered opens folded, down to the first lines of what it asks; every other card, a stop
   // and a question that waits among them, opens whole. Answering one here leaves it open: what was just done stays in
@@ -2726,7 +2759,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
             <span />
           )}
           <NextStop at={stopKey} beside />
-          {stopKey !== undefined && p.asks !== undefined ? <SendAnswers at={stopKey} /> : null}
+          {stopKey !== undefined ? <SendAnswers at={stopKey} /> : null}
           {discuss !== undefined ? (
             <Button title={discussTitle} onClick={discuss}>
               {ITEM_WINDOW_WORDS.discuss}
@@ -2734,8 +2767,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
           ) : null}
         </div>
       ) : null}
-      {stopKey !== undefined && p.asks !== undefined ? <SendRefused at={stopKey} /> : null}
-      {failed != null ? <p className="failed small">{failed}</p> : null}
+      {stopKey !== undefined ? <SendRefused at={stopKey} /> : null}
       {!foot && <NextStop at={stopKey} />}
       {open ? (
         <FoldLine open says={FOLD_WORDS.fold} onTurn={turn} />
@@ -3138,21 +3170,23 @@ function Talk({ work, roles, reply, pointers, section, shut, onTurn, messages, c
   );
 }
 
-function ItemQuestionCard({ message, question, wait, answer, discuss }: {
-  message: number;
+/// A question the architect asked in the item's talk, answered as a cell's question is: a press on an option picks it,
+/// and the window's Send sends it with every other question picked. One that no wait names can no longer be answered.
+function ItemQuestionCard({ question, wait, chosen, pick, discuss }: {
   question: NonNullable<TalkMessage['question']>;
   wait?: string;
-  answer: (what: Extract<Act, { kind: 'answerItemQuestion' }>) => Promise<unknown>;
+  /// The option the owner picked and has not sent, counted from 0; none where none is picked.
+  chosen: number | null;
+  pick: (option: number) => void;
   discuss: () => void;
 }) {
-  const sending = useSending(answer);
   const confirmed = question.answer !== null;
   const choice: Choice = {
     kind: 'choice',
     question: question.ask,
     options: question.options.map(({ does, follows }) => ({ label: does, detail: follows })),
     recommended: question.recommends - 1,
-    chosen: question.answer === null ? null : question.answer - 1,
+    chosen: question.answer === null ? chosen : question.answer - 1,
     confirmed,
     holds: !confirmed && wait !== undefined,
   };
@@ -3161,10 +3195,7 @@ function ItemQuestionCard({ message, question, wait, answer, discuss }: {
       p={choice}
       ownerWait={confirmed ? undefined : wait}
       reason={question.why}
-      failed={sending.refused}
-      pick={confirmed || sending.waiting || wait === undefined ? undefined : (option) => {
-        void sending.send({ kind: 'answerItemQuestion', message, version: question.version, option: option + 1 });
-      }}
+      pick={confirmed || wait === undefined ? undefined : pick}
       discuss={discuss}
       discussTitle={QUOTE_WORDS.intoTalk}
       messages={[]}
