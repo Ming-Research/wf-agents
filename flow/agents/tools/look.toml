@@ -4,8 +4,8 @@
 # the page and the agent read the same. A view gives the moment it was worked out, writes a time as a moment with how
 # long ago it was, writes an item as `#n "title"`, and says what the engine does not know as not known.
 words = '''
-`look`: views of the items as the engine works them out now, as a list of at most ten views, such as
-  `[{"item": 721}, {"items": 0}]`, each an object that names one view:
+`look`: reads current item views. One request holds at most ten views. For example,
+  `{"tools":{"look":[[{"item":721},{"items":0}]]}}`. Each object in the inner list names one view:
   - `{"item": n}`: the item #n: its head, what its work does now, its talk, its card, its other blocks, what it
     depends on and what depends on it, its open questions, its course, its pull request and its latest runs. Talks and
     remarks are given of your own project's items only.

@@ -408,6 +408,106 @@ fn how_you_return_holds_each_fields_and_each_flow_tools_words() {
     }
 }
 
+#[test]
+fn the_system_prompt_says_how_many_requests_each_tool_takes_per_return() {
+    let (flow, mut agents) = (engineer(), beside());
+    agents.tools.get_mut("fork").expect("the fork tool is defined").requests = 6;
+    let declared = declaration(&agents);
+    let parts = system::parts(
+        &agents,
+        Some(&declared),
+        &flow,
+        cells(&flow, "engineer")[0],
+        project,
+        nothing_under,
+    )
+    .expect("the parts are made");
+    let prompt = sent(&parts, &agents);
+    let heading = "## What you may ask the engine for";
+    let (_, tools) = prompt.split_once(heading).expect("the tool instructions are sent");
+    let expected = format!(
+        "Maximum requests per return: `fork` 6, `query` {}, `run_tests` {}, `version` {}, `conversation` {}.",
+        agents.tools["query"].requests,
+        agents.tools["run_tests"].requests,
+        agents.tools["version"].requests,
+        agents.tools["conversation"].requests,
+    );
+    assert!(
+        tools.lines().any(|line| line == expected),
+        "expected {expected:?} below {heading}"
+    );
+}
+
+/// The architect's flow, compiled against what the engine has for it.
+fn architect() -> Compiled {
+    let source = flow::read(&root().join("architect")).expect("the architect's flow is read");
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
+    let has = Has {
+        sources: names(&[
+            "answer",
+            "answering",
+            "architects",
+            "happened",
+            "owner_waits",
+            "main",
+            "session",
+            "start",
+            "running",
+            "talks",
+            "tree",
+            "conversation",
+        ]),
+        acts: names(&["place", "adopt"]),
+        tools: names(&["act", "look", "query", "version", "conversation"]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the architect's flow compiles")
+}
+
+// What the architect's prompt says of the tools: the introduction in its words, one line of the limits of the tools the
+// flow names in its order, and a complete `look` example that is one request of two views, as the form holds a return
+// of `look`: a list of requests, each a list of at most ten views. Fails where the prompt lacks the limits line, says
+// the example as one list of views, or the example is not a return's `tools`.
+#[test]
+fn the_architects_prompt_says_each_tools_limit_and_gives_look_as_one_request_of_two_views() {
+    let (flow, agents) = (architect(), beside());
+    let declared = declaration(&agents);
+    let cell = cells(&flow, "project_architect")[0];
+    let parts =
+        system::parts(&agents, Some(&declared), &flow, cell, project, nothing_under).expect("the parts are made");
+    let prompt = sent(&parts, &agents);
+    let heading = "## What you may ask the engine for";
+    let (_, tools) = prompt.split_once(heading).expect("the tool instructions are sent");
+    let introduction = format!(
+        "\n\nEach `tools` field lists its tool's requests. Requests run together. The cell resumes with their results.\n\
+         Maximum requests per return: `look` {}, `act` {}, `query` {}, `version` {}, `conversation` {}.\n\n",
+        agents.tools["look"].requests,
+        agents.tools["act"].requests,
+        agents.tools["query"].requests,
+        agents.tools["version"].requests,
+        agents.tools["conversation"].requests,
+    );
+    assert!(tools.starts_with(&introduction), "{tools}");
+    let opening = "`look`: reads current item views. One request holds at most ten views. For example,";
+    let (_, after) = tools.split_once(opening).expect("look opens with its example");
+    let (example, _) = after
+        .trim_start()
+        .strip_prefix('`')
+        .and_then(|rest| rest.split_once('`'))
+        .expect("the example is in backquotes");
+    let returned: serde_json::Value = serde_json::from_str(example).expect("the example is a return");
+    let requests = returned["tools"]["look"]
+        .as_array()
+        .expect("look holds a list of requests");
+    assert_eq!(requests.len(), 1, "{example}");
+    assert!(requests.len() <= agents.tools["look"].requests, "{example}");
+    let views = requests[0].as_array().expect("a request is a list of views");
+    assert_eq!(
+        views,
+        &[serde_json::json!({"item": 721}), serde_json::json!({"items": 0})]
+    );
+}
+
 // A text the session names that the files read do not hold is a fault of what was given, said with its name, and is no
 // empty part of the prompt. The files are made to disagree by hand, since reading them gives each text the session names.
 // Fails where the missing text is taken as an empty one.

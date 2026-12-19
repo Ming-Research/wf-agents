@@ -2722,7 +2722,13 @@ pub struct Told {
     /// The fields the owner reads, in the order `owner_reads` names them.
     pub reads: Vec<String>,
     pub and: String,
-    /// What heads the tools and says how the kind of return that asks for them holds them, where the flow names any.
+    /// One tool's limit in the line of the limits `tools` holds: `{tool}`, `{requests}` how many requests one return may
+    /// ask of it.
+    pub limit: String,
+    /// What joins the limits.
+    pub limits_between: String,
+    /// What heads the tools and says how the kind of return that asks for them holds them, where the flow names any;
+    /// `{limits}` is each tool's limit as `limit` says it.
     pub tools: String,
 }
 

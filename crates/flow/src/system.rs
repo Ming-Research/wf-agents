@@ -525,7 +525,13 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
     // The tools of the flow's form, which every agent cell of it has.
     let tools = crate::form::tools(flow);
     if !tools.is_empty() {
-        put(ret.clone(), "\n\n", told.tools.trim_end());
+        let limits: Vec<String> = tools
+            .iter()
+            .filter_map(|name| agents.tools.get(*name).map(|tool| (name, tool)))
+            .map(|(name, tool)| (told.limit.replace("{tool}", name)).replace("{requests}", &tool.requests.to_string()))
+            .collect();
+        let limits = limits.join(&told.limits_between);
+        put(ret.clone(), "\n\n", &told.tools.trim_end().replace("{limits}", &limits));
         let mut first = true;
         for name in tools {
             match agents.tools.get(name) {

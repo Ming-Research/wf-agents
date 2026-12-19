@@ -392,7 +392,10 @@ view is made only for what the engine works out or what `query` cannot read, nev
 - Each tool's file says how many requests of it one return holds (`requests`): one of `act` and one of `look` by
   design, as one batch makes every act and one request of `look` holds ten views; 32 of `query` and 8 of `version`,
   above the most any return asked (`research/requests-per-return-measured.md`). The form of a return holds each tool's
-  list to it, and the engine sends back a return that asks more, saying how many.
+  list to it, and the engine sends back a return that asks more, saying how many. The agent is told the limits twice:
+  the line `Maximum requests per return:` of the tool introduction in its system prompt lists each tool's `requests`,
+  and the opening of `look` shows a return of one request of two views, `{"tools":{"look":[[{"item":721},{"items":0}]]}}`,
+  so that the number of requests and the number of views in one are not taken for each other.
   The `look`, `query` and `version` requests of a return run after its batch of `act`, and see what it made. A `look`
   request holds at most ten views.
 - What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
