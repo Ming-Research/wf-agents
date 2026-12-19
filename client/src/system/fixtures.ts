@@ -428,6 +428,13 @@ export function fixtureSettings(): SettingsPage {
   };
 }
 
+/// The settings page with the file's `owner` table alone and no project, for a test that looks at the accounts' rows and the
+/// bar at the foot: the rest of the page takes most of the time of drawing and typing in such a test and none of what it asserts.
+export function fixtureSettingsOfAccounts(): SettingsPage {
+  const page = fixtureSettings();
+  return { ...page, projects: [], tables: page.tables.filter((table) => table.name === 'owner') };
+}
+
 /// The settings with a second agents' program, `codex`, which reports no cost of its rounds: the file gives a model, the
 /// context to compact at and a model's prices for each level, and no account of it is among the fixture's accounts.
 export function fixtureSettingsWithCodex(): SettingsPage {

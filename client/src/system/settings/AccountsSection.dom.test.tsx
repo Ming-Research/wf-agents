@@ -5,7 +5,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AccountDone, AccountMove, AccountUsage, AccountsPage } from '../api';
-import { fixtureAccounts, fixtureSettings } from '../fixtures';
+import { fixtureAccounts, fixtureSettingsOfAccounts } from '../fixtures';
 import {
   DONE,
   accountBox,
@@ -159,7 +159,7 @@ describe("the Settings view's accounts", () => {
   // empty box clearing it, writes nothing into the file and reads the accounts again. Fails where typing sends
   // anything, where a wrong value can be saved, or where a save sends no ceiling, the wrong one, or writes the file.
   it('lists a ceiling typed in the bar as a change not saved, and Save gives it to the engine, an empty box clearing it', async () => {
-    const s = settingsSource();
+    const s = settingsSource(fixtureSettingsOfAccounts());
     const base = fixtureAccounts();
     const [work, ...others] = base.accounts;
     s.accounts = { ...base, accounts: [{ ...work, ceilings: [{ window: 'seven_day', percent: 90 }] }, ...others] };
@@ -222,7 +222,7 @@ describe("the Settings view's accounts", () => {
   // engine refuses stays in the draft, its refusal said in the bar. Fails where a ceiling is written into the file,
   // where the file's state holds back a save that does not write it, or where a ceiling typed or refused is lost.
   it('saves the ceilings with the keys of the file, keeps one typed through a reload and one refused, and says why', async () => {
-    const s = settingsSource({ ...fixtureSettings(), git: { committed: false } });
+    const s = settingsSource({ ...fixtureSettingsOfAccounts(), git: { committed: false } });
     s.answer = async () => {
       throw new Error('the store is read-only');
     };
@@ -242,7 +242,7 @@ describe("the Settings view's accounts", () => {
     ]);
     expect(box(again, 'home weekly ceiling in percent').value).toBe('80');
     // With the file committed, one Save writes the key into it and gives the engine the ceiling.
-    const s2 = settingsSource();
+    const s2 = settingsSource(fixtureSettingsOfAccounts());
     const page2 = draw(s2.source, s2.works);
     await settle();
     type(box(page2, 'home weekly ceiling in percent'), '75');
