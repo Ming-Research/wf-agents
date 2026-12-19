@@ -75,6 +75,25 @@ const weekOf = (a: Account): UsageWindow | undefined => a.usage.windows.find((w)
 /// Whether the service lets the account's calls through in the window with a warning: neither allowed nor refused.
 const warned = (w: UsageWindow): boolean => !w.allowed && !w.refused;
 
+/// Whether the program of the account says its usage, for the kind of credential the account has.
+function reports(page: AccountsPage, a: Account): boolean {
+  const facts = page.programs.find((p) => p.name === a.program);
+  // default: an account of a program no longer offered has no facts, and nothing says its program reports no usage, so
+  // its cell says the usage was not seen.
+  return facts === undefined ? true : a.login ? facts.usageByLogin : facts.usageByToken;
+}
+
+/// Why the usage of an account is not known, where its row says it was not seen and no failure says why: the reading of
+/// it names no week, the latest look under it heard nothing of its usage, or no look under it has ended since the
+/// engine started and no call under it has said its usage. None for any other row, which says what is known itself.
+function unknownWhy(a: Account, reported: boolean): string | null {
+  const notSeen = weekOf(a) === undefined && a.limited === null && !a.usage.looking && a.usage.failed === null;
+  if (!notSeen || !reported || a.usage.notRead !== null) return null;
+  if (a.usage.readAt !== null) return WORDS.weekNotNamed(a.name, clock(a.usage.readAt));
+  if (a.usage.lookedAt !== null) return WORDS.lookHeardNothing(a.name, clock(a.usage.lookedAt));
+  return WORDS.nothingSinceStart(a.name);
+}
+
 /// The accounts the agents run under, as the engine holds them, of every program, in a table: the button at its left
 /// (the one in use is marked and cannot be pressed; another is taken at once, with no question, even at its limit), its
 /// name, its program, how much of its week is used, its usage ceilings, each a box typed in and saved with the page,
@@ -84,10 +103,12 @@ const warned = (w: UsageWindow): boolean => !w.allowed && !w.refused;
 /// which the engine checks with that program before it keeps it; how to get a token is said in the words of the picked
 /// program, each command in them to copy; and where the program has accounts that are a login, the command that signs
 /// it in under the name typed, and a button that adds the account once it is signed in. The name box keeps what was
-/// typed through a reload; the token box keeps nothing. Under that, a fold that holds every account taken in the last
-/// seven days, who took it, and why the engine did, and the switch that lets the engine move to another account at a
-/// usage limit. As the view opens, the engine looks under the accounts it has not heard of lately; the view reads the
-/// accounts, again each time the engine says they changed, and gives them here with the draft.
+/// typed through a reload; the token box keeps nothing. Under the table too, for each account whose row says its usage
+/// was not seen, a line that says why. Under that, a fold that holds every account taken in the last seven days, who
+/// took it, and why the engine did, and the switch that lets the engine move to another account at a usage limit. As
+/// the view opens, the engine looks under the accounts it has not heard of lately, as it looks under every account as it
+/// starts; the view reads the accounts, again each time the engine says they changed, and gives them here with the
+/// draft.
 export function Accounts({ reading, drafts, problems, onCeiling }: {
   /// The accounts as the view read them, why its latest read failed, and how it reads them again.
   reading: { value: AccountsPage | null; failed: string | null; read: () => void };
@@ -358,6 +379,14 @@ export function Accounts({ reading, drafts, problems, onCeiling }: {
           {WORDS.signInAgain(s.name)} <Coded text={`\`${s.command}\``} />
         </p>
       ))}
+      {page.accounts.map((a) => {
+        const why = unknownWhy(a, reports(page, a));
+        return why === null ? null : (
+          <p key={`${a.name}:${a.added}`} className="muted small">
+            {why}
+          </p>
+        );
+      })}
       {lookRefused !== null && (
         <p className="failed small" role="alert">
           {WORDS.lookRefused(lookRefused)}
@@ -475,9 +504,7 @@ function AccountRow({ account: a, page, now, asking, busy, drafts, onUse, onOpen
   const left = a.lasts === null ? null : a.lasts - now;
   const ending = left !== null && left <= ENDING;
   const facts = page.programs.find((p) => p.name === a.program);
-  // default: an account of a program no longer offered has no facts, and nothing says its program reports no usage, so
-  // its cell says the usage was not seen.
-  const reported = facts === undefined ? true : a.login ? facts.usageByLogin : facts.usageByToken;
+  const reported = reports(page, a);
   const busyWhy = busy ? WORDS.busy : undefined;
   const mine = page.inUse === a.name;
   const limitedUntil = a.limited?.resets == null ? null : clock(a.limited.resets);

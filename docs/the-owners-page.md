@@ -180,7 +180,12 @@ and those of its look.
     A row with no reading has no time, and neither has one the service refused naming no window. A read that failed
     leaves the earlier share and its time, and says why in words on the row, as a look at it that failed does. A Codex
     account of an API key has no usage windows, and its row says it reports none; one of a login has them, and is said
-    not seen until they are read.
+    not seen until they are read. The engine looks under every account as it starts, since it keeps what it heard of
+    their usage in memory only, and the view asks for a look as it opens, under each account not heard of in the last
+    five minutes: a view left open while the engine starts again shows each account's usage once its look ends. Each
+    row that says its usage was not seen, with no failure to say why, has a line of its own under the table that says
+    why: the reading of it names no week, the latest look under it heard nothing of its usage, or no look under it has
+    ended since the engine started and no call under it has said its usage.
 
     The Ceiling column holds, for each window the account reports or has a ceiling for, a box with the percentage
     ceiling saved, or empty with "none" in it where none is set, and "%" after it; where an account has more than one

@@ -6,9 +6,10 @@
 //! added, and a look.
 //!
 //! A look is the check's short request under an account, with the program's own read of its usage where the program has
-//! one, taken when the owner opens the accounts, under each account
-//! whose usage was last heard of more than [`LOOK_AFTER_MS`] before, or never; all at once, none twice at a time, with
-//! none in use as well, that being when the owner chooses one. Each look that ends says whether it failed, and why.
+//! one, taken under each account whose usage was last heard of more than [`LOOK_AFTER_MS`] before, or never: as the
+//! engine starts, which is under every account, since what is kept here does not outlive the process; and when the
+//! owner opens the accounts. The looks are taken all at once, none twice at a time, with none in use as well, that
+//! being when the owner chooses one. Each look that ends says whether it failed, and why.
 //! Where the program says nothing of the usage in its stream, as Codex's does not, its own read is also made alone, with
 //! no short request, once a call has been made under the account and its usage was last heard of more than
 //! [`LOOK_AFTER_MS`] before ([`Usages::read_due`]): the usage changes as calls are made.
@@ -40,6 +41,7 @@ use crate::outage::LatestLimit;
 
 /// How long after an account's usage was last heard of a look is taken under it as the owner opens the accounts, in
 /// milliseconds: usage moves slowly, and a look costs a short request and, for some programs, a start more (judgment).
+/// A look the engine took as it started is one too, so an opening soon after a start takes none again.
 pub const LOOK_AFTER_MS: u64 = 5 * 60 * 1000;
 
 /// A window of an account's usage, as the service names it.

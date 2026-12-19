@@ -216,9 +216,10 @@ usage limit says, since the owner may have reset it, does not move on from it be
 until it reaches its limit again, after a restart too. A check that finds an account able to run ends the usage limit
 that account met before the check began, at once and for every work: every round begins, none goes first and none waits
 for it, and the Settings view and `wf-agents wait` say the limit no more. The look the engine takes under each account
-when the owner opens the Settings view is such a check, so an account whose usage the owner reset before the reset its
-record says is no longer held to it. A limit otherwise lapses once a round under the
-account comes back.
+is such a check, so an account whose usage the owner reset before the reset its record says is no longer held to it.
+The engine takes it under every account as it starts, since it keeps what it heard of the accounts' usage in memory
+only, and under each it has not heard of in five minutes when the owner opens the Settings view: one short request
+under each account at each start. A limit otherwise lapses once a round under the account comes back.
 
 In Settings, open Ceilings on an account to set or clear a percentage for each window the account reports.
 Reaching the ceiling holds new rounds under that account and lets rounds already under way finish. The same move
