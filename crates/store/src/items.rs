@@ -387,9 +387,7 @@ impl Item {
     /// The change that put it on hold, where it is on hold itself: the latest [`ItemChange::Hold`] made to it, which
     /// gives [`Item::hold`] its reason and says who put the hold on and when. None where it is not on hold itself.
     pub fn held(&self) -> Option<&Change> {
-        if self.hold.is_none() {
-            return None;
-        }
+        self.hold.as_ref()?;
         (self.changes.iter().rev()).find(|change| matches!(change.what, ItemChange::Hold(_)))
     }
 
