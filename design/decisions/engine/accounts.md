@@ -51,8 +51,6 @@ An account's usage is read from the program's stream and, for a Codex login, by 
 ### decision the-engine-looks-under-every-account-as-it-starts
 The engine looks under every account as it starts, and under each not heard of in five minutes as the Settings view opens, since it keeps what it heard of their usage in memory only.
 - replaced: A look taken only as the Settings view opens was on main; the owner changed it, because a view left open while the engine started again asked for none, so an account no call was made under stayed not seen.
-- rejected: an agent proposed that the Settings view ask for a look again each time the engine starts while it is open; the owner rejected it, because the engine would know an idle account's usage after a start only while a view is open, though the architect pins accounts by it.
-- rejected: an agent proposed keeping each account's latest reading across a restart, as a ceiling's is kept; the owner rejected it, because a kept reading is as old as the stop, and whether its refusals still stand rests on what was reported after it, which each account would then keep and restore.
 
 ### decision no-forecast-of-an-accounts-usage-running-out
 The engine works out no forecast of when an account's usage runs out, and the page shows and tells of none: the Settings view shows each account's share used and when it resets.
