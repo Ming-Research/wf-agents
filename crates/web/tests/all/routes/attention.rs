@@ -1039,6 +1039,47 @@ async fn a_question_in_a_talk_stands_since_it_was_asked_and_is_not_given_again_f
     assert_eq!(lines[0]["waits"].as_array().unwrap().len(), 1, "{changed}");
 }
 
+// A question a cell asks again in the same words and with the same options is the same thing to the overseer: from the
+// mark it was given with it is not given again, and it stands since the version that first asked it so; asked with
+// other options, it is given again, since that version. Fails where each version is a new thing, which gives the
+// overseer the same question at every round that asks it, or where a change of its options is not given.
+#[tokio::test(start_paused = true)]
+async fn a_question_a_cell_asks_again_alike_is_not_given_again_and_one_asked_with_other_options_is() {
+    let mut reordered = super::remarks::asked("scope", true);
+    if let engine::Question::Asked { options, .. } = &mut reordered {
+        options.reverse();
+    }
+    let same = || super::remarks::asked("scope", true);
+    let running = super::remarks::asking(vec![vec![same()], vec![same()], vec![reordered]]).await;
+    let router = &running.router;
+    pass(1000).await;
+    let first = get_json(router, "/api/v1/attention").await;
+    let lines = for_a_person(&first);
+    assert_eq!(lines.len(), 1, "{first}");
+    let since = lines[0]["since"].clone();
+    assert_eq!(lines[0]["waits"][0]["ends"]["version"], json!(1), "{first}");
+    super::remarks::speaks(router).await;
+    pass(1000).await;
+    let again = get_json(router, &format!("/api/v1/attention?since={}", mark(&first))).await;
+    assert_eq!(for_a_person(&again), Vec::<Value>::new(), "given again: {again}");
+    let whole = for_a_person(&get_json(router, "/api/v1/attention").await);
+    assert_eq!(
+        (&whole[0]["since"], &whole[0]["waits"][0]["ends"]["version"]),
+        (&since, &json!(2)),
+        "asked anew alike, since the first: {whole:?}"
+    );
+    super::remarks::speaks(router).await;
+    pass(1000).await;
+    let changed = get_json(router, &format!("/api/v1/attention?since={}", mark(&again))).await;
+    let lines = for_a_person(&changed);
+    assert_eq!(lines.len(), 1, "{changed}");
+    assert_eq!(lines[0]["waits"][0]["ends"]["version"], json!(3), "{changed}");
+    assert!(
+        lines[0]["since"].as_u64() > since.as_u64(),
+        "since the version with other options: {changed}"
+    );
+}
+
 // What the owner said in a talk stands as what a work waits on the owner for stands: after the lines of faults and before
 // those of a turn, among the lines of the same rank by since when. An item's talk begun before its work waited and
 // another's begun after stand either side of it. Fails where a talk's line stands before every line of a person's wait or

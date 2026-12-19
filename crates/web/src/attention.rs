@@ -25,10 +25,13 @@
 //! Everything else stands until it is handled. A thing is given when the mark does not hold its fingerprint: a hash of
 //! what the architect acts on in it ([`Line::fingerprint`]), so that a thing is given once as it comes, again where
 //! what it says changed, and again where it went away, an answer was made without it, and it came back; and never again
-//! for the passing of time or for the engine's own progress in it. The mark holds the fingerprint of each thing that
-//! stood at the read it was given at. With no mark, everything that stands is given, most pressing first. Each line
-//! says since when it has stood: a thing that stands once some time has passed, as a turn held too long, came to stand
-//! when that time had passed, and says since when what it is about began.
+//! for the passing of time or for the engine's own progress in it, a round of its work or a start of the engine among
+//! that. A question put to the owner is the same thing while it asks the same in the same words and with the same
+//! options, asked again in a new version or a new message of the talk or not, and says since it was first asked so. The
+//! mark holds the fingerprint of each thing that stood at the read it was given at. With no mark, everything that
+//! stands is given, most pressing first. Each line says since when it has stood: a thing that stands once some time has
+//! passed, as a turn held too long, came to stand when that time had passed, and says since when what it is about
+//! began.
 //!
 //! `since` is the mark the last answer gave; with none, what stands is given, the works that ended being taken as
 //! read. `wait` is how many seconds at most the request is held open while there is nothing: it is answered as soon as
@@ -198,15 +201,20 @@ pub enum Line {
         blocks: Vec<String>,
         behind: Vec<Behind>,
     },
-    /// The work waits on the owner, for each of these, as the page counts them: since it came to as its records read
-    /// it, else since the wait every work shares began where it waits in that, else since the last thing that happened
-    /// to it; where a question in the item's talk is among them, since the earliest of these and of when the question
-    /// was asked, as it holds no round of the work.
+    /// The work waits on the owner, for each of these, as the page counts them, since the earliest of them began
+    /// (`began`).
     ForAPerson {
         of: Of,
         since: u64,
         now: Now,
         waits: Vec<Wait>,
+        /// When each of the waits began, by its key: a question, of a cell or in the item's talk, when it was first
+        /// asked as it is asked now ([`work::Work::asked_alike_since`], [`work::talk::asked_alike_since`]); any other
+        /// since the work came to wait on the owner as its records read it, else since the wait every work shares
+        /// began where it waits in that, else since the last thing that happened to it. It tells the waits apart in
+        /// the line's fingerprint, and is not sent: the line says since the earliest.
+        #[serde(skip)]
+        began: Vec<Began>,
     },
     /// The project's turn to check and merge is held by this work, whose round or call has been under way since this
     /// time, as it does now, while these works wait for the turn.
@@ -235,7 +243,8 @@ pub enum Line {
         behind: Option<Of>,
         now: Now,
     },
-    /// The owner may answer these questions of the work ahead, as the page counts them, since the oldest was asked.
+    /// The owner may answer these questions of the work ahead, as the page counts them, since the oldest was first
+    /// asked as it is asked now.
     Ahead { of: Of, since: u64, questions: Vec<Asked> },
     /// These items stand at a root, with no parent of their own project, and are on no flow whose items stand at one
     /// ([`driver::parentless`]): of an item that has not ended, no item of its project that depends on it has not
@@ -305,11 +314,18 @@ pub struct Rooted {
     pub since: u64,
 }
 
-/// A question the owner may answer ahead: its name, and when its latest version was asked.
+/// A question the owner may answer ahead: its name, and when it was first asked as it is asked now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Asked {
     pub name: String,
+    pub since: u64,
+}
+
+/// When a wait on the owner began, by its key among the work's waits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Began {
+    pub key: String,
     pub since: u64,
 }
 
@@ -585,11 +601,18 @@ impl Line {
     /// What tells this thing as it stands now from what it was: its identity ([`Line::key`]), since when it stands, and
     /// what the architect acts on in it. What the engine's own progress changes while the thing stays what it is is
     /// left out: how many checks of an outage were taken, when the next one is due and why a round failed, a work's
-    /// state and its words, a title, an address, and the works that wait for a thing that stands, which come and go
-    /// while it stands as it was. A new kind of line must say here what it takes.
+    /// state and its words, a title, an address, the works that wait for a thing that stands, which come and go
+    /// while it stands as it was, and the version or message a question stands in, which an asking again in the same
+    /// words moves. A new kind of line must say here what it takes.
     pub fn fingerprint(&self) -> u32 {
+        let since = match self {
+            // A work whose state cannot be worked out says since the last thing that happened to it, which every step
+            // of the engine moves, a start of the engine among them: what is to be done about it is the work alone.
+            Line::Broken { .. } => 0,
+            _ => self.since(),
+        };
         let mut hash = Hash::new();
-        let hash = hash.num(u64::from(self.key())).num(self.since());
+        let hash = hash.num(u64::from(self.key())).num(since);
         match self {
             Line::Agents { outage, .. } => {
                 hash.kind(&outage.service).kind(&outage.failure).num(outage.work);
@@ -659,14 +682,30 @@ impl Line {
                 }
                 hash.num(u64::from(behind.is_empty()));
             }
-            Line::ForAPerson { waits, .. } => {
-                hash.num(waits.len() as u64);
-                for wait in waits {
-                    hash.text(&wait.key);
-                    hash.kind(&wait.ends);
-                    if let Some(project) = &wait.architect {
-                        hash.text(project);
-                    }
+            // Each wait by what the owner is to do and since it began: a question by what it asks, since it was first
+            // asked so, and not by its version or the message it stands in; any other by its key and what ends it.
+            // Waits alike, as a question asked again in the same words while the first stands, are one.
+            Line::ForAPerson { waits, began, .. } => {
+                let mut each: Vec<u32> = (waits.iter())
+                    .map(|wait| {
+                        let since = began
+                            .iter()
+                            .find(|began| began.key == wait.key)
+                            .map(|began| began.since);
+                        let mut one = Hash::new();
+                        match &wait.ends {
+                            Ends::Answer { question, .. } => one.num(0).text(question).text(&wait.why),
+                            Ends::ItemAnswer { .. } => one.num(1).text(&wait.why),
+                            ends => one.num(2).text(&wait.key).kind(ends),
+                        };
+                        one.option_num(since).option(wait.architect.as_deref()).finish()
+                    })
+                    .collect();
+                each.sort_unstable();
+                each.dedup();
+                hash.num(each.len() as u64);
+                for one in each {
+                    hash.num(u64::from(one));
                 }
             }
             Line::Turn { project, holder, .. } => {
@@ -1085,20 +1124,29 @@ pub(crate) fn gather(
         // default: a work with no activity yet was last active when it was added.
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
-            let base = (owner_since.get(&work).copied())
-                .or_else(|| shared_since.filter(|_| s.waits.iter().any(|wait| wait.key == driver::owner::AGENTS)));
-            // A question in the item's talk holds no round of the work, so its time is its own: since it was asked.
-            let since = [base, asked_in_talk(driver, item)?]
-                .into_iter()
-                .flatten()
-                .min()
+            let waited = (owner_since.get(&work).copied())
+                .or_else(|| shared_since.filter(|_| s.waits.iter().any(|wait| wait.key == driver::owner::AGENTS)))
                 // default: a work waiting for nothing in particular has waited since its last activity.
                 .unwrap_or(last);
+            // A question, of a cell or in the item's talk, began as it was first asked as it is asked now, which no
+            // round of the work moves; any other wait as the work came to wait on the owner.
+            let kept = kept_of(driver, item)?;
+            let began = (s.waits.iter())
+                .map(|wait| {
+                    Ok(Began {
+                        key: wait.key.clone(),
+                        // default: a wait that is no question began as the work came to wait on the owner.
+                        since: first_asked(&kept, wait)?.unwrap_or(waited.0),
+                    })
+                })
+                .collect::<Result<Vec<Began>, Failed>>()?;
             let line = Line::ForAPerson {
                 of: of_item(item),
-                since: since.0,
+                // default: a work with waits has a time each began at; the least of none is when it came to wait.
+                since: began.iter().map(|began| began.since).min().unwrap_or(waited.0),
                 now: s.now.clone(),
                 waits: s.waits.clone(),
+                began,
             };
             things.push(thing(line, 2, work));
         }
@@ -1343,27 +1391,6 @@ fn questions(driver: &Driver, item: &Item) -> Result<Vec<(QuestionPage, u64)>, F
         .collect()
 }
 
-/// Since when the item's oldest question in its talk that waits for the owner has been asked, as the records place it;
-/// none where it has none.
-fn asked_in_talk(driver: &Driver, item: &Item) -> Result<Option<Time>, Failed> {
-    let mut asked = Vec::new();
-    for wait in &item.work.waits {
-        let Ends::ItemAnswer { message, place, .. } = &wait.ends else {
-            continue;
-        };
-        let kept = kept_of(driver, item)?;
-        let time = place.and_then(|place| kept.work.time_of(decide::Seq(place)));
-        let Some(time) = time else {
-            let work = kept.head.number;
-            return Err(Failed::Broken(Broken(format!(
-                "{work} has no time its question {message} in the talk was asked at"
-            ))));
-        };
-        asked.push(time);
-    }
-    Ok(asked.into_iter().min())
-}
-
 /// The item's work, as the driver holds it.
 fn kept_of<'a>(driver: &'a Driver, item: &Item) -> Result<driver::Kept<'a>, Failed> {
     let work = WorkNumber(item.work.number);
@@ -1371,12 +1398,49 @@ fn kept_of<'a>(driver: &'a Driver, item: &Item) -> Result<driver::Kept<'a>, Fail
 }
 
 /// The questions of the item's work the owner may answer ahead, as the page counts them ([`QuestionPage::ahead`]),
-/// each with when its latest version was asked.
+/// each with when it was first asked as it is asked now ([`work::Work::asked_alike_since`]), else when its latest
+/// version was.
 fn ahead(driver: &Driver, item: &Item) -> Result<Vec<Asked>, Failed> {
+    let kept = kept_of(driver, item)?;
+    let first = |name: &str| {
+        let version = kept.work.asked_alike_since(name)?;
+        kept.work.time_of(version.at).map(|at| at.0)
+    };
     Ok((questions(driver, item)?.into_iter())
         .filter(|(q, _)| q.is_ahead(&item.work.waits))
-        .map(|(q, since)| Asked { name: q.name, since })
+        .map(|(q, latest)| Asked {
+            // default: a question whose versions the records do not place in time is said since its latest version.
+            since: first(&q.name).unwrap_or(latest),
+            name: q.name,
+        })
         .collect())
+}
+
+/// When the question a wait on the owner waits for an answer to was first asked as it is asked now: of a cell's
+/// question, at the version from which it has asked so ([`work::Work::asked_alike_since`]); of one in the item's talk,
+/// at the message ([`work::talk::asked_alike_since`]). None of a wait that is no question; a question the records do
+/// not place in time cannot be shown.
+fn first_asked(kept: &driver::Kept<'_>, wait: &Wait) -> Result<Option<u64>, Failed> {
+    let number = kept.head.number;
+    let at = match &wait.ends {
+        Ends::Answer { question, .. } => kept.work.asked_alike_since(question).map(|version| version.at),
+        Ends::ItemAnswer { message, .. } => work::talk::asked_alike_since(kept.work, *message).map(|talked| talked.at),
+        Ends::GoOn { .. }
+        | Ends::LetGo { .. }
+        | Ends::ReleaseExchange { .. }
+        | Ends::Write { .. }
+        | Ends::Resume { .. }
+        | Ends::Outside { .. } => return Ok(None),
+    };
+    match at.and_then(|at| kept.work.time_of(at)) {
+        Some(at) => Ok(Some(at.0)),
+        None => Err(Failed::Broken(Broken(match &wait.ends {
+            Ends::ItemAnswer { message, .. } => {
+                format!("{number} has no time its question {message} in the talk was asked at")
+            }
+            _ => format!("{number} has no time its question {} was asked at", wait.key),
+        }))),
+    }
 }
 
 /// The questions of the item's work the owner may answer, now or ahead, whose latest version has no remark of the
@@ -2530,12 +2594,46 @@ mod tests {
             of: of(3, title),
             since: 100,
             now,
-            waits: vec![Wait {
-                key: "question".to_string(),
-                why: why.to_string(),
-                ends,
-                architect: None,
-            }],
+            waits: vec![wait("question", why, ends)],
+            began: vec![began("question", 100)],
+        }
+    }
+
+    /// A wait on the owner of this key, for this reason, which this ends.
+    fn wait(key: &str, why: &str, ends: Ends) -> Wait {
+        Wait {
+            key: key.to_string(),
+            why: why.to_string(),
+            ends,
+            architect: None,
+        }
+    }
+
+    /// When the wait of this key began.
+    fn began(key: &str, since: u64) -> Began {
+        Began {
+            key: key.to_string(),
+            since,
+        }
+    }
+
+    /// The line of a work that waits on the owner for these, each since the time given.
+    fn waits_for(waits: &[(Wait, u64)]) -> Line {
+        Line::ForAPerson {
+            of: of(3, "Greet"),
+            since: waits.iter().map(|(_, since)| *since).min().unwrap_or(0),
+            now: merged(1),
+            waits: waits.iter().map(|(wait, _)| wait.clone()).collect(),
+            began: waits.iter().map(|(wait, since)| began(&wait.key, *since)).collect(),
+        }
+    }
+
+    /// A question in the item's talk, at this message, place and whether it starts the item.
+    fn in_talk(message: u64, starts: bool) -> Ends {
+        Ends::ItemAnswer {
+            message,
+            starts,
+            place: Some(message * 10),
         }
     }
 
@@ -2550,9 +2648,9 @@ mod tests {
     /// Each kind of line, as it stands, as it is where only what the architect does not act on differs (none where
     /// every field of the kind is acted on), and as it is where what the architect acts on differs.
     fn each_kind() -> Vec<(&'static str, Line, Option<Line>, Line)> {
-        let answer_to = |name: &str| Ends::Answer {
+        let answer_to = |name: &str, version: u64| Ends::Answer {
             question: name.to_string(),
-            version: Some(1),
+            version: Some(version),
         };
         vec![
             (
@@ -2658,14 +2756,15 @@ mod tests {
                     since: 100,
                     now: Now::Broken { words: "a".to_string() },
                 },
+                // Its time is that of the last thing that happened to the work, which a start of the engine moves.
                 Some(Line::Broken {
                     of: of(3, "Greeted"),
-                    since: 100,
+                    since: 101,
                     now: Now::Broken { words: "b".to_string() },
                 }),
                 Line::Broken {
-                    of: of(3, "Greet"),
-                    since: 101,
+                    of: of(4, "Greet"),
+                    since: 100,
                     now: Now::Broken { words: "a".to_string() },
                 },
             ),
@@ -2689,9 +2788,9 @@ mod tests {
             ),
             (
                 "for a person",
-                waiting("a", answer_to("q"), "Greet", merged(1)),
-                Some(waiting("b", answer_to("q"), "Greeted", merged(2))),
-                waiting("a", answer_to("r"), "Greet", merged(1)),
+                waiting("a", answer_to("q", 1), "Greet", merged(1)),
+                Some(waiting("a", answer_to("q", 2), "Greeted", merged(2))),
+                waiting("b", answer_to("q", 1), "Greet", merged(1)),
             ),
             (
                 "turn",
@@ -2970,6 +3069,71 @@ mod tests {
         let none = step(Vec::new());
         assert_eq!(two.fingerprint(), one.fingerprint(), "one of two merged");
         assert_ne!(one.fingerprint(), none.fingerprint(), "the last merged");
+    }
+
+    // A question put to the owner is what the owner is to answer, whatever version or message of the talk it stands in:
+    // asked again in the same words while the first stands, in a new message beside it or as a new version of its
+    // cell's question, it is the same thing, and since it was first asked; asked in other words, or since a later time,
+    // which an asking with other options or after an answer gives it, it is new. Fails where the version, the message
+    // or its place is what tells it, which gives the overseer the same question at every asking, and where its words or
+    // its time are left out, which hides a question asked anew.
+    #[test]
+    fn a_question_asked_again_in_the_same_words_is_the_same_thing_and_one_asked_otherwise_is_new() {
+        let ask = "Which case should we study?";
+        let talk = waits_for(&[(wait("item-question-1", ask, in_talk(1, false)), 100)]);
+        let again = waits_for(&[
+            (wait("item-question-1", ask, in_talk(1, false)), 100),
+            (wait("item-question-2", ask, in_talk(2, false)), 100),
+        ]);
+        assert_eq!(talk.fingerprint(), again.fingerprint(), "asked again in the same words");
+        let reworded = waits_for(&[
+            (wait("item-question-1", ask, in_talk(1, false)), 100),
+            (wait("item-question-2", "Which case first?", in_talk(2, false)), 200),
+        ]);
+        assert_ne!(talk.fingerprint(), reworded.fingerprint(), "asked in other words");
+        let later = waits_for(&[(wait("item-question-2", ask, in_talk(2, false)), 200)]);
+        assert_ne!(talk.fingerprint(), later.fingerprint(), "asked since a later time");
+        let cell = |version: u64, since: u64| {
+            let ends = Ends::Answer {
+                question: "scope".to_string(),
+                version: Some(version),
+            };
+            waits_for(&[(wait("answer-scope", ask, ends), since)])
+        };
+        assert_eq!(
+            cell(1, 100).fingerprint(),
+            cell(3, 100).fingerprint(),
+            "a new version alike"
+        );
+        assert_ne!(
+            cell(1, 100).fingerprint(),
+            cell(3, 300).fingerprint(),
+            "a version asked anew"
+        );
+        assert_ne!(
+            cell(1, 100).fingerprint(),
+            talk.fingerprint(),
+            "a cell's question and the talk's"
+        );
+    }
+
+    // A wait on the owner that is no question, as a cell at its limit, is told by its key, what ends it and since it
+    // began, and not by the words of why, which carry counts the engine moves; beside a question that has stood longer,
+    // it is new where it began again. Fails where the earliest time of the line is all that tells its waits apart.
+    #[test]
+    fn a_wait_that_is_no_question_is_told_by_its_key_and_since_it_began() {
+        let limit = |why: &str| {
+            let ends = Ends::LetGo {
+                cell: "plan".to_string(),
+            };
+            wait("limit", why, ends)
+        };
+        let question = wait("item-question-1", "Which case?", in_talk(1, true));
+        let one = waits_for(&[(question.clone(), 100), (limit("3 runs"), 300)]);
+        let counted = waits_for(&[(question.clone(), 100), (limit("4 runs"), 300)]);
+        assert_eq!(one.fingerprint(), counted.fingerprint(), "the words of why");
+        let anew = waits_for(&[(question, 100), (limit("3 runs"), 400)]);
+        assert_ne!(one.fingerprint(), anew.fingerprint(), "the limit came again");
     }
 
     // An outage that stands while the engine takes one more check of the outside, which moves the time of the check,

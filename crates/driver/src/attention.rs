@@ -4,9 +4,10 @@
 //! ended, merged or cancelled; it waits on the owner, for what the one definition of that names ([`crate::owner`]), the
 //! engine's pause among it, and a work that ended and could not let go of what it held, which the engine paused saying
 //! why; it is stalled, no cell able to write what it waits for; it waits for items none of which is going on; it waits
-//! for the overseer to write what ends a step, with the items it still waits for as well; its item is on hold; or its
-//! records cannot be those of a work. A work going on from one cell to the next is nothing for the planner, and neither
-//! is one outside the running scope. One line is about no work: the wait every work shares, while no agent's round
+//! for the overseer to write what ends a step, with the items it still waits for as well; or its records cannot be
+//! those of a work. A work going on from one cell to the next is nothing for the planner, and neither is one outside
+//! the running scope, nor one its item's hold holds back, whatever else it waits for but the owner: the hold is the
+//! choice of whoever keeps the items. One line is about no work: the wait every work shares, while no agent's round
 //! begins; a work whose round it holds is going on. A wait for a slot is going on. Another line is about no work
 //! either: the main branch of a project is red on a test ([`crate::red_main`]) or on a nightly workflow
 //! ([`crate::nightly`]), since the red began; a red that comes back after main moved on, with no test having passed on
@@ -382,6 +383,17 @@ impl Standing {
                 if let Some(value) = decide::stopped_before(&kept.flow.flow, records, run, before) =>
             {
                 held_back(&value)
+            }
+            // A work its item's hold holds back stands on hold while it waits for the items or the overseer as well:
+            // the walk reaches what it waits for before the hold, which holds its rounds alone, and a held work
+            // standing still is what its hold means, no stall and no step to do. One outside the running scope still
+            // waits so.
+            Decision::Wait { on, .. }
+                if (waits_for_the_overseer(&on) || (!on.is_empty() && on.iter().all(on_items)))
+                    && decide::stop_value_before(&kept.flow.flow, records, before).as_deref()
+                        == Some(crate::ON_HOLD) =>
+            {
+                Standing::OnHold
             }
             // What waits for the overseer, whatever else it waits for, is the overseer's, which the page says of it as
             // well (`waits_for_the_overseer`); what waits for items alone is read as waiting for items, so that the

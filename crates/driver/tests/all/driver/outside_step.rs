@@ -7,6 +7,7 @@ use driver::attention::Heed;
 use driver::owner::{Ends, Waiting};
 use driver::{DEPENDENCIES, MERGED};
 use engine::Refused;
+use store::ItemChange;
 
 use super::*;
 
@@ -180,6 +181,28 @@ fn a_step_behind_an_item_outside_the_running_scope_is_told_to_the_overseer_with_
             items: vec![a],
         }]
     );
+}
+
+// A step whose item is on hold, by its own hold or by the holds of every item that depends on it, is no step for the
+// overseer to do while the hold stands, whatever else it waits for, and is told again once the hold is lifted. Fails
+// where the overseer is told of a held step, which it would do against the hold.
+#[test]
+fn a_step_on_hold_is_no_line_for_the_overseer_until_its_hold_is_lifted() {
+    let mut h = harness();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (step, w) = h.add(new_item("step", &[a], "outside"));
+    h.let_on(wa);
+    h.let_on(w);
+    let told = vec![Heed::ForTheOverseer {
+        work: w,
+        blocks: vec!["outside_step".to_string()],
+        items: vec![a],
+    }];
+    assert_eq!(heeds(&h, w), told);
+    assert!(h.change(step, ItemChange::Hold(Some("Not yet.".to_string()))).0);
+    assert_eq!(heeds(&h, w), vec![], "the step is held");
+    assert!(h.change(step, ItemChange::Hold(None)).0);
+    assert_eq!(heeds(&h, w), told, "the hold is lifted");
 }
 
 // The rule that gives the overseer a step is the page's reading of what the work waits for, taken of the whole list: any

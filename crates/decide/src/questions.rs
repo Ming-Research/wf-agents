@@ -157,6 +157,39 @@ pub fn question<'a>(records: &'a Records, name: &str, before: Option<Seq>) -> Op
     })
 }
 
+/// The version of the question of this name from which it has asked what its latest version asks: back from the latest,
+/// the earliest of the versions before it that each asks as the one after it does (`alike`, which reads what a version
+/// asks), with none of them withdrawn or answered; the latest where the one before it is not such. A version answered
+/// or withdrawn ends the walk, for a question asked again after either asks the owner anew. None where it was never
+/// asked. Read through the index kept of the records, of this question's entries alone.
+pub fn asked_alike_since<'a>(
+    records: &'a Records,
+    name: &str,
+    alike: impl Fn(&Questioned, &Questioned) -> bool,
+) -> Option<&'a Questioned> {
+    records.with_index(|index, _, _| {
+        let entries = index.question_of(name)?;
+        crate::index::count_entries((entries.versions.len() + entries.answers.len()) as u64);
+        let latest = records.questions.at(entries.latest);
+        let answered: BTreeSet<Seq> = (entries.answers.iter())
+            .map(|&i| records.answers.at(i).version)
+            .collect();
+        let mut versions: Vec<&Questioned> = (entries.versions.iter())
+            .map(|&i| records.questions.at(i))
+            .filter(|version| version.at < latest.at)
+            .collect();
+        versions.sort_by_key(|version| version.at);
+        let mut first = latest;
+        for version in versions.into_iter().rev() {
+            if version.withdrawn || answered.contains(&version.at) || !alike(version, first) {
+                break;
+            }
+            first = version;
+        }
+        Some(first)
+    })
+}
+
 /// The questions of the work, as they stood before the place `before`, that stood unanswered then, or whose latest
 /// version had an answer at the place `since` or after it: what a cell given its questions as those open and newly
 /// answered is given of them (`open_and_newly_answered`), `since` being the version of them the cell last worked from.

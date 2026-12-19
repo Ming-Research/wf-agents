@@ -850,10 +850,11 @@ owner on the page. D2 ends the work once the items it depends on have merged and
 only where `outside_step` is `owner`, and waits for `owner_done`, which the owner's count reads as any block the owner
 writes. `wf-agents wait` gives the overseer a line for each work that waits for `outside_step`, whatever else it waits
 for: with the items it still waits for and where each stands, and with none once they have merged, which is when the
-step is the overseer's to do. The engine takes a person's write of a block whose source is the
-overseer, and the architect's `act` refuses it (`OutOfReach::NotYours`, its words `not_yours` in `act.toml`). A cell that
-ends the work may have a condition where a later cell that ends it has none: the work always has a last such cell that
-runs.
+step is the overseer's to do. A step whose item is on hold, by its own hold or by the holds of every item that depends
+on it, has no line until the hold is lifted: the hold says the step is not to be done yet. The engine takes a person's
+write of a block whose source is the overseer, and the architect's `act` refuses it (`OutOfReach::NotYours`, its words
+`not_yours` in `act.toml`). A cell that ends the work may have a condition where a later cell that ends it has none: the
+work always has a last such cell that runs.
 
 When a work needs changes installed in the running engine, it depends on an outside item for the installation and
 restart. In one batch the architect puts the required changes under the restart item and arranges the direct and main

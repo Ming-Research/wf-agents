@@ -385,6 +385,37 @@ fn a_work_waiting_for_an_item_that_waits_in_turn_for_one_on_hold_is_a_line_too()
     );
 }
 
+// A work its item's hold holds back, by its own hold or by the holds of every item that depends on it, that waits for
+// the items it depends on stands as its hold means it to: it is no line, and a work that is not held and waits for it
+// says that it is on hold. Here b is held, and a with it, as b alone depends on a; c, over b, is not. Fails where the
+// held work waiting for a held item is given as one waiting for items none of which is going on, or where the work over
+// it says it waits in turn for items rather than that it is on hold.
+#[test]
+fn a_work_on_hold_waiting_for_items_is_no_line_and_one_waiting_for_it_says_it_is_on_hold() {
+    let mut h = H::new();
+    let (a, _) = h.add(new_item("a", &[], "short"));
+    let (b, wb) = h.add(new_item("b", &[a], "short"));
+    let (_, wc) = h.add(new_item("c", &[b], "judged"));
+    hold(&mut h, b);
+    h.let_on(wb);
+    h.let_on(wc);
+    assert_eq!(
+        h.decision(wb),
+        waits_for_dependencies("draft"),
+        "the walk reaches the items first"
+    );
+    assert_eq!(
+        heeds(&since(&h, None)),
+        vec![Heed::ItemsNotGoingOn {
+            work: wc,
+            items: vec![NotGoingOn {
+                item: b,
+                why: Stuck::OnHold
+            }],
+        }]
+    );
+}
+
 #[test]
 fn an_item_cancelled_lets_the_work_waiting_for_it_go_on_and_is_a_line_as_it_ends() {
     let mut h = H::new();

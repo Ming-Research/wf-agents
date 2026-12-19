@@ -1117,6 +1117,19 @@ impl Work {
             _ => None,
         })
     }
+
+    /// The version of the question of this name from which it has asked what it asks now, in the same words and with
+    /// the same options, no version since having been answered or withdrawn ([`decide::questions::asked_alike_since`]):
+    /// where it was first asked as it is asked now. None where it was never asked.
+    pub fn asked_alike_since(&self, name: &str) -> Option<&decide::Questioned> {
+        let asks = |version: &decide::Questioned| match self.question(version) {
+            Some(Question::Asked { ask, options, .. }) => Some((ask, options)),
+            _ => None,
+        };
+        decide::questions::asked_alike_since(&self.records, name, |one, other| {
+            asks(one).is_some_and(|asked| asks(other) == Some(asked))
+        })
+    }
 }
 
 /// A question a return asks the owner, or withdraws, under its name.
