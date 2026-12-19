@@ -23,9 +23,10 @@ The check before a merge runs again by name, twice, each test new to the project
 - replaced: Judging no single test's time before the merge was on main; the owner changed it, because the tests' time rose 66% in a week, and four of the works that added the most had nothing before the merge to stop them (data: `research/new-tests-over-the-line-measured.md`).
 - rejected: an agent proposed failing a new test on one reading over the limit; the owner rejected it, because a reading swings to 4 to 7 times the test's median, so 5.6 of 52 merges would be sent back on the swing alone, against 1.2 with three (data: `research/new-tests-over-the-line-measured.md`).
 
-### decision a-test-mains-head-has-is-not-new-to-a-work
-A test is new to a work where no merged check has it and main's head does not, as a reading or the check's run there shows; one main's head has neither fails nor holds the work.
-- replaced: Taking for new every test no merged check had, and holding the work where it was over the limit on main's head too, was on main; the owner changed it, because a pull request merged outside the engine added tests of 250 to 535 ms, and the check then held the works that did not add them.
+### decision a-test-slow-on-mains-head-too-does-not-hold-a-work
+A new test over the limit on a work's commit and on main's head too, as a reading or the check's run there shows, neither fails nor holds the work; one within the limit there still fails it.
+- replaced: Holding the work where a new test was over the limit on main's head too was on main; the owner changed it, because a pull request merged outside the engine added tests of 250 to 535 ms, and the check then held the works that did not add them.
+- rejected: an agent proposed taking every test main's head has as known, whatever it took there; the owner rejected it, because a test within the limit on main's head and over it on the work's commit is one the work made slow, which must still fail it.
 
 ### decision a-pull-request-is-held-to-the-limit-of-a-new-test-by-its-full-run
 A pull request's run of the full workflow fails where a test its base's sources do not hold passed and took longer than the declared limit, in that run's one reading.

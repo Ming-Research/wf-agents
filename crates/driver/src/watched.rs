@@ -82,8 +82,11 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 
 /// The texts the engine fills for an entry of [`HAPPENED`], which its block gives in its `writes`: one for each kind of
 /// thing that happened, and the words they are made of. In each, `{item}` is an item by its number and title.
-/// - `main_red`: main of the project went red, `{failing}` the tests, checks and full workflows that fail on its head;
-///   `main_green`: no test, check or full workflow of its checks fails on its head any more.
+/// - `main_red`: main of the project went red, `{failing}` the tests, checks and full workflows that are red on its head,
+///   each as `red_failed` says one that failed (`{name}`), and as `red_over_limit` says a test that passed and took
+///   longer than the project's limit for one test (`{name}`, `{limit}` and `{millis}` what it took, in milliseconds),
+///   or `red_over_a_limit` where the engine read no limit; `main_green`: no test, check or full workflow of its checks
+///   fails on its head any more.
 /// - `nightly_failed`: the nightly workflow `{workflow}` failed on main, in the run `{run}`; `nightly_not_run`: it has
 ///   not run as it usually does, saying `{why}`; `nightly_unreadable`: GitHub refused to give its runs, saying `{why}`.
 /// - `ended`: the item's work ended as the cell `{cell}` that ends it finished.
@@ -107,8 +110,11 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 ///   words of the reason they gave, after the sentence, where they gave one; `between`, between two items or names.
 /// - `not_found`: what stands in place of a part of an entry the records do not give, the entry being written all the
 ///   same.
-pub const HAPPENED_WORDS: [&str; 31] = [
+pub const HAPPENED_WORDS: [&str; 34] = [
     "main_red",
+    "red_failed",
+    "red_over_limit",
+    "red_over_a_limit",
     "main_green",
     "nightly_failed",
     "nightly_not_run",
@@ -1659,13 +1665,27 @@ impl Driver {
         let text = match happened {
             Happened::MainRed => {
                 let red = project.and_then(|project| self.red_of_checks(project));
+                let failed = |name: &str| fill(words("red_failed"), &[("name", name)]);
+                let test_said = |test: &crate::red_main::RedTest| match &test.over_limit {
+                    None => failed(&test.name),
+                    Some(over) => {
+                        let millis = over.millis.to_string();
+                        match over.limit {
+                            Some(limit) => fill(
+                                words("red_over_limit"),
+                                &[("name", &test.name), ("limit", &limit.to_string()), ("millis", &millis)],
+                            ),
+                            None => fill(words("red_over_a_limit"), &[("name", &test.name), ("millis", &millis)]),
+                        }
+                    }
+                };
                 let names: Vec<String> = (red.iter())
                     .flat_map(|red| {
-                        let tests = red.tests.iter().map(|test| test.name.clone());
-                        let checks = red.checks.iter().map(|check| check.name.clone());
+                        let tests = red.tests.iter().map(test_said);
+                        let checks = red.checks.iter().map(|check| failed(&check.name));
                         tests
                             .chain(checks)
-                            .chain(red.workflows.iter().map(|workflow| workflow.name.clone()))
+                            .chain(red.workflows.iter().map(|workflow| failed(&workflow.name)))
                     })
                     .collect();
                 let failing = (!names.is_empty()).then(|| first_words(&names.join(words("between"))));

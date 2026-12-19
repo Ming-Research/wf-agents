@@ -582,7 +582,7 @@ async fn the_checks_host_is_told_what_the_records_know_of_the_head_of_main_it_ju
         tests: [("a".to_string(), passed)].into(),
         checks: [("lint".to_string(), passed)].into(),
         workflows: Default::default(),
-        ran: Default::default(),
+        over_limit: Default::default(),
     };
     let acts = acts(&repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
     let code = format!("Greets the user, in commit {head}.");

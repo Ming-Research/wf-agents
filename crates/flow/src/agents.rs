@@ -519,6 +519,9 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "failing_workflow",
             "failing_line",
             "failing_line_with_id",
+            "failed_on",
+            "over_limit_on",
+            "over_a_limit_on",
             "came",
             "came_range",
             "came_same",
@@ -4191,12 +4194,14 @@ pub struct Check {
     /// `[ci]`) in the full workflows and in both runs again, which fails the commit: `{test}` its name, `{times}` what it
     /// took in the three runs, in seconds, joined by commas, and `{line}` the limit in seconds.
     pub too_slow: String,
-    /// The tests that took longer than the limit in the three runs on the commit, as `only_here` says the tests that
-    /// failed again: `slow_only_here` those the head of main does not have, which fail the commit, and the note
-    /// `slow_on_mains_head` those it has, which the change did not add and the check does not judge by the limit;
+    /// The tests that took longer than the limit in the three runs on the commit, as `only_here` and `on_main_too` say
+    /// the tests that failed again: `slow_only_here` those that took the limit or less on the head of main, or that it
+    /// does not have, which fail the commit; the note `slow_on_main_too` those that took longer there as well, already
+    /// slow on main, which neither fail nor hold it; and `slow_failed_on_main` those that failed there, red on main;
     /// `{main}`, `{head}` and `{tests}` as they have them.
     pub slow_only_here: String,
-    pub slow_on_mains_head: String,
+    pub slow_on_main_too: String,
+    pub slow_failed_on_main: String,
     /// A test new to the project that took longer than that limit in the full workflows, which is not judged yet because
     /// the commit failed before it was run again: `{test}`, `{time}` what it took, in seconds, and `{line}`.
     pub unconfirmed: String,

@@ -942,6 +942,72 @@ fn main_red_by_a_full_workflow_alone_is_told_by_the_workflows_name() {
     assert_eq!(text, "Main of the project went red: gate.yml failed on its head.");
 }
 
+// Main red by a test that failed on its head and by one that passed there and took longer than the project's limit for one
+// test is told to the architect by what each came to: the one failed, the other took longer than the limit the
+// declaration writes, with what it took. Fails where a test red only for its time is said to have failed.
+#[test]
+fn main_red_by_a_test_only_over_the_limit_is_told_as_taking_longer_and_not_as_failing() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let mut driver = opened(&dir, Time(1_800_000_000_000));
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "told_main"));
+    let (commit, head) = ("c".repeat(40), "a".repeat(40));
+    let mut work = Work::default();
+    work.moments.push(work::Moment {
+        from: Seq(1),
+        at: Time(100),
+        launch: None,
+    });
+    let told = (decide::BlockId(crate::MAIN.to_string()), Seq(1));
+    work.contents.insert(told, format!("Main is at {head}.").into());
+    let asking = "run/2/round/1";
+    let mut on_main = checked(asking, false, &head);
+    on_main.tests = vec![
+        work::timed::Test {
+            unit: "unit".to_string(),
+            name: "broken".to_string(),
+            passed: false,
+            millis: Some(10),
+            over_line: false,
+            machine: None,
+        },
+        work::timed::Test {
+            unit: "unit".to_string(),
+            name: "slow".to_string(),
+            passed: true,
+            millis: Some(535),
+            over_line: true,
+            machine: None,
+        },
+    ];
+    for (at, reading) in [checked(asking, true, &commit), on_main].into_iter().enumerate() {
+        let at = Seq(2 + at as u64);
+        work.timed.push(work::timed::Timed { at, reading });
+    }
+    let works = vec![
+        held(&keeping, 1, vec![ItemNumber(2)], Work::default(), None),
+        held(&items, 2, Vec::new(), work, None),
+    ];
+    hold(&mut driver, works);
+    let entry = |driver: &Driver| {
+        (driver.entry(WorkNumber(1), &Happened::MainRed))
+            .expect("an entry is written")
+            .1
+    };
+    assert_eq!(
+        entry(&driver),
+        "Main of the project went red: broken failed, slow took longer than the project's limit for one test (535 ms) \
+         on its head."
+    );
+    let project = (driver.works.values())
+        .find_map(|held| held.item.project.clone())
+        .expect("the works' project");
+    driver.test_limit.insert(project, Some(200));
+    assert_eq!(
+        entry(&driver),
+        "Main of the project went red: broken failed, slow took longer than the limit of 200 ms (535 ms) on its head."
+    );
+}
+
 /// A reading of a run of the check before a merge, of fifty tests that passed, on this commit, by the full workflows
 /// or the fast one.
 fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {

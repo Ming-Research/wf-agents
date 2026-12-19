@@ -1,9 +1,9 @@
 //! The edges of the check of a test new to the project that took longer than the limit the project declares for one test
-//! (`slow`): a time of exactly the line in the last reading, the same name in two units, two tests too slow where main's
-//! head has only one, a test the results give no time for, and a test that failed. Each rests on what the item says of
-//! the line (a reading over it is one longer than it, one equal to it is not), on the unit and name that tell a test apart
-//! in the JUnit (the contract in `results.rs`), on the rule that a commit is held only where every test that makes it
-//! fail is red on main as well, and on the rule that a test main's head has is not one the change adds.
+//! (`slow`): a time of exactly the line in the last reading, the same name in two units, two tests too slow where only one
+//! is too slow on main's head, a test the results give no time for, and a test that failed. Each rests on what the item
+//! says of the line (a reading over it is one longer than it, one equal to it is not), on the unit and name that tell a
+//! test apart in the JUnit (the contract in `results.rs`), on the rule that a commit is held only where every test that
+//! makes it fail is red on main as well, and on the rule that a test slow on main's head too is not the change's.
 
 use super::slow::{Case, SLOW, asked, fast_in_turn, fast_on, full, junit_of, of_test, run_of};
 use super::*;
@@ -87,11 +87,11 @@ async fn a_slow_known_test_of_the_name_of_a_new_one_does_not_make_the_new_one_to
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
 }
 
-// Two new tests are too slow in all three readings and main's head has one of them, which took long there too: the commit
-// fails by the other alone, which main's head does not have, and the one main has is said in a note and not as too slow;
+// Two new tests are too slow in all three readings and one of them is also too slow on main's head: the commit fails by
+// the other alone, which is slow only here, and the one slow on main already is said in a note and not as too slow;
 // main's head is run once for both.
 #[tokio::test]
-async fn two_too_slow_tests_of_which_mains_head_has_one_fail_the_commit_by_the_other_alone() {
+async fn two_too_slow_tests_of_which_one_is_too_slow_on_main_too_fail_the_commit_by_the_other_alone() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     let main = hub.main_on_github();
@@ -105,7 +105,7 @@ async fn two_too_slow_tests_of_which_mains_head_has_one_fail_the_commit_by_the_o
     let failed = verdict.failed.as_ref().expect("the commit fails");
     assert!(
         failed.contains(&format!(
-            "These took longer than the limit on the commit, and the head of main does not have them: `{b}`."
+            "These took longer than the limit on the commit, and not on the head of main: `{b}`."
         )),
         "{failed}"
     );
@@ -114,8 +114,9 @@ async fn two_too_slow_tests_of_which_mains_head_has_one_fail_the_commit_by_the_o
         "{failed}"
     );
     assert!(
-        (verdict.notes.iter())
-            .any(|note| note.contains(&format!("{main}, has them already")) && note.ends_with(&format!("`{a}`."))),
+        (verdict.notes.iter()).any(
+            |note| note.contains(&format!("{main}, as well: they were slow")) && note.ends_with(&format!("`{a}`."))
+        ),
         "{verdict:?}"
     );
     assert_eq!(
@@ -129,7 +130,7 @@ async fn two_too_slow_tests_of_which_mains_head_has_one_fail_the_commit_by_the_o
                 limit: 200,
             }],
         }),
-        "what a search of a lot judges is the test main's head does not have"
+        "what a search of a lot judges is the test slow only here"
     );
     assert_eq!(
         asked(&hub)
@@ -193,11 +194,11 @@ fn on_the_machine_m(hub: &Hub, commit: &str) {
         .of_workflow("ci.yml", commit, jobs, Some(("test-results", files)));
 }
 
-// The tests main already has took longer together than the history of their machine says, and a test no merged check has
-// took longer than the line in all three readings and is on main's head as well: the commit fails by the history alone,
-// since its own change is what slowed the first, and the other test is said in a note as one main's head has.
+// The tests main already has took longer together than the history of their machine says, and a test new to the project
+// took longer than the line in all three readings, and on main's head as well: the commit fails by the history alone,
+// since its own change is what slowed the first, and the other test is said in a note as slow on main already.
 #[tokio::test]
-async fn a_commit_slower_than_its_machines_history_with_a_slow_test_mains_head_has_fails_by_the_history_alone() {
+async fn a_commit_slower_than_its_machines_history_with_a_new_test_too_slow_on_main_too_fails_by_the_history_alone() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     let main = hub.main_on_github();
@@ -221,7 +222,8 @@ async fn a_commit_slower_than_its_machines_history_with_a_slow_test_mains_head_h
     );
     assert!(!failed.contains(SLOW), "{failed}");
     assert!(
-        (verdict.notes.iter()).any(|note| note.contains(&format!("{main}, has them already")) && note.contains(SLOW)),
+        (verdict.notes.iter())
+            .any(|note| note.contains(&format!("{main}, as well: they were slow")) && note.contains(SLOW)),
         "{verdict:?}"
     );
 }

@@ -75,8 +75,8 @@ pub(crate) struct Stop {
     /// empty where none was given.
     queue_lines: Arc<BTreeMap<String, u64>>,
     /// The tests the merged checks of the work's project have, by their unit and their name: a test of the check before
-    /// a merge that is not among them, nor on the head of main ([`Stop::is_known`]), is new to the project. Empty where
-    /// none was given.
+    /// a merge that is not among them is new to the project, and is judged by the limit for one test unless it is
+    /// already over it on the head of main ([`Stop::is_known`]). Empty where none was given.
     known_tests: Arc<BTreeSet<(String, String)>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
@@ -316,12 +316,16 @@ impl Stop {
         self
     }
 
-    /// Whether a test of this unit and this name is one the work does not add: the merged checks of the work's project
-    /// have it, or a reading on the head of main `head` ran it when the round began, which is a test the head has
-    /// however it reached main.
+    /// Whether a test of this unit and this name is not one the check before a merge judges by the limit for a new
+    /// test: the merged checks of the work's project have it, or the latest reading of it on the head of main `head`, when
+    /// the round began, passed and was over the limit there, so that it is already slow on main's head, however it
+    /// reached main. A test a reading there ran within the limit is still judged: a work that makes it slow fails.
     pub(crate) fn is_known(&self, head: &str, unit: &str, name: &str) -> bool {
         let test = (unit.to_string(), name.to_string());
-        self.known_tests.contains(&test) || self.known_on(head).is_some_and(|known| known.ran.contains(&test))
+        self.known_tests.contains(&test)
+            || self
+                .known_on(head)
+                .is_some_and(|known| known.over_limit.contains(&test))
     }
 
     /// The median of a test's times in the project's earlier fast runs, in milliseconds; none where no fast run timed
@@ -797,18 +801,28 @@ mod tests {
         );
     }
 
-    // A test a reading on the head of main ran is known on that head, as a test the merged checks have is, however it
-    // reached main: a pull request merged outside the engine adds tests no merged check has. It is not known on another
-    // head, nor in another unit. Fails where a test main's head has is taken for one the work adds.
+    // A test already over the limit on the head of main, as its latest reading there says, is known on that head, as a test
+    // the merged checks have is, however it reached main: a pull request merged outside the engine adds tests no merged
+    // check has. It is not known on another head, nor in another unit, and a test the head ran within the limit is not
+    // known, so that a work that makes it slow is judged. Fails where a test already slow on main's head is taken for one
+    // the work adds, or one within the limit there is not judged.
     #[test]
-    fn a_stop_knows_a_test_a_reading_on_the_head_of_main_ran_on_that_head_alone() {
+    fn a_stop_knows_a_test_already_over_the_limit_on_the_head_of_main_on_that_head_alone() {
         let on_head = Known {
             head: "m1".to_string(),
-            ran: BTreeSet::from([("carry".to_string(), "tools::tests::slow".to_string())]),
+            tests: BTreeMap::from([
+                ("tools::tests::slow".to_string(), false),
+                ("tools::tests::fast".to_string(), true),
+            ]),
+            over_limit: BTreeSet::from([("carry".to_string(), "tools::tests::slow".to_string())]),
             ..Known::default()
         };
         let stop = Stop::never().known_on_main(vec![on_head]);
         assert!(stop.is_known("m1", "carry", "tools::tests::slow"));
+        assert!(
+            !stop.is_known("m1", "carry", "tools::tests::fast"),
+            "within the limit on the head"
+        );
         assert!(
             !stop.is_known("m2", "carry", "tools::tests::slow"),
             "another head may not have it"

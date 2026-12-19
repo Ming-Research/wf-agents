@@ -1344,7 +1344,7 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
         tests: Default::default(),
         checks: [("lint".to_string(), false)].into(),
         workflows: Default::default(),
-        ran: Default::default(),
+        over_limit: Default::default(),
     };
     assert_eq!(h.d().known_on_main(w), [on_m1]);
     // Another work of the project passed the lint on the commit its check judged, and merged it as main's new head.
@@ -1369,7 +1369,7 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
         tests: Default::default(),
         checks: [("lint".to_string(), true)].into(),
         workflows: [("ci.yml".to_string(), true)].into(),
-        ran: Default::default(),
+        over_limit: Default::default(),
     };
     assert_eq!(h.d().known_on_main(w), [on_m2]);
 }
@@ -1407,7 +1407,7 @@ fn the_lines_of_an_engine_cells_round_hold_what_the_records_know_of_the_head_of_
         tests: Default::default(),
         checks: [("lint".to_string(), false)].into(),
         workflows: Default::default(),
-        ran: Default::default(),
+        over_limit: Default::default(),
     }];
     assert_eq!(h.d().known_on_main(w), known, "what the records know, the premise");
     let flow = checked();
