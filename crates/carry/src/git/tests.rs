@@ -440,7 +440,7 @@ impl Repo {
             project: Project {
                 repo,
                 main: "main".to_string(),
-                slots: 1,
+                slots: Some(1),
                 allowed_config: Vec::new(),
                 github: None,
                 commits: crate::acts::writes().commits,

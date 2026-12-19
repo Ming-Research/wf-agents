@@ -459,7 +459,8 @@ export function NowPart({ items, engine, copies, copiesFailed, system, going, ch
               <span key={project} className="system-slots" title={NOW_WORDS.slotsHeld(taken, slots, Math.max(slots - taken, 0))}>
                 {project}
                 <span className="system-track" aria-hidden="true">
-                  <i style={{ width: slots === 0 ? 0 : `${100 * Math.min(taken / slots, 1)}%` }} />
+                  {/* None taken is empty, of no slots too; any taken of none is full, as more taken than there are is. */}
+                  <i style={{ width: taken === 0 ? 0 : `${100 * Math.min(taken / slots, 1)}%` }} />
                 </span>
                 <span className="mono">{SYSTEM_CHARTS.occupied(taken, slots)}</span>
               </span>

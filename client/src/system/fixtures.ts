@@ -631,9 +631,10 @@ function left(name: string, value: string, change: NonNullable<SettingsKey['chan
   return { key: name, written: null, running: value, change, takes: 'atStart', default: { kind: 'value', value }, ...more };
 }
 
-/// A project's slots, which the engine takes at once.
+/// A project's slots, which the engine takes at once. The engine gives them no least: with 0, of the project's agents
+/// only its architect runs.
 function slots(written: string, running: string | null): SettingsKey {
-  return { ...key('slots', written, running, { kind: 'count' }), takes: 'atOnce', least: 1 };
+  return { ...key('slots', written, running, { kind: 'count' }), takes: 'atOnce' };
 }
 
 /// The accounts: `work`, in use, whose week and five hours the service named three minutes ago; `home`, which the

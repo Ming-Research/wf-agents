@@ -5,12 +5,12 @@
 //! the engine's order, which a move among the items an item depends on changes; a work that has begun keeping its slot
 //! while it waits for a tool, its review, the owner's answer or its merge, or while the engine's pause holds it, until
 //! it ends, its item stops running or it waits for items, the slots held being read back as the driver opens, and the
-//! engine's pause lifted by a let-on alone, never by an open of the scope; a deliver item takes none; the slots the
-//! owner sets of a project take effect at once, those added given away as they are and none begun while more are under
-//! way than the project's slots allow; a close of the scope or a hold, which let the round under way end and then take
-//! the work's slot back, each writing whether the item runs into the works it changes alone, the architect changing the
-//! scope never, and an answer to a work held back running no cell; and the time a work keeps, which has its hold and
-//! its time outside the scope as kinds of its own.
+//! engine's pause lifted by a let-on alone, never by an open of the scope; a deliver item takes none, and a project of
+//! no slots runs only the cells that take none; the slots the owner sets of a project take effect at once, those added
+//! given away as they are and none begun while more are under way than the project's slots allow; a close of the scope
+//! or a hold, which let the round under way end and then take the work's slot back, each writing whether the item runs
+//! into the works it changes alone, the architect changing the scope never, and an answer to a work held back running
+//! no cell; and the time a work keeps, which has its hold and its time outside the scope as kinds of its own.
 
 use std::collections::BTreeMap;
 
@@ -549,6 +549,24 @@ fn an_agents_cell_that_takes_no_slot_runs_with_none_free_and_its_work_goes_on_pa
         rounds(&h.on(kept, wrote("request", Outsider::Person, None))),
         [(kept, "keep".to_string(), 1)]
     );
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+}
+
+// Reference: decision a-project-may-have-no-slots. A project of 0 slots begins no round of a cell that takes one: its
+// work waits for a slot, and is held back by it, while a cell that says it takes none, as the architect's cells do,
+// begins its round at once, and no slot is taken. A slot the owner adds then goes to the waiting work. Fails where 0
+// slots is read as no bound, or holds back a cell that takes none.
+#[test]
+fn a_project_of_no_slots_runs_only_the_cells_that_take_none() {
+    let mut h = H::with_slots(vec![keeping(), plain()], 0);
+    let (_, work) = h.add_let_on(new_item("work", &[], "plain"));
+    assert_eq!(h.decision(work), waits_for_a_slot());
+    assert_eq!(h.d().held(work), Some(Holder::Slot));
+    let (_, kept) = h.add_let_on(new_item("kept", &[], "keeping"));
+    assert_eq!(h.round(kept).1, "keep");
+    assert_eq!(slots(&h), Slots { slots: 0, taken: 0 });
+    assert_eq!(h.decision(work), waits_for_a_slot());
+    assert_eq!(rounds(&h.set_slots(1)), [(work, "write".to_string(), 1)]);
     assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
 }
 

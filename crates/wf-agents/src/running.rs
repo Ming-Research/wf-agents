@@ -2010,13 +2010,13 @@ mod tests {
     #[test]
     fn a_fault_of_the_settings_and_a_held_project_are_said_by_one_read_and_with_the_outside_by_one_check() {
         let dir = tempfile::tempdir().expect("a directory");
-        let (file, data) = installation(dir.path(), |text| text.replace("slots = 2", "slots = 0"));
+        let (file, data) = installation(dir.path(), |text| text.replace("slots = 2\n", ""));
         let dirs = vec![flows().join("engineer")];
         let read = read(&dirs, &With::Settings(file.clone()), &data);
         assert!(
             read.faults
                 .iter()
-                .any(|fault| fault.contains("projects.example.slots: missing or 0")),
+                .any(|fault| fault.contains("projects.example.slots: missing.")),
             "{:?}",
             read.faults
         );
@@ -2026,7 +2026,7 @@ mod tests {
         assert!(read.ready().is_none(), "the engine does not start with a fault");
         let checked = checking(&data, &Flows::Directories(dirs), &file, None);
         let said = checked.wrong.join("\n");
-        assert!(said.contains("projects.example.slots: missing or 0"), "{said}");
+        assert!(said.contains("projects.example.slots: missing."), "{said}");
         assert!(said.contains("projects.lacking: held"), "{said}");
         assert!(said.contains("agents: under no account: "), "{said}");
         assert_eq!(checked.wrong.len(), 3, "{said}");

@@ -77,6 +77,29 @@ describe("the Settings view's Running section: the slots", () => {
     expect(stepperValue(page, 'projects.wf-agents.slots')).toBe('1');
   });
 
+  // A project's slots go down to 0, which the engine takes (of the project's agents only its architect then runs), and a
+  // save sends 0. A project the engine holds at 0 says 0 of 0 with an empty meter, and one whose rounds still take slots
+  // of none a full one. Fails where the stepper stops above 0, a save sends no 0, or no slots draw a share of nothing.
+  it('steps a project’s slots down to 0 and saves 0, and says 0 of 0 with an empty meter', async () => {
+    const s = settingsSource();
+    const none = { site: 0, notes: 1 } as Record<string, number>;
+    s.engine = {
+      ...settingsEngine(),
+      slots: settingsEngine().slots.map((p) => (p.project in none ? { ...p, slots: 0, taken: none[p.project] } : p)),
+    };
+    const page = draw(s.source, s.works);
+    await settle();
+    stepTo(page, 'projects.site.slots', 0);
+    expect(stepperValue(page, 'projects.site.slots')).toBe('0');
+    expect(box(page, 'projects.site.slots').querySelector<HTMLButtonElement>('[aria-label="Less"]')!.disabled).toBe(true);
+    act(() => dockButton(page, 'Save').click());
+    await settle();
+    expect(s.sent).toEqual([{ base: 'fixture', set: [{ key: 'projects.site.slots', value: 0 }] }]);
+    const meter = (project: string) => rowOf(page, project).querySelector('[role="meter"]')!.getAttribute('aria-valuenow');
+    expect([cells(page, 'site')[2], meter('site')]).toEqual(['0 of 0', '0']);
+    expect([cells(page, 'notes')[2], meter('notes')]).toEqual(['1 of 0', '100']);
+  });
+
   // The slots of a project whose table the file lacks cannot be changed on the page: a table of one key is no project the
   // engine reads. Its row stays, with the stepper grey and the reason on pointing; a project whose table lacks only the
   // slots has its stepper as any other. Fails where the stepper of a project with no table can be pressed, or where

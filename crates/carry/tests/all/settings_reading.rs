@@ -140,7 +140,7 @@ fn a_project_table_with_only_slots_is_refused_naming_the_checkout() {
 // is missing.
 #[test]
 fn a_value_fault_and_an_unknown_key_are_said_together() {
-    let slots = SAMPLE.replace("slots = 2", "slots = 0");
+    let slots = SAMPLE.replace("slots = 2\n", "");
     let faults = faults_of(&format!("stray_top = 1\n{slots}"));
     assert!(says(&faults, "stray_top: "), "{faults:?}");
     assert!(says(&faults, "projects.example.slots: "), "{faults:?}");
@@ -602,9 +602,10 @@ fn the_bounds_the_table_gives_a_key_are_the_ones_the_reader_holds() {
     let keys = carry::settings::keys();
     let at_most = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.at_most);
     assert_eq!(at_most("items.default_level"), Some("items.highest_level"));
-    // A project's slots are at least one: the reader refuses a project with none (the loop above holds the reader to it).
+    // A project's slots have no least: with 0, of its agents only its architect runs (the reader takes 0, as the tests of
+    // the settings hold it to).
     let least = |path: &str| keys.iter().find(|k| k.path == path).and_then(|k| k.least);
-    assert_eq!(least("projects._.slots"), Some(1));
+    assert_eq!(least("projects._.slots"), None);
 }
 
 // The keys the table names as the file's alone are the four of a project's tables that the page has no box for, and the page

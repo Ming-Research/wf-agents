@@ -1266,7 +1266,7 @@ fn project(repo: &Path) -> Project {
     Project {
         repo: repo.to_path_buf(),
         main: "main".to_string(),
-        slots: 2,
+        slots: Some(2),
         allowed_config: Vec::new(),
         github: None,
         commits: Default::default(),

@@ -146,8 +146,10 @@ describe('the projects added on the page', () => {
     expect(addedProblems([{ ...one, ...given, name: 'x', main: ' ' }], [], 1)).toEqual(['The main branch of a new project is a name']);
   });
 
-  it('take the least of slots from the engine’s key of the file’s projects, and none where the file names none', () => {
-    expect(slotsLeast(keys())).toBe(1);
+  it('take the least of slots from the engine’s key of the file’s projects, and none where the engine or the file names none', () => {
+    const least = keys().map((c) => (c.key.endsWith('.slots') ? { ...c, least: 2 } : c));
+    expect(slotsLeast(least)).toBe(2);
+    expect(slotsLeast(keys())).toBeUndefined();
     expect(slotsLeast([])).toBeUndefined();
   });
 });

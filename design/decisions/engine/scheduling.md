@@ -48,6 +48,10 @@ A work holds a slot of its project from its first round of a cell that takes one
 - replaced: Each step of a work counting the free slots by itself was on main; the owner changed it, because two steps that count at the same time see the same free slot, and either use more than the slots or hold each other back.
 - replaced: One number of slots for every project was on main; the owner changed it, because the projects then competed for the slots, and with a number for each project none waits for another's.
 
+### decision a-project-may-have-no-slots
+A project's slots may be 0: then no round of its works that takes a slot begins, and of its agents only its architect, whose cells take none, runs.
+- replaced: At least one slot for each project was on main; the owner changed it, because a project's architect must be able to organise its policy and items while no other work of the project runs, and holds keep a project back whole, the architect included.
+
 ### decision a-project-checks-and-merges-a-lot-at-a-time
 A project checks and merges up to `lot_most` works together in order of waiting; one held or closed once in the queue goes on to merge, and one the engine paused gives up its turn.
 - rejected: an agent proposed that a work put on hold leave the check and merge queue at once, while one out of the running scope merges; the owner rejected it, because the two rules would differ, and the other works of its lot would be listed and checked again, one more check of 8 to 9 minutes.
