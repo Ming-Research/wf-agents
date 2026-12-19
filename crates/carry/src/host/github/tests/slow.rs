@@ -1,11 +1,11 @@
 //! The check before a merge on the GitHub host where a test new to the project passed in the full workflows and took
 //! longer than the limit the project declares for one test (`test_too_long`, 200 ms here): it is run again by the fast
 //! workflow on the commit by its name, and once more where it took longer again; one that took longer in all three runs
-//! fails the commit, unless it takes longer on the head of main as well: it was slow on main already, and it neither fails
-//! nor holds the commit. A test the project's merged checks have by its unit and its name, one whose latest reading on the
-//! head of main was over the limit already, or one the full workflows list as run in the whole check on main, is not
-//! judged. Each test here runs in well under a second alone, a repository on disk and GitHub in memory, and is the only one
-//! that holds the verdict to the time a test took.
+//! fails the commit, unless it takes longer on the head of main as well, read there as on the commit, in three readings:
+//! it was slow on main already, and it neither fails nor holds the commit. A test the project's merged checks have by
+//! its unit and its name, one whose latest reading on the head of main was over the limit already, or one the full
+//! workflows list as run in the whole check on main, is not judged. Each test here runs in well under a second alone, a
+//! repository on disk and GitHub in memory, and is the only one that holds the verdict to the time a test took.
 
 use std::collections::BTreeSet;
 
@@ -260,8 +260,8 @@ async fn a_second_reading_is_made_only_where_the_first_is_over_the_line_and_one_
 // The test took longer than the line in the full workflows and in both runs again: the commit fails, saying what the test
 // took each time and the line, and the test is run on main's head, which has no test of its name, so that the commit's
 // change is what makes it slow. The two runs again on the commit are runs of their own: the second is given again as the
-// first is not, and their readings are two, `again` 0 and 1, with the test marked over the line in each, as in the one on
-// main; the full workflows' reading is not marked, as nothing judged it.
+// first is not, and their readings are two, `again` 0 and 1. Only the second is marked over the line, as it completes the
+// three readings over it; the first and the full workflows' reading are not marked, as nothing judged them.
 #[tokio::test]
 async fn a_new_test_over_the_line_in_all_three_readings_fails_the_commit_saying_each_time() {
     let hub = Hub::limited();
@@ -299,8 +299,8 @@ async fn a_new_test_over_the_line_in_all_three_readings_fails_the_commit_saying_
     );
     let again: Vec<u32> = fast_on(&readings, &head).iter().map(|r| r.again).collect();
     assert_eq!(again, [0, 1], "{readings:?}");
-    for reading in fast_on(&readings, &head) {
-        assert_eq!(of_test(reading, "carry", SLOW), Some((true, true)), "{reading:?}");
+    for (reading, marked) in fast_on(&readings, &head).into_iter().zip([false, true]) {
+        assert_eq!(of_test(reading, "carry", SLOW), Some((true, marked)), "{reading:?}");
     }
     let full_reading = (readings.iter())
         .find(|r| r.source == work::Source::Full)
@@ -313,9 +313,9 @@ async fn a_new_test_over_the_line_in_all_three_readings_fails_the_commit_saying_
     assert_eq!(fast_on(&readings, &main).len(), 1, "{readings:?}");
 }
 
-/// The check of a test that took longer than the line in all three readings on the commit, which took `on_main`
-/// milliseconds on main's head and passed there: the verdict, the readings and main's head.
-async fn over_in_three_readings_and_on_main_in(on_main: u64) -> (Verdict, Vec<work::Reading>, String) {
+/// The check of a test that took longer than the line in all three readings on the commit, which passed on main's head in
+/// each of these times in turn, the last for any more: the verdict, the readings and main's head.
+async fn over_in_three_readings_and_on_main_in(on_main: &[u64]) -> (Verdict, Vec<work::Reading>, String) {
     let hub = Hub::limited();
     let head = hub.committed().await;
     let main = hub.main_on_github();
@@ -325,7 +325,12 @@ async fn over_in_three_readings_and_on_main_in(on_main: u64) -> (Verdict, Vec<wo
         &head,
         &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, 250)]],
     );
-    fast_in_turn(&hub, &main, &[&[("carry", SLOW, true, on_main)]]);
+    let turns: Vec<Vec<Case>> = on_main
+        .iter()
+        .map(|millis| vec![("carry", SLOW, true, *millis)])
+        .collect();
+    let turns: Vec<&[Case]> = turns.iter().map(Vec::as_slice).collect();
+    fast_in_turn(&hub, &main, &turns);
     let (verdict, readings) = hub.judged_with(&head, &[]).await;
     (verdict, readings, main)
 }
@@ -339,44 +344,288 @@ fn slow_on_main_too(main: &str) -> String {
     )
 }
 
-// The test took longer than the line on main's head too, as a test a pull request merged outside the engine adds may, which
-// no merged check has: it was slow on main already, so it neither fails nor holds the commit, and a note says so, not that
-// it is too slow. The reading of main's run keeps the test as it passed and marks it over the line, which the engine reads
-// as red on main. Fails where a test already slow on main's head holds or fails a work that did not make it slow.
+/// What of the test `SLOW` the readings on main's head `main` say, in the order they were made: whether it passed and
+/// whether it is marked over the line.
+fn on_main_head(readings: &[work::Reading], main: &str) -> Vec<Option<(bool, bool)>> {
+    (fast_on(readings, main).into_iter())
+        .map(|reading| of_test(reading, "carry", SLOW))
+        .collect()
+}
+
+/// The runs GitHub was asked for on main's head `main`, as the tests they name.
+fn asked_on(hub_asked: Vec<(String, String, String)>, main: &str) -> Vec<String> {
+    (hub_asked.into_iter())
+        .filter(|(_, commit, _)| commit == main)
+        .map(|(_, _, tests)| tests)
+        .collect()
+}
+
+// The test took longer than the line on main's head in three readings too, as a test a pull request merged outside the
+// engine adds may, which no merged check has: it was slow on main already, so it neither fails nor holds the commit, and a
+// note says so, not that it is too slow. It is read there as on the commit: the first reading, and again twice, each by its
+// name alone, and the third, which completes the three readings over the line, is the one marked over the line, which the
+// engine reads as red on main; the first two are not. Fails where main's head is read once, or a reading that completes
+// no judgment is marked, or a test already slow on main's head holds or fails a work that did not make it slow.
 #[tokio::test]
-async fn a_new_test_over_the_line_on_mains_head_too_neither_fails_nor_holds_the_commit() {
-    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(260).await;
+async fn a_new_test_over_the_line_on_mains_head_in_three_readings_neither_fails_nor_holds_the_commit() {
+    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(&[260]).await;
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
     assert!(verdict.notes.contains(&slow_on_main_too(&main)), "{verdict:?}");
     assert!(
         !verdict.notes.iter().any(|note| note.contains("is new to the project")),
         "it is not said to be too slow: {verdict:?}"
     );
-    let on_main = fast_on(&readings, &main);
-    assert_eq!(on_main.len(), 1, "{readings:?}");
     assert_eq!(
-        of_test(on_main[0], "carry", SLOW),
-        Some((true, true)),
-        "it passed there, and is marked over the line"
+        on_main_head(&readings, &main),
+        [Some((true, false)), Some((true, false)), Some((true, true))],
+        "three readings there, passed in each, and the third marked over the line"
+    );
+    let again: Vec<u32> = fast_on(&readings, &main).iter().map(|r| r.again).collect();
+    assert_eq!(again, [0, 1, 2], "{readings:?}");
+}
+
+// The three readings on main's head are three runs of the test by its name alone: the first with whatever else is run
+// there, the second and the third with the test that is still over the line, and nothing run on main's head is asked for
+// beyond them.
+#[tokio::test]
+async fn mains_head_is_read_again_by_the_name_of_the_test_alone_while_it_is_over_the_line() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, 250)]],
+    );
+    fast_in_turn(&hub, &main, &[&[("carry", SLOW, true, 260)]]);
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(
+        asked_on(asked(&hub), &main),
+        [format!("{SLOW}\n"), format!("{SLOW}\n"), format!("{SLOW}\n")]
     );
 }
 
-// The test took the line or less on main's head: the change is what makes it slow, and the commit fails.
+// The test took longer than the line the first time main's head ran it and within it the second: the change is what makes
+// it slow there, as where the first reading was within it, and the commit fails. No reading is marked over the line, so
+// main is not red by it, and a third reading is not made.
+#[tokio::test]
+async fn a_test_over_the_line_on_mains_head_once_and_within_it_the_second_time_fails_the_commit() {
+    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(&[260, 190]).await;
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.as_ref().expect("the commit fails");
+    assert!(
+        !failed.contains("as well:") && failed.contains("and not on the head of main"),
+        "{failed}"
+    );
+    assert!(
+        !verdict.notes.iter().any(|note| note.contains("slow on main already")),
+        "{verdict:?}"
+    );
+    assert_eq!(
+        on_main_head(&readings, &main),
+        [Some((true, false)), Some((true, false))],
+        "two readings there, none marked over the line"
+    );
+}
+
+// The test took longer than the line in two readings on main's head and the line or less in the third: the same, the
+// commit fails and none of the three readings is marked.
+#[tokio::test]
+async fn a_test_over_the_line_on_mains_head_twice_and_within_it_the_third_time_fails_the_commit() {
+    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(&[260, 260, 200]).await;
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    assert!(verdict.failed.is_some(), "{verdict:?}");
+    assert_eq!(
+        on_main_head(&readings, &main),
+        [Some((true, false)), Some((true, false)), Some((true, false))],
+        "three readings there, the line is not over it, and none is marked"
+    );
+}
+
+// The test took longer than the line the first time on main's head and failed the second: it is red on main, which holds
+// the commit, as where it failed in the first reading. Fails where only the first reading on main's head is read.
+#[tokio::test]
+async fn a_test_over_the_line_on_mains_head_once_and_failing_the_second_time_holds_the_commit() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, 250)]],
+    );
+    fast_in_turn(
+        &hub,
+        &main,
+        &[&[("carry", SLOW, true, 260)], &[("carry", SLOW, false, 50)]],
+    );
+    let (verdict, _) = hub.judged_with(&head, &[]).await;
+    assert_eq!(verdict.failed, None, "{verdict:?}");
+    let held = verdict.held.as_ref().expect("the commit is held");
+    assert!(
+        held.starts_with(&format!(
+            "These took longer than the limit on the commit, and failed on the head of main, {main}: `{SLOW}`."
+        )),
+        "{held}"
+    );
+}
+
+/// The check of a test over the line in all three readings on the commit and over it in the first on main's head, where
+/// the run of main's head that is its reading number `broken_at` (1 the second reading, 2 the third) judged nothing: its
+/// test job was cancelled, though the results it uploaded read over the line. The verdict, the readings, main's head and
+/// the runs asked for on it.
+async fn judged_nothing_on_mains_head_at(broken_at: usize) -> (Verdict, Vec<work::Reading>, String, Vec<String>) {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    full(&hub, &head, &[("carry", SLOW, true, 300)]);
+    fast_in_turn(
+        &hub,
+        &head,
+        &[&[("carry", SLOW, true, 280)], &[("carry", SLOW, true, 250)]],
+    );
+    let over: &[Case] = &[("carry", SLOW, true, 260)];
+    let ran = || (jobs_of(over), Some(("test-results", junit_of("junit.xml", over))));
+    let broken = || {
+        let jobs = vec![passed("lint"), check("test", Outcome::Broken("cancelled".into()))];
+        (jobs, Some(("test-results", junit_of("junit.xml", over))))
+    };
+    let turns = (0..3).map(|n| if n == broken_at { broken() } else { ran() }).collect();
+    hub.github().of_workflow_in_turn("fast.yml", &main, turns);
+    let (verdict, readings) = hub.judged_with(&head, &[]).await;
+    let on_main = asked_on(asked(&hub), &main);
+    (verdict, readings, main, on_main)
+}
+
+/// What the commit must come to where a run of main's head judged nothing: it fails and is never held, said as the run
+/// found it and as too slow, the test is not said to be slow on main already, no more is run on main's head than up to
+/// that run, and no reading there is marked over the line.
+fn assert_failed_by_a_run_that_judged_nothing(
+    (verdict, readings, main, on_main): (Verdict, Vec<work::Reading>, String, Vec<String>),
+    runs: usize,
+) {
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.as_ref().expect("the commit fails");
+    assert!(
+        failed.contains("ended without judging the code (cancelled)") && failed.contains("is new to the project"),
+        "{failed}"
+    );
+    assert!(
+        !verdict.notes.iter().any(|note| note.contains("slow on main already")),
+        "{verdict:?}"
+    );
+    assert_eq!(
+        on_main,
+        vec![format!("{SLOW}\n"); runs],
+        "main's head is not run after the run that judged nothing"
+    );
+    assert!(
+        !on_main_head(&readings, &main).contains(&Some((true, true))),
+        "no reading on main's head is marked over the line: {readings:?}"
+    );
+}
+
+// The second reading on main's head judged nothing: the commit fails as the first reading there would have it fail, and
+// the test is not taken for slow on main already. Fails where a reading that judged nothing counts as over the line,
+// which says the test slow on main though only the first reading there was made.
+#[tokio::test]
+async fn a_second_reading_on_mains_head_that_judged_nothing_fails_the_commit_and_is_not_taken_for_slow_on_main() {
+    assert_failed_by_a_run_that_judged_nothing(judged_nothing_on_mains_head_at(1).await, 2);
+}
+
+// The third reading on main's head judged nothing: the same, and the reading is not marked over the line though the
+// results it uploaded read over it, which would make main red for its time on a reading that judged nothing. Fails where
+// the reading is marked, or counts as over the line.
+#[tokio::test]
+async fn a_third_reading_on_mains_head_that_judged_nothing_fails_the_commit_and_is_not_marked_over_the_line() {
+    assert_failed_by_a_run_that_judged_nothing(judged_nothing_on_mains_head_at(2).await, 3);
+}
+
+// Two new tests took longer than the line in the three readings on the commit and in the first on main's head. In the
+// second reading there one takes the line or less and the other is over it again: the first is slow only here and fails
+// the commit, the second was slow on main already, and the third reading names the second alone and marks it alone.
+// Fails where the one within the line stays in the list of those over it, so that the third reading names it, or where the
+// one still over it is dropped from the list.
+#[tokio::test]
+async fn two_tests_over_the_line_on_mains_head_once_and_apart_in_the_second_reading_are_read_apart_in_the_third() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    let (a, b) = ("tools::tests::slow_a", "tools::tests::slow_b");
+    let both: &[Case] = &[("carry", a, true, 300), ("carry", b, true, 300)];
+    full(&hub, &head, both);
+    fast_in_turn(&hub, &head, &[both, both]);
+    fast_in_turn(
+        &hub,
+        &main,
+        &[
+            &[("carry", a, true, 260), ("carry", b, true, 260)],
+            &[("carry", a, true, 190), ("carry", b, true, 260)],
+            &[("carry", b, true, 260)],
+        ],
+    );
+    let (verdict, readings) = hub.judged_with(&head, &[]).await;
+    assert_eq!(verdict.held, None, "{verdict:?}");
+    let failed = verdict.failed.as_ref().expect("the commit fails");
+    assert!(
+        failed.contains(&format!(
+            "These took longer than the limit on the commit, and not on the head of main: `{a}`."
+        )),
+        "{failed}"
+    );
+    assert!(
+        failed.contains(&format!("The test `{a}` is new to the project")) && !failed.contains(&format!("`{b}`")),
+        "{failed}"
+    );
+    assert!(
+        (verdict.notes.iter()).any(
+            |note| note.contains(&format!("{main}, as well: they were slow")) && note.ends_with(&format!("`{b}`."))
+        ),
+        "{verdict:?}"
+    );
+    assert_eq!(
+        asked_on(asked(&hub), &main),
+        [format!("{a}\n{b}\n"), format!("{a}\n{b}\n"), format!("{b}\n")],
+        "the second reading names both, the third the one still over the line"
+    );
+    let marked: Vec<Vec<(&str, bool)>> = fast_on(&readings, &main)
+        .into_iter()
+        .map(|reading| {
+            [a, b]
+                .iter()
+                .filter_map(|name| of_test(reading, "carry", name).map(|(_, marked)| (*name, marked)))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            vec![(a, false), (b, false)],
+            vec![(a, false), (b, false)],
+            vec![(b, true)],
+        ],
+        "only the third reading is marked, and it is of the test still over the line alone"
+    );
+}
+
+// The test took the line or less on main's head: the change is what makes it slow, and the commit fails; main's head is
+// read once and no more.
 #[tokio::test]
 async fn a_new_test_over_the_line_that_takes_the_line_or_less_on_mains_head_fails_the_commit() {
-    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(200).await;
+    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(&[200]).await;
     assert_eq!(verdict.held, None, "{verdict:?}");
     let failed = verdict.failed.expect("the commit fails");
     assert!(
         !failed.contains("as well:") && failed.contains("and not on the head of main"),
         "{failed}"
     );
-    let on_main = fast_on(&readings, &main);
-    assert_eq!(on_main.len(), 1, "{readings:?}");
     assert_eq!(
-        of_test(on_main[0], "carry", SLOW),
-        Some((true, false)),
-        "not over the line there"
+        on_main_head(&readings, &main),
+        [Some((true, false))],
+        "one reading there, not over the line"
     );
 }
 

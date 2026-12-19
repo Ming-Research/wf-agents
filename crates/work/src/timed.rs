@@ -125,8 +125,11 @@ pub struct Test {
     /// Whether the run's results say it passed, as they say it and for no other reason.
     pub passed: bool,
     pub millis: Option<u64>,
-    /// Whether the check before a merge judged it, a test new to the project, to have taken longer than the project's
-    /// limit for one test in this run; false for every test it did not judge, and for a reading kept before it did.
+    /// Whether the check before a merge judged it, a test new to the project, with this reading, to have taken longer
+    /// than the project's limit for one test in three readings at the commit this run read: this is the reading that
+    /// completes them, over the limit as the two before it were. False for every test it did not judge, for a reading
+    /// that completes none, and for a reading kept before the check judged by three readings, which was marked where
+    /// this run alone was over the limit.
     #[serde(default)]
     pub over_line: bool,
     /// The machine the job that ran it ran on, as its name: the declared runner name of a self-hosted runner, or what

@@ -46,7 +46,9 @@ expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 # more, such as `200ms`, `2s` or `1m`, which the engine reads from the declaration. A project that writes none has no
 # limit, and nothing is judged against one. A test new to the project (one the merged checks have no record of by its unit
 # and its name) that takes longer than this in the full workflows is run again twice by name; one that takes longer in all
-# three runs fails the check before the merge, and the work is sent back, unless it takes longer on the head of main too.
+# three runs fails the check before the merge, and the work is sent back, unless it takes longer on the head of main too,
+# in three runs there as well. A page test named in a run is run after the tests before it in its file, as in the full
+# workflow, so that its time is read where the limit judges it.
 # This repository's full workflow holds a pull request that is not a work's to it as well (`ci/new_test_limit.py`). It is
 # written so, in the `[ci]` table itself, before the tables of the fast and the full workflow.
 [ci]

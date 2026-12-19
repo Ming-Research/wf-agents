@@ -1242,8 +1242,10 @@ CREATE TABLE timed_jobs (
 -- Each test of a run kept in `timed` that the run ran: whether it passed, and how long it took, in milliseconds, as the
 -- run's results give it (`millis`, NULL where the results give no time), and the machine it ran on (`machine`, NULL where
 -- the run did not say, and for a test kept before that was kept). `over_line` is 1 where the check before a merge
--- judged the test, one new to the project, to have taken longer than the project's limit for one test in this run, and 0
--- for every test it did not judge. A test the run did not run is not here.
+-- judged the test, one new to the project, with this run's reading, to have taken longer than the project's limit for one
+-- test in three readings at the commit: the reading that completes them, over the limit as the two before it were. It is
+-- 0 for every test it did not judge and for a reading that completes none; a reading kept before the check judged by
+-- three readings is 1 where that run alone was over the limit. A test the run did not run is not here.
 CREATE TABLE timed_tests (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,

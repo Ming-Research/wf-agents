@@ -99,10 +99,14 @@ Where a full workflow's job is red with no failed test to explain it, the check 
 - rejected: an agent proposed first giving each job's results a name of its own in every project's workflows, then rerunning in the same run; the owner rejected it, because every project's protected CI and the contract of results would change, and until then such a red would still be sent back.
 
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
-A merge is kept with the commit the check judged where the landed one has the same tree; main's new head, a lot's last, has the passes of that commit's full and first runs, which end a red of main.
+A merge is kept with the commit the check judged where the landed one has the same tree; main's new head has that commit's full and first run passes, which end a red, a time-red if within the limit.
 - replaced: A red of main that ended only by a pass read on a head of main was on main; the owner changed it, because a squash merge makes a head no run read, so a red a merge fixed never ended and a later red was not reported as new.
 - rejected: an agent proposed waiting only for the nightly full run on main to give a new head its pass; the owner rejected it, because a red between a fix and the next night would not be reported for up to a day.
 - rejected: an agent proposed that the engine run the fast workflow on the new head after a merge that fixes main, as a cell of the flow; the owner rejected it, because every such merge would cost another CI run, and the step needs a cell of its own in the protected flow.
+
+### decision a-red-of-a-test-for-its-time-ends-only-by-a-reading-within-the-limit
+A test red on main for being judged over the limit in three readings stays red until a reading within the limit, on any head; a passed reading over it ends none, and a failure makes it red by failure.
+- replaced: Any passed reading of the test on main's head ending that red was on main; the architect changed it for the owner, because readings that judge nothing, run beside other tests or by a merge's full run ended it though the test stayed slow, so main went green and red again.
 
 ### decision a-merge-says-what-the-work-wrote
 A work's merge puts under its title what the work wrote in the blocks the check names, then its commits' co-authors and its item and work lines; no other word of its commits is in it.

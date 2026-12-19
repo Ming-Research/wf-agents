@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every week on main, which of them run beside a fast request, which tests are new and held to the limit of one test's time, when the full workflow runs for a pull request and what it judges there, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, how a test's instructions are counted, and how the page's copy of the engineer flow is kept.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every week on main, which of them run beside a fast request, how a named page test is run, which tests are new and held to the limit of one test's time, when the full workflow runs for a pull request and what it judges there, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, how a test's instructions are counted, and how the page's copy of the engineer flow is kept.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every week on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -19,14 +19,20 @@ The page's source guard is a page test whose three rules share one walk of the s
 - rejected: an agent proposed a Rust rewrite; the architect rejected it for the owner, because it would add Rust dependencies and fast requests that name only page tests would stop running the guard.
 
 ### decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check
-The check before a merge runs again by name, twice, each test new to the project that took longer than the declared limit in the full workflows, and fails the work where all three readings are over.
+The check before a merge runs again by name, twice, each test new to the project over the declared limit in the full workflows, read in its place as there, and fails the work where all three are over.
 - replaced: Judging no single test's time before the merge was on main; the owner changed it, because the tests' time rose 66% in a week, and four of the works that added the most had nothing before the merge to stop them (data: `research/new-tests-over-the-line-measured.md`).
 - rejected: an agent proposed failing a new test on one reading over the limit; the owner rejected it, because a reading swings to 4 to 7 times the test's median, so 5.6 of 52 merges would be sent back on the swing alone, against 1.2 with three (data: `research/new-tests-over-the-line-measured.md`).
 
+### decision a-named-page-test-runs-after-the-tests-before-it-in-its-file
+A fast request runs each page test it names after the tests before it in its file, so that its time is the one it has in the full workflows; the tests run beside the request run alone.
+- replaced: Running only the named page tests was on main; the architect changed it for the owner, because a test run first in its process read 219 to 358 ms against 72 ms in its place in its file (data: `research/page-test-position-measured.md`).
+- rejected: an agent proposed running them only for the check's own runs again, by a new input of the fast workflow; the architect rejected it for the owner, because every project's fast workflow would need the input, and a test named alone would read 0.1 to 0.25 s over its time in the check.
+
 ### decision a-test-slow-on-mains-head-too-does-not-hold-a-work
-A new test over the limit on a work's commit and on main's head too, as a reading or the check's run there shows, neither fails nor holds the work; one within the limit there still fails it.
+A new test over the limit on a work's commit and, in three readings, on main's head too neither fails nor holds the work; one within the limit in any reading there still fails it.
 - replaced: Holding the work where a new test was over the limit on main's head too was on main; the owner changed it, because a pull request merged outside the engine added tests of 250 to 535 ms, and the check then held the works that did not add them.
 - rejected: an agent proposed taking every test main's head has as known, whatever it took there; the owner rejected it, because a test within the limit on main's head and over it on the work's commit is one the work made slow, which must still fail it.
+- replaced: Judging a new test slow on main's head, and main red, by one reading there was on main; the architect changed it for the owner, because main went red on a test that reads about 100 ms in its place, one reading over the limit being enough there where the check before a merge needs three.
 
 ### decision a-pull-request-is-held-to-the-limit-of-a-new-test-by-its-full-run
 A pull request's run of the full workflow fails where a test its base's sources do not hold passed and took longer than the declared limit, in that run's one reading.

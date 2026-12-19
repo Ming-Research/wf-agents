@@ -317,9 +317,10 @@ impl Stop {
     }
 
     /// Whether a test of this unit and this name is not one the check before a merge judges by the limit for a new
-    /// test: the merged checks of the work's project have it, or the latest reading of it on the head of main `head`, when
-    /// the round began, passed and was over the limit there, so that it is already slow on main's head, however it
-    /// reached main. A test a reading there ran within the limit is still judged: a work that makes it slow fails.
+    /// test: the merged checks of the work's project have it, or it was red for its time at the latest reading of it on
+    /// the head of main `head`, when the round began (judged over the limit in three readings, and no reading since took
+    /// the limit or less), so that it is already slow on main's head, however it reached main. A test a reading there
+    /// ran within the limit is still judged: a work that makes it slow fails.
     pub(crate) fn is_known(&self, head: &str, unit: &str, name: &str) -> bool {
         let test = (unit.to_string(), name.to_string());
         self.known_tests.contains(&test)

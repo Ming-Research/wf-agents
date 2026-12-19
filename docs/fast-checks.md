@@ -97,7 +97,12 @@ These facts of Rust and Cargo decide the cost:
    passed: a finding in a file the change did not touch was there at that commit too. What a change can break in a
    file it did not touch is left to the check before the merge, where the record of past requests shows that to be
    rare; where the record shows a guard that reads every source red often at that check and cheap to run, the project
-   may list it to run beside each request that names a test of its kind.
+   may list it to run beside each request that names a test of its kind. A test whose process runs the others of its
+   file too, as a page test does, is run after the tests before it in its file: the first test of a process pays for the
+   file's start, so one named alone read 219 to 358 ms where in its place it read 72 ms
+   (`research/page-test-position-measured.md`), and the time the check judges a new test by is the one it has in its
+   place. The tests before it are the cost: at most a whole file, about 1.5 seconds a request on average over the page's
+   files that are not nightly (worked out from the times of one full run, not measured on requests).
 2. **Each piece of work has its own build directory.** The directory is kept between the requests of the work and
    begins as a copy of the finished build of the main branch. A request then compiles only what the work changed.
    What rustc and Cargo keep of a build is good only at the path it was made at, so every directory is seen at one

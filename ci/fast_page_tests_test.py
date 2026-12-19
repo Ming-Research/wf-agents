@@ -351,7 +351,7 @@ class Request(unittest.TestCase):
             code = fp.main(args)
         return code, out.getvalue()
 
-    def test_a_request_runs_only_the_files_of_its_names_and_writes_what_became_of_each(self):
+    def test_a_request_runs_only_the_files_of_its_names_and_the_tests_before_them_and_writes_what_became_of_each(self):
         with tempfile.TemporaryDirectory() as tmp:
             root, results = Path(tmp) / "client", Path(tmp) / "results"
             self.tree(root)
@@ -364,7 +364,7 @@ class Request(unittest.TestCase):
             finally:
                 del os.environ["FAST_PAGE_TESTS_STAND_IN"], os.environ["FAST_PAGE_TESTS_PYTHON"]
             args = json.loads(given.read_text())
-            # Only the files that hold a name, and only the named tests selected.
+            # Only the files that hold a name, and only the named tests and those before them in their files selected.
             self.assertEqual([a for a in args if not a.startswith("-")],
                              ["src/a.test.ts", "src/b.test.ts", "src/broken.test.ts"])
             self.assertEqual(code, 1)  # a file did not load
@@ -375,10 +375,12 @@ class Request(unittest.TestCase):
             self.assertIn("  no > such: no page test has it", out)
             self.assertIn("No page test has this name: no > such", out)
             outcomes = fp.outcomes(results / "page.xml")
-            self.assertEqual(outcomes["a > two"], [("src/a.test.ts", "skipped")])
+            # `a > two` stands before `a > first\nsecond` in its file, so it runs first; `a > firstnsecond` stands after.
+            self.assertEqual(outcomes["a > two"], [("src/a.test.ts", "passed")])
             self.assertEqual(outcomes[r"a > first\nsecond"], [("src/a.test.ts", "passed")])
             self.assertEqual(outcomes["a > firstnsecond"], [("src/a.test.ts", "skipped")])
-            self.assertIn(r"--testNamePattern=^(?:a one|a first\\nsecond|b per light|b per nothing|never loads)$", args)
+            self.assertIn(r"--testNamePattern=^(?:a one|a first\\nsecond|b per light|b per nothing|never loads|a two|b per [\s\S]*)$", args)
+            self.assertIn("Tests selected to run before the named ones, each in its place in its file: 2", out)
             # The name no test has is said to the engine, with no near name: no test of the sources is close to it.
             self.assertEqual(not_found(results), [("no > such", [])])
             # The stand-in and the child it stopped with SIGTERM each recorded its time; on Linux, the time of the
@@ -494,6 +496,98 @@ class Request(unittest.TestCase):
             self.assertIn("  written      3\n  template     1\n", out)
             self.assertIn("  not found    1\n    src/a.test.ts\tmade > elsewhere", out)
             self.assertIn("Names written in the sources that Vitest does not list: 3", out)
+
+
+class Place(unittest.TestCase):
+    """A named test runs after the tests before it in its file, so that its time is read where the whole check read it."""
+
+    # Four written tests, a table's tests, a test whose title is built, and one named after all of them.
+    SOURCE = (
+        "describe('p', () => {\n"
+        "  it('first', () => {});\n"
+        "  it.each([1, 2])('row %s', () => {});\n"
+        "  it(`built ${x}`, () => {});\n"
+        "  it('third', () => {});\n"
+        "  it('fourth', () => {});\n"
+        "});\n"
+    )
+    NAMES = ["p > first", "p > row 1", "p > row 2", "p > built z", "p > third", "p > fourth"]
+
+    def run_request(self, args: list, also: str = "", extra: dict = None, files: dict = None):
+        """Runs the tool on the stand-in for Vitest with `src/p.test.ts` holding SOURCE: the code, what the tool said,
+        what it gave Vitest, and what became of each test."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root, results = Path(tmp) / "client", Path(tmp) / "results"
+            sources = {"src/p.test.ts": self.SOURCE, **(extra or {})}
+            write(root, sources)
+            stand_in = {"src/p.test.ts": self.NAMES, **(files or {})}
+            write(root, {"node_modules/vitest/vitest.mjs": "import './stand-in.cjs';\n",
+                         "node_modules/vitest/stand-in.cjs": STAND_IN % json.dumps(stand_in)})
+            given = Path(tmp) / "given.json"
+            options = ["--root", str(root), "--results", str(results)]
+            if also:
+                (Path(tmp) / "also").write_text(also)
+                options += ["--also", str(Path(tmp) / "also")]
+            os.environ.update(FAST_PAGE_TESTS_STAND_IN=str(given), FAST_PAGE_TESTS_PYTHON=sys.executable)
+            try:
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = fp.main(options + args)
+            finally:
+                del os.environ["FAST_PAGE_TESTS_STAND_IN"], os.environ["FAST_PAGE_TESTS_PYTHON"]
+            asked = json.loads(given.read_text()) if given.exists() else []
+            happened = {name: [o for _, o in found] for name, found in fp.outcomes(results / "page.xml").items()}
+            return code, out.getvalue(), asked, happened
+
+    def test_a_named_test_runs_after_the_tests_before_it_in_its_file_and_not_the_ones_after_it(self):
+        code, out, asked, happened = self.run_request(["p > third"])
+        self.assertEqual(code, 0)
+        for name in ["p > first", "p > row 1", "p > row 2", "p > built z", "p > third"]:
+            self.assertEqual(happened[name], ["passed"], name)
+        self.assertEqual(happened["p > fourth"], ["skipped"])
+        # Of the tests before it the table's and the built one are selected by the patterns of their names.
+        pattern = next(a for a in asked if a.startswith("--testNamePattern="))
+        self.assertEqual(pattern, r"--testNamePattern=^(?:p third|p first|p row [\s\S]*|p built [\s\S]*)$")
+        self.assertIn("Tests selected to run before the named ones, each in its place in its file: 3", out)
+
+    def test_the_first_test_of_a_file_has_no_test_before_it(self):
+        code, out, asked, happened = self.run_request(["p > first"])
+        self.assertEqual(code, 0)
+        self.assertEqual(happened["p > first"], ["passed"])
+        self.assertEqual([happened[n] for n in self.NAMES[1:]], [["skipped"]] * 5)
+        self.assertIn("--testNamePattern=^(?:p first)$", asked)
+        self.assertNotIn("Tests selected to run before", out)
+
+    def test_two_named_tests_of_one_file_select_the_tests_before_the_later_one_once(self):
+        code, out, asked, happened = self.run_request(["p > row 2", "p > fourth"])
+        self.assertEqual(code, 0)
+        self.assertEqual([happened[n] for n in self.NAMES], [["passed"]] * 6)
+        pattern = next(a for a in asked if a.startswith("--testNamePattern="))
+        # The table's test, which `p > row 2` is an instance of, runs by the pattern of its name; the test of that name
+        # is selected once. The tests before `p > fourth` are the ones before the table's, the table, the built one and
+        # `p > third`.
+        self.assertEqual(pattern, r"--testNamePattern=^(?:p row 2|p fourth|p first|p row [\s\S]*|p built [\s\S]*|p third)$")
+        self.assertIn("Tests selected to run before the named ones, each in its place in its file: 4", out)
+
+    def test_a_test_run_beside_a_request_brings_no_test_before_it_into_the_run(self):
+        other = "describe('q', () => { it('early', () => {}); it('guard', () => {}); });\n"
+        code, out, asked, happened = self.run_request(
+            ["p > first"], also="q > guard\n", extra={"src/q.test.ts": other},
+            files={"src/q.test.ts": ["q > early", "q > guard"]})
+        self.assertEqual(code, 0)
+        self.assertEqual(happened["q > guard"], ["passed"])
+        self.assertEqual(happened["q > early"], ["skipped"])
+        self.assertIn("--testNamePattern=^(?:p first|q guard)$", asked)
+
+    def test_a_test_named_as_a_place_in_a_function_the_file_calls_has_the_tests_before_that_call_run_first(self):
+        source = ("describe('f', () => {\n  it('early', () => {});\n  for (const n of [1, 2]) { it(`loop ${n}`, () => {}); }\n"
+                  "  it('late', () => {});\n});\n")
+        code, out, asked, happened = self.run_request(
+            ["f > loop 2"], extra={"src/f.test.ts": source},
+            files={"src/f.test.ts": ["f > early", "f > loop 1", "f > loop 2", "f > late"]})
+        self.assertEqual(code, 0)
+        self.assertEqual([happened[n] for n in ["f > early", "f > loop 1", "f > loop 2", "f > late"]],
+                         [["passed"], ["passed"], ["passed"], ["skipped"]])
 
 
 if __name__ == "__main__":

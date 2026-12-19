@@ -21,16 +21,22 @@ of each part.
    project (one no merged check has, by its unit and its name, so a renamed or moved test is new) is judged by the limit
    the declaration writes for one test (`test_too_long` of `[ci]`, 200 ms here): where the full workflows read it over
    the limit, the check before the merge runs it again by name twice, and sends the work back where all three readings
-   are over (decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check). A test run again by name is the
-   first test of its process and pays the process's first-time cost: the Settings page test that sets a project's slots to
-   0 read 0.115 s among the tests of its file and 0.241 s named alone (runs 50467295587 and 50467297639), so a reading
-   by name is longer than the one the full workflow gives. The harness of the Settings page tests draws each file's page
-   twice before the file's first test (`pageOfThisFile`), so that the first test of a file and a test named alone pay that
-   cost in the draws before and read as the others do (a second draw still reads faster than the first). A Settings page test draws only the part of the page it asserts:
-   the harness fails a test whose page has over `MOST_NODES` (600) nodes unless the test says it needs the whole page.
-   Where it is over the limit on main's head too, as a reading there or the check's run there shows, it was slow on main
-   already, however it reached main: it neither fails nor holds the work, and main is reported red with what it took.
-   One that takes the limit or less on main's head is one the work made slow, and still sends the work back (decision
+   are over (decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check). A test run again by name is
+   the first test of its process and pays the process's first-time cost: the Settings page test that sets a project's
+   slots to 0 read 0.115 s among the tests of its file and 0.241 s named alone (runs 50467295587 and 50467297639). A
+   page test named is therefore run in its place in its file, after the tests before it, as the full workflows ran it
+   (decision a-named-page-test-runs-after-the-tests-before-it-in-its-file). The first test of a file still pays the
+   file's start: the harness of the Settings page tests draws each file's page twice before the file's first test
+   (`pageOfThisFile`), typing in its first box and pressing its first button, so that the first test reads as the others
+   do (a second draw still reads faster than the first), which one draw of the view with no typed value and no press did
+   not do in the Running and Dock files (`research/page-test-first-in-file-warm-up.md`). A new test put first in a file
+   that does not warm its page reads so in every reading, in its place or not. A Settings page test draws only the part
+   of the page it asserts: the harness fails a test whose page has over `MOST_NODES` (600) nodes unless the test says it
+   needs the whole page. Where a test is over the limit on main's head too, in three readings there as on the commit,
+   which a record of an earlier check or the check's runs there give, it was slow on main already, however it reached
+   main: it neither fails nor holds the work, and main is reported red with what it took, until a reading of it within
+   the limit (decision a-red-of-a-test-for-its-time-ends-only-by-a-reading-within-the-limit). One that takes the limit
+   or less in any reading on main's head is one the work made slow, and still sends the work back (decision
    a-test-slow-on-mains-head-too-does-not-hold-a-work). A pull request that is not a work's is held to
    the same limit by its run of the full workflow: `check` fails the run where a test the sources of its base do not
    hold passed and took longer, in that one reading (`ci/new_test_limit.py`; decision

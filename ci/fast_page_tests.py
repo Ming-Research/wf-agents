@@ -1,7 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """Answers one request of a fast check for the tests of a web page tested with Vitest: given the names of some tests,
-it finds the test file of each by reading the sources, runs only those files with only the named tests selected, writes
-what became of each test as JUnit XML, and says where its time went. It carries out principles 1 and 8 of
+it finds the test file of each by reading the sources, runs only those files with only the named tests and the tests
+before each of them in its file selected, writes what became of each test as JUnit XML, and says where its time went. It carries out principles 1 and 8 of
 `docs/fast-checks.md` for the page, as `ci/fast_rust_tests.py` does for the Rust tests. It names nothing of the
 project it runs in: it reads Vitest's own conventions, and Vitest's configuration decides the rest.
 
@@ -51,10 +51,19 @@ imports), a call through another name than those above, and a project whose `inc
 default pattern. `--list --against` shows what it misses.
 
 How the tests are run (principle 1). One run of Vitest, from `node_modules/vitest/vitest.mjs`, is given the files that
-hold the names, and selects the named tests by `--testNamePattern`: Vitest matches the pattern against a test's titles
-joined by a space, so a test whose titles join to the same words as a named one runs as well. Vitest's configuration
-puts each file in its project, and Vitest starts the browser only for a file of a browser project. Vitest takes a
-file's path as a part of a path, so a test file whose path holds the path of another runs too, its tests unselected.
+hold the names, and selects by `--testNamePattern` the named tests and, for each named test, the tests of its file whose
+calls stand before its call in the source: Vitest matches the pattern against a test's titles joined by a space, so a
+test whose titles join to the same words as a selected one runs as well, and a test before it whose name is built as the
+tests run, or that a named test is an instance of, is selected by the pattern of its name, which may select tests after
+the named one too. Vitest runs the tests
+of a file in the order of the file, in one process, and the first test of the process pays for the file's start: the
+same test read 219 to 358 ms run alone and 72 ms in its place in its file (`research/page-test-position-measured.md`).
+The engine judges the time of a test new to the project against the project's limit by what this tool reads, so each
+named test runs where it ran in the whole check. The tests before it are reported as Vitest reports them, and the
+engine says of a test that was not named only what did not pass. The tests run beside a request (`--also`) are not
+named tests: they run alone, and no test before them is selected. Vitest's configuration puts each file in its project,
+and Vitest starts the browser only for a file of a browser project. Vitest takes a file's path as a part of a path, so a
+test file whose path holds the path of another runs too, its tests unselected.
 
 What it writes. Vitest's JUnit reporter writes `DIR/page.xml`: each file is a test suite named by its path from the
 root, and each test a test case named as above, the tests not selected as skipped. A file that did not load, which
@@ -528,6 +537,7 @@ class Test:
 
     def __init__(self, file: str, line: int, kind: str, pieces: list, known: bool):
         self.file, self.line, self.kind = file, line, kind
+        self.pieces, self.known = pieces, known
         self.name, self.pattern = None, None
         if kind == "written":
             self.name = "".join(pieces)
@@ -537,6 +547,14 @@ class Test:
 
     def shown(self) -> str:
         return self.name if self.name is not None else self.pattern.pattern
+
+    def selection(self) -> str:
+        """The part of `--testNamePattern` that selects this test: its name as Vitest matches it, the titles joined by a
+        space, or, where the name is built as the tests run, the pattern of the names it may have."""
+        if self.name is not None:
+            return escape_pattern(self.name)
+        text = "".join("[\\s\\S]*" if p is ANY else escape_pattern(p) for p in self.pieces)
+        return text if self.known else "(?:[\\s\\S]* )?" + text
 
 
 SEPARATOR = " > "
@@ -585,7 +603,8 @@ def every_test(root: Path) -> list:
 
 
 class Request:
-    """What the tool makes of the names: the files that hold each, how each was found, and the names no test has."""
+    """What the tool makes of the names: the files that hold each, how each was found, the names no test has, and the
+    tests that run before the named ones in their files."""
 
     def __init__(self, names: list, tests: list):
         written = {}
@@ -594,26 +613,48 @@ class Request:
                 written.setdefault(t.name, []).append(t)
         built = [t for t in tests if t.name is None]
         self.files, self.unheld, self.built = {}, [], {}
+        named, by_name = [], set()
         for name in names:
             holders = list(written.get(name, []))
             matched = [t for t in built if t.pattern.fullmatch(name)]
             files = sorted({t.file for t in holders + matched})
             if files:
                 self.files[name] = files
+                named += holders + matched
+                by_name |= {id(t) for t in holders}
                 if matched and not holders:
                     self.built[name] = sorted({t.kind for t in matched})
             else:
                 self.unheld.append(name)
+        # The tests the sources call before a named test in its file, which Vitest runs before it, in the order of the
+        # sources, and each test whose name is built as the tests run that a name matches: the instances of its call
+        # that stand before the named one are tests of the same call. A test that a name selects by its written name is
+        # not among them.
+        by_file = {}
+        for t in tests:
+            by_file.setdefault(t.file, []).append(t)
+        earlier = {id(t) for t in named if id(t) not in by_name}
+        for t in named:
+            for before in by_file[t.file]:
+                if before is t:
+                    break
+                earlier.add(id(before))
+        self.before = [t for t in tests if id(t) in earlier and id(t) not in by_name]
 
     def every_file(self) -> list:
         return sorted({f for files in self.files.values() for f in files})
 
 
-def name_pattern(names: list) -> str:
-    """The pattern of `--testNamePattern` that selects the tests of `names`: Vitest matches it, as a JavaScript regular
-    expression, against a test's titles joined by a space."""
-    escaped = [re.sub(r"[\\^$.*+?()\[\]{}|/]", r"\\\g<0>", n.replace(SEPARATOR, " ")) for n in names]
-    return "^(?:" + "|".join(escaped) + ")$"
+def escape_pattern(text: str) -> str:
+    """`text` as a JavaScript regular expression matches it, against titles that Vitest joins by a space."""
+    return re.sub(r"[\\^$.*+?()\[\]{}|/]", r"\\\g<0>", text.replace(SEPARATOR, " "))
+
+
+def name_pattern(names: list, before: list = ()) -> str:
+    """The pattern of `--testNamePattern` that selects the tests of `names` and the tests `before` them: Vitest matches
+    it, as a JavaScript regular expression, against a test's titles joined by a space. Tests are selected by name and not
+    by `file:line`: research/page-test-position-measured.md says why."""
+    return "^(?:" + "|".join([escape_pattern(n) for n in names] + [t.selection() for t in before]) + ")$"
 
 
 # ---- Running Vitest and counting the time ----------------------------------------------------------------------------
@@ -878,6 +919,8 @@ def answer(root: Path, names: list, results: Path, logs: Path, added: list = (),
         extra = list(beside.files)
     for name in request.unheld:
         print(f"No page test has this name: {name}")
+    if request.before:
+        print(f"Tests selected to run before the named ones, each in its place in its file: {len(request.before)}")
     for name, files in request.files.items():
         how = f" (a name built as the tests run: {', '.join(request.built[name])})" if name in request.built else ""
         print(f"{name}: in {', '.join(files)}{how}")
@@ -908,7 +951,7 @@ def answer(root: Path, names: list, results: Path, logs: Path, added: list = (),
         quoted = '"' + str(hook).replace("\\", "\\\\").replace('"', '\\"') + '"'
         env["NODE_OPTIONS"] = (env.get("NODE_OPTIONS", "") + f" --require {quoted}").strip()
         command = [
-            "node", vitest, "run", *files, f"--testNamePattern={name_pattern(list(request.files))}",
+            "node", vitest, "run", *files, f"--testNamePattern={name_pattern(list(request.files), request.before)}",
             "--passWithNoTests", "--reporter=default", "--reporter=junit", f"--outputFile.junit={page}",
         ]
         orphans = take_in_orphans()

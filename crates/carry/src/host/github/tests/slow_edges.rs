@@ -89,7 +89,7 @@ async fn a_slow_known_test_of_the_name_of_a_new_one_does_not_make_the_new_one_to
 
 // Two new tests are too slow in all three readings and one of them is also too slow on main's head: the commit fails by
 // the other alone, which is slow only here, and the one slow on main already is said in a note and not as too slow;
-// main's head is run once for both.
+// main's head is run once for both, and the one slow there is read twice more.
 #[tokio::test]
 async fn two_too_slow_tests_of_which_one_is_too_slow_on_main_too_fail_the_commit_by_the_other_alone() {
     let hub = Hub::limited();
@@ -137,8 +137,12 @@ async fn two_too_slow_tests_of_which_one_is_too_slow_on_main_too_fail_the_commit
             .into_iter()
             .filter(|(_, commit, _)| *commit == main)
             .collect::<Vec<_>>(),
-        [run_of("fast.yml", &main, &format!("{a}\n{b}\n"))],
-        "main's head is run once, for both"
+        [
+            run_of("fast.yml", &main, &format!("{a}\n{b}\n")),
+            run_of("fast.yml", &main, &format!("{a}\n")),
+            run_of("fast.yml", &main, &format!("{a}\n")),
+        ],
+        "main's head is run once for both, and again twice for the one that was over the line there"
     );
 }
 

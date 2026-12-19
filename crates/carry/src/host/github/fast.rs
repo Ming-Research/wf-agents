@@ -854,6 +854,10 @@ struct Slow {
 
 /// What a run made again to judge the time of the tests it names is read for: the limit, and the tests that were
 /// candidates, of which a reading over the limit is kept as such ([`Test::over_line`](work::timed::Test::over_line)).
+/// Only the run that completes the three readings of a test over the limit at a commit is given one: the second run again
+/// on the commit, and the third run on main's head. A reading kept as over the line says that the check judged, with it,
+/// that the test took longer than the limit in three readings there. A run with a job that ended without a conclusion
+/// judged nothing, and none of its tests is kept as over the line.
 struct Judging<'a> {
     limit: u64,
     tests: &'a [Candidate],
@@ -1074,6 +1078,22 @@ enum SlowThere {
     Over,
 }
 
+/// What a test that is too slow on the commit came to in one run on main's head: that it failed or took longer than the
+/// limit there; none where it took the limit or less, or the head has no test of its unit and name.
+fn slow_there(rows: &[results::Row<'_>], candidate: &Candidate, limit: u64) -> Option<SlowThere> {
+    let row = rows.iter().find(|row| row.named == candidate.name)?;
+    let over = (row.matched.iter()).any(|case| {
+        case.test.unit == candidate.unit
+            && case.outcome == results::Outcome::Passed
+            && case.millis.is_some_and(|millis| millis > limit)
+    });
+    match row.became {
+        Became::Failed => Some(SlowThere::Failed),
+        _ if over => Some(SlowThere::Over),
+        _ => None,
+    }
+}
+
 /// What one candidate's run again says of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reread {
@@ -1224,6 +1244,11 @@ fn failed_alone(ran: &[Ran], accounted: &[String], named: &[String]) -> Option<(
     (!tests.is_empty() || !checks.is_empty()).then_some((tests, checks))
 }
 
+/// Whether every job of the run ran to a conclusion, so that the run judged the code.
+fn concluded(ran: &Ran) -> bool {
+    (ran.jobs.iter()).all(|j| matches!(j.outcome, Outcome::Skipped | Outcome::Passed | Outcome::Failed(_)))
+}
+
 /// What became of each test named on the one run of the fast workflow, where the run judged them: every job of it ran
 /// to a conclusion, and its results were read where a test is named. None where it judged nothing. Where no test is
 /// named, as for a run of checks alone, which uploads no results, there is nothing to read of them.
@@ -1231,9 +1256,7 @@ fn judged<'a>(ran: &'a [Ran], tests: &'a [String]) -> Option<Vec<results::Row<'a
     let [one] = ran else {
         return None;
     };
-    let concluded =
-        (one.jobs.iter()).all(|j| matches!(j.outcome, Outcome::Skipped | Outcome::Passed | Outcome::Failed(_)));
-    if !concluded {
+    if !concluded(one) {
         return None;
     }
     if tests.is_empty() {
@@ -1489,7 +1512,8 @@ fn measure_reading(ran: &Ran<Table>, of: &Of<'_>, slice: u32) -> Reading {
 /// that GitHub gave a time for, with whether it passed and whether its name is one of the checks the fast workflow runs
 /// by name (`named`), and each test the run ran, with its time where it gave one and the machine it ran on, by the
 /// runner the project's declaration names for the workflow (`declared`); one of the candidates `judging` gives that
-/// took longer than its limit said so. A run whose results could not be read has its jobs only.
+/// took longer than its limit in a run that judged the code (every job ran to a conclusion) said so. A run whose results
+/// could not be read has its jobs only.
 fn reading(
     ran: &Ran,
     source: Source,
@@ -1500,6 +1524,7 @@ fn reading(
 ) -> Reading {
     let declared = ran.machine.as_str();
     let jobs = jobs_read(&ran.jobs, declared, named);
+    let judged_the_code = concluded(ran);
     let tests = match &ran.results {
         Ok(run) => (run.cases.iter())
             .filter(|case| !matches!(case.outcome, results::Outcome::Skipped | results::Outcome::NotStarted))
@@ -1513,10 +1538,11 @@ fn reading(
                     declared,
                     case.machine.as_ref(),
                 ),
-                over_line: judging.is_some_and(|judging| {
-                    case.millis.is_some_and(|millis| millis > judging.limit)
-                        && (judging.tests.iter()).any(|c| c.unit == case.test.unit && c.name == case.test.name)
-                }),
+                over_line: judged_the_code
+                    && judging.is_some_and(|judging| {
+                        case.millis.is_some_and(|millis| millis > judging.limit)
+                            && (judging.tests.iter()).any(|c| c.unit == case.test.unit && c.name == case.test.name)
+                    }),
             })
             .collect(),
         // default: this builds the record of how long jobs and tests took, so a run with unreadable results keeps only
@@ -3710,11 +3736,12 @@ impl<A: Api> GitHub<A> {
     /// A test new to the project that took longer than the limit again is run once more, on the commit, and one that
     /// took longer in all three runs is too slow; one that took the limit or less in either is not, and nothing more is
     /// said of it. A test that failed in a run again fails as one the full workflows failed. What failed again, and what
-    /// is too slow, is then run on the head of main, where what failed again fails as before. A test that is too slow and
-    /// took longer than the limit on main's head too is already slow there, however it reached main: the change did not
-    /// make it slow, a note says so, and it neither fails nor holds the commit, its reading there marked over the line,
-    /// which makes main red. One that failed there is red on main; one that took the limit or less there, or that main's
-    /// head does not have, is made slow by the change.
+    /// is too slow, is then run on the head of main, where what failed again fails as before. A test that is too slow is
+    /// read there as it was on the commit: it is run again there where it took longer than the limit, and once more where
+    /// it took longer in that, and one that took longer in all three runs there is already slow there, however it reached
+    /// main: the change did not make it slow, a note says so, and it neither fails nor holds the commit, its third reading
+    /// there marked over the line, which makes main red. One that failed in any reading there is red on main; one that took
+    /// the limit or less in any, or that main's head does not have, is made slow by the change.
     ///
     /// Where everything that failed again passed there and every test that is too slow is already slow there, the commit
     /// passes; where everything that failed again, and every test that is too slow and not already slow there, is red
@@ -3775,10 +3802,9 @@ impl<A: Api> GitHub<A> {
             limit: slow.limit,
             tests: &slow.candidates,
         };
-        let Some(on_commit) = self
-            .execute_fast(fast, request, &named, Some(&judging), None, stop)
-            .await?
-        else {
+        // The reading that completes the three readings over the limit is the one that is marked ([`Judging`]): the first
+        // run again is none.
+        let Some(on_commit) = self.execute_fast(fast, request, &named, None, None, stop).await? else {
             return Ok(None);
         };
         let section = |word: &str, head: &str, ran: &[Ran], named: &Named| {
@@ -3936,16 +3962,16 @@ impl<A: Api> GitHub<A> {
                 main_tests.push(candidate.name.clone());
             }
         }
-        let mut again_on_main = None;
+        let mut again_on_main: Vec<String> = Vec::new();
         // What each test that is too slow came to on main's head, in the order of `confirmed`: none where it passed within
         // the limit there or the head has no test of its unit and name.
         let mut on_main_head: Vec<Option<SlowThere>> = vec![None; confirmed.len()];
         if !main_tests.is_empty() || !unknown_checks.is_empty() {
-            let at_main = Request {
+            let at_main = |again: u32| Request {
                 work: request.work,
                 commit: main,
                 asking: request.asking,
-                again: 0,
+                again,
                 runs: Runs::Own,
                 given: request.given,
                 lot_input: None,
@@ -3955,12 +3981,8 @@ impl<A: Api> GitHub<A> {
                 checks: unknown_checks.clone(),
                 ..Named::default()
             };
-            let judging_main = Judging {
-                limit: slow.limit,
-                tests: &slow_ones,
-            };
             let Some(on_main) = self
-                .execute_fast(fast, at_main, &named_main, Some(&judging_main), None, stop)
+                .execute_fast(fast, at_main(0), &named_main, None, None, stop)
                 .await?
             else {
                 return Ok(None);
@@ -3987,24 +4009,73 @@ impl<A: Api> GitHub<A> {
             for (name, came) in &came_main {
                 seen.checks.insert((*name).clone(), *came == CheckCame::Failed);
             }
+            again_on_main.push(said_main);
             // A test that is too slow is red on main's head where it failed there, and already slow there where it passed
-            // and took longer than the limit there too.
-            for ((candidate, _), there) in confirmed.iter().zip(on_main_head.iter_mut()) {
-                let row = rows_main.iter().find(|row| row.named == candidate.name);
-                let over = row.is_some_and(|row| {
-                    (row.matched.iter()).any(|case| {
-                        case.test.unit == candidate.unit
-                            && case.outcome == results::Outcome::Passed
-                            && case.millis.is_some_and(|millis| millis > slow.limit)
-                    })
-                });
-                *there = match row.map(|row| row.became) {
-                    Some(Became::Failed) => Some(SlowThere::Failed),
-                    _ if over => Some(SlowThere::Over),
-                    _ => None,
-                };
+            // and took longer than the limit there in three readings, as it did on the commit: the first reading is the
+            // run above, and each test over the limit in it is read again, and again once more where it is over in that.
+            // One that failed in any reading is red there, and one that took the limit or less in any, or that the head
+            // does not have, is none of them. Only the third reading is marked over the line ([`Judging`]).
+            let mut over_there: Vec<usize> = Vec::new();
+            for (at, (candidate, _)) in confirmed.iter().enumerate() {
+                match slow_there(&rows_main, candidate, slow.limit) {
+                    Some(SlowThere::Over) => over_there.push(at),
+                    there => on_main_head[at] = there,
+                }
             }
-            again_on_main = Some(said_main);
+            for reading in 1..=2u32 {
+                if over_there.is_empty() {
+                    break;
+                }
+                let still: Vec<Candidate> = over_there.iter().map(|&at| confirmed[at].0.clone()).collect();
+                let mut again_names: Vec<String> = Vec::new();
+                for candidate in &still {
+                    if !again_names.contains(&candidate.name) {
+                        again_names.push(candidate.name.clone());
+                    }
+                }
+                let named_again = Named {
+                    tests: again_names.clone(),
+                    ..Named::default()
+                };
+                let marking = Judging {
+                    limit: slow.limit,
+                    tests: &still,
+                };
+                let Some(on_again) = self
+                    .execute_fast(
+                        fast,
+                        at_main(reading),
+                        &named_again,
+                        (reading == 2).then_some(&marking),
+                        None,
+                        stop,
+                    )
+                    .await?
+                else {
+                    return Ok(None);
+                };
+                again_on_main.push(section(&check.again_on_main, main, &on_again, &named_again));
+                let Some(rows_again) = judged(&on_again, &again_names) else {
+                    let mut failures = lead(&first, vec![again_on_commit]);
+                    failures.extend(again_on_main);
+                    failures.extend(too_slow_of(&confirmed.iter().collect::<Vec<_>>()));
+                    return Ok(Some(Again {
+                        flaky,
+                        ..Again::failed(failures)
+                    }));
+                };
+                let mut next = Vec::new();
+                for at in over_there {
+                    match slow_there(&rows_again, confirmed[at].0, slow.limit) {
+                        Some(SlowThere::Over) => next.push(at),
+                        there => on_main_head[at] = there,
+                    }
+                }
+                over_there = next;
+            }
+            for at in over_there {
+                on_main_head[at] = Some(SlowThere::Over);
+            }
         }
         let filled = |word: &str, items: &[(bool, &str)]| {
             let named: Vec<String> = (items.iter())
