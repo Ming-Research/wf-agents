@@ -256,8 +256,8 @@ describe('the settings the page changes', () => {
     const named = { levels: ['1', '2', '3'] };
     expect(problem(of('projects.wf-agents.slots'), '4', named)).toBeNull();
     expect(problem(of('projects.wf-agents.slots'), '64', named)).toBeNull();
-    // No slots at all is refused as the engine's table of keys says it: the least of the slots is 1.
-    expect(problem(of('projects.wf-agents.slots'), '0', named)).toBe('projects.wf-agents.slots is a whole number, 1 at least');
+    // No slots at all is taken, as the engine's table of keys gives the slots no least: of the agents only the architect runs.
+    expect(problem(of('projects.wf-agents.slots'), '0', named)).toBeNull();
     expect(problem(of('projects.wf-agents.slots'), '2.5', named)).toBe('projects.wf-agents.slots is a whole number');
     expect(problem(of('owner.language'), ' English', named)).toBeNull();
     expect(problem(of('owner.language'), 'Eng\nlish', named)).toBe('owner.language is a name on one line');

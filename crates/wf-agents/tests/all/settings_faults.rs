@@ -87,7 +87,7 @@ fn faults_of_every_kind_are_said_in_one_run() {
     std::fs::create_dir(&data).expect("the data directory");
     let text = sample()
         .replacen("main = \"main\"", "main = \"main\"\ncheck = \"./test.sh\"", 1)
-        .replace("slots = 2", "slots = 0")
+        .replace("slots = 2\n", "")
         .replace(
             "highest_level = \"4\"",
             "highest_level = \"4\"\nmodel = \"claude-haiku-5-5\"",

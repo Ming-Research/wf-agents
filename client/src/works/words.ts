@@ -1989,7 +1989,7 @@ export const WAIT_WORDS: Record<import('../system/api').WaitReason, { name: stri
   items: { name: 'For items', title: 'A work stopped for the items its item depends on to merge or be cancelled' },
   slot: {
     name: 'For a slot',
-    title: 'The engine would have begun a round of an agent, and no slot was free: the rounds under way took them all',
+    title: 'The engine would have begun a round of an agent, and no slot of its project was free',
   },
   turn: {
     name: 'For its turn',
@@ -3144,7 +3144,7 @@ export const TRACK_WORDS: Record<BarKind, string> = {
   outOfScope: STATE.outOfScope,
   items: STATE.items,
   turn: STATE.turn,
-  slot: 'Waiting for a slot: the engine would have begun a round, and every slot was taken',
+  slot: 'Waiting for a slot: the engine would have begun a round, and no slot of its project was free',
   'usage-limit': `Waiting on the outside: ${failureWords('usageLimit')}`,
   offline: `Waiting on the outside: ${failureWords('offline')}`,
   unavailable: `Waiting on the outside: ${failureWords('unavailable')}`,

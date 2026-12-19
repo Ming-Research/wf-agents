@@ -177,7 +177,8 @@ function InUse({ state, slots }: { state: EngineState; slots: Engine['slots'][nu
   if (slots === undefined) return <NotRun />;
   return (
     <>
-      <Meter share={slots.slots <= 0 ? 0 : slots.taken / slots.slots} tone="neutral" label={words.usedTitle} />
+      {/* None taken is an empty meter, of no slots too; any taken of none fills it, as more taken than there are does. */}
+      <Meter share={slots.taken === 0 ? 0 : slots.taken / slots.slots} tone="neutral" label={words.usedTitle} />
       <span className="mono muted">{words.usedOf(slots.taken, slots.slots)}</span>
     </>
   );

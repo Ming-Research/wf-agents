@@ -559,7 +559,9 @@ order: each item keeps the order of the items it depends on, and the engine walk
 a free slot to the first item it reaches that is in the running scope, is not on hold and waits for nothing it depends
 on (decision the-order-is-each-items-order-of-what-it-depends-on). The architect moves an item with `order`, and keeps
 an item from starting with `hold`. The architect's own cells take no slot (`takes_slot = false`), so it can plan while
-every slot is taken.
+every slot is taken. A project's slots may be 0: then of its agents only the architect runs, and it keeps the policy
+and the items while no other work of the project does (decision a-project-may-have-no-slots). A hold on the root still
+keeps the whole project back, the architect included.
 
 ### What grows for as long as the architect runs
 

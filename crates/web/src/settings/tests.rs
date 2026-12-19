@@ -1,6 +1,7 @@
 //! The settings as the page shows them and changes them, over a file of their own in a directory of its own, read by
-//! a reading that stands in for the engine's: it refuses a project with no slots, a key it does not know and a program
-//! it does not know ([`PROGRAMS`]), and gives each program's context limit and a budget where the file leaves them out.
+//! a reading that stands in for the engine's: it refuses a project whose table writes no slots, a key it does not know
+//! and a program it does not know ([`PROGRAMS`]), and gives each program's context limit and a budget where the file
+//! leaves them out.
 //! The engine holds the slots of each project the file gives as it starts ([`as_written`]), but where a test says it
 //! holds others.
 
@@ -121,15 +122,15 @@ fn read(text: &str) -> Result<JsonValue, String> {
     let mut json = serde_json::to_value(&table).map_err(|e| e.to_string())?;
     for (name, keys) in json.as_object().unwrap().clone() {
         if name == "projects" {
-            // Each project's table, by the project's name: its keys known, and its slots one or more.
+            // Each project's table, by the project's name: its keys known, and its slots written, 0 or more.
             for (project, table) in keys.as_object().unwrap() {
                 for key in table.as_object().unwrap().keys() {
                     if !PROJECT_KEYS.contains(&key.as_str()) {
                         return Err(format!("projects.{project}.{key}: no such key"));
                     }
                 }
-                if !table["slots"].as_u64().is_some_and(|slots| slots > 0) {
-                    return Err(format!("projects.{project}.slots: missing or 0"));
+                if table["slots"].as_u64().is_none() {
+                    return Err(format!("projects.{project}.slots: missing"));
                 }
             }
             continue;
@@ -922,8 +923,8 @@ fn a_change_the_page_may_not_make_is_refused_and_nothing_is_written() {
         ),
         // What the engine refuses, its own reading refuses, in its words.
         (
-            vec![("projects.trial.slots", serde_json::json!(0))],
-            "the settings would not read: projects.trial.slots: missing or 0",
+            vec![("agents.programs.third.command", serde_json::json!("third"))],
+            "the settings would not read: agents.programs.third.models: level \"1\" has no model",
         ),
         (
             vec![("projects.trial.slots", serde_json::json!(-1))],

@@ -46,8 +46,9 @@ repo = "/path/to/the/repository"
 main = "main"
 # How many agents' rounds of this project's works run at once; the others wait their turn. The slots are the
 # project's own: a work takes a slot of its project, a slot that comes free goes to the project's works that wait for
-# one, and no project's works wait for another's. A deliver item's work takes none. At least 1; there is no default,
-# and a project that writes none is refused as the engine starts.
+# one, and no project's works wait for another's. The architect's rounds and a deliver item's work take none, so that
+# with 0 the architect is the only agent of the project that runs. There is no default, and a project that writes
+# none is refused as the engine starts.
 slots = 2
 # The acts refuse a repository whose own configuration could make git run a program (a filter, a merge driver, a
 # hooks directory, an included file and the like). A key the repository needs is allowed here, whole or as a beginning

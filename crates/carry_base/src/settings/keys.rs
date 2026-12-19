@@ -152,9 +152,10 @@ pub fn keys() -> Vec<Key> {
         required("commits.email", Name),
         required("projects._.repo", Name),
         required("projects._.main", Name),
+        // A project's slots have no least: with 0, of its agents only its architect runs, whose rounds take none.
         Key {
             takes: Takes::AtOnce,
-            ..at_least(required("projects._.slots", Count), 1)
+            ..required("projects._.slots", Count)
         },
         file_only(by_default("projects._.allowed_config", Names, json!([]))),
         required("projects._.github.repository", Name),

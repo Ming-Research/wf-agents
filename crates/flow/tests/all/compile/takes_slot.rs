@@ -1,6 +1,8 @@
 //! Which cells take a slot of their work's project for each round: an agent's cell, unless its file says
 //! `takes_slot = false`; an engine's cell's act never does. Whether a cell is an agent's is told apart from its slot.
+//! No cell of the repository's architect flow takes one.
 
+use super::ending::architect;
 use crate::support::{compiled, edit, valid};
 
 /// Whether the cell of the compiled flow takes a slot, and whether an agent carries it out, as the walk reads them.
@@ -31,4 +33,19 @@ fn an_agent_s_cell_takes_a_slot_unless_it_says_it_takes_none_and_an_engine_s_tak
         "act = \"check\"\ntakes_slot = true",
     );
     assert_eq!(slot_and_agent(&compiled(&source), "check"), (false, false));
+}
+
+// Reference: decision a-project-may-have-no-slots. No cell of the repository's architect flow takes a slot: its agents'
+// cells say `takes_slot = false` and the others are the engine's acts, so that a project of 0 slots still runs its
+// architect. Fails where a cell of the flow, or one added to it, takes a slot.
+#[test]
+fn no_cell_of_the_repositorys_architect_flow_takes_a_slot() {
+    let architect = architect();
+    let cells = architect.flow.cells();
+    let taking: Vec<&str> = (cells.iter())
+        .filter(|cell| cell.slot)
+        .map(|cell| cell.id.as_str())
+        .collect();
+    assert_eq!(taking, Vec::<&str>::new());
+    assert!(cells.iter().any(|cell| cell.agent), "the flow has agents' cells");
 }

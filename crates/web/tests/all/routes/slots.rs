@@ -25,14 +25,14 @@ const FILE: &str = "[agents]\ncommand = \"claude\"\n\n\
                     [projects.trial]\nrepo = \"/repos/trial\"\nmain = \"main\"\nslots = 1\n\n\
                     [projects.other]\nrepo = \"/repos/other\"\nmain = \"main\"\nslots = 1\n";
 
-/// The stand-in for the engine's reading of the settings: the file's tables as they are, refused where a project gives
-/// no slot.
+/// The stand-in for the engine's reading of the settings: the file's tables as they are, refused where a project writes
+/// no slots.
 fn read(text: &str) -> Result<Value, String> {
     let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
     let json = serde_json::to_value(&table).map_err(|e| e.to_string())?;
     for (project, table) in json["projects"].as_object().ok_or("projects: no table")? {
-        if !table["slots"].as_u64().is_some_and(|slots| slots > 0) {
-            return Err(format!("projects.{project}.slots: missing or 0"));
+        if table["slots"].as_u64().is_none() {
+            return Err(format!("projects.{project}.slots: missing"));
         }
     }
     Ok(json)
@@ -259,6 +259,32 @@ async fn the_slots_set_of_one_project_on_the_page_are_that_projects_alone() {
     assert_eq!(engine(router, "trial").await, (json!(2), json!(2)));
     assert_eq!(now(router, &[2, 4]).await, ["round", "round"]);
     assert_eq!(shown(router, "other").await, (json!("3"), Value::Null));
+}
+
+// Reference: decision a-project-may-have-no-slots. A project's slots set to 0 on the page are written and taken by the
+// engine at once: the round under way goes on, the engine says one is taken of none, and the work that waits for a slot
+// still waits. Fails where 0 is refused, or taken by the engine as no bound.
+#[tokio::test(start_paused = true)]
+async fn no_slots_set_on_the_page_are_written_and_taken_and_begin_no_waiting_work() {
+    let (router, _handle, dir) = serving();
+    let router = &router;
+    add_let_on(router, "First", 2).await;
+    add_let_on(router, "Second", 4).await;
+    assert_eq!(now(router, &[2, 4]).await, ["round", "waits"]);
+    assert_eq!(
+        set_slots(router, "trial", 0).await,
+        (
+            StatusCode::OK,
+            json!({ "said": "projects.trial.slots = 0 instead of 1", "committed": false })
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("install.toml")).unwrap(),
+        FILE.replacen("slots = 1", "slots = 0", 1)
+    );
+    assert_eq!(engine(router, "trial").await, (json!(0), json!(1)));
+    assert_eq!(now(router, &[2, 4]).await, ["round", "waits"]);
+    assert_eq!(shown(router, "trial").await, (json!("0"), Value::Null));
 }
 
 // A project the file gives that the engine did not start with has no slots to take: the change is written, no refusal

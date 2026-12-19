@@ -337,9 +337,11 @@ pub struct Project {
     pub main: String,
     /// How many agents' rounds of the project's works run at once: a work takes a slot of its own project, and a slot
     /// of the project that comes free goes to the project's works that wait for one, so that no project's works wait
-    /// for another's. There is no default: left out, it is 0, which is refused with words that name the project.
+    /// for another's. It may be 0: then no round that takes a slot runs, and of the project's agents only its architect
+    /// does, whose rounds take none. There is no default: left out, it is none, which is refused with words that name
+    /// the project.
     #[serde(default)]
-    pub slots: usize,
+    pub slots: Option<usize>,
     /// The keys of the repository's own configuration that could make git run a program and that the acts are to let
     /// be, each a whole key or a beginning followed by `*`: `filter.lfs.*` for a repository that needs Git LFS.
     #[serde(default)]
@@ -819,7 +821,7 @@ const COMPACT_AT_BY_LEVEL: &str = "agents.programs.{name}.compact_at: each level
 /// What the settings are told where they name `agents.slots`, the one number of slots every project once shared.
 const ONE_SLOTS: &str = "agents.slots: the slots are no longer shared by every project: each project has its own, \
      so that no project's works wait for another's. Take agents.slots out of [agents], and write slots in each table \
-     [projects.<name>], at least 1, as install.sample.toml shows.";
+     [projects.<name>], as install.sample.toml shows.";
 
 /// What the settings are told where they name `agents.owner_language`, where the owner's language once was.
 const OWNER_LANGUAGE: &str = "agents.owner_language: the owner's language is the owner's, not the agents': take it \
@@ -1131,10 +1133,11 @@ impl Settings {
             if project.main.is_empty() {
                 wrong.push(format!("projects.{name}.main: the main branch has a name"));
             }
-            if project.slots == 0 {
+            if project.slots.is_none() {
                 wrong.push(format!(
-                    "projects.{name}.slots: missing or 0. Each project has its own slots, how many agents' rounds of \
-                     its works run at once: write slots in [projects.{name}], at least 1, as install.sample.toml shows."
+                    "projects.{name}.slots: missing. Each project has its own slots, how many agents' rounds of its \
+                     works run at once, 0 where only its architect is to run: write slots in [projects.{name}], as \
+                     install.sample.toml shows."
                 ));
             }
             if let Some(github) = &project.github {
@@ -1394,10 +1397,12 @@ impl Settings {
         self.projects.get(name)
     }
 
-    /// The slots of each project, by the project's name: how many agents' rounds of its works run at once.
+    /// The slots of each project, by the project's name: how many agents' rounds of its works run at once, 0 where of
+    /// its agents only its architect runs. Settings that read give every project its slots ([`Settings::read`] refuses
+    /// a project that writes none), so a project is left out here only of settings with faults, which never run.
     pub fn slots(&self) -> BTreeMap<String, usize> {
         (self.projects.iter())
-            .map(|(name, project)| (name.clone(), project.slots))
+            .filter_map(|(name, project)| Some((name.clone(), project.slots?)))
             .collect()
     }
 
@@ -2214,7 +2219,7 @@ mod tests {
     fn every_unknown_key_of_the_file_is_said_at_once_with_the_faults_of_its_values() {
         let text = format!(
             "stray = 1\n{}",
-            (SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nbogus = 3"))).replace("slots = 2", "slots = 0")
+            (SAMPLE.replace(AGENTS_KEY, &format!("{AGENTS_KEY}\nbogus = 3"))).replace("slots = 2\n", "")
         );
         let reading = Settings::reading(&text, &programs());
         assert_eq!(
@@ -2222,8 +2227,9 @@ mod tests {
             [
                 "stray: unknown field `stray`",
                 "agents.bogus: unknown field `bogus`",
-                "projects.example.slots: missing or 0. Each project has its own slots, how many agents' rounds of its \
-                 works run at once: write slots in [projects.example], at least 1, as install.sample.toml shows."
+                "projects.example.slots: missing. Each project has its own slots, how many agents' rounds of its works \
+                 run at once, 0 where only its architect is to run: write slots in [projects.example], as \
+                 install.sample.toml shows."
             ]
         );
         assert!(reading.settings.is_some(), "the settings are read beside their faults");
@@ -2292,7 +2298,7 @@ mod tests {
     fn a_settings_file_says_its_path_on_each_fault_and_one_that_is_not_there_is_one_fault() {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
-        let written = format!("stray = 1\n{}", SAMPLE.replace("slots = 2", "slots = 0"));
+        let written = format!("stray = 1\n{}", SAMPLE.replace("slots = 2\n", ""));
         std::fs::write(&file, &written).unwrap();
         let reading = Settings::load_reading(&file, &programs());
         assert_eq!(reading.faults.len(), 2, "{:?}", reading.faults);
@@ -2563,9 +2569,8 @@ mod tests {
     }
 
     #[test]
-    fn no_slots_and_a_budget_below_nothing_are_refused() {
-        let text =
-            (SAMPLE.replace("slots = 2", "slots = 0")).replace("work_budget_usd = 5.0", "work_budget_usd = -1.0");
+    fn slots_left_out_and_a_budget_below_nothing_are_refused() {
+        let text = (SAMPLE.replace("slots = 2\n", "")).replace("work_budget_usd = 5.0", "work_budget_usd = -1.0");
         let refused = Settings::read(&text, &programs()).expect_err("both are refused");
         assert_eq!(refused.lines().count(), 2, "{refused}");
     }
@@ -2589,9 +2594,9 @@ mod tests {
         assert!(!refused.contains("unknown field"), "{refused}");
     }
 
-    // Each project has its own slots, as its table writes them; a project whose table writes none, or 0, is refused with
-    // words that name it, every such project at once, and its slots are never taken to be a number of another's. Fails
-    // where a project's missing slots are read as a default, or one project's fault hides another's. Microseconds.
+    // Each project has its own slots, as its table writes them; a project whose table writes none is refused with words
+    // that name it, every such project at once, and its slots are never taken to be a number of another's. Fails where
+    // a project's missing slots are read as a default, or one project's fault hides another's. Microseconds.
     #[test]
     fn each_project_has_its_own_slots_and_one_with_none_is_refused_by_its_name() {
         let settings = Settings::read(&two_projects(), &programs()).expect("it reads");
@@ -2599,21 +2604,37 @@ mod tests {
             settings.slots(),
             BTreeMap::from([("example".to_string(), 2), ("other".to_string(), 1)])
         );
-        let none = (two_projects().replace("slots = 1\n", "")).replace("slots = 2", "slots = 0");
+        let none = (two_projects().replace("slots = 1\n", "")).replace("slots = 2\n", "");
         let refused = Settings::read(&none, &programs()).expect_err("refused");
         assert_eq!(refused.lines().count(), 2, "{refused}");
         for name in ["example", "other"] {
             assert!(
                 refused.contains(&format!(
-                    "projects.{name}.slots: missing or 0. Each project has its own slots"
+                    "projects.{name}.slots: missing. Each project has its own slots"
                 )),
                 "{name}: {refused}"
             );
             assert!(
-                refused.contains(&format!("write slots in [projects.{name}], at least 1")),
+                refused.contains(&format!(
+                    "write slots in [projects.{name}], as install.sample.toml shows"
+                )),
                 "{name}: {refused}"
             );
         }
+    }
+
+    // A project's slots may be 0, so that of its agents only its architect runs, whose rounds take no slot: the
+    // settings read, and the project's slots are 0, beside another project's own. Fails where 0 is refused, or read as
+    // slots left out. Microseconds.
+    #[test]
+    fn a_project_may_have_no_slots_and_its_slots_are_then_0() {
+        let text = two_projects().replace("slots = 2\n", "slots = 0\n");
+        let settings = Settings::read(&text, &programs()).expect("a project of 0 slots reads");
+        assert_eq!(
+            settings.slots(),
+            BTreeMap::from([("example".to_string(), 0), ("other".to_string(), 1)])
+        );
+        assert_eq!(settings.value("projects.example.slots").as_deref(), Some("0"));
     }
 
     // A setting's value is what an agent is given beside its key: a text as it is, any other value as JSON writes it;

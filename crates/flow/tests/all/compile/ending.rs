@@ -136,7 +136,14 @@ fn an_outside_items_work_ends_at_the_cell_that_waits_for_the_owner_or_at_the_one
 // cell of it would end the work, or where its items would need an item over them.
 #[test]
 fn the_architects_work_ends_at_no_cell_and_its_items_stand_at_a_root() {
-    let architect = repository(
+    let architect = architect();
+    assert_eq!(ending(&architect), Vec::<&str>::new());
+    assert!(architect.root);
+}
+
+/// The repository's architect flow, compiled against what the engine has for it.
+pub(super) fn architect() -> flow::Compiled {
+    repository(
         "architect",
         Has {
             sources: names(&[
@@ -157,7 +164,5 @@ fn the_architects_work_ends_at_no_cell_and_its_items_stand_at_a_root() {
             tools: names(&["act", "look", "query", "version", "conversation"]),
             ..Default::default()
         },
-    );
-    assert_eq!(ending(&architect), Vec::<&str>::new());
-    assert!(architect.root);
+    )
 }

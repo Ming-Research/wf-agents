@@ -132,8 +132,8 @@ export function choicesOf(c: Changeable, named: Named): string[] | null {
 }
 
 /// Why a value typed is not of the key's kind, as the route refuses it; none where it is. What the engine refuses of a
-/// value of the right kind, such as no slots at all, its own reading of the file refuses as the change is saved; where
-/// the engine's table gives a count its least, a smaller one is said here.
+/// value of the right kind its own reading of the file refuses as the change is saved; where the engine's table gives a
+/// count its least, a smaller one is said here.
 export function problem(c: Changeable, value: string, named: Named): string | null {
   switch (c.change.kind) {
     case 'name':
