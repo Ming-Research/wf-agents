@@ -180,11 +180,7 @@ and those of its look.
     A row with no reading has no time, and neither has one the service refused naming no window. A read that failed
     leaves the earlier share and its time, and says why in words on the row, as a look at it that failed does. A Codex
     account of an API key has no usage windows, and its row says it reports none; one of a login has them, and is said
-    not seen until they are read. Where the latest reading of an account says its week, at the pace the account has used
-    it in this cycle, is all used before it resets, the share is followed by "runs out", in orange, and on pointing it
-    says the window, the share, about when it runs out and when the week resets; it goes when the latest reading no
-    longer says so, or the week resets. The console tells the same once for each cycle by a browser notification, which
-    opens this view. Neither is a wait, and neither is in the count of what waits.
+    not seen until they are read.
 
     The Ceiling column holds, for each window the account reports or has a ceiling for, a box with the percentage
     ceiling saved, or empty with "none" in it where none is set, and "%" after it; where an account has more than one

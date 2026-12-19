@@ -22,11 +22,9 @@
 //! A reported refusal can hold dispatch while the account has an owner's ceiling. A refusal already holding dispatch
 //! stays in force after the last ceiling is cleared, until it expires or the provider confirms recovery. For an
 //! account that has never had a ceiling, reports update its usage, and round waits govern dispatch. The engine ranks
-//! eligible accounts by the reset of the window in which unused quota lapses ([`Usages::resets_of`]). Whether a window
-//! runs out before it resets ([`crate::runout`]) is worked out from the account's latest reading, as
-//! [`crate::Driver::runouts`] gives it, and kept nowhere: the browser keeps which cycles it told the owner of. What a look
-//! found of the outside, that it was well, is no usage: the driver takes it as it takes any check's, and it ends
-//! the account's usage limit ([`crate::Driver::look_found`]).
+//! eligible accounts by the reset of the window in which unused quota lapses ([`Usages::resets_of`]). What a look found
+//! of the outside, that it was well, is no usage: the driver takes it as it takes any check's, and it ends the
+//! account's usage limit ([`crate::Driver::look_found`]).
 
 use std::collections::BTreeMap;
 
@@ -62,7 +60,7 @@ pub struct Window {
     /// by where the engine chooses the account to move to.
     pub lapses: bool,
     /// How long one cycle of the window is, as the program says it: its reset names when the cycle ends, and this when
-    /// it began ([`crate::runout`]).
+    /// it began, by which a ceiling tells whether a reading is of the cycle it holds.
     pub length: Option<u64>,
 }
 
@@ -545,7 +543,7 @@ impl Usages {
     /// Takes what the service said of the usage of the account of this name at `now`, where it is added and not
     /// removed; gives whether it is news to tell the pages: what it says changed, or the pages were last told a reading
     /// more than [`LOOK_AFTER_MS`] before. The same said again, as each call of a round says it, moves the time it was
-    /// heard at, which `due`, `limited` and the runouts read, and is told only so often.
+    /// heard at, which `due` and `limited` read, and is told only so often.
     pub fn heard(&mut self, accounts: &Accounts, now: Time, name: &str, said: Said) -> bool {
         if !accounts.is_held(name) {
             return false;

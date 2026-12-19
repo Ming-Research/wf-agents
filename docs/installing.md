@@ -239,22 +239,6 @@ The store keeps ceiling edits, the latest valid reading of each configured windo
 caused by a ceiling. These are in the same SQLite database as the accounts. Restoring a database backup restores
 all of them as of the backup. The engine checks each saved reading's deadline at opening.
 
-An account's weekly window, the one an unused quota is lost at, is judged by the account's own pace: where its latest
-reading says that the share used, over the time since the cycle began, would use all of the window before it resets (a
-reading that says the cycle's length, which both programs do, and a share of more than one step of its whole percent),
-the engine gives that window with the items the console reads, with when it runs out at that pace. Nothing of it is
-stored: it is worked out from the account's latest reading, so a later reading at a slower pace, a window the service
-refuses, the reset or the account's removal takes it away. The short windows are not judged: a busy account fills them
-many times a week, and the engine moves to another account where one is full. The console tells the owner once for each
-cycle, named by the account, the window and its reset, by a browser notification that names the account and the window,
-says about when it runs out at that pace and when it resets, and opens the Settings view. The browser keeps the cycles
-it told of (until their reset has passed), and keeps one only once a notification of it was shown, so a cycle is told
-of at most once in a browser, whether the page is loaded again, the engine restarts or the window left the list and
-came back; a cycle that arose while no page was open is told of when one is, one that arose while the owner looked at
-the page is told of when they leave it, and none is told of where the browser gives no leave to notify. The row of
-the account in the Settings view shows the same, "runs out" beside its share, and about when on pointing, for as long as
-the items say it. It is no wait: it is not in the count of what waits, and `wf-agents wait` says nothing of it.
-
 ### Running an item under an account, and holding it before its merge
 
 To compare models, two items that are the same but for their numbers each run under an account of its own, and stop
