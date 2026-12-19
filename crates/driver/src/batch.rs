@@ -1181,6 +1181,8 @@ fn on_copy(
     let taken = Taken {
         at: now,
         launch: held.launch,
+        applied: held.applied,
+        round: None,
     };
     let effects = match held.on.end() {
         Some(end) => {
@@ -2209,7 +2211,7 @@ impl OnCopies<'_> {
             flow: adding.flow.clone(),
             added: self.now,
         };
-        let held = Held::new(
+        let mut held = Held::new(
             head,
             Item::new(item, self.now, first.clone(), Vec::new()),
             flow.clone(),
@@ -2219,6 +2221,7 @@ impl OnCopies<'_> {
             (driver.policy.as_ref(), Some(driver.launched.id)),
         )
         .map_err(|refused| failed(Failed::refused(&flow, refused)))?;
+        held.applied = driver.applied;
         // Each item it stands under comes to depend on it, as a change of that item to would be judged.
         let mut planned = self.planned(copies);
         planned.insert(

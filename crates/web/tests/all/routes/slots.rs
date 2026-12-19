@@ -1,15 +1,17 @@
 //! `POST /api/v1/settings` over the engine's loop, for the slots of each project: a change of a project's slots made on
-//! the page is written into the file and taken by the engine at once, for that project alone. Slots added go to the
-//! project's works that wait for one; with fewer, no round under way is stopped, and the engine says more are taken
-//! than the project has; whoever listens is told, and the page shows the slots beside the project as the file gives
-//! them, with none beside them.
+//! the page is written into the file and put in force through the loop at once, for that project alone. Slots added go
+//! to the project's works that wait for one; with fewer, no round under way is stopped, and the engine says more are
+//! taken than the project has; whoever listens is told, and the page shows the slots beside the project as the file
+//! gives them, with none beside them. A change the loop cannot take is written and answered as not in force, and one
+//! that would take away what works that have not ended use is not written.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use service::{Changed, Handle, Scripted, Service, TokioClock};
+use service::{Application, Changed, Handle, Scripted, Service, Settled, Swap, TokioClock};
 use store::{Storage, Store};
 use web::Flows;
 use web::settings::Install;
@@ -60,10 +62,11 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
     tokio::spawn(service.run(inbox));
     let file = dir.path().join("install.toml");
     std::fs::write(&file, FILE).unwrap();
+    let running = Swap::new(read(FILE).unwrap());
     let install = Install {
         file,
         read: Box::new(read),
-        running: read(FILE).unwrap(),
+        running: running.clone(),
         declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err(std::io::Error::other("git is not used here"))),
         programs: Vec::new(),
@@ -71,21 +74,65 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         keys: vec![web::settings::KeyFacts {
             path: ["projects", "_", "slots"].map(String::from).to_vec(),
             change: web::settings::Change::Count,
-            takes: web::settings::Takes::AtOnce,
             default: web::settings::Fallback::Required,
             least: None,
             at_most: None,
             listed: Vec::new(),
         }],
-        // A file the engine would not start with, for the tests of a restart: one that says so in a comment.
-        start: Box::new(|text| web::settings::StartReading {
+        // A file the engine would not start with, for the tests of a restart: one that says so in a comment; and one
+        // that takes away the project `other`, which the works the test names under way use.
+        start: Box::new(|text, judging| web::settings::StartReading {
             faults: if text.contains("# broken") {
                 vec!["the file is broken".to_string()]
             } else {
                 Vec::new()
             },
             held: Vec::new(),
+            taken: (!text.contains("[projects.other]") && !judging.unfinished.is_empty())
+                .then(|| "the settings no longer name the project other".to_string()),
+            unusable: Vec::new(),
         }),
+        // What the engine does with settings put in force: the slots of each project the text gives go through the loop,
+        // and what the page shows as running is what the text reads as.
+        apply: {
+            let handle = handle.clone();
+            Box::new(move |text| {
+                let (handle, running) = (handle.clone(), running.clone());
+                Box::pin(async move {
+                    if text.contains("# unfit") {
+                        return Err("the carriers cannot take them".to_string());
+                    }
+                    let read = read(&text)?;
+                    let slots: BTreeMap<String, usize> = (read["projects"].as_object().unwrap().iter())
+                        .map(|(project, table)| (project.clone(), table["slots"].as_u64().unwrap() as usize))
+                        .collect();
+                    let commit = {
+                        let read = read.clone();
+                        move || {
+                            running.set(read);
+                            Settled {
+                                policy: None,
+                                slots,
+                                children: None,
+                                root_level: None,
+                                engine_project: Scripted::ENGINE_PROJECT.to_string(),
+                                host: None,
+                                levels: levels(),
+                            }
+                        }
+                    };
+                    let application = Application {
+                        text,
+                        check: Box::new(|_| Ok(())),
+                        commit: Box::new(commit),
+                    };
+                    handle
+                        .apply_settings(application)
+                        .await
+                        .map_err(|refusal| refusal.to_string())
+                })
+            })
+        },
     };
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
     let router = web::with_works(
@@ -133,26 +180,6 @@ async fn shown(router: &Router, project: &str) -> (Value, Value) {
     (slots["written"].clone(), slots["running"].clone())
 }
 
-/// When the page says a change of the project's slots takes effect, as the engine says it of the key.
-async fn takes(router: &Router, project: &str) -> Value {
-    let page = get_json(router, PATH).await;
-    let own = (page["projects"].as_array().expect("the projects"))
-        .iter()
-        .find(|shown| shown["name"] == project)
-        .expect("the project")
-        .clone();
-    let table = (own["tables"].as_array().expect("its tables"))
-        .iter()
-        .find(|table| table["name"] == format!("projects.{project}"))
-        .expect("the project's own table")
-        .clone();
-    (table["keys"].as_array().expect("its keys"))
-        .iter()
-        .find(|key| key["key"] == "slots")
-        .expect("the slots")["takes"]
-        .clone()
-}
-
 /// What the engine says of the project's slots: how many it has, and how many are taken.
 async fn engine(router: &Router, project: &str) -> (Value, Value) {
     let engine = get_json(router, "/api/v1/engine").await;
@@ -196,11 +223,6 @@ async fn the_slots_set_on_the_page_are_written_and_taken_by_the_engine_at_once()
         add_let_on(router, title, work).await;
     }
     assert_eq!(engine(router, "trial").await, (json!(1), json!(1)));
-    assert_eq!(
-        takes(router, "trial").await,
-        json!("atOnce"),
-        "the engine takes the slots of a project it runs at once"
-    );
     assert_eq!(now(router, &[2, 4, 6]).await, ["round", "waits", "waits"]);
     // Three slots of the project: the file holds them, and the two works that waited for one go on at once; the other
     // project's slots stay as they were.
@@ -287,18 +309,82 @@ async fn no_slots_set_on_the_page_are_written_and_taken_and_begin_no_waiting_wor
     assert_eq!(shown(router, "trial").await, (json!("0"), Value::Null));
 }
 
-// A project the file gives that the engine did not start with has no slots to take: the change is written, no refusal
-// comes of the engine, and the page says the engine takes them as it starts again, with the engine running none of it.
+// A project the file gives that the engine did not start with is put in force with the settings: its slots are the
+// engine's from then on, and the page shows the engine running what the file gives. The projects the engine runs are as
+// they were.
 #[tokio::test(start_paused = true)]
-async fn the_slots_of_a_project_the_engine_did_not_start_with_are_written_and_not_taken() {
+async fn the_slots_of_a_project_the_engine_did_not_start_with_are_put_in_force_with_the_settings() {
     let (router, _handle, _dir) = serving();
     let router = &router;
     assert_eq!(set_slots(router, "fresh", 2).await.0, StatusCode::OK);
-    assert_eq!(shown(router, "fresh").await, (json!("2"), json!("none")));
-    assert_eq!(takes(router, "fresh").await, json!("atStart"));
-    // The projects the engine runs are as they were.
+    assert_eq!(shown(router, "fresh").await, (json!("2"), Value::Null));
+    assert_eq!(engine(router, "fresh").await, (json!(2), json!(0)));
     assert_eq!(engine(router, "trial").await, (json!(1), json!(0)));
-    assert_eq!(takes(router, "trial").await, json!("atOnce"));
+}
+
+// Where the loop cannot put what was written in force, the answer says it was written and is not in force, with why,
+// and the page shows the engine still running what it ran with beside what the file now gives; saving again with nothing
+// to change puts the file in force once the engine can take it. Fails where the answer says the change was made, or the
+// file is put back, or a save of nothing does not put the file in force.
+#[tokio::test(start_paused = true)]
+async fn a_change_the_loop_cannot_take_is_answered_as_written_and_not_in_force_and_a_second_save_puts_it_in_force() {
+    let (router, _handle, dir) = serving();
+    let router = &router;
+    let file = dir.path().join("install.toml");
+    std::fs::write(&file, format!("{FILE}# unfit\n")).unwrap();
+    let (status, answer) = set_slots(router, "trial", 3).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the file was written, which the answer says: {answer}"
+    );
+    let said = answer["said"].as_str().unwrap().to_string();
+    assert!(said.contains("projects.trial.slots = 3 instead of 1"), "{said}");
+    let why = answer["notInForce"].as_str().unwrap().to_string();
+    assert!(why.contains("the carriers cannot take them"), "{why}");
+    assert!(
+        std::fs::read_to_string(&file).unwrap().contains("slots = 3"),
+        "the file keeps what was written"
+    );
+    assert_eq!(shown(router, "trial").await, (json!("3"), json!("1")));
+    assert_eq!(engine(router, "trial").await, (json!(1), json!(0)));
+    // The engine can take the file now: a save with nothing to change puts it in force.
+    std::fs::write(&file, FILE.replacen("slots = 1", "slots = 3", 1)).unwrap();
+    let (status, answer) = set_slots(router, "trial", 3).await;
+    assert_eq!(
+        (status, answer["said"].as_str()),
+        (StatusCode::OK, Some("nothing changed"))
+    );
+    assert_eq!(shown(router, "trial").await, (json!("3"), Value::Null));
+    assert_eq!(engine(router, "trial").await, (json!(3), json!(0)));
+}
+
+// A change that would take away what works that have not ended use is refused before it is written, with the refusal
+// the judgment gives: here the works of the items of the project `other` that is left out of the file. Fails where the
+// file is written, or the engine's slots change.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_takes_away_what_unfinished_works_use_is_not_written() {
+    let (router, _handle, dir) = serving();
+    let router = &router;
+    add_let_on(router, "First", 2).await;
+    let file = dir.path().join("install.toml");
+    let without_other = FILE.split("\n[projects.other]").next().unwrap().to_string();
+    std::fs::write(&file, &without_other).unwrap();
+    let (status, answer) = set_slots(router, "trial", 2).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap()
+            .contains("the settings no longer name the project other"),
+        "{answer}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        without_other,
+        "nothing was written"
+    );
+    assert_eq!(engine(router, "trial").await, (json!(1), json!(1)));
 }
 
 // The slots the owner sets on the page are the slots the System view counts the works against: over a span the most
@@ -432,6 +518,29 @@ async fn a_restart_is_refused_for_a_file_the_engine_would_not_start_with() {
     let (status, _) = post(router, "/api/v1/settings/restart", &json!({ "works": "Never" })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(get_json(router, "/api/v1/engine").await["stopping"], Value::Null);
+}
+
+// A restart on a file changed by hand is judged as a save of it is: where the file takes away what works that have not
+// ended use (here the project `other`, whose works are under way), the restart is refused saying which and the engine is
+// not stopped; where the hand edit takes nothing away, the engine stops. Fails where the restart stops the engine on the
+// file that takes the project away, or where it is refused for a file that takes nothing away.
+#[tokio::test(start_paused = true)]
+async fn a_restart_on_a_file_changed_by_hand_is_refused_where_it_takes_away_what_unfinished_works_use() {
+    let (router, _handle, dir) = serving();
+    let router = &router;
+    add_let_on(router, "First", 2).await;
+    let file = dir.path().join("install.toml");
+    std::fs::write(&file, FILE.split("\n[projects.other]").next().unwrap()).unwrap();
+    let (status, answer) = post(router, "/api/v1/settings/restart", &json!({ "works": "GoOn" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    let said = answer["error"].as_str().unwrap();
+    assert!(said.contains("the settings no longer name the project other"), "{said}");
+    assert!(said.contains("the engine is not stopped"), "{said}");
+    assert_eq!(get_json(router, "/api/v1/engine").await["stopping"], Value::Null);
+    std::fs::write(&file, FILE.replacen("slots = 1", "slots = 4", 1)).unwrap();
+    let (status, answer) = post(router, "/api/v1/settings/restart", &json!({ "works": "GoOn" })).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    assert_ne!(get_json(router, "/api/v1/engine").await["stopping"], Value::Null);
 }
 
 // A restart that does not say, in one choice the engine knows, what the works going on do is taken as none: a body with

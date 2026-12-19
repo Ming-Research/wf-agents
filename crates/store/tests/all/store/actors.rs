@@ -120,6 +120,7 @@ fn a_pause_that_waited_on_the_owner_is_read_back_as_one_and_one_that_did_not_as_
             from: at,
             at: Time(10 * at.0),
             launch: None,
+            applied: None,
         });
     }
     store.save(work, &w).expect("the work is saved");

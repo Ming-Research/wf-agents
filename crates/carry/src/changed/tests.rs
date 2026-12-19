@@ -391,7 +391,7 @@ async fn a_file_named_with_spaces_or_accents_is_listed_and_diffed_by_its_real_na
 
 #[tokio::test]
 async fn a_file_moved_is_a_file_removed_and_a_file_added_and_no_program_the_repository_names_for_a_diff_runs() {
-    let (mut repo, place) = started().await;
+    let (repo, place) = started().await;
     let r = &repo.project.repo.clone();
     run(&place.dir, &["mv", "greeting.txt", "moved.txt"]);
     run(&place.dir, &["commit", "-q", "-m", "Move the greeting"]);
@@ -402,7 +402,7 @@ async fn a_file_moved_is_a_file_removed_and_a_file_added_and_no_program_the_repo
     run(r, &["config", "diff.renames", "true"]);
     run(r, &["config", "diff.external", &program.display().to_string()]);
     // Allowed, so that the look is made: what it runs names no external diff.
-    repo.project.allowed_config = vec!["diff.external".to_string()];
+    repo.project.allowed.set(vec!["diff.external".to_string()]);
     let known = Known::default();
     let changed = known
         .changed(&repo.project, MAIN, WORK, &place)

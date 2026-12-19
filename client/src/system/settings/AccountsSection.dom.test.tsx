@@ -198,9 +198,9 @@ describe("the Settings view's accounts", () => {
     type(weekly(), '92');
     expect(s.asked).toEqual([]);
     const says = dock(page)!.querySelector('.dock-says')?.textContent;
-    expect(says).toBe('1 change not saved · all take effect when saved');
+    expect(says).toBe('1 change not saved');
     act(() => dockButton(page, 'Show changes').click());
-    expect(listed()).toEqual([['work weekly ceiling', '90% → 92%', 'when saved', 'Undo']]);
+    expect(listed()).toEqual([['work weekly ceiling', '90% → 92%', 'Undo']]);
     expect(weekly().classList.contains('unsaved')).toBe(true);
     expect(cell(accountRows(page)[0], 0).classList.contains('unsaved-row')).toBe(true);
     // Undo takes it back to the ceiling saved.
@@ -239,7 +239,7 @@ describe("the Settings view's accounts", () => {
       [...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent));
     type(weekly(), '');
     act(() => dockButton(page, 'Show changes').click());
-    expect(listed()).toEqual([['work weekly ceiling', '92% → none', 'when saved', 'Undo']]);
+    expect(listed()).toEqual([['work weekly ceiling', '92% → none', 'Undo']]);
     act(() => save(page).click());
     await settle();
     expect(s.asked).toEqual([{ kind: 'setUsageCeiling', name: 'work', window: 'seven_day', percent: null }]);
@@ -292,7 +292,7 @@ describe("the Settings view's accounts", () => {
     expect(s2.asked).toEqual([{ kind: 'setUsageCeiling', name: 'home', window: 'seven_day', percent: 75 }]);
     expect([...page2.querySelectorAll('.said')].map((p) => p.textContent)).toEqual([
       // The fixture's engine says the same of every save it takes.
-      'Saved: projects.wf-agents.slots = 4 instead of 3, and committed. The engine takes it as it starts again.',
+      'Saved: projects.wf-agents.slots = 4 instead of 3, and committed. The engine runs with it now.',
       "Set home's weekly ceiling to 75%.",
     ]);
   });

@@ -2014,6 +2014,7 @@ mod tests {
                 from: Seq(*from),
                 at: Time(*at),
                 launch: None,
+                applied: None,
             })
             .collect();
         let tools = |from: u64, until: u64| Stretch {
@@ -3055,6 +3056,7 @@ mod tests {
             from: Seq(*from),
             at: Time(*at),
             launch: None,
+            applied: None,
         })
         .collect();
         assert_eq!(
@@ -3115,6 +3117,7 @@ mod tests {
                 from: Seq(*from),
                 at: Time(*at),
                 launch: None,
+                applied: None,
             })
             .collect();
         let got = with_kept(&flow(), &work, |kept| {
@@ -3162,11 +3165,13 @@ mod tests {
             from: Seq(base),
             at: Time(3500),
             launch: None,
+            applied: None,
         });
         work.moments.push(work::Moment {
             from: Seq(base + 2),
             at: Time(5500),
             launch: None,
+            applied: None,
         });
         let everything = [Span {
             from: Time(4000),
@@ -3266,6 +3271,7 @@ mod tests {
             from: Seq(*from),
             at: Time(*at),
             launch: None,
+            applied: None,
         })
         .collect();
         let reading = |asking: &str| Timed {
@@ -3430,6 +3436,7 @@ mod tests {
                 from: Seq(place),
                 at: Time(time),
                 launch: None,
+                applied: None,
             });
             Seq(place)
         };
@@ -3592,6 +3599,7 @@ mod tests {
                 from: Seq(place),
                 at: Time(1_000 * place),
                 launch: None,
+                applied: None,
             });
         }
         for (run, started) in [(1, 1), (2, 2)] {
@@ -3687,6 +3695,7 @@ mod tests {
                     from: at,
                     at: now,
                     launch: None,
+                    applied: None,
                 });
                 work.records.push_pauses(decide::Pause {
                     paused: true,
@@ -3735,6 +3744,7 @@ mod tests {
                     from: Seq(place),
                     at: Time(time),
                     launch: None,
+                    applied: None,
                 });
                 Seq(place)
             };

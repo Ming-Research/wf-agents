@@ -138,12 +138,15 @@ struct Inner {
     /// The time at which the pages are to be told to read the items again, where a wait for it is under way: the
     /// earliest time an item is due ([`Entry::due`]).
     waking: Option<Time>,
+    /// The levels the entries were worked out at: every summary is worked out again where they change.
+    levels: Option<Arc<Levels>>,
 }
 
 /// The items the pages read, worked out again only where they changed.
 pub struct ItemsCache {
     handle: Handle,
-    levels: Levels,
+    /// The levels the summaries are made at, as they stand when the cache is checked.
+    levels: Box<dyn Fn() -> Arc<Levels> + Send + Sync>,
     bound: u64,
     inner: Mutex<Inner>,
     /// Told each time a look ends.
@@ -158,8 +161,19 @@ impl ItemsCache {
         ItemsCache::bounded(handle, levels, BOUND_MS)
     }
 
+    /// The same, the levels taken from `levels` each time the cache is checked: those that settings put in force while
+    /// the engine runs replace.
+    pub fn live(handle: Handle, levels: impl Fn() -> Arc<Levels> + Send + Sync + 'static) -> ItemsCache {
+        ItemsCache::with_levels(handle, Box::new(levels), BOUND_MS)
+    }
+
     /// The same, keeping what is under way for this many milliseconds.
     pub fn bounded(handle: Handle, levels: Levels, bound: u64) -> ItemsCache {
+        let levels = Arc::new(levels);
+        ItemsCache::with_levels(handle, Box::new(move || levels.clone()), bound)
+    }
+
+    fn with_levels(handle: Handle, levels: Box<dyn Fn() -> Arc<Levels> + Send + Sync>, bound: u64) -> ItemsCache {
         ItemsCache {
             handle,
             levels,
@@ -171,6 +185,7 @@ impl ItemsCache {
                 outages: None,
                 architect_answers: false,
                 waking: None,
+                levels: None,
             }),
             looked: tokio::sync::Notify::new(),
             built: AtomicUsize::new(0),
@@ -196,7 +211,8 @@ impl ItemsCache {
         let at_once = driver.at_once();
         let outages = Outages::of(&at_once);
         let mut inner = self.lock();
-        let everything_changed = inner.outages.as_ref() != Some(&outages);
+        let levels = (self.levels)();
+        let everything_changed = inner.outages.as_ref() != Some(&outages) || inner.levels.as_deref() != Some(&*levels);
         let architect_answers = driver.architect_answers();
         let wait_makers_changed = inner.architect_answers != architect_answers;
         let mut every: Option<EveryWork> = None;
@@ -229,7 +245,7 @@ impl ItemsCache {
             };
             if stale {
                 let every = every.get_or_insert_with(|| EveryWork::with(driver, &at_once));
-                let base = Item::of(kept, driver, every, &self.levels, now);
+                let base = Item::of(kept, driver, every, &levels, now);
                 // A work whose state or summary cannot be worked out is given as such; saying why here, where the entry
                 // is worked out and not where it is read, says it once for each time it is worked out.
                 if let Now::Broken { words } = &base.work.now {
@@ -286,6 +302,7 @@ impl ItemsCache {
             }
         }
         inner.outages = Some(outages);
+        inner.levels = Some(levels);
         inner.architect_answers = architect_answers;
         let due = inner.entries.values().filter_map(|entry| entry.due).min();
         if let Some(due) = due

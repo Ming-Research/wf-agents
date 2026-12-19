@@ -146,7 +146,7 @@ impl<H: Host> Inner<H> {
             return Ok(read.clone());
         }
         let log = git::git(Git::Read, repo, &["log", "--reverse", FORMAT, &head, "--"]).await?;
-        let read = parse(&log, &head, &self.project.identity.written())?;
+        let read = parse(&log, &head, &self.project.identity.get().written())?;
         *held(&self.line.read) = Some((head, read.clone()));
         Ok(read)
     }

@@ -24,11 +24,12 @@ mod search;
 mod text;
 
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 use driver::{AtOnce, Driver, Kept, OwnerWaitStatus, UncheckedWait};
 use flow::agents::{Tool, ViewBounds, fill};
 use serde_json::{Map, Value};
-use service::{AccountProgram, HostRead, Levels};
+use service::{AccountProgram, HostRead};
 use store::{ItemNumber, WorkNumber};
 use work::{Actor, Time};
 
@@ -58,22 +59,28 @@ const VIEWS: [&str; 12] = [
 pub struct Looking {
     tool: Tool,
     bounds: ViewBounds,
-    levels: Levels,
+    /// The levels of the settings in force, among what they give: a view takes them as it begins.
+    standing: Arc<service::Swap<service::Standing>>,
     /// What each agents' program says of its accounts: the list the Settings page reads, so that the view of the
     /// accounts and the page say the same of whether a program says usage.
-    account_programs: Vec<AccountProgram>,
+    account_programs: Arc<service::Swap<Vec<AccountProgram>>>,
 }
 
 impl Looking {
-    /// The views in the words of this file of the tool, the rounds of the works at these levels, the accounts' programs
-    /// as the carriers give them; refused where the file gives no bounds, as a view could then give anything.
-    pub fn new(tool: Tool, levels: Levels, account_programs: Vec<AccountProgram>) -> Result<Looking, String> {
+    /// The views in the words of this file of the tool, the rounds of the works at the levels in the cell, the accounts'
+    /// programs as the carriers give them; both cells are replaced as settings are put in force while the engine runs.
+    /// Refused where the file gives no bounds, as a view could then give anything.
+    pub fn live(
+        tool: Tool,
+        standing: Arc<service::Swap<service::Standing>>,
+        account_programs: Arc<service::Swap<Vec<AccountProgram>>>,
+    ) -> Result<Looking, String> {
         let bounds =
             (tool.bounds.clone()).ok_or_else(|| "the file of the tool `look` gives no `[bounds]`".to_string())?;
         Ok(Looking {
             tool,
             bounds,
-            levels,
+            standing,
             account_programs,
         })
     }
@@ -265,12 +272,12 @@ impl Looking {
         (work, halt): (WorkNumber, Option<decide::HaltId>),
         waits: &mut Vec<decide::records::WaitDisposition>,
     ) -> String {
+        let (standing, account_programs) = (self.standing.get(), self.account_programs.get());
+        let levels = &standing.levels;
         match read(said, view) {
             Err(why) => said.text("refused", &[("why", &why)]),
-            Ok(View::Item { item, part }) => {
-                item::view(driver, &self.levels, said, (item, part), left.min(self.bounds.item))
-            }
-            Ok(View::Items { under }) => items::view(driver, &self.levels, said, under, left.min(self.bounds.items)),
+            Ok(View::Item { item, part }) => item::view(driver, levels, said, (item, part), left.min(self.bounds.item)),
+            Ok(View::Items { under }) => items::view(driver, levels, said, under, left.min(self.bounds.items)),
             Ok(View::Text {
                 item,
                 block,
@@ -278,8 +285,8 @@ impl Looking {
                 from,
             }) => text::view(driver, said, (item, &block, version, from), left.min(self.bounds.text)),
             Ok(View::Recent { days, to }) => recent::view(driver, said, (days, to), left.min(self.bounds.recent)),
-            Ok(View::Order) => order::view(driver, &self.levels, said, left.min(self.bounds.order)),
-            Ok(View::Layer { parent }) => layer::view(driver, &self.levels, said, parent, left.min(self.bounds.layer)),
+            Ok(View::Order) => order::view(driver, levels, said, left.min(self.bounds.order)),
+            Ok(View::Layer { parent }) => layer::view(driver, levels, said, parent, left.min(self.bounds.layer)),
             Ok(View::Search { text, ended, project }) => search::view(
                 driver,
                 said,
@@ -300,7 +307,7 @@ impl Looking {
                     alone().min(self.bounds.observations)
                 }),
             ),
-            Ok(View::Owner { wait: None }) => owner::view(driver, &self.levels, said, left.min(self.bounds.owner)),
+            Ok(View::Owner { wait: None }) => owner::view(driver, levels, said, left.min(self.bounds.owner)),
             Ok(View::Owner { wait: Some(reference) }) => {
                 let checked = driver.check_owner_wait(work, halt, &reference, &said.shared);
                 let current = checked.current.and_then(|(number, decision, holder)| {
@@ -342,7 +349,7 @@ impl Looking {
             }
             Ok(View::Pulls) => pulls::view(driver, said, (left.min(self.bounds.pulls), self.bounds.pulls)),
             Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
-            Ok(View::Accounts) => accounts::view(driver, &self.account_programs, said, left.min(self.bounds.accounts)),
+            Ok(View::Accounts) => accounts::view(driver, &account_programs, said, left.min(self.bounds.accounts)),
         }
     }
 }

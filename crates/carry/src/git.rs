@@ -977,7 +977,7 @@ pub(crate) async fn land(
     landing: &crate::host::Landing,
     at: work::Time,
 ) -> Result<String, String> {
-    let mut with = With::by(&project.identity);
+    let mut with = With::by(&project.identity.get());
     // Git reads `@<seconds> <zone>` as a time given in seconds since 1970.
     let date = format!("@{} +0000", at.0 / 1000);
     with.env.push(("GIT_AUTHOR_DATE".to_string(), date.clone()));
@@ -1290,7 +1290,7 @@ pub async fn merge(
                 checked: checked.to_string(),
             }),
             Standing::Next => {
-                refuses_not_by(repo, "HEAD", checked, &project.identity).await?;
+                refuses_not_by(repo, "HEAD", checked, &project.identity.get()).await?;
                 advance_main(project, repo, &now, checked).await?;
                 Ok(checked.to_string())
             }
@@ -1541,7 +1541,7 @@ async fn refused(
                 continue;
             }
             let key = key.to_ascii_lowercase();
-            if runs_code(&key) && !allowed(&project.allowed_config, &key) {
+            if runs_code(&key) && !allowed(&project.allowed.get(), &key) {
                 found.insert(format!("{key} ({scope})"));
             }
         }

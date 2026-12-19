@@ -214,6 +214,7 @@ fn build(scenario: &Scenario, noise: bool) -> Vec<(Work, bool)> {
             from: Seq(base),
             at: Time(1000 * e),
             launch: None,
+            applied: None,
         };
         match event {
             Event::Check { head, read, by } => {

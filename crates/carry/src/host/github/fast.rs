@@ -1874,9 +1874,10 @@ impl<A: Api> GitHub<A> {
             .github
             .as_ref()
             .ok_or("the words of run_tests have no [github]")?;
-        let have = self.config.runners.join(", ");
+        let installed = self.tuned().runners.clone();
+        let have = installed.join(", ");
         Ok((runners.iter())
-            .find(|runner| !self.config.runners.contains(runner))
+            .find(|runner| !installed.contains(runner))
             .map(|runner| fill(&words.runner_missing, &[("runner", runner), ("have", &have)])))
     }
 
@@ -2707,7 +2708,7 @@ impl<A: Api> GitHub<A> {
     /// second read needs the commit the first names, so one start cannot give both, and no read of the engine's records
     /// names the newest commit of main a work's commit contains, which a commit made outside the flow also has.
     pub(super) async fn base_read(&self, commit: &str) -> Result<Base, String> {
-        let main = super::kept_main(&self.config.remote, &self.project.main);
+        let main = super::kept_main(&self.tuned().remote, &self.project.main);
         let repo = &self.project.repo;
         let base = git::git(Git::Read, repo, &["merge-base", commit, &main]).await?;
         let shown = git::git(Git::Read, repo, &["show", "-s", "--format=%ct%n%B", &base]).await?;
@@ -4586,7 +4587,7 @@ impl<A: Api> GitHub<A> {
         let main = &self.project.main;
         let said = self.run_words()?;
         let (fast, slow) = (self.config.fast_poll, self.config.slow_poll);
-        let start = self.config.start;
+        let start = self.tuned().start;
         // The attempt a run that a job of it was asked to run again in must show before it is taken as ended: none for a run
         // asked for anew, which has only the one.
         let mut need: Option<u64> = None;

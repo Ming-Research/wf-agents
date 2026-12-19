@@ -260,6 +260,20 @@ pub fn with_works_over(
     ))
 }
 
+/// [`with_works`], over the levels, the projects and the times in a cell that settings put in force while the engine
+/// runs replace, with the route of how the copies of the database stand: of those a cell tells of, or of none.
+pub fn with_works_live(
+    flows: Flows,
+    handle: service::Handle,
+    standing: Arc<service::Swap<service::Standing>>,
+    read: (talks::Talks, overseer_messages::OverseerMessages),
+    copies: Option<Arc<service::Swap<Copies>>>,
+) -> Router {
+    router(flows)
+        .merge(interface::router_live(handle.clone(), standing, read))
+        .merge(copies::router_live(handle, copies))
+}
+
 /// The same, with the route of how the copies of the database stand: of those the engine keeps, or of none.
 pub fn with_works_and_copies(
     flows: Flows,

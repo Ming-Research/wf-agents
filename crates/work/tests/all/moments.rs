@@ -10,6 +10,7 @@ fn taken_at(time: u64) -> Work {
             from: Seq(1),
             at: Time(time),
             launch: Some(LaunchId(1)),
+            applied: None,
         }]
         .into(),
         ..Work::default()
@@ -23,7 +24,12 @@ fn taken_at(time: u64) -> Work {
 fn a_time_is_not_before_the_latest_moment_the_work_keeps() {
     let work = taken_at(100);
     let launch = Some(LaunchId(2));
-    let given = |at: u64| Taken { at: Time(at), launch };
+    let given = |at: u64| Taken {
+        at: Time(at),
+        launch,
+        applied: None,
+        round: None,
+    };
     assert_eq!(work.not_before_last(given(50)), given(100));
     assert_eq!(work.not_before_last(given(100)), given(100));
     assert_eq!(work.not_before_last(given(150)), given(150));
@@ -42,6 +48,7 @@ fn a_work_that_holds_only_its_latest_moments_raises_a_time_to_the_latest_all_the
             from: Seq(place),
             at: Time(time),
             launch: None,
+            applied: None,
         });
     }
     work.moments.hold_from(2);
@@ -58,11 +65,38 @@ fn a_work_put_on_a_version_of_its_flow_at_a_time_set_back_keeps_the_moments_in_o
     let back = Taken {
         at: Time(3_600_000),
         launch,
+        applied: None,
+        round: None,
     };
     work.onto(back, Some("v2".to_string()), decide::Reading::default());
     let moments: Vec<(Time, Option<LaunchId>)> = work.moments.iter().map(|m| (m.at, m.launch)).collect();
     assert_eq!(
         moments,
         [(Time(7_200_000), Some(LaunchId(1))), (Time(7_200_000), launch)]
+    );
+}
+
+// The settings the engine ran with as it took an entry are those its moment names, found by the entry's place as the
+// launch is, whatever times the moments were taken at: a moment that names none is the launch's own settings, and a place
+// before the first moment has none. Fails where the application is read by a time, or from a moment after the place.
+#[test]
+fn the_application_of_settings_an_entry_was_taken_on_is_found_by_its_place_and_not_its_time() {
+    let mut work = Work::default();
+    // The clock is set back at the third moment: its time is before the second's.
+    for (place, time, applied) in [(2, 500, None), (6, 900, Some(1)), (9, 100, Some(2)), (12, 950, None)] {
+        work.moments.push(Moment {
+            from: Seq(place),
+            at: Time(time),
+            launch: Some(LaunchId(1)),
+            applied,
+        });
+    }
+    let found: Vec<Option<u64>> = [0, 2, 5, 6, 8, 9, 11, 12, 40]
+        .into_iter()
+        .map(|place| work.applied_of(Seq(place)))
+        .collect();
+    assert_eq!(
+        found,
+        [None, None, None, Some(1), Some(1), Some(2), Some(2), None, None]
     );
 }

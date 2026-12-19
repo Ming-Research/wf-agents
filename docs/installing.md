@@ -97,32 +97,58 @@ The settings the engine would not start with are never written: the page checks 
 the functions the engine's own start runs, on the flows and the files beside them the running engine holds, and refuses
 the change with every fault at once; a project it would only hold is written, and the answer says which.
 
-Only the slots of a project the engine runs are taken by it at once; every other key, the slots of a project the engine
-does not run among them, is read as the engine starts, and the listing says which a key is and shows each key whose
-written value is not the one the engine runs. The engine's restart route, `POST /api/v1/settings/restart`, stops the
-engine as `wf-agents install` does. It starts no new agent round. It finishes rounds under way and drains the existing
-merge queue. The system (`KeepAlive`, above) starts it again. Where nothing starts the engine again, it only stops. The
-route is refused, and the engine not stopped, where the file as it stands would not start. The Settings view's bar at
-the foot of the page asks for it with Save and restart, which saves first and calls the route only where the save was
-taken. The owner chooses what is open when the engine starts again: `Held`, as every start does, closes the running
-scope, so that nothing runs until the owner starts the engine (Start on the page, or `wf-agents open --all`), and `GoOn`
-leaves open what was open. The choice is kept with the stop (the column `works` of `stops`), is read by the next start
-alone, and belongs to the latest request; `wf-agents stop` and `wf-agents install` ask for `Held`.
+A save puts the file as it then stands in force in the running engine, whichever keys it changed: a model, a program's
+parameters, a project's slots, the backup, a project added or taken out, and a hand edit in the file that the engine did
+not run with yet. The engine takes the settings in one step of its loop, and each part of it takes them where it next
+uses them: a round under way ends with the settings it began with, and the next round runs with the new. A level whose
+model changed begins a new session at its next round. A project added is cared for from then on: its declaration is read
+from its main branch and its main is watched. A project taken out stops being watched. The declaration of a project that
+goes on is judged again by the new settings, from the text the engine holds, with no start of git; settings that leave
+it unusable are not put in force. A project whose repository, main branch or GitHub repository changed is cared for as a
+new one, and the other keys of a project change what its carrier does without making a new one, so that its repository
+lock and the runs under way are kept. The settings of the engine's own process, the port and the data directory, are
+given on the command line and are no keys; they change with a start. Accounts are the engine's own state and change at
+once, as before.
+
+The engine puts nothing in force that takes away what works that have not ended use: a project with such a work (taken
+out of the file, or given another repository, main branch or GitHub repository), a level an item of such a work stands
+at (taken out of the levels, or above the highest level an item may be at), or the table of an agents' program an item of such a work is pinned to. The page refuses such a save before it
+writes anything, and names the works, and the engine's step refuses it again, since a work may have begun between the
+two. A save that takes away the table of the program of the account in use is refused whichever works there are. Where
+the file was written and the engine could not take it, the answer says that the settings are written and not in force,
+and why; the listing shows the keys whose written value is not the one the engine runs, and a restart runs with the
+file. The engine's start applies none of these rules: a start on a file that takes a project away leaves the works of
+that project to fail each round, with the reason, as a start always has, because a start the engine refuses is seen only
+in the log.
+
+The engine's restart route, `POST /api/v1/settings/restart`, stops the engine as `wf-agents install` does. It starts no
+new agent round. It finishes rounds under way and drains the existing merge queue. The system (`KeepAlive`, above) starts
+it again. Where nothing starts the engine again, it only stops. The Settings view's Restart, in the line at the top of
+the page, asks for it, and can be pressed with nothing waiting to be saved: it is for a file changed by hand, which the
+engine then runs with from its start; it saves nothing. The route is refused, and the engine not stopped, where the file
+as it stands would not start, or would take away what works that have not ended use, as a save would. The owner chooses
+what is open when the engine starts again: `Held`, as every start does, closes the running scope, so that nothing runs
+until the owner starts the engine (Start on the page, or `wf-agents open --all`), and `GoOn` leaves open what was open.
+The choice is kept with the stop (the column `works` of `stops`), is read by the next start alone, and belongs to the
+latest request; `wf-agents stop` and `wf-agents install` ask for `Held`.
 
 ## What the engine keeps of each run
 
 Each time the engine starts and opens its store, it keeps a launch there: the time, the program as `wf-agents --version`
 says it, the text of the settings file as the engine read it (a file changed by hand and not committed is kept as it
-was; each distinct text once), and the version of each flow it runs. `launches`, `launch_flows`, `launch_ends` and
-`settings_texts` hold them; the schema's comments say how to read them, and `settings_texts` is hidden from agents because
-the settings hold paths of the machine, so whoever reads it reads the store's file. Each thing the engine takes for a work
-(each round, try, return, cost and merge) names the launch that took it, so that a row is read to the engine that wrote
-it. A launch ends with its `how` and `why` kept where the engine can: the stop the owner asked for, a signal (`TERM`,
-`INT`, `HUP`, as `launchctl kickstart -k` sends), a fault of the loop or of the start after the launch was kept, and an
-end of the page's server. A second signal that comes before the engine has stopped (the loop may be held in one long
-call) ends the program at once, with the status 128 plus the signal's number and no end kept if the loop did not keep
-one. A launch that has no end, and is followed by a later launch, ended unseen: the program was killed or the machine
-lost power. The latest launch may be running.
+was; each distinct text once), and the version of each flow it runs. Each later time the engine puts settings in force
+while it runs is kept too, in `settings_applied`, and the `applied` of a moment names the application that stood from it
+on, except that what an agents' round reports of itself (its tries, its measures, its spend and its end) names the
+application the round was given under, which it runs on to its end. `launches`, `launch_flows`, `launch_ends`,
+`settings_applied` and `settings_texts` hold them; the schema's comments say how to read them, and `settings_texts` is
+hidden from agents because the settings hold paths of the machine, so whoever reads it reads the store's file. Each
+thing the engine takes for a work (each round, try, return, cost and merge) names the launch that took it, so that a row
+is read to the engine that wrote it. A launch ends with its `how` and `why` kept where the engine can: the stop the
+owner asked for, a signal (`TERM`, `INT`, `HUP`, as `launchctl kickstart -k` sends), a fault of the loop or of the start
+after the launch was kept, and an end of the page's server. A second signal that comes before the engine has stopped
+(the loop may be held in one long call) ends the program at once, with the status 128 plus the signal's number and no
+end kept if the loop did not keep one. A launch that has no end, and is followed by a later launch, ended unseen: the
+program was killed or the machine lost power. The latest launch may be running.
 
 A start the engine refuses, for a fault of the settings or the flows or a data directory another engine holds, ends
 before the engine runs on the store and keeps no launch: it is only in the log. The log is the engine's standard error:

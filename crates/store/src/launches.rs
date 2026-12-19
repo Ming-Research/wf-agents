@@ -19,6 +19,16 @@ pub struct LaunchRecord {
     pub flows: Vec<(String, String)>,
 }
 
+/// The settings put in force while the engine ran, as they are kept when the engine puts them in force.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedRecord {
+    /// The launch that put them in force.
+    pub launch: LaunchId,
+    pub at: Time,
+    /// The text of the settings put in force. It is kept once for each text, whichever launches or applications hold it.
+    pub settings: String,
+}
+
 /// How a launch ended, where it could say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EndHow {
@@ -81,6 +91,25 @@ pub(crate) fn keep(db: &Connection, record: &LaunchRecord) -> Result<LaunchId, F
         )?;
     }
     Ok(LaunchId(n))
+}
+
+/// Keeps an application of the settings and its text where nothing kept it before, and gives its number.
+pub(crate) fn keep_applied(db: &Connection, record: &AppliedRecord) -> Result<u64, Fault> {
+    let digest = work::digest(&record.settings);
+    execute(
+        db,
+        "INSERT OR IGNORE INTO settings_texts (digest, text) VALUES (?1, ?2)",
+        params![digest, record.settings],
+    )?;
+    execute(
+        db,
+        "INSERT INTO settings_applied (launch, time, settings) VALUES (?1, ?2, ?3)",
+        params![record.launch.0, record.at.0, digest],
+    )?;
+    u64::try_from(db.last_insert_rowid()).map_err(|e| Fault::Value {
+        table: "settings_applied",
+        message: e.to_string(),
+    })
 }
 
 /// Keeps the end of a launch; a launch that has its end kept already keeps the first.

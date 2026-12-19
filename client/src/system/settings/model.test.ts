@@ -93,7 +93,7 @@ describe('the projects added on the page', () => {
     expect(lacks({ ...one, name: ' ', repo: '/a' })).toEqual(['a name', 'a GitHub repository']);
     expect(lacks({ ...one, name: 'docs', repo: '/a', repository: 'o/r' })).toEqual([]);
     const [pending] = addedPendings([one]);
-    expect(pending).toMatchObject({ key: 'new.1', label: 'New project · new project', from: null, when: 'restart' });
+    expect(pending).toMatchObject({ key: 'new.1', label: 'New project · new project', from: null });
     expect(pending.missing).toBe('New project · new project needs a name, a checkout and a GitHub repository');
     expect(addedPendings([{ ...one, name: 'docs', repo: '/a', repository: 'o/r' }])[0].missing).toBeUndefined();
     expect(SETTINGS_PROJECT_WORDS.needs(['a name', 'a checkout'])).toBe('needs a name and a checkout');

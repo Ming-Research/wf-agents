@@ -1256,7 +1256,8 @@ async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_u
     let programs =
         carry::Registry::new(vec![Arc::new(claude::Claude), Arc::new(STAND_IN)], claude::NAME).expect("two programs");
     let carriers = carry::carriers(settings, programs, dir.path(), beside(), &[]).expect("the carriers are made");
-    let said = (carriers.account_programs.iter())
+    let offered = carriers.account_programs.get();
+    let said = (offered.iter())
         .find(|program| program.name == NAME)
         .map(|program| program.adding.as_str());
     assert_eq!(
@@ -1264,7 +1265,7 @@ async fn the_sentence_that_says_how_to_get_an_accounts_token_is_the_program_in_u
         Some("Run `/the/stand-in make-token`, and paste the token it prints.")
     );
     assert_eq!(
-        (carriers.account_programs.iter())
+        (offered.iter())
             .map(|program| program.name.as_str())
             .collect::<Vec<_>>(),
         ["claude", NAME],

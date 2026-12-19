@@ -1604,7 +1604,7 @@ async fn the_queue_check_uses_jobs_revalidated_before_the_runner_read() {
             let github = hub.github();
             until("the measurement is seen queued", || !github.jobs_looked().is_empty()).await;
             let before = github.jobs_looked().len();
-            github.delay_next_jobs(hub.host.config.start * 2);
+            github.delay_next_jobs(hub.host.tuned().start * 2);
             until("the old jobs response is ready", || github.jobs_looked().len() > before).await;
             let from = github.calls().len();
             let runners = github.runners_asked();
@@ -1654,7 +1654,7 @@ async fn the_queue_check_can_resolve_an_earlier_busy_sample() {
             let github = hub.github();
             read_listing(hub, listing([true, true])).await;
             let before = github.jobs_looked().len();
-            github.delay_next_jobs(hub.host.config.start);
+            github.delay_next_jobs(hub.host.tuned().start);
             until("the unassigned jobs read before the queue check", || {
                 github.jobs_looked().len() > before
             })
@@ -1917,7 +1917,7 @@ async fn due_queue_and_interference_checks_share_one_runner_list_and_one_job_rev
         until("the first active jobs read", || hub.github().jobs_looked().len() >= 2).await;
         let pending_at = hub.github().jobs_looked()[1].at;
         assert!(
-            pending_at - queued_at < hub.host.config.start,
+            pending_at - queued_at < hub.host.tuned().start,
             "the queue check is not yet due"
         );
         assert_eq!(hub.github().runners_asked(), before);
@@ -1928,7 +1928,7 @@ async fn due_queue_and_interference_checks_share_one_runner_list_and_one_job_rev
         let reads = hub.github().jobs_looked();
         assert_eq!(reads.len(), 3);
         assert!(
-            reads[2].at - queued_at >= hub.host.config.start,
+            reads[2].at - queued_at >= hub.host.tuned().start,
             "the queue check is now due"
         );
         assert!(

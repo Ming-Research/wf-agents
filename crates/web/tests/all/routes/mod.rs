@@ -468,12 +468,8 @@ pub fn running_compiled_flows(
     tokio::spawn(service.run(inbox));
     let flows = Flows::dirs(trial_dir().join("flow"), Box::new(trial_has));
     // The observations are read from the store's file, as the engine's program serves them.
-    let observations = web::observations::router(
-        handle.clone(),
-        dir.path().join("store.sqlite"),
-        levels.clone(),
-        projects(),
-    );
+    let standing = service::Standing::cell(levels.clone(), projects(), times());
+    let observations = web::observations::router(handle.clone(), dir.path().join("store.sqlite"), standing);
     let cache = Arc::new(web::items_cache::ItemsCache::bounded(
         handle.clone(),
         levels.clone(),

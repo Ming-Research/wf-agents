@@ -84,6 +84,7 @@ fn an_item_question_is_kept_at_its_original_talk_position() {
         from: at,
         at: Time(10),
         launch: None,
+        applied: None,
     });
     t.store.save(number, &work).expect("the question is kept");
     t.said(1, Who::Owner, 1, "Which case remains open?", 20);
@@ -115,6 +116,7 @@ fn an_item_question_is_kept_at_its_original_talk_position() {
         from: at,
         at: Time(30),
         launch: None,
+        applied: None,
     });
     t.store.save(number, &stored).expect("the answer is kept");
     let reopened = t._db.open();

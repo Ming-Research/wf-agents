@@ -152,7 +152,7 @@ async fn tried(project: &Project, place: &Place, main: &str, run: RunId, whose: 
         let files = conflict.files.lines().map(str::to_string).collect();
         return Ok(Outcome::Conflict { main, files });
     }
-    let merge = git::merge_as(&dir, &main, &message, &project.identity).await?;
+    let merge = git::merge_as(&dir, &main, &message, &project.identity.get()).await?;
     let set_aside = git::set_aside_for(&dir, &main)?;
     Ok(Outcome::TookIn { main, merge, set_aside })
 }
@@ -367,7 +367,7 @@ mod tests {
             &place.dir,
             &main,
             &taking_in(&repo.project, &main, RUN, WHOSE),
-            &repo.project.identity,
+            &repo.project.identity.get(),
         )
         .await
         .unwrap();

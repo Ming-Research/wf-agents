@@ -118,7 +118,7 @@ async fn a_merge_request_is_kept_before_it_is_sent_and_a_push_that_lands_the_che
         [sent(pull, &checked), settled(pull, &checked, true), not_landed(pull)]
     );
     assert_eq!(hub.main_on_github(), checked, "main is at the commit checked");
-    let identity = hub.repo.project.identity.written();
+    let identity = hub.repo.project.identity.get().written();
     assert_eq!(by(&hub, &checked), format!("{identity}|{identity}"));
     let parents = run(&hub.github().bare, &["rev-parse", &format!("{checked}^@")]);
     assert_eq!(parents, before, "main's head before is its one parent");
@@ -502,7 +502,7 @@ async fn a_merge_by_the_merge_method_lands_the_checked_commit_of_two_parents_and
     );
     assert_eq!(told, [sent(pull, &checked)], "a push cut off says nothing");
     assert_eq!(hub.main_on_github(), checked);
-    let identity = hub.repo.project.identity.written();
+    let identity = hub.repo.project.identity.get().written();
     assert_eq!(by(&hub, &checked), format!("{identity}|{identity}"));
     assert_eq!(hub.pushed(), head, "the pull request's branch moved");
     let moved = hub.github().moves_main();

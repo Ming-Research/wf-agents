@@ -231,17 +231,16 @@ describe("the Settings view's Running section: the slots", () => {
     act(() => root.unmount());
   });
 
-  // What a save gives the engine at once and what it takes as it starts again is the key's, as the engine says it: the slots
-  // of a project it runs are taken when saved, those of one it does not run after a restart.
-  it('lists a change of the slots of a project the engine runs as when saved, and of one it does not as after a restart', async () => {
+  // The slots of a project the engine runs and of one it does not are listed alike: a save gives both to the engine.
+  it('lists a change of the slots of a project the engine runs and of one it does not alike, with no word of when it takes effect', async () => {
     const page = draw(settingsSource().source);
     await settle();
     stepTo(page, 'projects.wf-agents.slots', 4);
     stepTo(page, 'projects.drafts.slots', 2);
     act(() => dockButton(page, 'Show changes').click());
     expect([...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent))).toEqual([
-      ['wf-agents slots', '3 → 4', 'when saved', 'Undo'],
-      ['drafts slots', '1 → 2', 'after a restart', 'Undo'],
+      ['wf-agents slots', '3 → 4', 'Undo'],
+      ['drafts slots', '1 → 2', 'Undo'],
     ]);
   });
 });

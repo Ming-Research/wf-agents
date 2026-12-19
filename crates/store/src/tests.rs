@@ -384,6 +384,7 @@ fn grown(calls: u64) -> Work {
         from: Seq(1),
         at: Time(1),
         launch: None,
+        applied: None,
     });
     work.records.push_started(Started {
         run: RunId(1),
@@ -521,6 +522,7 @@ fn runs(count: u64) -> Work {
         from: Seq(1),
         at: Time(1),
         launch: None,
+        applied: None,
     });
     for k in 0..count {
         let (run, halt, at) = (RunId(k + 1), HaltId(k + 1), 1 + 6 * k);

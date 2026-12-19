@@ -1,7 +1,6 @@
 //! What is known of each key of the installation's settings, in one table: the shape of its value, what the engine takes
-//! where the file leaves it out, when a change of it takes effect, and whether the owner's page changes it or the file
-//! alone does. The page lists every key of the file by it, gives each its default, and changes only what it names; the
-//! tests hold it to the reader of the settings (`crates/carry/tests/all/settings_reading.rs`), so that a key added to
+//! where the file leaves it out, and whether the owner's page changes it or the file alone does. The page lists every
+//! key of the file by it, gives each its default, and changes only what it names; the tests hold it to the reader of the settings (`crates/carry/tests/all/settings_reading.rs`), so that a key added to
 //! [`Settings`](super::Settings) without a row here is found.
 //!
 //! A path is the key within its tables, joined by dots; `_` stands for a name the file gives: a project's, an agents'
@@ -46,15 +45,6 @@ pub enum Default {
     Required,
 }
 
-/// When a change of a key takes effect.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Takes {
-    /// At once: the engine takes it as it is written.
-    AtOnce,
-    /// As the engine starts again.
-    AtStart,
-}
-
 /// Where names come from that a `_` of a path stands for, besides those the file gives at that place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Listed {
@@ -71,7 +61,6 @@ pub struct Key {
     pub path: &'static str,
     pub kind: Kind,
     pub default: Default,
-    pub takes: Takes,
     /// The least a count may be, where the reader of the settings refuses a smaller one; none where it names none.
     pub least: Option<u64>,
     /// The key whose value this key's may not pass, where the reader refuses it above that; none where it names none.
@@ -90,7 +79,6 @@ fn key(path: &'static str, kind: Kind, default: Default) -> Key {
         path,
         kind,
         default,
-        takes: Takes::AtStart,
         least: None,
         at_most: None,
         listed: &[],
@@ -153,10 +141,7 @@ pub fn keys() -> Vec<Key> {
         required("projects._.repo", Name),
         required("projects._.main", Name),
         // A project's slots have no least: with 0, of its agents only its architect runs, whose rounds take none.
-        Key {
-            takes: Takes::AtOnce,
-            ..required("projects._.slots", Count)
-        },
+        required("projects._.slots", Count),
         file_only(by_default("projects._.allowed_config", Names, json!([]))),
         required("projects._.github.repository", Name),
         file_only(by_default("projects._.github.remote", Name, json!(origin()))),

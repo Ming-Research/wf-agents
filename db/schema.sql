@@ -705,6 +705,18 @@ CREATE TABLE launches (
     settings TEXT REFERENCES settings_texts (digest)
 );
 
+-- The owner saved settings while the engine ran, and the engine put them in force at `time`, `n` counting from one in
+-- the order they were put: one row for each time, with the launch that ran them and the digest of the settings text put
+-- in force (`settings`, a row of `settings_texts`). The settings in force for a thing the engine took is read from its
+-- moment: the moment's `applied`, a row of this table, or, where that is null, the settings of the moment's launch
+-- (`launches.settings`). The time of a row is never matched against the time of a thing.
+CREATE TABLE settings_applied (
+    n INTEGER PRIMARY KEY,
+    launch INTEGER NOT NULL REFERENCES launches (n),
+    time INTEGER NOT NULL,
+    settings TEXT NOT NULL REFERENCES settings_texts (digest)
+);
+
 -- The version of each flow the launch installed, by the flow's name: a row of `flows`.
 CREATE TABLE launch_flows (
     launch INTEGER NOT NULL REFERENCES launches (n),
@@ -1644,12 +1656,19 @@ CREATE TABLE short_tests (
 -- A thing that happened to the work was taken at `time`, by the launch of the engine `launch`, and its entries begin at
 -- the place `place`. The launch that took an entry of any table of the work (a try, a round's beginning, what a round
 -- spent, a merge) is that of the latest moment of the work with `place` at or before the entry's `at`; it is null in a
--- moment kept before launches were kept, which says only that it is not known.
+-- moment kept before launches were kept, which says only that it is not known. The settings the engine ran with when it
+-- took the entry are those of that moment's `applied`, a row of `settings_applied`, or, where it is null (the engine
+-- ran on the settings it began with), those of the launch. An agents' round runs on the settings in force as the loop
+-- gave it, to its end, so what its carrier reports of it (a try, what it measured, what it spent, how it ended) is taken
+-- in a moment whose `applied` is that application, even where a later one stands by then; what the engine decides after
+-- the report, in the same step, is a moment of its own under the application then in force. A round the engine gave
+-- again after it opened again was given by the new launch, and is read under that launch's settings.
 CREATE TABLE moments (
     work INTEGER NOT NULL REFERENCES works (number),
     place INTEGER NOT NULL,
     time INTEGER NOT NULL,
     launch INTEGER REFERENCES launches (n),
+    applied INTEGER REFERENCES settings_applied (n),
     PRIMARY KEY (work, place)
 );
 

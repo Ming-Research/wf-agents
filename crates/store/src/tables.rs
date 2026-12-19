@@ -1655,7 +1655,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT place, time, launch FROM moments WHERE work = ?1 ORDER BY place",
+            "SELECT place, time, launch, applied FROM moments WHERE work = ?1 ORDER BY place",
             End::latest("moments", "place"),
         ),
         &values,
@@ -1664,6 +1664,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 from: Seq(row.get(0)?),
                 at: Time(row.get(1)?),
                 launch: row.get::<_, Option<u64>>(2)?.map(LaunchId),
+                applied: row.get::<_, Option<u64>>(3)?,
             })
         },
     )?
@@ -2693,8 +2694,8 @@ pub(crate) fn save(
     for m in moments {
         execute(
             db,
-            "INSERT INTO moments (work, place, time, launch) VALUES (?1, ?2, ?3, ?4)",
-            params![w, m.from.0, m.at.0, m.launch.map(|launch| launch.0)],
+            "INSERT INTO moments (work, place, time, launch, applied) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, m.from.0, m.at.0, m.launch.map(|launch| launch.0), m.applied],
         )?;
     }
     for (place, acted) in acted {

@@ -276,6 +276,10 @@ impl Storage for Failing {
         self.store.keep_launch(record)
     }
 
+    fn keep_settings_applied(&mut self, record: &store::AppliedRecord) -> Result<u64, store::Fault> {
+        self.store.keep_settings_applied(record)
+    }
+
     fn keep_launch_end(&mut self, end: &store::LaunchEnd) -> Result<(), store::Fault> {
         self.store.keep_launch_end(end)
     }

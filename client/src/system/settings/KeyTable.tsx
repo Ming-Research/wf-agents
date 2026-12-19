@@ -2,7 +2,7 @@
 // typed or picked in, and what the engine runs with, in a table of their own, and what is wrong with the values typed.
 
 import { SETTINGS_CONTROL_WORDS } from '../../works/words';
-import { atOnce, type Changeable } from './model';
+import type { Changeable } from './model';
 
 /// An empty limit leaves the session or the model's compaction policy alone.
 export function SessionLimit({ c, value, wrong, hint, help, onChange }: {
@@ -21,7 +21,7 @@ export function SessionLimit({ c, value, wrong, hint, help, onChange }: {
       inputMode="numeric"
       placeholder={hint}
       // default: explain the setting when there is no error to show.
-      title={wrong ?? (c.running === null ? help : `${SETTINGS_CONTROL_WORDS.untilRestart(c.running)} ${help}`)}
+      title={wrong ?? (c.running === null ? help : `${SETTINGS_CONTROL_WORDS.notInForce(c.running)} ${help}`)}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     />
@@ -31,8 +31,8 @@ export function SessionLimit({ c, value, wrong, hint, help, onChange }: {
 /// How many parts of the width of a table of keys each of its columns takes: the key, its box, what the engine runs with.
 export const KEY_SHARES = [4, 4, 3];
 
-/// A row of a key the page changes: the key, the box its value is typed or picked in, and what the engine runs with,
-/// beside which the page says whether a save gives it to the engine at once.
+/// A row of a key the page changes: the key, the box its value is typed or picked in, and what the engine runs with, which
+/// is shown only where it is not what the file gives.
 export function KeyRow({ c, value, choices, title, onChange }: {
   c: Changeable;
   value: string;
@@ -48,10 +48,7 @@ export function KeyRow({ c, value, choices, title, onChange }: {
       <td>
         <ValueBox c={c} value={value} choices={choices} title={title} onChange={onChange} />
       </td>
-      <td
-        className="mono muted"
-        title={atOnce(c) ? SETTINGS_CONTROL_WORDS.runsNow : SETTINGS_CONTROL_WORDS.runsLater}
-      >
+      <td className="mono muted" title={c.running === null ? undefined : SETTINGS_CONTROL_WORDS.runsDiffers}>
         {/* default: a key the engine runs as the file says is blank in the column of what runs. */}
         {c.running ?? ''}
         {c.opened === true ? SETTINGS_CONTROL_WORDS.writtenWithModel : c.leftOut && SETTINGS_CONTROL_WORDS.leftOutOfFile}

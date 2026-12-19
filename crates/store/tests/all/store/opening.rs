@@ -1806,13 +1806,14 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             continue;
         }
         // The migration that keeps each launch of the engine adds a column to `moments`, null in each row kept before: no
-        // launch was kept for them to name.
+        // launch was kept for them to name. The one that keeps each application of the settings adds a second, also null:
+        // no application was kept for them to name.
         if table == "moments" {
             let mut with_no_launch: Vec<Vec<String>> = rows
                 .iter()
                 .map(|row| {
                     let mut row = row.clone();
-                    row.push("Null".to_string());
+                    row.extend(["Null"; 2].map(str::to_string));
                     row
                 })
                 .collect();

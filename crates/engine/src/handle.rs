@@ -97,6 +97,9 @@ pub fn handle_then(
         Event::Done { halt, .. } | Event::Brought { halt, .. } | Event::Verified { halt, .. } => Some(*halt),
         _ => None,
     };
+    // What a round's carrier reports of the round is taken under the application the round was given under; what the
+    // walk adds after it is taken under the application in force.
+    let (own, taken) = (taken.own(), taken.in_force());
     let from = work.tick();
     let releasing = release(end_of(flow, work), work).is_some();
     let ended = end_of(flow, work).is_some();
@@ -143,9 +146,12 @@ pub fn handle_then(
     // Everything added for this thing that happened is added in one moment, which begins at its first entry: recorded
     // now where something was added, so that what reads the work below, `then` first, reads the time of each entry.
     let mut moment = false;
+    let mut walk_from = from;
     if work.tick() > from {
-        work.moments.push(Moment::of(from, taken));
+        work.moments.push(Moment::of(from, own));
         moment = true;
+        // What follows begins a moment of its own where the report's application is not the one in force.
+        walk_from = work.tick();
     }
     for event in then(flow, work) {
         take(flow, work, now, event, &mut effects)?;
@@ -170,9 +176,12 @@ pub fn handle_then(
     if !releasing && let Some(end) = release(end, work) {
         effects.push(Effect::Release { end });
     }
-    // Where only what followed added something, the moment is recorded now.
+    // Where only what followed added something, the moment is recorded now; where the report added entries under
+    // another application than the one in force, what followed is a moment of its own.
     if !moment && work.tick() > from {
         work.moments.push(Moment::of(from, taken));
+    } else if moment && own.applied != taken.applied && work.tick() > walk_from {
+        work.moments.push(Moment::of(walk_from, taken));
     }
     Ok(effects)
 }
@@ -224,8 +233,9 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
     if !releasing && let Some(end) = release(Some(end), work) {
         effects.push(Effect::Release { end });
     }
+    // What a run abandoned's round came to is the round's own, taken under the application the round was given under.
     if work.tick() > from {
-        work.moments.push(Moment::of(from, taken));
+        work.moments.push(Moment::of(from, taken.own()));
     }
     Ok(effects)
 }
@@ -2549,6 +2559,7 @@ mod tests {
             from: Seq(0),
             at: Time(1_700_000_000_000),
             launch: None,
+            applied: None,
         });
         assert_eq!(stepped(&flow(), &mut work), Ok(true));
         assert_eq!(work.records.halted.len(), 1);

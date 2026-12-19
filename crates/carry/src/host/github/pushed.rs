@@ -91,7 +91,7 @@ impl<A: Api> GitHub<A> {
         let tool = self.tool()?;
         let words = tool.pushed.as_ref().ok_or("the words of run_tests have no [pushed]")?;
         let result = tool.result.as_ref().ok_or("the words of run_tests have no [result]")?;
-        let (poll, start) = (self.config.fast_poll, self.config.start);
+        let (poll, start) = (self.config.fast_poll, self.tuned().start);
         let listing = tokio::time::Instant::now();
         let mut missing: BTreeMap<String, usize> = pushing
             .workflows

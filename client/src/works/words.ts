@@ -2741,10 +2741,10 @@ export const SETTINGS_CONTROL_WORDS = {
   less: 'Less',
   more: 'More',
   leftOut: KEY_LEFT_OUT,
-  /// What the column of what the engine runs with says on pointing, and what stands after the value.
-  untilRestart: (value: string): string => `The engine still uses ${value} tokens until it restarts.`,
-  runsNow: 'The engine runs with this now: a save here gives it at once',
-  runsLater: 'The engine reads the file as it starts, and runs with what it read until it starts again',
+  /// What the column of what the engine runs with says on pointing, where it is not what the file gives, and what stands
+  /// after the value.
+  notInForce: (value: string): string => `The engine still uses ${value} tokens: what the file gives is not in force.`,
+  runsDiffers: 'The engine runs with this, not with what the file gives: restart it to run with the file',
   writtenWithModel: 'written with the model',
   leftOutOfFile: ' · left out of the file',
   /// A list of names: what takes a name out, adds one, and names the box.
@@ -2756,8 +2756,7 @@ export const SETTINGS_CONTROL_WORDS = {
   dragWidth: 'Drag the width of the first block',
 };
 
-/// The words of what the Settings view says of the keys it changes: what is wrong with a value typed, and when the engine
-/// takes what was saved.
+/// The words of what the Settings view says of the keys it changes: what is wrong with a value typed.
 export const SETTINGS_KEY_WORDS = {
   isName: (key: string): string => `${key} is a name on one line`,
   isCount: (key: string): string => `${key} is a whole number`,
@@ -2767,10 +2766,6 @@ export const SETTINGS_KEY_WORDS = {
   isDollars: (key: string): string => `${key} is a number of dollars, none below nothing`,
   isProject: (key: string): string => `${key} is the name of one of the projects`,
   isNames: (key: string): string => `${key} is a list of names, each on one line`,
-  /// What a save says of when the engine takes what it saved.
-  takesLater: 'The engine takes it as it starts again.',
-  takesNow: 'The engine runs with it now.',
-  takesSlotsNow: 'The engine runs with the slots now, and takes the rest as it starts again.',
   leftOut: KEY_LEFT_OUT,
   /// What a key opened beside a choice, with no value yet, says it still needs, and its box says on pointing.
   stillToGive: 'still to be given',
@@ -2783,33 +2778,29 @@ export const SETTINGS_KEY_WORDS = {
 export const SETTINGS_BAR_WORDS = {
   label: 'Changes not saved',
   count: (n: number): string => `${n} ${n === 1 ? 'change' : 'changes'} not saved`,
-  /// What it says of how many of them the engine takes only as it starts again.
-  restart: (later: number): string =>
-    later === 0
-      ? 'all take effect when saved'
-      : later === 1
-        ? '1 takes effect only after a restart'
-        : `${later} take effect only after a restart`,
-  /// Why Save and restart is off, and what the buttons say on pointing where nothing holds them back.
+  /// Why Save is off while a save is on its way, and what it says on pointing where nothing holds it back.
   saving: 'Saving',
-  nothingToRestart: 'Nothing changed waits for a restart',
-  saveHint: 'Write what changed into the file, and give the engine the usage ceilings changed',
-  restartHint: 'Write what changed into the file, then restart the engine',
-  /// The list of the changes: when each takes effect, and its Undo.
-  whenSaved: 'when saved',
-  afterRestart: 'after a restart',
+  saveHint: 'Write what changed into the file and put it in force in the engine, and give the engine the usage ceilings changed',
+  /// The list of the changes, and its Undo.
   undo: 'Undo',
   hide: 'Hide changes',
   show: 'Show changes',
   refused: (why: string): string => `Refused: ${why}`,
+  undoAll: 'Undo all',
+  save: 'Save',
+};
+
+/// The words of the Restart control in the line at the top of the Settings view.
+export const SETTINGS_RESTART_WORDS = {
+  restart: 'Restart',
+  /// What pointing at it says, and why it is held back while a restart is on its way.
+  hint: 'Restart the engine, which reads the settings file as it stands and runs with it. Changes not saved stay here.',
+  restarting: 'Restarting',
   /// The question of what stays open after the restart, and its choices: what is open now, or nothing.
   worksAfter: 'After the restart:',
   goOn: 'keep open what is open now',
   wait: 'open nothing until the owner starts the engine',
   cancel: 'Cancel',
-  saveAndRestart: 'Save and restart',
-  undoAll: 'Undo all',
-  save: 'Save',
 };
 
 /// The words of the frame of the Settings view: its line, what holds a save back, and what a save said.
@@ -2834,14 +2825,16 @@ export const SETTINGS_VIEW_WORDS = {
   running: 'Running',
   projects: 'Projects',
   others: 'Others',
-  /// What a save said.
+  /// What a save said, and what a restart said.
   saved: 'Saved:',
   andCommitted: ', and committed',
+  inForce: 'The engine runs with it now.',
+  notInForce: (why: string): string =>
+    `The engine could not put it in force: ${why}. The file stands as written; restart the engine to run with it.`,
   toldToRestart: 'The engine was told to restart;',
   worksGoOn: 'what is open now stays open',
   worksWait: 'nothing is open until the owner starts the engine',
-  notRestarted: (why: string): string =>
-    `The engine was not restarted: ${why}. What was saved stands, and the engine takes it as it starts again.`,
+  notRestarted: (why: string): string => `The engine was not restarted: ${why}`,
   wouldHold: (held: string[]): string =>
     `The engine would hold these projects as it starts on what was written: ${held.join('; ')}`,
 };

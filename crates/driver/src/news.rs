@@ -1180,6 +1180,7 @@ mod tests {
             from: Seq(at),
             at: work::Time(0),
             launch: None,
+            applied: None,
         });
         work.acted.insert(Seq(at), work::Acted::by(work::Actor::Owner));
     }
@@ -1199,6 +1200,7 @@ mod tests {
             from: Seq(3),
             at: work::Time(0),
             launch: None,
+            applied: None,
         });
         work.acted
             .insert(Seq(3), work::Acted::by(work::Actor::Session("architect".to_string())));
@@ -2511,6 +2513,7 @@ mod tests {
                     from: Seq(8),
                     at: work::Time(0),
                     launch: None,
+                    applied: None,
                 });
             }),
             Box::new(|work: &mut Work| talked(work, 8, Who::Architect)),

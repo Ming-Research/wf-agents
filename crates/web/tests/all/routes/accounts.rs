@@ -254,7 +254,7 @@ fn serving_for(
     let outside: Arc<dyn Outside> = by_token.clone();
     carriers.tokens = kept;
     carriers.outside = outside;
-    carriers.account_programs = programs;
+    carriers.account_programs = service::Swap::new(programs);
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
     let clock = Arc::new(TokioClock::new(work::Time(START)));
     let (service, inbox) = Service::open(
@@ -277,13 +277,14 @@ fn settings_over(dir: &tempfile::TempDir, handle: service::Handle) -> Router {
     let install = Install {
         file,
         read: Box::new(|_| Ok(json!({}))),
-        running: json!({ "agents": { "command": "claude" } }),
+        running: service::Swap::new(json!({ "agents": { "command": "claude" } })),
         declarations: Box::new(Default::default),
         git: Box::new(|_, _| Err(std::io::Error::other("git is not used here"))),
         programs: Vec::new(),
         raised: Vec::new(),
         keys: Vec::new(),
-        start: Box::new(|_| web::settings::StartReading::default()),
+        start: Box::new(|_, _| web::settings::StartReading::default()),
+        apply: Box::new(|_| Box::pin(async { Ok(()) })),
     };
     web::settings::router(install, handle)
 }

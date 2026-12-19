@@ -13,6 +13,7 @@ fn taken_at(moments: &[(u64, Option<u64>)]) -> Work {
                 from: Seq(*from),
                 at: Time(1000 + n as u64),
                 launch: launch.map(LaunchId),
+                applied: None,
             })
             .collect(),
         ..Work::default()
@@ -64,22 +65,28 @@ fn a_place_has_the_launch_and_the_time_of_the_same_moment() {
 }
 
 // A moment kept before launches were, which says no launch, is the same moment as one made from a time alone: the time a
-// test or a simulation gives is taken by no launch, and a moment made from it says so. Fails where a time that is
-// converted gets a launch, or where a moment loses the launch it was made with.
+// test or a simulation gives is taken by no launch and no application of settings, and a moment made from it says so.
+// Fails where a time that is converted gets a launch or an application, or where a moment loses the launch or the
+// application it was made with.
 #[test]
 fn a_moment_is_made_with_the_launch_it_is_given_and_none_for_a_bare_time() {
     let bare = Moment::of(Seq(4), Taken::from(Time(50)));
-    assert_eq!((bare.from, bare.at, bare.launch), (Seq(4), Time(50), None));
+    assert_eq!(
+        (bare.from, bare.at, bare.launch, bare.applied),
+        (Seq(4), Time(50), None, None)
+    );
     let given = Moment::of(
         Seq(4),
         Taken {
             at: Time(50),
             launch: Some(LaunchId(7)),
+            applied: Some(3),
+            round: None,
         },
     );
     assert_eq!(
-        (given.from, given.at, given.launch),
-        (Seq(4), Time(50), Some(LaunchId(7)))
+        (given.from, given.at, given.launch, given.applied),
+        (Seq(4), Time(50), Some(LaunchId(7)), Some(3))
     );
 }
 
@@ -89,9 +96,9 @@ fn a_moment_is_made_with_the_launch_it_is_given_and_none_for_a_bare_time() {
 #[test]
 fn a_moment_written_before_launches_were_kept_reads_back_with_none() {
     let old: Moment = serde_json::from_str(r#"{"from":4,"at":50}"#).expect("the old form reads");
-    assert_eq!(old.launch, None);
-    let new: Moment = serde_json::from_str(r#"{"from":4,"at":50,"launch":7}"#).expect("the new form reads");
-    assert_eq!(new.launch, Some(LaunchId(7)));
+    assert_eq!((old.launch, old.applied), (None, None));
+    let new: Moment = serde_json::from_str(r#"{"from":4,"at":50,"launch":7,"applied":2}"#).expect("the new form reads");
+    assert_eq!((new.launch, new.applied), (Some(LaunchId(7)), Some(2)));
     let again: Moment = serde_json::from_str(&serde_json::to_string(&new).expect("it writes")).expect("it reads");
     assert_eq!(again, new);
 }

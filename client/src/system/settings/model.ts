@@ -22,8 +22,6 @@ export interface Changeable {
   running: string | null;
   /// Whether the file leaves it out.
   leftOut: boolean;
-  /// When a change of it takes effect, as the engine says: absent for a key the page opens beside one typed.
-  takes?: 'atOnce' | 'atStart';
   /// Whether the page opened it beside a key typed, which is written with it: a price of a model a level is changed to
   /// that the file gives no price of ([`opened`]).
   opened?: boolean;
@@ -71,7 +69,6 @@ export function changeables(page: SettingsPage): Changeable[] {
                   : unquoted(k.written ?? k.running ?? (k.default?.kind === 'value' ? k.default.value : '')),
                 running: k.running,
                 leftOut: k.written === null,
-                ...(k.takes === undefined ? {} : { takes: k.takes }),
                 ...(k.default === undefined ? {} : { default: k.default }),
                 ...(k.least === undefined ? {} : { least: k.least }),
                 ...(k.atMost === undefined ? {} : { atMost: k.atMost }),
@@ -235,19 +232,6 @@ export function stillChanged(draft: Draft, keys: Changeable[]): Draft {
   );
 }
 
-/// Whether the engine takes a key's saved value at once, as it says of the key; every other key waits for the engine to
-/// start again.
-export const atOnce = (c: Changeable) => c.takes === 'atOnce';
-
-/// What a save says of when the engine takes what it saved, by the keys it set.
-export function takes(keys: string[], all: Changeable[]): string {
-  const now = keys.filter((key) => all.some((c) => c.key === key && atOnce(c)));
-  if (now.length === 0) return keyWords.takesLater;
-  return now.length === keys.length
-    ? keyWords.takesNow
-    : keyWords.takesSlotsNow;
-}
-
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /// The sections of the page that hold keys, and the one each key is in: the Levels section the highest levels, the
@@ -277,7 +261,7 @@ export interface Label {
   label: string;
 }
 
-/// A change not saved: what it is, what it was and is to be, and when it takes effect.
+/// A change not saved: what it is, and what it was and is to be.
 export interface Pending {
   /// The key, which names the change among the others.
   key: string;
@@ -285,7 +269,6 @@ export interface Pending {
   /// What it was; none for a project added, which was none.
   from: string | null;
   to: string;
-  when: 'saved' | 'restart';
   /// What is still to be given before it may be saved, said whole as the bar says it in red; none where nothing is.
   missing?: string;
 }
@@ -332,7 +315,6 @@ export function pendings(changed: Changeable[], valueOf: (c: Changeable) => stri
       label,
       from: was,
       to: display(valueOf(c)),
-      when: atOnce(c) ? 'saved' : 'restart',
       ...(missing === undefined ? {} : { missing: `${label}: ${missing}` }),
     });
   };
@@ -480,7 +462,7 @@ export function withoutAnyAdded(draft: Draft): Draft {
 }
 
 /// An added project's slots as a control takes them: no key of the file, so that they stand as not saved; the engine's least
-/// of slots is the project's too, and the engine takes them as it starts again.
+/// of slots is the project's too.
 export function addedSlots(a: Added, least: number | undefined): Changeable {
   return {
     key: addedKey(a.id, 'slots'),
@@ -488,7 +470,6 @@ export function addedSlots(a: Added, least: number | undefined): Changeable {
     value: '',
     running: null,
     leftOut: true,
-    takes: 'atStart',
     ...(least === undefined ? {} : { least }),
   };
 }
@@ -531,7 +512,7 @@ export function addedProblems(added: Added[], existing: string[], least: number 
   return [...new Set(problems)];
 }
 
-/// The changes not saved that the projects added are: one each, always taken as the engine starts again.
+/// The changes not saved that the projects added are: one each.
 export function addedPendings(added: Added[]): Pending[] {
   return added.map((a) => {
     const lack = lacks(a);
@@ -541,7 +522,6 @@ export function addedPendings(added: Added[]): Pending[] {
       label,
       from: null,
       to: a.repo.trim(),
-      when: 'restart',
       ...(lack.length === 0 ? {} : { missing: `${label} ${SETTINGS_PROJECT_WORDS.needs(lack)}` }),
     };
   });
@@ -666,7 +646,7 @@ export function ceilingsStillChanged(draft: Draft, accounts: AccountsPage | null
 }
 
 /// The changes not saved that the ceilings changed are: each named by its account and window, from the ceiling saved to
-/// the one typed, `none` where there is none, and taken by the engine once it is saved.
+/// the one typed, `none` where there is none.
 export function ceilingPendings(changes: CeilingChange[]): Pending[] {
   const said = (text: string) => (text.trim() === '' ? SETTINGS_ACCOUNT_WORDS.noCeiling : `${text.trim()}%`);
   return changes.map((c) => ({
@@ -674,7 +654,6 @@ export function ceilingPendings(changes: CeilingChange[]): Pending[] {
     label: SETTINGS_ACCOUNT_WORDS.ceilingName(c.account, c.window),
     from: said(c.saved),
     to: said(c.typed),
-    when: 'saved',
   }));
 }
 

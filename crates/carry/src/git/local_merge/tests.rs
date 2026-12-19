@@ -283,8 +283,8 @@ async fn a_sparse_selection_changed_after_the_merge_was_made_refuses_the_update(
 // and merges.
 #[tokio::test]
 async fn an_update_stopped_during_the_write_is_reported_and_neither_undone_finished_nor_repeated() {
-    let mut repo = Repo::new("true");
-    repo.project.allowed_config.push("filter.*".into());
+    let repo = Repo::new("true");
+    repo.project.allowed.set(vec!["filter.*".to_string()]);
     let dir = repo.project.repo.clone();
     let place = repo.place(WORK);
     crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
@@ -374,8 +374,8 @@ async fn a_merge_is_made_afresh_once_the_owner_has_taken_the_reservation_of_a_st
 async fn merged_while(
     during: impl FnOnce(&Place) -> String,
 ) -> (Repo, Place, String, String, Result<String, NotMerged>) {
-    let mut repo = Repo::new("true");
-    repo.project.allowed_config.push("filter.*".into());
+    let repo = Repo::new("true");
+    repo.project.allowed.set(vec!["filter.*".to_string()]);
     let dir = repo.project.repo.clone();
     let place = repo.place(WORK);
     crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
@@ -1009,8 +1009,8 @@ async fn an_advance_is_refused_where_main_moved_or_the_target_does_not_hold_it()
 // and moves main.
 #[tokio::test]
 async fn an_advance_stopped_during_the_write_is_reported_and_neither_undone_finished_nor_repeated() {
-    let mut repo = Repo::new("true");
-    repo.project.allowed_config.push("filter.*".into());
+    let repo = Repo::new("true");
+    repo.project.allowed.set(vec!["filter.*".into()]);
     let dir = repo.project.repo.clone();
     let from = run(&dir, &["rev-parse", "main"]);
     run(&dir, &["switch", "-q", "-c", "ahead"]);

@@ -9,6 +9,7 @@
 
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
@@ -23,7 +24,7 @@ use axum::routing::{get, post};
 use decide::RunId;
 use driver::Failed;
 use serde::{Deserialize, Serialize};
-use service::{Actor, Handle, Levels, Mark, Projects};
+use service::{Actor, Handle, Levels, Mark, Projects, Standing, Swap};
 use store::WorkNumber;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -52,39 +53,60 @@ pub fn router(
     times: Times,
     read: (Talks, OverseerMessages),
 ) -> Router {
-    let cache = std::sync::Arc::new(ItemsCache::new(handle.clone(), levels.clone()));
-    router_over(cache, handle, levels, projects, times, read)
+    router_live(handle, Standing::cell(levels, projects, times), read)
+}
+
+/// [`router`], over the levels, the projects and the times in a cell that settings put in force while the engine runs
+/// replace: a request takes them as it begins.
+pub fn router_live(handle: Handle, standing: Arc<Swap<Standing>>, read: (Talks, OverseerMessages)) -> Router {
+    let levels = standing.clone();
+    let cache = Arc::new(ItemsCache::live(handle.clone(), move || levels.get().levels.clone()));
+    router_over_live(cache, handle, standing, read)
 }
 
 /// [`router`], reading the items through this cache, which the caller keeps to see what it has worked out.
 pub fn router_over(
-    cache: std::sync::Arc<ItemsCache>,
+    cache: Arc<ItemsCache>,
     handle: Handle,
     levels: Levels,
     projects: Projects,
     times: Times,
+    read: (Talks, OverseerMessages),
+) -> Router {
+    router_over_live(cache, handle, Standing::cell(levels, projects, times), read)
+}
+
+/// [`router_over`], over the cell [`router_live`] says.
+pub fn router_over_live(
+    cache: Arc<ItemsCache>,
+    handle: Handle,
+    standing: Arc<Swap<Standing>>,
     (talks, overseer): (Talks, OverseerMessages),
 ) -> Router {
-    let levels = std::sync::Arc::new(levels);
-    let named = ProjectsPage::of(&projects);
-    let (to_add, projects) = (levels.clone(), std::sync::Arc::new(projects));
-    let to_show = levels.clone();
+    let named = {
+        let standing = standing.clone();
+        move || {
+            let page = ProjectsPage::of(&standing.get().projects);
+            async move { Json(page) }
+        }
+    };
+    let (to_add, to_show, to_change) = (standing.clone(), standing.clone(), standing.clone());
     let items = {
         let cache = cache.clone();
         move |query: Query<ItemsQuery>| items(cache.clone(), query)
     };
     let pulls = {
-        let (cache, projects) = (cache.clone(), projects.clone());
+        let (cache, standing) = (cache.clone(), standing.clone());
         move |handle: State<Handle>, query: Result<Query<Pulled>, QueryRejection>| {
-            pulls(handle, cache.clone(), projects.clone(), query)
+            pulls(handle, cache.clone(), standing.get().projects.clone(), query)
         }
     };
-    let overseer_messages = crate::overseer_messages::router(handle.clone(), overseer.clone(), projects.clone());
+    let overseer_messages = crate::overseer_messages::router(handle.clone(), overseer.clone(), standing.clone());
     let attention = {
-        let (cache, talks) = (cache.clone(), talks.clone());
+        let (cache, talks, standing) = (cache.clone(), talks.clone(), standing.clone());
         move |handle: State<Handle>, asked: Result<Query<Wanted>, QueryRejection>| {
             let read = (talks.clone(), overseer.clone());
-            crate::attention::attention(handle, cache.clone(), times, read, asked)
+            crate::attention::attention(handle, cache.clone(), standing.get().times, read, asked)
         }
     };
     let did = {
@@ -95,13 +117,15 @@ pub fn router_over(
     };
     let talking = crate::talks::router(handle.clone(), talks);
     let work = move |handle: State<Handle>, path: Result<Path<u64>, PathRejection>| {
-        work(handle, cache.clone(), to_show.clone(), path)
+        work(handle, cache.clone(), to_show.get().levels.clone(), path)
     };
     let add = move |handle: State<Handle>, by: Extension<Actor>, body: Bytes| {
-        add(handle, by, to_add.clone(), projects.clone(), body)
+        let now = to_add.get();
+        add(handle, by, now.levels.clone(), now.projects.clone(), body)
     };
-    let change =
-        move |handle: State<Handle>, by: Extension<Actor>, body: Bytes| change(handle, by, levels.clone(), body);
+    let change = move |handle: State<Handle>, by: Extension<Actor>, body: Bytes| {
+        change(handle, by, to_change.get().levels.clone(), body)
+    };
     let parts = std::sync::Arc::new(std::sync::Mutex::new(crate::system::Parts::default()));
     // What works spent is read from the same parts the system view keeps, so a tab that reads both brings them up once.
     let spent_from = parts.clone();
@@ -138,7 +162,7 @@ pub fn router_over(
         .route("/api/v1/plan/layer/{item}", get(layer))
         .route("/api/v1/plan/tags", get(tags))
         .route("/api/v1/pulls", get(pulls))
-        .route("/api/v1/projects", get(move || async move { Json(named.clone()) }))
+        .route("/api/v1/projects", get(named))
         .route("/api/v1/works/{work}", get(work))
         .route("/api/v1/works/{work}/steps", get(steps))
         .route("/api/v1/works/{work}/did", get(did))
@@ -226,7 +250,7 @@ async fn engine_act(State(handle): State<Handle>, by: Option<Extension<Actor>>, 
 }
 
 /// The items: all of them, or, where the page names the cursor it was last given, those that changed since.
-async fn items(cache: std::sync::Arc<ItemsCache>, Query(query): Query<ItemsQuery>) -> Response {
+async fn items(cache: Arc<ItemsCache>, Query(query): Query<ItemsQuery>) -> Response {
     match cache.read(query.since.as_deref(), query.bar).await {
         Ok(body) => (
             [(header::CONTENT_TYPE, HeaderValue::from_static("application/json"))],
@@ -265,8 +289,8 @@ struct Pulled {
 /// by itself, with why.
 async fn pulls(
     State(handle): State<Handle>,
-    cache: std::sync::Arc<ItemsCache>,
-    projects: std::sync::Arc<Projects>,
+    cache: Arc<ItemsCache>,
+    projects: Arc<Projects>,
     query: Result<Query<Pulled>, QueryRejection>,
 ) -> Response {
     let Query(query) = match query {
@@ -295,8 +319,8 @@ async fn pulls(
 async fn add(
     State(handle): State<Handle>,
     Extension(by): Extension<Actor>,
-    levels: std::sync::Arc<Levels>,
-    projects: std::sync::Arc<Projects>,
+    levels: Arc<Levels>,
+    projects: Arc<Projects>,
     body: Bytes,
 ) -> Response {
     let item: NewItem = match serde_json::from_slice(&body) {
@@ -324,7 +348,7 @@ async fn add(
 async fn change(
     State(handle): State<Handle>,
     Extension(by): Extension<Actor>,
-    levels: std::sync::Arc<Levels>,
+    levels: Arc<Levels>,
     body: Bytes,
 ) -> Response {
     let asked: ItemChanges = match serde_json::from_slice(&body) {
@@ -539,8 +563,8 @@ async fn graph(
 
 async fn work(
     State(handle): State<Handle>,
-    cache: std::sync::Arc<ItemsCache>,
-    levels: std::sync::Arc<Levels>,
+    cache: Arc<ItemsCache>,
+    levels: Arc<Levels>,
     path: Result<Path<u64>, PathRejection>,
 ) -> Response {
     let number = match path {

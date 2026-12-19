@@ -58,6 +58,7 @@ fn append_run(work: &mut Work, cell: &CellId, at: u64, attempt: usize, id: &str)
         from: tried,
         at: work::Time(at * 100),
         launch: None,
+        applied: None,
     });
     run
 }
@@ -109,6 +110,7 @@ fn fork_snapshots_survive_round_appends_across_index_mode_switches() {
         from: Seq(1),
         at: work::Time(100),
         launch: None,
+        applied: None,
     });
     let source = append_run(&mut work, cell, 2, 1, "old");
     let source_origin = |tally: &Tally, work: &Work| tally.fork_origin(work, source, 1).expect("the origin");

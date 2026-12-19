@@ -160,6 +160,7 @@ fn a_remark_on_a_version_the_work_has_no_question_of_is_refused_and_nothing_is_k
         from: at,
         at: Time(START + 60_000),
         launch: None,
+        applied: None,
     });
     assert!(
         matches!(store.save(work, &stray), Err(Fault::Database(_))),

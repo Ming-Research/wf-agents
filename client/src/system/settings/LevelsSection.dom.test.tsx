@@ -40,7 +40,6 @@ function withFourLevels(page: SettingsPage = fixtureSettings()): SettingsPage {
     written,
     running: null,
     change,
-    takes: 'atStart',
   });
   page.tables.push({
     name: 'agents.levels.4',
@@ -510,7 +509,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     const fresh = box(page, 'agents.levels.1.new_session_at');
     expect(fresh.value).toBe('');
     expect(fresh.placeholder).toBe('Continue');
-    expect(fresh.title).toContain('244800 tokens until it restarts');
+    expect(fresh.title).toContain('The engine still uses 244800 tokens: what the file gives is not in force.');
     expect(dock(page)).toBeNull();
     const other = box(page, 'agents.levels.2.new_session_at');
     type(other, '');

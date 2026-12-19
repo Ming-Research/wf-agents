@@ -483,6 +483,7 @@ fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_
             from: Seq(1_000_000),
             at: Time(START * 2),
             launch: None,
+            applied: None,
         });
         refused_against(
             &before,

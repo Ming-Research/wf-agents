@@ -34,8 +34,8 @@ use tokio::sync::Mutex;
 use crate::git;
 use crate::held::{Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, Measure, Named, test_names_on_one_line};
-use crate::live::Swap;
 use crate::settings::Project;
+use service::Swap;
 
 pub use lock::Locking;
 #[cfg(test)]
@@ -825,7 +825,7 @@ pub(crate) mod tests {
 
     /// The tool's answer to this input, the check being given these variables of the engine's environment.
     async fn answered_with(repo: &Repo, name: &str, input: &str, env: &[String]) -> String {
-        let host = repo.local().giving(env.to_vec());
+        let host = repo.local().giving(Swap::new(env.to_vec()));
         answered_on(&host, repo, name, input).await
     }
 
@@ -1738,16 +1738,19 @@ pub(crate) mod tests {
                 from: decide::Seq(1),
                 at: work::Time(1_000),
                 launch: None,
+                applied: None,
             },
             work::Moment {
                 from: decide::Seq(5),
                 at: work::Time(5_000),
                 launch: None,
+                applied: None,
             },
             work::Moment {
                 from: decide::Seq(9),
                 at: work::Time(9_000),
                 launch: None,
+                applied: None,
             },
         ]
         .into();
@@ -1917,13 +1920,13 @@ pub(crate) mod tests {
             TAG,
             (
                 crate::acts::words(),
-                crate::live::Swap::new(crate::acts::Protecting::default()),
+                service::Swap::new(crate::acts::Protecting::default()),
                 None,
             ),
             (
                 Querying::new(Limits::FIXED, None, &repo.data, ""),
                 said(),
-                crate::live::Swap::new(Locking::none()),
+                service::Swap::new(Locking::none()),
             ),
             std::sync::Arc::new(service::SystemClock),
         );
@@ -2534,7 +2537,7 @@ pub(crate) mod tests {
             Querying::new(Limits::FIXED, None, &repo.data, ""),
             said(),
         )
-        .declared_by(crate::live::Swap::new(Locking {
+        .declared_by(service::Swap::new(Locking {
             entries: vec![writing],
             ..Locking::none()
         }));

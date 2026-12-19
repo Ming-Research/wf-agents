@@ -18,10 +18,10 @@ use super::{
 };
 use crate::git;
 use crate::held::Stop;
-use crate::live::Swap;
 use crate::process::{self, Ran};
 use crate::programs::Git;
 use crate::settings::Project;
+use service::Swap;
 
 /// The project's local repository, as its own host.
 #[derive(Clone, Debug)]
@@ -30,8 +30,9 @@ pub struct Local {
     /// The shell command whose exit with 0 means the work passes, from the project's declaration (`[local] check`),
     /// which a refresh of the declaration replaces.
     check: Arc<Swap<String>>,
-    /// The variables of the engine's environment the check command is given beside those always given.
-    env: Vec<String>,
+    /// The variables of the engine's environment the check command is given beside those always given, as the settings
+    /// give them now: a change of the settings put in force while the engine runs replaces them.
+    env: Arc<Swap<Vec<String>>>,
     /// What `run_tests` says here, from the tool's file beside the flows.
     words: Option<LocalWords>,
     /// The words that say what a check or a test printed (`[result] output` of the tool's file), which the command's
@@ -46,7 +47,7 @@ impl Local {
         Local {
             project,
             check: Swap::new(check),
-            env: Vec::new(),
+            env: Swap::new(Vec::new()),
             words: None,
             output: None,
             commit: None,
@@ -67,8 +68,9 @@ impl Local {
         self
     }
 
-    /// The host whose check command is given these variables of the engine's environment, as the agents are.
-    pub fn giving(mut self, env: Vec<String>) -> Local {
+    /// The host whose check command is given the variables of the engine's environment that the cell holds, as the agents
+    /// are.
+    pub fn giving(mut self, env: Arc<Swap<Vec<String>>>) -> Local {
         self.env = env;
         self
     }
@@ -125,7 +127,7 @@ impl Local {
         self.needs_words()?;
         let check = self.check.get();
         let check = check.as_str();
-        let ran = process::run(process::shell(check, dir, &self.env), None, None, stop).await?;
+        let ran = process::run(process::shell(check, dir, &self.env.get()), None, None, stop).await?;
         let Ran::Ended {
             status, stdout, left, ..
         } = ran
@@ -210,7 +212,7 @@ impl Host for Local {
             )
             .await?
         };
-        let ran = process::run(process::shell(check, &dir, &self.env), None, None, stop).await;
+        let ran = process::run(process::shell(check, &dir, &self.env.get()), None, None, stop).await;
         let taken = {
             let _held = repository.lock().await;
             git::take_away_check(&self.project, &dir).await
@@ -261,7 +263,7 @@ impl Host for Local {
                 checked: checked.to_string(),
             }),
             git::Standing::Next => {
-                git::refuses_not_by(repo, "HEAD", checked, &self.project.identity).await?;
+                git::refuses_not_by(repo, "HEAD", checked, &self.project.identity.get()).await?;
                 let head = git::git(Git::Read, repo, &["rev-parse", &branch.place.reference()]).await?;
                 Ok(Readied::Ready(Ready {
                     checked: checked.to_string(),

@@ -1118,6 +1118,7 @@ async fn a_retry_does_not_repeat_a_cancellation_github_has_accepted() {
         from: decide::Seq(1),
         at: work::Time(CLOCK_START),
         launch: None,
+        applied: None,
     });
     let (_, number) = store
         .add(

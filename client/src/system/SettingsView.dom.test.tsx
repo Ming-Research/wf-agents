@@ -122,7 +122,7 @@ describe('the Settings view', () => {
     expect(s.reads).toBe(2);
   });
 
-  it('sends a list of names as a list and dollars as a number, and says the engine takes them as it starts again', async () => {
+  it('sends a list of names as a list and dollars as a number, and says that the engine runs with them now', async () => {
     const s = settingsSource();
     const page = draw(s.source);
     await settle();
@@ -142,20 +142,7 @@ describe('the Settings view', () => {
         ],
       },
     ]);
-    expect(page.querySelector('.said')?.textContent).toContain('The engine takes it as it starts again.');
-  });
-
-  it('says only the slots are run now where it saved other keys too', async () => {
-    const s = settingsSource();
-    const page = draw(s.source);
-    await settle();
-    stepTo(page, 'projects.wf-agents.slots', 4);
-    type(box(page, 'agents.let_on_allowance_usd'), '8');
-    act(() => save(page).click());
-    await settle();
-    expect(page.querySelector('.said')?.textContent).toContain(
-      'The engine runs with the slots now, and takes the rest as it starts again.',
-    );
+    expect(page.querySelector('.said')?.textContent).toContain('The engine runs with it now.');
   });
 
   it('checks only the keys changed, and leaves to the engine what only it refuses', async () => {
@@ -244,10 +231,10 @@ describe('the Settings view', () => {
     const why = 'install.toml has changes not committed';
     expect(save(page).disabled).toBe(true);
     expect(save(page).title).toContain(why);
-    // The bar says it where it stands, over the button, and Save and restart is held back the same.
+    // The bar says it where it stands, over the button.
     expect(dock(page)!.textContent).toContain(why);
     type(box(page, 'owner.language'), 'English');
-    expect(dockButton(page, 'Save and restart').disabled).toBe(true);
+    expect(save(page).disabled).toBe(true);
     expect(page.querySelector('.read-failed')).toBeNull();
     expect(page.querySelector('.view-fault')?.textContent).toBe('The file does not read as settings: items.unknown: no such key');
   });
@@ -263,10 +250,10 @@ describe('the Settings view', () => {
     const page = draw(s.source);
     await settle();
     expect(box(page, 'agents.programs.claude.warm_minutes')).toBeNull();
-    expect(dock(page)!.querySelector('.dock-says')?.textContent).toBe('1 change not saved · 1 takes effect only after a restart');
+    expect(dock(page)!.querySelector('.dock-says')?.textContent).toBe('1 change not saved');
     act(() => (dockButton(page, 'Show changes') as HTMLButtonElement).click());
     expect([...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent))).toEqual([
-      ['agents.programs.claude.warm_minutes', '55 → 30', 'after a restart', 'Undo'],
+      ['agents.programs.claude.warm_minutes', '55 → 30', 'Undo'],
     ]);
     act(() => save(page).click());
     await settle();

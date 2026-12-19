@@ -81,17 +81,7 @@ pub const ROOTS: usize = 20;
 /// whole.
 pub const ROOT_NUMBERS: usize = 100;
 
-/// The times `wait` goes by, in milliseconds, as the installation's settings give them (`wait` in `install.toml`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Times {
-    /// How long a work's round or call may be under way while the work holds its project's turn to check and merge and
-    /// others wait for it, before that is something to handle.
-    pub turn: u64,
-    /// How long a round or call may wait for a runner before that is something to handle.
-    pub queued: u64,
-    /// How long a measurement may wait for its turn on its machine before that is something to handle.
-    pub machine: u64,
-}
+pub use service::Times;
 
 /// What needs the planner: what the mark has not seen, or, with no mark, what stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

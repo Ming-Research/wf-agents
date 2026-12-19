@@ -191,7 +191,7 @@ describe('the Settings view', () => {
     flushSync(() => typed(box(), '90'));
     expect(getComputedStyle(box()).backgroundColor).toBe(computed('background-color', 'var(--unsaved)'));
     press('Show changes');
-    expect(listed()).toEqual([['work weekly ceiling', 'none → 90%', 'when saved', 'Undo']]);
+    expect(listed()).toEqual([['work weekly ceiling', 'none → 90%', 'Undo']]);
     expect(changes).toEqual([]);
     press('Save');
     await expect.poll(() => [box().value, dock()], { interval: 5 }).toEqual(['90', null]);
@@ -370,6 +370,31 @@ describe('the Settings view', () => {
         })
         .toBe(true);
     }
+  });
+
+  // The Restart stands at the end of the line at the top of the view, where it can be pressed with nothing waiting to be
+  // saved, and the question it asks in place of its button stays inside the line at the widths the owner's windows have;
+  // the bar at the foot, which a change typed brings, holds no Restart. Fails where the Restart is only in the bar, the
+  // question runs out of the line, or the bar has a Restart.
+  it.each([1280, 800])('puts the Restart at the end of the line at the top, pressable with nothing to save, its question inside the line, in a window %i wide', async (width) => {
+    const page = await drawn(width);
+    const line = page.querySelector<HTMLElement>('.view-line')!;
+    const restart = () => [...line.querySelectorAll('button')].find((b) => b.textContent === 'Restart')!;
+    expect(page.querySelector('.dock'), `${width}: nothing is waiting`).toBeNull();
+    expect(restart().disabled).toBe(false);
+    flushSync(() => restart().click());
+    await expect.poll(() => line.textContent).toContain('After the restart:');
+    const edge = line.getBoundingClientRect();
+    for (const el of line.querySelectorAll<HTMLElement>('.restart-asking, .restart-asking label, .restart-asking button')) {
+      const at = el.getBoundingClientRect();
+      expect(at.left, `${width}: ${el.textContent}`).toBeGreaterThanOrEqual(edge.left - 0.5);
+      expect(at.right, `${width}: ${el.textContent}`).toBeLessThanOrEqual(edge.right + 0.5);
+    }
+    typed(boxOf(page, 'owner.language'), 'English');
+    await expect.poll(() => page.querySelector('.dock')).not.toBeNull();
+    const inBar = [...page.querySelector('.dock')!.querySelectorAll('button')].map((b) => b.textContent);
+    expect(inBar).toContain('Save');
+    expect(inBar).not.toContain('Restart');
   });
 
   it('marks what is not saved: a bar of the accent at the first cell of its row, and the one fill on the control', async () => {

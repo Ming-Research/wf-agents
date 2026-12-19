@@ -32,7 +32,7 @@ use axum::middleware::from_fn;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
-use service::{Actor, Handle, Projects};
+use service::{Actor, Handle, Standing, Swap};
 use store::OverseerSide;
 
 use crate::fail;
@@ -149,12 +149,14 @@ impl OverseerMessages {
 struct Inner {
     handle: Handle,
     messages: OverseerMessages,
-    projects: Arc<Projects>,
+    /// The projects, which a request takes as it begins.
+    standing: Arc<Swap<Standing>>,
 }
 
 /// The routes of the overseer's messages, over the engine's loop, which keeps each, and these messages, which the
-/// engine's `wait` reads too; a project is one of these.
-pub fn router(handle: Handle, messages: OverseerMessages, projects: Arc<Projects>) -> Router {
+/// engine's `wait` reads too; a project is one of those in the cell, which settings put in force while the engine runs
+/// replace.
+pub fn router(handle: Handle, messages: OverseerMessages, standing: Arc<Swap<Standing>>) -> Router {
     Router::new()
         .route(
             "/api/v1/projects/{project}/overseer-messages",
@@ -163,7 +165,7 @@ pub fn router(handle: Handle, messages: OverseerMessages, projects: Arc<Projects
         .with_state(Inner {
             handle,
             messages,
-            projects,
+            standing,
         })
 }
 
@@ -178,7 +180,7 @@ fn named(inner: &Inner, path: Result<Path<String>, PathRejection>) -> Result<Str
             )));
         }
     };
-    match inner.projects.names().contains(&project) {
+    match inner.standing.get().projects.names().contains(&project) {
         true => Ok(project),
         false => Err(Box::new(fail(
             StatusCode::NOT_FOUND,

@@ -308,8 +308,8 @@ async fn a_follow_that_landed_leaves_no_scratch_and_no_reservation() {
 // taken for a refusal (`Left`, which says the checkout is as it was), or for a move (`Moved`).
 #[tokio::test]
 async fn a_follow_whose_write_leaves_a_file_that_differs_is_stopped_and_keeps_what_it_holds() {
-    let mut repo = Repo::new("true");
-    repo.project.allowed_config.push("filter.*".into());
+    let repo = Repo::new("true");
+    repo.project.allowed.set(vec!["filter.*".into()]);
     let dir = repo.project.repo.clone();
     run(&dir, &["switch", "-q", "-c", "fetched"]);
     let head = commit(&dir, "incoming.slow", "From fetched.\n");
@@ -388,8 +388,8 @@ async fn a_directory_the_engine_did_not_make_where_a_move_is_prepared_is_left_an
 // directory or the unfinished index of the update it settled.
 #[tokio::test]
 async fn a_follow_goes_on_once_the_owner_has_put_right_what_a_stopped_follow_left() {
-    let mut repo = Repo::new("true");
-    repo.project.allowed_config.push("filter.*".into());
+    let repo = Repo::new("true");
+    repo.project.allowed.set(vec!["filter.*".into()]);
     let dir = repo.project.repo.clone();
     run(&dir, &["switch", "-q", "-c", "fetched"]);
     let head = commit(&dir, "incoming.slow", "From fetched.\n");

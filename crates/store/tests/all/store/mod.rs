@@ -297,6 +297,8 @@ impl Driver {
         let now = work::Taken {
             at: Time(self.clock),
             launch: self.launch,
+            applied: None,
+            round: None,
         };
         handle(&self.flow, &mut self.work, now, event).expect("the event is taken")
     }
@@ -889,6 +891,7 @@ fn of_the_new_form() -> Work {
         from: Seq(1),
         at: Time(START),
         launch: None,
+        applied: None,
     });
     b.w
 }

@@ -28,8 +28,9 @@ use decide::{Obstacle, Retry};
 /// GitHub's REST API, through `gh`, in one repository.
 #[derive(Clone)]
 pub struct Gh {
-    /// The `gh` command line: `gh`, or a path to it.
-    command: String,
+    /// The `gh` command line: `gh`, or a path to it, as the settings give it now: a change of the settings put in force
+    /// while the engine runs replaces it ([`Gh::command_cell`]), and a call takes it as it begins.
+    command: Arc<service::Swap<String>>,
     /// The repository, as `owner/name`.
     repository: String,
     /// What `gh` is given of the engine's environment, and its own variables, the token apart.
@@ -54,7 +55,7 @@ impl std::fmt::Debug for Gh {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // The credential is not shown.
         f.debug_struct("Gh")
-            .field("command", &self.command)
+            .field("command", &self.command.get())
             .field("repository", &self.repository)
             .finish_non_exhaustive()
     }
@@ -89,13 +90,18 @@ impl Gh {
     /// keeping its configuration in this directory.
     pub fn new(command: &str, repository: &str, credential: Credential, config_dir: &Path) -> Gh {
         Gh {
-            command: command.to_string(),
+            command: service::Swap::new(command.to_string()),
             repository: repository.to_string(),
             env: environment(crate::programs::engine().iter().cloned(), config_dir),
             credential,
             limit: LIMIT,
             organisation: Arc::default(),
         }
+    }
+
+    /// The cell that holds the `gh` command line, which a change of the settings replaces.
+    pub fn command_cell(&self) -> Arc<service::Swap<String>> {
+        self.command.clone()
     }
 
     /// `gh` giving a call up after this long.
@@ -114,6 +120,7 @@ impl Gh {
     /// Asks GitHub as [`Gh::ask`] does, `gh` given these flags beside.
     async fn ask_with(&self, method: &str, path: &str, body: Option<Value>, flags: &[&str]) -> Result<Answer, Failed> {
         let token = self.credential.token().await?;
+        let gh = self.command.get();
         let mut args = vec![
             "api",
             "--include",
@@ -129,7 +136,7 @@ impl Gh {
         if body.is_some() {
             args.extend(["--input", "-"]);
         }
-        let mut command = crate::programs::command(Purpose::GitHub(&self.command));
+        let mut command = crate::programs::command(Purpose::GitHub(&gh));
         command
             .args(&args)
             .env_clear()
@@ -144,7 +151,7 @@ impl Gh {
             .map_err(|unrun| match unrun {
                 Unrun::Timeout(_) => format!(
                     "{} api {method} {path} did not end within {} seconds, and was stopped",
-                    self.command,
+                    gh,
                     self.limit.as_secs()
                 ),
                 Unrun::Cannot(why) => why,
@@ -154,7 +161,7 @@ impl Gh {
             Some(answer) => Ok(answer),
             None => Err(Failed::from(format!(
                 "{} api {method} {path} gave no answer ({}): {}",
-                self.command,
+                gh,
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim_end()
             ))),
@@ -170,7 +177,8 @@ impl Gh {
     /// where it failed, or why the credential gave no token, in which case `gh` is not run.
     async fn output(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
         let token = self.credential.token().await?;
-        let mut command = crate::programs::command(Purpose::GitHub(&self.command));
+        let gh = self.command.get();
+        let mut command = crate::programs::command(Purpose::GitHub(&gh));
         command
             .args(args)
             .env_clear()
@@ -179,11 +187,7 @@ impl Gh {
         let output = crate::process::output(command, limit)
             .await
             .map_err(|unrun| match unrun {
-                Unrun::Timeout(_) => format!(
-                    "{} {} did not end in time, and was stopped",
-                    self.command,
-                    args[..2].join(" ")
-                ),
+                Unrun::Timeout(_) => format!("{} {} did not end in time, and was stopped", gh, args[..2].join(" ")),
                 Unrun::Cannot(why) => why,
             })?;
         if output.status.success() {
@@ -191,7 +195,7 @@ impl Gh {
         }
         Err(Failed::from(format!(
             "{} {} failed: {}",
-            self.command,
+            gh,
             args[..2].join(" "),
             String::from_utf8_lossy(&output.stderr).trim_end()
         )))

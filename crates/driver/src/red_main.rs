@@ -1183,6 +1183,7 @@ mod tests {
                     from: Seq(n),
                     at: Time(100 * n),
                     launch: None,
+                    applied: None,
                 })
                 .collect(),
             ..Work::default()
@@ -1496,6 +1497,7 @@ mod tests {
                 from: Seq(1),
                 at: Time(100),
                 launch: None,
+                applied: None,
             }]
             .into(),
             ..Work::default()

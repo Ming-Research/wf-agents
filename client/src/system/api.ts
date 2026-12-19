@@ -657,8 +657,6 @@ export interface SettingsKey {
   /// The value the engine runs with, where it is not the one written; none where it is.
   running: string | null;
   change: Change | null;
-  /// When a change of it takes effect: at once, or as the engine starts again. Absent where the page may not change it.
-  takes?: 'atOnce' | 'atStart';
   /// What the engine takes where the file leaves it out. Absent where the engine refuses a file without it, or the page
   /// does not change it.
   default?: Fallback;
@@ -763,6 +761,9 @@ export interface Saved {
   committed: boolean;
   /// The projects the engine would hold as it starts on what was written, each with why. Absent where it would hold none.
   held?: string[];
+  /// Why the engine could not put what was written in force; the file is written all the same. Absent where the engine
+  /// runs with what the file gives.
+  notInForce?: string;
 }
 
 export interface Account {

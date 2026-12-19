@@ -93,6 +93,7 @@ impl fmt::Display for Refusal {
                     said.join("; ")
                 )))
             }
+            Refusal::Settings(why) => f.write_str(&sentence(&format!("the settings were not put in force: {why}"))),
             Refusal::Gone => f.write_str("The engine is not running."),
         }
     }

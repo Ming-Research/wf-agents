@@ -39,7 +39,6 @@ function completePage(): SettingsPage {
     written,
     running: null,
     change,
-    takes: 'atStart',
   });
   page.programs.push(known('codex', { priced: true, cacheMinutes: 30 }));
   page.tables.push(

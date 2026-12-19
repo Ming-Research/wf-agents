@@ -130,7 +130,7 @@ async fn a_carrier_that_answers_a_round_twice_for_a_work_that_ended_adds_an_obse
         children: None,
         root_level: None,
         tokens: Arc::new(service::KeptTokens::new()),
-        account_programs: Vec::new(),
+        account_programs: service::Swap::new(Vec::new()),
         halts: service::Scripted::halts(),
         tests_tool: None,
         fork_tool: None,

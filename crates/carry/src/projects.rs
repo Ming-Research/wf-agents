@@ -27,7 +27,7 @@ use flow::agents::{Declaration, NoProject, fill};
 use futures_util::future::{join_all, try_join_all};
 use service::{
     CallReply, Changes, Diff, OfWork, OpenPull, PullMergedSaid, PullUnasked, RecoveryCall, RecoveryReply, Release,
-    ReleaseReply, Round, RoundReply, Rounds, Seen, ToolCall, Tools,
+    ReleaseReply, Round, RoundReply, Rounds, Seen, Swap, ToolCall, Tools,
 };
 use store::{Item, Recovery, RecoveryTarget};
 use work::Spent;
@@ -98,8 +98,28 @@ pub(crate) fn declared_with_readings(
     beside: &flow::agents::Agents,
     flows: &[Compiled],
 ) -> (Projects, Vec<String>, Vec<store::DeclarationReading>) {
-    let mut faults = Vec::new();
+    let mut faults = shared_repositories(settings);
     let mut readings = Vec::new();
+    let mut declared = BTreeMap::new();
+    let mut of_flow: Vec<String> = Vec::new();
+    for (name, project) in &settings.projects {
+        let one = declared_one(settings, programs, beside, flows, name, project);
+        for fault in one.of_flow {
+            if !of_flow.contains(&fault) {
+                of_flow.push(fault);
+            }
+        }
+        readings.push(one.reading);
+        declared.insert(name.clone(), one.result);
+    }
+    faults.extend(of_flow);
+    (declared, faults, readings)
+}
+
+/// What names one repository twice, each said with the projects' keys: two projects that name one repository, whose main,
+/// branches and merges they would share.
+pub(crate) fn shared_repositories(settings: &Settings) -> Vec<String> {
+    let mut faults = Vec::new();
     let mut by_repository: BTreeMap<PathBuf, Vec<&str>> = BTreeMap::new();
     for (name, project) in &settings.projects {
         // default: a repository path that cannot be made canonical is compared as written for the check of two projects
@@ -115,44 +135,60 @@ pub(crate) fn declared_with_readings(
             repository.display()
         ));
     }
-    let mut declared = BTreeMap::new();
-    let mut of_flow: Vec<String> = Vec::new();
-    for (name, project) in &settings.projects {
-        let (read, result) = match declaration_text(project) {
-            Ok(read) => {
-                let judged = judge(settings, programs, beside, flows, project, &read.text, &read.at);
-                for fault in judged.of_flow {
-                    if !of_flow.contains(&fault) {
-                        of_flow.push(fault);
-                    }
-                }
-                let result = judged.result.map(|(declaration, beside)| Declared {
-                    settings: project.clone(),
-                    declaration,
-                    text: read.clone(),
-                    beside,
-                });
-                (Some(read), result)
-            }
-            Err(why) => (None, Err(why)),
-        };
-        // A declaration that could not be read has no text, and the reference to main that was asked of stands for the
-        // commit it was read at.
-        let (commit, text) = match &read {
-            Some(read) => (read.commit.clone(), Some(read.text.clone())),
-            None => (crate::host::kept_main(project), None),
-        };
-        readings.push(store::DeclarationReading {
-            project: name.clone(),
-            commit,
-            text,
-            unusable: result.as_ref().err().cloned(),
-            start: true,
-        });
-        declared.insert(name.clone(), result);
+    faults
+}
+
+/// One project's declaration read from its main and judged, with the reading the engine keeps of it and what is wrong
+/// with the flows' texts whoever's declaration they are read with.
+pub(crate) struct DeclaredOne {
+    pub(crate) result: Result<Declared, String>,
+    pub(crate) reading: store::DeclarationReading,
+    pub(crate) of_flow: Vec<String>,
+}
+
+/// The declaration of the project of this name, read from its main and judged as the engine does as it begins to care
+/// for the project, at its start or when the settings first name it.
+pub(crate) fn declared_one(
+    settings: &Settings,
+    programs: &program::Registry,
+    beside: &flow::agents::Agents,
+    flows: &[Compiled],
+    name: &str,
+    project: &Project,
+) -> DeclaredOne {
+    let mut of_flow = Vec::new();
+    let (read, result) = match declaration_text(project) {
+        Ok(read) => {
+            let judged = judge(settings, programs, beside, flows, project, &read.text, &read.at);
+            of_flow = judged.of_flow;
+            let result = judged.result.map(|(declaration, beside)| Declared {
+                settings: project.clone(),
+                declaration,
+                text: read.clone(),
+                beside,
+            });
+            (Some(read), result)
+        }
+        Err(why) => (None, Err(why)),
+    };
+    // A declaration that could not be read has no text, and the reference to main that was asked of stands for the
+    // commit it was read at.
+    let (commit, text) = match &read {
+        Some(read) => (read.commit.clone(), Some(read.text.clone())),
+        None => (crate::host::kept_main(project), None),
+    };
+    let reading = store::DeclarationReading {
+        project: name.to_string(),
+        commit,
+        text,
+        unusable: result.as_ref().err().cloned(),
+        start: true,
+    };
+    DeclaredOne {
+        result,
+        reading,
+        of_flow,
     }
-    faults.extend(of_flow);
-    (declared, faults, readings)
 }
 
 /// What [`judge`] makes of a project's declaration text: the declaration with what the project's host makes of the words
@@ -174,15 +210,79 @@ pub(crate) fn judge(
     text: &str,
     at: &str,
 ) -> Judged {
-    let declaration = match Declaration::read(text, at, beside) {
-        Ok(declaration) => declaration,
-        Err(why) => {
-            return Judged {
-                result: Err(why),
-                of_flow: Vec::new(),
-            };
+    match weigh(settings, programs, beside, flows, project, text, at) {
+        Err(why) => judged_unread(why),
+        Ok(mut weighed) => {
+            weighed.why.extend(crate::system::project_files(
+                project,
+                &weighed.beside,
+                &weighed.declaration,
+            ));
+            weighed.judged()
         }
-    };
+    }
+}
+
+/// What [`judge`] gives, but for the files of the project that main must hold ([`crate::system::project_files`]), which
+/// it does not look for, so that it starts no program: the judgment of a declaration already read from main by new
+/// settings, where only the settings are new. The files are those of the same declaration on the same main, which
+/// settings that keep the project's repository, main and repository on GitHub leave as they were.
+pub(crate) fn judge_by_settings(
+    settings: &Settings,
+    programs: &program::Registry,
+    beside: &flow::agents::Agents,
+    flows: &[Compiled],
+    project: &Project,
+    text: &str,
+    at: &str,
+) -> Judged {
+    match weigh(settings, programs, beside, flows, project, text, at) {
+        Err(why) => judged_unread(why),
+        Ok(weighed) => weighed.judged(),
+    }
+}
+
+/// A declaration read, with every reason found so far that it cannot be used: all but the project's files on main.
+struct Weighed {
+    declaration: Declaration,
+    beside: flow::agents::Agents,
+    why: Vec<String>,
+    of_flow: Vec<String>,
+}
+
+impl Weighed {
+    fn judged(self) -> Judged {
+        let result = match self.why.is_empty() {
+            true => Ok((self.declaration, self.beside)),
+            false => Err(self.why.join("; ")),
+        };
+        Judged {
+            result,
+            of_flow: self.of_flow,
+        }
+    }
+}
+
+/// The judgment of a declaration text that cannot be read, with why.
+fn judged_unread(why: String) -> Judged {
+    Judged {
+        result: Err(why),
+        of_flow: Vec::new(),
+    }
+}
+
+/// Reads the declaration text and weighs it by the settings, the programs, the flows and the project's host, as
+/// [`judge`] does before it looks for the files; why it cannot be read where it cannot.
+fn weigh(
+    settings: &Settings,
+    programs: &program::Registry,
+    beside: &flow::agents::Agents,
+    flows: &[Compiled],
+    project: &Project,
+    text: &str,
+    at: &str,
+) -> Result<Weighed, String> {
+    let declaration = Declaration::read(text, at, beside)?;
     // What the project's host makes of the words beside the flows, as its agents are sent them.
     let mut beside = beside.clone();
     if project.github.is_none() {
@@ -207,12 +307,12 @@ pub(crate) fn judge(
             }
         }
     }
-    why.extend(crate::system::project_files(project, &beside, &declaration));
-    let result = match why.is_empty() {
-        true => Ok((declaration, beside)),
-        false => Err(why.join("; ")),
-    };
-    Judged { result, of_flow }
+    Ok(Weighed {
+        declaration,
+        beside,
+        why,
+        of_flow,
+    })
 }
 
 /// The text of the project's declaration, read from its main as its host last gave it, where works branch from, and
@@ -303,11 +403,11 @@ pub(crate) fn local_words(beside: &mut flow::agents::Agents) {
 
 /// What of these, by the name of a project, is the item's project's; or why the item has none of them, in words for the
 /// owner, who reads them where the work is paused: a project is held, and says why its declaration cannot be used.
-pub(crate) fn of<'a, T>(of: &'a BTreeMap<String, Result<T, String>>, item: &Item) -> Result<&'a T, String> {
+pub(crate) fn of<T: Clone>(of: &BTreeMap<String, Result<T, String>>, item: &Item) -> Result<T, String> {
     let number = item.number;
     match &item.project {
         Some(name) => match of.get(name) {
-            Some(Ok(carried)) => Ok(carried),
+            Some(Ok(carried)) => Ok(carried.clone()),
             Some(Err(why)) => Err(format!(
                 "the item {number} belongs to the project {name}, which is held: {why}"
             )),
@@ -323,16 +423,21 @@ pub(crate) fn of<'a, T>(of: &'a BTreeMap<String, Result<T, String>>, item: &Item
 }
 
 /// Why the item's project is held, where it is; none where it is carried, not named, or the item has none.
-fn held<T>(of: &BTreeMap<String, Result<T, String>>, item: &Item) -> Option<String> {
+fn held<T: Clone>(of: &BTreeMap<String, Result<T, String>>, item: &Item) -> Option<String> {
     let name = item.project.as_ref()?;
     of.get(name)?.as_ref().err()?;
     crate::projects::of(of, item).err()
 }
 
+/// What each project of the table carries, by the project's name: the carriers of its works, or why it is held.
+pub type Table<T> = BTreeMap<String, Result<Arc<T>, String>>;
+
 /// What each project carries out, by the project's name: the rounds or the tools of each, given what the loop gives
 /// them for the works of that project's items; or why the project is held.
 pub struct ByProject<T: ?Sized> {
-    pub of: BTreeMap<String, Result<Arc<T>, String>>,
+    /// The table the loop's requests are carried out by, which a change of the settings put in force while the engine
+    /// runs replaces whole: a project added is put in, one taken away is taken out. A request takes it as it begins.
+    pub of: Arc<Swap<Table<T>>>,
     /// What a tool's result says where the work's item belongs to no project of these, as the files beside the flows
     /// word it.
     pub said: NoProject,
@@ -340,16 +445,23 @@ pub struct ByProject<T: ?Sized> {
     pub withdrawn: String,
 }
 
+impl<T: ?Sized> ByProject<T> {
+    /// The table of the projects as it stands now.
+    pub fn table(&self) -> Arc<Table<T>> {
+        self.of.get()
+    }
+}
+
 impl Rounds for ByProject<dyn Rounds> {
     fn give(&self, round: Round, reply: RoundReply) {
-        match of(&self.of, &round.item) {
+        match of(&self.table(), &round.item) {
             Ok(rounds) => rounds.give(round, reply),
             Err(why) => reply.failed(why, Spent::NOTHING),
         }
     }
 
     fn stop(&self, round: Round, reply: RoundReply) {
-        match of(&self.of, &round.item) {
+        match of(&self.table(), &round.item) {
             Ok(rounds) => rounds.stop(round, reply),
             // Nothing was carried out for it: the round ends with nothing.
             // default: the project is lost, so nothing was carried out for the round, as the comment above says.
@@ -358,7 +470,7 @@ impl Rounds for ByProject<dyn Rounds> {
     }
 
     fn release(&self, release: Release, reply: ReleaseReply) {
-        match of(&self.of, &release.item) {
+        match of(&self.table(), &release.item) {
             Ok(rounds) => rounds.release(release, reply),
             // An item of no project had its work carried out in no repository: there is nothing to let go of.
             // default: an item of no project had its work carried out in no repository, so there is nothing to let go
@@ -372,11 +484,11 @@ impl Rounds for ByProject<dyn Rounds> {
     // is nothing of it to tell. A work of a held project may have a worktree and changes that cannot be read while the
     // project is held: that is said, never shown as nothing.
     fn seen(&self, asked: OfWork) -> Pin<Box<dyn Future<Output = Result<Seen, String>> + Send + '_>> {
-        match of(&self.of, &asked.item) {
-            Ok(rounds) => rounds.seen(asked),
+        match of(&self.table(), &asked.item) {
+            Ok(rounds) => Box::pin(async move { rounds.seen(asked).await }),
             // default: where no rounds are carried out for the item's project, the reason it is held is given, as
             // `held` says.
-            Err(_) => match held(&self.of, &asked.item) {
+            Err(_) => match held(&self.table(), &asked.item) {
                 Some(why) => Box::pin(async move { Err::<Seen, String>(why) }),
                 None => Box::pin(async { Ok(Seen::default()) }),
             },
@@ -384,11 +496,11 @@ impl Rounds for ByProject<dyn Rounds> {
     }
 
     fn changes(&self, asked: OfWork) -> Pin<Box<dyn Future<Output = Result<Option<Changes>, String>> + Send + '_>> {
-        match of(&self.of, &asked.item) {
-            Ok(rounds) => rounds.changes(asked),
+        match of(&self.table(), &asked.item) {
+            Ok(rounds) => Box::pin(async move { rounds.changes(asked).await }),
             // default: where no rounds are carried out for the item's project, the reason it is held is given, as
             // `held` says.
-            Err(_) => match held(&self.of, &asked.item) {
+            Err(_) => match held(&self.table(), &asked.item) {
                 Some(why) => Box::pin(async move { Err::<Option<Changes>, String>(why) }),
                 None => Box::pin(async { Ok(None) }),
             },
@@ -400,11 +512,11 @@ impl Rounds for ByProject<dyn Rounds> {
         asked: OfWork,
         path: String,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Diff>, String>> + Send + '_>> {
-        match of(&self.of, &asked.item) {
-            Ok(rounds) => rounds.diff(asked, path),
+        match of(&self.table(), &asked.item) {
+            Ok(rounds) => Box::pin(async move { rounds.diff(asked, path).await }),
             // default: where no rounds are carried out for the item's project, the reason it is held is given, as
             // `held` says.
-            Err(_) => match held(&self.of, &asked.item) {
+            Err(_) => match held(&self.table(), &asked.item) {
                 Some(why) => Box::pin(async move { Err::<Option<Diff>, String>(why) }),
                 None => Box::pin(async { Ok(None) }),
             },
@@ -417,8 +529,11 @@ impl Rounds for ByProject<dyn Rounds> {
         &self,
         project: &str,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send + '_>> {
-        match self.of.get(project) {
-            Some(Ok(rounds)) => rounds.open_pulls(project),
+        match self.table().get(project).cloned() {
+            Some(Ok(rounds)) => {
+                let project = project.to_string();
+                Box::pin(async move { rounds.open_pulls(&project).await })
+            }
             Some(Err(why)) => {
                 let why = format!("the project {project} is held: {why}");
                 Box::pin(async move { Err(why) })
@@ -438,8 +553,11 @@ impl Rounds for ByProject<dyn Rounds> {
         number: u64,
         said: String,
     ) -> Pin<Box<dyn Future<Output = service::PullClosedSaid> + Send + '_>> {
-        match self.of.get(project) {
-            Some(Ok(rounds)) => rounds.close_pull(project, number, said),
+        match self.table().get(project).cloned() {
+            Some(Ok(rounds)) => {
+                let project = project.to_string();
+                Box::pin(async move { rounds.close_pull(&project, number, said).await })
+            }
             Some(Err(why)) => {
                 let why = format!("the project {project} is held: {why}");
                 Box::pin(async move { Err(why) })
@@ -454,8 +572,11 @@ impl Rounds for ByProject<dyn Rounds> {
     // A project the settings do not name, or one held for its declaration, has no host to ask, which is not a host that
     // keeps no branches.
     fn branches(&self, project: &str) -> Pin<Box<dyn Future<Output = service::BranchesSaid> + Send + '_>> {
-        match self.of.get(project) {
-            Some(Ok(rounds)) => rounds.branches(project),
+        match self.table().get(project).cloned() {
+            Some(Ok(rounds)) => {
+                let project = project.to_string();
+                Box::pin(async move { rounds.branches(&project).await })
+            }
             Some(Err(why)) => {
                 let why = format!("the project {project} is held: {why}");
                 Box::pin(async move { Err(why) })
@@ -469,8 +590,11 @@ impl Rounds for ByProject<dyn Rounds> {
 
     // A project the settings do not name, or one held for its declaration, has no host to ask, and no wait mends that.
     fn pull_merged(&self, project: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
-        match self.of.get(project) {
-            Some(Ok(rounds)) => rounds.pull_merged(project, number),
+        match self.table().get(project).cloned() {
+            Some(Ok(rounds)) => {
+                let project = project.to_string();
+                Box::pin(async move { rounds.pull_merged(&project, number).await })
+            }
             Some(Err(why)) => {
                 let why = format!("the project {project} is held: {why}");
                 Box::pin(async move { Err(PullUnasked { why, hindrance: None }) })
@@ -485,12 +609,12 @@ impl Rounds for ByProject<dyn Rounds> {
 
 impl Tools for ByProject<dyn Tools> {
     fn call(&self, call: ToolCall, reply: CallReply) {
-        match of(&self.of, &call.item) {
+        match of(&self.table(), &call.item) {
             Ok(tools) => tools.call(call, reply),
             // No round of such a work is carried out, so a call of it was asked before its item's project was lost.
             // default: no round of such a work is carried out, so a call of it was asked before its item's project was
             // lost.
-            Err(_) => reply.done(match (held(&self.of, &call.item), &call.item.project) {
+            Err(_) => reply.done(match (held(&self.table(), &call.item), &call.item.project) {
                 (Some(why), _) => why,
                 (None, Some(project)) => fill(&self.said.unnamed, &[("project", project.as_str())]),
                 (None, None) => self.said.none.clone(),
@@ -499,7 +623,7 @@ impl Tools for ByProject<dyn Tools> {
     }
 
     fn withdraw(&self, call: ToolCall, reply: CallReply) {
-        match of(&self.of, &call.item) {
+        match of(&self.table(), &call.item) {
             Ok(tools) => tools.withdraw(call, reply),
             // default: a work whose project is lost has no tools to withdraw the call from, so it is answered as
             // withdrawn.
@@ -524,7 +648,7 @@ impl Tools for ProjectTools {
     }
 
     fn measurement_recovery(&self, call: &RecoveryCall<'_>) -> Vec<Recovery> {
-        match self.projects.of.get(call.project) {
+        match self.projects.table().get(call.project) {
             Some(Ok(tools)) => tools.measurement_recovery(call),
             // default: a project that is lost or whose tools did not open names no machine its call could have
             // measured on, and each call of its works is answered with that fault, which the owner reads there.
@@ -543,7 +667,7 @@ impl Tools for ProjectTools {
                 .push(recovery);
         }
         for ((project, _, _), recoveries) in workflows {
-            let tools = self.projects.of.get(&project).cloned();
+            let tools = self.projects.table().get(&project).cloned();
             let machines = self.machines.clone();
             let reply = reply.clone();
             tokio::spawn(async move {

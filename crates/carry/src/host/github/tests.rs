@@ -230,6 +230,30 @@ fn config(bare: &std::path::Path) -> Config {
     }
 }
 
+/// Puts what the settings give a host back in a configuration, from which a host takes it as it is made.
+fn put_back(config: &mut Config, tuned: &Tuned) {
+    let Tuned {
+        remote,
+        start,
+        runners,
+        credential,
+        app_id,
+    } = tuned.clone();
+    (config.remote, config.start, config.runners) = (remote, start, runners);
+    (config.credential, config.app_id) = (credential, app_id);
+}
+
+/// What a host takes of a configuration as it is made, and leaves empty there.
+fn taken_from(config: &mut Config) -> Tuned {
+    Tuned {
+        remote: std::mem::take(&mut config.remote),
+        start: std::mem::take(&mut config.start),
+        runners: std::mem::take(&mut config.runners),
+        credential: config.credential.take(),
+        app_id: std::mem::take(&mut config.app_id),
+    }
+}
+
 /// The machines of an installation of its own, which no other host shares.
 fn machines() -> Arc<Machines> {
     Arc::new(Machines::new(Arc::new(service::SystemClock)))
@@ -269,13 +293,15 @@ impl Hub {
     }
 
     /// Changes the host's configuration, with what its declaration gives it (the workflows, how a pull request is merged,
-    /// whether its branch is deleted) put back in it for the change to read and set, as a test writes it.
+    /// whether its branch is deleted) and what the settings give it (the remote's name, how long a run may be unlisted,
+    /// the runners, the credential, the App's id) put back in it for the change to read and set, as a test writes it.
     fn with(mut self, change: impl FnOnce(&mut Config)) -> Hub {
         let host = Arc::get_mut(&mut self.host).expect("the host is changed before its machines know of it");
         let given = host.given.get();
         host.config.ci.clone_from(&given.ci);
         host.config.merge_method.clone_from(&given.merge_method);
         host.config.delete_branch = given.delete_branch;
+        put_back(&mut host.config, &host.tuned.get());
         change(&mut host.config);
         host.given.set(Given {
             ci: host.config.ci.take(),
@@ -283,19 +309,23 @@ impl Hub {
             delete_branch: std::mem::take(&mut host.config.delete_branch),
             read: given.read.clone(),
         });
+        let tuned = taken_from(&mut host.config);
+        host.take(tuned);
         self
     }
 
-    /// A copy of the host's configuration with what its declaration gives it put back, to make another host of the same
-    /// project.
+    /// A copy of the host's configuration with what its declaration and the settings give it put back, to make another
+    /// host of the same project.
     fn config_with_given(&self) -> Config {
         let given = self.host.given();
-        Config {
+        let mut config = Config {
             ci: given.ci.clone(),
             merge_method: given.merge_method.clone(),
             delete_branch: given.delete_branch,
             ..self.host.config.clone()
-        }
+        };
+        put_back(&mut config, &self.host.tuned());
+        config
     }
 
     /// The host's configuration, to change before its machines know of it.
@@ -512,6 +542,71 @@ async fn main_is_fetched_from_github_and_the_local_main_follows_it() {
     );
 }
 
+// The clone's name for the repository on GitHub is what the settings last gave the host: after it is replaced, main is
+// fetched to the reference under the new name, and the host names that reference as where works branch from. Fails
+// where the host keeps reading the name it was made with.
+#[tokio::test]
+async fn main_is_kept_under_the_name_the_settings_last_gave_the_clone_for_the_repository_on_github() {
+    let hub = Hub::new();
+    let moved = moved_on_github(&hub);
+    assert_eq!(hub.host.kept_main(), "refs/remotes/origin/main");
+    assert_eq!(hub.host.main().await, Ok(moved.clone()));
+    let repo = &hub.repo.project.repo;
+    assert_eq!(run(repo, &["rev-parse", "refs/remotes/origin/main"]), moved);
+    hub.host.tuned.set(Tuned {
+        remote: "upstream".to_string(),
+        ..(*hub.host.tuned()).clone()
+    });
+    assert_eq!(hub.host.kept_main(), "refs/remotes/upstream/main");
+    assert_eq!(hub.host.main().await, Ok(moved.clone()));
+    assert_eq!(run(repo, &["rev-parse", "refs/remotes/upstream/main"]), moved);
+}
+
+// What the settings give the host of a project on GitHub that a change of them replaces is what `Tune::of` holds: the
+// clone's name for the repository, how long a run may be unlisted, the runners, the id of the App the engine acts as, the
+// credential and the `gh` command line. Fails where one of them is not taken from the settings.
+#[test]
+fn what_the_settings_give_the_host_is_what_a_tune_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("app.pem");
+    std::fs::write(&key, "a key").unwrap();
+    let named = crate::settings::GitHubApp {
+        app_id: 7,
+        installation_id: 8,
+        private_key: key,
+    };
+    let app = Arc::new(super::App::new(&named, Arc::new(service::SystemClock)).expect("an App"));
+    let github = crate::settings::GitHub {
+        repository: "owner/name".to_string(),
+        remote: "upstream".to_string(),
+        start_minutes: 3,
+        gh: "another-gh".to_string(),
+        runners: vec!["github".to_string(), "nuc".to_string()],
+    };
+    let tune = super::Tune::of(&github, Some((app, 7))).expect("a tune");
+    assert_eq!(tune.tuned.remote, "upstream");
+    assert_eq!(tune.tuned.start, Duration::from_secs(180));
+    assert_eq!(tune.tuned.runners, ["github", "nuc"]);
+    assert_eq!(tune.tuned.app_id, 7);
+    assert!(tune.tuned.credential.is_some());
+    assert_eq!(tune.command, "another-gh");
+    assert!(super::Tune::of(&github, None).is_err(), "no App, no tune");
+}
+
+// What says main's reference for the rounds of a project, made of its host, gives the reference under the name the
+// host now has for the clone's remote. Fails where it keeps the name it was made with.
+#[tokio::test]
+async fn what_says_main_s_reference_to_the_rounds_follows_the_name_the_host_has_now() {
+    let hub = Hub::new();
+    let main = crate::main_of(&hub.host);
+    assert_eq!(main(), "refs/remotes/origin/main");
+    hub.host.tuned.set(Tuned {
+        remote: "upstream".to_string(),
+        ..(*hub.host.tuned()).clone()
+    });
+    assert_eq!(main(), "refs/remotes/upstream/main");
+}
+
 // A work that took main in, once main moved again on GitHub and the host read it, is read by `main...HEAD` in its
 // worktree as what the work itself changed, as agents read it; with the local main left old, that range holds all that
 // main gained meanwhile.
@@ -546,9 +641,8 @@ async fn a_works_range_from_the_local_main_is_the_works_own_after_main_moved() {
 // checkout's index and the local main are left as they were for the owner. Fails where the stop makes the read fail.
 #[tokio::test]
 async fn a_stopped_update_of_the_checkout_keeps_what_it_holds_where_the_host_reads_main() {
-    let mut hub = Hub::new();
-    let host = Arc::get_mut(&mut hub.host).expect("the host is changed before its machines know of it");
-    host.project.allowed_config.push("filter.*".into());
+    let hub = Hub::new();
+    hub.host.project.allowed.set(vec!["filter.*".into()]);
     let repo = hub.repo.project.repo.clone();
     let was = run(&repo, &["rev-parse", "main"]);
     std::fs::write(repo.join(".git/info/attributes"), "weather.txt filter=slow\n").unwrap();
@@ -1841,15 +1935,16 @@ fn github_as_the_settings_say_needs_the_engines_app() {
     let host = host.expect("made");
     let config = &host.config;
     let given = host.given();
+    let tuned = host.tuned();
     assert_eq!(config.url, "https://github.com/owner/name.git");
-    assert_eq!(config.start, Duration::from_secs(600));
+    assert_eq!(tuned.start, Duration::from_secs(600));
     assert_eq!(
         (given.merge_method.as_str(), given.delete_branch),
         ("merge", true),
         "how a pull request is merged is the project's declaration"
     );
     assert_eq!(
-        config.runners,
+        tuned.runners,
         ["github"],
         "an installation has GitHub's own machines unless it says otherwise"
     );
@@ -1859,9 +1954,9 @@ fn github_as_the_settings_say_needs_the_engines_app() {
         "the project's workflows are the project's declaration"
     );
     assert!(
-        matches!(&config.credential, Some(Credential::App(given)) if Arc::ptr_eq(given, &app)),
+        matches!(&tuned.credential, Some(Credential::App(given)) if Arc::ptr_eq(given, &app)),
         "{:?}",
-        config.credential
+        tuned.credential
     );
     assert_eq!(config.installation, INSTALLATION);
     assert!(

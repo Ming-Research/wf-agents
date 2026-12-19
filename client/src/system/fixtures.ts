@@ -350,7 +350,7 @@ export function fixtureSettings(): SettingsPage {
         name: 'agents',
         leftOut: false,
         keys: [
-          { key: 'highest_level', written: null, running: null, change: level, takes: 'atStart', default: { kind: 'unset' } },
+          { key: 'highest_level', written: null, running: null, change: level, default: { kind: 'unset' } },
           setting('env', '["HTTPS_PROXY"]', names, { default: standard('[]') }),
           setting('work_budget_usd', '5.0', { kind: 'dollars' }, { default: { kind: 'unset' } }),
           left('let_on_allowance_usd', '1.0', { kind: 'dollars' }),
@@ -512,7 +512,6 @@ export function fixtureSettingsWithUnwrittenCodex(): SettingsPage {
     written: null,
     running: null,
     change,
-    takes: 'atStart',
   });
   page.programs.push({ name: 'codex', priced: true, compactRange: [50_000, 1_000_000], logins: false, cacheMinutes: null });
   page.tables.push(
@@ -617,8 +616,7 @@ export function fixtureProjects(): ProjectSettings[] {
           keys: [
             { ...setting('repo', '"/path/to/drafts"', { kind: 'name' }), running: 'none' },
             { ...setting('main', '"main"', { kind: 'name' }), running: 'none' },
-            // The engine does not run the project: it takes its slots as it starts again.
-            { ...slots('1', 'none'), takes: 'atStart' },
+            slots('1', 'none'),
           ],
         },
         github('drafts', '["github"]', 'none'),
@@ -648,20 +646,19 @@ function key(
   return { key: name, written, running, change };
 }
 
-/// A key the page changes that the file writes, which the engine takes as it starts again.
+/// A key the page changes that the file writes.
 function setting(name: string, written: string, change: NonNullable<SettingsKey['change']>, more: Partial<SettingsKey> = {}): SettingsKey {
-  return { key: name, written, running: null, change, takes: 'atStart', ...more };
+  return { key: name, written, running: null, change, ...more };
 }
 
 /// A key the page changes that the file leaves out, which the engine runs with its own value `value`, as TOML writes it.
 function left(name: string, value: string, change: NonNullable<SettingsKey['change']>, more: Partial<SettingsKey> = {}): SettingsKey {
-  return { key: name, written: null, running: value, change, takes: 'atStart', default: { kind: 'value', value }, ...more };
+  return { key: name, written: null, running: value, change, default: { kind: 'value', value }, ...more };
 }
 
-/// A project's slots, which the engine takes at once. The engine gives them no least: with 0, of the project's agents
-/// only its architect runs.
+/// A project's slots. The engine gives them no least: with 0, of the project's agents only its architect runs.
 function slots(written: string, running: string | null): SettingsKey {
-  return { ...key('slots', written, running, { kind: 'count' }), takes: 'atOnce' };
+  return key('slots', written, running, { kind: 'count' });
 }
 
 /// The accounts: `work`, in use, whose week and five hours the service named three minutes ago; `home`, which the

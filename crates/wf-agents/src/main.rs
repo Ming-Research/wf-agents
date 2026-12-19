@@ -19,6 +19,7 @@
 #[macro_use]
 extern crate test_support;
 
+mod applying;
 mod carried;
 #[expect(
     clippy::large_unopt_stack_frames,

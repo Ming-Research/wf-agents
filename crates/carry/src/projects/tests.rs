@@ -89,11 +89,13 @@ const WITHDRAWN: &str = "Dropped, no answer came.";
 /// The carriers of the one project `one`, and what reaches them, and the project `held`, which is held.
 fn by_project<T: ?Sized>(reached: Arc<T>) -> ByProject<T> {
     ByProject {
-        of: [
-            ("one".to_string(), Ok(reached)),
-            ("held".to_string(), Err(HELD.to_string())),
-        ]
-        .into(),
+        of: service::Swap::new(
+            [
+                ("one".to_string(), Ok(reached)),
+                ("held".to_string(), Err(HELD.to_string())),
+            ]
+            .into(),
+        ),
         said: said(),
         withdrawn: WITHDRAWN.to_string(),
     }
@@ -510,6 +512,7 @@ fn a_project_hosted_by_its_own_repository_that_names_nightly_workflows_is_refuse
         github: None,
         commits: flow::agents::Commits::default(),
         identity: Default::default(),
+        allowed: Default::default(),
     };
     assert_eq!(needs_of_its_host(&own, &declaration), Vec::<String>::new());
     declaration.ci.as_mut().expect("it declares CI").nightly = Some(flow::agents::CiNightly {

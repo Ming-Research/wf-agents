@@ -77,6 +77,7 @@ async fn fork_posts_and_continuations_page_the_same_range_and_only_posts_can_for
         from: Seq(1),
         at: Time(1),
         launch: None,
+        applied: None,
     });
     let run = RunId(1);
     work.records.push_started(decide::Started {

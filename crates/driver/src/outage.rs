@@ -2179,6 +2179,7 @@ mod tests {
                     from: place,
                     at: Time(at),
                     launch: None,
+                    applied: None,
                 });
             }
             place

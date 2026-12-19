@@ -161,7 +161,7 @@ async fn conflicting_greeting() -> (Repo, Place, String, String) {
 fn include_on_main(repo: &mut Repo, contents: &str) {
     let rules = repo.data.join("main.config");
     std::fs::write(&rules, contents).unwrap();
-    repo.project.allowed_config.push("includeif.*".into());
+    repo.project.allowed.set(vec!["includeif.*".to_string()]);
     run(
         &repo.project.repo,
         &["config", "includeIf.onbranch:main.path", rules.to_str().unwrap()],
@@ -264,7 +264,7 @@ async fn an_unchecked_merge_uses_the_main_branch_options_and_installation_identi
         run(dir, &["log", "-1", "--format=%B"]),
         "Greet the user\n\nItem: 36\nWork: W1"
     );
-    let who = repo.project.identity.written();
+    let who = repo.project.identity.get().written();
     assert_eq!(
         run(dir, &["log", "-1", "--format=%an <%ae>|%cn <%ce>"]),
         format!("{who}|{who}")
@@ -727,7 +727,7 @@ async fn an_unchecked_merge_refuses_while_a_cherry_pick_is_under_way_with_a_clea
 // own name.
 #[tokio::test]
 async fn an_unchecked_merge_does_not_read_a_setting_only_a_linked_checkout_reads() {
-    let (mut repo, place, _, _) = conflicting_greeting().await;
+    let (repo, place, _, _) = conflicting_greeting().await;
     let dir = &repo.project.repo;
     let rules = repo.data.join("linked.config");
     std::fs::write(&rules, "[merge]\n\tdefault = union\n").unwrap();
@@ -741,7 +741,7 @@ async fn an_unchecked_merge_does_not_read_a_setting_only_a_linked_checkout_reads
     );
     assert_eq!(run(&place.dir, &["config", "--get", "merge.default"]), "union");
     assert!(!tried(dir, &["config", "--get", "merge.default"]).0);
-    repo.project.allowed_config.push("includeif.*".into());
+    repo.project.allowed.set(vec!["includeif.*".to_string()]);
 
     let why = super::failed(
         merge_unchecked(&repo, &place)

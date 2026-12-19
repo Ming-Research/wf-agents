@@ -7440,6 +7440,7 @@ pub(crate) mod tests {
             from: at,
             at: Time(2 * rounds * minute),
             launch: None,
+            applied: None,
         });
         work.pinged.push(work::Pinged {
             at,
@@ -7576,6 +7577,7 @@ pub(crate) mod tests {
                 from: at,
                 at: Time(100 * 60_000),
                 launch: None,
+                applied: None,
             });
             work.records.push_halted(decide::Halted {
                 halt: decide::HaltId(99),
@@ -7597,6 +7599,7 @@ pub(crate) mod tests {
                 from: at,
                 at: Time(100 * 60_000),
                 launch: None,
+                applied: None,
             });
             work.records.push_finished(decide::Finished {
                 run: RunId(1),
@@ -8609,6 +8612,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
         let r = &mut work.records;
@@ -8709,6 +8713,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         // A person did what a person wrote in it, as the driver keeps it.
         work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
@@ -8774,6 +8779,7 @@ pub(crate) mod tests {
                 from: Seq(self.place),
                 at: Time(1000 * self.place),
                 launch: None,
+                applied: None,
             });
             Seq(self.place)
         }
@@ -9597,6 +9603,7 @@ pub(crate) mod tests {
                 from: Seq(0),
                 at: Time(1000),
                 launch: None,
+                applied: None,
             });
             work.records.push_written(Written {
                 block: "request".into(),
@@ -9756,6 +9763,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         // A person did what a person wrote in it, as the driver keeps it.
         work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
@@ -9914,6 +9922,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         work.records.push_started(Started {
             run: RunId(1),
@@ -10029,6 +10038,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         // A person did what a person wrote in it, as the driver keeps it.
         work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
@@ -10219,6 +10229,7 @@ pub(crate) mod tests {
                 from: Seq(place),
                 at: Time((place - 1) * 1000),
                 launch: None,
+                applied: None,
             })
             .collect();
         work.ran.push(Ran {
@@ -10288,6 +10299,7 @@ pub(crate) mod tests {
                 from: Seq(place),
                 at: Time(at),
                 launch: None,
+                applied: None,
             })
             .collect();
         let stored = Stored::new(&flow.name);
@@ -10328,6 +10340,7 @@ pub(crate) mod tests {
                     from: Seq(place),
                     at: Time(1_000 * place),
                     launch: None,
+                    applied: None,
                 })
                 .collect(),
             ..Work::default()
@@ -10451,6 +10464,7 @@ pub(crate) mod tests {
                 from: Seq(place),
                 at: Time(at),
                 launch: None,
+                applied: None,
             })
             .to_vec()
             .into();
@@ -10773,6 +10787,7 @@ pub(crate) mod tests {
             from: Seq(1),
             at: Time(0),
             launch: None,
+            applied: None,
         });
         // The owner said the words, as the driver keeps it.
         work.acted.insert(Seq(1), work::Acted::by(work::Actor::Owner));
@@ -10883,6 +10898,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(0),
             launch: None,
+            applied: None,
         });
         for (at, line) in [(1, "old"), (3, "main")] {
             work.sessions.push(work::Session {
@@ -11030,6 +11046,7 @@ pub(crate) mod tests {
                 from: decide::Seq(from),
                 at: Time(at),
                 launch: None,
+                applied: None,
             });
         }
         work.pinged.push(work::Pinged {
@@ -11806,6 +11823,7 @@ pub(crate) mod tests {
             from: Seq(1),
             at: Time(1500),
             launch: None,
+            applied: None,
         });
         work.pulls.push(work::Pulled {
             at: Seq(1),
@@ -12395,6 +12413,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         work.records.push_started(Started {
             run: RunId(2),
@@ -12453,6 +12472,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         // A person did what a person wrote in it, as the driver keeps it.
         work.acted.insert(Seq(0), work::Acted::by(work::Actor::Owner));
@@ -12785,6 +12805,7 @@ pub(crate) mod tests {
                 from: Seq(from),
                 at: Time(at),
                 launch: None,
+                applied: None,
             });
         }
         work.records.push_started(decide::Started {
@@ -12849,6 +12870,7 @@ pub(crate) mod tests {
                 from: Seq(0),
                 at: Time(1000),
                 launch: None,
+                applied: None,
             });
             // Each old verdict has the run that took it, so that reading one is no fault but is counted.
             for n in 1..=old {
@@ -12865,6 +12887,7 @@ pub(crate) mod tests {
                 from: Seq(2000),
                 at: Time(5000),
                 launch: None,
+                applied: None,
             });
             work.records.push_started(decide::Started {
                 run: RunId(900),
@@ -12913,6 +12936,7 @@ pub(crate) mod tests {
             from: Seq(0),
             at: Time(1000),
             launch: None,
+            applied: None,
         });
         unstarted.lot_checks.push(verdict(7, 4, work::LotOutcome::Passed, 0));
         let Broken(said) = BarLot::all(&unstarted, &Tally::default(), None, (0, 2000)).expect_err("a run has a start");

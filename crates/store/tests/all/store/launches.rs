@@ -206,8 +206,9 @@ fn a_moment_keeps_the_launch_that_took_it_and_loads_back_with_it() {
     assert_eq!(d.work.launch_of(last.from), Some(id));
 }
 
-// A file made before launches were kept is brought to the schema with the tables empty and the moments' launch column
-// there: a moment kept before says no launch. Fails where the migration lacks a table or the column.
+// A file made before launches were kept is brought to the schema with the tables empty and the moments' launch and
+// application columns there: a moment kept before says no launch and no application of the settings. Fails where the
+// migration lacks a table or a column.
 #[test]
 fn a_file_made_before_launches_were_kept_gets_the_tables_and_the_moments_column() {
     let db = Db::new();
@@ -235,8 +236,11 @@ fn a_file_made_before_launches_were_kept_gets_the_tables_and_the_moments_column(
     }
     let columns = rows(&db.path, "SELECT name FROM pragma_table_info('moments') ORDER BY cid");
     assert_eq!(
-        columns.last(),
-        Some(&vec!["Text(\"launch\")".to_string()]),
+        columns.last_chunk::<2>(),
+        Some(&[
+            vec!["Text(\"launch\")".to_string()],
+            vec!["Text(\"applied\")".to_string()]
+        ]),
         "{columns:?}"
     );
     assert_eq!(store.keep_launch(&launch(1, None, &[])), Ok(LaunchId(1)));

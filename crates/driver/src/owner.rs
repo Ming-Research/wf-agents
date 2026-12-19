@@ -1031,6 +1031,7 @@ mod tests {
                     from: Seq(31),
                     at: work::Time(31),
                     launch: None,
+                    applied: None,
                 });
                 work.acted.insert(Seq(31), work::Acted::by(by));
             }

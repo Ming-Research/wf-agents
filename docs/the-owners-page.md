@@ -125,17 +125,19 @@ and those of its look.
 
 20. While something is not saved, a bar stands at the foot of the page, in the page's own ground, under a line of the
     accent and a shadow that falls upward, and covers none of the page, the last row included. It says "N changes not
-    saved" and how many of them take effect only after a restart, or that all take effect when saved (a project's slots
-    the engine runs and an account's usage ceiling are taken at once; every other key as the engine starts again). Show
-    changes opens the list, one line for each change in the order of the page: its name, what it was and is to be, when
-    it takes effect, and an Undo; Undo all takes them all back. Save writes what changed into the file, and gives the
-    engine each usage ceiling changed; a save of ceilings alone writes nothing into the file. Save and restart, held
-    back with its reason where no change waits for a restart, asks in place of the buttons what is open after the
-    restart: what is open now, or nothing until the owner starts the engine, then saves, and restarts only where the
-    save was taken. What is still to be given before a save, a value no one can guess, is said in red in the bar and
-    holds both saves back, as do changes not committed in the file's directory where the save writes into the file; what
+    saved". Show changes opens the list, one line for each change in the order of the page: its name, what it was and is
+    to be, and an Undo; Undo all takes them all back. Save writes what changed into the file and puts the file in force in
+    the engine at once, whichever keys changed, and gives the engine each usage ceiling changed; a save of ceilings
+    alone writes nothing into the file. After it the page says "The engine runs with it now"; where the file was written
+    and the engine could not take it, it says in red that the engine could not put it in force, and why, and that the
+    file stands as written. What is still to be given before a save, a value no one can guess, is said in red in the bar
+    and holds Save back, as do changes not committed in the file's directory where the save writes into the file; what
     the engine refuses of a save, the file's keys or a ceiling, is said in the bar in its words, and the changes refused
-    stay.
+    stay. The bar has no Restart: the Restart of the engine stands at the end of the view's line, where it can be pressed
+    with nothing waiting to be saved, as after a hand edit of the file. It asks in place of its button what is open
+    after the restart (what is open now, or nothing until the owner starts the engine), then restarts the engine on the
+    file as it stands; it saves nothing and leaves the changes not saved where they are. The engine refuses it, saying
+    why, where the file would not start or would take away what works that have not ended use.
 
 21. A count is a number between two buttons, drawn as marks and not as characters, that lessen it and increase it, with
     what it counts written after the control and not inside it. An end it has reached is grey and says on pointing why. A
@@ -233,12 +235,12 @@ and those of its look.
     every project as typed and how many are in use. What is in use is the engine's own state, read once for the page's
     bar, the System view and this table, and again when something happens. While it is not read it says Reading; where
     it could not be read it says Not read in red, with why on pointing, and never a dash. A dash says the engine does
-    not run the project: one added on the page, or added to the file since the engine started. The engine says, key by
-    key, when a save takes effect: the slots of a project it runs when saved, those of one it does not run after a
-    restart. The slots of a project the engine runs whose table the file lacks entirely cannot be changed here: its
-    stepper is grey at both ends and says on pointing that the file has no table for the project and it is written there
-    first (a table needs its checkout and main branch, which the page does not make up). Where the table is in the file
-    and only its slots line is not, the stepper works and a save writes the line.
+    not run the project: one added on the page and not saved, or added to the file by hand since the engine last put the
+    file in force. A save gives the engine the slots of a project it runs and of one it does not alike. The slots of a
+    project the engine runs whose table the file lacks entirely cannot be changed here: its stepper is grey at both ends
+    and says on pointing that the file has no table for the project and it is written there first (a table needs its
+    checkout and main branch, which the page does not make up). Where the table is in the file and only its slots line
+    is not, the stepper works and a save writes the line.
 
 28. The second block, Spending, holds two amounts of money, each in a box of dollars with the "$" outside it in the muted
     colour. Each work may spend is what one work may spend in all its life; Each let-on adds is what a work stopped at its

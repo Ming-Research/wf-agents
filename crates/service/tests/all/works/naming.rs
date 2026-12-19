@@ -210,7 +210,7 @@ fn opened_with(keeper: Compiled) -> Opened {
         children: None,
         root_level: None,
         tokens: Arc::new(service::KeptTokens::new()),
-        account_programs: Vec::new(),
+        account_programs: service::Swap::new(Vec::new()),
         halts: Scripted::halts(),
         tests_tool: None,
         fork_tool: None,

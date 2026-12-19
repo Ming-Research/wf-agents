@@ -24,7 +24,7 @@ Store checks read a snapshot under SQLite's locks and use a private copy when SQ
 - rejected: an agent proposed ordinary SQLite read-only connections; the architect rejected it for the owner, because they left WAL and shared-memory files beside a closed database (data: `research/migration-record-after-interruption.md`).
 
 ### decision each-thing-taken-for-a-work-names-its-launch
-Each thing the engine takes for a work is kept with a time and the launch that took it, so that a try, return, cost or merge is read to its launch; what was kept before launches names none.
+Each thing the engine takes for a work is kept with a time, its launch and the application of settings in force, a round's own report with the one it was given under; what was kept before names none.
 - rejected: an agent proposed a column on the table of tries; the owner rejected it, because the costs and returns of a round that one launch began and the next ended would be read wrongly, and each further table would need a column of its own.
 - rejected: an agent proposed no column, working out the launch from the time of the row; the owner rejected it, because every reader would write the join itself, a clock set back would join wrongly, and a repair of wrongly recorded costs would rest on that guess.
 

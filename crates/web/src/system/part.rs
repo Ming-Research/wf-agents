@@ -1625,6 +1625,7 @@ mod tests {
                 from: decide::Seq(self.place),
                 at: Time(at),
                 launch: None,
+                applied: None,
             });
             decide::Seq(self.place)
         }
@@ -2107,6 +2108,7 @@ mod tests {
                 from: decide::Seq(from),
                 at: Time(at),
                 launch: None,
+                applied: None,
             });
         }
         let read = |place: u64, asking: &str, number: u64, queued: u64| Timed {
@@ -2163,6 +2165,7 @@ mod tests {
                 from: decide::Seq(1),
                 at: Time(1_000),
                 launch: None,
+                applied: None,
             });
         }
         work.left_behind.push(work::LeftBehind {
@@ -2258,6 +2261,7 @@ mod tests {
             from: decide::Seq(1),
             at: Time(1_000),
             launch: None,
+            applied: None,
         });
         assert_eq!(
             short_of_time_of(stored.kept(&installed, &on, &work)).expect("the part is made"),
@@ -2640,6 +2644,7 @@ mod tests {
             from: at,
             at: Time(time),
             launch: None,
+            applied: None,
         });
         built.work.records.push_written(decide::Written {
             block: "request".into(),

@@ -13,8 +13,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod keys;
+mod taking;
 
-pub use keys::{Default as KeyDefault, Key, Kind, Listed, Takes, keys, page_keys};
+pub use taking::{Taken, Unfinished, refusal as taken_words, takes_away};
+
+pub use keys::{Default as KeyDefault, Key, Kind, Listed, keys, page_keys};
 
 use driver::{Budget, Policy, Warm};
 use flow::CellSpec;
@@ -354,10 +357,63 @@ pub struct Project {
     #[serde(skip)]
     pub commits: flow::agents::Commits,
     /// Who every commit of the works is by: not in the project's table, but the installation's `[commits]`, put here
-    /// as the carriers are made (`carry::carry`).
+    /// as the carriers are made (`carry::carry`). The carriers read it at each use, and a change of the settings
+    /// replaces it in place.
     #[serde(skip)]
-    pub identity: Identity,
+    pub identity: Shared<Identity>,
+    /// `allowed_config` as the carriers read it at each use: a change of the settings replaces it in place. Made of
+    /// `allowed_config` as the settings are read.
+    #[serde(skip)]
+    pub allowed: Shared<Vec<String>>,
 }
+
+/// A value the carriers of a project read each time they use it, that a change of the settings, put in force while the
+/// engine runs, replaces in place: every clone of a project shares the one cell, so that a use reads one value and a
+/// replacement is seen by the uses that begin after it.
+pub struct Shared<T>(Arc<service::Swap<T>>);
+
+impl<T> Shared<T> {
+    /// A cell that holds this value.
+    pub fn new(value: T) -> Shared<T> {
+        Shared(service::Swap::new(value))
+    }
+
+    /// The value the cell holds now, which a use takes once and keeps to its end.
+    pub fn get(&self) -> Arc<T> {
+        self.0.get()
+    }
+
+    /// Holds this value in place of the one held, in every clone.
+    pub fn set(&self, value: T) {
+        self.0.set(value);
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+impl<T: Default> Default for Shared<T> {
+    fn default() -> Self {
+        Shared::new(T::default())
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.get().fmt(f)
+    }
+}
+
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        *self.get() == *other.get()
+    }
+}
+
+impl<T: Eq> Eq for Shared<T> {}
 
 /// The project's repository on GitHub: the works' branches are pushed there, checked by its CI, which the engine runs
 /// by hand on the commit to merge, and merged by GitHub through a pull request each.
@@ -1086,8 +1142,12 @@ impl Settings {
         if let Some(settings) = &read.value {
             faults.extend(settings.wrong(programs));
         }
+        let mut value = read.value;
+        for project in value.iter_mut().flat_map(|settings| settings.projects.values_mut()) {
+            project.allowed = Shared::new(project.allowed_config.clone());
+        }
         Reading {
-            settings: read.value,
+            settings: value,
             faults,
             text: Some(text.to_string()),
         }

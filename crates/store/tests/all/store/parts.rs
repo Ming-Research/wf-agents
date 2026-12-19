@@ -155,6 +155,7 @@ fn every_list() -> Work {
         from: release,
         at: Time(START),
         launch: None,
+        applied: None,
     });
     w.acted.insert(release, work::Acted::by(work::Actor::Owner));
     // A marked pause, the withdrawal of its request, and the later letting on.

@@ -27,8 +27,8 @@ fn acts(repo: &Repo, host: Fake) -> Acts<Fake> {
 }
 
 /// What the declaration gives the acts of the tests' project: its design tree is `design/`.
-fn designed() -> Arc<crate::live::Swap<super::Protecting>> {
-    crate::live::Swap::new(super::Protecting {
+fn designed() -> Arc<service::Swap<super::Protecting>> {
+    service::Swap::new(super::Protecting {
         tree: "design/".to_string(),
         ..Default::default()
     })
@@ -386,6 +386,7 @@ fn checking(item: Item, mut kept: Work) -> Round {
             from: at,
             at: Time(1_765_000_000_000),
             launch: None,
+            applied: None,
         };
         kept.moments.push(moment);
     }
@@ -700,16 +701,19 @@ async fn the_host_is_given_the_time_the_works_records_say_the_checks_round_began
                 from: decide::Seq(1),
                 at: work::Time(1_000),
                 launch: None,
+                applied: None,
             },
             work::Moment {
                 from: decide::Seq(5),
                 at: work::Time(5_000),
                 launch: None,
+                applied: None,
             },
             work::Moment {
                 from: decide::Seq(9),
                 at: work::Time(9_000),
                 launch: None,
+                applied: None,
             },
         ]
         .into();

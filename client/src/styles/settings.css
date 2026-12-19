@@ -87,6 +87,14 @@ td.unsaved-row,
   margin-left: auto;
 }
 
+/* The question the Restart asks in the line at the top of the view, in place of its button. */
+.restart-asking {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
 /* The list of what is not saved, over the bar's line: it takes at most what the window leaves, and scrolls beyond it. */
 .dock-list {
   max-height: 40vh;

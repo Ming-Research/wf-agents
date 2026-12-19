@@ -104,7 +104,7 @@ pub use items::{
     Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, Pin, Place, TAG_CHARS, WorkHead, WorkNumber,
     tag_is_bad,
 };
-pub use launches::{EndHow, LaunchEnd, LaunchRecord};
+pub use launches::{AppliedRecord, EndHow, LaunchEnd, LaunchRecord};
 pub use main_readings::{MainReadings, OfProject};
 pub use mains::{Detour, Mains, detours, settled};
 pub use measurement_recovery::{Recovery, RecoveryTarget};
@@ -996,6 +996,11 @@ pub trait Storage {
     /// Keeps that the engine runs on the store from this time, with the program, the settings text and the flow versions
     /// it runs with, in one transaction, and gives the launch its number, counting from one in the order they were kept.
     fn keep_launch(&mut self, record: &LaunchRecord) -> Result<LaunchId, Fault>;
+
+    /// Keeps that the engine put these settings in force while it ran, with their text where no launch or application
+    /// kept it before, in one transaction, and gives the application its number, counting from one in the order they
+    /// were kept: what the moments of the works taken after it name as `applied`.
+    fn keep_settings_applied(&mut self, record: &AppliedRecord) -> Result<u64, Fault>;
 
     /// Keeps how a launch ended. A launch whose end is kept already keeps the first, and a store that was not told of an
     /// end has none for it: the launch ended without the engine saying how.
@@ -2177,6 +2182,10 @@ impl Storage for Store {
 
     fn keep_launch(&mut self, record: &LaunchRecord) -> Result<LaunchId, Fault> {
         self.write(|db| launches::keep(db, record))
+    }
+
+    fn keep_settings_applied(&mut self, record: &AppliedRecord) -> Result<u64, Fault> {
+        self.write(|db| launches::keep_applied(db, record))
     }
 
     fn keep_launch_end(&mut self, end: &LaunchEnd) -> Result<(), Fault> {

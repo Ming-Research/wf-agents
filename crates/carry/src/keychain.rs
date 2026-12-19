@@ -14,7 +14,7 @@ use std::process::Output;
 use std::sync::Arc;
 use std::time::Duration;
 
-use service::{Login, Token, Tokens};
+use service::{Login, Swap, Token, Tokens};
 use store::AccountKind;
 
 use crate::account::Logins;
@@ -38,8 +38,9 @@ pub struct Keychain {
     program: PathBuf,
     /// The service every item of the installation is kept under.
     service: String,
-    /// The login directories of the accounts of each program that has accounts of that kind, by the program's name.
-    logins: BTreeMap<String, Arc<Logins>>,
+    /// The login directories of the accounts of each program that has accounts of that kind, by the program's name: a
+    /// program the settings come to give a table of while the engine runs is added ([`Keychain::add_logins_of`]).
+    logins: Arc<Swap<BTreeMap<String, Arc<Logins>>>>,
     /// How long the program is given to answer, [`WAIT`] but in a test.
     wait: Duration,
 }
@@ -50,7 +51,7 @@ impl Keychain {
         Keychain {
             program: program.to_path_buf(),
             service: format!("wf-agents.{installation}"),
-            logins: BTreeMap::new(),
+            logins: Swap::new(BTreeMap::new()),
             wait: WAIT,
         }
     }
@@ -64,17 +65,33 @@ impl Keychain {
 
     /// This keychain, the accounts of the program of this name being logins kept in these login directories, where the
     /// program has accounts of that kind.
-    pub fn with_logins_of(mut self, program: &str, logins: Option<Arc<Logins>>) -> Keychain {
-        if let Some(logins) = logins {
-            self.logins.insert(program.to_string(), logins);
-        }
+    pub fn with_logins_of(self, program: &str, logins: Option<Arc<Logins>>) -> Keychain {
+        self.add_logins_of(program, logins);
         self
     }
 
+    /// The accounts of the program of this name being logins kept in these login directories, where the program has
+    /// accounts of that kind and the keychain has none of it yet: the count of the starts that run in a login
+    /// directory is kept with the directories made first.
+    pub fn add_logins_of(&self, program: &str, logins: Option<Arc<Logins>>) {
+        let Some(logins) = logins else {
+            return;
+        };
+        let held = self.logins.get();
+        if held.contains_key(program) {
+            return;
+        }
+        let mut now = (*held).clone();
+        now.insert(program.to_string(), logins);
+        self.logins.set(now);
+    }
+
     /// The login directories of the accounts of the program of this name, or why it has none.
-    fn logins_of(&self, program: &str, name: &str) -> Result<&Arc<Logins>, String> {
+    fn logins_of(&self, program: &str, name: &str) -> Result<Arc<Logins>, String> {
         self.logins
+            .get()
             .get(program)
+            .cloned()
             .ok_or_else(|| format!("the agents' program {program} has no login accounts, so {name} cannot be one"))
     }
 
@@ -131,7 +148,7 @@ impl Tokens for Keychain {
                     .to_string(),
             );
         }
-        if let Some(logins) = self.logins.values().find(|logins| logins.dir(name).exists()) {
+        if let Some(logins) = self.logins.get().values().find(|logins| logins.dir(name).exists()) {
             return Err(format!(
                 "{} is a login directory the engine made for an account of this name, which holds no token: add the \
                  account as a login, or take the directory away to add a token under the name",

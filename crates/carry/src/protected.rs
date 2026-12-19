@@ -1130,8 +1130,8 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn an_external_diff_allowed_by_the_project_is_still_not_run() {
-        let (mut repo, place) = started().await;
-        repo.project.allowed_config = vec!["diff.external".to_string()];
+        let (repo, place) = started().await;
+        repo.project.allowed.set(vec!["diff.external".to_string()]);
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let marked = repo.data.join("external-ran");
         let program = repo.data.join("external");

@@ -266,7 +266,7 @@ fn project_tools(hub: &Hub, machines: Arc<Machines>) -> ProjectTools {
     ));
     ProjectTools {
         projects: ByProject {
-            of: [("project".to_string(), Ok(tools))].into(),
+            of: service::Swap::new([("project".to_string(), Ok(tools))].into()),
             said: beside.installation.no_project.clone(),
             withdrawn: beside.halts.withdrawn.clone(),
         },

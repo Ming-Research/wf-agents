@@ -30,6 +30,7 @@ mod program;
 mod projects;
 mod protected;
 mod pushing;
+mod putting;
 mod query;
 mod reading;
 mod repository;
@@ -37,6 +38,7 @@ mod results;
 mod sessions;
 mod stopping;
 mod studying;
+mod taking;
 mod testing;
 mod tree;
 mod uncommitted;
@@ -449,6 +451,8 @@ pub struct Real {
     flow: Compiled,
     service: Service,
     inbox: Inbox,
+    /// What puts settings in force in the carriers the loop runs ([`Real::put_in_force`]).
+    carrying: Arc<carry::Carrying>,
     /// How many rounds the carriers said failed, and how often they said a work is to wait for the owner.
     pub failures: usize,
     pub holds: usize,
@@ -1196,7 +1200,7 @@ fn open(
     deaf: bool,
     kept: Arc<dyn service::Tokens>,
     clock: &Arc<Moved>,
-) -> (Service, Inbox) {
+) -> (Service, Inbox, Arc<carry::Carrying>) {
     // The items stand under homes, roots of the tree that only deliver: the flow they run on is held beside the tests',
     // unless the tests' own flow is that one.
     let mut flows = vec![flow.clone(), repo_flows::home()];
@@ -1206,22 +1210,24 @@ fn open(
     let runnable: Vec<String> = (settings.programs(programs).iter())
         .map(|program| program.name().to_string())
         .collect();
-    let mut carriers = carry::carriers_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
+    let carried = carry::carried_keeping(settings.clone(), programs.clone(), data, beside(), &flows, kept)
         .expect("the carriers are made");
+    let (mut carriers, carrying) = (carried.carriers, carried.carrying);
     if deaf {
         carriers.agents = Arc::new(Deaf(carriers.agents));
     }
     carriers.tools = Arc::new(Queries { real: carriers.tools });
     let store = Store::open(data.join("store.sqlite")).expect("the store opens");
     let clock: Arc<dyn Clock> = clock.clone();
-    Service::open(
+    let (service, inbox) = Service::open(
         Box::new(store),
         flows,
         carriers,
         clock,
         driver::Launch::new("test", &runnable.iter().map(String::as_str).collect::<Vec<_>>()),
     )
-    .expect("the loop opens")
+    .expect("the loop opens");
+    (service, inbox, carrying)
 }
 
 /// The project the tests' items belong to where a test names none.
@@ -1270,7 +1276,8 @@ fn project(repo: &Path) -> Project {
         allowed_config: Vec::new(),
         github: None,
         commits: Default::default(),
-        identity: tester(),
+        identity: carry::settings::Shared::new(tester()),
+        allowed: Default::default(),
     }
 }
 
@@ -1414,7 +1421,7 @@ impl Real {
         before(&mut set);
         let (deaf, program) = (set.deaf, set.program);
         let clock = Arc::new(Moved::default());
-        let (service, inbox) = open(&settings, &programs, &data, &flow, deaf, tokens.clone(), &clock);
+        let (service, inbox, carrying) = open(&settings, &programs, &data, &flow, deaf, tokens.clone(), &clock);
         Real {
             _dir: dir,
             data,
@@ -1424,6 +1431,7 @@ impl Real {
             flow,
             service,
             inbox,
+            carrying,
             failures: 0,
             holds: 0,
             level: "1".to_string(),
@@ -1455,7 +1463,7 @@ impl Real {
     /// would, the owner opening again at once the items they had opened, as the running scope is empty after every
     /// start. What the old carriers run goes on running.
     pub fn restart(&mut self) {
-        let (service, inbox) = open(
+        let (service, inbox, carrying) = open(
             &self.settings,
             &self.programs,
             &self.data,
@@ -1466,9 +1474,38 @@ impl Real {
         );
         self.service = service;
         self.inbox = inbox;
+        self.carrying = carrying;
         for item in self.opened.clone() {
             self.open_item(item);
         }
+    }
+
+    /// The settings the loop runs on are these with `change` made, put in force as the engine does it while it runs: the
+    /// carriers prepare what they need, the loop takes them in one step and hands the driver what it keeps of them.
+    pub fn put_in_force(&mut self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = self.settings.clone();
+        change(&mut settings);
+        let prepared = self
+            .carrying
+            .prepare(settings.clone())
+            .expect("the settings can be put in force");
+        let carrying = self.carrying.clone();
+        let (reply, mut answer) = oneshot::channel();
+        self.service
+            .take(Message::Settings {
+                application: Box::new(service::Application {
+                    text: "put in force by a test\n".to_string(),
+                    check: Box::new(|_| Ok(())),
+                    commit: Box::new(move || carrying.commit(prepared).0),
+                }),
+                reply,
+            })
+            .expect("the loop takes it");
+        answer
+            .try_recv()
+            .expect("answered")
+            .expect("the settings are put in force");
+        self.settings = settings;
     }
 
     /// The owner opens the item: it and every item it depends on run where they are not on hold.

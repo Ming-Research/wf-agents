@@ -53,6 +53,7 @@ extern crate test_support;
 mod acts;
 mod agents;
 mod branch;
+pub mod carrying;
 pub mod catch_up;
 mod changed;
 pub mod commit_lines;
@@ -66,7 +67,6 @@ mod hold;
 mod host;
 mod kept;
 pub mod keychain;
-pub mod live;
 pub mod look;
 pub mod outside;
 mod process;
@@ -78,16 +78,14 @@ mod tests_only;
 mod tools;
 pub mod tree;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
 pub use carry_base::{account, cli, comparing, failure, guard, permissions, programs, returns, session, settings};
 use host::Host;
-use live::Swap;
 pub use program::Registry;
-use projects::ByProject;
+use service::Swap;
 use service::{Carriers, Rounds, Tools as ToolsTrait};
 use settings::Project;
 use tools::Tools;
@@ -95,6 +93,7 @@ use tools::Tools;
 pub use acts::{Head, Line, LineWatch, MAIN, RECENT, WATCH, Watch, Words, faults, main_faults, word_faults};
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
+pub use carrying::{Carrying, Changed, Prepared};
 pub use host::github::{GhOffsite, Keeping, NIGHTLY_EVERY, Nightly, Starts, UPLOAD_RATE, building};
 pub use process::{STOP_WAIT, TAIL, Unrun, output_blocking};
 pub use settings::{InstallNeeds, Programs, Settings, Wait};
@@ -130,7 +129,21 @@ pub fn carriers_keeping(
     flows: &[flow::Compiled],
     tokens: Arc<dyn service::Tokens>,
 ) -> Result<Carriers, String> {
-    carry_keeping(settings, programs, data, beside, flows, Some(tokens)).map(|carried| carried.carriers)
+    carried_keeping(settings, programs, data, beside, flows, tokens).map(|carried| carried.carriers)
+}
+
+/// What [`carry`] gives, the tokens of the accounts kept by what is given here in place of the login keychain, as a
+/// test keeps them: with it a test puts settings in force through [`Carried::carrying`] in a loop that runs the
+/// carriers.
+pub fn carried_keeping(
+    settings: Settings,
+    programs: Registry,
+    data: &Path,
+    beside: flow::agents::Agents,
+    flows: &[flow::Compiled],
+    tokens: Arc<dyn service::Tokens>,
+) -> Result<Carried, String> {
+    carry_keeping(settings, programs, data, beside, flows, Some(tokens))
 }
 
 /// The watches of a project's acts: of main's head, and of main's first-parent commits.
@@ -158,6 +171,8 @@ pub struct Carried {
     pub shown: Arc<refresh::Shown>,
     /// The reading of each project's declaration the engine made as it started, for the loop to keep.
     pub readings: Vec<store::DeclarationReading>,
+    /// What puts settings in force while the engine runs ([`Carrying::prepare`]).
+    pub carrying: Arc<Carrying>,
 }
 
 /// The carriers of these settings, as [`carriers`] gives them; the watch of main of each project's acts, which
@@ -237,12 +252,18 @@ fn login_keychain(
     installation: &uuid::Uuid,
     data: &Path,
     named: &[(Arc<dyn program::Program>, String)],
-) -> Arc<dyn service::Tokens> {
-    let mut keychain = keychain::Keychain::new(Path::new(keychain::SECURITY), installation);
-    for (program, command) in named {
-        keychain = keychain.with_logins_of(program.name(), account::Logins::new(data, program, command));
-    }
+) -> Arc<keychain::Keychain> {
+    let keychain = keychain::Keychain::new(Path::new(keychain::SECURITY), installation);
+    add_logins(&keychain, data, named);
     Arc::new(keychain)
+}
+
+/// Gives the keychain the login directories of each program of `named` that it has none of: the accounts of a program
+/// the settings come to give a table of while the engine runs are kept as those of a program they gave one at its start.
+fn add_logins(keychain: &keychain::Keychain, data: &Path, named: &[(Arc<dyn program::Program>, String)]) {
+    for (program, command) in named {
+        keychain.add_logins_of(program.name(), account::Logins::new(data, program, command));
+    }
 }
 
 /// What each program of `named` says of the accounts added for it, in the order given: how a token is got, how long it
@@ -271,249 +292,7 @@ fn carry_keeping(
     flows: &[flow::Compiled],
     tokens: Option<Arc<dyn service::Tokens>>,
 ) -> Result<Carried, String> {
-    let programs = Programs::new(programs);
-    let words = beside.acts.clone();
-    // The worktrees are given to git by their path, which git would read against the repository's directory were it
-    // relative.
-    let data = std::path::absolute(data).map_err(|e| format!("{}: {e}", data.display()))?;
-    let installation = session::installation(&data)?;
-    // No tokens given means the login keychain, which the doc says.
-    let tokens: Arc<dyn service::Tokens> = match tokens {
-        Some(tokens) => tokens,
-        None => login_keychain(&installation, &data, &named_programs(&settings, programs.registered())),
-    };
-    let profile = account::profile(&data);
-    std::fs::create_dir_all(&profile).map_err(|e| format!("{}: {e}", profile.display()))?;
-    // The home the program is given in place of the owner's, empty (decision agents-have-a-home-of-their-own).
-    let home = account::home(&data);
-    std::fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
-    // The hook that ends the agents' commits with the item and the work, which each round's git is given.
-    commit_lines::install(&data)?;
-    // The program reads its own settings there with every command: one that gives it a credential of no account's, or
-    // names a permission mode it would ignore, keeps the engine from starting (decision
-    // the-programs-directory-is-the-engines).
-    let faults = directory_faults(&settings, programs.registered(), &profile);
-    if !faults.is_empty() {
-        return Err(faults.join("; "));
-    }
-    let tag = git::tag(&installation);
-    let query = querying(&beside, &data);
-    let (mut acts, mut tools, mut watches, mut of) = (BTreeMap::new(), BTreeMap::new(), Vec::new(), BTreeMap::new());
-    // What the page shows of each project's declaration, which a refresh of a project's declaration replaces.
-    let shown = refresh::Shown::of(projects::Declarations::new());
-    // The files beside the flows as they are for every project, which each refresh judges its project's declaration by.
-    let installed = beside.clone();
-    // The network reaches a project's host on GitHub, one look for every such project, and no network a local one.
-    let mut host_look: Option<Arc<dyn service::Network>> = None;
-    // The clock the hosts on GitHub read: the machines' turns, and when a token of the engine's GitHub App expires; and
-    // the watch of main's commits, to tell how young a commit is.
-    let clock: Arc<dyn service::Clock> = Arc::new(service::SystemClock);
-    // The machines the projects' measurements run on, whose turns every project's host on GitHub shares.
-    let machines =
-        Arc::new(host::github::Machines::new(clock.clone()).engine_only(settings.machines.engine_only.clone()));
-    // The engine's GitHub App, once a project on GitHub has made it, which every project on GitHub shares.
-    let mut github_app: Option<Arc<host::github::App>> = None;
-    // The reading the engine makes of each project's declaration as it starts, which the loop keeps.
-    let (declared, faults, readings) =
-        projects::declared_with_readings(&settings, programs.registered(), &beside, flows);
-    if !faults.is_empty() {
-        return Err(faults.join("; "));
-    }
-    for (name, declared) in declared {
-        // A project held for its declaration carries nothing out: its works fail with why, each round.
-        let declared = match declared {
-            Ok(declared) => declared,
-            Err(why) => {
-                acts.insert(name.clone(), Err(why.clone()));
-                tools.insert(name.clone(), Err(why.clone()));
-                shown.show(&name, Err(why.clone()));
-                of.insert(name, Err(why));
-                continue;
-            }
-        };
-        let started = declared.text.clone();
-        shown.show(&name, Ok(declared.text));
-        let declaration = declared.declaration;
-        let mut project = declared.settings;
-        project.commits = beside.commits.clone();
-        project.identity = settings.commits.clone();
-        let beside = declared.beside;
-        let tool = beside.tools.get(tools::RUN_TESTS).cloned();
-        let said = tools::Said::of(&beside).map_err(|why| format!("projects.{name}: {why}"))?;
-        // What the carriers of the project take of its declaration, each in a cell a refresh of the declaration
-        // replaces. The check before the merge holds a change to what the project protects until the owner lets it
-        // merge.
-        let of_cell = Swap::new(agents::OfDeclaration::of(&settings, &beside, declaration.clone()));
-        let protecting = Swap::new(acts::Protecting {
-            paths: declaration.protected.paths.clone(),
-            words: Some(beside.asks.protected.clone()),
-            hold: Some(beside.asks.hold.clone()),
-            tree: declaration.tree.clone(),
-            judging: None,
-        });
-        let lock = Swap::new(tools::Locking::of(&declaration, &beside, &settings));
-        let (rounds, answers, watch, main, nightly, host_cells, swapped) = match &project.github {
-            None => {
-                let check = (declaration.local.as_ref())
-                    .map(|local| local.check.clone())
-                    .ok_or_else(|| format!("projects.{name}: {} has no [local] check", flow::agents::DECLARATION))?;
-                let check = Swap::new(check);
-                let host = host::Local::new(project.clone(), check.get().to_string())
-                    .checking(check.clone())
-                    .giving(settings.agents.env.clone())
-                    .saying(tool.as_ref());
-                let (rounds, answers, watch, main) = on(
-                    host,
-                    &project,
-                    &data,
-                    &tag,
-                    (words.clone(), protecting.clone(), None),
-                    (query.clone(), said, lock.clone()),
-                    clock.clone(),
-                );
-                let swapped: Box<dyn Fn() + Send + Sync> = Box::new(|| {});
-                (
-                    rounds,
-                    answers,
-                    watch,
-                    main,
-                    None,
-                    refresh::HostCells::Local(check),
-                    swapped,
-                )
-            }
-            Some(github) => {
-                let gh_dir = data.join("gh");
-                let ids = (installation, machines.clone());
-                let at = (&project, &declaration, &beside);
-                let app = (shared_app(&mut github_app, settings.github_app.as_ref(), &clock))
-                    .map_err(|why| format!("projects.{name}: {why}"))?;
-                let host = github_host(&name, (github, app), at, &words.check, (&data, &gh_dir), ids)?;
-                // The reading the host goes on with, which a refusal that comes of the declaration says.
-                let given = host.given_cell();
-                let mut first = (*given.get()).clone();
-                first.read = Some(host::github::Read {
-                    commit: started.commit.clone(),
-                    at: (clock.now())
-                        .map(|time| engine_log::utc(time.0))
-                        // default: a clock that cannot tell the time at the start says so in the reading's words.
-                        .unwrap_or_else(|why| format!("a time the clock could not tell ({why})")),
-                    behind: None,
-                });
-                given.set(first);
-                let host = Arc::new(host);
-                host::GitHub::share_machines(&host);
-                // The machines a new declaration names are told of this project as it is read.
-                let swapped = host::GitHub::resharing(&host);
-                let look = (host_look.get_or_insert_with(|| Arc::new(failure::LookAt(host::github::LOOK.to_string()))))
-                    .clone();
-                let nightly = host::GitHub::nightly(&host, &name, clock.clone(), host::github::NIGHTLY_EVERY);
-                let (rounds, answers, watch, main) = on(
-                    host,
-                    &project,
-                    &data,
-                    &tag,
-                    (words.clone(), protecting.clone(), Some(look)),
-                    (query.clone(), said, lock.clone()),
-                    clock.clone(),
-                );
-                (
-                    rounds,
-                    answers,
-                    watch,
-                    main,
-                    Some(nightly),
-                    refresh::HostCells::GitHub(given),
-                    swapped,
-                )
-            }
-        };
-        let cells = refresh::Cells {
-            of: of_cell.clone(),
-            protecting,
-            locking: lock,
-            host: host_cells,
-        };
-        let refreshing = refresh::Refresh::new(
-            &name,
-            (&settings, programs.registered(), &installed, flows),
-            &settings.projects[&name],
-            cells,
-            (shown.clone(), clock.clone()),
-            swapped,
-            (&started.commit, Some(started.text.clone()), true),
-        );
-        acts.insert(name.clone(), Ok(rounds));
-        tools.insert(name.clone(), Ok(answers));
-        let (watch, line) = watch;
-        watches.push(ProjectWatch {
-            project: name.clone(),
-            main: project.main.clone(),
-            watch,
-            line,
-            nightly,
-            refresh: refreshing,
-        });
-        of.insert(name, Ok(agents::Of::sharing(project, beside, of_cell, main)));
-    }
-    let slots = settings.slots();
-    let children = Some(settings.items.children());
-    let root_level = Some(settings.items.root_level.clone());
-    let engine_project = settings.engine.project.clone();
-    // A check of the outside is the check of the program an account was added for: one for each program the settings
-    // name a table of.
-    let mut checks = BTreeMap::new();
-    for named in settings.programs(programs.registered()) {
-        checks.insert(
-            named.name().to_string(),
-            outside::Check::of(&settings, &beside, tokens.clone(), &data, named.clone())?,
-        );
-    }
-    let outside = outside::Checks::new(&beside.cost.check.no_account, checks);
-    let account_programs = account_programs(&data, &named_programs(&settings, programs.registered()));
-    let carriers = Carriers {
-        slots,
-        engine_project,
-        children,
-        root_level,
-        agents: Arc::new(Agents::new(
-            settings,
-            programs,
-            data.clone(),
-            installation,
-            of,
-            tokens.clone(),
-        )),
-        acts: Arc::new(ByProject {
-            of: acts,
-            said: beside.installation.no_project.clone(),
-            withdrawn: beside.halts.withdrawn.clone(),
-        }),
-        tools: Arc::new(projects::ProjectTools {
-            projects: ByProject {
-                of: tools,
-                said: beside.installation.no_project.clone(),
-                withdrawn: beside.halts.withdrawn.clone(),
-            },
-            machines,
-        }),
-        outside: Arc::new(outside),
-        host: host_look,
-        tokens,
-        account_programs,
-        halts: beside.halts.clone(),
-        tests_tool: beside.tools.get(tools::RUN_TESTS).cloned(),
-        fork_tool: beside.tools.get(driver::timed::FORK).cloned(),
-        conversation_tool: beside.tools.get(driver::entries::CONVERSATION).cloned(),
-        views: None,
-        acting: None,
-    };
-    Ok(Carried {
-        carriers,
-        watches,
-        shown,
-        readings,
-    })
+    Carrying::start(settings, programs, data, beside, flows, tokens)
 }
 
 /// The host on GitHub of the project of this name, as the settings (`github`, and the App they name) and the project's
@@ -552,8 +331,18 @@ pub fn store(beside: &flow::agents::Agents) -> String {
     querying(beside, Path::new("")).store()
 }
 
+/// What says the reference that holds main's head as a project's host last gave it: asked of the host each time, so that
+/// the name of the clone's remote, which the settings put in force replace, is the one it is given.
+pub(crate) type MainOf = Arc<dyn Fn() -> String + Send + Sync>;
+
+/// What says the reference that holds main's head as this host last gave it, each time it is asked.
+fn main_of<H: Host>(host: &Arc<H>) -> MainOf {
+    let host = host.clone();
+    Arc::new(move || host.kept_main())
+}
+
 /// The acts, with their words and what their check holds to the owner's yes, the tools and the watch of main, on one
-/// host they share, and the reference that holds main's head as the host last gave it.
+/// host they share, and what says the reference that holds main's head as the host last gave it.
 fn on<H: Host>(
     host: H,
     project: &Project,
@@ -562,7 +351,7 @@ fn on<H: Host>(
     given: (Words, Arc<Swap<acts::Protecting>>, Option<Arc<dyn service::Network>>),
     with: (Querying, tools::Said, Arc<Swap<tools::Locking>>),
     clock: Arc<dyn service::Clock>,
-) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, String) {
+) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, MainOf) {
     let (acts, tools, watch, main) = parts(host, project, data, tag, given, with, clock);
     (Arc::new(acts), Arc::new(tools), watch, main)
 }
@@ -577,9 +366,9 @@ fn parts<H: Host>(
     (words, protecting, look): (Words, Arc<Swap<acts::Protecting>>, Option<Arc<dyn service::Network>>),
     (query, said, lock): (Querying, tools::Said, Arc<Swap<tools::Locking>>),
     clock: Arc<dyn service::Clock>,
-) -> (Acts<H>, Tools<Arc<H>>, Watches, String) {
-    let main = host.kept_main();
+) -> (Acts<H>, Tools<Arc<H>>, Watches, MainOf) {
     let host = Arc::new(host);
+    let main = main_of(&host);
     let acts = Acts::new(
         host.clone(),
         project.clone(),
@@ -616,6 +405,8 @@ fn parts<H: Host>(
 mod tests {
     use std::path::Path;
     use std::sync::Arc;
+
+    use service::Tokens as _;
 
     // Every project on GitHub is given the one App made for the first, so that its installation's token is got once
     // for all of them and not once for each with `openssl` and `curl`: the second project's App is the first's, made
@@ -852,7 +643,7 @@ mod tests {
         crate::git::start(&repo.project, &repo.place(work), "main", "main")
             .await
             .unwrap();
-        let protecting = crate::live::Swap::new(crate::acts::Protecting::default());
+        let protecting = service::Swap::new(crate::acts::Protecting::default());
         let (_, answering, _, _) = super::on(
             Fake::new("main"),
             &repo.project,
@@ -862,7 +653,7 @@ mod tests {
             (
                 super::querying(&beside, &repo.data),
                 crate::tools::Said::of(&beside).expect("the files say what the tools tell"),
-                crate::live::Swap::new(lock),
+                service::Swap::new(lock),
             ),
             Arc::new(service::SystemClock),
         );

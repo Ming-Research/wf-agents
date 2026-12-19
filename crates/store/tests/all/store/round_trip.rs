@@ -291,6 +291,7 @@ fn a_write_said_to_a_cell_loads_back_said_to_it() {
             from: at,
             at: Time(START),
             launch: None,
+            applied: None,
         });
     }
     store.save(number, &work).expect("the work is saved");

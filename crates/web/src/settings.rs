@@ -5,11 +5,13 @@
 //! used, why: the page shows what the engine runs with.
 //!
 //! - `GET /api/v1/settings`: the file, and each project's checkout and why the engine holds it, if it does ([`SettingsPage`]).
-//! - `POST /api/v1/settings`: the owner's change of keys ([`SettingsChange`]), answered with what was changed in words
-//!   and the projects the engine would hold as it starts on what was written ([`Saved`]).
+//! - `POST /api/v1/settings`: the owner's change of keys ([`SettingsChange`]), written into the file and put in force in
+//!   the engine at once, answered with what was changed in words and the projects the engine holds as it goes on with
+//!   what was written ([`Saved`]); or, where it was written and the engine could not take it, saying so and why.
 //! - `POST /api/v1/settings/restart`: the owner's restart ([`Restart`]): the engine stops as an install stops it, once
 //!   the rounds under way have ended, for the system to start it again, with the owner's choice for the works going on
-//!   kept with the stop; refused, and the engine not stopped, where the file as it stands would not start.
+//!   kept with the stop; refused, and the engine not stopped, where the file as it stands would not start or would take
+//!   away what works that have not ended use.
 //! - `GET /api/v1/settings/accounts`: the accounts of every agents' program, each with the program it was added for,
 //!   whether it is at its usage limit now and until when, and what the service last said of its usage; the one in use,
 //!   every account taken in the last seven days, and, for each program an account may be added for, how a token to add
@@ -25,8 +27,8 @@
 //!   account as it starts, with no look asked, since it keeps what it heard of their usage in memory only.
 //!
 //! The owner changes on the page each key the engine's table of them names (`carry_base::settings::page_keys`, handed in as
-//! [`Install::keys`], which the page holds no copy of): its shape, what the engine takes where the file leaves it out,
-//! and when a change takes effect. Each key of the table is listed, a key of a table the file leaves out as well, so
+//! [`Install::keys`], which the page holds no copy of): its shape and what the engine takes where the file leaves it
+//! out. Each key of the table is listed, a key of a table the file leaves out as well, so
 //! that the owner may give it, and a key may be left out of the file again. No key of the file names the program the
 //! rounds run with: a round runs with the program of the account it runs under, so a program's table is written in the
 //! file, from the sample, before an account is added for it. A project is added by writing its tables in one change.
@@ -36,21 +38,24 @@
 //! change at once, and taking one as the one in use changes the program the rounds run with. A value is checked here
 //! only for its kind; what the engine refuses of it, the engine's own reading of the file refuses, and the page runs
 //! that check, as the engine runs it as it starts ([`Install::start`]), on the file a change would make: one the engine
-//! would not start with is not written. A change is written into the file with its comments and its layout kept, only
-//! where the file it makes reads as settings, holds each value as asked, and has not changed since the page read it;
-//! where the directory the file is in keeps it in git, the change is committed there, saying what changed, and nothing
-//! is written onto a file whose changes are not committed. The engine reads the file as it starts, and runs with what
-//! it read until it starts again, but for the slots of each project: once a change of a project's slots is written, the
-//! engine takes them at once, as the file then gives them. Each key the engine runs at another value than the file
-//! gives, as the engine reads the file, is shown with that value beside it, the slots of each project with those the
-//! engine holds now and how many of them are taken.
+//! would not start with is not written, nor is one that would take away what works that have not ended use, or that a
+//! project it goes on with cannot be used with. A change is written into the file with its comments and its layout
+//! kept, only where the file it makes reads as settings, holds each value as asked, and has not changed since the page
+//! read it; where the directory the file is in keeps it in git, the change is committed there, saying what changed, and
+//! nothing is written onto a file whose changes are not committed. Once written, the settings are put in force in the
+//! running engine ([`Install::apply`]): each use of them that begins from then on takes them, and what is under way
+//! goes on with what it began with. Each key the engine runs at another value than the file gives, as the engine reads
+//! the file, is shown with that value beside it: after a change that could not be put in force, and after the file was
+//! edited by hand.
 //!
 //! The settings hold no secret: a token is given to the engine in a variable of its environment, which the file names.
 //! An account's token is taken in once, as it is added, and kept outside the engine; no answer of these routes holds
 //! it, nor do the words of a refusal, a body that cannot be read among them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -61,6 +66,8 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
+use service::Swap;
+pub use service::{InUse, Judging};
 use toml_edit::{DocumentMut, Item, Table as TomlTable, TableLike, Value};
 
 use crate::interface::{fail, refused};
@@ -79,8 +86,8 @@ pub struct Install {
     pub file: PathBuf,
     /// How a text is read as settings, as the engine reads it.
     pub read: ReadSettings,
-    /// The settings the engine runs with: those it read as it started.
-    pub running: JsonValue,
+    /// The settings the engine runs with, as JSON: replaced whole as settings are put in force while the engine runs.
+    pub running: Arc<Swap<JsonValue>>,
     /// Why the engine holds each project it holds, by the project's name, as the engine has it now: it reads a
     /// declaration as it starts and again as main moves, and holds a project whose declaration it cannot use.
     pub declarations: ShownDeclarations,
@@ -92,19 +99,33 @@ pub struct Install {
     pub raised: Vec<RaisedLine>,
     /// What the engine knows of each key of the file that the page may change.
     pub keys: Vec<KeyFacts>,
-    /// What the engine would find wrong as it starts with a text as its settings, and which projects it would hold.
+    /// What the engine would find wrong as it starts with a text as its settings, which projects it would hold, and
+    /// what keeps it from putting them in force as it runs.
     pub start: StartCheck,
+    /// Puts the settings of a text in force in the running engine: why not, in words, where it cannot.
+    pub apply: Apply,
 }
 
 /// What the engine would find wrong as it starts on a text as its settings: its own check of them, the flows and the
-/// declarations as the running engine holds them.
-pub type StartCheck = Box<dyn Fn(&str) -> StartReading + Send + Sync>;
+/// declarations as the running engine holds them, judged with what the running engine has under way ([`Judging`]).
+pub type StartCheck = Box<dyn Fn(&str, &Judging) -> StartReading + Send + Sync>;
 
-/// What the engine finds as it starts on settings: what it would refuse, and the projects it would hold, each with why.
+/// Puts the settings of a text in force in the running engine, through its loop, off the threads that serve the pages.
+pub type Apply = Box<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+
+/// What the engine finds as it starts on settings, and as it puts them in force: what it would refuse, the projects it
+/// would hold, each with why, and what keeps it from taking them while it runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StartReading {
+    /// What would keep the engine from starting.
     pub faults: Vec<String>,
+    /// The projects the engine would hold as it starts, each with why.
     pub held: Vec<String>,
+    /// What the settings take away from works that have not ended, in words, with those works; none where they take
+    /// nothing from any. The engine that starts on them does not refuse for it, and the engine that is running does.
+    pub taken: Option<String>,
+    /// Why a project the running engine goes on with cannot be used with the settings, each said with the project's key.
+    pub unusable: Vec<String>,
 }
 
 /// What the engine knows of a key the page may change.
@@ -113,7 +134,6 @@ pub struct KeyFacts {
     /// Its tables and itself, `_` for a name the file gives (a project's, a program's, a level's, a model's).
     pub path: Vec<String>,
     pub change: Change,
-    pub takes: Takes,
     pub default: Fallback,
     /// The least a count may be; none where it has no least of the engine's.
     pub least: Option<u64>,
@@ -131,16 +151,6 @@ pub enum Listed {
     Programs,
     /// The levels the file names.
     Levels,
-}
-
-/// When a key's new value takes effect.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Takes {
-    /// At once, as the file is written.
-    AtOnce,
-    /// As the engine starts again.
-    AtStart,
 }
 
 /// What the engine takes for a key the file leaves out.
@@ -280,9 +290,6 @@ pub struct SettingsKey {
     pub running: Option<String>,
     /// What the page may change it to; none where only the file changes it.
     pub change: Option<Change>,
-    /// When a change of it takes effect; none where the page may not change it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub takes: Option<Takes>,
     /// What the engine takes where the file leaves it out; none where it refuses a file that leaves it out, or where
     /// the page does not change it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -348,6 +355,10 @@ pub struct Saved {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<String>,
+    /// Why the engine could not put what was written in force, where it could not: the file is written all the same, and
+    /// the page shows what the engine still runs with beside it. None where the engine runs with what the file gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_in_force: Option<String>,
 }
 
 /// What the owner asks of a restart: what the works going on do when the engine starts again.
@@ -594,25 +605,22 @@ fn named_under(doc: &DocumentMut, table: &str) -> Vec<String> {
 /// One writer of the file at a time: two changes at once would each be made on the text the other replaces.
 static WRITING: Mutex<()> = Mutex::new(());
 
-/// The key of a project's slots in the project's table: of the keys the page changes, the one the engine takes at once.
-const SLOTS: &str = "slots";
-
-/// The project whose slots a key is, by its tables and itself; none where it is no project's slots.
-fn slots_of(path: &[String]) -> Option<&str> {
-    match path {
-        [projects, project, slots] if projects == PROJECTS && slots == SLOTS => Some(project.as_str()),
-        _ => None,
-    }
-}
-
-/// What the routes of the file reach: the file, and the engine's loop, which takes the slots at once.
+/// What the routes of the file reach: the file, and the engine's loop, which the settings are put in force through.
 #[derive(Clone)]
 struct Installed {
     install: Arc<Install>,
     handle: service::Handle,
-    /// One change at a time, from the file's write to the engine taking the slots it gives, so that the engine runs
-    /// with the slots of the file written last.
+    /// One change at a time, from the file's write to the engine taking the settings it gives, so that the engine runs
+    /// with the settings of the file written last.
     saving: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Installed {
+    /// What a text as the settings is judged by: the account in use and the works that have not ended, as the engine's
+    /// loop holds them now.
+    async fn judging(&self) -> Result<Judging, service::Refusal> {
+        self.handle.read(|driver| driver.judging()).await
+    }
 }
 
 /// What the routes of the accounts reach: the engine's loop.
@@ -639,18 +647,10 @@ pub fn router(install: Install, handle: service::Handle) -> Router {
         .merge(accounts)
 }
 
-/// The file as it writes the settings, beside what the engine runs with, the slots of each project as it holds them now,
-/// and what git says of each project's checkout.
+/// The file as it writes the settings, beside what the engine runs with, and what git says of each project's checkout.
 async fn page(State(at): State<Installed>) -> Response {
-    let held = match at.handle.read(|driver| driver.slots()).await {
-        Ok(held) => held,
-        Err(refusal) => return refused(&refusal),
-    };
-    let slots: BTreeMap<String, usize> = (held.iter())
-        .map(|(project, slots)| (project.clone(), slots.slots))
-        .collect();
     let asked = on_a_thread(move || {
-        let mut page = shown(&at.install, &slots)?;
+        let mut page = shown(&at.install)?;
         checked(&at.install, &mut page.projects);
         Ok(page)
     })
@@ -661,66 +661,91 @@ async fn page(State(at): State<Installed>) -> Response {
     }
 }
 
-/// Writes the owner's change into the file; where it sets the slots of a project, the engine then takes them as the file
-/// gives them. Where the engine cannot take them, the file stays as written, and the answer says so.
+/// Writes the owner's change into the file and puts the settings the file then gives in force in the running engine,
+/// where they are not what it runs with. Where the file was written and the engine could not take the settings, the file
+/// stays as written, and the answer says why they are not in force (`notInForce`).
 async fn save(State(at): State<Installed>, body: Bytes) -> Response {
     let change: SettingsChange = match serde_json::from_slice(&body) {
         Ok(change) => change,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The change cannot be read: {e}.")),
     };
     let _one = at.saving.lock().await;
+    let judging = match at.judging().await {
+        Ok(judging) => judging,
+        Err(refusal) => return refused(&refusal),
+    };
     let install = at.install.clone();
-    let (saved, slots) = match on_a_thread(move || changed(&install, &change)).await {
+    let (saved, text) = match on_a_thread(move || changed(&install, &change, &judging)).await {
         Ok(made) => made,
         Err(Refused(status, why)) => return fail(status, why),
     };
-    // A project the file gives that the engine did not start with has no slots to take: it takes them as it starts again.
-    let known = match at.handle.read(|driver| driver.slots()).await {
-        Ok(held) => held,
-        Err(refusal) => return refused(&refusal),
+    // What the file gives that the engine already runs with is nothing to put in force.
+    let install = at.install.clone();
+    let differs = {
+        let text = text.clone();
+        on_a_thread(move || Ok((install.read)(&text).map(|read| read != *install.running.get()))).await
     };
-    for (project, slots) in slots.into_iter().filter(|(project, _)| known.contains_key(project)) {
-        if let Err(refusal) = at.handle.set_slots(&project, slots).await {
-            let committed = if saved.committed { " and committed" } else { "" };
+    match differs {
+        Ok(Ok(false)) => return Json(saved).into_response(),
+        Ok(Ok(true)) => {}
+        Ok(Err(why)) => {
             return fail(
-                StatusCode::SERVICE_UNAVAILABLE,
-                format!(
-                    "{} was written{committed}, but the engine did not take the slots of {project}: {refusal}. It \
-                     takes them as it starts again.",
-                    saved.said
-                ),
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("The settings would not read: {why}"),
             );
         }
+        Err(Refused(status, why)) => return fail(status, why),
     }
-    Json(saved).into_response()
+    match (at.install.apply)(text).await {
+        Ok(()) => Json(saved).into_response(),
+        Err(why) => Json(Saved {
+            not_in_force: Some(why),
+            ..saved
+        })
+        .into_response(),
+    }
 }
 
 /// Stops the engine once what is under way has ended, as an install does, for the system to start it again, with the
 /// choice the owner made for the works going on. The file as it stands is read as the engine reads it as it starts, and
-/// the engine is not stopped where that finds a fault: it would not start again.
+/// the engine is not stopped where that finds a fault: it would not start again; nor where the file would take away what
+/// works that have not ended use, which the engine that starts on it would leave to fail each round.
 async fn restart(State(at): State<Installed>, body: Bytes) -> Response {
     let asked: Restart = match serde_json::from_slice(&body) {
         Ok(asked) => asked,
         Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The restart cannot be read: {e}.")),
     };
     let _one = at.saving.lock().await;
+    let judging = match at.judging().await {
+        Ok(judging) => judging,
+        Err(refusal) => return refused(&refusal),
+    };
     let install = at.install.clone();
-    let faults = on_a_thread(move || {
+    let reading = on_a_thread(move || {
         let text = text_of(&install.file)?;
-        Ok((install.start)(&text).faults)
+        Ok((install.start)(&text, &judging))
     })
     .await;
-    match faults {
-        Ok(faults) if faults.is_empty() => {}
-        Ok(faults) => {
+    match reading {
+        Ok(reading) if !reading.faults.is_empty() => {
             return fail(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 format!(
                     "The engine would not start again with the settings as they are, so it is not stopped: {}",
-                    faults.join("; ")
+                    reading.faults.join("; ")
                 ),
             );
         }
+        Ok(StartReading { taken: Some(taken), .. }) => {
+            return fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!(
+                    "The settings as they are would take away what works that have not ended use, so the engine is not \
+                     stopped: {taken}"
+                ),
+            );
+        }
+        Ok(_) => {}
         Err(Refused(status, why)) => return fail(status, why),
     }
     match at.handle.stop(false, asked.works).await {
@@ -994,38 +1019,13 @@ fn digest(text: &str) -> String {
     format!("{:016x}{:016x}", first.finish(), second.finish())
 }
 
-/// The file as it writes the settings, and what the engine runs with beside it, holding these slots of each project; or
-/// why it cannot be shown.
-pub fn page_of(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsPage, String> {
-    shown(install, slots).map_err(|Refused(_, why)| why)
+/// The file as it writes the settings, and what the engine runs with beside it; or why it cannot be shown.
+pub fn page_of(install: &Install) -> Result<SettingsPage, String> {
+    shown(install).map_err(|Refused(_, why)| why)
 }
 
-/// The settings the engine runs with now: those it read as it started, but for the slots of each project, which it
-/// takes at once as the page changes them, and holds as these.
-fn running(install: &Install, slots: &BTreeMap<String, usize>) -> JsonValue {
-    let mut running = install.running.clone();
-    for (project, &number) in slots {
-        let table = (running.as_object_mut())
-            .map(|all| {
-                all.entry(PROJECTS)
-                    .or_insert_with(|| JsonValue::Object(Default::default()))
-            })
-            .and_then(JsonValue::as_object_mut)
-            .map(|projects| {
-                projects
-                    .entry(project.clone())
-                    .or_insert_with(|| JsonValue::Object(Default::default()))
-            })
-            .and_then(JsonValue::as_object_mut);
-        if let Some(table) = table {
-            table.insert(SLOTS.to_string(), JsonValue::from(number));
-        }
-    }
-    running
-}
-
-/// The file as it writes the settings, and what the engine runs with beside it, holding these slots of each project.
-fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsPage, Refused> {
+/// The file as it writes the settings, and what the engine runs with beside it.
+fn shown(install: &Install) -> Result<SettingsPage, Refused> {
     let text = text_of(&install.file)?;
     let doc: DocumentMut = text.parse().map_err(|e| {
         Refused(
@@ -1034,7 +1034,7 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         )
     })?;
     let read = (install.read)(&text);
-    let running = running(install, slots);
+    let running = (*install.running.get()).clone();
     // The names the file gives, which the keys of the engine's table are listed over: as the engine reads the file, or
     // as it runs where the file does not read.
     let shape = match &read {
@@ -1081,10 +1081,6 @@ fn shown(install: &Install, slots: &BTreeMap<String, usize>) -> Result<SettingsP
         for key in &mut table.keys {
             let path: Vec<String> = base.iter().cloned().chain(path_of(&key.key)).collect();
             marked(&install.keys, &path, key);
-            // The engine takes the slots of a project it runs at once; those of one it does not run, as it starts again.
-            if key.takes.is_some() && slots_of(&path).is_some_and(|project| !slots.contains_key(project)) {
-                key.takes = Some(Takes::AtStart);
-            }
         }
     }
     let projects = projects_of(&mut tables, &(install.declarations)());
@@ -1261,7 +1257,6 @@ fn values(table: &dyn TableLike, prefix: &mut Vec<String>, keys: &mut Vec<Settin
                     written: Some(bare.to_string().trim().to_string()),
                     running: None,
                     change: None,
-                    takes: None,
                     default: None,
                     least: None,
                     at_most: None,
@@ -1354,7 +1349,6 @@ fn left_out(
                     written: None,
                     running: toml_text(value),
                     change: None,
-                    takes: None,
                     default: None,
                     least: None,
                     at_most: None,
@@ -1416,7 +1410,6 @@ fn absent(keys: &[KeyFacts], shape: &JsonValue, names: &Names, doc: &DocumentMut
                 written: written_value(doc, &path),
                 running: None,
                 change: None,
-                takes: None,
                 default: None,
                 least: None,
                 at_most: None,
@@ -1468,14 +1461,13 @@ fn expanded(pattern: &[String], listed: &[Option<Listed>], shape: &JsonValue, kn
     paths
 }
 
-/// What the engine knows of the key at this path, put on its row: what the page may change it to, when that takes effect,
-/// and what the engine takes where the file leaves it out.
+/// What the engine knows of the key at this path, put on its row: what the page may change it to, and what the engine takes
+/// where the file leaves it out.
 fn marked(keys: &[KeyFacts], path: &[String], key: &mut SettingsKey) {
     let Some(facts) = facts_of(keys, path) else {
         return;
     };
     key.change = Some(facts.change);
-    key.takes = Some(facts.takes);
     key.default = match &facts.default {
         Fallback::Required => None,
         other => Some(other.clone()),
@@ -1587,10 +1579,12 @@ fn kept(install: &Install) -> Result<Option<Kept>, String> {
     }))
 }
 
-/// Writes the owner's change into the file and commits it, saying what changed, with the slots of each project the
-/// engine is to take at once: of each project whose slots the change sets, where the file was written, as the file then
-/// gives them. Or says why it is refused.
-fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(String, usize)>), Refused> {
+/// What `Saved::said` says where no key was changed.
+const NOTHING_CHANGED: &str = "nothing changed";
+
+/// Writes the owner's change into the file and commits it, saying what changed, and gives with it the text the file then
+/// holds, which is to be put in force. Or says why it is refused.
+fn changed(install: &Install, change: &SettingsChange, judging: &Judging) -> Result<(Saved, String), Refused> {
     let refused = |why: String| Refused(StatusCode::UNPROCESSABLE_ENTITY, why);
     // default: a poisoned lock over `()` only orders the writers, so it is taken over.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
@@ -1618,30 +1612,36 @@ fn changed(install: &Install, change: &SettingsChange) -> Result<(Saved, Vec<(St
         };
         sets.push((path, value));
     }
-    let (saved, read) = write(
+    write(
         install,
         &text,
         &mut doc,
         &change.base,
         &sets,
-        "The owner changed the settings on the page",
-    )?;
-    let mut slots = Vec::new();
-    if let Some(read) = &read {
-        for (path, _) in &sets {
-            let Some(project) = slots_of(path) else {
-                continue;
-            };
-            if let Some(number) = at(read, path)
-                .and_then(JsonValue::as_u64)
-                // default: slots that do not fit in `usize` are no change that takes effect at once.
-                .and_then(|n| usize::try_from(n).ok())
-            {
-                slots.push((project.to_string(), number));
-            }
-        }
+        ("The owner changed the settings on the page", judging),
+    )
+}
+
+/// Why the engine cannot put settings in force, as what [`Install::start`] found says it; none where it can.
+fn unfit(started: &StartReading) -> Option<String> {
+    if !started.faults.is_empty() {
+        return Some(format!(
+            "the engine would not start with the settings as they would be: {}",
+            started.faults.join("; ")
+        ));
     }
-    Ok((saved, slots))
+    if let Some(taken) = &started.taken {
+        return Some(format!(
+            "the settings as they would be take away what works that have not ended use: {taken}"
+        ));
+    }
+    if !started.unusable.is_empty() {
+        return Some(format!(
+            "a project the engine goes on with cannot be used with the settings as they would be: {}",
+            started.unusable.join("; ")
+        ));
+    }
+    None
 }
 
 /// The value asked for a key, checked against what the key may be, of the levels the file names; or why it may not be
@@ -1696,16 +1696,17 @@ fn valued(key: &str, kind: &Change, value: &JsonValue, levels: &[String]) -> Res
 
 /// Sets each key to its value in the document, its comments and its layout kept, and writes it as the file where the
 /// file has not changed since `base`, it then reads as settings with each value as set, and its directory's git has
-/// no change of it not committed; commits it there, saying what was set, and gives the settings the file then gives as
-/// the engine reads them, none where nothing was set. A commit that fails puts the file back.
+/// no change of it not committed; commits it there, saying what was set, and gives the text the file then holds. Where
+/// nothing was set, the file as it is is judged all the same, if the engine runs with other settings than it gives, for
+/// it is what is put in force. A commit that fails puts the file back.
 fn write(
     install: &Install,
     text: &str,
     doc: &mut DocumentMut,
     base: &str,
     sets: &[(Vec<String>, Option<Value>)],
-    saying: &str,
-) -> Result<(Saved, Option<JsonValue>), Refused> {
+    (saying, judging): (&str, &Judging),
+) -> Result<(Saved, String), Refused> {
     let conflict = |why: String| Refused(StatusCode::CONFLICT, why);
     let refused = |why: String| Refused(StatusCode::UNPROCESSABLE_ENTITY, why);
     if digest(text) != base {
@@ -1742,21 +1743,27 @@ fn write(
         });
     }
     if said.is_empty() {
+        let mut held = Vec::new();
+        if (install.read)(text).is_ok_and(|read| read != *install.running.get()) {
+            let started = (install.start)(text, judging);
+            if let Some(why) = unfit(&started) {
+                return Err(refused(why));
+            }
+            held = started.held;
+        }
         let saved = Saved {
-            said: "nothing changed".to_string(),
+            said: NOTHING_CHANGED.to_string(),
             committed: false,
-            held: Vec::new(),
+            held,
+            not_in_force: None,
         };
-        return Ok((saved, None));
+        return Ok((saved, text.to_string()));
     }
     let new = doc.to_string();
     let read = (install.read)(&new).map_err(|why| refused(format!("the settings would not read: {why}")))?;
-    let started = (install.start)(&new);
-    if !started.faults.is_empty() {
-        return Err(refused(format!(
-            "the engine would not start with the settings as they would be: {}",
-            started.faults.join("; ")
-        )));
+    let started = (install.start)(&new, judging);
+    if let Some(why) = unfit(&started) {
+        return Err(refused(why));
     }
     for (path, value) in sets {
         // A key left out reads as what the engine takes for it, or as none.
@@ -1802,8 +1809,9 @@ fn write(
             said,
             committed,
             held: started.held,
+            not_in_force: None,
         },
-        Some(read),
+        new,
     ))
 }
 

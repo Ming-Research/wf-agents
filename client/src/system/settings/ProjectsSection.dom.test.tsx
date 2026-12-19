@@ -139,7 +139,7 @@ describe("the Settings view's Projects section", () => {
     expect(save(page).disabled).toBe(false);
     act(() => dockButton(page, 'Show changes').click());
     expect([...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent))).toEqual([
-      ['wf-agents checks run on', '["github", "14900k"] → ["14900k"]', 'after a restart', 'Undo'],
+      ['wf-agents checks run on', '["github", "14900k"] → ["14900k"]', 'Undo'],
     ]);
     tick(page, 'wf-agents checks run on github');
     expect(dock(page)).toBeNull();
@@ -192,14 +192,13 @@ describe("the Settings view's Projects section: adding a project", () => {
     expect(slots[5].children[1].textContent).toBe('7');
   });
 
-  // The bar says in red what is still to be given, in the words of the catalogue, and holds both saves back until it is.
-  it('says in red what a new project still needs, shortened to what lacks, and holds both saves back until it is given', async () => {
+  // The bar says in red what is still to be given, in the words of the catalogue, and holds Save back until it is.
+  it('says in red what a new project still needs, shortened to what lacks, and holds Save back until it is given', async () => {
     const page = draw(settingsSource(undefined, TWO).source);
     await settle();
     pressed(page);
     expect(red(page)).toEqual(['New project · new project needs a name, a checkout and a GitHub repository']);
     expect(dockButton(page, 'Save').disabled).toBe(true);
-    expect(dockButton(page, 'Save and restart').disabled).toBe(true);
     type(box(page, 'New project 1 name'), 'docs');
     expect(red(page)).toEqual(['New project · docs needs a checkout and a GitHub repository']);
     type(box(page, 'New project 1 checkout'), '/path/to/docs');
@@ -208,7 +207,6 @@ describe("the Settings view's Projects section: adding a project", () => {
     type(box(page, 'New project 1 GitHub repository'), 'owner/docs');
     expect(red(page)).toEqual([]);
     expect(dockButton(page, 'Save').disabled).toBe(false);
-    expect(dockButton(page, 'Save and restart').disabled).toBe(false);
     // What is typed is in the one fill of what is not saved.
     expect(box(page, 'New project 1 name').classList.contains('unsaved')).toBe(true);
     expect(box(page, 'New project 1 main branch').classList.contains('unsaved')).toBe(true);
@@ -222,8 +220,8 @@ describe("the Settings view's Projects section: adding a project", () => {
     type(box(page, 'New project 1 GitHub repository'), 'owner/docs');
   };
 
-  // One request holds the five keys of the new project, as the file writes them, and the engine takes the project as it starts
-  // again; what was typed is dropped only where the save was taken.
+  // One request holds the five keys of the new project, as the file writes them, and the engine takes the project as it is
+  // saved; what was typed is dropped only where the save was taken.
   it('keeps the new row with what was typed in it where the save is refused', async () => {
     const s = settingsSource(undefined, TWO);
     s.refuse = 'install.toml changed since the page read it: read it again, and change it then';
@@ -256,7 +254,7 @@ describe("the Settings view's Projects section: adding a project", () => {
     });
     expect(rows(page)).toHaveLength(2);
     expect(dock(page)).toBeNull();
-    expect(page.querySelector('.said')?.textContent).toContain('The engine takes it as it starts again.');
+    expect(page.querySelector('.said')?.textContent).toContain('The engine runs with it now.');
   });
 
   it('keeps the new row through a reload, with what was typed in it', async () => {
@@ -295,7 +293,7 @@ describe("the Settings view's Projects section: adding a project", () => {
     type(box(page, 'New project 1 checkout'), '/path/to/docs');
     act(() => dockButton(page, 'Show changes').click());
     expect([...dock(page)!.querySelectorAll('tbody tr')].map((r) => [...r.children].map((c) => c.textContent))).toEqual([
-      ['New project · docs', '/path/to/docs', 'after a restart', 'Undo'],
+      ['New project · docs', '/path/to/docs', 'Undo'],
     ]);
     act(() => button(dock(page)!, 'Undo').click());
     expect(rows(page)).toHaveLength(2);

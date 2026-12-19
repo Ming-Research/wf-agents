@@ -307,7 +307,7 @@ async fn prepare(
         work: request.branch.work,
     };
     let message = whose.ending(commits, &commits.lock);
-    let with = With::by(&request.project.identity);
+    let with = With::by(&request.project.identity.get());
     git::git_with(Git::Change, checkout, &with, &["commit", "-m", &message]).await?;
     Ok(Prepared::Commit(
         git::git(Git::Read, checkout, &["rev-parse", "HEAD"]).await?,
@@ -554,8 +554,8 @@ mod tests {
     // worktree, changes a tracked file there. Fails where the stop is not told, or is said by the owner's checkout.
     #[tokio::test]
     async fn an_update_that_cannot_tell_what_it_did_is_told_to_the_agent_by_its_worktree() {
-        let mut repo = Repo::new("true");
-        repo.project.allowed_config.push("filter.*".into());
+        let repo = Repo::new("true");
+        repo.project.allowed.set(vec!["filter.*".into()]);
         let place = made(&repo).await;
         std::fs::write(repo.project.repo.join(".git/info/attributes"), "*.lock filter=slow\n").unwrap();
         let smudge = "case \"$PWD\" in */repository) cat;; *) echo changed >> greeting.txt; cat;; esac";
@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(changed.lines().collect::<Vec<_>>(), ["a.lock", "b.lock"]);
         let commits = &repo.project.commits;
         let by = run(&place.dir, &["log", "-1", "--format=%an <%ae>|%cn <%ce>"]);
-        let identity = repo.project.identity.written();
+        let identity = repo.project.identity.get().written();
         assert_eq!(by, format!("{identity}|{identity}"));
         let message = run(&place.dir, &["log", "-1", "--format=%B"]);
         assert!(message.starts_with(&commits.lock), "{message}");

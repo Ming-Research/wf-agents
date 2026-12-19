@@ -217,7 +217,7 @@ describe("the Settings view's Others section", () => {
     two.tables.push({
       name: 'agents.programs.codex',
       leftOut: false,
-      keys: [{ key: 'warm_minutes', written: '25', running: null, change: { kind: 'count' }, takes: 'atStart' }],
+      keys: [{ key: 'warm_minutes', written: '25', running: null, change: { kind: 'count' } }],
     });
     const page = draw(settingsSource(two, { sections: [], keys: ['owner.', 'agents.'], programs: true }).source);
     await settle();

@@ -560,8 +560,8 @@ async fn core_autocrlf_decides_the_files_written_as_in_a_fast_forward() {
 // A smudge filter the repository allows is run on the files written, as Git's merge runs it.
 #[tokio::test]
 async fn a_smudge_filter_of_the_checkout_converts_the_files_written_as_in_a_fast_forward() {
-    let mut repo = Repo::new("true");
-    repo.project.allowed_config.push("filter.*".into());
+    let repo = Repo::new("true");
+    repo.project.allowed.set(vec!["filter.*".into()]);
     plain(
         &repo,
         |_| (),
@@ -587,9 +587,9 @@ async fn a_smudge_filter_of_the_checkout_converts_the_files_written_as_in_a_fast
 /// but not `hide`: the target changes, adds and removes files in both directories, so that the files written are those
 /// the selection names, and the index records the rest.
 async fn a_sparse_checkout_is_moved_as_a_fast_forward_moves_it(mode: &str) {
-    let mut repo = Repo::new("true");
+    let repo = Repo::new("true");
     // Git sets `extensions.worktreeConfig` for any sparse checkout, which a project has to allow.
-    repo.project.allowed_config.push("extensions.worktreeconfig".into());
+    repo.project.allowed.set(vec!["extensions.worktreeconfig".into()]);
     plain(
         &repo,
         |dir| {

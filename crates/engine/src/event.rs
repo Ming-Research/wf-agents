@@ -263,6 +263,24 @@ pub enum Event {
 }
 
 impl Event {
+    /// The run whose round under way this reports on, where it is what the round's carrier says of the round itself:
+    /// that a try began, what it filled and measured, the session its program said, the head it began on, and how the
+    /// round ended. What is taken of such an event is the round's own, taken under the application of settings the round
+    /// was given under ([`work::Taken::own`]). Everything else is taken under the application in force: the owner's
+    /// words, a tool's result, a change of the work.
+    pub fn round_reported(&self) -> Option<RunId> {
+        match self {
+            Event::Ran { run, .. }
+            | Event::Filled { run, .. }
+            | Event::Measured { run, .. }
+            | Event::SaidSession { run, .. }
+            | Event::BeganOn { run, .. }
+            | Event::Returned { run, .. }
+            | Event::Failed { run, .. } => Some(*run),
+            _ => None,
+        }
+    }
+
     /// A tool result and any dispositions verified while making it.
     pub fn tool_result(
         halt: HaltId,

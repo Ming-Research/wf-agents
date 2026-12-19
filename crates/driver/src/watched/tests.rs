@@ -593,6 +593,8 @@ fn an_earlier_limit_name_must_identify_one_cell_on_the_installed_flow() {
     let taken = work::Taken {
         at: Time(1),
         launch: None,
+        applied: None,
+        round: None,
     };
     work.onto(taken, Some("between".to_string()), flow::reading(&between, 0));
     work.onto(taken, Some("installed".to_string()), flow::reading(&now, 1));
@@ -910,6 +912,7 @@ fn main_red_by_a_full_workflow_alone_is_told_by_the_workflows_name() {
         from: Seq(1),
         at: Time(100),
         launch: None,
+        applied: None,
     });
     let told = (decide::BlockId(crate::MAIN.to_string()), Seq(1));
     work.contents.insert(told, format!("Main is at {head}.").into());
@@ -956,6 +959,7 @@ fn main_red_by_a_test_only_over_the_limit_is_told_as_taking_longer_and_not_as_fa
         from: Seq(1),
         at: Time(100),
         launch: None,
+        applied: None,
     });
     let told = (decide::BlockId(crate::MAIN.to_string()), Seq(1));
     work.contents.insert(told, format!("Main is at {head}.").into());

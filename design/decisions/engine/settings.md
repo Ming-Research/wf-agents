@@ -7,7 +7,7 @@ What is one project's alone (its files, tests, workflows, heavy, check and lock 
 - replaced: Keeping the local check command, the merge method, branch deletion and the fast workflow's time limit in the installation's settings was on main; the owner changed it, because each installation had to copy them, and it was not clear whose they were.
 
 ### decision a-declaration-is-wf-agents-toml-at-the-root
-A project's declaration is `wf-agents.toml` at the root of its repository, read from its main branch at the start and as main moves; no default stands beside the flows for a project with none.
+A declaration is `wf-agents.toml` at the root, read from its project's main as the engine begins to care for it (at the start or when settings first name it) and as main moves; none has a default.
 - replaced: The declaration was `flow/project.toml`, beside the flows, with a copy of it read there for the page and the commands, was on main; the owner changed it, because the declaration is the project's, not the flows', and a copy beside the flows is a default no project owns.
 - replaced: Reading the declaration only as the engine started was on main; the owner changed it, because a declaration merged after the start was ignored: seven measurements merged in one project could not be named, and a key the running program did not know held a whole project.
 
@@ -18,6 +18,13 @@ A declaration main gains after the start that the engine cannot use is gone with
 ### decision each-reading-of-a-declaration-is-kept
 Each launch's first reading of a project's declaration, and each later one whose text or whose being usable differs, is kept with its commit and time in records only added to.
 - rejected: an agent proposed keeping only the declaration in use, and why the engine is behind, in memory; the owner rejected it, because a restart would say the same unusable one again, none could tell which declaration a run went on, and the page and the engine would read memories of their own.
+
+### decision a-save-puts-the-settings-in-force-at-once
+A save puts the settings file in force in the running engine in one step of its loop, refusing what takes away what unfinished works use; the Settings view's Restart stops the engine on the file.
+- replaced: Putting in force at once only the slots of a project the engine runs, every other saved key waiting for a start, was on main; the owner changed it, because every item saved on the page should take effect at once, from the next place that uses it.
+- replaced: A Save and restart button, with a column and a count of the changes waiting for a restart, was on main; the owner changed it, because a save puts every key in force at once, so no change waits for a restart and a restart is no longer part of a save.
+- rejected: an agent proposed removing Save and restart and the restart route, leaving Save alone; the architect rejected it for the owner, because the Settings view could then no longer restart the engine, nor choose whether the works go on after it.
+- rejected: an agent proposed letting a save or a restart take away a project, a level or a program's table that works not ended use, their rounds then failing with a reason; the owner rejected it, because a wrong setting would stop every work that depends on it, seen only in the pause's reason.
 
 ### decision the-engines-own-project-is-a-required-setting
 The settings name, as `engine.project`, the project the engine's own observations are of; it has no default, and a start with it missing or naming no project of the settings is refused, saying which.

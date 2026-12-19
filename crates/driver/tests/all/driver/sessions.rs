@@ -1062,6 +1062,240 @@ fn a_new_session_of_a_line_for_another_model_is_told_once_and_its_loading_cell_r
     assert_eq!(session_said(&s), [words]);
 }
 
+/// What the settings put in force while the engine runs give the driver: the policy that runs every round on this model,
+/// the slots of the tests' project, and the text.
+fn applied(model: &str, text: &str) -> driver::Applied {
+    driver::Applied {
+        text: text.to_string(),
+        policy: Some(policy(model)),
+        slots: slots_of(SLOTS),
+        children: None,
+        root_level: None,
+    }
+}
+
+// The settings are put in force while the engine runs, with another model: the line begins a new session as the engine
+// opens with the policy does, and says why, in the same step, with no opening between. Fails where the policy is kept as
+// the engine opened with it until it opens again, which keeps the session on the model that the settings no longer run.
+#[test]
+fn a_model_put_in_force_while_the_engine_runs_begins_a_new_session_as_one_given_as_it_opens_does() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.asks(100);
+    s.clock += 1000;
+    (s.driver)
+        .apply_settings(Time(s.clock), applied("sonnet", "second"))
+        .expect("the settings are put in force");
+    s.model = "sonnet".to_string();
+    let was = Why::Model {
+        was: "opus".to_string(),
+    };
+    assert_eq!(s.sessions(), [("engineer".to_string(), was)]);
+    let words = new_session("the rounds now run on another model than opus, which the session before it ran on");
+    assert_eq!(session_said(&s), [words]);
+    let (load, cell) = s.round();
+    assert_eq!(cell, "load");
+    assert_eq!(s.engineer(load, 1), (1, true));
+}
+
+// The settings put in force are named on what the engine takes after: the moments of a work before name none, those
+// after name the application, a second application the second. A moment is read by its place, never by its time, so a
+// clock set back changes none. Fails where a moment names the settings the launch began with, or where the application is
+// found by comparing times.
+#[test]
+fn what_the_engine_takes_after_settings_are_put_in_force_names_that_application() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    let before = s.kept().moments.len();
+    assert!(s.kept().moments.iter().all(|moment| moment.applied.is_none()));
+    s.clock += 1000;
+    let at = Time(s.clock);
+    s.driver
+        .apply_settings(at, applied("sonnet", "second"))
+        .expect("the first application");
+    s.hands_in(100, true);
+    // The clock is set back: the next thing is taken at an earlier time than the application was kept at.
+    s.clock -= 5000;
+    s.driver
+        .apply_settings(Time(s.clock), applied("sonnet", "third"))
+        .expect("the second application");
+    s.hands_in(100, true);
+    let kept = s.kept();
+    let applied: Vec<Option<u64>> = (kept.moments.iter()).map(|moment| moment.applied).collect();
+    assert!(applied[..before].iter().all(Option::is_none), "{applied:?}");
+    assert!(applied[before..].contains(&Some(1)), "{applied:?}");
+    assert_eq!(applied.last(), Some(&Some(2)), "{applied:?}");
+    let places: Vec<u64> = (kept.moments.iter()).map(|moment| moment.from.0).collect();
+    let last = *places.last().expect("a moment");
+    assert_eq!(kept.applied_of(decide::Seq(last)), Some(2));
+    assert_eq!(kept.applied_of(decide::Seq(0)), None);
+}
+
+// A round the loop gave while one application of settings was in force, and that ends after another was put in force,
+// reports under the application it was given under: its try and its end are read through their moments, by place, as
+// the first application. What the walk adds in the step that ends it, and what is taken after, is read as the second.
+// Fails where what a round's carrier reports is taken under the application in force as it is taken, which reads the
+// round's try and its spend as settings it did not run under.
+#[test]
+fn a_round_given_before_settings_were_put_in_force_reports_after_them_under_the_application_it_was_given_under() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.clock += 1000;
+    s.driver
+        .apply_settings(Time(s.clock), applied("opus", "second"))
+        .expect("the first application");
+    let (run, _) = s.round();
+    s.driver.round_given(s.work, run);
+    s.clock += 1000;
+    s.driver
+        .apply_settings(Time(s.clock), applied("opus", "third"))
+        .expect("the second application");
+    s.hands_in(100, true);
+    let kept = s.kept();
+    let tried = kept.ran.back().find(|ran| ran.run == run).expect("the try");
+    assert_eq!(
+        kept.applied_of(tried.at),
+        Some(1),
+        "the try began under the first application"
+    );
+    let ended = kept
+        .records
+        .returned
+        .back()
+        .find(|r| r.run == run)
+        .expect("the round's end");
+    assert_eq!(kept.applied_of(ended.at), Some(1), "the end and what it spent");
+    let next = kept.records.started.back().next().expect("the run the walk started");
+    assert_ne!(next.run, run);
+    assert_eq!(
+        kept.applied_of(next.at),
+        Some(2),
+        "what the walk added after the round's end"
+    );
+    let steps: Vec<Option<u64>> = (kept.moments.iter())
+        .filter(|moment| moment.from >= ended.at)
+        .map(|moment| moment.applied)
+        .collect();
+    assert_eq!(
+        steps,
+        [Some(1), Some(2)],
+        "the step that ends the round has a moment for each"
+    );
+    s.on(Event::Paused {
+        by: Pauser::Person,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let kept = s.kept();
+    assert_eq!(
+        kept.moments.last().and_then(|moment| moment.applied),
+        Some(2),
+        "a thing that is not a round's report is read as the application in force"
+    );
+}
+
+// A round the loop gave again after the engine opened again is reported under the settings that launch read, and not
+// under an application the launch before put in force: it lives no longer than its launch. Fails where the round's
+// application is kept from one launch to the next, or where a round given with the launch's own settings is taken for one
+// not given at all.
+#[test]
+fn a_round_given_again_by_a_new_launch_reports_under_that_launchs_own_settings() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.clock += 1000;
+    s.driver
+        .apply_settings(Time(s.clock), applied("opus", "second"))
+        .expect("the application in the first launch");
+    let (run, _) = s.round();
+    s.driver.round_given(s.work, run);
+    s.clock += 1000;
+    reopened(&mut s, policy("opus"));
+    let (again, _) = s.round();
+    assert_eq!(again, run, "the round is given again");
+    s.driver.round_given(s.work, again);
+    s.clock += 1000;
+    s.driver
+        .apply_settings(Time(s.clock), applied("opus", "third"))
+        .expect("the application in the second launch");
+    s.hands_in(100, true);
+    let kept = s.kept();
+    let tried = kept.ran.back().find(|ran| ran.run == run).expect("the try");
+    assert_eq!(kept.applied_of(tried.at), None, "the second launch's own settings");
+    let next = kept.records.started.back().next().expect("the run the walk started");
+    assert_eq!(
+        kept.applied_of(next.at),
+        Some(2),
+        "what the walk added reads the application in force"
+    );
+}
+
+// A driver opened again takes the settings it is given, as the engine's launch reads them, and not those an application
+// kept while it ran: its slots are the ones given, what it takes after names no application, and what the earlier
+// launch's applications named is still read from the moments that were kept. Fails where opening reads the applications
+// kept, which would put in force settings the file no longer has.
+#[test]
+fn a_driver_opened_again_takes_the_settings_it_is_given_and_not_the_applications_kept() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    let mut next = applied("opus", "second");
+    next.slots = slots_of(5);
+    s.clock += 1000;
+    (s.driver)
+        .apply_settings(Time(s.clock), next)
+        .expect("the settings are put in force");
+    assert_eq!(s.driver.slots().get(PROJECT).map(|slots| slots.slots), Some(5));
+    s.hands_in(100, true);
+    assert_eq!(s.kept().moments.last().and_then(|moment| moment.applied), Some(1));
+    s.clock += 1000;
+    reopened(&mut s, policy("opus"));
+    assert_eq!(s.driver.slots().get(PROJECT).map(|slots| slots.slots), Some(SLOTS));
+    s.hands_in(100, true);
+    let kept = s.kept();
+    assert_eq!(
+        kept.moments.last().and_then(|moment| moment.applied),
+        None,
+        "the new launch names no application"
+    );
+    assert!(
+        kept.moments.iter().any(|moment| moment.applied == Some(1)),
+        "the application it kept is still read"
+    );
+}
+
+// The works that have not ended are listed with the project, the level and the account they are pinned to, which is what
+// a change of the settings is judged against; the slots of a project the settings no longer name are taken out and those
+// of one that changed are set. Fails where an ended work is listed, or where a project taken out keeps its slots.
+#[test]
+fn the_unfinished_works_are_listed_and_a_project_the_settings_no_longer_name_loses_its_slots() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    let listed = s.driver.unfinished();
+    let mine = listed
+        .iter()
+        .find(|used| used.work == s.work)
+        .expect("the work is listed");
+    assert_eq!(mine.project.as_deref(), Some(PROJECT));
+    assert_eq!(mine.level.as_deref(), Some("1"));
+    assert_eq!(mine.pin, None);
+    assert_eq!(s.driver.slots().get(PROJECT).map(|slots| slots.slots), Some(SLOTS));
+    s.clock += 1000;
+    let mut next = applied("opus", "second");
+    next.slots = slots_of(5);
+    s.driver
+        .apply_settings(Time(s.clock), next)
+        .expect("the slots are changed");
+    assert_eq!(s.driver.slots().get(PROJECT).map(|slots| slots.slots), Some(5));
+    s.clock += 1000;
+    let mut next = applied("opus", "third");
+    next.slots = std::collections::BTreeMap::new();
+    s.driver
+        .apply_settings(Time(s.clock), next)
+        .expect("the project is no longer named");
+    assert!(
+        s.driver.slots().is_empty(),
+        "{:?}",
+        s.driver.slots().keys().collect::<Vec<_>>()
+    );
+}
+
 // A round the service's safety check flagged pauses the work, and its line begins a new session as the round is
 // recorded, which the datum tells of: once the work is let on the load runs in it before the build's round is given
 // again, and the session holding the message refused is not written to again. Fails where the refusal begins no
@@ -3941,4 +4175,20 @@ fn a_stop_holds_neither_a_call_nor_a_ping() {
         .happened(Time(s.clock), s.work, pinged(Spent::NOTHING, None))
         .unwrap();
     assert!(s.driver.may_end(), "nothing is under way once the ping has ended");
+}
+
+// Settings put in force that give the model the line's session already runs on leave the session: no new session is
+// begun and none is told of, so that a save of the settings that changes nothing a round runs on costs no cache of a
+// session (principle `keep-what-was-paid-for`). Fails where every application begins a new session for every line.
+#[test]
+fn settings_put_in_force_that_keep_the_model_begin_no_new_session() {
+    let mut s = S::on_flow(at_limit(), policy("opus"), None);
+    s.hands_in(100, true);
+    s.asks(100);
+    s.clock += 1000;
+    (s.driver)
+        .apply_settings(Time(s.clock), applied("opus", "second"))
+        .expect("the settings are put in force");
+    assert!(s.sessions().is_empty(), "no new session: {:?}", s.sessions());
+    assert!(session_said(&s).is_empty(), "no datum of one: {:?}", session_said(&s));
 }

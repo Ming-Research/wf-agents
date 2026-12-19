@@ -1076,7 +1076,7 @@ impl<A: Api> GitHub<A> {
     /// file was last added to main. The clone is read first, and main is fetched only where the clone cannot answer.
     /// After a fetch, a file or a schedule that main does not give is not held: a fetch would not change it.
     async fn first_due(&self, workflow: &str, now: u64) -> Result<Due, Failed> {
-        let reference = super::kept_main(&self.config.remote, &self.project.main);
+        let reference = super::kept_main(&self.tuned().remote, &self.project.main);
         let path = format!(".github/workflows/{workflow}");
         let versions = match self.file_history(&reference, &path).await {
             Ok(versions) => versions,

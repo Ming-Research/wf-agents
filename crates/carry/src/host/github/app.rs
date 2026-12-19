@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use service::Clock;
+use service::{Clock, Swap};
 
 use super::gh::{Answer, LIMIT, epoch, included, read_json, refused};
 use crate::host::Failed;
@@ -83,12 +83,9 @@ impl std::fmt::Debug for Credential {
 
 /// The App, with the installation whose tokens the engine's calls are given, and the token it holds.
 pub struct App {
-    /// The App's id, the issuer of each token for it.
-    id: u64,
-    /// The id of the App's installation, whose token the engine gets.
-    installation: u64,
-    /// The App's private key, by its path.
-    key: PathBuf,
+    /// Which App, which installation and which key the settings name now: a change of the settings put in force while
+    /// the engine runs replaces it ([`App::name`]), and a call takes it as it begins.
+    named: Arc<Swap<Named>>,
     /// The `curl` that asks GitHub for the installation's token: [`CURL`], or a test's.
     curl: String,
     /// Where GitHub's REST API is: [`API`], or a test's stand-in for it.
@@ -98,19 +95,32 @@ pub struct App {
     held: tokio::sync::Mutex<Option<Held>>,
 }
 
-/// An installation's token, and when it expires, in seconds since 1970.
+/// Which App, as the settings name it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    /// The App's id, the issuer of each token for it.
+    id: u64,
+    /// The id of the App's installation, whose token the engine gets.
+    installation: u64,
+    /// The App's private key, by its path.
+    key: PathBuf,
+}
+
+/// An installation's token, and when it expires, in seconds since 1970, and the App it was got for.
 struct Held {
     token: String,
     expires: u64,
+    of: Named,
 }
 
 impl std::fmt::Debug for App {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // The token it holds is not shown.
+        let named = self.named.get();
         f.debug_struct("App")
-            .field("id", &self.id)
-            .field("installation", &self.installation)
-            .field("key", &self.key)
+            .field("id", &named.id)
+            .field("installation", &named.installation)
+            .field("key", &named.key)
             .finish_non_exhaustive()
     }
 }
@@ -119,18 +129,32 @@ impl App {
     /// The App the settings name, its installation's tokens judged by the time this clock reads; or why not, where the
     /// private key is no file that can be read.
     pub fn new(app: &settings::GitHubApp, clock: Arc<dyn Clock>) -> Result<App, String> {
-        if let Some(why) = app.key_fault() {
-            return Err(why);
-        }
+        let named = App::named(app)?;
         Ok(App {
-            id: app.app_id,
-            installation: app.installation_id,
-            key: app.private_key.clone(),
+            named: Swap::new(named),
             curl: CURL.to_string(),
             api: API.to_string(),
             clock,
             held: tokio::sync::Mutex::new(None),
         })
+    }
+
+    /// Which App the settings name, once its private key is found to be a file that can be read; or why not.
+    pub fn named(app: &settings::GitHubApp) -> Result<Named, String> {
+        if let Some(why) = app.key_fault() {
+            return Err(why);
+        }
+        Ok(Named {
+            id: app.app_id,
+            installation: app.installation_id,
+            key: app.private_key.clone(),
+        })
+    }
+
+    /// Makes it this App whose installation's tokens the calls that begin from now are given: a token held for another is
+    /// not given.
+    pub fn name(&self, named: Named) {
+        self.named.set(named);
     }
 
     /// The App asking for its installation's tokens with this `curl`, of the GitHub whose REST API is at this address.
@@ -143,20 +167,22 @@ impl App {
 
     /// The App's id, which GitHub gives each check run it makes as the App that made it.
     pub fn id(&self) -> u64 {
-        self.id
+        self.named.get().id
     }
 
     /// The installation's token for a call: the one held, where more than [`FRESH_FOR`] of it is left; else a new one,
     /// which is held from then on. Where none can be got, why, of the kind GitHub's answer tells.
     pub async fn token(&self) -> Result<String, Failed> {
+        let named = self.named.get();
         let mut held = self.held.lock().await;
         let now = self.now()?;
         if let Some(held) = held.as_ref()
+            && held.of == *named
             && held.expires > now + FRESH_FOR
         {
             return Ok(held.token.clone());
         }
-        let got = self.exchanged(now).await?;
+        let got = self.exchanged(now, &named).await?;
         if got.expires <= now + FRESH_FOR {
             return Err(Failed::refused(format!(
                 "GitHub gave the engine's GitHub App a token that expires {} seconds after the engine's clock reads, \
@@ -177,16 +203,16 @@ impl App {
 
     /// A new token of the installation, which GitHub gives for a token for the App signed at `now`, in seconds since
     /// 1970.
-    async fn exchanged(&self, now: u64) -> Result<Held, Failed> {
-        let signed = self.signed(now).await?;
+    async fn exchanged(&self, now: u64, named: &Named) -> Result<Held, Failed> {
+        let signed = self.signed_as(now, named).await?;
         let said = |why: String| {
             format!(
                 "GitHub gave the engine's GitHub App {} (github_app.app_id) no token of its installation {} \
                  (github_app.installation_id): {why}",
-                self.id, self.installation
+                named.id, named.installation
             )
         };
-        let answer = (self.asked(&signed).await).map_err(|failed| failed.said(said))?;
+        let answer = (self.asked(&signed, named).await).map_err(|failed| failed.said(said))?;
         if answer.status != 201 {
             return Err(refused(&answer).said(said));
         }
@@ -202,14 +228,15 @@ impl App {
         Ok(Held {
             token: token.to_string(),
             expires,
+            of: named.clone(),
         })
     }
 
     /// GitHub's answer to the request for a token of the installation, which `curl` sends with this token for the App
     /// in the header `Authorization: Bearer`, read from its standard input; or why `curl` gave no answer. `curl` is
     /// given up as a call of `gh` is ([`LIMIT`]).
-    async fn asked(&self, signed: &str) -> Result<Answer, Failed> {
-        let url = format!("{}/app/installations/{}/access_tokens", self.api, self.installation);
+    async fn asked(&self, signed: &str, named: &Named) -> Result<Answer, Failed> {
+        let url = format!("{}/app/installations/{}/access_tokens", self.api, named.installation);
         let mut command = crate::programs::command(Purpose::AppToken(&self.curl));
         command
             // `--disable` comes first, so that no `.curlrc` of the home directory is read.
@@ -250,26 +277,32 @@ impl App {
     }
 
     /// A token for the App issued [`ISSUED_BEFORE`] before `now`, in seconds since 1970, signed with its key.
+    #[cfg(test)]
     pub(crate) async fn signed(&self, now: u64) -> Result<String, Failed> {
-        let unsigned = unsigned(self.id, now);
-        let signature = self.sign(unsigned.as_bytes()).await?;
+        self.signed_as(now, &self.named.get()).await
+    }
+
+    /// A token for the App as [`App::signed`] makes one, of the App these settings name.
+    async fn signed_as(&self, now: u64, named: &Named) -> Result<String, Failed> {
+        let unsigned = unsigned(named.id, now);
+        let signature = self.sign(unsigned.as_bytes(), named).await?;
         Ok(format!("{unsigned}.{}", base64url(&signature)))
     }
 
     /// The RS256 signature of these bytes, by `openssl` with the App's private key; or why it could not sign. A key
     /// kept under a pass phrase is refused, never asked of anyone.
-    async fn sign(&self, bytes: &[u8]) -> Result<Vec<u8>, Failed> {
+    async fn sign(&self, bytes: &[u8], named: &Named) -> Result<Vec<u8>, Failed> {
         let cannot = |why: String| {
             Failed::refused(format!(
                 "{} could not sign with the private key of the engine's GitHub App, {} (github_app.private_key): {why}",
                 Purpose::AppSigning.name(),
-                self.key.display()
+                named.key.display()
             ))
         };
         let mut command = crate::programs::command(Purpose::AppSigning);
         command
             .args(["dgst", "-sha256", "-passin", "pass:", "-sign"])
-            .arg(&self.key)
+            .arg(&named.key)
             .env_clear()
             .envs(crate::programs::kept().iter().cloned());
         let output = (crate::process::output_given(command, bytes, SIGN_LIMIT).await).map_err(|unrun| match unrun {

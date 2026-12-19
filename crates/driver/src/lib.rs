@@ -623,6 +623,51 @@ impl Launch {
     }
 }
 
+/// What the driver holds of settings that are put in force while the engine runs ([`Driver::apply_settings`]).
+pub struct Applied {
+    /// The text of the settings.
+    pub text: String,
+    /// What the settings give the sessions and the keep-warm pings, as [`Driver::open`] is given it: none where the
+    /// driver keeps no sessions. Its program is not read: it is that of the account in use.
+    pub policy: Option<Policy>,
+    /// How many rounds of agents of each project the settings name its works may have under way at once.
+    pub slots: BTreeMap<String, usize>,
+    /// How many open children an act may leave an item with ([`Driver::hold_children`]).
+    pub children: Option<Children>,
+    /// The level of an item on a flow whose items stand at a root ([`Driver::hold_root_level`]).
+    pub root_level: Option<String>,
+}
+
+/// A work that has not ended, with what the settings give its item ([`Driver::unfinished`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkUse {
+    pub work: WorkNumber,
+    pub item: ItemNumber,
+    /// The project of the item, which the settings name; none for an item of none.
+    pub project: Option<String>,
+    /// The level of the item among the levels the settings name.
+    pub level: Option<String>,
+    /// The account the item is pinned to, with the agents' program of the account.
+    pub pin: Option<store::Pin>,
+}
+
+/// What a text as the settings is judged by, read from the driver as it stands: the account in use and the works that
+/// have not ended ([`Driver::judging`]).
+#[derive(Clone, Debug, Default)]
+pub struct Judging {
+    /// The account the agents run under, with the program it was added for; none where none is in use.
+    pub in_use: Option<InUse>,
+    /// The works that have not ended, each with what it uses of the settings.
+    pub unfinished: Vec<WorkUse>,
+}
+
+/// The account the agents run under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InUse {
+    pub account: String,
+    pub program: String,
+}
+
 /// The launch of the engine a driver runs on, as the store keeps it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launched {
@@ -635,6 +680,10 @@ pub struct Launched {
 pub struct Driver {
     /// The launch of the engine this driver runs on: what takes each thing that happens to a work names it.
     launched: Launched,
+    /// The application of the settings in force, by its number in `settings_applied`, which takes each thing that
+    /// happens to a work beside the launch ([`Driver::apply_settings`]); none while the settings are those the launch
+    /// began with.
+    applied: Option<u64>,
     store: Box<dyn Storage + Send>,
     /// The version installed of each flow, by its name.
     flows: BTreeMap<String, Installed>,
@@ -1291,6 +1340,12 @@ struct Held {
     /// The launch of the engine that takes what happens to the work: each moment it adds names it. None only in a
     /// work held by a test that runs no launch.
     launch: Option<LaunchId>,
+    /// The application of settings that takes what happens to the work with the launch ([`Driver::applied`]).
+    applied: Option<u64>,
+    /// The application of settings each run's round under way was given under, as the loop gave it
+    /// ([`Driver::round_given`]), which what its carrier reports of the round is taken under ([`Event::round_reported`]).
+    /// A round given by an earlier launch is given again by this one, so none is held from one launch to the next.
+    rounds_applied: BTreeMap<decide::RunId, Option<u64>>,
     /// The calls whose results the work held as it was last read from the store, which the store keeps the texts of
     /// whatever their tools' files say: none is dropped from memory ([`Held::drop_given`]).
     stored: BTreeSet<HaltId>,
@@ -1888,6 +1943,7 @@ impl Driver {
         }
         let mut driver = Driver {
             launched,
+            applied: None,
             store,
             flows: by_name,
             works: Works::default(),
@@ -2220,6 +2276,20 @@ impl Driver {
         Taken {
             at: now,
             launch: Some(self.launched.id),
+            applied: self.applied,
+            round: None,
+        }
+    }
+
+    /// The round of this run of the work is given, at this step of the loop, to the carrier of agents' rounds, which
+    /// takes the settings in force as it is given and keeps them to the round's end: what the carrier reports of the
+    /// round is taken under the application in force now, whatever application comes before it ends. A round given
+    /// again, as the next round of its run is, is noted again.
+    pub fn round_given(&mut self, work: WorkNumber, run: decide::RunId) {
+        let applied = self.applied;
+        // Nothing a reader reads of the work changes by it, so the work is not noted as changed.
+        if let Some(held) = self.works.held.get_mut(&work) {
+            held.rounds_applied.insert(run, applied);
         }
     }
 
@@ -2475,7 +2545,7 @@ impl Driver {
             flow: new.flow,
             added: now,
         };
-        let held = Held::new(
+        let mut held = Held::new(
             head,
             Item::new(item, now, first, Vec::new()),
             flow,
@@ -2485,6 +2555,7 @@ impl Driver {
             (self.policy.as_ref(), Some(self.launched.id)),
         )
         .map_err(|refused| Failed::refused(&installed.flow, refused))?;
+        held.applied = self.applied;
         let mut todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         self.works.insert(number, held);
         self.of_item.insert(item, number);
@@ -2574,6 +2645,101 @@ impl Driver {
     /// item is added at it where it is asked for none and is refused at another, and is changed to no other level.
     pub fn hold_root_level(&mut self, level: String) {
         self.root_level = Some(level);
+    }
+
+    /// The works that have not ended, each with what the settings give the rounds of its item: its project, its level and
+    /// the program of the account it is pinned to. What a change of the settings is judged against, so that none takes
+    /// away what a work still under way runs on ([`Driver::apply_settings`]).
+    pub fn unfinished(&self) -> Vec<WorkUse> {
+        let mut found: Vec<WorkUse> = (self.works.values())
+            .filter(|held| !matches!(held.standing, Standing::Ended(_)))
+            .map(|held| WorkUse {
+                work: held.head.number,
+                item: held.item.number,
+                project: held.item.project.clone(),
+                level: held.item.level.clone(),
+                pin: held.item.account.clone(),
+            })
+            .collect();
+        found.sort_by_key(|used| used.work);
+        found
+    }
+
+    /// What a text as the settings is judged by: the account in use with its program, and the works that have not
+    /// ended. The page judges a text by it before it writes the file, and the loop judges it again, with what the loop
+    /// holds at that moment, before it puts the settings in force.
+    pub fn judging(&self) -> Judging {
+        let accounts = self.accounts();
+        Judging {
+            in_use: (accounts.in_use().zip(accounts.in_use_program())).map(|(account, program)| InUse {
+                account: account.to_string(),
+                program: program.to_string(),
+            }),
+            unfinished: self.unfinished(),
+        }
+    }
+
+    /// Puts settings in force at the time the caller's clock gives, as the engine runs: what the policy, the slots of
+    /// each project, the open children and the root level give the driver are replaced, the sessions each work keeps
+    /// warm are worked out again, and what a thing the engine takes from now names as the settings it ran with is this
+    /// application, which the store keeps with their text. Of the policy, the program the rounds of items pinned to
+    /// none run with stays that of the account in use. The slots of a project the settings no longer name are taken
+    /// out, which bounds its works' rounds no more (they are refused, saying the installation carries the project no
+    /// longer); those of a project that changed are set as [`Driver::set_slots`] sets them. Every work is looked at again
+    /// under the new policy. Gives what is to be done: the slots a project gained go to its works that wait for one.
+    pub fn apply_settings(&mut self, now: Time, applied: Applied) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.apply_settings_in_scope(now, applied);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::apply_settings`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn apply_settings_in_scope(&mut self, now: Time, applied: Applied) -> Result<Vec<Todo>, Failed> {
+        self.going()?;
+        let record = store::AppliedRecord {
+            launch: self.launched.id,
+            at: now,
+            settings: applied.text,
+        };
+        let n = match self.store.keep_settings_applied(&record) {
+            Ok(n) => n,
+            Err(fault) => return Err(self.stop(Fault::Store(fault), false)),
+        };
+        self.applied = Some(n);
+        let numbers: Vec<WorkNumber> = self.works.keys().copied().collect();
+        for number in &numbers {
+            if let Some(change) = self.works.get_mut(number) {
+                change.held.applied = Some(n);
+            }
+        }
+        if let (Some(policy), Some(mut applied)) = (self.policy.as_ref(), applied.policy) {
+            applied.program = policy.program.clone();
+            self.policy = Some(applied);
+            for number in &numbers {
+                if let Some(change) = self.works.get_mut(number) {
+                    change.held.warm_again(self.policy.as_ref());
+                }
+            }
+        }
+        self.children = applied.children;
+        self.root_level = applied.root_level;
+        let gone: Vec<String> = (self.slots.keys())
+            .filter(|project| !applied.slots.contains_key(*project))
+            .cloned()
+            .collect();
+        for project in gone {
+            self.slots.remove(&project);
+        }
+        // Each work is looked at as the policy now says, so that a line whose session ran on another model begins a new
+        // one at its next round, as an engine that opens with the policy does.
+        let mut todos = match self.look(now) {
+            Ok(todos) => todos,
+            Err(fault) => return Err(self.stop(fault, true)),
+        };
+        for (project, slots) in &applied.slots {
+            todos.extend(self.set_slots_in_scope(now, project, *slots)?);
+        }
+        self.filled_after(now, todos)
     }
 
     /// How each item's work has ended, none for one that has not, as they stand. It answers whether the work has ended,
@@ -2865,6 +3031,8 @@ impl Driver {
                 Taken {
                     at: now,
                     launch: held.launch,
+                    applied: held.applied,
+                    round: None,
                 },
                 event,
                 room,
@@ -2941,6 +3109,8 @@ impl Driver {
                 Taken {
                     at: now,
                     launch: held.launch,
+                    applied: held.applied,
+                    round: None,
                 },
                 from.as_deref(),
                 installed,
@@ -3273,6 +3443,8 @@ impl Driver {
             let taken = held.work.not_before_last(Taken {
                 at: now,
                 launch: held.launch,
+                applied: held.applied,
+                round: None,
             });
             let turns = self.turns_of_project(number);
             let end = match held.standing {
@@ -8078,8 +8250,24 @@ impl Held {
             actors: (decide::SharedMap::new(), None),
             revision: 0,
             launch,
+            applied: None,
+            rounds_applied: BTreeMap::new(),
             stored,
             alone,
+        }
+    }
+
+    /// The time as a thing taken by the launch, under the application in force; where the event is what a round's
+    /// carrier reports of the round, its own entries are taken under the application the round was given under, if the
+    /// loop gave it in this launch ([`Event::round_reported`]).
+    fn taken_for(&self, now: Time, event: &Event) -> Taken {
+        Taken {
+            at: now,
+            launch: self.launch,
+            applied: self.applied,
+            round: event
+                .round_reported()
+                .and_then(|run| self.rounds_applied.get(&run).copied()),
         }
     }
 
@@ -8481,12 +8669,15 @@ fn step_following(
     // A work that ended on a version not installed, or on none kept, takes what no flow decides, by its end alone.
     if let Some(end) = held.on.end() {
         let let_go = &held.flow.waits.paused.let_go;
-        let taken = Taken {
-            at: now,
-            launch: held.launch,
-        };
+        let taken = held.taken_for(now, &event);
+        let reported = event.round_reported();
         let effects = match engine::handle_ended(end, let_go, &mut held.work, taken, event) {
-            Ok(effects) => effects,
+            Ok(effects) => {
+                if let Some(run) = reported {
+                    held.rounds_applied.remove(&run);
+                }
+                effects
+            }
             Err(refused) => {
                 if held.work.tick() != before {
                     reload(store, held, policy)?;
@@ -8508,6 +8699,7 @@ fn step_following(
         Event::Returned { run, .. } | Event::Failed { run, .. } => Some(*run),
         _ => None,
     };
+    let taken = held.taken_for(now, &event);
     let (tally, passed) = (&mut held.tally, &held.passed);
     let mut then = |flow: &Compiled, work: &Work| {
         let mut events = std::mem::take(&mut following);
@@ -8521,10 +8713,6 @@ fn step_following(
             ended,
         ));
         events
-    };
-    let taken = Taken {
-        at: now,
-        launch: held.launch,
     };
     let effects = match handle_then(&held.flow, &mut held.work, taken, event, room, gate, &mut then) {
         Ok(effects) => effects,
@@ -8547,6 +8735,10 @@ fn step_following(
             return Err(StepFailed::Refused(refused));
         }
     };
+    // The round ended, so its application is no longer asked for.
+    if let Some(run) = ended {
+        held.rounds_applied.remove(&run);
+    }
     let grew = held.work.tick() != before;
     if grew {
         // A line answers in its return. Its accepted run is the author of the message
@@ -8575,8 +8767,9 @@ fn stamp(work: &mut Work, before: Seq, acted: Option<&Acted>) {
     let Some(acted) = acted else {
         return;
     };
-    // The latest moment first: the step's, where it added one.
-    if let Some(moment) = work.moments.back().find(|moment| moment.from >= before) {
+    // The step's first moment, where it added one: the thing taken, which a round's report with another application
+    // than the one in force follows with a moment of the walk's. Read from the latest back, as moments are ordered.
+    if let Some(moment) = work.moments.back().take_while(|moment| moment.from >= before).last() {
         work.acted.insert(moment.from, acted.clone());
     }
 }
@@ -10434,6 +10627,8 @@ mod tests {
         let taken = Taken {
             at,
             launch: held.launch,
+            applied: held.applied,
+            round: None,
         };
         engine::handle(&held.flow, &mut held.work, taken, paused).expect("the pause is taken");
         held

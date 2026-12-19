@@ -758,6 +758,7 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
         from: Seq(1),
         at: START,
         launch: None,
+        applied: None,
     });
     kept.records.push_started(decide::Started {
         run,
@@ -906,6 +907,7 @@ async fn recovery_keeps_both_fork_charges_when_a_later_rounds_line_is_unreadable
         from: Seq(1),
         at: START,
         launch: None,
+        applied: None,
     });
     let run = RunId(1);
     let later = RunId(8);

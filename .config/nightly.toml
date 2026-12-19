@@ -148,6 +148,44 @@ paths = [
 ]
 rust = ["binary_id(=carry::all) & test(/^real::/)"]
 
+[group.settings-in-force]
+why = "The tests that start the real carriers, and all but one the real loop, on a real git repository, and put settings in force in them as the page's Save does. They catch what no smaller test sees: that after one step of the loop the page's cell, the carriers' settings, the driver's slots and the pages' times agree, with one key of every family changed together; that an added project is watched and its slots given and a removed one's tasks stop; that the task which keeps the database's copies is ended and another started as the plan changes; that the loop's own step, and not only the page's check, refuses settings that give the program of the account in use no table; what `prepare` makes for each change (nothing for a key taken in place, one project for an added or moved one); and, in the one test of the carriers alone, that putting settings in force starts git only in the repository of a project it adds, and refuses settings that leave a held declaration unusable. Each reader of a key has a test of its own; these hold that the parts are put in force together. An engine's start and one application cost 0.16 s and 0.29 s in two fast runs of 19 December 2026 (runs 50465785346 and 50465785873 of a trial that timed each step: the repository 13 and 20 ms, the flows read and compiled 35 and 61 ms, the carriers 50 and 97 ms, the store 10 and 18 ms, the loop 14 and 23 ms, one application 39 and 69 ms), so a test that starts one cannot take less than the limit for one test; each needs its own engine, because the account in use, the files of the copies and the repositories are given as it opens. `paths` holds the crates the engine and its page are made of, the flows, the store's tables, the declaration and what decides how they are built."
+paths = [
+  ".cargo/",
+  "Cargo.lock",
+  "Cargo.toml",
+  "crates/backup/",
+  "crates/carry/",
+  "crates/carry_base/",
+  "crates/claude/",
+  "crates/context/",
+  "crates/decide/",
+  "crates/driver/",
+  "crates/engine/",
+  "crates/flow/",
+  "crates/program/",
+  "crates/reading/",
+  "crates/repo_flows/",
+  "crates/service/",
+  "crates/store/",
+  "crates/test_support/",
+  "crates/third-party/",
+  "crates/web/",
+  "crates/wf-agents/",
+  "crates/work/",
+  "db/",
+  "flow/",
+  "rust-toolchain.toml",
+  "wf-agents.toml",
+]
+rust = [
+  "binary_id(=wf-agents::bin/wf-agents) & test(=running::tests::each_family_of_keys_is_put_in_force_in_the_running_engine_by_one_application)",
+  "binary_id(=wf-agents::bin/wf-agents) & test(=running::tests::settings_put_in_force_make_only_the_projects_that_are_new_or_moved)",
+  "binary_id(=wf-agents::bin/wf-agents) & test(=running::tests::settings_that_change_where_the_copies_go_end_the_task_that_kept_them_and_start_another)",
+  "binary_id(=wf-agents::bin/wf-agents) & test(=running::tests::the_loops_step_refuses_settings_that_give_no_table_to_the_program_of_the_account_in_use)",
+  "binary_id(=carry) & test(=refresh::tests::settings_put_in_force_judge_held_declarations_by_their_text_and_start_git_only_for_a_project_they_add)",
+]
+
 [group.command-line]
 why = "The tests of the engine through its command line: each starts `wf-agents run` on a data directory of its own, about 80 ms, and runs each command as a program of its own that asks the engine over HTTP, 7 to 50 ms a command and mostly 10 to 15 ms (fast run 50280527764, 18 December 2026). An item is added under a home of its own, six commands where the project has no root yet and three after, so a test that adds an item and says what a few commands do takes 0.2 to 0.5 s: 24 of the 61 tests of the module on main took more than 0.2 s on average. No test run in memory holds the commands' arguments, their words and what they ask of a running engine. `paths` holds the crates the program is built from, the flows, the store's tables, the declaration and what decides how they are built."
 paths = [

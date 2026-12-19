@@ -32,7 +32,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use flow::agents::capital;
 use serde::{Deserialize, Serialize};
-use service::{Handle, Levels, Projects};
+use service::{Handle, Standing, Swap};
 use store::{ItemNumber, ObservationChange, ObservationStatus, Observations, Refusal, Selection, tag_is_bad};
 
 use crate::fail;
@@ -42,13 +42,14 @@ struct Inner {
     handle: Handle,
     /// The store's file.
     store: Arc<PathBuf>,
-    levels: Arc<Levels>,
-    projects: Arc<Projects>,
+    /// The levels and the projects, which a request takes as it begins.
+    standing: Arc<Swap<Standing>>,
 }
 
 /// The routes of the observations, over the store's file and the engine's loop, which gives the time; the title of an
-/// observation is within the words these levels allow, and the projects are among these.
-pub fn router(handle: Handle, store: PathBuf, levels: Levels, projects: Projects) -> Router {
+/// observation is within the words the levels in the cell allow, and the projects are among those in it; the cell is
+/// replaced as settings are put in force while the engine runs, and a request takes it as it begins.
+pub fn router(handle: Handle, store: PathBuf, standing: Arc<Swap<Standing>>) -> Router {
     Router::new()
         .route("/api/v1/observations", get(all).post(add))
         .route("/api/v1/observations/changes", post(change))
@@ -56,8 +57,7 @@ pub fn router(handle: Handle, store: PathBuf, levels: Levels, projects: Projects
         .with_state(Inner {
             handle,
             store: Arc::new(store),
-            levels: Arc::new(levels),
-            projects: Arc::new(projects),
+            standing,
         })
 }
 
@@ -442,18 +442,18 @@ async fn add(State(inner): State<Inner>, body: Bytes) -> Response {
         if title.trim().is_empty() {
             return refused("The observation's title has no words: give it words or none".into());
         }
-        if let Err(why) = inner.levels.title_fits(title) {
+        if let Err(why) = inner.standing.get().levels.title_fits(title) {
             return refused(format!("The observation's title: {why}"));
         }
     }
     if let Some(tag) = new.tags.iter().find(|tag| tag_is_bad(tag)) {
         return refused(refusal_words(&Refusal::BadTag(tag.clone())));
     }
-    let project = match inner.projects.of_item(&new.project) {
+    let project = match inner.standing.get().projects.of_item(&new.project) {
         Ok(project) => project,
         Err(why) => return refused(format!("The observation's project: {why}")),
     };
-    let reported_by = match inner.projects.of_item(&new.reported_by) {
+    let reported_by = match inner.standing.get().projects.of_item(&new.reported_by) {
         Ok(project) => project,
         Err(why) => return refused(format!("The project that reported the observation: {why}")),
     };
@@ -500,7 +500,7 @@ async fn change(State(inner): State<Inner>, body: Bytes) -> Response {
     let mut unfit = Vec::new();
     for (at, change) in asked.changes.iter().enumerate() {
         if let ObservationChangeAsked::Title { title, .. } = change
-            && let Err(why) = inner.levels.title_fits(title)
+            && let Err(why) = inner.standing.get().levels.title_fits(title)
         {
             unfit.push(format!("change {}: the observation's title: {why}", at + 1));
         }

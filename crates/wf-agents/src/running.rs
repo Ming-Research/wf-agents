@@ -21,9 +21,10 @@ use std::sync::Arc;
 
 use carry::look::Account;
 use flow::{Compiled, Has, Source};
-use service::{Carriers, Levels, Projects, Script, Scripted, Service, SystemClock};
+use service::{Carriers, Levels, Projects, Script, Scripted, Service, Standing, Swap, SystemClock};
 use store::Store;
 
+use crate::applying::{self, Applying, Watching};
 use crate::carried;
 
 /// The file in the data directory whose lock says that an engine runs on it.
@@ -224,17 +225,22 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 })
             }),
         };
-        // What `wf-agents wait` goes by: the settings' table, or, for a script, which has no settings, what the
-        // settings take where the table is left out.
-        let (turn, queued, machine) = match &with {
-            Read::Script(_) => carry::Wait::default().ms(),
-            Read::Settings(settings, ..) => settings.wait.ms(),
-        };
-        let times = web::attention::Times { turn, queued, machine };
-        // The projects an item may be added to: the settings'; a script's one, named as its file is.
-        let projects = match &with {
-            Read::Script(_) => scripted.clone(),
-            Read::Settings(settings, ..) => Projects::new(settings.projects.keys().cloned()),
+        // What the pages read of the settings: the levels and the projects of the items, and the times `wf-agents wait`
+        // goes by (the settings' table, or, for a script, which has no settings, what the settings take where the table
+        // is left out), and the settings as the page shows them. Settings put in force while the engine runs replace them.
+        let (running, standing) = match &with {
+            Read::Script(_) => {
+                let (turn, queued, machine) = carry::Wait::default().ms();
+                let times = service::Times { turn, queued, machine };
+                (None, Standing::cell(levels.clone(), scripted.clone(), times))
+            }
+            Read::Settings(settings, ..) => match applying::Cells::of(settings, levels.clone()) {
+                Ok((json, standing)) => (Some(Swap::new(json)), Swap::new(standing)),
+                Err(why) => {
+                    engine_log::say!("{why}");
+                    return ExitCode::FAILURE;
+                }
+            },
         };
         // The checkout of the project whose repository holds the flows, for what the page shows an agent is sent,
         // its declaration (`wf-agents.toml`) and its files being read there; none where no project's does, as with a
@@ -252,27 +258,18 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             .map(|block| block.writes.must(driver::TEXT).to_string());
         // The copies of the database are kept where the real carriers are, as the settings say; a script keeps none.
         let mut copies: Option<Keeping> = None;
+        // What puts settings in force, where the carriers are the real ones.
+        let mut carrying: Option<Arc<carry::Carrying>> = None;
         // What the launch is kept with: the program, and the text of the settings where they were read.
         let launch = with.launch();
-        // The settings as the page shows them, beside those the engine runs with; a script has none.
-        let mut install: Option<web::settings::Install> = None;
+        // What the page's check of a text as the settings is made with, and what puts them in force: the carriers, once
+        // they are made; a script has none.
+        let mut setup: Option<Setup> = None;
         let (mut carriers, watches, readings): (Carriers, Vec<carry::ProjectWatch>, Vec<store::DeclarationReading>) =
             match with {
                 Read::Script(script) => (Scripted::new(script).carriers(&scripted), Vec::new(), Vec::new()),
                 Read::Settings(settings, beside, _) => {
-                    if let Some(file) = settings_file {
-                        let (kept_flows, kept_beside, kept_data) =
-                            (flows.clone(), (*beside).clone(), data.to_path_buf());
-                        let start: web::settings::StartCheck =
-                            Box::new(move |text| started_on(text, &kept_flows, &kept_beside, &kept_data));
-                        match installed(file, &settings, raised_lines(&flows), start) {
-                            Ok(made) => install = Some(made),
-                            Err(why) => {
-                                engine_log::say!("{why}");
-                                return ExitCode::FAILURE;
-                            }
-                        }
-                    }
+                    let judged = settings_file.map(|file| (file, flows.clone(), (*beside).clone()));
                     match keeping(data, settings.backup.as_ref(), settings.github_app.as_ref()) {
                         Ok(keeping) => copies = Some(keeping),
                         Err(why) => {
@@ -282,11 +279,13 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                     }
                     match carry::carry(*settings, crate::programs(), data, *beside, &flows) {
                         Ok(carried) => {
-                            // The page shows why a project is held where the carriers hold it.
-                            if let Some(install) = install.as_mut() {
-                                let shown = carried.shown.clone();
-                                install.declarations = Box::new(move || declarations_shown(shown.now()));
-                            }
+                            setup = judged.map(|(file, flows, beside)| Setup {
+                                file,
+                                flows,
+                                beside,
+                                shown: carried.shown.clone(),
+                            });
+                            carrying = Some(carried.carrying.clone());
                             (carried.carriers, carried.watches, carried.readings)
                         }
                         Err(why) => {
@@ -299,7 +298,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // A file of the tool that gives no bounds keeps the engine from starting.
         carriers.views = match look_tool {
             None => None,
-            Some(tool) => match web::look::Looking::new(tool, levels.clone(), carriers.account_programs.clone()) {
+            Some(tool) => match web::look::Looking::live(tool, standing.clone(), carriers.account_programs.clone()) {
                 Ok(looking) => Some(Arc::new(looking) as Arc<dyn service::Views>),
                 Err(why) => {
                     engine_log::say!("{why}");
@@ -308,9 +307,11 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             },
         };
         carriers.acting = acting;
+        // The lines of the flows whose rounds run above their item's level, which the page names.
+        let raised = raised_lines(&flows);
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
         // the files it reads.
-        let installed: Vec<(String, Arc<Compiled>)> = (flows.iter())
+        let compiled: Vec<(String, Arc<Compiled>)> = (flows.iter())
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         // The runs of each nightly workflow whose steps the store holds readings of: the watch reads the others.
@@ -351,54 +352,21 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         for reading in readings {
             service.handle().declaration_read(reading);
         }
-        // The watch of each project's main writes, through the loop, the block of main of each work of its items: the
-        // check before a merge then runs again when main has moved since it passed. A head it cannot read is said to the
-        // loop as well, which keeps it for the owner's page.
-        for carry::ProjectWatch {
-            project,
-            main,
-            watch,
-            line,
-            nightly,
-            refresh,
-        } in watches
-        {
-            let (handle, main_says) = (service.handle(), main_says.clone());
-            // The nightly workflows the project's declaration names are read beside main, and the loop is told which
-            // they are, so that what it kept of a workflow the declaration no longer names is not shown.
-            if let Some(nightly) = nightly {
-                handle.nightly_declared(&project, nightly.workflows.clone());
-                let (says, steps, lists) = (handle.clone(), handle.clone(), handle.clone());
-                // The steps the runs of the workflows that report them measured are kept and judged where there are such.
-                let kept: std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> = (kept_runs.iter())
-                    .filter(|((of, _), _)| *of == project)
-                    .map(|((_, workflow), runs)| (workflow.clone(), runs.clone()))
-                    .collect();
-                let listed: std::collections::BTreeMap<String, std::collections::BTreeSet<u64>> = (listed_runs.iter())
-                    .filter(|((of, _), _)| *of == project)
-                    .map(|((_, workflow), runs)| (workflow.clone(), runs.clone()))
-                    .collect();
-                tokio::spawn(nightly.run_reading(
-                    move |read| says.nightly(read),
-                    carry::Keeping::new(kept, move |run| steps.main_readings(run)),
-                    carry::Keeping::new(listed, move |list| lists.nightly_list(list)),
-                    starts.clone(),
-                ));
-            }
-            // The first-parent commits of main, with the pull requests each came in by, and the commits of main not by the
-            // installation's identity, are kept in memory for the owner's page: what the engine merged is told from what
-            // it did not by them.
-            let lines = handle.clone();
-            let named = project.clone();
-            tokio::spawn(line.run(move |read| lines.main_line(&named, read)));
-            // The project's declaration at each head is read again where it changed, in the order the heads come, and the
-            // carriers go on with it where the engine can use it; the loop keeps what was read.
-            carry::refresh::watching((&project, &main, main_says), (watch, &refresh), Arc::new(handle));
+        // The tasks that follow each project's main, which the settings put in force while the engine runs add to and take
+        // from as they add and take away projects.
+        let watching = Arc::new(Watching::new(
+            service.handle(),
+            main_says,
+            (kept_runs, listed_runs),
+            starts,
+        ));
+        for watched in watches {
+            watching.watch(watched);
         }
         // The page lays out what an agent is sent as a cell is entered, read from beside each flow, with the project's own
         // files as its checkout holds them. The flows are offered in the order they were given, each by the name the
         // engine keeps it under.
-        let offered = (dirs.iter().zip(installed))
+        let offered = (dirs.iter().zip(compiled))
             .map(|(dir, (name, installed))| {
                 let in_dir = dir.clone();
                 let mut offered =
@@ -412,12 +380,26 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         // One task keeps the copies, a step at a time, with the time the loop reads from its clock; an engine that
         // keeps none says so on the route of the copies.
         let handle = service.handle();
-        let about = copies.map(|keeping| {
-            let about = keeping.about();
-            keeping.run(handle.clone());
-            about
+        let about = copies.as_ref().map(|keeping| Swap::new(keeping.about()));
+        let applying = carrying.map(|carrying| {
+            let cells = applying::Cells {
+                running: running
+                    .clone()
+                    .expect("the settings of real carriers give a cell for them as JSON"),
+                standing: standing.clone(),
+                copies: about.clone(),
+            };
+            Arc::new(Applying::new(
+                carrying,
+                handle.clone(),
+                watching.clone(),
+                cells,
+                data.to_path_buf(),
+            ))
         });
-        let (levels_of_observations, projects_of_observations) = (levels.clone(), projects.clone());
+        if let (Some(keeping), Some(applying)) = (copies, &applying) {
+            applying.keep(keeping);
+        }
         // The talks between the owner and the architect are kept in the store's file, which the loop has opened, each
         // message with its item's work: they are read from the file through connections of their own.
         let talks = match web::talks::Talks::open(data.join(store::FILE)) {
@@ -441,14 +423,17 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             }
         };
         let read = (talks, overseer);
-        let router = web::with_works_and_copies(flows_shown, handle, levels, projects, times, read, about);
+        let router = web::with_works_live(flows_shown, handle, standing.clone(), read, about);
         // The observations are read, added to and changed through connections of their own to the store's file.
         let router = router.merge(web::observations::router(
             service.handle(),
             data.join(store::FILE),
-            levels_of_observations,
-            projects_of_observations,
+            standing.clone(),
         ));
+        let install = match (setup, running, applying) {
+            (Some(setup), Some(running), Some(applying)) => Some(installed(live(setup, applying), running, raised)),
+            _ => None,
+        };
         let router = match install {
             Some(install) => router.merge(web::settings::router(install, service.handle())),
             None => router,
@@ -622,20 +607,70 @@ async fn end_on_signals(mut signals: Signals, first: impl FnOnce(&'static str), 
     again(name, status);
 }
 
-/// The settings as the page shows them: their file, read as the engine reads it, beside those the engine runs with. The
-/// projects' declarations are given once the carriers have read them ([`declarations_shown`]).
+/// What the page's check of a text as the settings is made with, and what it shows beside them.
+struct Setup {
+    /// The settings' file.
+    file: PathBuf,
+    /// The flows the engine runs, which a text as the settings is checked against.
+    flows: Vec<Compiled>,
+    /// What is written beside the flows.
+    beside: flow::agents::Agents,
+    /// Each project's declaration as the carriers go on with it, or why the project is held.
+    shown: Arc<carry::refresh::Shown>,
+}
+
+/// What the page's judgment of a text as the settings, and its putting the text in force, are made of, once the carriers
+/// are made.
+fn live(
+    setup: Setup,
+    applying: Arc<Applying>,
+) -> (
+    PathBuf,
+    web::settings::StartCheck,
+    web::settings::Apply,
+    web::settings::ShownDeclarations,
+) {
+    let Setup {
+        file,
+        flows,
+        beside,
+        shown,
+    } = setup;
+    let (carrying, data) = (applying.carrying().clone(), applying.data().to_path_buf());
+    let start: web::settings::StartCheck = Box::new(move |text, judging| {
+        let unusable = |settings: &carry::Settings| carrying.unusable_under(settings);
+        started_on(
+            text,
+            (&flows, &beside, &data),
+            (&carrying.settings(), &unusable),
+            judging,
+        )
+    });
+    let apply: web::settings::Apply = Box::new(move |text| {
+        let applying = applying.clone();
+        Box::pin(async move { applying.apply(text).await })
+    });
+    (file, start, apply, Box::new(move || declarations_shown(shown.now())))
+}
+
+/// The settings as the page shows them: their file, read as the engine reads it, beside those the engine runs with, which
+/// putting settings in force replaces. The projects' declarations are those the carriers hold ([`declarations_shown`]).
 ///
 /// What the page may change of them is the engine's own table of keys ([`key_facts`]). What the engine would find wrong
-/// as it starts on a text as its settings is checked by [`started_on`], with the flows and the files beside them that
-/// the engine runs on.
+/// as it starts on a text as its settings, and what keeps it from putting it in force as it runs, is checked by
+/// [`started_on`], with the flows and the files beside them that the engine runs on; a text is put in force by
+/// [`Applying::apply`].
 fn installed(
-    file: PathBuf,
-    settings: &carry::Settings,
+    (file, start, apply, declarations): (
+        PathBuf,
+        web::settings::StartCheck,
+        web::settings::Apply,
+        web::settings::ShownDeclarations,
+    ),
+    running: Arc<Swap<serde_json::Value>>,
     raised: Vec<web::settings::RaisedLine>,
-    start: web::settings::StartCheck,
-) -> Result<web::settings::Install, String> {
-    let running = serde_json::to_value(settings).map_err(|e| format!("the settings cannot be shown: {e}"))?;
-    Ok(web::settings::Install {
+) -> web::settings::Install {
+    web::settings::Install {
         file,
         read: Box::new(|text| {
             let settings = carry::Settings::read(text, &crate::programs())?;
@@ -643,7 +678,7 @@ fn installed(
             serde_json::to_value(&settings).map_err(|e| e.to_string())
         }),
         running,
-        declarations: Box::new(BTreeMap::new),
+        declarations,
         git: Box::new(carry::git::blocking_settings),
         programs: (crate::programs().programs())
             .map(|program| web::settings::Registered {
@@ -657,7 +692,8 @@ fn installed(
         raised,
         keys: key_facts(),
         start,
-    })
+        apply,
+    }
 }
 
 /// The lines of the flows whose rounds run above their item's level, each once by its name, in the order the flows are
@@ -676,10 +712,10 @@ fn raised_lines(flows: &[Compiled]) -> Vec<web::settings::RaisedLine> {
     raised
 }
 
-/// The keys of the settings the page changes, as the engine's table gives each: the shape of its value, what the engine
-/// takes where the file leaves it out, and when a change takes effect. The keys the file alone changes are not among them.
+/// The keys of the settings the page changes, as the engine's table gives each: the shape of its value and what the
+/// engine takes where the file leaves it out. The keys the file alone changes are not among them.
 fn key_facts() -> Vec<web::settings::KeyFacts> {
-    use carry::settings::{KeyDefault, Kind, Listed, Takes};
+    use carry::settings::{KeyDefault, Kind, Listed};
     use web::settings::{Change, Fallback};
     (carry::settings::page_keys().into_iter())
         .map(|key| web::settings::KeyFacts {
@@ -692,10 +728,6 @@ fn key_facts() -> Vec<web::settings::KeyFacts> {
                 Kind::Level => Change::Level,
                 Kind::Project => Change::Project,
                 Kind::Names => Change::Names,
-            },
-            takes: match key.takes {
-                Takes::AtOnce => web::settings::Takes::AtOnce,
-                Takes::AtStart => web::settings::Takes::AtStart,
             },
             default: match key.default {
                 KeyDefault::Value(value) => Fallback::of(&value),
@@ -716,26 +748,77 @@ fn key_facts() -> Vec<web::settings::KeyFacts> {
         .collect()
 }
 
-/// What the engine would find wrong as it starts on this text as its settings, and which projects it would hold: the
-/// checks of [`read`] that the settings bear on, run with the flows and the files beside them the engine runs on, the
-/// same functions and not copies of them.
+/// The judgment of settings that says, in words, each project the engine goes on with that cannot be used under them.
+type UnusableUnder<'a> = &'a dyn Fn(&carry::Settings) -> Vec<String>;
+
+/// What the engine would find wrong as it starts on this text as its settings, which projects it would hold, and what
+/// keeps the engine that runs from putting it in force: the checks of [`read`] that the settings bear on, run with the
+/// flows and the files beside them the engine runs on, the same functions and not copies of them; that the program of the
+/// account in use has a table in them; that they take nothing away from works that have not ended
+/// ([`carry::settings::takes_away`]); and that each project the engine goes on with can be used with them. The page's
+/// save and restart judge a text by it, and the loop's step puts settings in force by the same rule of what they take
+/// away.
 fn started_on(
     text: &str,
-    flows: &[Compiled],
-    beside: &flow::agents::Agents,
-    data: &Path,
+    (flows, beside, data): (&[Compiled], &flow::agents::Agents, &Path),
+    (running, unusable_under): (&carry::Settings, UnusableUnder<'_>),
+    judging: &web::settings::Judging,
 ) -> web::settings::StartReading {
     let programs = crate::programs();
     let reading = carry::settings::Settings::reading(text, &programs);
     let mut faults = reading.faults;
     let mut held = Vec::new();
+    let mut taken = None;
+    let mut unusable = Vec::new();
     if let Some(settings) = &reading.settings {
         let begun = start(settings, beside, flows);
         faults.extend(begun.faults);
         held = begun.held;
         faults.extend(carry::unmade(settings, &programs, data));
+        let kept = kept_by(running, settings, judging);
+        faults.extend(kept.no_table);
+        taken = kept.taken;
+        unusable = unusable_under(settings);
     }
-    web::settings::StartReading { faults, held }
+    web::settings::StartReading {
+        faults,
+        held,
+        taken,
+        unusable,
+    }
+}
+
+/// What keeps settings from being put in force in the engine that runs with `running`, given what it has under way.
+pub(crate) struct Kept {
+    /// Why no round would run under the account in use: the settings give no table of the program it was added for.
+    pub no_table: Option<String>,
+    /// What the settings take away from works that have not ended, in words, with those works.
+    pub taken: Option<String>,
+}
+
+/// What keeps `settings` from being put in force in the engine that runs with `running`: that no table is given of the
+/// program of the account in use, and what they take away from works that have not ended. The page's save and restart
+/// judge a text by it before they act, and the loop's step judges it again with what the loop holds at that moment.
+pub(crate) fn kept_by(running: &carry::Settings, settings: &carry::Settings, judging: &web::settings::Judging) -> Kept {
+    let no_table = (judging.in_use.as_ref())
+        .and_then(|in_use| account_without_table(&runnable(settings), &in_use.account, &in_use.program));
+    let takes = carry::settings::takes_away(running, settings, &judging.unfinished);
+    Kept {
+        no_table,
+        taken: (!takes.is_empty()).then(|| carry::settings::taken_words(&takes)),
+    }
+}
+
+/// Why no round would run under the account in use with settings that give these programs a table: where they give none
+/// of the program the account was added for.
+fn account_without_table(runnable: &[String], account: &str, program: &str) -> Option<String> {
+    (!runnable.iter().any(|name| name == program)).then(|| {
+        format!(
+            "agents.programs.{program}: the account in use, {account}, was added for {program}, which the settings give no \
+             table [agents.programs.{program}]: no round would run under it; write the table, or take another \
+             account as the one in use"
+        )
+    })
 }
 
 /// Why the carriers hold each project they hold, as the page is given it: a project whose declaration they go on with
@@ -752,14 +835,14 @@ const COPIES: &str = "backups";
 /// What keeps the copies of the store in the data directory, as the settings say: on the machine alone where they give
 /// no place off it, and else off it too. The two are different types of plan, since the place off the machine is a type
 /// parameter of the step.
-enum Keeping {
+pub(crate) enum Keeping {
     Local(backup::Plan<backup::Nowhere>, backup::Disk),
     Off(backup::Plan<carry::GhOffsite>, backup::Disk),
 }
 
 /// What keeps the copies, the place off the machine reached as the engine's GitHub App the settings name (`app`), with
 /// its own directory for `gh`'s configuration, apart from the host's.
-fn keeping(
+pub(crate) fn keeping(
     data: &Path,
     settings: Option<&carry::settings::Backup>,
     app: Option<&carry::settings::GitHubApp>,
@@ -796,7 +879,7 @@ fn keeping(
 
 impl Keeping {
     /// What the route of the copies is told of them.
-    fn about(&self) -> web::Copies {
+    pub(crate) fn about(&self) -> web::Copies {
         match self {
             Keeping::Local(plan, _) => web::Copies {
                 store: plan.store.clone(),
@@ -811,9 +894,10 @@ impl Keeping {
         }
     }
 
-    /// Starts the one task that keeps the copies. It takes the time from the loop, which alone reads the clock, and
-    /// tells the pages after each step that the copies may have changed.
-    fn run(self, handle: service::Handle) {
+    /// Starts the one task that keeps the copies, and gives the handle that ends it, as a change of where the copies go
+    /// does. It takes the time from the loop, which alone reads the clock, and tells the pages after each step that the
+    /// copies may have changed.
+    pub(crate) fn run(self, handle: service::Handle) -> tokio::task::AbortHandle {
         let asks = handle.clone();
         let now = move || {
             let handle = asks.clone();
@@ -824,9 +908,9 @@ impl Keeping {
             handle.copies_changed();
         };
         match self {
-            Keeping::Local(plan, ground) => tokio::spawn(backup::keep(plan, ground, now, said)),
-            Keeping::Off(plan, ground) => tokio::spawn(backup::keep(plan, ground, now, said)),
-        };
+            Keeping::Local(plan, ground) => tokio::spawn(backup::keep(plan, ground, now, said)).abort_handle(),
+            Keeping::Off(plan, ground) => tokio::spawn(backup::keep(plan, ground, now, said)).abort_handle(),
+        }
     }
 }
 
@@ -1011,14 +1095,9 @@ fn checking_in(data: &Path, flows: &Flows, settings: &Path, account: Option<&str
                     "agents: the account in use is {}, added for the program {}, which the rounds run with",
                     account.name, account.program
                 ));
-                if !runnable.contains(&account.program) {
-                    checked.wrong.push(format!(
-                        "agents.programs.{0}: the account in use, {1}, was added for {0}, which the settings give no \
-                         table [agents.programs.{0}]: no round would run under it; write the table, or take another \
-                         account as the one in use",
-                        account.program, account.name
-                    ));
-                }
+                checked
+                    .wrong
+                    .extend(account_without_table(&runnable, &account.name, &account.program));
                 Account::Named(account)
             }
             Ok(None) => Account::NoneInUse,
@@ -1550,7 +1629,22 @@ mod tests {
 
     /// A check of the settings that finds nothing wrong: the tests that read the page's settings are of what it reads.
     fn no_start_check() -> web::settings::StartCheck {
-        Box::new(|_| web::settings::StartReading::default())
+        Box::new(|_, _| web::settings::StartReading::default())
+    }
+
+    /// Puts nothing in force: the tests that read the page's settings are of what it reads.
+    fn no_apply() -> web::settings::Apply {
+        Box::new(|_| Box::pin(async { Err("the test puts nothing in force".to_string()) }))
+    }
+
+    /// The page's settings as these tests give them: the file, and the settings it holds as the engine runs with them.
+    fn page_install(file: PathBuf, settings: &carry::Settings) -> web::settings::Install {
+        let running = Swap::new(serde_json::to_value(settings).expect("the settings are shown"));
+        installed(
+            (file, no_start_check(), no_apply(), Box::new(BTreeMap::new)),
+            running,
+            Vec::new(),
+        )
     }
 
     #[test]
@@ -2503,7 +2597,17 @@ mod tests {
         let beside =
             beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
         let flows = [engineer()];
-        let found = started_on(&text, &flows, &beside, dir.path());
+        let running = carry::Settings::read(&text, &crate::programs()).expect("the sample reads");
+        let nothing = |_: &carry::Settings| Vec::new();
+        let judged = |text: &str| {
+            started_on(
+                text,
+                (&flows, &beside, dir.path()),
+                (&running, &nothing),
+                &web::settings::Judging::default(),
+            )
+        };
+        let found = judged(&text);
         assert_eq!((found.faults, found.held), (Vec::<String>::new(), Vec::<String>::new()));
         let on_github = format!(
             "{text}\n[projects.example.github]\nrepository = \"owner/name\"\n\n[github_app]\napp_id = 1\n\
@@ -2514,7 +2618,7 @@ mod tests {
             carry::Settings::read(&on_github, &crate::programs()).is_ok(),
             "the reader of the settings alone takes a key that cannot be read"
         );
-        let found = started_on(&on_github, &flows, &beside, dir.path());
+        let found = judged(&on_github);
         assert!(
             found
                 .faults
@@ -2523,8 +2627,575 @@ mod tests {
             "{:?}",
             found.faults
         );
-        let found = started_on("[owner]\n", &flows, &beside, dir.path());
+        let found = judged("[owner]\n");
         assert!(!found.faults.is_empty() && found.held.is_empty(), "{found:?}");
+    }
+
+    /// What the page's judgment of a text needs, made once for a test that judges several: a repository whose main holds the
+    /// files the sample's declaration names, the files beside the engineer's flow and that flow.
+    struct Rig {
+        dir: tempfile::TempDir,
+        repo: PathBuf,
+        beside: flow::agents::Agents,
+        flows: [Compiled; 1],
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let dir = tempfile::tempdir().expect("a directory");
+            let repo = dir.path().join("repo");
+            repository(&repo, Some(&declaration()));
+            let beside =
+                beside(&[flows().join("engineer")], &[], &mut Parsed::default()).expect("the files beside the flows");
+            Rig {
+                dir,
+                repo,
+                beside,
+                flows: [engineer()],
+            }
+        }
+
+        /// The page's judgment of `text` as the settings of an engine that runs on the sample, with these works not ended
+        /// and this account in use.
+        fn judged_with(
+            &self,
+            text: &str,
+            unfinished: Vec<service::WorkUse>,
+            in_use: Option<(&str, &str)>,
+        ) -> web::settings::StartReading {
+            self.judged_against(SAMPLE, text, unfinished, in_use)
+        }
+
+        /// The page's judgment of `text` as the settings of an engine that runs on the settings `running` gives.
+        fn judged_against(
+            &self,
+            running: &str,
+            text: &str,
+            unfinished: Vec<service::WorkUse>,
+            in_use: Option<(&str, &str)>,
+        ) -> web::settings::StartReading {
+            let at_repo = |text: &str| text.replace("/path/to/the/repository", &self.repo.display().to_string());
+            let running = carry::Settings::read(&at_repo(running), &crate::programs()).expect("the sample reads");
+            let nothing = |_: &carry::Settings| Vec::new();
+            started_on(
+                &at_repo(text),
+                (&self.flows, &self.beside, self.dir.path()),
+                (&running, &nothing),
+                &web::settings::Judging {
+                    in_use: in_use.map(|(account, program)| web::settings::InUse {
+                        account: account.to_string(),
+                        program: program.to_string(),
+                    }),
+                    unfinished,
+                },
+            )
+        }
+    }
+
+    /// A work that has not ended, of an item of the sample's project at this level, pinned to an account where one is given.
+    fn work_of(number: u64, level: &str, pin: Option<(&str, &str)>) -> service::WorkUse {
+        service::WorkUse {
+            work: store::WorkNumber(number),
+            item: store::ItemNumber(number),
+            project: Some("example".to_string()),
+            level: Some(level.to_string()),
+            pin: pin.map(|(account, program)| store::Pin {
+                account: account.to_string(),
+                program: program.to_string(),
+            }),
+        }
+    }
+
+    // Settings that give the program of the account in use no table are refused, whether or not any work has not ended:
+    // the page refuses the save before it writes, the restart and the engine's step the same. Here the account in use was
+    // added for `codex`, and the sample gives `claude` alone a table. Fails where the judgment looks at the works first,
+    // or leaves this to the command `settings check`, so that a save may take the table away.
+    #[test]
+    fn settings_that_give_no_table_to_the_program_of_the_account_in_use_are_refused_whatever_works_there_are() {
+        let rig = Rig::new();
+        for unfinished in [Vec::new(), vec![work_of(1, "1", None)]] {
+            let found = rig.judged_with(SAMPLE, unfinished.clone(), Some(("main", "codex")));
+            assert!(
+                found
+                    .faults
+                    .iter()
+                    .any(|fault| fault.contains("the account in use, main, was added for codex")),
+                "{unfinished:?}: {:?}",
+                found.faults
+            );
+        }
+        let found = rig.judged_with(SAMPLE, Vec::new(), Some(("main", "claude")));
+        assert_eq!(
+            found.faults,
+            Vec::<String>::new(),
+            "settings that keep the table are not refused"
+        );
+        let found = rig.judged_with(SAMPLE, Vec::new(), None);
+        assert_eq!(
+            found.faults,
+            Vec::<String>::new(),
+            "with no account in use there is none to refuse for"
+        );
+    }
+
+    /// The sample's settings with a table of the program `codex` beside `claude`'s.
+    fn sample_with_codex() -> String {
+        format!(
+            "{SAMPLE}\n[agents.programs.codex]\ncommand = \"codex\"\n\n[agents.programs.codex.models]\n\
+             1 = \"gpt-6-luna\"\n2 = \"gpt-6.1-terra\"\n3 = \"gpt-6.2-sol\"\n4 = \"gpt-6.2-astra\"\n{}",
+            ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]
+                .map(|model| format!(
+                    "\n[agents.programs.codex.prices.\"{model}\"]\ninput = 0.25\ncached = 0.025\noutput = 2.0\n"
+                ))
+                .concat()
+        )
+    }
+
+    // Settings that take away a level a work not ended stands at are refused with that work named, by the same judgment
+    // the save and the restart use; with no such work they are not. Fails where a level is taken away from a work that
+    // stands at it, or where the refusal is made with none.
+    #[test]
+    fn settings_that_take_away_a_level_a_work_not_ended_stands_at_are_refused_with_the_work() {
+        let without_level = SAMPLE
+            .replace(
+                "[agents.levels.1]\n# new_session_at = 200000\ndesc = \"Easy work: small and clear, with little to work out\"\n\n",
+                "",
+            )
+            .replace("1 = \"claude-haiku-5-5\"\n", "")
+            .replace("1 = 500000\n", "");
+        assert!(
+            carry::Settings::read(&without_level, &crate::programs()).is_ok(),
+            "the reader of the settings alone takes a file without level 1"
+        );
+        let rig = Rig::new();
+        let found = rig.judged_with(&without_level, vec![work_of(7, "1", None)], None);
+        let taken = found.taken.expect("a work stands at the level taken away");
+        assert!(taken.contains("the level 1") && taken.contains("(W7)"), "{taken}");
+        let found = rig.judged_with(&without_level, vec![work_of(7, "3", None)], None);
+        assert_eq!(found.taken, None, "no work stands at level 1");
+        let found = rig.judged_with(&without_level, Vec::new(), None);
+        assert_eq!(found.taken, None, "no work has not ended");
+    }
+
+    // Settings that lower the highest level an item may be at below the level of a work not ended are refused with that
+    // work named, and a work at or below it is not named. Fails where only the levels the settings list are looked at.
+    #[test]
+    fn settings_that_lower_the_highest_level_an_item_may_be_at_below_a_work_not_ended_are_refused_with_the_work() {
+        let lowered = SAMPLE
+            .replace("highest_level = \"3\"", "highest_level = \"2\"")
+            .replace("root_level = \"3\"", "root_level = \"2\"");
+        let found = Rig::new().judged_with(&lowered, vec![work_of(7, "3", None), work_of(8, "2", None)], None);
+        let taken = found
+            .taken
+            .expect("a work stands above the highest level an item may be at");
+        assert!(
+            taken.contains("the level 3")
+                && taken.contains("the highest level an item may be at")
+                && taken.contains("(W7)"),
+            "{taken}"
+        );
+        assert!(!taken.contains("(W8)"), "{taken}");
+    }
+
+    // Settings that take away the table of the program a work not ended's item is pinned to are refused with that work
+    // named; with no work pinned to it, or the table kept, they are not. Fails where the table is taken away from a work
+    // pinned to its program, or where the refusal is made with none.
+    #[test]
+    fn settings_that_take_away_the_table_of_the_program_a_work_not_ended_is_pinned_to_are_refused_with_the_work() {
+        // An engine that runs with a table of `codex` beside `claude`'s is given settings that leave it out.
+        let with_codex = sample_with_codex();
+        assert!(
+            carry::Settings::read(&with_codex, &crate::programs()).is_ok(),
+            "the settings with a table of codex read"
+        );
+        let rig = Rig::new();
+        let pinned = vec![work_of(9, "1", Some(("home", "codex")))];
+        let found = rig.judged_against(&with_codex, SAMPLE, pinned, None);
+        let taken = found.taken.expect("a work is pinned to an account of the program");
+        assert!(
+            taken.contains("the table of the program codex") && taken.contains("(W9)"),
+            "{taken}"
+        );
+        let found = rig.judged_against(&with_codex, SAMPLE, vec![work_of(9, "1", None)], None);
+        assert_eq!(found.taken, None, "no work is pinned to the program");
+        let found = rig.judged_against(
+            &with_codex,
+            &with_codex,
+            vec![work_of(9, "1", Some(("home", "codex")))],
+            None,
+        );
+        assert_eq!(found.taken, None, "the table is still there");
+    }
+
+    /// An engine that runs on these settings, with a data directory under `dir`: the loop with the real carriers, the
+    /// watch of each project, and what puts settings in force in it. An account for this program is added and taken as
+    /// the one in use where a program is given.
+    struct Engine {
+        handle: service::Handle,
+        watching: Arc<applying::Watching>,
+        applying: Applying,
+        /// The settings as the page shows the engine running with them.
+        running: Arc<Swap<serde_json::Value>>,
+        /// What the route of the copies is told.
+        copies: Arc<Swap<web::Copies>>,
+        /// The levels, the projects and the times the pages read.
+        standing: Arc<Swap<service::Standing>>,
+    }
+
+    async fn engine_on(dir: &Path, base: &str, in_use: Option<&str>) -> Engine {
+        let programs = crate::programs();
+        let settings = carry::Settings::read(base, &programs).expect("the settings read");
+        let (dirs, compiled) = every_flow();
+        let beside = beside(&dirs, &compiled, &mut Parsed::default()).expect("the files beside the flows");
+        let data = dir.join("data");
+        std::fs::create_dir(&data).expect("a data directory");
+        let carried = carry::carry(settings.clone(), programs, &data, beside, &compiled).expect("carried");
+        let mut store = Store::open(data.join(store::FILE)).expect("the store opens");
+        if let Some(program) = in_use {
+            let record = |what, kind, program: Option<&str>| store::AccountRecord {
+                name: "home".to_string(),
+                what,
+                kind,
+                program: program.map(str::to_string),
+                at: work::Time(0),
+                taker: store::AccountTaker::Owner,
+                left_resets: None,
+                left_ceiling: None,
+            };
+            for kept in [
+                record(store::AccountAct::Added, Some(store::AccountKind::Token), Some(program)),
+                record(store::AccountAct::Taken, None, None),
+            ] {
+                store::Storage::keep_account(&mut store, &kept).expect("the account is kept");
+            }
+        }
+        let starts: Arc<dyn carry::Starts> =
+            Arc::new(store::NightlyStarts::open(data.join(store::FILE)).expect("starts"));
+        let (service, inbox) = Service::open(
+            Box::new(store),
+            compiled.clone(),
+            carried.carriers,
+            Arc::new(SystemClock),
+            driver::Launch::new("test", &["claude", "codex"]),
+        )
+        .expect("the loop opens");
+        let handle = service.handle();
+        tokio::spawn(service.run(inbox));
+        let watching = Arc::new(applying::Watching::new(
+            handle.clone(),
+            None,
+            (BTreeMap::new(), BTreeMap::new()),
+            starts,
+        ));
+        for watched in carried.watches {
+            watching.watch(watched);
+        }
+        let (shown, standing) = applying::Cells::of(&settings, settings.levels().expect("the levels")).expect("shown");
+        let copies = Swap::new(
+            keeping(&data, None, None)
+                .expect("the copies are kept on the machine")
+                .about(),
+        );
+        let cells = applying::Cells {
+            running: Swap::new(shown),
+            standing: Swap::new(standing),
+            copies: Some(copies.clone()),
+        };
+        let (running, standing) = (cells.running.clone(), cells.standing.clone());
+        let applying = Applying::new(
+            carried.carrying.clone(),
+            handle.clone(),
+            watching.clone(),
+            cells,
+            data.clone(),
+        );
+        Engine {
+            handle,
+            watching,
+            applying,
+            running,
+            copies,
+            standing,
+        }
+    }
+
+    // The loop judges settings again, with the account in use as the loop holds it, so that an account taken between the
+    // page's check and the step cannot be left with a program the settings give no table. Settings that give no table of
+    // the program of the account in use are refused through `Applying::apply` with the account said, nothing is put in
+    // force, and the same text with the table is put in force. Fails where the loop's step judges only the works.
+    #[tokio::test]
+    async fn the_loops_step_refuses_settings_that_give_no_table_to_the_program_of_the_account_in_use() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let repo = dir.path().join("repo");
+        repository(&repo, Some(&declaration()));
+        let at_repo = |text: &str| text.replace("/path/to/the/repository", &repo.display().to_string());
+        let (base, without) = (at_repo(&sample_with_codex()), at_repo(SAMPLE));
+        let engine = engine_on(dir.path(), &base, Some("codex")).await;
+        let before = engine.running.get();
+        let why = (engine.applying.apply(without).await).expect_err("no table of the program of the account in use");
+        assert!(why.contains("the account in use, home, was added for codex"), "{why}");
+        assert_eq!(
+            *engine.running.get(),
+            *before,
+            "the page still shows the settings that run"
+        );
+        assert!(
+            engine
+                .applying
+                .carrying()
+                .settings()
+                .agents
+                .programs
+                .contains_key("codex"),
+            "the carriers hold the settings that run"
+        );
+        let changed = base.replace("title_max = 20", "title_max = 21");
+        (engine.applying.apply(changed).await).expect("the settings that keep the table are put in force");
+        assert_eq!(engine.applying.carrying().settings().items.title_max, 21);
+    }
+
+    // The copies of the database are kept as the settings last say: putting in force settings that give another plan
+    // ends the task that kept them and starts one that keeps them as the new plan says, and the route of the copies is
+    // told. Fails where the old task goes on, where none is started, or where the route is told the old plan.
+    #[tokio::test]
+    async fn settings_that_change_where_the_copies_go_end_the_task_that_kept_them_and_start_another() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let repo = dir.path().join("repo");
+        repository(&repo, Some(&declaration()));
+        let key = dir.path().join("app.pem");
+        std::fs::write(&key, "a key").expect("a key file");
+        let base = SAMPLE.replace("/path/to/the/repository", &repo.display().to_string());
+        let backed = |keep: usize| {
+            format!(
+                "{base}\n[github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"{}\"\n\n[backup]\n\
+                 repository = \"owner/copies\"\nkeep = {keep}\n",
+                key.display()
+            )
+        };
+        let engine = engine_on(dir.path(), &base, None).await;
+        let (told, ended) = (&engine.copies, || async {
+            for _ in 0..50 {
+                tokio::task::yield_now().await;
+            }
+        });
+        assert!(
+            engine.applying.kept().is_none(),
+            "none keeps them before settings that name a plan"
+        );
+        engine
+            .applying
+            .apply(backed(3))
+            .await
+            .expect("copies off the machine are named");
+        let first = engine.applying.kept().expect("a task keeps the copies");
+        assert_eq!((told.get().keep, told.get().off_machine), (3, true));
+        engine
+            .applying
+            .apply(backed(4))
+            .await
+            .expect("another number of copies is kept");
+        ended().await;
+        let second = engine.applying.kept().expect("a task keeps the copies");
+        assert!(first.is_finished(), "the task of the first plan ended");
+        assert!(!second.is_finished(), "the task of the second plan runs");
+        assert_eq!((told.get().keep, told.get().off_machine), (4, true));
+        engine
+            .applying
+            .apply(base.clone())
+            .await
+            .expect("the copies are kept on the machine alone again");
+        ended().await;
+        assert!(second.is_finished(), "the task of the second plan ended");
+        assert_eq!(
+            (told.get().keep, told.get().off_machine),
+            (carry::settings::KEEP, false)
+        );
+    }
+
+    // Settings put in force through the loop of an engine that runs, one key of each family together, are the settings
+    // the engine goes on with, the page shows the engine running what the file gives (no key of the file is listed as run
+    // with another value), and the driver holds the slots. Fails where a key is refused as the engine puts it in force,
+    // or the settings the carriers or the page hold are those before it, or the slots are not the file's.
+    #[tokio::test]
+    async fn each_family_of_keys_is_put_in_force_in_the_running_engine_by_one_application() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let repo = dir.path().join("repo");
+        repository(&repo, Some(&declaration()));
+        let base = SAMPLE.replace("/path/to/the/repository", &repo.display().to_string());
+        let programs = crate::programs();
+        let engine = engine_on(dir.path(), &base, None).await;
+        let changes = [
+            ("default_level = \"2\"", "default_level = \"1\""),
+            ("title_max = 20", "title_max = 21"),
+            ("children_warn = 10", "children_warn = 11"),
+            ("warm_minutes = 55", "warm_minutes = 30"),
+            ("2 = \"claude-sonnet-5-5\"", "2 = \"claude-opus-5-5\""),
+            ("turn_minutes = 30", "turn_minutes = 31"),
+            ("work_budget_usd = 5.0", "work_budget_usd = 6.0"),
+            ("language = \"Chinese\"", "language = \"English\""),
+            ("slots = 2", "slots = 3"),
+        ];
+        let mut text = base.clone();
+        for (from, to) in changes {
+            assert_eq!(text.matches(from).count(), 1, "the sample has {from} once");
+            text = text.replace(from, to);
+        }
+        (engine.applying.apply(text.clone()).await).unwrap_or_else(|why| panic!("{why}"));
+        let new = carry::Settings::read(&text, &programs).expect("the text reads");
+        let held = serde_json::to_value(&new).expect("shown");
+        assert_eq!(*engine.running.get(), held, "the page shows what the file gives as run");
+        assert_eq!(
+            serde_json::to_value(engine.applying.carrying().settings()).expect("shown"),
+            held,
+            "the carriers go on with the file's settings"
+        );
+        let standing = engine.standing.get();
+        let times = standing.times;
+        assert_eq!(
+            (times.turn, times.queued, times.machine),
+            new.wait.ms(),
+            "the times the pages read"
+        );
+        assert_eq!(standing.levels.default(), "1", "the level an item is added at");
+        let slots = engine
+            .handle
+            .read(|driver| driver.slots())
+            .await
+            .expect("the loop reads");
+        assert_eq!(slots["example"].slots, 3);
+        // A project added is watched from then on, and one taken out is watched no more: its tasks end.
+        let names = |watching: &applying::Watching| watching.watched().into_keys().collect::<Vec<_>>();
+        assert_eq!(names(&engine.watching), ["example"]);
+        let second = dir.path().join("second");
+        repository(&second, Some(&declaration()));
+        let with_second = format!(
+            "{text}\n[projects.second]\nrepo = \"{}\"\nmain = \"main\"\nslots = 1\n",
+            second.display()
+        );
+        engine.applying.apply(with_second).await.expect("a project is added");
+        assert_eq!(names(&engine.watching), ["example", "second"]);
+        assert_eq!(
+            engine
+                .handle
+                .read(|driver| driver.slots()["second"].slots)
+                .await
+                .expect("read"),
+            1
+        );
+        let tasks = engine.watching.watched()["second"].clone();
+        assert!(tasks.iter().any(|task| !task.is_finished()), "a task of it runs");
+        engine
+            .applying
+            .apply(text.clone())
+            .await
+            .expect("a project is taken out");
+        assert_eq!(names(&engine.watching), ["example"]);
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert!(tasks.iter().all(|task| task.is_finished()), "its tasks ended");
+    }
+
+    // Settings put in force while the engine runs make only what a project new to them or moved by them needs: a change
+    // of a project's slots, of the commits' identity or of the agents' environment reads no declaration and makes no
+    // project; a project the settings add is made with its declaration read once, and is given its watch; one whose
+    // repository is another is made again; one they take out is said removed, for its watch to end, and its slots go.
+    // Fails where a change that touches no repository makes a project (a start of git for each), where an added project
+    // is not carried or is read twice, or where a project taken out is not said.
+    #[tokio::test]
+    async fn settings_put_in_force_make_only_the_projects_that_are_new_or_moved() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let settings = settings(dir.path());
+        let (dirs, compiled) = every_flow();
+        let beside = beside(&dirs, &compiled, &mut Parsed::default()).expect("the files beside the flows");
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).expect("a data directory");
+        let carried =
+            carry::carry(settings.clone(), crate::programs(), &data, beside, &compiled).expect("the carriers are made");
+        let carrying = carried.carrying.clone();
+        let nothing = (Vec::<String>::new(), Vec::<String>::new());
+        let none = Vec::<String>::new();
+        let warm_after = |policy: Option<driver::Policy>| policy.expect("a policy").warm["claude"].after_ms;
+        let warm_before = warm_after(service::Rounds::policy(&*carried.carriers.agents));
+
+        let mut tuned = settings.clone();
+        let example = tuned.projects.get_mut("example").expect("the sample's project");
+        example.slots = example.slots.map(|slots| slots + 1);
+        tuned.commits.name = "Another".to_string();
+        tuned.agents.env.push("ANOTHER_VARIABLE".to_string());
+        tuned.items.children_warn -= 1;
+        tuned
+            .projects
+            .get_mut("example")
+            .expect("the sample's project")
+            .allowed_config = vec!["core.editor".to_string()];
+        tuned
+            .agents
+            .programs
+            .get_mut("claude")
+            .expect("a table of claude")
+            .warm_minutes = 30;
+        let prepared = carrying.prepare(tuned.clone()).expect("they can be put in force");
+        assert_eq!(prepared.projects(), nothing);
+        let (settled, changed) = carrying.commit(prepared);
+        assert_eq!(Some(settled.slots["example"]), tuned.projects["example"].slots);
+        assert_eq!(
+            settled.children,
+            Some(tuned.items.children()),
+            "what the loop holds of the open children"
+        );
+        assert!(
+            warm_after(settled.policy) < warm_before,
+            "what the driver holds of the keep-warm time"
+        );
+        assert!(
+            changed.added.is_empty() && changed.readings.is_empty(),
+            "no project was made"
+        );
+        assert_eq!(changed.removed, none);
+        assert_eq!(carrying.settings().commits.name, "Another");
+        // What the carriers of the project take of the settings put in force: the rounds take the project as the settings
+        // give it, with the identity and the allowed configuration the project's carriers share.
+        let rounds = carrying.project_of_rounds("example").expect("the project is carried");
+        assert_eq!(rounds.slots, tuned.projects["example"].slots);
+        assert_eq!(rounds.identity.get().name, "Another");
+        assert_eq!(*rounds.allowed.get(), ["core.editor".to_string()]);
+        assert_eq!(
+            carrying.local_environment_of("example"),
+            Some(vec!["ANOTHER_VARIABLE".to_string()])
+        );
+
+        with_project(&mut tuned, dir.path(), "second", Some(&declaration()), false);
+        tuned.engine.project = "second".to_string();
+        let prepared = carrying.prepare(tuned.clone()).expect("a project may be added");
+        assert_eq!(prepared.projects(), (vec!["second".to_string()], none.clone()));
+        let (settled, changed) = carrying.commit(prepared);
+        assert!(settled.slots.contains_key("second"));
+        assert_eq!(
+            settled.engine_project, "second",
+            "the project the engine's own observations are of"
+        );
+        assert_eq!(changed.added.len(), 1, "the project is given its watch");
+        assert_eq!(changed.readings.len(), 1, "its declaration was read once");
+        assert_eq!(changed.removed, none);
+
+        let moved = dir.path().join("moved");
+        repository(&moved, Some(&declaration()));
+        let mut elsewhere = tuned.clone();
+        elsewhere.projects.get_mut("second").expect("the added project").repo = moved;
+        let prepared = carrying.prepare(elsewhere.clone()).expect("a project may move");
+        assert_eq!(prepared.projects(), (vec!["second".to_string()], none.clone()));
+        carrying.commit(prepared);
+
+        let mut without = elsewhere.clone();
+        without.projects.remove("second");
+        without.engine.project = settings.engine.project.clone();
+        let prepared = carrying.prepare(without).expect("a project may be taken out");
+        assert_eq!(prepared.projects(), nothing);
+        let (settled, changed) = carrying.commit(prepared);
+        assert_eq!(changed.removed, ["second".to_string()]);
+        assert!(!settled.slots.contains_key("second"));
+        assert!(!carrying.settings().projects.contains_key("second"));
     }
 
     // A project whose declaration cannot be used is held, and every one is said at once with its project's key and why,
@@ -2992,12 +3663,12 @@ mod tests {
     fn the_page_reads_the_settings_as_the_engine_reads_them() {
         let sample = include_str!("../../carry/install.sample.toml");
         let settings = carry::Settings::read(sample, &crate::programs()).expect("the sample reads");
-        let install =
-            installed(PathBuf::from("install.toml"), &settings, Vec::new(), no_start_check()).expect("it is made");
-        assert_eq!((install.read)(sample), Ok(install.running.clone()));
-        assert_eq!(install.running["projects"]["example"]["slots"], 2);
+        let install = page_install(PathBuf::from("install.toml"), &settings);
+        let running = install.running.get();
+        assert_eq!((install.read)(sample), Ok((*running).clone()));
+        assert_eq!(running["projects"]["example"]["slots"], 2);
         assert_eq!(
-            install.running["agents"]["subagents"]["most"], 3,
+            running["agents"]["subagents"]["most"], 3,
             "a key left out at its default"
         );
         let misspelt = sample.replace("slots = 2", "slots = 2\nslot = 3");
@@ -3025,8 +3696,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, sample).unwrap();
-        let install = installed(file, &settings, Vec::new(), no_start_check()).expect("it is made");
-        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
+        let install = page_install(file, &settings);
+        let page = web::settings::page_of(&install).expect("it is shown");
         let known = crate::programs();
         let facts: Vec<Facts> = (page.programs.iter())
             .map(|p| (p.name.clone(), p.priced, p.compact_range, p.logins))
@@ -3123,7 +3794,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a directory");
         let file = dir.path().join("install.toml");
         std::fs::write(&file, &sample).unwrap();
-        let install = installed(file.clone(), &settings, Vec::new(), no_start_check()).expect("it is made");
+        let install = page_install(file.clone(), &settings);
         let differ = |page: &web::settings::SettingsPage| -> Vec<String> {
             let projects = page.projects.iter().flat_map(|p| p.tables.iter());
             (page.tables.iter().chain(projects))
@@ -3134,11 +3805,11 @@ mod tests {
                 })
                 .collect()
         };
-        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
+        let page = web::settings::page_of(&install).expect("it is shown");
         assert_eq!(page.unreadable, None);
         assert_eq!(differ(&page), Vec::<String>::new());
         std::fs::write(&file, sample.replace("slots = 2", "slots = 3")).unwrap();
-        let page = web::settings::page_of(&install, &settings.slots()).expect("it is shown");
+        let page = web::settings::page_of(&install).expect("it is shown");
         assert_eq!(differ(&page), ["projects.example.slots runs with 2"]);
     }
 }

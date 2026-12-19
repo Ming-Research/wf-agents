@@ -140,7 +140,6 @@ use crate::cli::{self, Calls, InSession, Words};
 use crate::commit_lines::{self, Whose};
 use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
-use crate::live::Swap;
 use crate::permissions::{self, Permissions, Told as _};
 use crate::process::{self, Ran};
 use crate::programs::{Git, Purpose};
@@ -150,6 +149,7 @@ use crate::{
     tests_only, tools,
 };
 use program::{Begin, NoReturnKind, Program, Registry, RoundStart};
+use service::Swap;
 
 /// What is written beside the flows, which every flow shares: the words the agents are sent, and the definitions the
 /// form of a return is made of.
@@ -173,7 +173,9 @@ struct Using {
 }
 
 struct Inner {
-    settings: Settings,
+    /// The settings in force, which a use takes as it begins and keeps to its end: a change of the settings put in force
+    /// while the engine runs replaces them whole ([`Agents::put_in_force`]).
+    settings: Arc<Swap<Settings>>,
     /// The agents' programs the engine's binary registers, by which each try is read and each round, fork and ping is
     /// run, with the program of the account it runs under.
     programs: Programs,
@@ -182,8 +184,9 @@ struct Inner {
     /// The temporary directory the agents' program is let read, which holds the whole of each cut result a round is
     /// given ([`tools::files_dir`]): the machine's, or a test's own.
     temp: PathBuf,
-    /// Each project's, by its name, for the rounds of the works of its items.
-    projects: BTreeMap<String, Result<Of, String>>,
+    /// Each project's, by its name, for the rounds of the works of its items: a project added while the engine runs is
+    /// put in, one taken away is taken out ([`Agents::put_in_force`]).
+    projects: Arc<Swap<crate::projects::Table<Of>>>,
     /// What is said of a result of the agents' program that cannot be read, in the words beside the flows: the same for
     /// every project, which a declaration does not change.
     program: flow::agents::ProgramWords,
@@ -378,15 +381,16 @@ impl std::ops::Deref for Frozen {
 
 /// What the rounds of the works of a project's items are run with.
 pub struct Of {
-    /// The project's settings.
-    project: Project,
+    /// The project's settings as they are now, which a change of the settings replaces.
+    project: Arc<Swap<Project>>,
     /// What is written beside the flows, which the form and the system prompts are made from.
     beside: Arc<Beside>,
     /// What the project's declaration gives the rounds, which a refresh of the declaration replaces.
     declared: Arc<Swap<OfDeclaration>>,
     /// The reference that holds the head of the project's main as its host last gave it, which a run that takes main
-    /// in takes in.
-    main: String,
+    /// in takes in. It is asked of the host each time, so that a name the settings give the clone for the repository on
+    /// GitHub, which the host takes in place, is the name the rounds use.
+    main: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
 impl Of {
@@ -398,8 +402,20 @@ impl Of {
         Of::sharing(project, beside, declared, main)
     }
 
-    /// As [`Of::new`], reading the declaration from a cell the project's refresh of its declaration replaces.
+    /// As [`Of::new`], reading the declaration from a cell the project's refresh of the declaration replaces, and
+    /// holding the reference of main as it was given.
     pub fn sharing(project: Project, beside: Beside, declared: Arc<Swap<OfDeclaration>>, main: String) -> Of {
+        Of::following(Swap::new(project), beside, declared, Arc::new(move || main.clone()))
+    }
+
+    /// As [`Of::sharing`], reading the project from a cell the settings put in force replace, and the reference of main
+    /// from what the host says it is now.
+    pub fn following(
+        project: Arc<Swap<Project>>,
+        beside: Beside,
+        declared: Arc<Swap<OfDeclaration>>,
+        main: Arc<dyn Fn() -> String + Send + Sync>,
+    ) -> Of {
         Of {
             project,
             beside: Arc::new(beside),
@@ -408,14 +424,25 @@ impl Of {
         }
     }
 
+    /// The project's settings as they are now.
+    pub(crate) fn project(&self) -> Arc<Project> {
+        self.project.get()
+    }
+
+    /// The reference that holds main's head as the host last gave it, under the name of the clone's remote as it is now.
+    pub(crate) fn main(&self) -> String {
+        (self.main)()
+    }
+
     /// These rounds' project as it is now, with the reading of its declaration that is current held: what a round takes
     /// as it begins, so that it is run from its start to its end with one reading, whatever a refresh gives after.
     pub(crate) fn frozen(&self) -> Frozen {
+        let main = self.main();
         Frozen(Of {
-            project: self.project.clone(),
+            project: Swap::pinned(self.project()),
             beside: self.beside.clone(),
             declared: Swap::pinned(self.declared()),
-            main: self.main.clone(),
+            main: Arc::new(move || main.clone()),
         })
     }
 
@@ -524,7 +551,7 @@ impl Agents {
         let program = (projects.values().find_map(|of| of.as_ref().ok())).map(|of| of.beside.cost.program.clone());
         Agents {
             inner: Arc::new(Inner {
-                settings,
+                settings: Swap::new(settings),
                 programs,
                 data,
                 installation,
@@ -532,7 +559,7 @@ impl Agents {
                 // default: the program's words are taken from any project that is carried, and where none is carried no
                 // round runs, so the empty words are never used.
                 program: program.unwrap_or_default(),
-                projects,
+                projects: Swap::new(shared(projects)),
                 held: Held::new(),
                 clock,
                 in_work: std::sync::Mutex::new(BTreeMap::new()),
@@ -541,6 +568,44 @@ impl Agents {
                 tokens,
             }),
         }
+    }
+}
+
+/// The projects' carriers as the agents hold them: each shared, so that a round holds its project's as it begins.
+fn shared(projects: BTreeMap<String, Result<Of, String>>) -> crate::projects::Table<Of> {
+    (projects.into_iter())
+        .map(|(name, of)| (name, of.map(Arc::new)))
+        .collect()
+}
+
+impl Agents {
+    /// Puts these settings in force: the agents' rounds, pings and forks that begin from now take what they give. A
+    /// round under way goes on with what it took as it began. The projects the settings name that are to be added
+    /// are given in `added`, each by its name, those no longer named in `removed`.
+    pub fn put_in_force(
+        &self,
+        settings: Settings,
+        added: BTreeMap<String, Result<Of, String>>,
+        removed: &BTreeSet<String>,
+    ) {
+        let mut projects = (*self.inner.projects.get()).clone();
+        projects.retain(|name, _| !removed.contains(name));
+        projects.extend(shared(added));
+        self.inner.projects.set(projects);
+        self.inner.settings.set(settings);
+    }
+
+    /// The settings in force now.
+    pub fn settings(&self) -> Arc<Settings> {
+        self.inner.settings.get()
+    }
+
+    /// The project as the rounds of its works take it now; none where no project of the name is carried.
+    pub(crate) fn project_of_rounds(&self, name: &str) -> Option<Arc<Project>> {
+        let projects = self.inner.projects.get();
+        let held = projects.get(name)?;
+        // default: a project carried with the error that kept its rounds from being set up has none; none says so.
+        held.as_ref().ok().map(|of| of.project())
     }
 }
 
@@ -554,7 +619,7 @@ impl Rounds for Agents {
         };
         (self.inner.said.lock().expect("the tellings' lock")).insert(key, Arc::default());
         let inner = self.inner.clone();
-        tokio::spawn(async move {
+        tokio::spawn(within_the_settings_in_force_now(inner.settings.clone(), async move {
             let carried = inner.carry(&round, &teller, &mut stop).await;
             // What the owner said that the round's hook gave it is said before the round's end, so that the round
             // consumes it and its session is not given it again.
@@ -602,7 +667,7 @@ impl Rounds for Agents {
                     None => {}
                 },
             }
-        });
+        }));
     }
 
     fn stop(&self, round: Round, reply: RoundReply) {
@@ -676,7 +741,7 @@ impl Rounds for Agents {
     }
 
     fn policy(&self) -> Option<Policy> {
-        let mut policy = self.inner.settings.policy(&self.inner.programs);
+        let mut policy = self.inner.settings.get().policy(&self.inner.programs);
         let inner = self.inner.clone();
         let changed = move |flow: &flow::Compiled, work, item: &store::Item, cell: &flow::CellSpec, session| {
             inner.changed(flow, work, item, cell, session)
@@ -718,12 +783,41 @@ impl Rounds for Agents {
     }
 }
 
+tokio::task_local! {
+    /// The settings an agents' round began with, which every read of the settings inside the round takes, so that settings
+    /// put in force while the round runs change nothing it reads.
+    static ROUND_SETTINGS: Arc<Settings>;
+}
+
+/// The work of a round, to be run as a task: its reads of the settings take those in force as this is called, which is
+/// as the round is given, and not as the task is first run.
+fn within_the_settings_in_force_now<F: std::future::Future>(
+    settings: Arc<Swap<Settings>>,
+    work: F,
+) -> tokio::task::futures::TaskLocalFuture<Arc<Settings>, F> {
+    ROUND_SETTINGS.scope(settings.get(), work)
+}
+
 impl Inner {
+    /// The settings a read takes: inside a round, those the round began with; elsewhere, those in force now.
+    fn settings_now(&self) -> Arc<Settings> {
+        ROUND_SETTINGS
+            .try_with(Arc::clone)
+            // default: a read outside a round, as a ping's or a fork's, takes the settings in force now.
+            .unwrap_or_else(|_| self.settings.get())
+    }
+
     fn observe_usage(&self, observations: &mut Vec<(Time, driver::Said)>, said: &driver::Said) {
         // default: without the clock there is no valid time for the observation.
         if let Ok(at) = self.clock.now() {
             observations.push((at, said.clone()));
         }
+    }
+
+    /// What the rounds of the works of this item's project are run with, as it stands now; or why the item has none:
+    /// the project is held, or the settings do not name it ([`crate::projects::of`]).
+    fn of(&self, item: &store::Item) -> Result<Arc<Of>, String> {
+        crate::projects::of(&self.projects.get(), item)
     }
 
     /// The agents' program of this name, which a call runs with, with its table of the settings: the program of the
@@ -732,7 +826,8 @@ impl Inner {
     fn using(&self, name: &str) -> Result<Using, String> {
         let program = (self.programs.registered().get(name).cloned())
             .ok_or_else(|| format!("the engine's binary registers no agents' program named {name}"))?;
-        let table = (self.settings.program_named(name))
+        let settings = self.settings_now();
+        let table = (settings.program_named(name))
             .ok_or_else(|| format!("agents.programs.{name}: the settings give the program no table"))?;
         Ok(Using {
             program,
@@ -776,7 +871,8 @@ impl Inner {
     /// none priced where the settings have no table of the program, its calls' cost then not known.
     fn given_prices(&self, program: &dyn Program) -> Option<BTreeMap<Priced, Prices>> {
         (!program.reports_cost()).then(|| {
-            (self.settings.agents.programs.get(program.name()).into_iter())
+            let settings = self.settings_now();
+            (settings.agents.programs.get(program.name()).into_iter())
                 .flat_map(|table| table.prices.iter())
                 .map(|(model, prices)| {
                     (
@@ -790,7 +886,7 @@ impl Inner {
 
     /// The command of each agents' program the settings name, every one of which an agent is refused.
     fn commands(&self) -> Vec<String> {
-        (self.settings.agents.programs.values())
+        (self.settings_now().agents.programs.values())
             .map(|program| program.command.clone())
             .collect()
     }
@@ -818,7 +914,7 @@ impl Inner {
         };
         // default: a line, project or worktree that does not exist gives "no" because the round then fails with the
         // reason in `carry`, as the doc says.
-        let Ok(of) = crate::projects::of(&self.projects, item) else {
+        let Ok(of) = self.of(item) else {
             return false;
         };
         let place = git::place(&self.data, &git::tag(&self.installation), work);
@@ -827,7 +923,7 @@ impl Inner {
         let Ok(dir) = git::worktree(&place) else {
             return false;
         };
-        let permissions = self.permissions(of, cell, &dir);
+        let permissions = self.permissions(&of, cell, &dir);
         let session = session::session(self.installation, work, line, number);
         system::changed(&self.data, session, |what| {
             of.begins_with(flow, cell, &permissions, &dir, what)
@@ -851,7 +947,7 @@ impl Inner {
         // program is known and none is needed: the round fails as a command line that cannot run, in the words beside
         // the flows that say no account is in use, nothing run.
         let Some(program) = program_of(round.account.as_ref()) else {
-            let of = crate::projects::of(&self.projects, &round.item)?.frozen();
+            let of = self.of(&round.item)?.frozen();
             return Ok(Carried::Failed(
                 of.beside.cost.check.no_account.clone(),
                 Failure::CannotRun,
@@ -873,7 +969,7 @@ impl Inner {
         };
         // The project of the work's item, whose repository and declaration the round is run with: the reading of the
         // declaration current as the round begins, which it keeps to its end.
-        let frozen = match crate::projects::of(&self.projects, &round.item) {
+        let frozen = match self.of(&round.item) {
             Ok(of) => of.frozen(),
             Err(why) => return failed_before(left, why),
         };
@@ -888,7 +984,7 @@ impl Inner {
             Some(left) => Begun::Left(Box::new(left)),
             None => {
                 let profile = account::profile(&self.data);
-                let on = self.settings.ran_on(
+                let on = self.settings_now().ran_on(
                     using.program.name(),
                     round.item.level.as_deref(),
                     &round.cell,
@@ -936,7 +1032,7 @@ impl Inner {
             false => (None, false),
         };
         let moved = match with_main == WithMain::Follows && anew {
-            true => match follows::follow(&of.project, &place, (flow, work, round.run)).await {
+            true => match follows::follow(&of.project(), &place, (flow, work, round.run)).await {
                 Ok(moved) => moved,
                 Err(why) => {
                     // No program has run: the round took nothing.
@@ -955,12 +1051,12 @@ impl Inner {
         // follows main has them where it was moved, the configuration refused just before the move.
         let read_with = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
-            main: of.main.clone(),
+            main: of.main(),
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
         let read_now = (main.is_some() && round.number == 1) || moved;
         if read_now
-            && let Err(why) = read_at_the_start(&of.project, &place, &mut looking, refused_now || moved, teller).await
+            && let Err(why) = read_at_the_start(&of.project(), &place, &mut looking, refused_now || moved, teller).await
         {
             // No program has run: the round took nothing.
             return Ok(Carried::Failed(
@@ -1043,7 +1139,8 @@ impl Inner {
                 // What changed in the branch's data, which git compares, from each earlier version to the latest: the
                 // files of the design tree, and the command that shows what the work itself changed; and the command
                 // that shows the whole change of the work's head.
-                let at = (&of.project, &place);
+                let project = of.project();
+                let at = (&*project, &place);
                 // What the round may be given, so that nothing is worked out below that neither entry reads.
                 let compared = branch::compared(flow);
                 let needs = context::needs(flow, work, round.run, round.number, &compared);
@@ -1147,8 +1244,8 @@ impl Inner {
                         &credential,
                         &commit_lines::environment(
                             &self.data,
-                            &of.project.commits,
-                            &of.project.identity,
+                            &of.project().commits,
+                            &of.project().identity.get(),
                             Whose {
                                 item: round.item.number,
                                 work: round.work,
@@ -1332,7 +1429,7 @@ impl Inner {
         // ([`kept_start`]), never the latest version of the head the records keep. While another cell that may change
         // the work waits for the results of its calls, the branch is read by none of the round's ends: what it holds is
         // that cell's, handed in by the run entered for its results.
-        let committed = read_at_the_end(&of.project, &place, &mut looking, round.cell.reads_only, teller).await;
+        let committed = read_at_the_end(&of.project(), &place, &mut looking, round.cell.reads_only, teller).await;
         let had_result = stream.has_result();
         let read = stream.read(&of.beside.cost.program).map(|mut read| {
             read.spent.compactions = compactions;
@@ -1489,7 +1586,7 @@ impl Inner {
             .args(&start.args)
             .env_clear()
             .envs(cli::environment(
-                &self.settings.agents,
+                &self.settings_now().agents,
                 using.program.as_ref(),
                 &self.data,
                 crate::programs::engine().iter().cloned(),
@@ -1504,9 +1601,9 @@ impl Inner {
 
     /// Rounds and pings defer compaction only where the line and the level both opt into a fresh session.
     fn compact_at(&self, program: &dyn Program, anew_at_limit: bool, level: &str) -> Result<Option<u64>, String> {
+        let settings = self.settings_now();
         if anew_at_limit
-            && self
-                .settings
+            && settings
                 .agents
                 .levels
                 .get(level)
@@ -1514,7 +1611,7 @@ impl Inner {
         {
             return Ok(program.deferred_compaction());
         }
-        self.settings.compact_at(program.name(), level)
+        settings.compact_at(program.name(), level)
     }
 
     /// The id the program in use knows the session of this number of the line by: where the engine names sessions, the
@@ -1562,7 +1659,7 @@ impl Inner {
             item: round.item.number,
             work: round.work,
         };
-        let caught = catch_up::take_in(&of.project, place, &of.main, round.run, whose).await;
+        let caught = catch_up::take_in(&of.project(), place, &of.main(), round.run, whose).await;
         // The round is told only that main was not taken in; why is for whoever runs the engine.
         let refused_now = match &caught.outcome {
             catch_up::Outcome::Failed { why } => {
@@ -1602,7 +1699,7 @@ impl Inner {
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
         // default: a work whose project the settings no longer have has no words of its project, and what needs them
         // says nothing.
-        let of = crate::projects::of(&self.projects, &round.item).ok();
+        let of = self.of(&round.item).ok();
         // What the try ran on, as the records say it began on it or else as the try kept it, and the account it ran
         // under; and what its message filled, which the records lack where the process of the engine that began it
         // ended before it recorded it.
@@ -1617,7 +1714,7 @@ impl Inner {
         let on = ran_on.cloned().or_else(|| {
             // default: a round under no account runs with no program and has no `on`.
             let program = program_of(round.account.as_ref())?;
-            (self.settings)
+            (self.settings_now())
                 .ran_on(
                     program,
                     round.item.level.as_deref(),
@@ -1847,7 +1944,7 @@ impl Inner {
             Ok(using) => using,
             Err(why) => return failed(why),
         };
-        let said = match crate::projects::of(&self.projects, &round.item) {
+        let said = match self.of(&round.item) {
             Ok(of) => said(&of.beside, &told),
             Err(why) => return failed(why),
         };
@@ -1918,7 +2015,7 @@ impl Inner {
     fn failed_and_over(&self, round: &Round, why: &str, over: &str) -> String {
         let between = &round.flow.waits.paused.between;
         let cause = flow::agents::sentence(why);
-        match crate::projects::of(&self.projects, &round.item) {
+        match self.of(&round.item) {
             Ok(of) => {
                 let failed = flow::agents::fill(&of.beside.cost.work.failed, &[("why", &cause)]);
                 format!("{failed}{between}{over}")
@@ -1990,7 +2087,7 @@ impl Inner {
         }
         // default: the words are the project's; a work whose project the settings no longer have says nothing of its
         // history.
-        let Ok(of) = crate::projects::of(&self.projects, &round.item) else {
+        let Ok(of) = self.of(&round.item) else {
             return (None, None);
         };
         let words = &of.beside.cost.work;
@@ -2037,7 +2134,7 @@ impl Inner {
             return None;
         }
         // Where the project's words are not there, the work waits all the same, saying why they are not.
-        Some(match crate::projects::of(&self.projects, &round.item) {
+        Some(match self.of(&round.item) {
             Ok(of) => of.beside.cost.work.unpriced.clone(),
             Err(not) => not,
         })
@@ -2050,7 +2147,7 @@ impl Inner {
     /// and what the owner reads beside what it has spent, and what letting the work on allows it beyond the bar, which
     /// is what the owner's button buys.
     fn over_budget(&self, round: &Round, spent: &Spent) -> Option<String> {
-        let budget = self.settings.budget()?;
+        let budget = self.settings_now().budget()?;
         let bar = budget.bar(&round.kept);
         // No other round of the work ended while this one was under way: a work has one round under way at a time. The
         // pings of its other lines that ended meanwhile are not in what the round was given, and count at the next
@@ -2060,7 +2157,7 @@ impl Inner {
             .sum::<u64>();
         let total = round.kept.spent.values().map(|s| s.took.usd_micros).sum::<u64>() + spent.took.usd_micros + beside;
         let dollars = |micros: u64| format!("{:.2}", micros as f64 / 1_000_000.0);
-        let of = crate::projects::of(&self.projects, &round.item);
+        let of = self.of(&round.item);
         (total > bar).then(|| {
             let (value, bar, more) = (dollars(total), dollars(bar), dollars(budget.let_on));
             let places = [
@@ -2143,7 +2240,7 @@ impl Inner {
         left_running: &mut usize,
     ) -> Result<Spent, (String, Spent)> {
         let failed = |why: String| (why, Spent::NOTHING);
-        let of = crate::projects::of(&self.projects, &ping.item).map_err(failed)?;
+        let of = self.of(&ping.item).map_err(failed)?;
         let said = &of.beside.cost.ping;
         let fill = flow::agents::fill;
         let (flow, work, line) = (&*ping.flow, &*ping.kept, ping.line.as_str());
@@ -2156,7 +2253,7 @@ impl Inner {
         let reads_only = flow.lines.get(line).is_some_and(|l| l.reads_only);
         let anew_at_limit = flow.lines.get(line).is_some_and(|l| l.anew_at_limit);
         let made = self
-            .session_line(&line_of, reads_only, work, ping.work, line, ping.session, of)
+            .session_line(&line_of, reads_only, work, ping.work, line, ping.session, &of)
             .map_err(|no| match no {
                 NoLine::Round => failed(fill(&said.no_round, &[("line", line)])),
                 NoLine::System(why) => failed(fill(&said.no_system, &[("why", &why)])),
@@ -2205,7 +2302,7 @@ impl Inner {
             message: &said.message,
         });
         write_files(&start.files).await.map_err(failed)?;
-        let command = self.started(&using, &start, &dir, of, &credential, &[]);
+        let command = self.started(&using, &start, &dir, &of, &credential, &[]);
         let message = start.stdin;
         // The ping is given what is left of the cache's life after it was due.
         let warm_ms = using.warm_minutes.saturating_mul(60_000);
@@ -2403,7 +2500,7 @@ impl Inner {
     /// hooks' files are its own and taken away after.
     async fn fork(&self, fork: &Fork) -> Result<Forked, ForkFailed> {
         let no_session = |why| ForkFailed::before_start(why, ForkPreparation::SessionUnavailable);
-        let of = crate::projects::of(&self.projects, &fork.item)?;
+        let of = self.of(&fork.item)?;
         let origin = fork
             .origin
             .as_ref()
@@ -2429,7 +2526,7 @@ impl Inner {
             .ok_or_else(|| no_session("No round of the session ran.".to_string()))?;
         let session = session::session(self.installation, fork.work, line, origin.session);
         let made = self
-            .session_command(fork.reads_only, fork.work, session, last, of, || {
+            .session_command(fork.reads_only, fork.work, session, last, &of, || {
                 origin.session_id.clone()
             })
             .map_err(|no| {
@@ -2575,7 +2672,7 @@ impl Inner {
         // worktree, on its branch, is left to the work's end.
         let checkout = |why| ForkFailed::before_start(why, ForkPreparation::WorktreeUnavailable);
         let standing = if fork.ended {
-            git::configuration(&of.project, &place).await.map_err(checkout)?;
+            git::configuration(&of.project(), &place).await.map_err(checkout)?;
             !place.dir.exists()
                 || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"])
                     .await
@@ -2585,7 +2682,7 @@ impl Inner {
             false
         };
         let mut stand_in = standing.then(|| StandIn {
-            project: of.project.clone(),
+            project: (*of.project()).clone(),
             place: place.clone(),
             work: fork.work,
             holding: holding.take(),
@@ -2593,13 +2690,13 @@ impl Inner {
         });
         if !place.dir.exists() {
             // A worktree whose directory was taken away is named by the repository until it is pruned.
-            git::git(Git::Change, &of.project.repo, &["worktree", "prune"])
+            git::git(Git::Change, &of.project().repo, &["worktree", "prune"])
                 .await
                 .map_err(checkout)?;
             let dir = place.dir.to_string_lossy().to_string();
             let added = git::git(
                 Git::Change,
-                &of.project.repo,
+                &of.project().repo,
                 &["worktree", "add", "--detach", &dir, &place.reference()],
             )
             .await;
@@ -2739,7 +2836,7 @@ impl Inner {
             given: at("given"),
         };
         let calls_at = at("calls");
-        let of = crate::projects::of(&self.projects, &fork.item)?;
+        let of = self.of(&fork.item)?;
         // The question, and after it where the answer is written.
         let question = format!(
             "{}\n\n{}",
@@ -2772,7 +2869,7 @@ impl Inner {
         write_files_kept(&start.files)
             .await
             .map_err(KeptFailed::before_start(ForkFile::StartFiles))?;
-        let command = self.started(&using, &start, dir, of, credential, &[]);
+        let command = self.started(&using, &start, dir, &of, credential, &[]);
         let messages = start.messages;
         let mut stream = cli::Stream::of(&using.program);
         let mut lines = Lines::of(&at("stream.jsonl")).map_err(KeptFailed::before_start(ForkFile::Stream))?;
@@ -3292,9 +3389,9 @@ async fn kept_start(
         (Start::Carry(on), true) => on,
         (Start::Read, true) => {
             if !refused_now {
-                git::configuration(&of.project, place).await?;
+                git::configuration(&of.project(), place).await?;
             }
-            head::now(place, &of.main).await?
+            head::now(place, &of.main()).await?
         }
         (Start::Carry(_) | Start::Read, false) => {
             return Err("no record says which head of the work the round began on".to_string());
@@ -3335,7 +3432,7 @@ pub(crate) async fn looks_at_the_end(
     let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
     let base = match protecting || expecting || forming {
         true => {
-            let base = git::git(Git::Read, &place.dir, &["merge-base", &of.main, &place.reference()]).await;
+            let base = git::git(Git::Read, &place.dir, &["merge-base", &of.main(), &place.reference()]).await;
             Some(base.map_err(|why| if protecting { unread(why) } else { why })?)
         }
         false => None,
@@ -3384,15 +3481,15 @@ pub(crate) async fn looks_at_the_end(
     // calls as well: taken, it ends the run, and the run entered for the results begins on the head it left.
     if cell.tests_only {
         let tests = tests_only::paths(&declared.declaration);
-        let outside = tests_only::outside_in_run(&of.project, place, &of.main, counted, ended, tests).await?;
+        let outside = tests_only::outside_in_run(&of.project(), place, &of.main(), counted, ended, tests).await?;
         (came.found).extend(outside.into_iter().map(|path| Unmet::NotATest { path }));
     }
     // Every return of a line that may change the work is held to commits by the installation's identity, one that asks
     // for calls as well, since what it asks for may push them: each commit of the branch that main does not hold,
     // whoever made it and whenever (decision every-commit-is-by-the-installations-identity).
     if !cell.reads_only {
-        let identity = &of.project.identity;
-        let found = git::not_by(&place.dir, &of.main, &place.reference(), identity).await?;
+        let identity = of.project().identity.get();
+        let found = git::not_by(&place.dir, &of.main(), &place.reference(), &identity).await?;
         (came.found).extend(found.into_iter().map(|commit| Unmet::NotByIdentity {
             commit: commit.commit,
             author: commit.author,
@@ -4290,6 +4387,78 @@ mod tests {
         Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program")
     }
 
+    // A read of the settings inside a round takes the settings the round began with, whatever is put in force while it
+    // runs, and a read outside a round takes those in force now. Fails where a round's later read sees settings put in
+    // force after it began.
+    #[tokio::test]
+    async fn a_round_reads_the_settings_it_began_with_while_others_are_put_in_force() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let agents = Agents::with_clock(
+            settings.clone(),
+            Programs::new(programs()),
+            dir.path().to_path_buf(),
+            Uuid::nil(),
+            BTreeMap::new(),
+            Arc::new(service::KeptTokens::new()),
+            Arc::new(SystemClock),
+        );
+        let before = settings.items.title_max;
+        // The work is made as a round is given, and run after others are put in force, as a spawned task is.
+        let round = within_the_settings_in_force_now(agents.inner.settings.clone(), async {
+            assert_eq!(agents.inner.settings_now().items.title_max, before, "inside the round");
+        });
+        let mut later = settings.clone();
+        later.items.title_max = before + 1;
+        agents.put_in_force(later, BTreeMap::new(), &BTreeSet::new());
+        round.await;
+        assert_eq!(agents.inner.settings_now().items.title_max, before + 1, "outside it");
+    }
+
+    // What a round's calls cost is worked out at the prices of the settings the round was given, whatever prices are put
+    // in force while it runs, and what is priced outside a round, as a fork's calls are, at those in force now. Fails
+    // where a price is read from the settings in force when it is read, which prices a round by settings it did not run
+    // on. Microseconds.
+    #[tokio::test]
+    async fn a_round_is_priced_at_the_prices_of_the_settings_it_was_given_and_not_those_put_in_force_after() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let priced_at = |input: f64| {
+            let mut settings =
+                Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+            let prices = crate::settings::ModelPrices {
+                input,
+                cached: 0.125,
+                output: 10.0,
+            };
+            let mut table = settings.program_named("claude").expect("claude's table").clone();
+            table.prices = [("claude-sonnet-5-5".to_string(), prices)].into();
+            settings.agents.programs.insert("codex".to_string(), table);
+            (settings, prices.prices())
+        };
+        let (first, at_first) = priced_at(1.25);
+        let (second, at_second) = priced_at(2.5);
+        assert_ne!(at_first, at_second);
+        let agents = Agents::with_clock(
+            first,
+            Programs::new(programs()),
+            dir.path().to_path_buf(),
+            Uuid::nil(),
+            BTreeMap::new(),
+            Arc::new(service::KeptTokens::new()),
+            Arc::new(SystemClock),
+        );
+        let model = ("codex".to_string(), "claude-sonnet-5-5".to_string());
+        // The work is made as a round is given, and run after others are put in force, as a spawned task is.
+        let round = within_the_settings_in_force_now(agents.inner.settings.clone(), async {
+            agents.inner.given_prices(&codex::Codex)
+        });
+        agents.put_in_force(second, BTreeMap::new(), &BTreeSet::new());
+        let inside = round.await.expect("it reports no cost");
+        assert_eq!(inside.get(&model), Some(&at_first), "inside the round");
+        let outside = agents.inner.given_prices(&codex::Codex).expect("it reports no cost");
+        assert_eq!(outside.get(&model), Some(&at_second), "outside it");
+    }
+
     fn pause(at: u64, paused: bool, by: Pauser) -> Pause {
         Pause {
             paused,
@@ -4647,6 +4816,34 @@ mod tests {
         (of, flow)
     }
 
+    // The rounds of a project take its settings and the reference of main as they stand when a round begins: the settings
+    // put in force replace what a later round takes, and a round already begun keeps what it began with. Fails where
+    // the rounds keep the project or the reference they were made with, or where a round begun follows a change.
+    #[test]
+    fn the_rounds_take_the_project_and_main_as_the_settings_put_in_force_give_them_and_a_begun_round_keeps_its_own() {
+        let repo = crate::git::tests::Repo::new("true");
+        let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
+        let (_, beside) = engineer();
+        let declaration = declared(&beside);
+        let project = Swap::new(repo.project.clone());
+        let remote = Swap::new("refs/remotes/origin/main".to_string());
+        let main: crate::MainOf = {
+            let remote = remote.clone();
+            Arc::new(move || remote.get().to_string())
+        };
+        let declared = Swap::new(OfDeclaration::of(&settings, &beside, declaration));
+        let of = Of::following(project.clone(), beside, declared, main);
+        let begun = of.frozen();
+        remote.set("refs/remotes/upstream/main".to_string());
+        let mut changed = repo.project.clone();
+        changed.slots = changed.slots.map(|slots| slots + 1);
+        project.set(changed);
+        assert_eq!(of.main(), "refs/remotes/upstream/main");
+        assert_eq!(of.project().slots, repo.project.slots.map(|slots| slots + 1));
+        assert_eq!(begun.main(), "refs/remotes/origin/main");
+        assert_eq!(begun.project().slots, repo.project.slots);
+    }
+
     // Check the rules used to launch a program, including another attempt and
     // a return to ordinary work. The shared session still has one prompt and form.
     #[test]
@@ -4888,10 +5085,10 @@ mod tests {
         let (of, flow) = of_repo(&repo);
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
-            main: of.main.clone(),
+            main: of.main(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
-        let read = read_at_the_end(&of.project, &place, &mut looking, false, &teller()).await;
+        let read = read_at_the_end(&of.project(), &place, &mut looking, false, &teller()).await;
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
         assert!(!marked.exists(), "the merge driver was run");
@@ -4947,10 +5144,10 @@ mod tests {
         assert!(!refused_now, "a take-in read back looked at no configuration now");
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
-            main: of.main.clone(),
+            main: of.main(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
-        let read = read_at_the_start(&of.project, &place, &mut looking, refused_now, &teller()).await;
+        let read = read_at_the_start(&of.project(), &place, &mut looking, refused_now, &teller()).await;
         assert!(!marked.exists(), "the merge driver was run");
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
@@ -4973,13 +5170,13 @@ mod tests {
             .clone();
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
-            main: of.main.clone(),
+            main: of.main(),
         };
         let kept = Work::default();
         let mut looking = branch::Looking::of(&flow, &kept, reading, None);
         let mut came = Came::default();
         let end = async {
-            read_at_the_end(&of.project, &place, &mut looking, false, &teller()).await?;
+            read_at_the_end(&of.project(), &place, &mut looking, false, &teller()).await?;
             looks_at_the_end(
                 &of.frozen(),
                 &place,
@@ -5566,11 +5763,13 @@ mod tests {
                     from: Seq(1),
                     at: work::Time(1_000_000),
                     launch: None,
+                    applied: None,
                 },
                 work::Moment {
                     from: Seq(5),
                     at: work::Time(6_000_000),
                     launch: None,
+                    applied: None,
                 },
             ]
             .into(),
@@ -6373,9 +6572,8 @@ mod tests {
                     .to_string()
             })
             .collect();
-        let carried = agents.inner.projects["example"]
-            .as_ref()
-            .expect("the project is carried");
+        let projects = agents.inner.projects.get();
+        let carried = projects["example"].as_ref().expect("the project is carried");
         let first = &carried.beside.cost.fork.first;
         assert!(!first.is_empty(), "the flow's words give the first message");
         // The question is followed by the flow's words that say where the answer is written.
@@ -7249,6 +7447,7 @@ mod tests {
             from: Seq(from),
             at: work::Time(at),
             launch: None,
+            applied: None,
         };
         work.moments = [
             (1, 1_000_000),
@@ -8338,6 +8537,116 @@ mod tests {
         assert!(said.contains("7.00"), "{said}");
     }
 
+    // The budget a round is judged against at its end, the time after which the sessions that wait are sent a keep-warm
+    // ping and the context at which a program compacts a session are what the settings last put in force give: a budget
+    // lowered under what the work spent makes it over, a shorter time in the table of the program is the policy's, and
+    // another point is the one it compacts at. Fails where the carrier keeps the settings it was made
+    // with. A few milliseconds.
+    #[test]
+    fn the_budget_and_the_warming_of_sessions_are_what_the_settings_last_put_in_force_give() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let spent = Spent {
+            took: Took {
+                usd_micros: 1_000_000,
+                ..Took::NOTHING
+            },
+            ..Spent::NOTHING
+        };
+        let after_ms = |agents: &Agents| agents.policy().expect("a policy").warm["claude"].after_ms;
+        assert_eq!(agents.inner.over_budget(&round, &spent), None);
+        let before = after_ms(&agents);
+        let mut later = (*agents.settings()).clone();
+        later.agents.work_budget_usd = Some(0.5);
+        later
+            .agents
+            .programs
+            .get_mut("claude")
+            .expect("a table of claude")
+            .warm_minutes = 30;
+        let compacts_at = |agents: &Agents| agents.inner.compact_at(&claude::Claude, false, "1");
+        assert_eq!(compacts_at(&agents), Ok(Some(500_000)));
+        later
+            .agents
+            .programs
+            .get_mut("claude")
+            .expect("a table of claude")
+            .compact_at
+            .insert("1".to_string(), 600_000);
+        agents.put_in_force(later, BTreeMap::new(), &BTreeSet::new());
+        assert!(
+            agents.inner.over_budget(&round, &spent).is_some(),
+            "the lowered budget is the bar"
+        );
+        assert!(after_ms(&agents) < before, "the shorter time is the policy's");
+        assert_eq!(
+            compacts_at(&agents),
+            Ok(Some(600_000)),
+            "the point a program compacts at"
+        );
+    }
+
+    // A round given to the carrier is carried out on the settings in force as it was given, whatever is put in force
+    // while it is under way: the budget its end is judged against is the one it began with. The work has spent 4.50 of a
+    // budget of 5.00, the budget is lowered to 1.00 after the round is given and before it runs, and the round fails of
+    // the usage limit with its work not paused for that budget (the work waits all the same for the spend of the try
+    // being priced by nothing the engine has, which says nothing of a budget). Fails where the task a round is given as
+    // reads the settings in force when it runs, as the pause then names the bar of 1.00. Well under a second.
+    #[tokio::test]
+    async fn a_round_given_ends_judged_by_the_settings_it_was_given_and_not_those_put_in_force_after() {
+        let refused = serde_json::json!({ "type": "assistant", "parent_tool_use_id": null, "error": "rate_limit",
+            "api_error": "usage_limit_reached", "api_error_status": 429,
+            "message": { "content": [{ "type": "text", "text": "You've hit your weekly limit · resets 11pm" }] } });
+        let limit = serde_json::json!({ "type": "result", "subtype": "success", "is_error": true,
+            "api_error_status": 429, "api_error": "usage_limit_reached", "terminal_reason": "api_error",
+            "total_cost_usd": 0.0, "result": "You've hit your weekly limit · resets 11pm" });
+        let mut kept = left_work();
+        kept.spent.insert(
+            (RunId(6), 2),
+            Spent {
+                took: Took {
+                    usd_micros: 4_500_000,
+                    ..Took::NOTHING
+                },
+                ..Spent::NOTHING
+            },
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), kept, Default::default());
+        left_by_an_engine(
+            &agents,
+            &round,
+            &[INIT.to_string(), refused.to_string(), limit.to_string()],
+            0,
+        );
+        let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        agents.give(round.clone(), RoundReply::new(round.work, round.run, to));
+        let mut lowered = (*agents.settings()).clone();
+        lowered.agents.work_budget_usd = Some(1.0);
+        agents.put_in_force(lowered, BTreeMap::new(), &BTreeSet::new());
+        let mut paused: Vec<String> = Vec::new();
+        let failed = heard_until(&mut heard, |message| match message {
+            service::Message::Happened {
+                event: engine::Event::Paused { why, .. },
+                ..
+            } => {
+                paused.extend(why);
+                None
+            }
+            service::Message::Happened {
+                event: engine::Event::Failed { failure, why, .. },
+                ..
+            } => Some((failure, why)),
+            _ => None,
+        })
+        .await;
+        assert_eq!(failed.0, Failure::UsageLimit, "{}", failed.1);
+        assert!(
+            !paused.iter().any(|why| why.contains("1.00")),
+            "the work was paused for a budget put in force after the round was given: {paused:?}"
+        );
+    }
+
     // A work whose flow never ends waits for nothing of its spend or its time as its round ends: not over its budget,
     // not for a cost not known, and not for a spend or a time past the lines of its flow's other works, each of which
     // makes a work of the engineer's flow wait. Seven checks on a carrier with no program run: a few milliseconds.
@@ -8397,6 +8706,7 @@ mod tests {
             from: Seq(1),
             at: work::Time(1),
             launch: None,
+            applied: None,
         });
         let long = Round {
             kept: Arc::new(kept),
@@ -8836,7 +9146,7 @@ mod tests {
             .to_wait(&round, &Spent::not_known())
             .expect("a cost not known waits");
         // Why the project is held, as the item is told of it.
-        let not = match crate::projects::of(&agents.inner.projects, &round.item) {
+        let not = match agents.inner.of(&round.item) {
             Err(not) => not,
             Ok(_) => panic!("the project is not held"),
         };
@@ -8876,6 +9186,7 @@ mod tests {
                 from: Seq(0),
                 at: work::Time(1_000),
                 launch: None,
+                applied: None,
             });
             work
         };

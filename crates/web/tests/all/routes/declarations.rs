@@ -89,7 +89,7 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
     let install = Install {
         file,
         read: Box::new(read),
-        running,
+        running: service::Swap::new(running),
         declarations: shown,
         // Every checkout the file gives is the root of a work tree and has its main branch, but where the directory is
         // `/repos/drafts`: git's words are those of `rev-parse --is-inside-work-tree --show-prefix --verify`.
@@ -109,7 +109,8 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
         programs: Vec::new(),
         raised: Vec::new(),
         keys: Vec::new(),
-        start: Box::new(|_| web::settings::StartReading::default()),
+        start: Box::new(|_, _| web::settings::StartReading::default()),
+        apply: Box::new(|_| Box::pin(async { Ok(()) })),
     };
     (web::settings::router(install, handle), dir)
 }

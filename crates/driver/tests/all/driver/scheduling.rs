@@ -1207,3 +1207,64 @@ fn an_answer_to_a_work_on_hold_runs_no_cell_until_the_hold_is_lifted() {
     assert!(made);
     assert_eq!(rounds(&todos), [(asks, "write".to_string(), 1)]);
 }
+
+/// What the settings put in force while the engine runs give the driver of the tests' project: these slots and no
+/// policy.
+fn applied_slots(slots: usize) -> driver::Applied {
+    driver::Applied {
+        text: "settings".to_string(),
+        policy: None,
+        slots: BTreeMap::from([(PROJECT.to_string(), slots)]),
+        children: None,
+        root_level: None,
+    }
+}
+
+/// The rounds among what the driver gives to be done, in order.
+fn given_rounds(todos: &[Todo]) -> Vec<(WorkNumber, String, usize)> {
+    let only: Vec<Todo> = (todos.iter())
+        .filter(|todo| matches!(todo.effect, Effect::Round { .. }))
+        .cloned()
+        .collect();
+    rounds(&only)
+}
+
+// Slots put in force with the settings that the engine runs are set as the owner's setting of them sets them: a slot
+// added goes at once to the work that has begun before the one that has not, a slot taken away stops no round under way
+// and begins none, and the same slots put in force again change nothing of what the driver keeps of the slots.
+// Reference: the test of slots added just above, whose rounds and counts these must equal. Fails where an application
+// leaves the slots as they stood, where the works that wait are not given their rounds, or where the slots are kept
+// again as they stand.
+#[test]
+fn slots_put_in_force_with_the_settings_are_set_as_the_owner_s_setting_of_them_sets_them() {
+    let mut h = H::with_slots(flows(), 2);
+    let (_, two, three) = one_begun_and_one_not_waiting_for_a_slot(&mut h);
+    let apply = |h: &mut H, slots: usize| {
+        let now = h.now();
+        h.slots.insert(PROJECT.to_string(), slots);
+        let todos = h
+            .dm()
+            .apply_settings(now, applied_slots(slots))
+            .expect("the settings are put in force");
+        h.given(&todos);
+        if h.checking {
+            h.check();
+        }
+        todos
+    };
+    assert_eq!(given_rounds(&apply(&mut h, 2)), [(three, "write".to_string(), 1)]);
+    assert_eq!(h.decision(two), waits_for_a_slot());
+    assert_eq!(given_rounds(&apply(&mut h, 3)), [(two, "write".to_string(), 1)]);
+    assert_eq!(slots(&h), Slots { slots: 3, taken: 3 });
+    let kept = h.d().slots_history().len();
+    assert_eq!(given_rounds(&apply(&mut h, 3)), []);
+    assert_eq!(
+        h.d().slots_history().len(),
+        kept,
+        "the slots as they stand are kept no more"
+    );
+    // Fewer slots than are under way end no round and begin none.
+    assert_eq!(given_rounds(&apply(&mut h, 1)), []);
+    assert_eq!(slots(&h), Slots { slots: 1, taken: 3 });
+    assert_eq!(h.d().slots_history().len(), kept + 1, "the fewer slots are kept once");
+}

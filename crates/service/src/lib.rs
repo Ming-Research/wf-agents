@@ -38,8 +38,8 @@
 //! in memory only, so a start knows none of it. As the loop begins, a look is taken under every account, and as the
 //! owner opens the accounts, under each whose usage was last heard of long enough ago, with the check of the outside,
 //! off the loop (crate `driver`, module `usage`). How many rounds of agents of each project's works go on at once is
-//! what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the owner last set of it
-//! ([`Handle::set_slots`]), which the driver takes at once; it gives no more.
+//! what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the settings put in force
+//! say ([`Handle::apply_settings`]), which the driver takes at once; it gives no more.
 //!
 //! - `act_tool`: the tool `act`, a batch of acts on a project's items, which the loop makes with the driver it holds
 //!   as the call is handed out, before the other calls handed out with it.
@@ -60,10 +60,12 @@ mod clock;
 mod conversation;
 mod fork_tool;
 mod levels;
+mod live;
 mod projects;
 pub mod sampling;
 pub mod script;
 mod scripted;
+mod standing;
 mod titles;
 mod words;
 
@@ -91,12 +93,16 @@ pub use carriers::{
     Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
-pub use driver::{Along, Children, Crowded, Going, Instead, ProgramRead, Queued, Said, Under, Window};
+pub use driver::{
+    Along, Children, Crowded, Going, InUse, Instead, Judging, ProgramRead, Queued, Said, Under, Window, WorkUse,
+};
 pub use fork_tool::{result as fork_tool_result, written as fork_written};
 pub use levels::{Level, Levels, LevelsFault, ordered as ordered_levels};
+pub use live::Swap;
 pub use projects::Projects;
 pub use script::Script;
 pub use scripted::Scripted;
+pub use standing::{Standing, Times};
 pub use titles::{title_fits, word_count};
 pub use words::{crowded_words, record_fault_words, store_fault_words};
 
@@ -351,10 +357,9 @@ pub enum Message {
         answering: bool,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
-    /// The owner sets how many rounds of agents of the project's works may go on at once.
-    Slots {
-        project: String,
-        slots: usize,
+    /// The owner saved settings and the engine puts them in force.
+    Settings {
+        application: Box<Application>,
         reply: oneshot::Sender<Result<(), Refusal>>,
     },
     /// The owner adds, removes or takes the account of this name; one added has its token kept already, and one
@@ -697,6 +702,8 @@ pub enum Refusal {
     /// pull request that the host of the item's project does not say is merged into its main: none of the changes was
     /// made.
     PullNotMerged { asked: usize, refused: Vec<PullNotMerged> },
+    /// The settings were not put in force, for this reason, in words: nothing was changed.
+    Settings(String),
     /// The loop has ended.
     Gone,
 }
@@ -788,6 +795,42 @@ pub struct Handle {
     carriers: Arc<Carriers>,
     /// One account added at a time: a token is kept under a name only once no account of that name is found added.
     adding: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// Whether settings may be put in force with the account in use and the works that have not ended: none where they
+/// may, else why not, in words ([`Application::check`]).
+pub type Check = Box<dyn FnOnce(&Judging) -> Result<(), String> + Send>;
+
+/// Settings to put in force while the engine runs ([`Handle::apply_settings`]).
+pub struct Application {
+    /// The text of the settings, which the store keeps with the moment they were put in force.
+    pub text: String,
+    /// Whether the settings may be put in force with the account in use and these works not ended: none where they do,
+    /// else why not, in words. It runs on the loop, with them as the loop holds them, so that no work begins and no
+    /// account is taken between the check and the settings taking effect.
+    pub check: Check,
+    /// Puts the settings in force in every carrier and every page, and gives what the loop and the driver hold of them.
+    /// It runs on the loop, after the check passed and before the driver takes the settings, and so is one step with
+    /// them: no round or request sees some of them in force and some not.
+    pub commit: Box<dyn FnOnce() -> Settled + Send>,
+}
+
+/// What the loop and the driver hold of settings put in force ([`Application::commit`]).
+pub struct Settled {
+    /// What the settings give the sessions and the keep-warm pings.
+    pub policy: Option<driver::Policy>,
+    /// How many rounds of agents of each project the settings name its works may have under way at once.
+    pub slots: BTreeMap<String, usize>,
+    /// How many open children an act may leave an item with.
+    pub children: Option<Children>,
+    /// The level of an item on a flow whose items stand at a root.
+    pub root_level: Option<String>,
+    /// The project the observations the engine adds of its own are of.
+    pub engine_project: String,
+    /// The look at the network to the host the acts reach; none where no network reaches it.
+    pub host: Option<Arc<dyn Network>>,
+    /// The levels the tool `act` checks a level and a title against.
+    pub levels: Levels,
 }
 
 /// An account added: where its token met its usage limit as it was checked, when the limit resets, where that was
@@ -1812,22 +1855,53 @@ impl Service {
                     }
                 }
             }
-            Message::Slots { project, slots, reply } => {
+            Message::Settings { application, reply } => {
                 let now = self.now()?;
-                match self.driver.set_slots(now, &project, slots) {
-                    Ok(todos) => {
+                let Application { text, check, commit } = *application;
+                match check(&self.driver.judging()) {
+                    Err(why) => {
                         // default: the asker of the reply has stopped waiting, so there is no one to give it to.
-                        let _ = reply.send(Ok(()));
-                        self.hand(now, todos)?;
-                        engine = true;
+                        let _ = reply.send(Err(Refusal::Settings(why)));
                     }
-                    Err(failed) => {
-                        let refusal = Refusal::Failed(failed);
-                        let stopped = stopped(&refusal);
-                        // default: the asker of the reply has stopped waiting, so there is no one to give it to.
-                        let _ = reply.send(Err(refusal));
-                        if let Some(fault) = stopped {
-                            return Err(fault);
+                    Ok(()) => {
+                        let settled = commit();
+                        self.carriers = Arc::new(Carriers {
+                            slots: settled.slots.clone(),
+                            engine_project: settled.engine_project,
+                            host: settled.host,
+                            acting: self.carriers.acting.as_ref().map(|acting| {
+                                Arc::new(Acting {
+                                    levels: settled.levels,
+                                    ..(**acting).clone()
+                                })
+                            }),
+                            children: settled.children,
+                            root_level: settled.root_level.clone(),
+                            ..(*self.carriers).clone()
+                        });
+                        let applied = driver::Applied {
+                            text,
+                            policy: settled.policy,
+                            slots: settled.slots,
+                            children: settled.children,
+                            root_level: settled.root_level,
+                        };
+                        match self.driver.apply_settings(now, applied) {
+                            Ok(todos) => {
+                                // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                                let _ = reply.send(Ok(()));
+                                self.hand(now, todos)?;
+                                engine = true;
+                            }
+                            Err(failed) => {
+                                let refusal = Refusal::Failed(failed);
+                                let stopped = stopped(&refusal);
+                                // default: the asker of the reply has stopped waiting, so there is no one to give it to.
+                                let _ = reply.send(Err(refusal));
+                                if let Some(fault) = stopped {
+                                    return Err(fault);
+                                }
+                            }
                         }
                     }
                 }
@@ -2487,6 +2561,13 @@ impl Service {
             } else {
                 None
             };
+            // An agents' round takes the settings in force as it is given and keeps them to its end: what its carrier
+            // reports of it is taken under the application of those settings.
+            if let Effect::Round { run, cell, .. } = &todo.effect
+                && self.takes_settings_as_given(todo.work, cell)
+            {
+                self.driver.round_given(todo.work, *run);
+            }
             let given = match self.give(now, &todo, machine_faults, measurement_turns, measurement) {
                 Ok(given) => given,
                 // The driver gave something for a work it does not hold: it is at fault, and the loop stops.
@@ -3263,6 +3344,15 @@ impl Service {
         Ok(())
     }
 
+    /// Whether the round of this cell of the work is an agent's, which takes the settings in force as it is given and
+    /// keeps them to its end ([`carry::Agents`]); the engine's acts take theirs as each use of them begins.
+    fn takes_settings_as_given(&self, work: WorkNumber, cell: &CellId) -> bool {
+        (self.driver.work(work))
+            .and_then(|kept| self.flows.get(&kept.head.flow))
+            .and_then(|flow| cell_spec(flow, cell))
+            .is_some_and(|spec| spec.kind == Kind::Agent)
+    }
+
     /// What carries out the rounds of cells of this kind.
     fn rounds(&self, kind: Kind) -> &dyn Rounds {
         &**self.carriers.rounds(kind)
@@ -3584,15 +3674,17 @@ impl Handle {
         answer.await.map_err(|_| Refusal::Gone)?
     }
 
-    /// Sets how many rounds of agents of the project's works may go on at once, which the engine takes at once: the
-    /// slots added go to the project's works that wait for one, and with fewer no round under way is stopped. The slots
-    /// of every other project stay as they are. The engine keeps them only while it runs: whoever sets them keeps them
-    /// where it reads them as it starts again.
-    pub async fn set_slots(&self, project: &str, slots: usize) -> Result<(), Refusal> {
+    /// Puts settings in force while the engine runs, once the check of the application finds no work they would take
+    /// something from and its commit has put them in every carrier: the engine takes them at once, which is the next
+    /// round that uses each part for the carriers, and the next request for the pages. Refused, with nothing changed,
+    /// where the check finds fault.
+    pub async fn apply_settings(&self, application: Application) -> Result<(), Refusal> {
         let (reply, answer) = oneshot::channel();
-        let project = project.to_string();
         (self.to)
-            .send(Message::Slots { project, slots, reply })
+            .send(Message::Settings {
+                application: Box::new(application),
+                reply,
+            })
             .map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)?
     }
@@ -3603,22 +3695,18 @@ impl Handle {
     }
 
     /// What each agents' program an account may be added for says of its accounts.
-    pub fn account_programs(&self) -> &[AccountProgram] {
-        &self.carriers.account_programs
+    pub fn account_programs(&self) -> Arc<Vec<AccountProgram>> {
+        self.carriers.account_programs.get()
     }
 
     /// Whether an account may be added for this agents' program: one the settings give a table of, which the check of
     /// the outside has a command and a model for, whichever the engine runs; or why not.
     fn offered(&self, program: &str) -> Result<(), Refusal> {
-        if self
-            .carriers
-            .account_programs
-            .iter()
-            .any(|offered| offered.name == program)
-        {
+        let programs = self.carriers.account_programs.get();
+        if programs.iter().any(|offered| offered.name == program) {
             return Ok(());
         }
-        let names: Vec<&str> = self.carriers.account_programs.iter().map(|p| p.name.as_str()).collect();
+        let names: Vec<&str> = programs.iter().map(|p| p.name.as_str()).collect();
         Err(Refusal::NotKept(format!(
             "no account is added for the agents' program {program:?}: the settings give a table of {}",
             names.join(", ")
@@ -4831,6 +4919,7 @@ mod tests {
             from: Seq(1),
             at: Time(1),
             launch: None,
+            applied: None,
         });
         let mut at = 8;
         for run in 1..=length {
@@ -4988,6 +5077,7 @@ mod tests {
                 from: Seq(at),
                 at: Time(time),
                 launch: None,
+                applied: None,
             });
             work.records.push_started(decide::Started {
                 at: Seq(at),
@@ -5444,6 +5534,7 @@ mod tests {
                 from: Seq(1),
                 at: Time(1),
                 launch: None,
+                applied: None,
             });
             work.records.push_started(decide::Started {
                 at: Seq(2),

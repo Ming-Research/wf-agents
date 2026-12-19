@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
-use service::Handle;
+use service::{Handle, Swap};
 
 use crate::fail;
 
@@ -28,16 +28,21 @@ pub struct Copies {
 #[derive(Clone)]
 struct Inner {
     handle: Handle,
-    /// What is told of the copies, or none where the engine keeps none.
-    copies: Option<Arc<Copies>>,
+    /// What is told of the copies, or none where the engine keeps none: the cell is replaced as settings that change how
+    /// many copies are kept, or where, are put in force while the engine runs.
+    copies: Option<Arc<Swap<Copies>>>,
 }
 
 /// The route of the copies, over the engine's loop: of the copies the engine keeps, or of none.
 pub fn router(handle: Handle, copies: Option<Copies>) -> Router {
-    Router::new().route("/api/v1/backup", get(report)).with_state(Inner {
-        handle,
-        copies: copies.map(Arc::new),
-    })
+    router_live(handle, copies.map(Swap::new))
+}
+
+/// [`router`], of the copies a cell tells of.
+pub fn router_live(handle: Handle, copies: Option<Arc<Swap<Copies>>>) -> Router {
+    Router::new()
+        .route("/api/v1/backup", get(report))
+        .with_state(Inner { handle, copies })
 }
 
 async fn report(State(inner): State<Inner>) -> Response {
@@ -45,7 +50,7 @@ async fn report(State(inner): State<Inner>) -> Response {
     let Ok(now) = inner.handle.now().await else {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "The engine has stopped.".to_string());
     };
-    let Some(copies) = inner.copies.clone() else {
+    let Some(copies) = inner.copies.as_ref().map(|copies| copies.get()) else {
         return Json(backup::not_kept(now)).into_response();
     };
     let read = tokio::task::spawn_blocking(move || {

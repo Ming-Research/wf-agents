@@ -1164,6 +1164,38 @@ async fn a_workflow_that_runs_where_the_installation_has_no_runner_is_not_run() 
     );
 }
 
+// The runners the installation has are what the settings last gave the host: a workflow refused for a runner the
+// installation lacked is run by the same host once the settings put in force give it the runner. Fails where the host
+// keeps the runners it was made with.
+#[tokio::test]
+async fn a_workflow_refused_for_a_runner_is_run_by_the_same_host_once_the_settings_give_the_runner() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.runners = vec!["14900K".to_string()];
+    });
+    let head = hub.committed().await;
+    hub.github().fast(&head, vec![], Some(("test-results", junit())));
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("said");
+    assert!(
+        said.starts_with("Nothing was run: the workflow runs on 14900K"),
+        "{said}"
+    );
+    hub.host.take(crate::host::github::Tuned {
+        runners: vec!["github".to_string(), "14900K".to_string()],
+        ..(*hub.host.tuned()).clone()
+    });
+    let said = hub
+        .named_check(&named(&["tools::tests::a"], &[]))
+        .await
+        .unwrap()
+        .expect("said");
+    assert!(said.contains("- tools::tests::a: passed"), "{said}");
+}
+
 // The work's branch may hold no file of the workflow, or one of its own making: the run is always asked for on main,
 // by main's file, with the commit to test given, and the commit is pushed to a branch of its own that is gone once the
 // result is read: nothing stays on GitHub but main.

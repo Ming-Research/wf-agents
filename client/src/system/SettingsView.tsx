@@ -3,9 +3,9 @@
 // how much runs at once; the projects; and the rest, in groups. This file is the frame they stand in: it reads the file
 // and the accounts, holds what the owner typed and did not save (the draft, kept in the browser through a reload, a
 // read of the file anew and a save refused), works out from the draft what changed, and draws the bar at the foot of
-// the page that says what is not saved and saves it, with a restart where the owner asks for one. The sections draw
-// their own keys and give the frame the words the list of changes names them by; the frame knows nothing of what a
-// section holds.
+// the page that says what is not saved and saves it, which puts it in force in the engine at once, and, in the line at
+// the top, the Restart of the engine. The sections draw their own keys and give the frame the words the list of changes
+// names them by; the frame knows nothing of what a section holds.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -42,20 +42,20 @@ import {
   sent,
   slotsLeast,
   stillChanged,
-  takes,
   withAdded,
   withoutAdded,
   withoutAnyAdded,
 } from './settings/model';
 import { Look, OthersSection, othersLabels } from './settings/OthersSection';
 import { ProjectsSection, projectsLabels } from './settings/ProjectsSection';
+import { Restart } from './settings/Restart';
 import { RunningSection, runningLabels } from './settings/RunningSection';
 
-/// What a save came to: what it wrote into the file and the keys it set, where it wrote any; what it said of each usage
-/// ceiling the engine took; what was refused of it, the file's save or a ceiling, each in its words; and what came of a
-/// restart asked for.
+/// What a save came to: what it wrote into the file, where it wrote any, and whether the engine runs with it; what it said
+/// of each usage ceiling the engine took; what was refused of it, the file's save or a ceiling, each in its words; and
+/// what came of a restart asked for.
 type Said = {
-  wrote: { saved: Saved; keys: string[] } | null;
+  wrote: { saved: Saved } | null;
   ceilings: string[];
   refused: string[];
   restart?: { works: OnRestart } | { failed: string };
@@ -117,6 +117,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     [typed, keys, accounts.value],
   );
   const [sending, setSending] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   useEffect(() => keepDraft(values), [values]);
   // default: a key not typed has the value the file gives it.
   const valueOf = (c: Changeable) => values[c.key] ?? c.value;
@@ -167,8 +168,6 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
       : notCommitted && writes
         ? words.notCommittedWhy(page.file)
         : undefined;
-  // Whether a change waits for a restart: without one, a restart is not asked for.
-  const later = pending.some((p) => p.when === 'restart');
   /// Writes what changed into the file, where a key did, then gives the engine each usage ceiling changed, one at a
   /// time, and tells how each went; the draft keeps what was not saved: the file's keys where their save was refused,
   /// and each ceiling the engine refused.
@@ -186,7 +185,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
           );
           setTyped(left);
           keepDraft(left);
-          told.wrote = { saved, keys: sets.map((s) => s.key) };
+          told.wrote = { saved };
         } catch (e) { // default: a save refused is said as the page's answer to it, and what was typed stays.
           told.refused.push(message(e));
         }
@@ -228,20 +227,18 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     onSaid(done);
     readAfter();
   };
-  const saveAndRestart = async (works: OnRestart) => {
-    if (why !== undefined || sending || !later) return;
-    const done = await write();
-    onSaid(done);
-    // The engine is asked to restart only on what is saved into the file.
-    if (done.wrote !== null) {
-      try {
-        await source.restart(works);
-        onSaid({ ...done, restart: { works } });
-      } catch (e) { // default: a restart that was refused after the save is said beside the save, which stands.
-        onSaid({ ...done, restart: { failed: message(e) } });
-      }
+  /// Restarts the engine on the file as it stands: what is typed and not saved stays in the draft.
+  const restart = async (works: OnRestart) => {
+    if (restarting) return;
+    setRestarting(true);
+    try {
+      await source.restart(works);
+      onSaid({ wrote: null, ceilings: [], refused: [], restart: { works } });
+    } catch (e) { // default: a restart that was refused is said as the page's answer to it.
+      onSaid({ wrote: null, ceilings: [], refused: [], restart: { failed: message(e) } });
+    } finally {
+      setRestarting(false);
     }
-    readAfter();
   };
   const own = { page, keys, valueOf, set, named, added, addedProblems: addedWrong, addProject, dropProject, setAdded };
   return (
@@ -251,14 +248,14 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
         <span className="view-facts mono" title={page.file}>
           {page.file}
         </span>
-        {page.git !== null && (
-          <span
-            className={notCommitted ? 'warn-text small view-end' : 'muted small view-end'}
-            title={words.gitTitle}
-          >
-            {page.git.committed ? words.committedInGit : words.notCommittedInGit}
-          </span>
-        )}
+        <span className="view-end">
+          {page.git !== null && (
+            <span className={notCommitted ? 'warn-text small' : 'muted small'} title={words.gitTitle}>
+              {page.git.committed ? words.committedInGit : words.notCommittedInGit}
+            </span>
+          )}
+          <Restart restarting={restarting} onRestart={(works) => void restart(works)} />
+        </span>
       </div>
       {failed !== null && <ReadFailed>{readAgainWords('settings', failed)}</ReadFailed>}
       <main className="view-page settings-page">
@@ -268,7 +265,9 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               {words.unreadable(page.unreadable)}
             </p>
           )}
-          {said !== null && (said.wrote !== null || said.ceilings.length > 0) && <Told said={said} keys={keys} />}
+          {said !== null && (said.wrote !== null || said.ceilings.length > 0 || said.restart !== undefined) && (
+            <Told said={said} />
+          )}
           <PanelPart
             label={
               <>
@@ -310,7 +309,6 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
               keepDraft({});
             }}
             onSave={() => void save()}
-            onSaveAndRestart={(works) => void saveAndRestart(works)}
           />
         )}
       </main>
@@ -318,28 +316,33 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   );
 }
 
-/// What a save did: what it wrote and whether it committed it, when the engine takes it, and what came of the restart asked
-/// for; the usage ceilings the engine took; the projects the engine would hold as it starts on what was written.
-function Told({ said, keys }: { said: NonNullable<Said>; keys: Changeable[] }) {
+/// What a save did: what it wrote and whether it committed it, whether the engine runs with it now, and why it does not
+/// where it could not take it; the usage ceilings the engine took; the projects the engine would hold as it starts on
+/// what was written; and what came of a restart asked for.
+function Told({ said }: { said: NonNullable<Said> }) {
   const { wrote, restart } = said;
   // default: a save that wrote nothing into the file, or names no project the engine would hold, held none.
   const held = wrote?.saved.held ?? [];
+  const notInForce = wrote?.saved.notInForce;
   return (
     <div role="status">
       {wrote !== null && (
         <p className="said">
           {words.saved} <span className="mono">{wrote.saved.said}</span>
-          {wrote.saved.committed ? words.andCommitted : ''}. {takes(wrote.keys, keys)}
-          {restart !== undefined && 'works' in restart && (
-            <>
-              {' '}
-              {words.toldToRestart}{' '}
-              {restart.works === 'GoOn' ? words.worksGoOn : words.worksWait}.
-            </>
-          )}
+          {wrote.saved.committed ? words.andCommitted : ''}. {notInForce === undefined && words.inForce}
+        </p>
+      )}
+      {notInForce !== undefined && (
+        <p className="failed" role="alert">
+          {words.notInForce(notInForce)}
         </p>
       )}
       {said.ceilings.length > 0 && <p className="said">{said.ceilings.join(' ')}</p>}
+      {restart !== undefined && 'works' in restart && (
+        <p className="said">
+          {words.toldToRestart} {restart.works === 'GoOn' ? words.worksGoOn : words.worksWait}.
+        </p>
+      )}
       {restart !== undefined && 'failed' in restart && (
         <p className="failed" role="alert">
           {words.notRestarted(restart.failed)}

@@ -1352,7 +1352,7 @@ pub struct Carriers {
     pub tokens: Arc<dyn Tokens>,
     /// What each agents' program an account may be added for says of its accounts, in the order of the programs' names:
     /// those the settings give a table of, whichever the engine runs. A program not here has no account added for it.
-    pub account_programs: Vec<AccountProgram>,
+    pub account_programs: Arc<crate::Swap<Vec<AccountProgram>>>,
     /// The result a halt has where the engine ends it itself, in the words beside the flows: the loop gives it to a
     /// run at its limit and to the engine's wait, and the tools give it to a tool's call they stop.
     pub halts: flow::agents::Halts,
@@ -2166,7 +2166,7 @@ mod tests {
             outside: Arc::new(Well),
             host: None,
             tokens: Arc::new(KeptTokens::new()),
-            account_programs: Vec::new(),
+            account_programs: crate::Swap::new(Vec::new()),
             halts: crate::Scripted::halts(),
             tests_tool: None,
             fork_tool: None,

@@ -980,7 +980,7 @@ fn open(
         children: None,
         root_level: None,
         tokens: Arc::new(service::KeptTokens::new()),
-        account_programs: Vec::new(),
+        account_programs: service::Swap::new(Vec::new()),
         halts: halts.clone(),
         tests_tool: None,
         fork_tool: forks.tool.clone(),

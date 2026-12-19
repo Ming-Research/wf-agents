@@ -9,7 +9,7 @@ use service::{HostBranch, HostRead, OpenPull, Views};
 use store::{ItemNumber, Store, WorkNumber};
 use web::look::Looking;
 
-use crate::routes::{START, levels, project_slots, trial_dir, trial_has};
+use crate::routes::{START, levels, project_slots, projects, times, trial_dir, trial_has};
 
 const S: u64 = 1000;
 
@@ -23,7 +23,8 @@ pub(super) fn tool() -> flow::agents::Tool {
 pub(super) fn looking(bound: impl FnOnce(&mut flow::agents::ViewBounds)) -> Looking {
     let mut tool = tool();
     bound(tool.bounds.as_mut().expect("the file gives bounds"));
-    Looking::new(tool, levels(), account_programs()).expect("the views are made")
+    let standing = service::Standing::cell(levels(), projects(), times());
+    Looking::live(tool, standing, service::Swap::new(account_programs())).expect("the views are made")
 }
 
 /// The model the rounds of the tests ran on.

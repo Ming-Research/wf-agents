@@ -1039,6 +1039,7 @@ mod tests {
                 from: Seq(self.place),
                 at: Time(1000 * self.place),
                 launch: None,
+                applied: None,
             });
             Seq(self.place)
         }

@@ -63,10 +63,10 @@ use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, LotEntry, NotMerged, Readied, lot_verdict};
-use crate::live::Swap;
 use crate::programs::Git;
 use crate::protected;
 use crate::settings::Project;
+use service::Swap;
 
 use flow::agents::{AskHold, AskProtected, Piece, fill};
 
@@ -3719,7 +3719,7 @@ pub(crate) mod tests {
             )
         };
         assert_eq!(said("%B"), "Greet the user", "in the host's words");
-        let identity = repo.project.identity.written();
+        let identity = repo.project.identity.get().written();
         assert_eq!(said("%an <%ae>|%cn <%ce>"), format!("{identity}|{identity}"));
         assert_eq!(said("%at|%ct"), format!("{0}|{0}", AT.0 / 1000));
         let kept = git::checked_reference(&started.place);
@@ -4241,9 +4241,9 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_check_runs_no_file_system_monitor_of_the_repository() {
-        let mut repo = Repo::new("true");
+        let repo = Repo::new("true");
         // Allowed, so that the check goes on to run its commands, none of which runs it.
-        repo.project.allowed_config = vec!["core.fsmonitor".to_string()];
+        repo.project.allowed.set(vec!["core.fsmonitor".to_string()]);
         let started = start_with(&repo, &repo.local()).await.unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let marked = repo.data.join("monitor-ran");
@@ -4259,11 +4259,11 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn the_check_refuses_what_the_works_own_worktree_configuration_names() {
-        let mut repo = Repo::new("true");
+        let repo = Repo::new("true");
         start_with(&repo, &repo.local()).await.unwrap();
         run(&repo.project.repo, &["config", "extensions.worktreeConfig", "true"]);
         run(&repo.place(WORK).dir, &["config", "--worktree", "core.editor", "vim"]);
-        repo.project.allowed_config = vec!["extensions.worktreeconfig".to_string()];
+        repo.project.allowed.set(vec!["extensions.worktreeconfig".to_string()]);
         let host = repo.local();
         let refused = check_with(&repo, &host, &mut Stop::never()).await.expect_err("refused");
         assert!(refused.contains("core.editor (worktree)"), "{refused}");
@@ -4931,7 +4931,7 @@ pub(crate) mod tests {
         let checked = checked_locally(&repo).await.commit;
         let merged = (host.merge(&branch(&place), Some(&checked), &mut Stop::never()).await).expect("it merges");
         assert_eq!(merged, checked);
-        let identity = repo.project.identity.written();
+        let identity = repo.project.identity.get().written();
         let by = run(
             &repo.project.repo,
             &["log", "-1", "--format=%an <%ae>|%cn <%ce>", &merged],

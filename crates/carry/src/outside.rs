@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use driver::{Found, ProgramRead, Said};
-use service::{Account, Clock, Heard, Network, Outside, SystemClock, Token, Tokens};
+use service::{Account, Clock, Heard, Network, Outside, Swap, SystemClock, Token, Tokens};
 use tokio::process::Command;
 use work::Time;
 
@@ -446,7 +446,9 @@ impl Check {
 pub struct Checks {
     /// What is said where no account is in use, in the words beside the flows.
     no_account: String,
-    by_program: BTreeMap<String, Check>,
+    /// The check of each program, which a change of the settings put in force while the engine runs replaces whole: a
+    /// check takes the one of its program as it begins.
+    by_program: Arc<Swap<BTreeMap<String, Arc<Check>>>>,
 }
 
 impl Checks {
@@ -455,13 +457,28 @@ impl Checks {
     pub fn new(no_account: &str, by_program: BTreeMap<String, Check>) -> Checks {
         Checks {
             no_account: no_account.to_string(),
-            by_program,
+            by_program: Swap::new(
+                by_program
+                    .into_iter()
+                    .map(|(name, check)| (name, Arc::new(check)))
+                    .collect(),
+            ),
         }
     }
 
+    /// Replaces the check of each program: what a check that begins from now takes.
+    pub fn replace(&self, by_program: BTreeMap<String, Check>) {
+        self.by_program.set(
+            by_program
+                .into_iter()
+                .map(|(name, check)| (name, Arc::new(check)))
+                .collect(),
+        );
+    }
+
     /// The check of the program of this name; none where it has none.
-    fn of(&self, program: &str) -> Option<&Check> {
-        self.by_program.get(program)
+    fn of(&self, program: &str) -> Option<Arc<Check>> {
+        self.by_program.get().get(program).cloned()
     }
 
     /// What is heard where the settings give the program no table, so that no check is made under its account.
@@ -483,28 +500,34 @@ impl Outside for Checks {
             return Box::pin(async move { no_account });
         };
         match self.of(&account.program) {
-            Some(check) => check.check(Some(account)),
+            Some(check) => Box::pin(async move { check.check(Some(account)).await }),
             None => Checks::no_table(&account.program),
         }
     }
 
     fn check_token(&self, program: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         match self.of(program) {
-            Some(check) => check.check_token(program, token),
+            Some(check) => {
+                let program = program.to_string();
+                Box::pin(async move { check.check_token(&program, token).await })
+            }
             None => Checks::no_table(program),
         }
     }
 
     fn check_login(&self, program: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
         match self.of(program) {
-            Some(check) => check.check_login(program, account),
+            Some(check) => {
+                let program = program.to_string();
+                Box::pin(async move { check.check_login(&program, account).await })
+            }
             None => Checks::no_table(program),
         }
     }
 
     fn read_usage(&self, account: Account) -> Pin<Box<dyn Future<Output = ProgramRead> + Send + '_>> {
         match self.of(&account.program) {
-            Some(check) => check.read_usage(account),
+            Some(check) => Box::pin(async move { check.read_usage(account).await }),
             None => Box::pin(async { None }),
         }
     }

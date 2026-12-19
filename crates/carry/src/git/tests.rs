@@ -98,9 +98,9 @@ pub(crate) fn files_on_disk(dir: &Path) -> Vec<String> {
 /// root's files but not `hide`; and a work whose one commit adds a file in each directory, while main adds one in
 /// `show`, so that the two merge without a conflict.
 pub(crate) async fn sparse_repo(mode: &str) -> (Repo, Place) {
-    let mut repo = Repo::new("true");
+    let repo = Repo::new("true");
     // Git sets `extensions.worktreeConfig` for any sparse checkout, which a project has to allow.
-    repo.project.allowed_config.push("extensions.worktreeconfig".into());
+    repo.project.allowed.set(vec!["extensions.worktreeconfig".to_string()]);
     let dir = &repo.project.repo;
     for directory in ["show", "hide"] {
         std::fs::create_dir(dir.join(directory)).unwrap();
@@ -444,7 +444,8 @@ impl Repo {
                 allowed_config: Vec::new(),
                 github: None,
                 commits: crate::acts::writes().commits,
-                identity: tester(),
+                identity: crate::settings::Shared::new(tester()),
+                allowed: Default::default(),
             },
             check: check.to_string(),
             data,
@@ -540,7 +541,7 @@ pub(crate) async fn take_main_in(
         let (head, ours) = head_merged_as(dir, main, &message).await?;
         return Ok((head, ours.is_some()));
     }
-    Ok((merge_as(dir, main, &message, &project.identity).await?, true))
+    Ok((merge_as(dir, main, &message, &project.identity.get()).await?, true))
 }
 
 #[test]
@@ -1200,7 +1201,7 @@ async fn the_start_refuses_a_repository_whose_local_configuration_could_run_a_pr
 
 #[tokio::test]
 async fn what_an_included_file_names_is_refused() {
-    let mut repo = Repo::new("true");
+    let repo = Repo::new("true");
     let included = repo.data.join("included.config");
     std::fs::write(&included, "[diff \"word\"]\n\ttextconv = cat\n").unwrap();
     run(
@@ -1211,7 +1212,7 @@ async fn what_an_included_file_names_is_refused() {
         .await
         .expect_err("refused");
     assert!(refused.contains("include.path"), "{refused}");
-    repo.project.allowed_config = vec!["include.path".to_string()];
+    repo.project.allowed.set(vec!["include.path".to_string()]);
     let refused = start(&repo.project, &repo.place(WORK), "main", "main")
         .await
         .expect_err("refused");
@@ -1231,7 +1232,7 @@ async fn a_multiline_git_configuration_value_is_not_read_as_a_key() {
 
 #[tokio::test]
 async fn configuration_names_included_local_and_worktree_keys_without_values() {
-    let mut repo = Repo::new("true");
+    let repo = Repo::new("true");
     let place = repo.place(WORK);
     start(&repo.project, &place, "main", "main").await.unwrap();
     let dir = &repo.project.repo;
@@ -1243,7 +1244,10 @@ async fn configuration_names_included_local_and_worktree_keys_without_values() {
         &place.dir,
         &["config", "--worktree", "filter.x.clean", "second private value"],
     );
-    repo.project.allowed_config = vec!["include.path".into(), "extensions.worktreeconfig".into()];
+    repo.project.allowed.set(vec![
+        "include.path".to_string(),
+        "extensions.worktreeconfig".to_string(),
+    ]);
 
     let why = configuration(&repo.project, &place)
         .await
@@ -1288,10 +1292,10 @@ fn scoped_git_configuration_keeps_values_and_refuses_incomplete_records() {
 
 #[tokio::test]
 async fn an_allowed_key_lets_the_work_start_and_merge() {
-    let mut repo = Repo::new("true");
+    let repo = Repo::new("true");
     run(&repo.project.repo, &["config", "filter.lfs.clean", "cat"]);
     run(&repo.project.repo, &["config", "filter.lfs.smudge", "cat"]);
-    repo.project.allowed_config = vec!["filter.lfs.*".to_string()];
+    repo.project.allowed.set(vec!["filter.lfs.*".to_string()]);
     let started = start(&repo.project, &repo.place(WORK), "main", "main")
         .await
         .expect("allowed");

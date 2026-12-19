@@ -3355,6 +3355,7 @@ mod tests {
                     from: decide::Seq(place),
                     at: work::Time(time),
                     launch: None,
+                    applied: None,
                 })
             };
             work.records.push_started(decide::Started {
@@ -3445,6 +3446,7 @@ mod tests {
                     from: at(place),
                     at: work::Time(time),
                     launch: None,
+                    applied: None,
                 });
             }
         }
@@ -3820,6 +3822,7 @@ mod tests {
                 from: decide::Seq(self.place),
                 at: work::Time(1_000 * self.place),
                 launch: None,
+                applied: None,
             });
             decide::Seq(self.place)
         }
@@ -4419,6 +4422,7 @@ mod tests {
             from,
             at: work::Time(1_000 * grown.place),
             launch: None,
+            applied: None,
         });
         grown.work.records.push_rounds(decide::Round {
             run: RunId(7),
@@ -5572,6 +5576,7 @@ mod tests {
                 from: at,
                 at: work::Time(time),
                 launch: None,
+                applied: None,
             });
             self.work.records.push_written(decide::Written {
                 block: block.into(),

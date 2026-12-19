@@ -1,10 +1,10 @@
-//! A value that a project's carriers read each time they use it and a refresh of the project's declaration replaces
-//! whole, so that one use reads one value and never half of two.
+//! A value that the carriers and the pages read each time they use it, and that a refresh of a project's declaration or
+//! a change of the settings replaces whole, so that one use reads one value and never half of two.
 
 use std::sync::{Arc, PoisonError, RwLock};
 
-/// The value the project's declaration gave a carrier last. A reader takes the value it holds as it begins and keeps
-/// that one to its end; a replacement is seen by the readers that begin after it.
+/// The value a carrier or a page was given last, by the project's declaration or by the settings. A reader takes the
+/// value it holds as it begins and keeps that one to its end; a replacement is seen by the readers that begin after it.
 #[derive(Debug)]
 pub struct Swap<T>(RwLock<Arc<T>>);
 

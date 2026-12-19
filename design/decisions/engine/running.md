@@ -75,7 +75,7 @@ The agents' program runs as the engine's own system user, and nothing the engine
 - rejected: an agent proposed another system user for the agents, or else refusing the data directory to their file tools by path and dropping the shell commands that read files; the owner rejected it, because an agent works in its own worktree, and only some harmless commands were to be allowed.
 
 ### decision each-launch-of-the-engine-is-kept-with-what-it-ran-on
-Each time the engine runs on a store, a launch is kept with its program, the text of the settings it read and the version of each flow, and later how it ended where the engine could say it.
+Each time the engine runs on a store, a launch is kept with its program, the text of the settings it read and the version of each flow, then each later application of settings, and how it ended.
 - replaced: The program's commit printed once to the log, with no settings kept, was on main; the owner changed it, because after a fault the owner could not tell which code or which limit was running, and wrongly recorded costs could only be mended by guessing.
 
 ### decision a-start-the-engine-refuses-is-only-in-the-log

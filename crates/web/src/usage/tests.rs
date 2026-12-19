@@ -543,6 +543,7 @@ impl Built {
             from: Seq(self.place),
             at: Time(self.time),
             launch: None,
+            applied: None,
         });
         Seq(self.place)
     }

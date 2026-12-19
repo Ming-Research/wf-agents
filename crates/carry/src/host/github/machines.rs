@@ -67,8 +67,9 @@ pub trait Busy: Send + Sync {
 pub struct Machines {
     clock: Arc<dyn Clock>,
     of: Mutex<BTreeMap<String, Arc<Machine>>>,
-    /// The labels of the machines on which every job is dispatched by the engine, as the installation says.
-    engine_only: BTreeSet<String>,
+    /// The labels of the machines on which every job is dispatched by the engine, as the installation says now: a change
+    /// of the settings put in force while the engine runs replaces them ([`Machines::set_engine_only`]).
+    engine_only: Arc<service::Swap<BTreeSet<String>>>,
     /// What the engine placed on each machine, and which machines are closed.
     accounts: Arc<Accounts>,
 }
@@ -597,7 +598,7 @@ impl Machines {
         Machines {
             clock,
             of: Mutex::new(BTreeMap::new()),
-            engine_only: BTreeSet::new(),
+            engine_only: service::Swap::new(BTreeSet::new()),
             accounts: Arc::new(Accounts {
                 of: Mutex::new(BTreeMap::new()),
                 changed: watch::Sender::new(0),
@@ -607,14 +608,20 @@ impl Machines {
 
     /// The machines, those of these labels being the ones on which every job is dispatched by the engine.
     #[must_use]
-    pub fn engine_only(mut self, labels: impl IntoIterator<Item = String>) -> Machines {
-        self.engine_only = labels.into_iter().collect();
+    pub fn engine_only(self, labels: impl IntoIterator<Item = String>) -> Machines {
+        self.set_engine_only(labels);
         self
+    }
+
+    /// Makes the machines of these labels the ones on which every job is dispatched by the engine, in place of those that
+    /// were: what a use of the machines that begins from now takes.
+    pub fn set_engine_only(&self, labels: impl IntoIterator<Item = String>) {
+        self.engine_only.set(labels.into_iter().collect());
     }
 
     /// Whether every job on the machine of this label is dispatched by the engine, as the installation says.
     pub(crate) fn is_engine_only(&self, label: &str) -> bool {
-        self.engine_only.contains(label)
+        self.engine_only.get().contains(label)
     }
 
     /// Whether a measurement placed on the machine of this label takes the machine's gate, so that its workflow is told
@@ -1659,6 +1666,19 @@ mod tests {
     /// Where the runners of every machine are idle.
     fn plenty(_: &str) -> Idle {
         Idle::Known(8)
+    }
+
+    // The machines the installation names engine-only are what the settings last gave them: the same machines, with their
+    // count of runs, take another set in place of the one they had, and a measurement placed on a machine takes the gate
+    // as that set says. Fails where the set the machines were made with is kept.
+    #[test]
+    fn the_machines_named_engine_only_are_those_the_settings_last_gave_the_same_machines() {
+        let machines = engine_only_nuc();
+        assert!(machines.is_engine_only("nuc") && !machines.takes_the_gate("nuc"));
+        assert!(!machines.is_engine_only("14900k") && machines.takes_the_gate("14900k"));
+        machines.set_engine_only(["14900k".to_string()]);
+        assert!(!machines.is_engine_only("nuc") && machines.takes_the_gate("nuc"));
+        assert!(machines.is_engine_only("14900k") && !machines.takes_the_gate("14900k"));
     }
 
     // The account counts the runs placed on a machine until each is dropped, and the idle runners a machine is chosen by

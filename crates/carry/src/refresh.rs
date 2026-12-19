@@ -18,10 +18,10 @@ use tokio::sync::Mutex;
 use crate::acts::{Protecting, Watch};
 use crate::agents::OfDeclaration;
 use crate::host::github::{Behind, Given, Read};
-use crate::live::Swap;
 use crate::projects::{DeclarationText, Declarations};
 use crate::settings::{Project, Settings};
 use crate::tools::Locking;
+use service::Swap;
 
 /// What the host of a project takes of its declaration.
 #[derive(Clone)]
@@ -37,6 +37,8 @@ pub enum HostCells {
 pub struct Cells {
     /// What the rounds of its works take.
     pub of: Arc<Swap<OfDeclaration>>,
+    /// The project's settings as the rounds of its works take them, which the settings put in force replace.
+    pub project: Arc<Swap<Project>>,
     /// What the acts take: the paths it protects and the directory of its design tree.
     pub protecting: Arc<Swap<Protecting>>,
     /// What a request for the lock files takes.
@@ -62,6 +64,12 @@ impl Shown {
         (self.0.lock().unwrap_or_else(PoisonError::into_inner)).insert(project.to_string(), declaration);
     }
 
+    /// Shows no more of a project the settings no longer name.
+    pub fn forget(&self, project: &str) {
+        // default: as in `show`.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(project);
+    }
+
     /// What is shown now.
     pub fn now(&self) -> Declarations {
         // default: as in `show`.
@@ -70,6 +78,7 @@ impl Shown {
 }
 
 /// What the carriers need to judge a declaration as the engine judges one as it starts.
+#[derive(Clone)]
 struct Inputs {
     settings: Settings,
     programs: program::Registry,
@@ -81,7 +90,7 @@ struct Inputs {
 /// What says, of a declaration a work's change leaves in the project's repository, whether the engine that is running can
 /// use it, as it judges one it reads from main: the check before a merge asks the owner of the change with it.
 #[derive(Clone)]
-pub struct Judging(Arc<Inputs>);
+pub struct Judging(Arc<Swap<Inputs>>);
 
 impl std::fmt::Debug for Judging {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -93,11 +102,11 @@ impl Judging {
     /// Why the engine that is running cannot use the declaration as this commit holds it; none where it can.
     pub(crate) async fn unusable_at(&self, commit: &str) -> Option<String> {
         let spec = format!("{commit}:{DECLARATION}");
-        let text = match crate::git::blob(&self.0.project.repo, &spec).await {
+        let text = match crate::git::blob(&self.0.get().project.repo, &spec).await {
             Ok(text) => text,
             Err(why) => return Some(why),
         };
-        let inputs = self.0.clone();
+        let inputs = self.0.get();
         let judged = tokio::task::spawn_blocking(move || {
             crate::projects::judge(
                 &inputs.settings,
@@ -130,17 +139,18 @@ struct State {
 /// main reads, in the order the heads come, and what is read is told to the loop; and main is said to the loop as the
 /// watch reads it, in the words of `main_says` filled with `main` and the head where the flows have any, or else as the
 /// head alone. A head the watch cannot read is said to the loop as it is, which holds back no work and keeps it for the
-/// owner's page.
+/// owner's page. Gives the handle that ends the watch, which ends the task that follows its heads with it.
 pub fn watching(
     (project, main, main_says): (&str, &str, Option<String>),
     (watch, refresh): (Watch, &Arc<Refresh>),
     to: Arc<dyn ToTheLoop>,
-) {
+) -> tokio::task::AbortHandle {
     let heads = refresh.following(project, to.clone());
     let (project, main) = (project.to_string(), main.to_string());
     tokio::spawn(watch.run(move |read| {
         main_read((&project, &main, main_says.as_deref()), &heads, to.as_ref(), read);
-    }));
+    }))
+    .abort_handle()
 }
 
 /// What the watch does with each look at main: the head goes to the task that follows it for the project's declaration
@@ -175,13 +185,21 @@ pub struct Refreshed {
 /// The refresh of one project's declaration.
 pub struct Refresh {
     name: String,
-    inputs: Arc<Inputs>,
+    /// What a declaration is judged by, which a change of the settings put in force while the engine runs replaces
+    /// ([`Refresh::settle`]); a judgment takes it as it begins.
+    inputs: Arc<Swap<Inputs>>,
     cells: Cells,
     shown: Arc<Shown>,
     clock: Arc<dyn Clock>,
     /// What is done once the cells hold a new declaration, such as telling the machines it may run on.
     swapped: Box<dyn Fn() + Send + Sync>,
     state: Mutex<State>,
+    /// Held while a declaration is put in the cells, and while settings put in force replace the inputs and the cells
+    /// beside them, so that a declaration is put in under the inputs it was judged by.
+    together: Plain<()>,
+    /// What a test does once a declaration is judged, before it is put in the cells.
+    #[cfg(test)]
+    after_judging: Plain<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Refresh {
@@ -201,7 +219,7 @@ impl Refresh {
         swapped: Box<dyn Fn() + Send + Sync>,
         (read_at, text, usable): (&str, Option<String>, bool),
     ) -> Arc<Refresh> {
-        let inputs = Arc::new(Inputs {
+        let inputs = Swap::new(Inputs {
             settings: settings.clone(),
             programs: programs.clone(),
             beside: beside.clone(),
@@ -217,7 +235,7 @@ impl Refresh {
         let of = cells.of.get();
         cells.of.set(OfDeclaration {
             declaration: of.declaration.clone(),
-            filling: crate::system::filling(settings, &inputs.beside, &of.declaration),
+            filling: crate::system::filling(settings, &inputs.get().beside, &of.declaration),
             judging: Some(Judging(inputs.clone())),
         });
         Arc::new(Refresh {
@@ -232,6 +250,9 @@ impl Refresh {
                 text,
                 usable,
             }),
+            together: Plain::new(()),
+            #[cfg(test)]
+            after_judging: Plain::new(None),
         })
     }
 
@@ -279,30 +300,71 @@ impl Refresh {
         }
         state.tried = Some(head.to_string());
         let spec = format!("{head}:{DECLARATION}");
-        let (text, judged) = match crate::git::blob(&self.inputs.project.repo, &spec).await {
-            Err(why) => (None, Err(why)),
-            Ok(text) => {
-                if state.usable && state.text.as_deref() == Some(text.as_str()) {
-                    return None;
+        let read = crate::git::blob(&self.inputs.get().project.repo, &spec).await;
+        // A reading that failed is not the text kept: it goes on to be told as the failure it is.
+        let unchanged = (read.as_ref()).is_ok_and(|text| state.usable && state.text.as_deref() == Some(text.as_str()));
+        if unchanged {
+            return None;
+        }
+        loop {
+            let inputs = self.inputs.get();
+            let (text, judged) = match &read {
+                Err(why) => (None, Err(why.clone())),
+                Ok(text) => {
+                    let (inputs, held, at) = (inputs.clone(), text.clone(), spec.clone());
+                    let judged = tokio::task::spawn_blocking(move || {
+                        crate::projects::judge(
+                            &inputs.settings,
+                            &inputs.programs,
+                            &inputs.beside,
+                            &inputs.flows,
+                            &inputs.project,
+                            &held,
+                            &at,
+                        )
+                        .result
+                    })
+                    .await
+                    // default: a judge that could not finish cannot say the declaration is usable, so it is said unusable,
+                    // with why.
+                    .unwrap_or_else(|e| Err(format!("the declaration could not be judged: {e}")));
+                    (Some(text.clone()), judged)
                 }
-                let (inputs, held, at) = (self.inputs.clone(), text.clone(), spec.clone());
-                let judged = tokio::task::spawn_blocking(move || {
-                    crate::projects::judge(
-                        &inputs.settings,
-                        &inputs.programs,
-                        &inputs.beside,
-                        &inputs.flows,
-                        &inputs.project,
-                        &held,
-                        &at,
-                    )
-                    .result
-                })
-                .await
-                .unwrap_or_else(|e| Err(format!("the declaration could not be judged: {e}")));
-                (Some(text), judged)
+            };
+            #[cfg(test)]
+            self.after_the_judgment();
+            // default: a poisoned lock holds nothing, as it guards the order of two steps.
+            let together = self.together.lock().unwrap_or_else(PoisonError::into_inner);
+            // Settings put in force while it was judged are not the ones it was judged by: it is judged again by them.
+            if !Arc::ptr_eq(&inputs, &self.inputs.get()) {
+                continue;
             }
-        };
+            let refreshed = self.keep_reading(&mut state, head, &inputs, (text, judged));
+            drop(together);
+            return refreshed;
+        }
+    }
+
+    /// Does what a test says it does once a declaration is judged.
+    #[cfg(test)]
+    fn after_the_judgment(&self) {
+        // default: as in `on_head`.
+        let hook = self.after_judging.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// What follows the judgment of the declaration of this head by these inputs, which are those in force: nothing where
+    /// it says no more than the reading before; else the cells take the declaration where it is usable, and the loop
+    /// is told the reading.
+    fn keep_reading(
+        &self,
+        state: &mut State,
+        head: &str,
+        inputs: &Inputs,
+        (text, judged): (Option<String>, Result<(flow::agents::Declaration, Agents), String>),
+    ) -> Option<Refreshed> {
         // A reading of the same text, or of no file again, that is as usable as the last was, is no news: the reason it
         // cannot be used names the commit, so it is not compared.
         if text == state.text && judged.is_ok() == state.usable {
@@ -320,7 +382,7 @@ impl Refresh {
                     self.shown.show(
                         &self.name,
                         Ok(DeclarationText {
-                            at: format!("{}:{DECLARATION}", crate::host::kept_main(&self.inputs.project)),
+                            at: format!("{}:{DECLARATION}", crate::host::kept_main(&inputs.project)),
                             commit: head.to_string(),
                             text: text.clone(),
                         }),
@@ -357,7 +419,8 @@ impl Refresh {
         at: &str,
     ) -> Option<Vec<String>> {
         let cells = &self.cells;
-        let settings = &self.inputs.settings;
+        let inputs = self.inputs.get();
+        let settings = &inputs.settings;
         cells.of.set(OfDeclaration {
             judging: Some(Judging(self.inputs.clone())),
             ..OfDeclaration::of(settings, beside, declaration.clone())
@@ -418,6 +481,47 @@ impl Refresh {
         nightly
     }
 
+    /// Makes what each carrier takes of the declaration those of these settings: the declaration the project goes on with
+    /// is the one its cells hold now, and the files beside the flows are those of the project's host. The rounds, the
+    /// lock files and every later judgment take the new settings from the next use. The settings were judged against
+    /// this declaration already ([`crate::carrying::Carrying::prepare`]).
+    pub fn settle(&self, settings: &Settings, project: &Project) {
+        // default: as in `on_head`.
+        let _together = self.together.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = self.inputs.get();
+        let mut beside = before.beside.clone();
+        if project.github.is_none() {
+            crate::projects::local_words(&mut beside);
+        }
+        self.inputs.set(Inputs {
+            settings: settings.clone(),
+            project: project.clone(),
+            ..(*before).clone()
+        });
+        let cells = &self.cells;
+        // The project as the settings give it, with the words, the identity and the allowed configuration that the
+        // carriers of the project already share: the settings read give a project none of them.
+        let held = cells.project.get();
+        cells.project.set(Project {
+            commits: held.commits.clone(),
+            identity: held.identity.clone(),
+            allowed: held.allowed.clone(),
+            ..project.clone()
+        });
+        let declaration = cells.of.get().declaration.clone();
+        cells.of.set(OfDeclaration {
+            judging: Some(Judging(self.inputs.clone())),
+            ..OfDeclaration::of(settings, &beside, declaration.clone())
+        });
+        let old = cells.locking.get();
+        let made = Locking::of(&declaration, &beside, settings);
+        cells.locking.set(Locking {
+            repository: old.repository.clone(),
+            turns: old.turns.clone(),
+            ..made
+        });
+    }
+
     /// Says on the host that main holds a declaration at this commit that the engine cannot use, and why, which what it
     /// refuses of a request for the declaration's sake says.
     fn behind(&self, commit: &str, why: &str) {
@@ -441,7 +545,7 @@ pub(crate) fn judging_for(project: &Project) -> Judging {
     let programs = crate::Registry::new(vec![Arc::new(claude::Claude)], "claude").expect("one program");
     let settings = Settings::read(include_str!("../install.sample.toml"), &programs).expect("the sample reads");
     let beside = repo_flows::beside();
-    Judging(Arc::new(Inputs {
+    Judging(Swap::new(Inputs {
         settings,
         programs,
         beside,
@@ -526,7 +630,7 @@ mod tests {
         swapped: Arc<AtomicUsize>,
         /// The commit of the reading the host held each time the machines were told, in order.
         told_at: Arc<Plain<Vec<Option<String>>>>,
-        inputs: Arc<Inputs>,
+        inputs: Arc<Swap<Inputs>>,
     }
 
     /// A git repository holding the files a declaration names and this declaration on its main: where it is kept, the
@@ -595,6 +699,7 @@ mod tests {
             }),
         });
         let cells = Cells {
+            project: Swap::new(project.clone()),
             of: Swap::new(OfDeclaration::of(
                 &settings,
                 &declared.beside,
@@ -781,6 +886,48 @@ mod tests {
         assert!(lost.reading.unusable.is_some_and(|why| why.contains("wf-agents.toml")));
     }
 
+    // Settings put in force while a declaration is judged: the declaration the settings before them found usable is not
+    // put in the cells as though the new settings had found it so; it is judged again by them, which find a variable it
+    // names kept by `agents.env`, so that the engine goes on with the declaration it had and says why the new one is
+    // not gone on with. Fails where a declaration judged by the inputs before is put in the cells beside the new ones.
+    #[tokio::test]
+    async fn a_declaration_judged_while_settings_are_put_in_force_is_judged_again_by_them() {
+        let good = declaration(&[]);
+        let project = started_on(&good);
+        let named = "SOME_VARIABLE_OF_THE_PROJECT";
+        let gained = good.replacen(
+            "RUSTUP_AUTO_INSTALL = \"0\"",
+            &format!("RUSTUP_AUTO_INSTALL = \"0\"\n{named} = \"1\""),
+            1,
+        );
+        assert_ne!(gained, good, "the declaration gains a variable");
+        let head = commit(&project.repo, Some(&gained));
+        let held = project.inputs.get();
+        let mut changed = held.settings.clone();
+        changed.agents.env.push(named.to_string());
+        let (settling, given) = (project.refresh.clone(), held.project.clone());
+        *project.refresh.after_judging.lock().expect("the hook's lock") =
+            Some(Box::new(move || settling.settle(&changed, &given)));
+        let refreshed = project.refresh.on_head(&head).await.expect("the declaration changed");
+        let why = refreshed
+            .reading
+            .unusable
+            .expect("the settings put in force cannot use it");
+        assert!(why.contains(named), "{why}");
+        assert_eq!(
+            project.swapped.load(Ordering::SeqCst),
+            0,
+            "nothing was put in the cells"
+        );
+        assert!(project.shown.now().is_empty());
+        let read = project.given.get().read.clone().expect("a reading");
+        assert_eq!(
+            read.commit, project.start,
+            "the host goes on with the declaration it had"
+        );
+        assert_eq!(read.behind.map(|behind| behind.commit), Some(head));
+    }
+
     // The declaration is read once for each head of main that moves, by one start of git, and not at all for a head already
     // looked at, the commit the engine started on included: the first look of the watch at main, which is that commit
     // while no one has merged since, reads nothing. Fails where the same head is read again or a head takes more than the
@@ -958,7 +1105,7 @@ mod tests {
     async fn a_head_the_watch_reads_is_said_as_main_and_what_is_read_of_its_declaration_is_told_in_order() {
         let started = declaration_without_measurements(&["[ci.nightly]"]);
         let project = started_on(&started);
-        let place = project.inputs.project.clone();
+        let place = project.inputs.get().project.clone();
         let acts = crate::acts::Acts::new(
             Arc::new(crate::host::Local::new(place.clone(), "true".to_string())),
             place,
@@ -1098,6 +1245,150 @@ mod tests {
         format!("{}\n[local]\ncheck = \"{check}\"\n", declaration(&["[ci.nightly]"]))
     }
 
+    // Settings put in force replace the project the rounds take with the project as they give it, and what the carriers of
+    // the project share (the words of its commits, who they are by, the configuration its works may set) stays the one
+    // they share: a change of the identity after it is seen through the project the rounds take. Fails where the project
+    // the settings give, which holds none of them, replaces it whole.
+    #[test]
+    fn settings_put_in_force_replace_the_project_the_rounds_take_and_keep_what_the_carriers_share() {
+        let first = local_declaration("true");
+        let (_dir, repo, start) = repository_on(&first);
+        let (settings, programs, beside, project, declared) = judged(&repo, false);
+        let check = Swap::new(
+            declared
+                .declaration
+                .local
+                .as_ref()
+                .expect("a [local] check")
+                .check
+                .clone(),
+        );
+        let mut live = project.clone();
+        live.commits = beside.commits.clone();
+        live.identity = crate::settings::Shared::new(settings.commits.clone());
+        live.allowed = crate::settings::Shared::new(vec!["core.editor".to_string()]);
+        let cells = Cells {
+            project: Swap::new(live.clone()),
+            of: Swap::new(OfDeclaration::of(
+                &settings,
+                &declared.beside,
+                declared.declaration.clone(),
+            )),
+            protecting: Swap::new(Protecting::default()),
+            locking: Swap::new(Locking::none()),
+            host: HostCells::Local(check),
+        };
+        let refresh = Refresh::new(
+            "example",
+            (&settings, &programs, &beside, &[]),
+            &project,
+            cells.clone(),
+            (Shown::of(Declarations::new()), Arc::new(service::SystemClock)),
+            Box::new(|| {}),
+            (&start, Some(first.clone()), true),
+        );
+        let mut given = project.clone();
+        given.slots = given.slots.map(|slots| slots + 1);
+        let mut changed = settings.clone();
+        changed.agents.subagents.most += 1;
+        changed.owner.language = "Another language".to_string();
+        let named_before = cells.of.get().filling.named.clone();
+        refresh.settle(&changed, &given);
+        let filled = crate::system::filling(&changed, &beside, &declared.declaration);
+        assert_eq!(
+            cells.of.get().filling.named,
+            filled.named,
+            "what the texts name is of the new settings"
+        );
+        assert_ne!(
+            cells.of.get().filling.named,
+            named_before,
+            "the language and the subagents are named"
+        );
+        let taken = cells.project.get();
+        assert_eq!(
+            taken.slots,
+            project.slots.map(|slots| slots + 1),
+            "the project the settings give"
+        );
+        assert_eq!(format!("{:?}", taken.commits), format!("{:?}", beside.commits));
+        assert_eq!(*taken.identity.get(), settings.commits);
+        assert_eq!(*taken.allowed.get(), ["core.editor".to_string()]);
+        let identity = crate::settings::Identity {
+            name: "Someone Else".to_string(),
+            email: "else@example.com".to_string(),
+        };
+        live.identity.set(identity.clone());
+        live.allowed.set(Vec::new());
+        assert_eq!(
+            *taken.identity.get(),
+            identity,
+            "the identity is the one the carriers share"
+        );
+        assert!(taken.allowed.get().is_empty(), "so is the allowed configuration");
+    }
+
+    // Settings put in force read a declaration, which starts git, only for a project they add: the keys of the
+    // installation and of a project that go on are taken in place with no start of git in the repository of any project
+    // that goes on, and a project added starts it in its own repository. The declaration a project that goes on has is
+    // judged by the settings from the text the carriers hold, with no start of git either, and settings that leave it
+    // unusable are refused saying the project and why, by `prepare` and by `unusable_under`, which the page's check
+    // calls. Fails where a change taken in place reads the declaration of a project that goes on again (or looks for the
+    // files main must hold), where a project added reads none, or where settings that leave a held declaration
+    // unusable are put in force.
+    #[tokio::test]
+    async fn settings_put_in_force_judge_held_declarations_by_their_text_and_start_git_only_for_a_project_they_add() {
+        use crate::git::tests::starts::{counted_under, made};
+        let declared = local_declaration("true");
+        let (dir, repo, _) = repository_on(&declared);
+        let (mut settings, programs, beside, project, _) = judged(&repo, false);
+        (settings.backup, settings.github_app) = (None, None);
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).expect("a data directory");
+        let flows = vec![repo_flows::home(), repo_flows::deliver()];
+        let tokens: Arc<dyn service::Tokens> = Arc::new(service::KeptTokens::new());
+        let carried = crate::carrying::Carrying::start(settings.clone(), programs, &data, beside, &flows, Some(tokens))
+            .expect("the carriers are made");
+        let carrying = carried.carrying;
+        let mut tuned = settings.clone();
+        tuned.owner.language = "Another language".to_string();
+        tuned.agents.env.push("ANOTHER_VARIABLE".to_string());
+        let own = tuned.projects.get_mut("example").expect("the project");
+        own.slots = own.slots.map(|slots| slots + 1);
+        let (prepared, starts) = counted_under(&repo, async { carrying.prepare(tuned) }).await;
+        prepared.expect("the settings can be put in force");
+        made(&starts, &[]);
+        // The declaration names a variable for the agents' command line, which the installation may own: settings that
+        // give it to the installation leave the declaration unusable.
+        let mut owned = settings.clone();
+        owned.agents.env.push("RUSTUP_AUTO_INSTALL".to_string());
+        let ((found, refused), starts) = counted_under(&repo, async {
+            (carrying.unusable_under(&owned), carrying.prepare(owned.clone()).err())
+        })
+        .await;
+        made(&starts, &[]);
+        let said = |why: &str| why.contains("projects.example") && why.contains("RUSTUP_AUTO_INSTALL");
+        assert!(found.iter().any(|why| said(why)), "{found:?}");
+        let refused = refused.expect("settings that leave a declaration unusable cannot be put in force");
+        assert!(said(&refused), "{refused}");
+        let (other_dir, other, _) = repository_on(&declared);
+        let mut added = settings.clone();
+        let mut second = project.clone();
+        second.repo = other.clone();
+        added.projects.insert("second".to_string(), second);
+        let ((prepared, in_the_first), in_the_second) = counted_under(&other, async {
+            counted_under(&repo, async { carrying.prepare(added) }).await
+        })
+        .await;
+        prepared.expect("the settings with a project added can be put in force");
+        made(&in_the_first, &[]);
+        assert!(
+            !in_the_second.is_empty(),
+            "the declaration of the project added is read from its main"
+        );
+        drop(other_dir);
+    }
+
     // The command that checks a project in its local repository is the one its declaration gives, as main gains a new
     // one, and a declaration that cannot be used leaves it. Fails where the check is not replaced, or is by a declaration
     // that cannot be used.
@@ -1116,6 +1407,7 @@ mod tests {
                 .clone(),
         );
         let cells = Cells {
+            project: Swap::new(project.clone()),
             of: Swap::new(OfDeclaration::of(
                 &settings,
                 &declared.beside,

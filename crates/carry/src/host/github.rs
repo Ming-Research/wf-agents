@@ -86,7 +86,7 @@ use store::Continues;
 use uuid::Uuid;
 
 pub use api::{Api, Pull, State};
-pub use app::{App, Credential};
+pub use app::{App, Credential, Named as AppNamed};
 pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
 pub use looking::{Looked, look_together};
 pub use machines::Machines;
@@ -98,9 +98,9 @@ use super::{
 };
 use crate::git::{self, With};
 use crate::held::Stop;
-use crate::live::Swap;
 use crate::programs::Git;
 use crate::settings::{self, Project};
+use service::Swap;
 
 /// How a push may change its destination.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -138,9 +138,10 @@ pub struct Config {
     /// here, never read from the local repository's configuration, which an agent can write.
     pub url: String,
     /// The local repository's name for the repository on GitHub: main's head is fetched to
-    /// `refs/remotes/<remote>/<main>`.
+    /// `refs/remotes/<remote>/<main>`. Taken into [`Tuned`] as it is made.
     pub remote: String,
-    /// How long a workflow's run may be unlisted or queued before the CI is taken never to have started.
+    /// How long a workflow's run may be unlisted or queued before the CI is taken never to have started. Taken into
+    /// [`Tuned`] as it is made.
     pub start: Duration,
     /// How a pull request is merged: `squash` or `merge` (`flow::agents::MERGE_METHODS`). The host takes it, with the
     /// two below, into what the declaration gives it ([`Given`]) as it is made, and leaves it empty.
@@ -149,7 +150,8 @@ pub struct Config {
     pub delete_branch: bool,
     /// The project's workflows, as its declaration gives them; none where it declares none.
     pub ci: Option<flow::agents::Ci>,
-    /// The runners this installation has, by the name a workflow of the project's declaration gives them.
+    /// The runners this installation has, by the name a workflow of the project's declaration gives them. Taken into
+    /// [`Tuned`] as it is made.
     pub runners: Vec<String>,
     /// The words of the tool `run_tests`, from its file beside the flows.
     pub tool: Option<flow::agents::Tool>,
@@ -161,9 +163,10 @@ pub struct Config {
     /// How often GitHub is asked how a run goes before that.
     pub slow_poll: Duration,
     /// What gives the token that git's pushes and fetches are given in their environment, the engine's GitHub App's;
-    /// none where the address needs none, as a repository on disk does.
+    /// none where the address needs none, as a repository on disk does. Taken into [`Tuned`] as it is made.
     pub credential: Option<Credential>,
-    /// The id of the GitHub App the engine acts as, by which a check run it made is told from another App's.
+    /// The id of the GitHub App the engine acts as, by which a check run it made is told from another App's. Taken into
+    /// [`Tuned`] as it is made.
     pub app_id: u64,
     /// The paths of this machine that nothing the engine publishes on GitHub names: the data directory, the project's
     /// local repository and the home directory, each said by what it is instead.
@@ -214,6 +217,52 @@ pub struct Given {
     pub read: Option<Read>,
 }
 
+/// What the settings give the host that a change of them replaces while the engine runs: the local repository's name for
+/// the repository on GitHub, how long a run may be unlisted, the runners the installation has, and what gives the calls
+/// their token. A use of the host takes it once, as it
+/// begins, and keeps it to its end.
+#[derive(Clone, Debug, Default)]
+pub struct Tuned {
+    /// The local repository's name for the repository on GitHub: main's head is fetched to
+    /// `refs/remotes/<remote>/<main>`.
+    pub remote: String,
+    /// How long a workflow's run may be unlisted or queued before the CI is taken never to have started.
+    pub start: Duration,
+    /// The runners this installation has.
+    pub runners: Vec<String>,
+    /// What gives the token that git's pushes and fetches are given.
+    pub credential: Option<Credential>,
+    /// The id of the GitHub App the engine acts as.
+    pub app_id: u64,
+}
+
+/// What the settings give the host of a project on GitHub that a change of them replaces while the engine runs, made
+/// before it is put in force so that settings that cannot be used are found first ([`GitHub::tune`]).
+#[derive(Clone, Debug)]
+pub struct Tune {
+    tuned: Tuned,
+    /// The `gh` command line.
+    command: String,
+}
+
+impl Tune {
+    /// What the settings of the project's repository on GitHub give, the engine acting as this App with this id (the
+    /// id the settings now name, which the App takes as it is put in force); why not, where the settings name no App.
+    pub fn of(github: &settings::GitHub, app: Option<(Arc<App>, u64)>) -> Result<Tune, String> {
+        let (app, app_id) = app.ok_or(NO_APP)?;
+        Ok(Tune {
+            tuned: Tuned {
+                remote: github.remote.clone(),
+                start: Duration::from_secs(github.start_minutes * 60),
+                runners: github.runners.clone(),
+                credential: Some(Credential::App(app)),
+                app_id,
+            },
+            command: github.gh.clone(),
+        })
+    }
+}
+
 /// The reading of the declaration the engine goes on with: the commit of main it was read at and when, and where main
 /// holds a newer one the engine cannot use, which.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,6 +286,8 @@ pub struct GitHub<A> {
     config: Config,
     /// What the project's declaration gives the host now.
     given: Arc<Swap<Given>>,
+    /// What the settings give the host now.
+    tuned: Arc<Swap<Tuned>>,
     /// The last look at the runs of each workflow, which every wait for a run shares.
     looks: looks::Looks,
     /// What this process read on each head of main of the tests and checks that failed a check, which the checks that
@@ -270,35 +321,53 @@ impl GitHub<Gh> {
             flow::agents::PullRequest,
         ),
     ) -> Result<GitHub<Gh>, String> {
-        let app = app.ok_or(NO_APP)?;
+        let app = app.map(|app| {
+            let id = app.id();
+            (app, id)
+        });
+        let Tune { tuned, command } = Tune::of(github, app)?;
         std::fs::create_dir_all(gh_dir).map_err(|e| format!("{}: {e}", gh_dir.display()))?;
-        let app_id = app.id();
-        let credential = Credential::App(app);
+        let credential = tuned.credential.clone().ok_or(NO_APP)?;
         let config = Config {
             url: github.url(),
             remote: github.remote.clone(),
-            start: Duration::from_secs(github.start_minutes * 60),
+            start: tuned.start,
             merge_method: merging.merge_method.clone(),
             delete_branch: merging.delete_branch,
             ci,
-            runners: github.runners.clone(),
+            runners: tuned.runners,
             tool,
             check,
             fast_poll: FAST_POLL,
             slow_poll: SLOW_POLL,
             credential: Some(credential.clone()),
-            app_id,
+            app_id: tuned.app_id,
             withheld: withheld(data, &project.repo, env("HOME"), &words.withheld),
             words,
             installation,
             machines,
         };
-        let gh = Gh::new(&github.gh, &github.repository, credential, gh_dir);
+        let gh = Gh::new(&command, &github.repository, credential, gh_dir);
         Ok(GitHub::new(gh, project.clone(), config))
     }
 }
 
+impl GitHub<Gh> {
+    /// Puts what the settings now give the host in force: its calls that begin from now take it, those under way
+    /// go on with what they took.
+    pub fn tune(&self, tune: Tune) {
+        self.take(tune.tuned);
+        self.api.command_cell().set(tune.command);
+    }
+}
+
 impl<A: Api> GitHub<A> {
+    /// Puts what the settings now give the host, besides the `gh` command line, in force in this host, which is the
+    /// same host after as before, with its repository lock and its runs under way.
+    pub(crate) fn take(&self, tuned: Tuned) {
+        self.tuned.set(tuned);
+    }
+
     pub fn new(api: A, project: Project, mut config: Config) -> GitHub<A> {
         let given = Swap::new(Given {
             ci: config.ci.take(),
@@ -306,11 +375,19 @@ impl<A: Api> GitHub<A> {
             delete_branch: std::mem::take(&mut config.delete_branch),
             read: None,
         });
+        let tuned = Swap::new(Tuned {
+            remote: std::mem::take(&mut config.remote),
+            start: std::mem::take(&mut config.start),
+            runners: std::mem::take(&mut config.runners),
+            credential: config.credential.take(),
+            app_id: std::mem::take(&mut config.app_id),
+        });
         GitHub {
             api,
             project,
             config,
             given,
+            tuned,
             looks: looks::Looks::default(),
             flights: fast::Flights::default(),
         }
@@ -324,6 +401,11 @@ impl<A: Api> GitHub<A> {
     /// The cell that holds what the declaration gives the host, which a refresh of the declaration replaces.
     pub fn given_cell(&self) -> Arc<Swap<Given>> {
         self.given.clone()
+    }
+
+    /// What the settings give the host now, which a use of the host takes once and keeps to its end.
+    pub(crate) fn tuned(&self) -> Arc<Tuned> {
+        self.tuned.get()
     }
 
     /// Tells the machines this project's workflows may run on that it runs there, so that the measurement whose turn it
@@ -403,7 +485,8 @@ impl<A: Api> GitHub<A> {
                 found.join(", ")
             )));
         }
-        let token = match &self.config.credential {
+        let credential = self.tuned().credential.clone();
+        let token = match &credential {
             Some(credential) => Some(credential.token().await?),
             None => None,
         };
@@ -415,9 +498,9 @@ impl<A: Api> GitHub<A> {
     /// every-commit-is-by-the-installations-identity). The look nearest to the push, as the round's own look is not:
     /// an agent may name any commit for `run_tests`, and a commit may be made between rounds.
     async fn refuses_not_by(&self, commit: &str) -> Result<(), Failed> {
-        let identity = &self.project.identity;
-        let found = git::not_by(&self.project.repo, &self.kept_main(), commit, identity).await?;
-        match git::refused_not_by(&format!("the commit {commit}"), &found, identity) {
+        let identity = self.project.identity.get();
+        let found = git::not_by(&self.project.repo, &self.kept_main(), commit, &identity).await?;
+        match git::refused_not_by(&format!("the commit {commit}"), &found, &identity) {
             Some(why) => Err(Failed::refused(why)),
             None => Ok(()),
         }
@@ -754,7 +837,8 @@ impl<A: Api> GitHub<A> {
             let words = &(self.config.check.as_ref())
                 .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?
                 .record;
-            let made = record::publish(&self.api, words, self.config.app_id, commit, lot_input.as_ref(), &runs).await?;
+            let made =
+                record::publish(&self.api, words, self.tuned().app_id, commit, lot_input.as_ref(), &runs).await?;
             verdict
                 .notes
                 .push(fill(&words.published, &[("commit", commit), ("url", &made.url)]));
@@ -925,7 +1009,7 @@ impl<A: Api> Host for GitHub<A> {
     }
 
     fn kept_main(&self) -> String {
-        kept_main(&self.config.remote, &self.project.main)
+        kept_main(&self.tuned().remote, &self.project.main)
     }
 
     fn measurement_recovery(&self, call: &service::RecoveryCall<'_>, named: &Named) -> Vec<store::Recovery> {

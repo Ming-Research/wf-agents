@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Spent, Summary, Wait, Waited } from '../works-api';
 import { keyed } from '../testing';
 import { fixtureItems } from '../works/fixtures';
-import { atOnce, changeables, problem, unquoted } from './settings/model';
+import { changeables, problem, unquoted } from './settings/model';
 import { fixtureSettings } from './fixtures';
 import { STANDING_WORDS } from '../works/words';
 import { cacheShare, mergeAverages, nextWeekStart, standingOf, summed, weekStarts } from './standing';
@@ -238,13 +238,6 @@ describe('the settings the page changes', () => {
       'drafts',
     ]);
     expect(keys.filter((k) => k.project === undefined).every((k) => !k.key.startsWith('projects.'))).toBe(true);
-    // The slots of a project the engine runs take effect at once; those of `drafts`, which it does not run, after a restart.
-    expect(keys.filter(atOnce).map((k) => k.key)).toEqual([
-      'projects.wf-agents.slots',
-      'projects.site.slots',
-      'projects.notes.slots',
-    ]);
-    expect(atOnce(keys.find((k) => k.key === 'owner.language')!)).toBe(false);
     expect(unquoted('"a \\"b\\""')).toBe('a "b"');
     expect(unquoted("'c'")).toBe('c');
     expect(unquoted('12')).toBe('12');

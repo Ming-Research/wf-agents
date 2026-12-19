@@ -138,6 +138,8 @@ export interface SettingsSource {
   page: SettingsPage;
   accounts: AccountsPage;
   refuse: string | null;
+  /// Why a save that was written is not in force in the engine; none where it is.
+  notInForce: string | null;
   /// How an act on an account is answered: at once, as done or refused, or held until the test answers it.
   answer: (asked: AccountAsked) => Promise<AccountDone>;
   reads: number;
@@ -220,6 +222,7 @@ export function settingsSource(page: SettingsPage = fixtureSettings(), cut: Cut 
     accounts: fixtureAccounts(),
     answer: async () => DONE,
     refuse: null,
+    notInForce: null,
     reads: 0,
     restarted: [],
     refuseRestart: null,
@@ -261,7 +264,11 @@ export function settingsSource(page: SettingsPage = fixtureSettings(), cut: Cut 
       saveSettings: async (change: SettingsChange) => {
         sent.push(change);
         if (s.refuse !== null) throw new Error(s.refuse);
-        return { said: 'projects.wf-agents.slots = 4 instead of 3', committed: true };
+        return {
+          said: 'projects.wf-agents.slots = 4 instead of 3',
+          committed: true,
+          ...(s.notInForce === null ? {} : { notInForce: s.notInForce }),
+        };
       },
       restart: async (works: OnRestart) => {
         s.restarted.push(works);
@@ -369,6 +376,18 @@ export function dockButton(root: ParentNode, text: string): HTMLButtonElement {
   const inBar = dock(root)?.querySelectorAll('button') ?? [];
   return [...inBar].find((b) => b.textContent === text) as HTMLButtonElement;
 }
+/// The line at the top of the view, which holds the Restart.
+export const viewLine = (root: ParentNode) => root.querySelector<HTMLElement>('.view-line');
+/// A button of the line at the top of the view, by its words.
+export function lineButton(root: ParentNode, text: string): HTMLButtonElement {
+  // default: a view with no line has no buttons, so a test that looks for one finds none.
+  const inLine = viewLine(root)?.querySelectorAll('button') ?? [];
+  return [...inLine].find((b) => b.textContent === text) as HTMLButtonElement;
+}
+/// A choice of what stays open after the restart, by its words, which stands in the line at the top.
+export const restartChoice = (root: ParentNode, words: string) =>
+  // default: with no line there are no choices, so a test that looks for one finds none.
+  [...(viewLine(root)?.querySelectorAll('label') ?? [])].find((l) => l.textContent?.includes(words))!.querySelector('input')!;
 /// The bar's Save, which is not there while nothing is changed.
 export const save = (root: ParentNode) => dockButton(root, 'Save');
 /// The sections of the view, by their labels, in order.

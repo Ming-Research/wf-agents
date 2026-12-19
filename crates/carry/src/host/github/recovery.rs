@@ -85,10 +85,11 @@ impl<A: Api> GitHub<A> {
                 format!("GitHub's dispatch history and nonterminal lists for {workflow} on {branch} are incomplete")
             })
         };
+        let runners = self.tuned().runners.clone();
         let mut active = BTreeMap::<_, BTreeSet<_>>::new();
         for run in runs.values().filter(|run| !run.completed) {
             let runner = run.title.rsplit_once(" on ").map(|(_, runner)| runner);
-            let known = runner.is_some_and(|name| name == HOSTED || self.config.runners.iter().any(|r| r == name));
+            let known = runner.is_some_and(|name| name == HOSTED || runners.iter().any(|r| r == name));
             for scope in recoveries {
                 if !known || runner == Some(scope.target.machine.as_str()) {
                     active.entry(scope.target.machine.clone()).or_default().insert(run.id);

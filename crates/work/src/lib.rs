@@ -639,6 +639,14 @@ impl Work {
         after.checked_sub(1).and_then(|i| self.moments[i].launch)
     }
 
+    /// The application of settings the engine ran with as it took the entry at this place, found as [`Work::launch_of`]
+    /// finds the launch, by its number in `settings_applied`. None where the entry was taken on the settings its launch
+    /// began with, and where the place is before the first thing taken.
+    pub fn applied_of(&self, place: Seq) -> Option<u64> {
+        let after = self.moments.partition_point(|m| m.from <= place);
+        after.checked_sub(1).and_then(|i| self.moments[i].applied)
+    }
+
     /// A time a thing is taken at, not before the latest moment the work keeps. A step of the work decides, and keeps its
     /// moment, on this time, so that the moments keep the order of their times however the clock the time came from was
     /// set: a reading of a stretch of the work's time finds its place by halving the moments, which needs them in that
@@ -841,11 +849,42 @@ pub struct Taken {
     pub at: Time,
     /// None only where no launch of the engine took the thing: the work is simulated or tested.
     pub launch: Option<LaunchId>,
+    /// The application of settings in force as the thing was taken, by its number in `settings_applied`; none where
+    /// the settings the launch read are in force, as every launch begins, or where no launch took the thing.
+    pub applied: Option<u64>,
+    /// Where the thing is a carrier's report on a round, the application of settings the round was given under, as
+    /// `applied` says it (`Some(None)`: the settings the launch read); none for every other thing, and where the round's
+    /// application is not known. What the report adds is taken under it, in place of `applied` ([`Taken::own`]).
+    pub round: Option<Option<u64>>,
+}
+
+impl Taken {
+    /// The thing as the entries of a round's own report are taken: under the application the round was given under,
+    /// where that is known, and as the thing itself is where it is not.
+    pub fn own(self) -> Taken {
+        Taken {
+            // default: a round whose application is not known is taken under the application in force, as every other
+            // thing is.
+            applied: self.round.unwrap_or(self.applied),
+            round: None,
+            ..self
+        }
+    }
+
+    /// The thing as what follows from a round's report is taken: under the application in force, as every thing is.
+    pub fn in_force(self) -> Taken {
+        Taken { round: None, ..self }
+    }
 }
 
 impl From<Time> for Taken {
     fn from(at: Time) -> Taken {
-        Taken { at, launch: None }
+        Taken {
+            at,
+            launch: None,
+            applied: None,
+            round: None,
+        }
     }
 }
 
@@ -859,6 +898,11 @@ pub struct Moment {
     /// that it is not known.
     #[serde(default)]
     pub launch: Option<LaunchId>,
+    /// The application of settings in force as the thing was taken, by its number in `settings_applied`; none where the
+    /// settings the launch read are in force. The settings a thing was taken under are read through its moment, by
+    /// place, never by matching times.
+    #[serde(default)]
+    pub applied: Option<u64>,
 }
 
 impl Moment {
@@ -868,6 +912,7 @@ impl Moment {
             from,
             at: taken.at,
             launch: taken.launch,
+            applied: taken.applied,
         }
     }
 }
@@ -1708,6 +1753,7 @@ mod tests {
                 from: Seq(3 * n),
                 at: Time(1_000 * n),
                 launch: None,
+                applied: None,
             });
         }
         work.acted.insert(Seq(6), Acted::by(Actor::Owner));

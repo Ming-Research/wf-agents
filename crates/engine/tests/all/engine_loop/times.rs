@@ -64,7 +64,12 @@ fn the_moment_of_an_event_names_the_launch_its_taken_names_and_each_entry_reads_
     let mut seen: Vec<Seq> = Vec::new();
     for (event, launch) in events.into_iter().zip(launches) {
         let at = w.tick();
-        let taken = Taken { at, launch };
+        let taken = Taken {
+            at,
+            launch,
+            applied: None,
+            round: None,
+        };
         let taken_by = match launch {
             Some(_) => handle(&w.flow, &mut w.work, taken, event),
             None => handle(&w.flow, &mut w.work, at.into(), event),
@@ -79,6 +84,50 @@ fn the_moment_of_an_event_names_the_launch_its_taken_names_and_each_entry_reads_
     }
     let named: Vec<Option<LaunchId>> = w.work.moments.iter().map(|m| m.launch).collect();
     assert_eq!(named, launches);
+}
+
+// What a round's carrier reports of the round is taken under the application of settings the round was given under,
+// where that is not the one in force, and what the walk adds in the same step under the one in force: the step has a
+// moment for each. Where the two are the same, or the event is no round's report, the step has the one moment it always
+// had. Fails where the whole step is taken under one application, or where a step splits though both are the same.
+#[test]
+fn a_rounds_report_is_taken_under_the_application_its_round_was_given_under_and_what_follows_under_the_one_in_force() {
+    let report = |given: Option<Option<u64>>, event: &dyn Fn(RunId) -> Event| {
+        let (mut w, write, _) = W::requested();
+        let before = w.work.moments.len();
+        let taken = Taken {
+            at: w.tick(),
+            launch: Some(LaunchId(4)),
+            applied: Some(2),
+            round: given,
+        };
+        handle(&w.flow, &mut w.work, taken, event(write)).expect("the event is taken");
+        let applied: Vec<Option<u64>> = w.work.moments.iter().skip(before).map(|m| m.applied).collect();
+        (w, applied)
+    };
+    let returned = |run| Event::Returned {
+        run,
+        came: hands_in(&[("text", None)]),
+        spent: spent(1),
+    };
+    let (w, applied) = report(Some(Some(1)), &returned);
+    assert_eq!(applied, [Some(1), Some(2)]);
+    let judge = w.work.records.started[1].at;
+    assert_eq!(w.work.applied_of(w.work.records.returned[0].at), Some(1), "the return");
+    assert_eq!(w.work.applied_of(judge), Some(2), "the run the walk started");
+    let (w, applied) = report(Some(None), &returned);
+    assert_eq!(
+        applied,
+        [None, Some(2)],
+        "the settings the launch read are an application too"
+    );
+    assert_eq!(w.work.applied_of(w.work.records.returned[0].at), None);
+    assert_eq!(report(Some(Some(2)), &returned).1, [Some(2)], "the same application");
+    assert_eq!(
+        report(None, &returned).1,
+        [Some(2)],
+        "no application known for the round"
+    );
 }
 
 #[test]

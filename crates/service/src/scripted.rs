@@ -74,14 +74,14 @@ impl Scripted {
             outside: Arc::new(self.clone()),
             host: Some(Arc::new(self.clone())),
             tokens: Arc::new(KeptTokens::new()),
-            account_programs: vec![crate::AccountProgram {
+            account_programs: crate::Swap::new(vec![crate::AccountProgram {
                 name: "claude".to_string(),
                 adding: "Paste the token the program made for the account.".to_string(),
                 life_ms: Some(crate::YEAR_MS),
                 login_command: None,
                 usage_by_token: true,
                 usage_by_login: true,
-            }],
+            }]),
             halts: Scripted::halts(),
             tests_tool: None,
             fork_tool: None,

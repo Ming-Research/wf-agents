@@ -144,8 +144,9 @@ pub(super) async fn merge_branch(
         // default: if main already contains the work's tip without a merge naming it as a parent, main is the result.
         return Ok(merge.unwrap_or(&main).to_string());
     }
-    let found = not_by(repo, &main, &head, &project.identity).await?;
-    if let Some(why) = refused_not_by(&format!("the branch {reference}"), &found, &project.identity) {
+    let identity = project.identity.get();
+    let found = not_by(repo, &main, &head, &identity).await?;
+    if let Some(why) = refused_not_by(&format!("the branch {reference}"), &found, &identity) {
         return Err(NotMerged::refused(why));
     }
     let words = fill(&project.commits.merge, &[("branch", &place.branch), ("name", name)]);
@@ -304,6 +305,7 @@ async fn make_advance(
     paths: Paths,
 ) -> Result<Prepared, String> {
     scratch::make(project, scratch)?;
+    let identity = project.identity.get();
     // The object format is the project's, which the length of an object id tells.
     let format = match from.len() {
         40 => "sha1",
@@ -319,7 +321,7 @@ async fn make_advance(
     git_with(
         Git::Change,
         scratch,
-        &inputs::isolated(&project.identity),
+        &inputs::isolated(&identity),
         &[
             "init",
             "--quiet",
@@ -334,7 +336,7 @@ async fn make_advance(
     let private = Private {
         git_dir: repository.join(".git"),
         dir: repository,
-        with: lent.with(&project.identity),
+        with: lent.with(&identity),
     };
     equip(&private, &rules, &paths)?;
     // What it reads is what was lent and nothing else, before any command works on the checkout's files.
@@ -436,6 +438,7 @@ async fn make(
     paths: &Paths,
 ) -> Result<(String, Private), String> {
     scratch::make(project, scratch)?;
+    let identity = project.identity.get();
     // The object format is the project's, which the length of an object id tells.
     let format = match main.len() {
         40 => "sha1",
@@ -451,7 +454,7 @@ async fn make(
     git_with(
         Git::Change,
         scratch,
-        &inputs::isolated(&project.identity),
+        &inputs::isolated(&identity),
         &[
             "init",
             "--quiet",
@@ -466,7 +469,7 @@ async fn make(
     let private = Private {
         git_dir: dir.join(".git"),
         dir,
-        with: lent.with(&project.identity),
+        with: lent.with(&identity),
     };
     equip(&private, rules, paths)?;
     // What it reads is what was lent and nothing else, before any file is written there.
