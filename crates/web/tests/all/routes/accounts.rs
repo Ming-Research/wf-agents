@@ -963,6 +963,59 @@ fn settings_reads_the_latest_failure_for_the_accounts_limit() {
     assert_eq!(reads.failures, 1, "Settings reads the latest failure");
 }
 
+// The engine keeps what it heard of an account's usage in memory only, so as it starts it knows nothing of any account's.
+// An account no call is made under, as one that is not in use and that no work is pinned to, had no usage on the page
+// until the owner opened the Settings view again: a view left open across the start asked for no look. As its loop
+// begins, the engine looks under every account with no look asked, so the page, read again with the view left open,
+// shows the usage of each. Milliseconds of the paused clock, nothing run. Fails where the engine takes no look as it
+// starts, or takes one only under the account in use.
+#[tokio::test(start_paused = true)]
+async fn the_engine_looks_under_every_account_as_it_starts_so_the_page_shows_the_usage_of_each_with_no_look_asked() {
+    let record = |name: &str, what| AccountRecord {
+        name: name.to_string(),
+        what,
+        kind: (what == AccountAct::Added).then_some(store::AccountKind::Token),
+        program: (what == AccountAct::Added).then(|| "claude".to_string()),
+        at: work::Time(START - 1_000),
+        taker: AccountTaker::Owner,
+        left_resets: None,
+        left_ceiling: None,
+    };
+    let records = [
+        record("work", AccountAct::Added),
+        record("spare", AccountAct::Added),
+        record("work", AccountAct::Taken),
+    ];
+    let (router, _dir, outside) = serving_holding(Arc::new(KeptTokens::new()), &records);
+    let read = |page: &Value| {
+        (page["accounts"].as_array().expect("the accounts"))
+            .iter()
+            .all(|a| a["usage"]["readAt"].is_u64() && a["usage"]["looking"] == false)
+    };
+    let mut page = get_json(&router, PATH).await;
+    for _ in 0..100 {
+        if read(&page) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        page = get_json(&router, PATH).await;
+    }
+    assert_eq!(page["inUse"], "work");
+    for name in ["work", "spare"] {
+        let usage = usage_of(&page, name);
+        assert_eq!(
+            (usage["windows"].clone(), usage["looking"].clone()),
+            (week_shown(0.3, true), json!(false)),
+            "{name} was looked under as the engine started"
+        );
+    }
+    assert_eq!(
+        outside.asked(),
+        ["look claude", "look claude"],
+        "one look under each account, and none asked by the page"
+    );
+}
+
 // A look under an account that finds the program cannot run under it says so on the page, apart from its words: that is
 // what signing a login in again mends. One that finds the network down is a failure too, in its words, and is not that:
 // the page does not tell the owner to sign in again for a network that is down. Milliseconds of the paused clock,

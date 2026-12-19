@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { page as browserPage, userEvent } from 'vitest/browser';
 
 import { type Source, SourceContext, sourceOf } from '../../works/source';
+import { clock } from '../../works/words';
 import type { Engine } from '../../works-api';
 import { type AccountAsked, type ProjectSettings, type SettingsPage, type SystemSource, SystemSourceContext } from '../api';
 import {
@@ -210,6 +211,46 @@ describe('the Settings view', () => {
     expect(getComputedStyle(box()).borderTopColor).toBe(computed('color', 'var(--red)'));
     const save = [...dock()!.querySelectorAll('button')].find((b) => b.textContent === 'Save')!;
     expect([save.disabled, save.title]).toEqual([true, 'A value is not one the key may have']);
+  });
+
+  // An account whose usage the page cannot show is said not seen in its row, and a line under the table says why, in view:
+  // no look under it has ended since the engine started and no call under it has said its usage, or the reading the
+  // engine has of it names no week. On the owner's page an account stayed not seen after the engine started again, with
+  // no reason anywhere. Fails where an account is shown not seen and no line in view says why.
+  it('says in a line under the accounts why the usage of each account not seen is not known', async () => {
+    const view = await drawn(1024, fixtureSettingsOfAccounts(), {
+      loadAccounts: async () => {
+        const accounts = fixtureAccounts();
+        const old = accounts.accounts[2];
+        const five = {
+          name: 'five_hour',
+          utilization: 0.1,
+          resets: accounts.now + 3_600_000,
+          allowed: true,
+          refused: false,
+          lapses: false,
+        };
+        const short = { ...old, name: 'short', usage: { ...old.usage, windows: [five], readAt: accounts.now - 60_000 } };
+        accounts.accounts.push(short);
+        return accounts;
+      },
+    });
+    const rows = () => [...view.querySelectorAll<HTMLElement>('table[aria-label="The accounts"] tbody tr')];
+    await expect.poll(() => rows().length, { interval: 5 }).toBe(4);
+    expect(rows().map((r) => r.children[3].textContent?.startsWith('not seen'))).toEqual([false, false, true, true]);
+    const now = fixtureAccounts().now;
+    const why = [
+      'The usage of old is not known: no look under it has ended since the engine started, and no call under it has said it.',
+      `The week of short is not known: the reading at ${clock(now - 60_000)} names no weekly window.`,
+    ];
+    const lines = [...view.querySelectorAll<HTMLElement>('.accounts p')].filter((p) => why.includes(p.textContent ?? ''));
+    expect(lines.map((p) => p.textContent)).toEqual(why);
+    const table = view.querySelector('table[aria-label="The accounts"]')!.getBoundingClientRect();
+    for (const line of lines) {
+      const drawnAt = line.getBoundingClientRect();
+      expect(drawnAt.height, 'the line is drawn').toBeGreaterThan(0);
+      expect(drawnAt.top, 'under the table').toBeGreaterThanOrEqual(table.bottom);
+    }
   });
 
   it('has its five sections in order, the accounts saying that they take effect at once', async () => {
