@@ -89,11 +89,7 @@ pub(super) fn item(number: u64, merged: bool, depends_on: &[u64], tags: &[&str])
 }
 
 pub(super) fn items(items: Vec<Item>) -> Items {
-    Items {
-        items,
-        outage: None,
-        runouts: Vec::new(),
-    }
+    Items { items, outage: None }
 }
 
 /// The owner's pause of a work at its first cell, with this reason.

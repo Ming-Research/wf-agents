@@ -824,24 +824,6 @@ export interface Items {
   /// A wait every work shares, where one stands; the interface always says, as none where none stands, and a page's own
   /// made-up items may leave it out.
   outage?: Outage | null;
-  /// The accounts' usage windows that run out before they reset, as each account's latest reading says it now, which no
-  /// wait counts: the browser tells the owner of each once, and the Settings view marks the account's row. A page's own
-  /// made-up items may leave it out, as none.
-  runouts?: Runout[];
-}
-
-/// An account's usage window that runs out before it resets, at the pace the account has used it in this cycle. Its
-/// account, window and reset name it: a cycle is told once.
-export interface Runout {
-  account: string;
-  /// The window, by the name its program gives it.
-  window: string;
-  /// How much of it is used, in whole percent, as the latest reading says.
-  usedPercent: number;
-  /// When it runs out, in milliseconds since 1970.
-  runsOut: number;
-  /// When it resets, in milliseconds since 1970.
-  resets: number;
 }
 
 /// What a read of the items gives. The engine gives where its items stood (`cursor`), to be handed back as `since` at

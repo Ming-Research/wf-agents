@@ -156,7 +156,6 @@ pub mod requests;
 
 mod refused;
 mod running;
-pub mod runout;
 
 pub mod sessions;
 
@@ -4590,38 +4589,6 @@ impl Driver {
     /// changed.
     pub fn usage_not_read(&mut self, account: &str, why: Option<String>) -> bool {
         self.usage.not_read(&self.accounts, account, why)
-    }
-
-    /// The accounts' lapsing windows that run out before they reset, as each account's latest reading says it now: none
-    /// of a window the service refuses by that reading, of a pace that no longer runs out, of a cycle that has ended, or
-    /// of an account no longer added. It is worked out from the readings alone and kept nowhere ([`runout`]): the
-    /// readings are in memory, and a stop that loses them loses what they say, which the next reading says again.
-    pub fn runouts(&self, now: Time) -> Vec<runout::Standing> {
-        let mut standing = Vec::new();
-        for (name, usage) in self.usage.each() {
-            let Some((heard, said)) = usage.seen.as_ref() else {
-                continue;
-            };
-            if !self.accounts.is_held(name) || said.refusal().is_some() {
-                continue;
-            }
-            for window in said.windows() {
-                let Some(resets) = window.resets.filter(|resets| *resets > now) else {
-                    continue;
-                };
-                let Some(out) = runout::runs_out(window, *heard).filter(|out| out.at > now) else {
-                    continue;
-                };
-                standing.push(runout::Standing {
-                    account: name.to_string(),
-                    window: window.name.clone(),
-                    used: out.used,
-                    runs_out: out.at,
-                    resets,
-                });
-            }
-        }
-        standing
     }
 
     /// Adds the observation of the engine's own project that says the windows read of this account's usage did not show

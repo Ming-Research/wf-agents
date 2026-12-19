@@ -1317,15 +1317,10 @@ async fn the_usage_ceiling_uses_the_measured_share_with_its_full_precision() {
     };
     trial.take(report(0.89));
     set_ceiling(&mut trial, "first", Some(90.0));
-    assert_eq!(
-        trial.service.driver().runouts(START).len(),
-        1,
-        "the forecast predicts exhaustion"
-    );
     let (_, running) = trial.add("Greet the user", &[]);
     trial.let_on(running);
     let first_round = trial.work(running).records.rounds.len();
-    assert!(first_round > 0, "a round starts at 89% even with a forecast");
+    assert!(first_round > 0, "a round starts at 89%");
 
     trial.take(report(0.8999));
     let (_, fractional) = trial.add("Greet a second user", &[]);
@@ -1715,41 +1710,21 @@ async fn the_usage_a_call_says_is_kept_under_the_account_it_was_handed_out_with(
     assert!(!told_accounts(&mut changes), "no such account");
 }
 
-// A reading of an account's usage says the items changed only where the account's windows that run out before they
-// reset changed with it, which the items hold: not for a reading at a slow pace, whichever it says, but for the first
-// that runs the week out, for a later one of the same cycle that moves the time it runs out, and for the one that takes
-// it away; the accounts are said changed by each. Milliseconds of the paused clock, nothing run: the one test of when
-// the usage tells the items, which every page reads again.
+// A reading of an account's usage says the accounts changed and never the items, which every page would read again:
+// the items hold nothing of the usage. Milliseconds of the paused clock, nothing run: the one test of what a reading of
+// the usage tells.
 #[tokio::test(start_paused = true)]
-async fn a_reading_of_usage_tells_the_items_only_where_the_windows_that_run_out_changed() {
-    const DAY: u64 = 24 * 3_600_000;
+async fn a_reading_of_usage_tells_the_accounts_and_not_the_items() {
     let mut trial = Trial::with_outside(trial_script(), Arc::new(Looks::default()));
     account(&mut trial, "plan", AccountAct::Added);
     let mut changes = trial.service.handle().changes();
-    // Three days into a week that resets at its seventh day.
-    tokio::time::advance(Duration::from_millis(3 * DAY)).await;
-    let reading = |used: f64| Message::Usage {
-        account: "plan".to_string(),
-        said: Said::Windows(vec![Window {
-            name: "seven_day".to_string(),
-            utilization: Some(used),
-            resets: Some(Time(START.0 + 7 * DAY)),
-            allowed: true,
-            length: Some(7 * DAY),
-            lapses: true,
-            refused: false,
-        }]),
-    };
-    let mut hear = |trial: &mut Trial, used: f64| {
-        trial.take(reading(used));
-        told_accounts_and_items(&mut changes)
-    };
-    assert_eq!(hear(&mut trial, 0.1), (true, false), "a slow pace runs out of nothing");
-    assert_eq!(hear(&mut trial, 0.15), (true, false), "another reading at a slow pace");
-    assert_eq!(hear(&mut trial, 0.5), (true, true), "a pace that runs the week out");
-    assert_eq!(hear(&mut trial, 0.55), (true, true), "it runs out at another time");
-    assert_eq!(hear(&mut trial, 0.1), (true, true), "a slow pace again takes it away");
-    assert_eq!(hear(&mut trial, 0.12), (true, false), "and none stands to change");
+    for used in [0.1, 0.5, 0.9] {
+        trial.take(Message::Usage {
+            account: "plan".to_string(),
+            said: week(used),
+        });
+        assert_eq!(told_accounts_and_items(&mut changes), (true, false), "{used} used");
+    }
 }
 
 // A check of the outside taken under one account that comes back after the owner took another is kept under the

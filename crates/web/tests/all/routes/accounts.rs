@@ -42,20 +42,6 @@ fn week(utilization: f64, allowed: bool) -> Said {
     }])
 }
 
-/// The week's window as a program that says how long a cycle is gives it, so much of it used and the service letting
-/// calls through: the cycle's length is what the pace of its use is worked out from.
-fn week_of_a_cycle(utilization: f64) -> Said {
-    Said::Windows(vec![Window {
-        name: "seven_day".to_string(),
-        utilization: Some(utilization),
-        resets: Some(work::Time(START + WEEK_MS)),
-        allowed: true,
-        length: Some(WEEK_MS),
-        lapses: true,
-        refused: false,
-    }])
-}
-
 /// The outside of these tests: every check under an account finds it well, and says a third of its week used; and a
 /// token is refused by the service, at its usage limit, saying its week used up, or not checked for want of the
 /// network, as its text says, else taken, saying a tenth of its week used; at the limit, one whose text says `silent`
@@ -70,9 +56,6 @@ struct ByToken {
     /// The program each check of an account to add, or of an account under a look, was made with, as `token claude`,
     /// `login codex` or `look codex`, in the order they were asked.
     asked: Mutex<Vec<String>>,
-    /// How much of its week a program that says the length of a cycle finds used under an account, in place of a third
-    /// of it, as the checks of accounts under a look are answered; none while the program says no length.
-    used: Mutex<Option<f64>>,
 }
 
 impl ByToken {
@@ -83,12 +66,6 @@ impl ByToken {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(format!("{what} {program}"));
-    }
-
-    /// Has the checks under accounts that follow find this much of the week used, with its cycle's length said.
-    fn find_used(&self, used: f64) {
-        // default: a poisoned lock is taken as it stands; it holds a number.
-        *self.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(used);
     }
 
     /// What the checks were asked with, in order.
@@ -106,7 +83,6 @@ impl Outside for ByToken {
         if let Some(account) = &account {
             self.note("look", &account.program);
         }
-        let used = *self.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Box::pin(async move {
             match account {
                 Some(account) if account.name.contains("lapsed") => Found::Down {
@@ -124,7 +100,7 @@ impl Outside for ByToken {
                 .into(),
                 Some(_) => Heard {
                     found: Found::Well,
-                    usage: Some(used.map_or_else(|| week(0.3, true), week_of_a_cycle)),
+                    usage: Some(week(0.3, true)),
                     observations: None,
                     not_read: None,
                     observed: None,
@@ -267,16 +243,6 @@ fn serving_for(
     records: &[AccountRecord],
     programs: Vec<AccountProgram>,
 ) -> (Router, tempfile::TempDir, Arc<ByToken>) {
-    let (router, dir, by_token, _) = serving_over(tokens, records, programs);
-    (router, dir, by_token)
-}
-
-/// The routes [`serving_for`] gives, with the engine's loop's handle, to serve the items over the same loop.
-fn serving_over(
-    tokens: Arc<KeptTokens>,
-    records: &[AccountRecord],
-    programs: Vec<AccountProgram>,
-) -> (Router, tempfile::TempDir, Arc<ByToken>, service::Handle) {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
     for record in records {
@@ -301,8 +267,8 @@ fn serving_over(
     .unwrap();
     let handle = service.handle();
     tokio::spawn(service.run(inbox));
-    let router = settings_over(&dir, handle.clone());
-    (router, dir, by_token, handle)
+    let router = settings_over(&dir, handle);
+    (router, dir, by_token)
 }
 
 fn settings_over(dir: &tempfile::TempDir, handle: service::Handle) -> Router {
@@ -320,32 +286,6 @@ fn settings_over(dir: &tempfile::TempDir, handle: service::Handle) -> Router {
         start: Box::new(|_| web::settings::StartReading::default()),
     };
     web::settings::router(install, handle)
-}
-
-/// The routes of the items, over the engine's loop whose handle this is.
-fn items_over(handle: service::Handle) -> Router {
-    let levels = crate::routes::levels();
-    let cache = Arc::new(web::items_cache::ItemsCache::bounded(
-        handle.clone(),
-        levels.clone(),
-        web::items_cache::BOUND_MS,
-    ));
-    let flows = web::Flows::dirs(
-        crate::routes::trial_dir().join("flow"),
-        Box::new(crate::routes::trial_has),
-    );
-    web::with_works_over(
-        flows,
-        cache,
-        handle,
-        levels,
-        crate::routes::projects(),
-        crate::routes::times(),
-        (
-            web::talks::Talks::none(),
-            web::overseer_messages::OverseerMessages::none(),
-        ),
-    )
 }
 
 fn add(name: &str, token: &str) -> Value {
@@ -1334,100 +1274,4 @@ async fn the_page_lists_every_account_taken_in_the_last_seven_days_newest_first_
             "kind": "usageCeiling", "account": "home", "ceiling": original, "since": START, "until": deadline,
         }])
     );
-}
-
-/// Opens the accounts, and gives the page once the looks under them are back.
-async fn looked(router: &Router) -> Value {
-    let (status, _) = post(router, "/api/v1/settings/accounts/look", &json!({})).await;
-    assert_eq!(status, StatusCode::OK);
-    let mut page = get_json(router, PATH).await;
-    for _ in 0..100 {
-        if !(page["accounts"].as_array().expect("the accounts"))
-            .iter()
-            .any(|a| a["usage"]["looking"] == true)
-        {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        page = get_json(router, PATH).await;
-    }
-    page
-}
-
-/// The windows that run out before they reset, as the items give them, by account.
-async fn runouts_of(items: &Router) -> Vec<Value> {
-    let mut listed = get_json(items, "/api/v1/items").await["runouts"]
-        .as_array()
-        .expect("the runouts")
-        .clone();
-    listed.sort_by_key(|r| r["account"].as_str().map(str::to_string));
-    listed
-}
-
-// An account whose latest reading says its week is used at a pace that takes all of it before the week resets is listed
-// with the items, with the window, the share used, when it runs out and when it resets, which the browser's
-// notification and the mark on the account's row in the Settings view read; a slower pace read later takes the listing
-// away, and a faster one gives it again; an account with a reading of a pace that does not run out, or that says no
-// length for its cycle, has none. Fails where the items carry no listing, the listing is kept from the reading it was
-// first made of, or the accounts' own reply carries one of its own.
-#[tokio::test(start_paused = true)]
-async fn an_account_whose_week_runs_out_before_it_resets_is_listed_with_the_items_while_its_latest_reading_says_so() {
-    const DAY: u64 = 24 * 3_600_000;
-    let (router, _dir, outside, handle) = serving_over(Arc::new(KeptTokens::new()), &[], vec![claude_program()]);
-    let items = items_over(handle);
-    for (name, token) in [("work", "sk-ant-oat01-good"), ("home", "sk-ant-oat01-good2")] {
-        assert_eq!(post(&router, PATH, &add(name, token)).await.0, StatusCode::OK);
-    }
-    assert_eq!(
-        runouts_of(&items).await,
-        Vec::<Value>::new(),
-        "a window with no cycle length says no pace"
-    );
-    // Three days into the week, half of it is used: all of it is used about three days on, before the week's end.
-    tokio::time::advance(std::time::Duration::from_millis(3 * DAY)).await;
-    outside.find_used(0.5);
-    let page = looked(&router).await;
-    let listed = runouts_of(&items).await;
-    assert_eq!(listed.len(), 2, "{listed:?}");
-    let expected = START + 3 * DAY + 3 * DAY * 50 / 49;
-    for (mark, name) in listed.iter().zip(["home", "work"]) {
-        assert_eq!(
-            (
-                mark["account"].clone(),
-                mark["window"].clone(),
-                mark["usedPercent"].clone(),
-                mark["resets"].clone()
-            ),
-            (json!(name), json!("seven_day"), json!(50), json!(START + WEEK_MS)),
-            "{name}: {mark}"
-        );
-        let runs_out = mark["runsOut"].as_u64().expect("when it runs out");
-        assert!(
-            runs_out.abs_diff(expected) < 1_000 && runs_out < START + WEEK_MS,
-            "{name} runs out at {runs_out}, not near {expected}"
-        );
-    }
-    assert!(
-        page["accounts"]
-            .as_array()
-            .expect("the accounts")
-            .iter()
-            .all(|a| a.get("runsOut").is_none()),
-        "the accounts' reply says nothing of it: the items do"
-    );
-    // A slower pace read later is no running out: no listing, from the latest reading.
-    tokio::time::advance(std::time::Duration::from_millis(LOOK_AFTER_MS + 1)).await;
-    outside.find_used(0.3);
-    looked(&router).await;
-    assert_eq!(runouts_of(&items).await, Vec::<Value>::new());
-    // A faster pace again is listed again.
-    tokio::time::advance(std::time::Duration::from_millis(LOOK_AFTER_MS + 1)).await;
-    outside.find_used(0.6);
-    looked(&router).await;
-    let listed = runouts_of(&items).await;
-    assert_eq!(listed.len(), 2);
-    assert_eq!(listed[0]["usedPercent"], 60);
-    // The week ended, nothing of it is left to run out.
-    tokio::time::advance(std::time::Duration::from_millis(5 * DAY)).await;
-    assert_eq!(runouts_of(&items).await, Vec::<Value>::new());
 }

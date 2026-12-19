@@ -154,9 +154,6 @@ pub struct Service {
     adding: Arc<tokio::sync::Mutex<()>>,
     /// The usage limit of each account that stands, as last told to whoever listens: told again once it changed.
     limits: BTreeMap<String, driver::Limit>,
-    /// The accounts' usage windows that run out before they reset, as last told to whoever listens: the items are told
-    /// again once they changed, since the items hold them ([`driver::Driver::runouts`]).
-    runouts: Vec<driver::runout::Standing>,
     /// Each project whose main is red or could not be read, and since when, as last told to whoever listens: told again
     /// once it changed.
     mains: Mains,
@@ -860,7 +857,6 @@ impl Service {
             acted: false,
             adding: Arc::default(),
             limits,
-            runouts: Vec::new(),
             mains,
             main_looked: false,
             forking: Arc::default(),
@@ -1490,7 +1486,7 @@ impl Service {
                     });
                 }
                 if !looks.is_empty() {
-                    self.tell_accounts(now);
+                    self.tell_accounts();
                 }
                 // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                 let _ = reply.send(Ok(looks));
@@ -1984,9 +1980,6 @@ impl Service {
         }
         self.set_wake();
         self.note_looped(&before)?;
-        // The items the pages read hold the accounts' windows that run out before they reset: they are told to read
-        // again where those changed, not at every change of the accounts.
-        let items = items || (accounts && self.runouts_changed(self.now()?));
         self.tell(&before, items, accounts, answered, engine);
         Ok(())
     }
@@ -3306,23 +3299,12 @@ impl Service {
             .map_err(Fault::Driver)
     }
 
-    /// Whether the accounts' usage windows that run out before they reset, as the driver says them at this time, are not
-    /// what whoever listens was last told; they are then taken as told.
-    fn runouts_changed(&mut self, now: Time) -> bool {
-        let runouts = self.driver.runouts(now);
-        let changed = runouts != self.runouts;
-        self.runouts = runouts;
-        changed
-    }
-
-    /// Tells whoever listens that the accounts or their usage changed, and that the items did where the usage windows
-    /// that run out before they reset, which they hold, changed with it; nothing else.
-    fn tell_accounts(&mut self, now: Time) {
-        let items = self.runouts_changed(now);
+    /// Tells whoever listens that the accounts or their usage changed, and nothing else.
+    fn tell_accounts(&self) {
         // default: nobody may be listening.
         let _ = self.changed.send(Changed {
             works: Vec::new(),
-            items,
+            items: false,
             copies: false,
             accounts: true,
             observations: false,

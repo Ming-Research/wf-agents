@@ -48,8 +48,9 @@ An account's usage is read from the program's stream and, for a Codex login, by 
 - replaced: Reading a Codex login's usage by its app-server after a round's try ended was on main; the owner changed it, because a long round left the account's reading as old as the round while the architect chose accounts and the engine warned from it.
 - rejected: an agent proposed reading a Codex account's usage windows from the program's session file; the owner rejected it, because its format is the program's own and undocumented, and checking it would take a trial under a test login that spends its quota.
 
-### decision an-accounts-usage-running-out-is-told-once-from-its-own-pace
-The engine judges an account's weekly window by its own pace; the console tells once a cycle, by a browser notification, that it runs out before it resets, and the row shows it while that holds.
+### decision no-forecast-of-an-accounts-usage-running-out
+The engine works out no forecast of when an account's usage runs out, and the page shows and tells of none: the Settings view shows each account's share used and when it resets.
+- replaced: Judging an account's week by its own pace, and telling once a cycle by a browser notification and a mark on its row in the Settings view that it would run out before it reset, was on main; the owner changed it, because they plan the usage themselves and do not need the system to show it.
 - rejected: an agent proposed warning about every window of an account; the architect rejected it for the owner, because a busy account fills its five-hour windows in nearly every cycle, so the notices would lose their meaning and bury the weekly one.
 - rejected: an agent proposed telling the owner only by a browser notification; the architect rejected it for the owner, because nothing would show if the browser refuses notifications or the owner is looking at the page, since the console then tells nothing.
 - rejected: an agent proposed telling only the project's architect and the assistant, by the existing waiting list, with nothing new on the owner's page; the architect rejected it for the owner, because the owner would learn only if they were told, which is the gap this item is about.
