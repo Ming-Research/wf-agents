@@ -77,7 +77,10 @@ the engine's project, `engine.project`, that the architect is not told of it, un
 `wait` is a project's architect's, or the owner's where it waits on the owner, and the overseer leaves it.
 
 The overseer tells an architect something it did not ask only where it must act on it, such as the engine being started
-again at a set time.
+again at a set time. Before telling an architect anything, the overseer settles whose matter it is. A matter of the
+architect's that the architect handles rightly is left to it. One it handles wrongly the overseer does not correct by
+telling it what to do: it fixes what led it wrong, the architect's rules, the engine or the data it is given. What the
+overseer passes on is the owner's word and facts the architect cannot get.
 
 ## 5. Talking with the owner
 
