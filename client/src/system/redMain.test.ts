@@ -45,6 +45,17 @@ describe('the words of a project whose main is red', () => {
     expect(alone).toContain('2 works wait for it to pass');
   });
 
+  it('say a test that passed and took longer than the limit as taking longer, with what it took, and not as failing', () => {
+    const slow = { unit: 'web', name: 'settings > saves', head: 'f4e3d6c0123456789', overLimit: { millis: 535, limit: 200 } };
+    const alone = redMainWords(red({ tests: [slow] }));
+    expect(alone).toContain('settings > saves (535 ms) took longer than the limit of 200 ms for one test on its head f4e3d6c01234,');
+    expect(alone).not.toContain('fail');
+    const both = redMainWords(red({ tests: [red().tests[0], { ...slow, overLimit: { millis: 250 } }] }));
+    expect(both).toContain(
+      "firn_runs_scripts fails on its head f4e3d6c01234, and settings > saves (250 ms) took longer than the project's limit for one test on its head f4e3d6c01234,",
+    );
+  });
+
   it('count the tests past the first few', () => {
     const tests = Array.from({ length: 8 }, (_, n) => ({ unit: 'u', name: `t${n}`, head: 'abc' }));
     const said = redMainWords(red({ tests }));

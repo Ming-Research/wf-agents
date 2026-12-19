@@ -581,13 +581,27 @@ impl NightlyReason {
     }
 }
 
-/// A test that fails on the head of main: its unit and name, and the head it failed on.
+/// A test that is red on the head of main: its unit and name, and the head it was red on; and, where it passed there and
+/// is red only as it took longer than the project's limit for one test, what it took.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedTest {
     pub unit: String,
     pub name: String,
     pub head: String,
+    /// Left out where the test failed there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_limit: Option<OverLimit>,
+}
+
+/// What a test red on main only for its time took on the head, in milliseconds, and the limit for one test the project's
+/// declaration writes, in milliseconds, left out where the engine read none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverLimit {
+    pub millis: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
 }
 
 impl RedTest {
@@ -596,6 +610,10 @@ impl RedTest {
             unit: test.unit.clone(),
             name: test.name.clone(),
             head: test.head.clone(),
+            over_limit: (test.over_limit.as_ref()).map(|over| OverLimit {
+                millis: over.millis,
+                limit: over.limit,
+            }),
         }
     }
 }
@@ -1649,18 +1667,31 @@ mod tests {
         assert_eq!(span.whole.failed_spent.usd_micros, 160);
     }
 
-    // A project whose main is red is said to the page and the command line with its tests, the head each failed on, when
-    // it began and the works that wait, in the names the page reads. Milliseconds; the one test of this wire shape.
+    // A project whose main is red is said to the page and the command line with its tests, the head each was red on, what
+    // a test red only for its time took there with the limit, when it began and the works that wait, in the names the page
+    // reads. Milliseconds; the one test of this wire shape.
     #[test]
     fn a_red_main_is_said_as_the_page_and_the_command_line_read_it() {
         let red = driver::red_main::Red {
             project: "Firn-wf".to_string(),
             since: work::Time(1_700_000_000_000),
-            tests: vec![driver::red_main::RedTest {
-                unit: "carry".to_string(),
-                name: "tools::tests::b".to_string(),
-                head: "9f8e7d6c".to_string(),
-            }],
+            tests: vec![
+                driver::red_main::RedTest {
+                    unit: "carry".to_string(),
+                    name: "tools::tests::b".to_string(),
+                    head: "9f8e7d6c".to_string(),
+                    over_limit: None,
+                },
+                driver::red_main::RedTest {
+                    unit: "carry".to_string(),
+                    name: "tools::tests::slow".to_string(),
+                    head: "9f8e7d6c".to_string(),
+                    over_limit: Some(driver::red_main::OverLimit {
+                        millis: 535,
+                        limit: Some(200),
+                    }),
+                },
+            ],
             checks: vec![driver::red_main::RedCheck {
                 name: "lint".to_string(),
                 head: "9f8e7d6c".to_string(),
@@ -1676,7 +1707,15 @@ mod tests {
             serde_json::json!({
                 "project": "Firn-wf",
                 "since": 1_700_000_000_000u64,
-                "tests": [{ "unit": "carry", "name": "tools::tests::b", "head": "9f8e7d6c" }],
+                "tests": [
+                    { "unit": "carry", "name": "tools::tests::b", "head": "9f8e7d6c" },
+                    {
+                        "unit": "carry",
+                        "name": "tools::tests::slow",
+                        "head": "9f8e7d6c",
+                        "overLimit": { "millis": 535, "limit": 200 },
+                    },
+                ],
                 "checks": [{ "name": "lint", "head": "9f8e7d6c" }],
                 "waiting": [184],
             })

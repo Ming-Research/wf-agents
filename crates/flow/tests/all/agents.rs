@@ -1220,6 +1220,12 @@ fn a_declaration_may_name_the_longest_a_test_may_take_as_a_time_of_a_millisecond
     };
     let none = declared(&ci("")).unwrap().ci.expect("it declares both");
     assert_eq!((none.test_too_long.as_deref(), none.test_limit_millis()), (None, None));
+    // The engine reads the limit from the text of a declaration it could use, as it reads the size of a lot from it.
+    assert_eq!(
+        Declaration::test_limit_millis_of(&ci("test_too_long = \"200ms\"")),
+        Some(200)
+    );
+    assert_eq!(Declaration::test_limit_millis_of(&ci("")), None);
     for (written, millis) in [("200ms", 200), ("2s", 2000), ("1m", 60_000), (" 1ms ", 1)] {
         let read = declared(&ci(&format!("test_too_long = \"{written}\"")))
             .unwrap_or_else(|why| panic!("{written}: {why}"))

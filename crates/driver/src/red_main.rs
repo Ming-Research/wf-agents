@@ -56,13 +56,23 @@ use work::{Time, Work};
 use crate::nightly::Failure;
 use crate::{Driver, MAIN, Standing};
 
-/// A test that fails on the head of main: the unit it is in, its name, and the head of main it failed on, as the latest
-/// reading of it has it.
+/// A test that is red on the head of main: the unit it is in, its name, and the head of main it was red on, as the latest
+/// reading of it has it; and, where that reading passed and is red only as the check judged it to have taken longer than
+/// the project's limit for one test, what it took.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RedTest {
     pub unit: String,
     pub name: String,
     pub head: String,
+    pub over_limit: Option<OverLimit>,
+}
+
+/// What a test red on main only for its time took on the head, in milliseconds, and the limit the project's declaration
+/// writes for one test (`test_too_long` of `[ci]`), as the engine last read it: none where it read none.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OverLimit {
+    pub millis: u64,
+    pub limit: Option<u64>,
 }
 
 /// A check the project's fast workflow runs by name that fails on the head of main: its name, and the head of main it
@@ -93,6 +103,10 @@ pub struct Known {
     pub checks: BTreeMap<String, bool>,
     /// Each full workflow by its name, whether it passed: no job of its run failed.
     pub workflows: BTreeMap<String, bool>,
+    /// Each test whose latest reading on the head passed and was judged over the project's limit for one test, by its
+    /// unit and its name: a test already slow on main's head, however it reached main, which the check before a merge
+    /// does not hold a work for.
+    pub over_limit: BTreeSet<(String, String)>,
 }
 
 /// The main branch of a project is red.
@@ -154,13 +168,16 @@ struct Seen {
     place: Seq,
     work: WorkNumber,
     passed: bool,
+    /// What a test took, where it passed and the check judged it over the project's limit for one test.
+    over_limit: Option<u64>,
     /// Whether the commit is the head of main that the works have been told last.
     current: bool,
     head: String,
 }
 
-/// A test a reading says, by its unit and its name, and whether it passed and was not judged over the line.
-type TestSaid<'a> = (&'a str, &'a str, bool);
+/// A test a reading says, by its unit and its name, whether it passed and was not judged over the line, and what it took
+/// where it passed and was judged over the line.
+type TestSaid<'a> = (&'a str, &'a str, bool, Option<u64>);
 
 /// A named check or a full workflow a reading says, by its name, and whether it passed.
 type CheckSaid<'a> = (&'a str, bool);
@@ -189,7 +206,10 @@ fn workflow_passed(reading: &Reading) -> Option<bool> {
 /// The tests and the named checks a reading says, each as it came to.
 fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
     let tests = (reading.tests.iter())
-        .map(|t| (t.unit.as_str(), t.name.as_str(), t.passed && !t.over_line))
+        .map(|t| {
+            let over_limit = (t.passed && t.over_line).then_some(t.millis).flatten();
+            (t.unit.as_str(), t.name.as_str(), t.passed && !t.over_line, over_limit)
+        })
         .collect();
     let checks = (reading.jobs.iter())
         .filter(|job| job.named_check)
@@ -287,7 +307,7 @@ fn merge_said<'a>(
     let tests: Vec<TestSaid<'_>> = (full.iter())
         .flat_map(|r| r.tests.iter())
         .filter(|t| t.passed && test(&t.unit, &t.name) && !failed_tests.contains(&(t.unit.as_str(), t.name.as_str())))
-        .map(|t| (t.unit.as_str(), t.name.as_str(), true))
+        .map(|t| (t.unit.as_str(), t.name.as_str(), true, None))
         .collect();
     let checks: Vec<CheckSaid<'_>> = (full.iter())
         .flat_map(|r| r.jobs.iter())
@@ -373,7 +393,7 @@ fn carried<'a>(
         for said in saids {
             let key = (said.time, *work, said.place);
             let on_head = current(said.commit);
-            let tests = (said.tests.iter()).map(|&(unit, name, passed)| (Name::Test(unit, name), passed));
+            let tests = (said.tests.iter()).map(|&(unit, name, passed, _)| (Name::Test(unit, name), passed));
             let checks = (said.checks.iter()).map(|&(name, passed)| (Name::Check(name), passed));
             let workflows = (said.workflows.iter()).map(|&(name, passed)| (Name::Workflow(name), passed));
             for (name, passed) in tests.chain(checks).chain(workflows) {
@@ -414,7 +434,7 @@ fn carried<'a>(
                 &|name| loose.contains(&Name::Workflow(name)),
             );
             if let Some(said) = said {
-                anchored.extend(said.tests.iter().map(|&(unit, name, _)| Name::Test(unit, name)));
+                anchored.extend(said.tests.iter().map(|&(unit, name, _, _)| Name::Test(unit, name)));
                 anchored.extend(said.checks.iter().map(|&(name, _)| Name::Check(name)));
                 anchored.extend(said.workflows.iter().map(|&(name, _)| Name::Workflow(name)));
             }
@@ -449,7 +469,7 @@ fn carried<'a>(
             &|name| wanted.contains(&Name::Workflow(name)),
         );
         let Some(said) = said else { continue };
-        for &(unit, name, _) in &said.tests {
+        for &(unit, name, _, _) in &said.tests {
             if let Some(track) = tracks.get_mut(&Name::Test(unit, name)) {
                 track.failing = false;
             }
@@ -504,8 +524,9 @@ fn began(mut spans: Vec<(Time, Option<Time>)>) -> Time {
 
 /// What the readings of one test or one check say: the spans of time it failed in, each pushed to `spans` as it came to
 /// be, from a failure to the pass that ended it, and the head it fails on where the latest reading on the head main has
-/// failed. None where no reading is on that head, which says nothing of whether it is red, or where it passed there.
-fn judged(mut list: Vec<Seen>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<(String, Kept)> {
+/// failed, with what that reading took where it passed and was only judged over the project's limit for one test. None
+/// where no reading is on that head, which says nothing of whether it is red, or where it passed there.
+fn judged(mut list: Vec<Seen>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<(String, Option<u64>, Kept)> {
     list.sort_by_key(|s| (s.time, s.work, s.place));
     // Of the readings on the head main has, the latest decides: one that passed there is not red. Where none is on it,
     // it last failed on a head main has left, which is not known to be red, or last passed.
@@ -525,7 +546,7 @@ fn judged(mut list: Vec<Seen>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<
     }
     let first = failing?;
     spans.push((first.0, None));
-    Some((list[at].head.clone(), first))
+    Some((list[at].head.clone(), list[at].over_limit, first))
 }
 
 /// The project, typed subject and first failed reading identify the occurrence across changes of main's head.
@@ -576,22 +597,26 @@ fn seen_on_main<'a>(members: &[Member<'a>], current: &dyn Fn(&str) -> bool) -> S
     for (work, readings) in &readings {
         for said in readings {
             let on_head = current(said.commit);
-            let seen = |passed: bool| Seen {
+            let seen = |passed: bool, over_limit: Option<u64>| Seen {
                 time: said.time,
                 place: said.place,
                 work: *work,
                 passed,
+                over_limit,
                 current: on_head,
                 head: said.commit.to_string(),
             };
-            for (unit, name, passed) in &said.tests {
-                seen_tests.entry((*unit, *name)).or_default().push(seen(*passed));
+            for (unit, name, passed, over_limit) in &said.tests {
+                seen_tests
+                    .entry((*unit, *name))
+                    .or_default()
+                    .push(seen(*passed, *over_limit));
             }
             for (name, passed) in &said.checks {
-                seen_checks.entry(*name).or_default().push(seen(*passed));
+                seen_checks.entry(*name).or_default().push(seen(*passed, None));
             }
             for (name, passed) in &said.workflows {
-                seen_workflows.entry(*name).or_default().push(seen(*passed));
+                seen_workflows.entry(*name).or_default().push(seen(*passed, None));
             }
         }
     }
@@ -617,7 +642,7 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
     let mut spans: Vec<(Time, Option<Time>)> = Vec::new();
     let mut occurrences = BTreeMap::new();
     for ((unit, name), list) in seen.tests {
-        if let Some((head, first)) = judged(list, &mut spans) {
+        if let Some((head, over_limit, first)) = judged(list, &mut spans) {
             let subject = Failing::Test {
                 unit: unit.to_string(),
                 name: name.to_string(),
@@ -627,11 +652,13 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
                 unit: unit.to_string(),
                 name: name.to_string(),
                 head,
+                // The limit is the declaration's, which these readings do not hold: the driver gives it.
+                over_limit: over_limit.map(|millis| OverLimit { millis, limit: None }),
             });
         }
     }
     for (name, list) in seen.checks {
-        if let Some((head, first)) = judged(list, &mut spans) {
+        if let Some((head, _, first)) = judged(list, &mut spans) {
             let subject = Failing::Check { name: name.to_string() };
             occurrences.insert(subject.clone(), identity(project, &subject, first));
             checks.push(RedCheck {
@@ -641,7 +668,7 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
         }
     }
     for (name, list) in seen.workflows {
-        if let Some((head, first)) = judged(list, &mut spans) {
+        if let Some((head, _, first)) = judged(list, &mut spans) {
             let subject = Failing::Workflow { name: name.to_string() };
             occurrences.insert(subject.clone(), identity(project, &subject, first));
             workflows.push(RedWorkflow {
@@ -676,7 +703,8 @@ pub fn of_project(project: &str, members: &[Member<'_>], waiting: impl Fn(WorkNu
 pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
     let heads = told_heads(members);
     let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    let mut tests: BTreeMap<(&str, &str, &str), (Kept, bool)> = BTreeMap::new();
+    // Each test's latest reading on a head: whether it passed and was not over the line, and whether it was over it.
+    let mut tests: BTreeMap<(&str, &str, &str), (Kept, bool, bool)> = BTreeMap::new();
     let mut checks: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
     let mut workflows: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
     for member in members {
@@ -685,10 +713,11 @@ pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
         saids.extend(landed.filter_map(|merged| merge_said(member.work, merged, &|_, _| true, &|_| true, &|_| true)));
         for said in saids {
             let key = (said.time, member.number, said.place);
-            for (unit, name, passed) in &said.tests {
-                let entry = tests.entry((said.commit, *unit, *name)).or_insert((key, *passed));
+            for (unit, name, passed, over_limit) in &said.tests {
+                let read = (key, *passed, over_limit.is_some());
+                let entry = tests.entry((said.commit, *unit, *name)).or_insert(read);
                 if key >= entry.0 {
-                    *entry = (key, *passed);
+                    *entry = read;
                 }
             }
             for (name, passed) in &said.checks {
@@ -706,13 +735,16 @@ pub fn known_of_project(members: &[Member<'_>]) -> Vec<Known> {
         }
     }
     let mut known: BTreeMap<&str, Known> = BTreeMap::new();
-    for ((commit, _, name), (_, passed)) in tests {
+    for ((commit, unit, name), (_, passed, over_limit)) in tests {
         let at = known.entry(commit).or_insert_with(|| Known {
             head: commit.to_string(),
             ..Known::default()
         });
         let all = at.tests.entry(name.to_string()).or_insert(true);
         *all = *all && passed;
+        if over_limit {
+            at.over_limit.insert((unit.to_string(), name.to_string()));
+        }
     }
     for ((commit, name), (_, passed)) in checks {
         let at = known.entry(commit).or_insert_with(|| Known {
@@ -875,7 +907,17 @@ impl Driver {
     /// that wait for main nor the nightly workflows are read: the nightly workflows are watched apart.
     pub(crate) fn red_of_checks(&self, project: &str) -> Option<Red> {
         let members = self.members(Some(project));
-        (members.get(project)).and_then(|members| of_project(project, members, |_| false))
+        let mut red = (members.get(project)).and_then(|members| of_project(project, members, |_| false))?;
+        self.give_limit(&mut red);
+        Some(red)
+    }
+
+    /// Gives each test red only for its time the limit the project's declaration writes for one test, as last read.
+    fn give_limit(&self, red: &mut Red) {
+        let limit = self.test_limit.get(&red.project).copied().flatten();
+        for over in red.tests.iter_mut().filter_map(|test| test.over_limit.as_mut()) {
+            over.limit = limit;
+        }
     }
 
     /// The project the work's item belongs to.
@@ -915,6 +957,9 @@ impl Driver {
         let mut reds: Vec<Red> = (self.members(only).into_iter())
             .filter_map(|(project, members)| of_project(project, &members, |number| self.waits_for_main(number)))
             .collect();
+        for red in &mut reds {
+            self.give_limit(red);
+        }
         // A nightly run that failed makes main red where no test of the checks did, and says what it found where one did.
         for (project, failure) in self.nightly.failed() {
             if only.is_some_and(|only| only != project) {
@@ -1071,7 +1116,8 @@ mod tests {
             [RedTest {
                 unit: "unit".to_string(),
                 name: "t".to_string(),
-                head: "A".to_string()
+                head: "A".to_string(),
+                over_limit: None,
             }]
         );
         assert_eq!(red.since, Time(700), "the reading on main is the third of the check");
@@ -1324,7 +1370,8 @@ mod tests {
     }
 
     // A test the check judged to take longer than the project's limit on the head of main is red there though the run's
-    // results say it passed; the same test judged under the limit there is not.
+    // results say it passed, and is said with what it took there, so that it is not said to fail; the same test judged
+    // under the limit there is not red. Fails where a test red only for its time is said as one that failed.
     #[test]
     fn a_test_judged_over_the_line_on_the_head_of_main_is_red_though_it_passed() {
         let block = BlockId(MAIN_BLOCK.to_string());
@@ -1351,7 +1398,11 @@ mod tests {
             [RedTest {
                 unit: "unit".to_string(),
                 name: "t".to_string(),
-                head: "A".to_string()
+                head: "A".to_string(),
+                over_limit: Some(OverLimit {
+                    millis: 10,
+                    limit: None
+                }),
             }]
         );
         let under = on_main(false);
@@ -1709,7 +1760,10 @@ mod tests {
     }
 
     // What is known of a head of main is the latest reading of each test and check on it, of every work of the project, and
-    // only of a head the works have been told last.
+    // only of a head the works have been told last; and each test whose latest reading there passed and was judged over
+    // the limit, by its unit and its name, which the check before a merge takes for a test already slow on main's head.
+    // Fails where a test only over the limit on a head main has left, or no longer over it on the head, is said to be
+    // slow there, or one over it there is not.
     #[test]
     fn what_is_known_of_a_head_of_main_is_the_latest_reading_on_the_head_main_has() {
         let block = BlockId(MAIN_BLOCK.to_string());
@@ -1727,14 +1781,30 @@ mod tests {
         check(&mut work, 15, "2", "D", "A", &[("t", false)], &[("t", true)]);
         // A head main has left is no head the works are told.
         check(&mut work, 25, "3", "E", "B", &[("t", false)], &[("t", false)]);
+        // A check judges a test over the limit on main's head: `w` stays so, `u` passes within it later, and `x` is so
+        // only on a head main has left.
+        let slow = |work: &mut Work, at: u64, ask: &str, commit: &str, main: &str, name: &str| {
+            check(work, at, ask, commit, main, &[(name, true)], &[(name, true)]);
+            let on_main = work.timed.last_mut().expect("the check's run on main's head");
+            on_main.reading.tests[0].over_line = true;
+        };
+        slow(&mut work, 30, "4", "F", "A", "w");
+        slow(&mut work, 35, "5", "G", "A", "u");
+        check(&mut work, 40, "6", "H", "A", &[("u", true)], &[("u", true)]);
+        slow(&mut work, 45, "7", "I", "B", "x");
         let known = known_of_project(&[member(1, &work, &block, false)]);
         assert_eq!(
             known,
             [Known {
                 head: "A".to_string(),
-                tests: BTreeMap::from([("t".to_string(), true), ("u".to_string(), true)]),
+                tests: BTreeMap::from([
+                    ("t".to_string(), true),
+                    ("u".to_string(), true),
+                    ("w".to_string(), false)
+                ]),
                 checks: BTreeMap::new(),
                 workflows: BTreeMap::new(),
+                over_limit: BTreeSet::from([("unit".to_string(), "w".to_string())]),
             }]
         );
     }

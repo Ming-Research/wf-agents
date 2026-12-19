@@ -507,11 +507,14 @@ export interface UnreadableMain {
   why: string;
 }
 
-/// A test that fails on the head of main: its unit and name, and the head it failed on.
+/// A test that is red on the head of main: its unit and name, and the head it was red on.
 export interface RedTest {
   unit: string;
   name: string;
   head: string;
+  /// Where it passed there and is red only as it took longer than the project's limit for one test: what it took, and
+  /// the limit, absent where the engine read none, both in milliseconds. Absent where it failed.
+  overLimit?: { millis: number; limit?: number };
 }
 
 /// A check the project's fast workflow runs by name that fails on the head of main: its name and the head it failed on.

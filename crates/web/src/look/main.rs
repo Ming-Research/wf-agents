@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use driver::Driver;
 use driver::main_line::{Line, MainCommit};
 use driver::nightly::{Failure, NO_REASON, Reason};
-use driver::red_main::{Came, Failing, Known, Red};
+use driver::red_main::{Came, Failing, Known, OverLimit, Red};
 use store::{NightlyRun, NightlyState, NightlyTests, WorkNumber};
 
 use super::{Said, fitted, short};
@@ -131,19 +131,19 @@ fn red_lines(
                 unit: test.unit.clone(),
                 name: test.name.clone(),
             };
-            lines.push(failing_line(said, red, &subject, &test.head));
+            lines.push(failing_line(said, red, &subject, &test.head, test.over_limit.as_ref()));
         }
         for check in &red.checks {
             let subject = Failing::Check {
                 name: check.name.clone(),
             };
-            lines.push(failing_line(said, red, &subject, &check.head));
+            lines.push(failing_line(said, red, &subject, &check.head, None));
         }
         for workflow in &red.workflows {
             let subject = Failing::Workflow {
                 name: workflow.name.clone(),
             };
-            lines.push(failing_line(said, red, &subject, &workflow.head));
+            lines.push(failing_line(said, red, &subject, &workflow.head, None));
         }
         came_lines(said, came, line, lines);
     }
@@ -154,10 +154,28 @@ fn red_lines(
     lines.push(said.text("waiting", &[("works", &works)]));
 }
 
-/// The failure on this head with the ID the architect can use to link a repair.
-fn failing_line(said: &Said<'_>, red: &Red, subject: &Failing, head: &str) -> String {
+/// The red on this head, a failure or, for a test that passed, a time over the limit (`over`), with the ID the architect
+/// can use to link a repair.
+fn failing_line(said: &Said<'_>, red: &Red, subject: &Failing, head: &str, over: Option<&OverLimit>) -> String {
     let failing = failing_named(said, subject);
-    let fields = [("failing", failing.as_str()), ("head", short(head))];
+    let came = match over {
+        None => said.text("failed_on", &[("head", short(head))]),
+        Some(over) => {
+            let millis = over.millis.to_string();
+            match over.limit {
+                Some(limit) => said.text(
+                    "over_limit_on",
+                    &[
+                        ("limit", &limit.to_string()),
+                        ("head", short(head)),
+                        ("millis", &millis),
+                    ],
+                ),
+                None => said.text("over_a_limit_on", &[("head", short(head)), ("millis", &millis)]),
+            }
+        }
+    };
+    let fields = [("failing", failing.as_str()), ("came", came.as_str())];
     match red.occurrences.get(subject) {
         Some(id) => said.text("failing_line_with_id", &[fields[0], fields[1], ("failure", id)]),
         None => said.text("failing_line", &fields),
@@ -435,6 +453,11 @@ mod tests {
     /// The lines of a red main of the project `p` on which the test `t` of the unit `u` came to fail as `came` says, as
     /// this line of main's commits holds them.
     fn red_said(came: &[Came], line: Option<&Line>) -> Vec<String> {
+        red_said_of(came, line, None)
+    }
+
+    /// As [`red_said`], the test red only as it took longer than the limit, as `over` says, where `over` is given.
+    fn red_said_of(came: &[Came], line: Option<&Line>, over_limit: Option<OverLimit>) -> Vec<String> {
         let tool = tool();
         let bounds = tool.bounds.clone().expect("the file gives bounds");
         let said = Said {
@@ -453,6 +476,7 @@ mod tests {
                 unit: "u".to_string(),
                 name: "t".to_string(),
                 head: "e".repeat(40),
+                over_limit,
             }],
             checks: Vec::new(),
             workflows: Vec::new(),
@@ -491,6 +515,32 @@ mod tests {
                 .iter()
                 .any(|line| { line.starts_with("- test t of u, failed on ") && line.contains("failed-check-id") }),
             "{lines:?}"
+        );
+    }
+
+    // A test red only as it passed and took longer than the limit on main's head is said so, with what it took, and not
+    // as failed; where the engine read no limit it says the project's limit. Fails where such a test is said to fail.
+    #[test]
+    fn a_test_red_only_for_its_time_is_said_to_take_longer_than_the_limit_and_not_to_fail() {
+        let over = |limit| OverLimit { millis: 535, limit };
+        let line = |said: Vec<String>| {
+            said.into_iter()
+                .find(|line| line.starts_with("- test t of u, "))
+                .expect("its line")
+        };
+        let head = "e".repeat(12);
+        assert_eq!(
+            line(red_said_of(&[], None, Some(over(Some(200))))),
+            format!(
+                "- test t of u, took longer than the limit of 200 ms on {head} (535 ms). Failure ID `failed-check-id`."
+            )
+        );
+        assert_eq!(
+            line(red_said_of(&[], None, Some(over(None)))),
+            format!(
+                "- test t of u, took longer than the project's limit for one test on {head} (535 ms). Failure ID \
+                 `failed-check-id`."
+            )
         );
     }
 
@@ -618,6 +668,7 @@ mod tests {
                 tests: of(tests),
                 checks: of(checks),
                 workflows: of(workflows),
+                over_limit: Default::default(),
             }]
         };
         assert_eq!(

@@ -755,6 +755,11 @@ pub struct Driver {
     /// outside says, kept in memory: a driver opened on the store is told it again by the reading of each project's
     /// declaration the engine makes as it starts, and a lot that holds the turn stands meanwhile whatever its size.
     lot_most: BTreeMap<String, usize>,
+    /// The longest one test of each project may take before a merge that its declaration last read usable writes, in
+    /// milliseconds, by the project's name ([`flow::agents::Declaration::test_limit_millis_of`]): none where it writes
+    /// none. What the outside says, kept in memory as `lot_most` is: a red of main that is only a test's time is said
+    /// with it.
+    test_limit: BTreeMap<String, Option<u64>>,
     /// What the agents' service last said of each account's usage, and the looks under way ([`usage`]). What the
     /// outside says at a moment, kept only in memory and read by nothing that decides: lost in a stop, it is said again
     /// at the next call under each account, or the next look.
@@ -1917,6 +1922,7 @@ impl Driver {
             unreadable_main: BTreeMap::new(),
             main_lines: BTreeMap::new(),
             lot_most: BTreeMap::new(),
+            test_limit: BTreeMap::new(),
             ticked: None,
             pinging: BTreeSet::new(),
             along: BTreeMap::new(),
@@ -6887,6 +6893,10 @@ impl Driver {
         // A reading that can be used says how many works the project's lot may hold.
         if let (None, Some(text)) = (&read.unusable, &read.text) {
             (self.lot_most).insert(read.project.clone(), flow::agents::Declaration::lot_most_of(text));
+            (self.test_limit).insert(
+                read.project.clone(),
+                flow::agents::Declaration::test_limit_millis_of(text),
+            );
         }
         // What a reading that cannot be used is said in; a reading that can be used says nothing.
         let new = match read.unusable.as_deref() {

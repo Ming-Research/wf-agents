@@ -1,6 +1,6 @@
 # Testing
 
-Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every week on main, which of them run beside a fast request, when the full workflow runs for a pull request, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, how a test's instructions are counted, and how the page's copy of the engineer flow is kept.
+Where this repository's own tests are built and how its crates are cut so that a request of them compiles little, which files are the project's test paths, how the tests are divided into those run before every merge and those run every week on main, which of them run beside a fast request, which tests are new and held to the limit of one test's time, when the full workflow runs for a pull request and what it judges there, what it measures each night, what an agent may measure of its build, what the tests of several crates take from one crate, how a test's instructions are counted, and how the page's copy of the engineer flow is kept.
 
 ### decision nightly-tests-are-groups-run-before-a-merge-only-where-it-touches-them
 The tests of the groups in `.config/nightly.toml` run every week on main and before a merge only where the change touches what the group reads; every other test runs before every merge.
@@ -22,6 +22,15 @@ The page's source guard is a page test whose three rules share one walk of the s
 The check before a merge runs again by name, twice, each test new to the project that took longer than the declared limit in the full workflows, and fails the work where all three readings are over.
 - replaced: Judging no single test's time before the merge was on main; the owner changed it, because the tests' time rose 66% in a week, and four of the works that added the most had nothing before the merge to stop them (data: `research/new-tests-over-the-line-measured.md`).
 - rejected: an agent proposed failing a new test on one reading over the limit; the owner rejected it, because a reading swings to 4 to 7 times the test's median, so 5.6 of 52 merges would be sent back on the swing alone, against 1.2 with three (data: `research/new-tests-over-the-line-measured.md`).
+
+### decision a-test-slow-on-mains-head-too-does-not-hold-a-work
+A new test over the limit on a work's commit and on main's head too, as a reading or the check's run there shows, neither fails nor holds the work; one within the limit there still fails it.
+- replaced: Holding the work where a new test was over the limit on main's head too was on main; the owner changed it, because a pull request merged outside the engine added tests of 250 to 535 ms, and the check then held the works that did not add them.
+- rejected: an agent proposed taking every test main's head has as known, whatever it took there; the owner rejected it, because a test within the limit on main's head and over it on the work's commit is one the work made slow, which must still fail it.
+
+### decision a-pull-request-is-held-to-the-limit-of-a-new-test-by-its-full-run
+A pull request's run of the full workflow fails where a test its base's sources do not hold passed and took longer than the declared limit, in that run's one reading.
+- replaced: A pull request's run judging no single test's time was on main; the owner changed it, because a pull request merged outside the engine passed with tests over the limit, which the engine then took for every work's.
 
 ### decision a-nightly-test-is-not-judged-by-the-limit-of-the-merge-check
 This repository's full workflow lists the tests of the nightly groups in `rust-nightly-tests.txt` and `page-nightly-tests.txt`, and the check before a merge does not judge their time.
@@ -86,7 +95,7 @@ The checks of the four guards are non-test code of the crate `repo_rules`, a dev
 - rejected: an agent proposed keeping the guard files (`silent`, `names`, `third_party`, `test_programs`) in the test paths; the owner rejected it, because a change to a guard's logic would then be found only by its own tests and the merge check.
 
 ### decision the-python-test-steps-run-only-in-the-full-workflow
-Ten `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
+Twelve `_test.py` files run as steps in ci.yml, only in the full workflow; `.config/nightly_groups_test.py` runs inside the carry test `the_groups_script_keeps_its_cases`.
 - rejected: an agent proposed running these Python tests in the fast workflow too and naming them to `run_tests`; the owner rejected it, because the change touches the protected CI files and the test contract, and the fast workflow's extra time was not measured.
 
 ### decision the-whole-rebuild-of-each-commit-of-main-is-measured-each-night-under-the-gate

@@ -453,8 +453,10 @@ main_red = "Red since {since}."
 main_green = "Green: the latest reading on {head} of each of its {tests} tests, {checks} checks and {workflows} full workflows passed."
 main_not_known = "Not known since {head}: no reading of a test, a check or a full workflow stands on it."
 main_not_known_no_head = "Not known, as its head is not known."
-# A red main: what fails, `{failing}` as `failing_test`, `failing_check` or `failing_workflow` names it, and `{head}`
-# where it last failed.
+# A red main: what is red, `{failing}` as `failing_test`, `failing_check` or `failing_workflow` names it, and `{came}`
+# what it came to where it was last red, `{head}`: as `failed_on` says one that failed, and as `over_limit_on` says a
+# test that passed and took longer than the limit for one test, `{limit}` and `{millis}` what it took, in milliseconds,
+# or `over_a_limit_on` where the engine read no limit.
 # Where each came in, those that came in between the same two heads together: after `{passed}`, the head it last passed
 # on, up to `{failed}`, the head it first failed on, by `{count}` commits of main, each a `merge_line` (`{pulls}` as
 # `merge_pulls` says them, or nothing); or why that is not known, one of the `line_` texts. The works waiting for main,
@@ -463,8 +465,11 @@ failing = "Failing on its head:"
 failing_test = "test {name} of {unit}"
 failing_check = "check {name}"
 failing_workflow = "workflow {name}"
-failing_line = "- {failing}, failed on {head}. Failure ID unknown."
-failing_line_with_id = "- {failing}, failed on {head}. Failure ID `{failure}`."
+failing_line = "- {failing}, {came}. Failure ID unknown."
+failing_line_with_id = "- {failing}, {came}. Failure ID `{failure}`."
+failed_on = "failed on {head}"
+over_limit_on = "took longer than the limit of {limit} ms on {head} ({millis} ms)"
+over_a_limit_on = "took longer than the project's limit for one test on {head} ({millis} ms)"
 came = "Where they came in:"
 came_range = "- {failing}: after {passed}, its last pass, to {failed}, its first failure, by {count} commits of main:"
 came_same = "- {failing}: it passed and then failed on {failed}, with no commit between."
