@@ -32,10 +32,9 @@
 //! dependency and the main dependency it makes right can be asked together. A cancelled item is no step of the way a
 //! main dependency goes round by. So is the main dependency an act asks for: it is the one the act leaves, or the act
 //! is refused ([`not_main`]). The store moves a main dependency from an item that no longer depends on it, from one
-//! that goes round another, and from one that fails the first rule of its order while another meets it: of an item not
-//! cancelled, from a cancelled item while one not cancelled depends on the item; of a cancelled item, from an item of
-//! another project while one of its own depends on it. So one asked for that way would be reported as made and not
-//! stand.
+//! that goes round another, and from one that another comes before in its order: the main dependency of an item is of
+//! the item's own project where an item of it depends on the item, and of one not cancelled where one of those does.
+//! So one asked for that way would be reported as made and not stand.
 //!
 //! An item's children are the items whose main dependency is on it, which the owner's page draws under it; a child is
 //! open while its work has neither merged, in the engine or outside it, nor been cancelled. An act, an item added or

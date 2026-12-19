@@ -5,25 +5,22 @@
 //! items are cancelled, so that no caller can break it. No change takes the mark off a dependency; it only moves to
 //! another.
 //!
-//! The dependencies on an item are put in an order by two rules, which come in one order or the other by whether the
-//! item is cancelled. Of an item not cancelled, one of an item not cancelled comes before one of a cancelled item, and
-//! then one of an item of the item's own project before one of another, as the page draws each project's tree apart.
-//! Of a cancelled item, one of an item of its own project comes first, and then one of an item not cancelled. A
-//! cancelled item may so stand under a cancelled item of its own project, and an item not cancelled never stands
-//! under a cancelled one while an item not cancelled depends on it.
+//! The dependencies on an item are put in one order, the same for every item whether it is cancelled or not: one of an
+//! item of the item's own project comes before one of another, as the page draws each project's tree apart, so that an
+//! item some item of its own project depends on is never drawn at the top of its project's tree; and then one of an
+//! item not cancelled comes before one of a cancelled item. A dependency of an item of another project is so only the
+//! main one where no item of the item's own project depends on it.
 //!
 //! - The first dependency on an item is its main one.
 //! - A dependency chosen as the main one ([`ItemChange::Main`](crate::ItemChange::Main)) takes the place of the one
 //!   before it.
-//! - The main one goes when its dependency is taken away, or when it fails the first of the two rules and another
-//!   meets it: of an item not cancelled, when the main one is of a cancelled item and an item not cancelled depends on
-//!   the item; of a cancelled item, when the main one is of an item of another project and an item of its own project
-//!   depends on it. It goes too where it goes round, as below, unless the write chose it. One of those left is then
-//!   chosen. A cancel takes no dependency away, so a cancel or a reopen, of the item or of an item that depends on it,
-//!   moves the main one only by these rules.
+//! - The main one goes when its dependency is taken away, or when another dependency that goes round no other comes
+//!   before it in the order. It goes too where it goes round, as below, unless the write chose it. One of those left is
+//!   then chosen. A cancel takes no dependency away, so a cancel or a reopen, of the item or of an item that depends
+//!   on it, moves the main one only by this order.
 //!
 //! Where one is chosen, it is of the dependencies on the item one that goes round no other ([`detours`]), then the
-//! first by the two rules, then the earliest made, then that of the item of the lowest number ([`settled`]).
+//! first in the order, then the earliest made, then that of the item of the lowest number ([`settled`]).
 //!
 //! A main dependency goes round where the item it is of reaches the item depended on through another item that depends
 //! on it too and is of the same project: the item would stand beside the one it waits for, under the same item. The
@@ -159,8 +156,8 @@ pub fn detours(items: &[Item], cancelled: &BTreeSet<ItemNumber>, mains: &Mains) 
 /// The main dependencies as a write leaves them. `kept` holds them as they stood before the write, with each one the
 /// write chose set over them in turn, and `asked` those the write chose, each as the item depended on and the item
 /// whose dependency on it is the main one; `items`, and `cancelled`, the items whose works are cancelled, are as the
-/// write leaves them. A main dependency stays while it is there, while it meets the first of the two rules of the order
-/// the module says or no dependency on the same item does, and while it goes round no other or the write chose it;
+/// write leaves them. A main dependency stays while it is there, while no dependency on the same item that goes round no
+/// other comes before it in the order the module says, and while it goes round no other or the write chose it;
 /// otherwise one is chosen, as the module says. A caller that would know what a write will leave before it is made,
 /// such as the driver holding an act to how many children it leaves an item with, gives it the items, the cancels and
 /// the main dependencies chosen as the write would leave them.
@@ -184,26 +181,27 @@ pub fn settled(
     let mut reach = Reach::new(items, cancelled);
     (on.into_iter())
         .filter_map(|(of, by)| {
-            // Where the dependency of `dependent` on `of` stands by the two rules, each false where it is met: of a
-            // cancelled item, being of an item of another project, then of a cancelled item; of any other, the two
-            // the other way round.
-            let order = |dependent: &ItemNumber| {
-                let other_project = project.get(dependent) != project.get(&of);
-                match is_cancelled(&of) {
-                    true => (other_project, is_cancelled(dependent)),
-                    false => (is_cancelled(dependent), other_project),
-                }
-            };
-            let none_meets_the_first = by.iter().all(|(dependent, _)| order(dependent).0);
+            // Where the dependency of `dependent` on `of` stands by the order, each false where it is met: being of an
+            // item of another project, then of a cancelled item.
+            let order = |dependent: &ItemNumber| (project.get(dependent) != project.get(&of), is_cancelled(dependent));
             let siblings = siblings(of, by.iter().map(|(dependent, _)| *dependent), &project);
+            let round: BTreeSet<ItemNumber> = (by.iter())
+                .map(|(dependent, _)| *dependent)
+                .filter(|dependent| reach.round(*dependent, &siblings).is_some())
+                .collect();
+            let best = (by.iter())
+                .map(|(dependent, _)| dependent)
+                .filter(|dependent| !round.contains(*dependent))
+                .map(order)
+                .min();
             let stays = (kept.get(&of)).filter(|main| {
                 by.iter().any(|(dependent, _)| dependent == *main)
-                    && (none_meets_the_first || !order(main).0)
-                    && (asked.contains(&(of, **main)) || reach.round(**main, &siblings).is_none())
+                    && (asked.contains(&(of, **main)) || !round.contains(*main))
+                    && best.is_none_or(|best| order(main) <= best)
             });
             let take = || {
                 (by.iter())
-                    .filter(|(dependent, _)| reach.round(*dependent, &siblings).is_none())
+                    .filter(|(dependent, _)| !round.contains(dependent))
                     .min_by_key(|(dependent, made)| (order(dependent), *made, *dependent))
                     .map(|(dependent, _)| *dependent)
             };

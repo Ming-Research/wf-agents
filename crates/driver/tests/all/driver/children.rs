@@ -201,13 +201,10 @@ fn a_child_ended_as_merged_outside_the_engine_is_open_no_more_and_stays_where_it
 #[test]
 fn an_act_that_lowers_a_count_or_leaves_one_past_the_most_no_higher_is_never_refused() {
     let mut h = H::new();
-    let b = free(&mut h, &["b1", "b2", "b3", "b4"]);
-    let (b5, _) = h.add(new_item("b5", &[], "short"));
+    let b = free(&mut h, &["b1", "b2", "b3", "b4", "b5"]);
+    let b5 = b[4];
     // Added before any act was held to a number, q has five open children, past the most.
-    let (q, _) = h.add(new_item("q", &[b[0], b[1], b[2], b[3], b5], "short"));
-    // b5 stands under the home it was added under, until q's dependency on it is made the main one.
-    h.changes(vec![(q, Asked::Item(ItemChange::Main(b5)))])
-        .expect("b5 comes to stand under q");
+    let (q, _) = h.add(new_item("q", &b, "short"));
     h.hold_children(LIMITS);
     // A change that moves no child, and one of another item's, are done and warn of nothing.
     assert_eq!(

@@ -61,7 +61,8 @@ A card of an item put on hold itself has, centred on its top right corner, a dis
 - rejected: the owner proposed the mark beside the follow star, on the card's top left corner; the owner rejected it, because among the options shown the top right corner is easier to recognise.
 
 ### decision which-dependent-is-main
-Of the items that depend on an item, the store keeps as its main dependent one of its own project first where the item is cancelled, and one not cancelled first where it is not.
+Of the items that depend on an item, the store keeps as its main dependent one of its own project first, then one not cancelled; one of another project only where none of its own depends on it.
+- replaced: A main dependent not cancelled first, whatever its project, for an item not cancelled was on main; the owner changed it, because once an item of another project was its main dependent, the item's own project drew it as a second root.
 - replaced: A main dependent not cancelled first, then of the item's own project, for a cancelled item as for any other, was on main; the owner changed it, because a cancelled item stood at its project's root, apart from the cancelled items of its own project that depended on it.
 
 ### decision a-cancelled-item-is-no-step-of-a-way-between-items

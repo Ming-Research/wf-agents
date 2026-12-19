@@ -2614,26 +2614,26 @@ impl H {
                 by.contains(main),
                 "the main dependency of {of} is of {main}, which does not depend on it"
             );
-            // Of an item not cancelled, a cancelled main dependency stays only where every other dependent is cancelled
-            // or would go round; of a cancelled item, one of another project only where no dependent is of its own.
+            // The main dependency is of the item's own project wherever a dependent is, and a cancelled one stays only
+            // where every other dependent of its project is cancelled or would go round, whether the item is cancelled
+            // or not.
             let goes_round = |dependent: &ItemNumber| {
                 !store::detours(&items, &cancels, &store::Mains::from([(*of, *dependent)])).is_empty()
             };
-            if cancelled(of) {
-                let project = |item: &ItemNumber| (items.iter().find(|i| i.number == *item)).map(|i| &i.project);
-                let own = |item: &ItemNumber| project(item) == project(of);
-                assert!(
-                    own(main) || !by.iter().any(own),
-                    "the main dependency of {of}, which is cancelled, is of {main}, of another project, while an \
-                     item of its own depends on it"
-                );
-            } else {
-                assert!(
-                    !cancelled(main) || by.iter().all(|dependent| cancelled(dependent) || goes_round(dependent)),
-                    "the main dependency of {of} is of {main}, which is cancelled, while another that depends on it \
-                     is not"
-                );
-            }
+            let project = |item: &ItemNumber| (items.iter().find(|i| i.number == *item)).map(|i| &i.project);
+            let own = |item: &ItemNumber| project(item) == project(of);
+            assert!(
+                own(main) || !by.iter().any(own),
+                "the main dependency of {of} is of {main}, of another project, while an item of its own depends on it"
+            );
+            assert!(
+                !cancelled(main)
+                    || by
+                        .iter()
+                        .all(|dependent| own(dependent) != own(main) || cancelled(dependent) || goes_round(dependent)),
+                "the main dependency of {of} is of {main}, which is cancelled, while another of the same project that \
+                 depends on it is not"
+            );
         }
         for kept in d.works() {
             let number = kept.head.number;

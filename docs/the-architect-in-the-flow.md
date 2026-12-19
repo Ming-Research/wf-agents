@@ -498,8 +498,7 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `resume`, `g
 - An act reaches only the project's own items. On the root it may only say something in the talk and add or remove the
   deliver items under it; holding, cancelling or writing the root's background is refused. Of another project's item it
   may only make an item of its own depend on it, never take it as that item's main dependent: a dependency the store
-  would make the main one, as on an item not cancelled that no item of its own project that is not cancelled depends
-  on, or on a cancelled item nothing depends on, is refused too.
+  would make the main one, as on an item that no item of its own project depends on, is refused too.
   It adds no item on the flow `architect`.
 - It cannot merge, install, change the settings, answer a question to the owner other than `split` while the owner's
   switch of the architects' answers is off, or any question the switch does not reach (the question whether to follow
