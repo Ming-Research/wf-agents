@@ -15,6 +15,7 @@ import { runPageOf } from '../works/pages';
 import { INTERFACE, type Source, SourceContext } from '../works/source';
 import { cellRunState, pulses } from '../works/state-marks';
 import {
+  ASK_CANCEL,
   BAR_WORDS,
   CANCELLED_WHY,
   ENDS_WORDS,
@@ -487,15 +488,15 @@ describe('the panel of the item selected', () => {
   it('cancels a work once the owner confirms and says why', async () => {
     const sent: Sent = [];
     const el = draw(3, answered(sent));
-    // Cancel asks first, with the page's own question: once let go, and once confirmed.
+    // Cancel item asks first, with the page's own question: once let go, and once confirmed.
+    await act(async () => button(el, 'Cancel item').click());
+    expect(el.querySelector('.cw-ask')?.getAttribute('aria-label')).toBe('Cancel this work?');
     await act(async () => button(el, 'Cancel').click());
-    expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Cancel this work?');
-    await act(async () => button(el, 'Keep the work').click());
-    expect(el.querySelector('.cw-cancel')).toBeNull();
-    await act(async () => button(el, 'Cancel').click());
+    expect(el.querySelector('.cw-ask')).toBeNull();
+    await act(async () => button(el, 'Cancel item').click());
     // A cancel says why: until it does, it is not made.
     expect(button(el, 'Cancel the work').disabled).toBe(true);
-    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, ' Joined into #3 ');
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, ' Joined into #3 ');
     await act(async () => button(el, 'Cancel the work').click());
     expect(sent).toEqual([[3, { kind: 'cancel', why: 'Joined into #3' }]]);
   });
@@ -514,11 +515,11 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Unhold')).toBeUndefined();
     expect(el.querySelector('.cw-reason')).toBeNull();
     await act(async () => button(el, 'Hold').click());
-    expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Put this item on hold?');
+    expect(el.querySelector('.cw-ask')?.getAttribute('aria-label')).toBe('Put this item on hold?');
     // Before it is made, the hold says it reaches the items only held items depend on, more than its name says.
-    expect(el.querySelector('.cw-acts .cw-cancel')?.textContent).toContain('only held items depend on are put on hold with it');
+    expect(el.querySelector('.cw-ask')?.textContent).toContain('only held items depend on are put on hold with it');
     expect(button(el, 'Put on hold').disabled).toBe(true);
-    type(el.querySelector('.cw-acts .cw-cancel textarea') as HTMLTextAreaElement, ' Wait for the review ');
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, ' Wait for the review ');
     await act(async () => button(el, 'Put on hold').click());
     expect(changed).toEqual([{ why: 'Wait for the review', changes: [{ kind: 'hold', item: 2, why: 'Wait for the review' }] }]);
 
@@ -533,8 +534,8 @@ describe('the panel of the item selected', () => {
     expect(el.querySelector(`.cw-reason [title="${HOLD_WORDS.reasonTitle}"]`)?.textContent).toBe('Wait for the review');
     expect(button(el, 'Hold')).toBeUndefined();
     await act(async () => button(el, 'Unhold').click());
-    expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Take this item off hold?');
-    type(el.querySelector('.cw-acts .cw-cancel textarea') as HTMLTextAreaElement, 'The review is done');
+    expect(el.querySelector('.cw-ask')?.getAttribute('aria-label')).toBe('Take this item off hold?');
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, 'The review is done');
     await act(async () => button(el, 'Take off hold').click());
     expect(changed.slice(1)).toEqual([{ why: 'The review is done', changes: [{ kind: 'unhold', item: 2 }] }]);
 
@@ -550,7 +551,7 @@ describe('the panel of the item selected', () => {
     expect(button(el, 'Unhold')).toBeUndefined();
     expect(button(el, 'Hold')?.title).toBe(HOLD_WORDS.holdWithTitle(7));
     await act(async () => button(el, 'Hold').click());
-    type(el.querySelector('.cw-acts .cw-cancel textarea') as HTMLTextAreaElement, 'Keep it back after #7 too');
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, 'Keep it back after #7 too');
     await act(async () => button(el, 'Put on hold').click());
     expect(changed.slice(2)).toEqual([
       { why: 'Keep it back after #7 too', changes: [{ kind: 'hold', item: 2, why: 'Keep it back after #7 too' }] },
@@ -558,7 +559,79 @@ describe('the panel of the item selected', () => {
 
     draw({ ...i, work: { ...i.work, root: true } }, answered([]));
     expect(button(el, 'Hold')).toBeDefined();
-    expect(button(el, 'Cancel')).toBeDefined();
+    expect(button(el, 'Cancel item')).toBeDefined();
+  });
+
+  // Reference: decision an-items-acts-ask-in-a-framed-box-under-them. An act that asks why opens its box under the acts
+  // row, which stays whole: pressing the other act puts that act's box in place of the open one, each keeping its own
+  // reason. While an act is sent its box says so, and neither button opens another box until the engine answers. Fails
+  // where a button of the acts row is hidden, two boxes show, or a box stands anywhere but right under the acts row.
+  it('asks in one framed box under the acts row, hiding no act, the other act putting its box in its place', async () => {
+    const acts = (el: HTMLElement) => text(el, '.cw-acts button');
+    const boxes = (el: HTMLElement) => [...el.querySelectorAll('.cw-ask')];
+    const reason = (el: HTMLElement) => el.querySelector('.cw-ask textarea') as HTMLTextAreaElement;
+    const { answers, send } = held();
+    const el = draw(itemOf(2), send);
+    expect(acts(el)).toEqual(['Hold', 'Cancel item']);
+    expect(boxes(el)).toEqual([]);
+    await act(async () => button(el, 'Hold').click());
+    expect(acts(el)).toEqual(['Hold', 'Cancel item']);
+    expect(boxes(el).map((b) => b.getAttribute('aria-label'))).toEqual(['Put this item on hold?']);
+    expect(boxes(el)[0].previousElementSibling?.classList.contains('cw-acts')).toBe(true);
+    expect(text(el, '.cw-ask button')).toEqual(['Put on hold', 'Cancel']);
+    type(reason(el), 'Not this week');
+    await act(async () => button(el, 'Cancel item').click());
+    expect(acts(el)).toEqual(['Hold', 'Cancel item']);
+    expect(boxes(el).map((b) => b.getAttribute('aria-label'))).toEqual(['Cancel this work?']);
+    expect(text(el, '.cw-ask button')).toEqual(['Cancel the work', 'Cancel']);
+    expect(reason(el).value).toBe('');
+    expect(document.activeElement).toBe(reason(el));
+    type(reason(el), 'Joined into #3');
+    await act(async () => button(el, 'Hold').click());
+    expect(reason(el).value).toBe('Not this week');
+    expect(document.activeElement).toBe(reason(el));
+    await act(async () => button(el, 'Cancel item').click());
+    expect(reason(el).value).toBe('Joined into #3');
+    // Escape closes it as Cancel does.
+    act(() => {
+      reason(el).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(boxes(el)).toEqual([]);
+    // While the cancel waits for the engine, its box says so with its buttons disabled, and neither act opens a box;
+    // once the engine takes it, the box goes.
+    await act(async () => button(el, 'Cancel item').click());
+    await act(async () => button(el, 'Cancel the work').click());
+    expect(text(el, '.cw-ask [role="status"]')).toEqual(['Waiting for the engine to cancel the work']);
+    expect([...el.querySelectorAll<HTMLButtonElement>('.cw-ask button, .cw-acts button')].map((b) => b.disabled)).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(button(el, 'Hold').title).toBe('Waiting for the engine to cancel the work');
+    await act(async () => answers[0].yes());
+    expect(boxes(el)).toEqual([]);
+    expect(button(el, 'Hold').disabled).toBe(false);
+  });
+
+  // Reference: decision an-items-acts-ask-in-a-framed-box-under-them. Cancel in the box closes it, sends nothing and
+  // keeps the reason typed, and says so on pointing at it. Fails where it sends the act or its opposite, or loses the
+  // reason.
+  it("closes an act's box by Cancel, which changes nothing and keeps the reason typed", async () => {
+    const i = itemOf(2);
+    const time = new Date(2026, 11, 18, 22, 57).getTime();
+    const ownHold: ItemHold = { from: 2, reason: 'Wait for the review', by: 'Owner', time };
+    const sent: Sent = [];
+    const el = draw({ ...i, hold: ownHold }, answered(sent));
+    await act(async () => button(el, 'Unhold').click());
+    expect(button(el, 'Cancel').title).toBe(ASK_CANCEL.title);
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, 'The review is done');
+    await act(async () => button(el, 'Cancel').click());
+    expect(el.querySelector('.cw-ask')).toBeNull();
+    expect(changed).toEqual([]);
+    expect(sent).toEqual([]);
+    await act(async () => button(el, 'Unhold').click());
+    expect((el.querySelector('.cw-ask textarea') as HTMLTextAreaElement).value).toBe('The review is done');
   });
 
   // Reference: principle typed-words-are-kept: why a work is to be cancelled is kept as it is typed, by the work, so
@@ -567,39 +640,39 @@ describe('the panel of the item selected', () => {
   it('keeps why a work is to be cancelled as it is typed, until the cancel is sent', async () => {
     const sent: Sent = [];
     const el = draw(3, answered(sent));
-    await act(async () => button(el, 'Cancel').click());
-    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, 'Joined into #4');
+    await act(async () => button(el, 'Cancel item').click());
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, 'Joined into #4');
     draw(2, answered(sent));
     draw(3, answered(sent));
-    await act(async () => button(el, 'Cancel').click());
-    expect((el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement).value).toBe('Joined into #4');
+    await act(async () => button(el, 'Cancel item').click());
+    expect((el.querySelector('.cw-ask textarea') as HTMLTextAreaElement).value).toBe('Joined into #4');
     await act(async () => button(el, 'Cancel the work').click());
     expect(sent).toEqual([[3, { kind: 'cancel', why: 'Joined into #4' }]]);
-    await act(async () => button(el, 'Cancel').click());
-    expect((el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement).value).toBe('');
+    await act(async () => button(el, 'Cancel item').click());
+    expect((el.querySelector('.cw-ask textarea') as HTMLTextAreaElement).value).toBe('');
   });
 
   it('sends what the owner does once: its buttons wait while it is under way', async () => {
     const { sent, answers, send } = held();
     const el = draw(2, send);
-    act(() => button(el, 'Cancel').click());
-    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, 'Joined into #3');
+    act(() => button(el, 'Cancel item').click());
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, 'Joined into #3');
     act(() => button(el, 'Cancel the work').click());
     act(() => button(el, 'Cancel the work').click());
     expect(sent).toEqual([[2, { kind: 'cancel', why: 'Joined into #3' }]]);
     expect(button(el, 'Cancel the work').disabled).toBe(true);
     await act(async () => answers[0].yes());
-    expect(el.querySelector('.cw-cancel')).toBeNull();
+    expect(el.querySelector('.cw-ask')).toBeNull();
   });
 
   it('says why what the owner did was refused, under the item it was for and only there', async () => {
     const { answers, send } = held();
     const el = draw(2, send);
-    act(() => button(el, 'Cancel').click());
-    type(el.querySelector('.cw-cancel textarea') as HTMLTextAreaElement, 'Joined into #3');
+    act(() => button(el, 'Cancel item').click());
+    type(el.querySelector('.cw-ask textarea') as HTMLTextAreaElement, 'Joined into #3');
     act(() => button(el, 'Cancel the work').click());
     await act(async () => answers[0].no('The work has ended'));
-    expect(text(el, '.cw-acts .failed')).toEqual(['The work has ended']);
+    expect(text(el, '.cw-ask .failed')).toEqual(['The work has ended']);
     expect(button(el, 'Cancel the work').disabled).toBe(false);
     // Another item: nothing refused there.
     draw(5, send);

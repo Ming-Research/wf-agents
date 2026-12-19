@@ -64,6 +64,7 @@ import { UsageTab } from '../works/Usage';
 import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waiting';
 import {
   ANSWERED_WORD,
+  ASK_CANCEL,
   BAR_WORDS,
   DIFF_WORDS,
   ITEM_STANDING_WORDS,
@@ -2206,8 +2207,9 @@ function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
 }
 
 /// The words of an act that asks the owner why before it is sent: its button and what it does on pointing at it; the
-/// question, what the act does, the box's label and what it asks for; the buttons that dismiss and confirm it, and what
-/// the confirm says while there is no reason; what the form says while the act is sent, and while another act is.
+/// question, what the act does, the box's label and what it asks for; the button that confirms it, and what the confirm
+/// says while there is no reason; and what the act's box and both buttons say while it is sent. Every such box is closed
+/// by the same Cancel (`ASK_CANCEL`).
 type ReasonedWords = {
   trigger: string;
   title: string;
@@ -2215,128 +2217,133 @@ type ReasonedWords = {
   does: string;
   reason: string;
   why: string;
-  dismiss: string;
   confirm: string;
   needReason: string;
   pending: string;
-  switching: string;
 };
 
-/// The words of a cancel, as the one form of an act that asks why says them, while the hold or unhold whose words are
-/// `held` is sent: its words for waiting for the engine.
-const cancelAsked = (held: ReasonedWords): ReasonedWords => ({
-  ...CANCEL_WORK,
-  does: CANCEL_DOES,
-  why: CANCEL_WHY,
-  switching: held.pending,
-});
+/// The words of a cancel, as the one form of an act that asks why says them.
+const CANCEL_ASKED: ReasonedWords = { ...CANCEL_WORK, does: CANCEL_DOES, why: CANCEL_WHY };
 
-/// The state of an act that asks why: whether its confirmation shows, the reason the owner has typed, and where focus
-/// goes as it opens and closes. The reason stays under `key` until the act is sent (principle typed-words-are-kept).
-/// `waiting` is whether another act of the work is being sent.
-function useReasoned(key: string, waiting: boolean, words: ReasonedWords) {
+/// The state of an act that asks why: whether its box shows, the reason the owner has typed, and where focus goes as
+/// the box opens and closes. `asking` is whether the owner has the box open, and `ask` opens or closes it; the box also
+/// shows while the act is sent, and opens again where the act is refused. The reason stays under `key` until the act is
+/// sent (principle typed-words-are-kept).
+function useReasoned(key: string, words: ReasonedWords, asking: boolean, ask: (open: boolean) => void) {
   const draft = useDraft(key);
-  const [asking, setAsking] = useState(false);
   const [wasWaiting, setWasWaiting] = useState(draft.waiting);
   if (wasWaiting !== draft.waiting) {
     setWasWaiting(draft.waiting);
-    if (!draft.waiting) setAsking(draft.refused !== null);
+    if (!draft.waiting) ask(draft.refused !== null);
   }
   const showing = asking || draft.waiting;
-  const busy = waiting || draft.waiting;
   const blank = draft.text.trim() === '';
   const trigger = useRef<HTMLButtonElement>(null);
   const reason = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<HTMLSpanElement>(null);
-  const confirmation = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const focusedOnRemoval = useRef(false);
   const previous = useRef({ showing: false, waiting: false });
-  const confirmRow = useCallback((node: HTMLDivElement | null) => {
-    const row = confirmation.current;
-    // The browser clears focus when the confirmation is removed on acceptance.
-    if (node === null && row !== null) focusedOnRemoval.current = row.contains(row.ownerDocument.activeElement);
-    confirmation.current = node;
+  const boxRef = useCallback((node: HTMLDivElement | null) => {
+    const shown = box.current;
+    // The browser clears focus when the box is removed.
+    if (node === null && shown !== null) focusedOnRemoval.current = shown.contains(shown.ownerDocument.activeElement);
+    box.current = node;
   }, []);
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = { showing, waiting: draft.waiting };
-    const row = confirmation.current;
+    const shown = box.current;
     const restore = focusedOnRemoval.current;
     focusedOnRemoval.current = false;
+    const lost = () => {
+      const doc = trigger.current?.ownerDocument;
+      return doc !== undefined && (doc.activeElement === null || doc.activeElement === doc.body);
+    };
     if (draft.waiting) pending.current?.focus();
-    else if (row !== null && (!before.showing || row.contains(row.ownerDocument.activeElement))) reason.current?.focus();
-    else if (!showing && before.showing && (!before.waiting || restore)) trigger.current?.focus();
+    else if (shown !== null && (!before.showing || shown.contains(shown.ownerDocument.activeElement))) reason.current?.focus();
+    // A box closed while it held the focus gives it back to its button, unless the other act's box, which replaced
+    // it, has taken it.
+    else if (!showing && before.showing && restore && lost()) trigger.current?.focus();
   }, [draft.waiting, showing]);
-  return { draft, waiting, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow, words };
+  return { draft, ask, showing, blank, trigger, reason, pending, boxRef, words };
 }
 
-/// The button of an act that asks why, which becomes its reason and confirmation, as [`useReasoned`] says; `send` sends
-/// the act for the reason typed.
-function ReasonedForm({ asked, send }: {
-  asked: ReturnType<typeof useReasoned>;
-  send: (why: string) => Promise<unknown>;
-}) {
-  const { draft, waiting, setAsking, showing, busy, blank, trigger, reason, pending, confirmRow, words } = asked;
+/// The button of an act that asks why, which opens its box, or brings the owner to the box where it is open. While an
+/// act is sent, `sending` says so, and neither act's button can be pressed.
+function ReasonedButton({ asked, sending }: { asked: ReturnType<typeof useReasoned>; sending: string | null }) {
+  const { ask, showing, trigger, reason, words } = asked;
   return (
-    <>
-      {showing ? (
-        <div
-          className="cw-cancel"
-          ref={confirmRow}
-          role="group"
-          aria-label={draft.waiting ? words.pending : words.question}
-          onKeyDown={(e) => {
-            if (e.key !== 'Escape') return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (!draft.waiting) setAsking(false);
-          }}
-        >
-          <span
-            className="small cw-cancel-effect"
-            role={draft.waiting ? 'status' : undefined}
-            tabIndex={-1}
-            ref={pending}
-          >
-            {draft.waiting ? words.pending : <>{words.question} {words.does}.</>}
-          </span>
-          <DraftTextarea
-            ref={reason}
-            draft={draft}
-            rows={2}
-            aria-label={words.reason}
-            placeholder={words.why}
-            readOnly={draft.waiting}
-          />
-          <Button disabled={draft.waiting} title={draft.waiting ? words.pending : words.dismiss} onClick={() => setAsking(false)}>
-            {words.dismiss}
-          </Button>
-          <Button
-            disabled={busy || blank}
-            title={draft.waiting ? words.pending : waiting ? words.switching : blank ? words.needReason : words.title}
-            onClick={() => {
-              void draft.send(send).then((done) => {
-                if (done !== null) setAsking(false);
-              });
-            }}
-          >
-            {words.confirm}
-          </Button>
-        </div>
-      ) : (
-        <Button ref={trigger} title={waiting ? words.switching : words.title} disabled={waiting} onClick={() => setAsking(true)}>
-          {words.trigger}
-        </Button>
-      )}
-      {draft.refused !== null && <span className="failed small" role="status">{draft.refused}</span>}
-    </>
+    <Button
+      ref={trigger}
+      title={sending === null ? words.title : sending}
+      disabled={sending !== null}
+      onClick={() => (showing ? reason.current?.focus() : ask(true))}
+    >
+      {words.trigger}
+    </Button>
   );
 }
 
-/// What the owner does to the work and its item, each asking why: put the item on hold, a project's root as any, or
-/// take its own hold off; and cancel the work. An item on hold with another is put on a hold of its own, which keeps it
-/// on hold when the other is let go, and says so on pointing at it; the other's hold is taken off that item. An engine
-/// pause is let on from its card.
+/// The box of an act that asks why, under the acts row, in the page's plain frame: the question and what the act does,
+/// the reason, then the confirm, which sends the act for the reason typed, and Cancel, which closes the box, as Escape
+/// does, changing nothing and keeping the reason; while the act is sent, what it waits for; and why it was refused
+/// (decision an-items-acts-ask-in-a-framed-box-under-them).
+function ReasonedBox({ asked, send }: { asked: ReturnType<typeof useReasoned>; send: (why: string) => Promise<unknown> }) {
+  const { draft, ask, blank, reason, pending, boxRef, words } = asked;
+  return (
+    <div
+      className="cw-ask"
+      ref={boxRef}
+      role="group"
+      aria-label={draft.waiting ? words.pending : words.question}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!draft.waiting) ask(false);
+      }}
+    >
+      <span className="small" role={draft.waiting ? 'status' : undefined} tabIndex={-1} ref={pending}>
+        {draft.waiting ? words.pending : <>{words.question} {words.does}.</>}
+      </span>
+      <DraftTextarea
+        ref={reason}
+        draft={draft}
+        rows={2}
+        aria-label={words.reason}
+        placeholder={words.why}
+        readOnly={draft.waiting}
+      />
+      <div className="cw-ask-acts">
+        <Button
+          disabled={draft.waiting || blank}
+          title={draft.waiting ? words.pending : blank ? words.needReason : words.title}
+          onClick={() => {
+            void draft.send(send).then((done) => {
+              if (done !== null) ask(false);
+            });
+          }}
+        >
+          {words.confirm}
+        </Button>
+        <Button disabled={draft.waiting} title={draft.waiting ? words.pending : ASK_CANCEL.title} onClick={() => ask(false)}>
+          {ASK_CANCEL.label}
+        </Button>
+      </div>
+      {draft.refused !== null && <p className="failed small" role="status">{draft.refused}</p>}
+    </div>
+  );
+}
+
+/// The acts that ask why, by the box each opens.
+type Asked = 'hold' | 'cancel';
+
+/// What the owner does to the work and its item, each asking why in a box under the acts row: put the item on hold, a
+/// project's root as any, or take its own hold off; and cancel the work and its item. An item on hold with another is
+/// put on a hold of its own, which keeps it on hold when the other is let go, and says so on pointing at it; the other's
+/// hold is taken off that item. One box shows at a time: pressing the other act's button puts its box in place of the
+/// open one, each keeping its reason. An engine pause is let on from its card.
 function Acts({ work, item, hold, act, change }: {
   work: number;
   item: number;
@@ -2350,18 +2357,25 @@ function Acts({ work, item, hold, act, change }: {
     : hold === null
       ? HOLD_WORDS.hold
       : { ...HOLD_WORDS.hold, title: HOLD_WORDS.holdWithTitle(hold.from) };
-  const holding = useReasoned(holdKey(item), false, holdWords);
-  const cancelling = useReasoned(cancelKey(work), holding.draft.waiting, cancelAsked(holdWords));
+  const [open, setOpen] = useState<Asked | null>(null);
+  const asker = (which: Asked) => (on: boolean) => setOpen((was) => (on ? which : was === which ? null : was));
+  const holding = useReasoned(holdKey(item), holdWords, open === 'hold', asker('hold'));
+  const cancelling = useReasoned(cancelKey(work), CANCEL_ASKED, open === 'cancel', asker('cancel'));
+  const sending = holding.draft.waiting ? holdWords.pending : cancelling.draft.waiting ? CANCEL_ASKED.pending : null;
   // The hold is a change of the item, kept with the reason given; a source that changes no items refuses it.
   const sendHold = (why: string): Promise<unknown> =>
     change === undefined
       ? Promise.reject(new Error(HOLD_WORDS.cannot))
       : change({ why, changes: [own ? { kind: 'unhold', item } : { kind: 'hold', item, why }] });
   return (
-    <div className="acts cw-acts">
-      <ReasonedForm asked={holding} send={sendHold} />
-      <ReasonedForm asked={cancelling} send={(why) => act({ kind: 'cancel', why })} />
-    </div>
+    <>
+      <div className="acts cw-acts">
+        <ReasonedButton asked={holding} sending={sending} />
+        <ReasonedButton asked={cancelling} sending={sending} />
+      </div>
+      {holding.showing && <ReasonedBox asked={holding} send={sendHold} />}
+      {cancelling.showing && <ReasonedBox asked={cancelling} send={(why) => act({ kind: 'cancel', why })} />}
+    </>
   );
 }
 

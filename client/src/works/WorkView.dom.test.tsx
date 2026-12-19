@@ -574,7 +574,7 @@ describe("a work's line", () => {
     expect(window.location.hash).toBe('#/works');
     // What the item's window says, the state, the cost and the owner's buttons, is not said again here.
     expect(line.querySelector('.now-words')).toBeNull();
-    expect(button(line, 'Cancel')).toBeUndefined();
+    expect(button(line, 'Cancel item')).toBeUndefined();
   });
 
   it("names the work by its number, as the engine writes it, where no item the page read has it for its work", async () => {
@@ -1138,8 +1138,8 @@ describe('what the owner does', () => {
   it("does it in the work's item window, and reads the work again once it is taken", async () => {
     const { page, source, acted } = await drawWork(42);
     const window = page.querySelector('aside') as HTMLElement;
-    await click(button(window, 'Cancel'));
-    const box = window.querySelector('.cw-cancel textarea') as HTMLTextAreaElement;
+    await click(button(window, 'Cancel item'));
+    const box = window.querySelector('.cw-ask textarea') as HTMLTextAreaElement;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'Joined into #41');
       box.dispatchEvent(new Event('input', { bubbles: true }));

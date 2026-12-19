@@ -45,6 +45,15 @@ The item's window puts its item on hold, one on hold with another too, and takes
 Under the item's line and the work's, the item's window writes the reason of the work's state, a hold's or an end's, whole, then who gave it and when; a state with none has no line.
 - replaced: The reason of a hold, and a cancel's reason or that none was given, written on the work's line was on main; the owner changed it, because the line is full, and a long reason pushed what else it says away.
 
+### decision an-items-acts-ask-in-a-framed-box-under-them
+Each act of the item window asks in a framed box under the acts row: the question, the reason, its confirm and Cancel; one box at a time, and no act's button is hidden.
+- replaced: The act's row of question, reason, dismiss and confirm drawn in the acts row beside the other act's button, its dismiss worded as an act (Keep it on hold, Keep it going), was on main; the owner changed it, because the row's dismiss and the item's Cancel beside it could not be told apart.
+- rejected: an agent proposed hiding the other acts' buttons while one act's row is open, the row closed by Back; the owner rejected it, because a framed box with its own confirm and Cancel needs nothing hidden.
+
+### decision the-items-cancel-says-cancel-item
+The item window's button that cancels the work and its item says Cancel item, and its box asks why before it acts.
+- replaced: A button that said Cancel was on main; the owner changed it, because beside an act's open row it could not be told from that row's dismiss.
+
 ### decision an-item-put-on-hold-itself-is-marked-on-its-cards-top-right-corner
 A card of an item put on hold itself has, centred on its top right corner, a disc in the orange of a hold with two white bars, clear of the count tags; one held only with others has none.
 - replaced: Nothing on the tree marking an item put on hold, its card grey as any that does not move by itself, was on main; the owner changed it, because grey on an item is hard to see, and the items put on hold could not be told from the rest.
