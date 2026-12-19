@@ -2195,10 +2195,10 @@ impl Service {
             }
             Act::Say { to, words } => {
                 let kept = (self.driver.work(work)).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
-                // default: `receiver(..).ok()` only fills `reached`, and where it is an error the `Said` event that
-                // follows is refused by the engine with the `NoOneSpokenTo` reason.
                 // The owner's words go to a cell that takes the owner's messages, a session's to one that takes agents'.
                 let owner = *by == Actor::Owner;
+                // default: `receiver_of(..).ok()` only fills `reached`, and where it is an error the `Said` event that
+                // follows is refused by the engine with the `NoOneSpokenTo` reason.
                 acted.reached = engine::spoken::receiver_of(kept.flow, kept.work, &to, owner).ok();
                 // Older callers name a cell or line. On a flow with line messages the
                 // selected cell identifies the line, but the entry belongs to it
