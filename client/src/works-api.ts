@@ -269,9 +269,10 @@ export type Now =
     }
   /// It is paused, and what it would do next is begin a round. `ran` says whether a round of it has begun.
   | { kind: 'paused'; at: string; by: Pauser; ran: boolean; why: string | null; actor?: Actor | null }
-  /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and what it would do next
-  /// is begin a round at this cell. The item says whose hold it is and why.
-  | { kind: 'onHold'; at: string; ran: boolean }
+  /// Its item is on hold, by its own hold or by the holds of every item that depends on it, and the hold keeps it from
+  /// its next round at this cell: said before whatever else the work waits for, `on`, empty where it waits for nothing
+  /// else. `hold` is the item's hold, as the item gives it.
+  | { kind: 'onHold'; at: string; ran: boolean; hold: ItemHold; on: Waited[] }
   /// Its item is outside the running scope, and what it would do next is begin a round at this cell, once the owner
   /// starts the engine.
   | { kind: 'outOfScope'; at: string; ran: boolean }
@@ -634,10 +635,14 @@ export interface Item {
   work: Summary;
 }
 
-/// Why an item is on hold: the item that was put on hold, itself or one that depends on it, and the reason given.
+/// Why an item is on hold: the item that was put on hold, itself or one that depends on it, the reason given, and who
+/// put the hold on and when, as the change that put it on says; who is none for a change kept before who made it was
+/// kept.
 export interface ItemHold {
   from: number;
   reason: string;
+  by?: Actor | null;
+  time: number;
 }
 
 /// Who did a thing to an item or a work that a person does, as the engine keeps it: the owner, on the owner's page; a

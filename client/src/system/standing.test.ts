@@ -65,7 +65,7 @@ describe('where a work stands', () => {
     expect(STANDING_WORDS.paused.title).not.toContain('by you');
     expect(STANDING_WORDS.paused.title).toContain('Paused by the engine');
     // An item on hold and one out of the running scope each stand in a tile of its own, named as the state is.
-    expect(standingOf(work({ kind: 'onHold', ran: true, at: 'plan' }))).toBe('onHold');
+    expect(standingOf(work({ kind: 'onHold', ran: true, at: 'plan', hold: { from: 1, reason: 'After the release.', time: 0 }, on: [] }))).toBe('onHold');
     expect(standingOf(work({ kind: 'outOfScope', ran: false, at: 'plan' }))).toBe('outOfScope');
     expect(STANDING_WORDS.onHold.name).toBe('On hold');
     expect(STANDING_WORDS.outOfScope.name).toBe('Out of scope');

@@ -72,6 +72,11 @@ impl<'a> Items<'a> {
         }
     }
 
+    /// The item of this number, as it stands; none where the items hold no such item.
+    pub fn item(&self, item: ItemNumber) -> Option<&'a Item> {
+        self.items.get(&item).copied()
+    }
+
     /// Whether the item has ended.
     pub fn ended(&self, item: ItemNumber) -> bool {
         self.ended.contains(&item)

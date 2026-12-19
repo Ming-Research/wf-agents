@@ -18,6 +18,7 @@ import {
   BAR_WORDS,
   CANCELLED_WHY,
   ENDS_WORDS,
+  HOLD_WORDS,
   LOT_WORDS,
   MESSAGE_BOX,
   NEW_WORD,
@@ -28,6 +29,7 @@ import {
   TALK_WORDS,
   UNREAD_WORD,
   WINDOW_SECTIONS,
+  clock,
   roundName,
   stateOf,
   stoppedAt,
@@ -38,6 +40,7 @@ import type {
   CellNow,
   Item,
   ItemChanges,
+  ItemHold,
   Items,
   NewTalkMessage,
   Now,
@@ -497,16 +500,19 @@ describe('the panel of the item selected', () => {
     expect(sent).toEqual([[3, { kind: 'cancel', why: 'Joined into #3' }]]);
   });
 
-  // Reference: decision a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold. The owner puts an
-  // item on hold, and takes its own hold off, from its window, each for a reason kept with the change, the hold's
-  // reason said on the work's line while it holds the work. An item held by the holds of every item that depends on it
-  // names the item it is on hold with, and offers no Unhold, which is that item's; a project's root offers Hold as any
-  // item. Fails where a hold is sent without a reason, an inherited hold offers Unhold or names no item, or a root
-  // offers no Hold.
+  // Reference: decisions a-hold-is-kept-on-its-item-and-inherited-when-all-dependents-are-on-hold,
+  // a-hold-is-set-and-shown-in-the-items-window and the-reason-of-a-works-state-stands-on-a-line-of-its-own. The owner
+  // puts an item on hold, and takes its own hold off, from its window, each for a reason kept with the change. While the
+  // hold keeps the work back, the work's line says On hold first, then the items it still waits for, and the hold's
+  // reason, who put it on and when stand on a line of their own under it. An item held by the holds of every item that
+  // depends on it says On hold with that item, a link to it, and offers Hold, which puts on a hold of its own and says
+  // so, and no Unhold; a project's root offers Hold as any item. Fails where a hold is sent without a reason, the reason
+  // stands on the work's line, an inherited hold offers Unhold or no Hold, or names no item.
   it('puts an item on hold and takes its own hold off, each for a reason, and names the item a hold it shares is on', async () => {
     const i = itemOf(2);
     const el = draw(i, answered([]));
     expect(button(el, 'Unhold')).toBeUndefined();
+    expect(el.querySelector('.cw-reason')).toBeNull();
     await act(async () => button(el, 'Hold').click());
     expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Put this item on hold?');
     // Before it is made, the hold says it reaches the items only held items depend on, more than its name says.
@@ -516,10 +522,15 @@ describe('the panel of the item selected', () => {
     await act(async () => button(el, 'Put on hold').click());
     expect(changed).toEqual([{ why: 'Wait for the review', changes: [{ kind: 'hold', item: 2, why: 'Wait for the review' }] }]);
 
-    const on: Now = { kind: 'onHold', at: 'implement', ran: true };
-    const own: Item = { ...i, hold: { from: 2, reason: 'Wait for the review' }, work: keyed({ ...i.work, now: on, waits: [] }) };
+    const time = new Date(2026, 11, 18, 22, 57).getTime();
+    const ownHold: ItemHold = { from: 2, reason: 'Wait for the review', by: 'Owner', time };
+    const on: Now = { kind: 'onHold', at: 'implement', ran: true, hold: ownHold, on: [{ kind: 'items', items: [1440] }] };
+    const own: Item = { ...i, hold: ownHold, work: keyed({ ...i.work, now: on, waits: [] }) };
     draw(own, answered([]));
-    expect(lines(el)[1]).toMatch(/^On hold implement .*Wait for the review/);
+    expect(lines(el)[1]).toMatch(/^On hold implement .*#1440/);
+    expect(lines(el)[1]).not.toContain('Wait for the review');
+    expect(el.querySelector('.cw-reason')?.textContent).toBe('Wait for the review — the owner, 12-18 22:57');
+    expect(el.querySelector(`.cw-reason [title="${HOLD_WORDS.reasonTitle}"]`)?.textContent).toBe('Wait for the review');
     expect(button(el, 'Hold')).toBeUndefined();
     await act(async () => button(el, 'Unhold').click());
     expect(el.querySelector('.cw-acts .cw-cancel')?.getAttribute('aria-label')).toBe('Take this item off hold?');
@@ -527,11 +538,23 @@ describe('the panel of the item selected', () => {
     await act(async () => button(el, 'Take off hold').click());
     expect(changed.slice(1)).toEqual([{ why: 'The review is done', changes: [{ kind: 'unhold', item: 2 }] }]);
 
-    draw({ ...own, hold: { from: 7, reason: 'Not this week' } }, answered([]));
-    expect(lines(el)[1]).toMatch(/^On hold \(#7\) implement .*Not this week/);
-    expect(el.querySelector('.cw-item > .status-line [title^="On hold with #7"]')).not.toBeNull();
-    expect(button(el, 'Hold')).toBeUndefined();
+    const shared: ItemHold = { from: 7, reason: 'Not this week', by: { Session: 'overseer' }, time };
+    draw(
+      { ...own, hold: shared, work: keyed({ ...own.work, now: { ...on, hold: shared, on: [] } }) },
+      answered([]),
+    );
+    expect(lines(el)[1]).toMatch(/^On hold with #7 implement/);
+    expect(el.querySelector('.cw-item > .status-line .status-word a.link')?.textContent).toBe('#7');
+    expect(el.querySelector('.cw-reason')?.textContent).toBe('Not this week — the session overseer, 12-18 22:57');
+    expect(el.querySelector(`.cw-reason [title="${HOLD_WORDS.reasonWithTitle(7)}"]`)).not.toBeNull();
     expect(button(el, 'Unhold')).toBeUndefined();
+    expect(button(el, 'Hold')?.title).toBe(HOLD_WORDS.holdWithTitle(7));
+    await act(async () => button(el, 'Hold').click());
+    type(el.querySelector('.cw-acts .cw-cancel textarea') as HTMLTextAreaElement, 'Keep it back after #7 too');
+    await act(async () => button(el, 'Put on hold').click());
+    expect(changed.slice(2)).toEqual([
+      { why: 'Keep it back after #7 too', changes: [{ kind: 'hold', item: 2, why: 'Keep it back after #7 too' }] },
+    ]);
 
     draw({ ...i, work: { ...i.work, root: true } }, answered([]));
     expect(button(el, 'Hold')).toBeDefined();
@@ -2688,11 +2711,8 @@ describe('the window of a cancelled item', () => {
     return { page: { ...p.page, summary, steps } };
   };
   const cancel = (at: number, why: string | null): Step => ({ kind: 'cancelled', at, time: 1000 * at, why });
-  /// The reason the work's state line says, as the engine gave it.
-  const reason = (el: HTMLElement) =>
-    el.querySelector<HTMLElement>(`.cw-item > .status-line [title="${CANCELLED_WHY.title}"]`);
-  /// What of the work's state line the page says in its own muted words.
-  const muted = (el: HTMLElement) => text(el.querySelectorAll<HTMLElement>('.cw-item > .status-line')[1], '.muted');
+  /// The reason the line of the reason of the work's state says, as the engine gave it.
+  const reason = (el: HTMLElement) => el.querySelector<HTMLElement>(`.cw-reason [title="${CANCELLED_WHY.title}"]`);
 
   it("writes the item's title grey and struck through, as its card in the tree does, and an open item's title as it is", () => {
     const el = draw(16, answered([]), read([cancel(9, null)]));
@@ -2702,42 +2722,45 @@ describe('the window of a cancelled item', () => {
     expect(text(open, '.drawer-title')).toEqual([itemOf(1).title]);
   });
 
-  it("says on its work's line why its latest cancel was made, its names in the monospace, and no earlier cancel's reason", () => {
+  // Reference: decision the-reason-of-a-works-state-stands-on-a-line-of-its-own. Fails where the reason stands on the
+  // work's line, an earlier cancel's reason is said, or who cancelled and when are left out.
+  it('says on a line of its own why its latest cancel was made, its names in the monospace, by whom and when, and no earlier reason', () => {
     const el = draw(
       16,
       answered([]),
       read([
         cancel(9, 'An older reason'),
         { kind: 'reopened', at: 10, time: 10_000, why: 'Needed after all' },
-        cancel(11, 'Joined into `#33`, which lists them apart.'),
+        { ...cancel(11, 'Joined into `#33`, which lists them apart.'), actor: 'Owner' } as Step,
       ]),
     );
     expect(reason(el)?.textContent).toBe('Joined into #33, which lists them apart.');
     expect(reason(el)?.querySelector('code.mono')?.textContent).toBe('#33');
     expect(reason(el)?.classList.contains('muted')).toBe(false);
-    expect(lines(el)[1]).toContain('Cancelled Joined into #33, which lists them apart.');
+    expect(el.querySelector('.cw-reason')?.textContent).toBe(
+      `Joined into #33, which lists them apart. — the owner, ${clock(11_000)}`,
+    );
+    expect(lines(el)[1]).not.toContain('Joined into');
     expect(el.textContent).not.toContain('An older reason');
-    expect(muted(el)).not.toContain(CANCELLED_WHY.none);
   });
 
-  it('says that no reason was given where the cancel gave none, and shows nothing as a reason', () => {
+  // A state with no reason has no line: the page says nothing in its place. Fails where a line stands with no reason, or
+  // the work's line says that none was given.
+  it('has no line of a reason where the cancel gave none', () => {
     const el = draw(16, answered([]), read([cancel(9, null)]));
-    expect(reason(el)).toBeNull();
-    expect(muted(el)).toContain(CANCELLED_WHY.none);
+    expect(el.querySelector('.cw-reason')).toBeNull();
+    expect(lines(el)[1]).not.toContain(CANCELLED_WHY.none);
     // A reason of nothing but spaces is none.
     draw(16, answered([]), read([cancel(9, '  ')]));
-    expect(reason(el)).toBeNull();
-    expect(muted(el)).toContain(CANCELLED_WHY.none);
+    expect(el.querySelector('.cw-reason')).toBeNull();
   });
 
   it('says nothing of why before the work is read, nor where it was read before the cancel', () => {
     const el = draw(16, answered([]), null);
-    expect(reason(el)).toBeNull();
-    expect(muted(el)).not.toContain(CANCELLED_WHY.none);
+    expect(el.querySelector('.cw-reason')).toBeNull();
     const before = { ...cancelled.work, now: { kind: 'paused', ran: true, at: 'implement', by: 'owner', why: null } as Now };
-    draw(16, answered([]), read([], before));
-    expect(reason(el)).toBeNull();
-    expect(muted(el)).not.toContain(CANCELLED_WHY.none);
+    draw(16, answered([]), read([cancel(9, 'Joined')], before));
+    expect(el.querySelector('.cw-reason')).toBeNull();
   });
 });
 

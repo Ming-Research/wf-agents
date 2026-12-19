@@ -23,6 +23,10 @@ A hold, with its reason, is kept on its item and lifted only there; an item is o
 - replaced: A person's pause of a work, with a reason or none, was on main; the owner changed it, because one paused state held eight meanings, a pause of many works said no reason, and nothing said who was to end a pause or come back to it.
 - replaced: A person's pause that waited on the owner, which only the owner or the overseer could lift and its maker could withdraw, was on main; the owner changed it, because what waits for the owner's decision is a question, and a hold says only what is not done now and why.
 
+### decision a-works-state-says-its-items-hold-first
+What a work does now says its item's hold first where the hold keeps its next round back, with the item it was put on, the reason, who and when, then what else it waits for.
+- replaced: A work on hold that also waited for something else, such as the items its item depends on, saying only that it waited for them, was on main; the owner changed it, because the hold and its reason then showed nowhere, and the page and the command line told such a work apart.
+
 ### decision only-the-engines-pause-holds-a-work
 Only the engine's own pause of a work holds it back; a person's pause and a batch of pauses, kept from before holds and the running scope, are read only as the work's history.
 - rejected: an agent proposed turning each work a person paused into a hold of its item as the change is installed, with the pause's reason; the owner rejected it, because it needs migration code used once and puts holds on about 15 items, which the owner or the architect would lift one by one.

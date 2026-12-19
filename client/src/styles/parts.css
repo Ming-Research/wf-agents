@@ -786,6 +786,11 @@ textarea:disabled {
   background: var(--yellow);
 }
 
+/* A work its item's hold keeps back: the orange of a hold. */
+.dot-hold {
+  background: var(--hold);
+}
+
 .drawer-body {
   flex: 1;
   min-height: 0;
@@ -1250,8 +1255,8 @@ textarea:disabled {
 
 /* Where a work's time went: one block for each stretch of a model or of the tools, and one for each stretch nothing
    ran in, on a muted ground; the console's item window and a work's usage draw it alike. A stretch nothing ran in
-   takes, in the console's, the colour of what the work waited for: the owner's red, a pause's muted grey, a hold's
-   muted grey in stripes, an empty frame where no open item reached the work, the yellow of waiting its turn for the
+   takes, in the console's, the colour of what the work waited for: the owner's red, a pause's muted grey, the orange
+   of a hold in stripes, an empty frame where no open item reached the work, the yellow of waiting its turn for the
    project's turn to check and merge and for a slot, and the light grey of nothing running for the items it depends on
    as for anything else. */
 .us-track {
@@ -1300,11 +1305,11 @@ textarea:disabled {
   background: var(--muted);
 }
 
-/* A hold is the owner's as a pause was, and is lifted by another hand: the grey of a pause, in stripes. */
+/* A hold is lifted by another hand than a pause: the orange of a hold, in stripes. */
 .us-onHold {
   background: repeating-linear-gradient(
     -45deg,
-    var(--muted) 0 var(--stripe-width),
+    var(--hold) 0 var(--stripe-width),
     var(--track-gap) var(--stripe-width) var(--stripe-period)
   );
 }

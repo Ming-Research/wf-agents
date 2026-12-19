@@ -35,10 +35,11 @@ export const TONES: Record<Theme, Record<string, Kind>> = {
 };
 
 /// The colours with a meaning of their own, which the accent keeps clear of, by the tokens that draw each: red, what
-/// needs the owner; orange, a block's meaning changed; yellow, what waits its turn; green, what is done.
+/// needs the owner; orange, a block's meaning changed, and in its deeper step an item's hold; yellow, what waits its
+/// turn; green, what is done.
 export const MEANINGS = {
   red: ['red', 'red-text'],
-  orange: ['orange', 'orange-text'],
+  orange: ['orange', 'orange-text', 'hold'],
   yellow: ['yellow', 'yellow-text'],
   green: ['green', 'green-text'],
 } as const;

@@ -3,15 +3,15 @@
 
 use flow::agents::{capital, sentence};
 use web::works::{
-    Checked, Ends, Failure, Found, Halt, Limit, Maker, Now, Outage, Pauser, Person, Summary, Until, Waited,
+    Checked, Ends, Failure, Found, Halt, ItemHold, Limit, Maker, Now, Outage, Pauser, Person, Summary, Until, Waited,
 };
 
 use super::said::{Fit, duration, numbers, utc, who};
-use super::{clock, work_number};
+use super::{clock, item_number, work_number};
 
-/// What the work does now, as a clause.
-pub(super) fn now(now: &Now, fit: Fit) -> String {
-    now_clause(now, fit, Naming::InClause)
+/// What the work of the item numbered `item` does now, as a clause.
+pub(super) fn now(now: &Now, item: u64, fit: Fit) -> String {
+    now_clause(now, item, fit, Naming::InClause)
 }
 
 /// The current state in `show`, where the pause's maker and the waits in its summary have their own lines.
@@ -30,6 +30,14 @@ pub(super) fn now_for_show(s: &Summary, fit: Fit) -> String {
                 .collect();
             waits_at(at, &reasons)
         }
+        Now::OnHold { at, ran, hold, on } => {
+            let reasons: Vec<String> = on
+                .iter()
+                .filter(|raw| !s.waits.iter().any(|wait| describes_wait(raw, at, &wait.ends)))
+                .map(|raw| waited(raw, fit))
+                .collect();
+            on_hold(at, *ran, hold, s.item, &reasons, fit)
+        }
         Now::Paused {
             at,
             by: Pauser::Engine,
@@ -38,8 +46,29 @@ pub(super) fn now_for_show(s: &Summary, fit: Fit) -> String {
         } if s.paused.is_some() && s.waits.iter().any(|wait| matches!(wait.ends, Ends::Resume { .. })) => {
             format!("{}paused at {at}", not_started(*ran))
         }
-        _ => now_clause(&s.now, fit, naming),
+        _ => now_clause(&s.now, s.item, fit, naming),
     }
+}
+
+/// A work held back by its item's hold, as a clause: that it is on hold, before all else, with the item the hold was put
+/// on where it is not the work's own `item`; where it stands; who put the hold on and since when; why; and then what
+/// else it waits for, `reasons`, each as a wait says it.
+fn on_hold(at: &str, ran: bool, hold: &ItemHold, item: u64, reasons: &[String], fit: Fit) -> String {
+    let with = match hold.from == item {
+        true => String::new(),
+        false => format!(" with {}", item_number(hold.from)),
+    };
+    let also = match reasons.is_empty() {
+        true => String::new(),
+        false => format!("; and waits for {}", reasons.join("; and for ")),
+    };
+    format!(
+        "{}on hold{with} at {at}, held by {} since {}: {}{also}",
+        not_started(ran),
+        who(hold.by.as_ref()),
+        utc(hold.time),
+        fit.text(&hold.reason)
+    )
 }
 
 /// Whether a summary wait already gives this reason and what ends it.
@@ -83,7 +112,7 @@ enum Naming {
     Elsewhere,
 }
 
-fn now_clause(now: &Now, fit: Fit, naming: Naming) -> String {
+fn now_clause(now: &Now, item: u64, fit: Fit, naming: Naming) -> String {
     match now {
         Now::Fault { words } => format!(
             "it cannot go on, for its records are not those of a work: {}",
@@ -130,7 +159,10 @@ fn now_clause(now: &Now, fit: Fit, naming: Naming) -> String {
             };
             format!("{}paused at {at}{by}{reason}", not_started(*ran))
         }
-        Now::OnHold { at, ran } => format!("{}on hold at {at}", not_started(*ran)),
+        Now::OnHold { at, ran, hold, on } => {
+            let reasons: Vec<String> = on.iter().map(|on| waited(on, fit)).collect();
+            on_hold(at, *ran, hold, item, &reasons, fit)
+        }
         Now::OutOfScope { at, ran } => format!("{}out of scope at {at}", not_started(*ran)),
         Now::Waits { at, on } => {
             let on: Vec<String> = on.iter().map(|on| waited(on, fit)).collect();
@@ -529,6 +561,7 @@ mod tests {
                     why: why.map(str::to_string),
                     actor,
                 },
+                3,
                 Fit::Excerpt(7),
             )
         };
@@ -550,23 +583,45 @@ mod tests {
         );
     }
 
-    // A work its item's hold or the running scope stops says which, where it stands, and whether it has begun. Fails
-    // where the two are said alike, or a work that has not begun is said as one that has.
+    // A work its item's hold or the running scope stops says which, where it stands, and whether it has begun. A hold is
+    // said first, with the item it was put on where that is not the work's own, who put it on, since when and why, and
+    // then what else the work waits for. Fails where the two are said alike, a work that has not begun is said as one
+    // that has, a hold of another item is said as the item's own, or what else it waits for is left out.
     #[test]
     fn a_hold_and_the_running_scope_say_where_the_work_stands_and_whether_it_began() {
         let at = || "plan".to_string();
         let fit = Fit::Excerpt(7);
-        assert_eq!(now(&Now::OnHold { at: at(), ran: true }, fit), "on hold at plan");
+        let hold = |from: u64| ItemHold {
+            from,
+            reason: "After the release.".to_string(),
+            by: Some(service::Actor::Owner),
+            time: 0,
+        };
+        let held = |ran: bool, from: u64, on: Vec<Waited>| Now::OnHold {
+            at: at(),
+            ran,
+            hold: hold(from),
+            on,
+        };
         assert_eq!(
-            now(&Now::OnHold { at: at(), ran: false }, fit),
-            "not started, on hold at plan"
+            now(&held(true, 3, Vec::new()), 3, fit),
+            "on hold at plan, held by the owner since 1970-01-01 00:00 UTC: After the release."
         );
         assert_eq!(
-            now(&Now::OutOfScope { at: at(), ran: true }, fit),
+            now(&held(false, 3, Vec::new()), 3, fit),
+            "not started, on hold at plan, held by the owner since 1970-01-01 00:00 UTC: After the release."
+        );
+        assert_eq!(
+            now(&held(true, 1, vec![Waited::Items { items: vec![5] }]), 3, fit),
+            "on hold with #1 at plan, held by the owner since 1970-01-01 00:00 UTC: After the release.; and waits for \
+             the items it depends on to merge: #5"
+        );
+        assert_eq!(
+            now(&Now::OutOfScope { at: at(), ran: true }, 3, fit),
             "out of scope at plan"
         );
         assert_eq!(
-            now(&Now::OutOfScope { at: at(), ran: false }, fit),
+            now(&Now::OutOfScope { at: at(), ran: false }, 3, fit),
             "not started, out of scope at plan"
         );
     }
@@ -585,6 +640,7 @@ mod tests {
                     why: None,
                     actor,
                 },
+                3,
                 Fit::Excerpt(7),
             )
         };
@@ -619,6 +675,7 @@ mod tests {
                     why: Some("After the base.".to_string()),
                     actor: Some(service::Actor::Session("architect".to_string())),
                 },
+                3,
                 Fit::Excerpt(7),
             ),
             "paused at plan by the session architect: After the base."
@@ -827,6 +884,7 @@ mod tests {
                 at: "merge".to_string(),
                 on,
             },
+            3,
             Fit::Excerpt(4),
         );
         assert!(

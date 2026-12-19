@@ -80,6 +80,7 @@ export type ConsoleMark =
   | 'cardCancelled'
   | 'cardElsewhere'
   | 'followed'
+  | 'heldHere'
   | 'forYou'
   | 'answerAhead'
   | 'unreadReplies'
@@ -291,6 +292,7 @@ export const MARKS: Record<MarkKey, Entry> = {
   cardCancelled: { name: MARK_NAMES.cardCancelled, draw: () => <CancelledSample /> },
   cardElsewhere: { name: MARK_NAMES.cardElsewhere, draw: () => <CardSample look="elsewhere" /> },
   followed: { name: MARK_NAMES.followed, draw: () => <FollowStar /> },
+  heldHere: { name: MARK_NAMES.heldHere, draw: () => <HoldMark /> },
   forYou: {
     name: MARK_NAMES.forYou,
     draw: () => (
@@ -400,6 +402,18 @@ function FollowStar() {
   return (
     <svg className="legend-star" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
       <polygon points={starPoints(6, 6.4, 5.2).join(' ')} />
+    </svg>
+  );
+}
+
+/// The mark of an item put on hold itself, as the console draws it centred on a card's top right corner: a disc in the
+/// orange of a hold with two white bars, drawn and no character (principle marks-are-drawn-not-typed).
+function HoldMark() {
+  return (
+    <svg className="legend-hold" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <circle cx="6" cy="6" r="6" />
+      <rect x="3.48" y="3" width="1.68" height="6" />
+      <rect x="6.84" y="3" width="1.68" height="6" />
     </svg>
   );
 }

@@ -301,9 +301,10 @@ impl Looking {
                     let kept = driver.work(number)?;
                     let at_once = said.at_once(driver);
                     let outages = Outages::of(at_once);
+                    let standings = driver.standings();
                     Some((
                         kept,
-                        Now::from_decision(kept, &decision, holder, driver, at_once, &outages),
+                        Now::from_decision(kept, &decision, holder, driver, (at_once, &standings), &outages),
                     ))
                 });
                 let (mut line, proof) = match checked.status {
@@ -859,6 +860,15 @@ impl Said<'_> {
                         ("since", &self.moment_of(since)),
                         ("why", &self.why(why.as_deref(), short)),
                     ],
+                )
+            }
+            // The words agents are given of a work on hold are kept as they were: one waiting for more besides is said
+            // as a wait, and one waiting for nothing else as on hold.
+            Now::OnHold { at, on, .. } if !on.is_empty() => {
+                let what: Vec<String> = on.iter().map(|waited| self.waited(waited, short)).collect();
+                self.text(
+                    "now_waits",
+                    &[("cell", at), ("what", &what.join(&self.text("also", &[])))],
                 )
             }
             Now::OnHold { at, .. } => self.text("now_on_hold", &[("cell", at)]),

@@ -23,6 +23,7 @@ export const CONSOLE_MARKS: MarkKey[] = [
   'cardCancelled',
   'cardElsewhere',
   'followed',
+  'heldHere',
   'forYou',
   'answerAhead',
   'unreadReplies',

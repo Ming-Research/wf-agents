@@ -233,7 +233,9 @@ pub(super) enum Command {
     },
     /// Says which items are open in the running scope and how many slots of each project are held, how many items of each
     /// project are in each state, and lists the items that have not ended, each with what its work does now, at most a
-    /// hundred from the first given, and how many that ended it leaves out. A line gives the first line of each text it holds, cut to 240
+    /// hundred from the first given, and how many that ended it leaves out. A work its item's hold keeps back says the
+    /// hold first: the item it was put on where that is another, who put it on, since when and why, and then what else
+    /// it waits for. A line gives the first line of each text it holds, cut to 240
     /// characters, and says where more is: `wf-agents show` of the work.
     List {
         /// Only the items that carry this tag.
@@ -536,8 +538,9 @@ pub(super) enum Command {
         at: At,
     },
     /// Puts an item on hold, for this reason: its work begins no round until it is let go on, nor does any item only
-    /// items on hold wait for, which shows as on hold from this one. A round under way ends, and gives back its slot. A
-    /// project's root is put on hold as any item, and holds every item of the project, its architect's work too.
+    /// items on hold wait for, which shows as on hold with this one. A round under way ends, and gives back its slot. A
+    /// project's root is put on hold as any item, and holds every item of the project, its architect's work too. An
+    /// item on hold with another is put on a hold of its own the same way, and stays on hold when that one is let go.
     Hold {
         item: u64,
         #[command(flatten)]
@@ -546,7 +549,7 @@ pub(super) enum Command {
         at: At,
     },
     /// Lets an item put on hold go on: only its own hold is lifted, and an item that depends on it and is on hold
-    /// stays so.
+    /// stays so. An item on hold only with another has no hold of its own to lift: it is let go on with that one.
     Unhold {
         item: u64,
         #[command(flatten)]

@@ -286,7 +286,7 @@ pub(super) async fn ask_cancel(address: SocketAddr, work: u64, why: String) -> R
     match after.summary.now {
         Now::Cancelled { .. } => Ok(warned(format!("Work {work} is cancelled."), &warnings)),
         Now::Merged { .. } => Err(format!("Work {work} is not cancelled: it has merged.")),
-        now => Err(not_cancelled(after.summary.number, &now)),
+        now => Err(not_cancelled(after.summary.number, after.summary.item, &now)),
     }
 }
 
@@ -377,11 +377,11 @@ fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
 }
 
 /// What a cancel that left the work as it was says of what it does now, each free text of it as a line of `list` gives it.
-fn not_cancelled(number: u64, now: &Now) -> String {
+fn not_cancelled(number: u64, item: u64, now: &Now) -> String {
     let work = work_number(number);
     format!(
         "Work {work} is not cancelled: it {}",
-        sentence(&present::now(now, Fit::Excerpt(number)))
+        sentence(&present::now(now, item, Fit::Excerpt(number)))
     )
 }
 
@@ -2569,7 +2569,7 @@ mod tests {
     // first line with where more is. Fails where the text enters the message whole.
     #[test]
     fn a_cancel_that_left_the_work_as_it_was_says_what_it_does_within_a_line() {
-        let said = not_cancelled(4, &Now::Fault { words: long_text() });
+        let said = not_cancelled(4, 3, &Now::Fault { words: long_text() });
         assert!(said.starts_with("Work W4 is not cancelled: it "), "{said}");
         assert!(said.contains("(cut; more in `wf-agents show 4`)"), "{said}");
         assert!(!said.contains(&"b".repeat(10)), "{said}");

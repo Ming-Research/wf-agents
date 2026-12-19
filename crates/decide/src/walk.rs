@@ -1286,6 +1286,19 @@ pub fn stop_value(flow: &Flow, records: &Records) -> Option<String> {
     })
 }
 
+/// The value of the block whose source holds back the work's rounds, where it would hold back a round of the cell begun
+/// now for anything but a note a person wrote or the owner's words to the cell ([`Decision::Stopped`]): what keeps the
+/// cell from its next round once what it waits for has come. None where the flow has no such block, its value is its
+/// default, the flow has no such cell, or the cell is one the block lets go on, as an act of the engine's of a work that
+/// has begun, or a cell that takes the turn of a work that stood in its project's queue as the block came to hold it.
+pub fn stops_at(flow: &Flow, records: &Records, cell: &CellId) -> Option<String> {
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let i = flow.place(cell)?;
+        walk.stopped_at(i, &[], None).map(str::to_string)
+    })
+}
+
 /// Whether the work stood in its project's queue to check and merge as the block whose source holds back its rounds
 /// came to hold them back, which it holds them back still: such a work finishes in the queue, its cells that take the
 /// turn still beginning (decision `a-project-checks-and-merges-a-lot-at-a-time`).

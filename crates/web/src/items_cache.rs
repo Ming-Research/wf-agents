@@ -57,7 +57,8 @@ struct Inputs {
     runs: Vec<(Under, Along)>,
     /// What the engine leaves the work room for, which says what holds its next round back.
     room: Room,
-    /// The items it waits for, those its pause waits for and whose turn to check and merge it is.
+    /// The items it waits for, those its pause waits for, whose turn to check and merge it is, and its item's hold,
+    /// which a change of another item can bring or take away.
     others: Others,
 }
 
@@ -68,8 +69,9 @@ impl Inputs {
         item: store::ItemNumber,
         moments: usize,
         item_changes: usize,
-        at_once: &driver::AtOnce,
+        every: (&driver::AtOnce, &store::standing::Items<'_>),
     ) -> Inputs {
+        let (at_once, standings) = every;
         Inputs {
             moments,
             item_changes,
@@ -81,7 +83,7 @@ impl Inputs {
                 })
                 .collect(),
             room: driver.room_at(number, at_once),
-            others: Others::of(driver, number, at_once),
+            others: Others::of(driver, number, item, at_once, standings),
         }
     }
 }
@@ -202,6 +204,8 @@ impl ItemsCache {
         let wait_makers_changed = inner.architect_answers != architect_answers;
         let mut every: Option<EveryWork> = None;
         let mut checked = Checked { never: Vec::new() };
+        // The items as they stand among the others, read once for every item's hold.
+        let standings = driver.standings();
         for kept in driver.works() {
             let (number, item) = (kept.head.number, kept.item.number.0);
             let moments = kept.work.moments.len();
@@ -211,7 +215,7 @@ impl ItemsCache {
                 kept.item.number,
                 moments,
                 kept.item.changes().len(),
-                &at_once,
+                (&at_once, &standings),
             );
             let stale = match inner.entries.get(&item) {
                 None => true,

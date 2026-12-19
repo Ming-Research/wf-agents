@@ -75,6 +75,8 @@ import {
   CANCEL_WORK,
   CANCELLED_WHY,
   ENDS_WORDS,
+  MERGED_OUTSIDE_WHY,
+  REASON_WORDS,
   FOLD_WORDS,
   HOLD_WORDS,
   MESSAGE_BOX,
@@ -92,7 +94,9 @@ import {
   WINDOW_SECTIONS,
   WRITE_WORDS,
   actorSaid,
+  clock,
   count,
+  fullTime,
   itemName,
   roundName,
   stateOf,
@@ -102,7 +106,7 @@ import {
   workName,
 } from '../works/words';
 import { type CardDatum, type CardEntry, cardData, cardEntries, versionsShown } from './card';
-import { DidPart, EarlierVersions, VersionLine } from './CardParts';
+import { DidPart, EarlierVersions, VersionLine, Who } from './CardParts';
 import { DID_MOST, DID_PAGE, type DidHeld, firstHeld, heldBefore, heldSince, sinceOf } from './did';
 import { ChangesPart } from './Changes';
 import { Diff } from './diff';
@@ -245,12 +249,13 @@ function CellName({ cell, page }: { cell: string; page: WorkPage | null }) {
 type Tone = ItemStanding | WorkTone;
 
 /// The dot of each tone, as the look's status line colours it: red for a stop, a work that waits for the owner or one
-/// the engine stopped, as its card is; the yellow of a call for one that waits for the calls of tools; grey for one that
-/// waits for anything else.
+/// the engine stopped, as its card is; the yellow of a call for one that waits for the calls of tools; the orange of a
+/// hold for one its item's hold keeps back; grey for one that waits for anything else.
 const DOT_TONES: Partial<Record<Tone, string>> = {
   open: 'dot-running',
   running: 'dot-running',
   calling: 'dot-calling',
+  onHold: 'dot-hold',
   done: 'dot-added',
   owner: 'dot-removed',
   failed: 'dot-removed',
@@ -1885,8 +1890,8 @@ function ItemView({
         >
           <Progress w={work} />
         </ItemLine>
-        {/* default: an item an engine too old to say its hold gives is not on hold. */}
-        <WorkLine w={work} page={read} item={item.number} hold={item.hold ?? null} />
+        <WorkLine w={work} page={read} />
+        <ReasonLine w={work} page={read} />
         {!ended(work) && (
           <Acts
             key={work.number}
@@ -2072,40 +2077,72 @@ function Progress({ w }: { w: Summary }) {
   );
 }
 
-/// Why the work's item was cancelled, as its latest cancel in the work's records says: the reason, or none where whoever
-/// cancelled gave none, or the records hold no cancel. Nothing while the work's page is not read, or was read before the
-/// cancel, so that no reason is said, nor that none was given, before the page knows.
-function cancelOf(page: WorkPage | null): { why: string | null } | null {
-  if (page === null || page.summary.now.kind !== 'cancelled') return null;
-  const cancel = page.steps.findLast((s) => s.kind === 'cancelled');
-  if (cancel === undefined || cancel.kind !== 'cancelled' || cancel.why === null) return { why: null };
-  return { why: cancel.why.trim() === '' ? null : cancel.why };
+/// The reason of a work's present state, as a person or the engine gave it: its words, who gave it and when, and what
+/// pointing at it says it is.
+export type StateReason = { text: string; by: Actor | null; time: number; title: string };
+
+/// The reason of the work's present state that no other part of the window says: where its item's hold keeps it from
+/// its next round, why the hold was put on, by whom and when, naming the item it was put on where that is another;
+/// where its item was cancelled, or ended as merged outside the engine, why, by whom and when, as the latest such step
+/// of the work's records says it, while the work's page is read. None for a state that carries no reason, for a cancel
+/// or an end whose maker gave none, and for the engine's pause, whose reason its stop card says with the button that
+/// ends it.
+export function reasonOf(w: Pick<Summary, 'item' | 'now'>, page: WorkPage | null): StateReason | null {
+  const now = w.now;
+  if (now.kind === 'onHold') {
+    const { from, reason, by, time } = now.hold;
+    const title = from === w.item ? HOLD_WORDS.reasonTitle : HOLD_WORDS.reasonWithTitle(from);
+    // default: a hold kept before who put it on was kept names no one, which `Who` says.
+    return { text: reason, by: by ?? null, time, title };
+  }
+  // The work's page says the end only where it was read after it.
+  if (page === null || (now.kind !== 'cancelled' && now.kind !== 'merged') || page.summary.now.kind !== now.kind) {
+    return null;
+  }
+  const ended = page.steps.findLast((s) => s.kind === 'cancelled' || s.kind === 'mergedOutside' || s.kind === 'reopened');
+  const kind = now.kind === 'cancelled' ? 'cancelled' : 'mergedOutside';
+  if (ended === undefined || ended.kind !== kind || ended.why === null || ended.why.trim() === '') return null;
+  const title = kind === 'cancelled' ? CANCELLED_WHY.title : MERGED_OUTSIDE_WHY;
+  // default: a step kept before who made it was kept names no one, which `Who` says.
+  return { text: ended.why, by: ended.actor ?? null, time: ended.time, title };
+}
+
+/// The reason of the work's present state ([`reasonOf`]), whole, on a line of its own under the item's line and the
+/// work's, which say the state: the reason in the text's colour, as the reason given, then who gave it and when, muted,
+/// as the item's record says who did a thing. No line where the state carries no reason.
+function ReasonLine({ w, page }: { w: Summary; page: WorkPage | null }) {
+  const reason = reasonOf(w, page);
+  if (reason === null) return null;
+  return (
+    <p className="cw-reason">
+      <span title={reason.title}>
+        <Coded text={reason.text} />
+      </span>
+      <span className="muted">{REASON_WORDS.by}</span>
+      <Who by={reason.by} />
+      <span className="muted">{REASON_WORDS.at}</span>
+      <span className="mono muted" title={fullTime(reason.time)}>
+        {clock(reason.time)}
+      </span>
+    </p>
+  );
 }
 
 /// The work's state line, one line, the same part for every state: its dot and the word of its state, the calls of
-/// tools it waits for with a link to where each runs, and how long it has waited for them; the cell it stands at where
-/// the engine's state names one, as a cell is shown everywhere; where it waits for the items its item depends on,
-/// which, as the engine gives them, those cancelled said so; where its item was cancelled, why, as what it waits for is
-/// said, in the text's colour as the reason the engine keeps, or that none was given, muted as the page's own words; the
-/// work; its pull request, where it has one, a link to it on the host of its repository; and at its right end, where the
-/// work changed lines, those it added and removed, as its card says them. Where the item's hold keeps the work from its
-/// next round, the line says why it was put on hold, and, where the hold is that of the items that depend on it, the
-/// item it was put on, after the state's word.
-function WorkLine({ w, page, item, hold }: { w: Summary; page: WorkPage | null; item: number; hold: ItemHold | null }) {
+/// tools it waits for with a link to where each runs, and how long it has waited for them, and where its item is on
+/// hold with another, the item the hold was put on, a link to it; the cell it stands at where the engine's state names
+/// one, as a cell is shown everywhere; where it waits for the items its item depends on, on hold or not, which, as the
+/// engine gives them, those cancelled said so; the work; its pull request, where it has one, a link to it on the host
+/// of its repository; and at its right end, where the work changed lines, those it added and removed, as its card says
+/// them. Why the work stands as it does is said on a line of its own (`ReasonLine`).
+function WorkLine({ w, page }: { w: Summary; page: WorkPage | null }) {
   const { tone, cell } = stateOf(w);
   const time = useNow(tone === 'calling');
   const now = w.now;
-  const items = now.kind === 'waits' ? now.on.filter((x) => x.kind === 'items') : [];
-  const cancel = now.kind === 'cancelled' ? cancelOf(page) : null;
-  const held = now.kind === 'onHold' ? hold : null;
+  const items = (now.kind === 'waits' || now.kind === 'onHold' ? now.on : []).filter((x) => x.kind === 'items');
   const lines = linesOf(w);
   return (
     <Line tone={tone} word={<Parts parts={stateParts(w, time)} />}>
-      {held !== null && held.from !== item && (
-        <span className="mono" title={HOLD_WORDS.fromTitle(held.from)}>
-          {HOLD_WORDS.from(held.from)}
-        </span>
-      )}
       {tone === 'calling' && <CallsTook work={w} />}
       {cell !== null && <CellName cell={cell} page={page} />}
       {items.map((x, i) => (
@@ -2113,19 +2150,6 @@ function WorkLine({ w, page, item, hold }: { w: Summary; page: WorkPage | null; 
           {waitedWords(x)}
         </span>
       ))}
-      {held !== null && (
-        <span title={HOLD_WORDS.reasonTitle}>
-          <Coded text={held.reason} />
-        </span>
-      )}
-      {cancel !== null &&
-        (cancel.why === null ? (
-          <span className="muted">{CANCELLED_WHY.none}</span>
-        ) : (
-          <span title={CANCELLED_WHY.title}>
-            <Coded text={cancel.why} />
-          </span>
-        ))}
       <a href={`#/works/${w.number}`} className="link mono" title={ITEM_WINDOW_WORDS.open(workName(w.number))}>
         {workName(w.number)}
       </a>
@@ -2278,8 +2302,9 @@ function ReasonedForm({ asked, send }: {
 }
 
 /// What the owner does to the work and its item, each asking why: put the item on hold, a project's root as any, or
-/// take its own hold off; and cancel the work. A hold that comes from the items that depend on this one is taken off
-/// the item it was put on, so it offers neither. An engine pause is let on from its card.
+/// take its own hold off; and cancel the work. An item on hold with another is put on a hold of its own, which keeps it
+/// on hold when the other is let go, and says so on pointing at it; the other's hold is taken off that item. An engine
+/// pause is let on from its card.
 function Acts({ work, item, hold, act, change }: {
   work: number;
   item: number;
@@ -2288,7 +2313,11 @@ function Acts({ work, item, hold, act, change }: {
   change: ((changes: ItemChanges) => Promise<unknown>) | undefined;
 }) {
   const own = hold !== null && hold.from === item;
-  const holdWords = own ? HOLD_WORDS.unhold : HOLD_WORDS.hold;
+  const holdWords = own
+    ? HOLD_WORDS.unhold
+    : hold === null
+      ? HOLD_WORDS.hold
+      : { ...HOLD_WORDS.hold, title: HOLD_WORDS.holdWithTitle(hold.from) };
   const holding = useReasoned(holdKey(item), false, holdWords);
   const cancelling = useReasoned(cancelKey(work), holding.draft.waiting, cancelAsked(holdWords));
   // The hold is a change of the item, kept with the reason given; a source that changes no items refuses it.
@@ -2298,7 +2327,7 @@ function Acts({ work, item, hold, act, change }: {
       : change({ why, changes: [own ? { kind: 'unhold', item } : { kind: 'hold', item, why }] });
   return (
     <div className="acts cw-acts">
-      {(hold === null || own) && <ReasonedForm asked={holding} send={sendHold} />}
+      <ReasonedForm asked={holding} send={sendHold} />
       <ReasonedForm asked={cancelling} send={(why) => act({ kind: 'cancel', why })} />
     </div>
   );
