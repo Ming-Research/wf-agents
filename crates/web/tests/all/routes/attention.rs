@@ -13,8 +13,8 @@ use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, ItemChange, St
 
 use crate::routes::{
     Running, START, add_item, edit, get_json, greeted, levels, not_homes, pass, post, post_as, projects, refused,
-    running, running_compiled, running_compiled_flows, running_flow, running_on, running_scripted, times, trial_dir,
-    trial_flow, trial_has, trial_script, unscripted,
+    running, running_compiled, running_compiled_flows, running_flow, running_kept, running_on, running_scripted, times,
+    trial_dir, trial_flow, trial_has, trial_script, unscripted,
 };
 
 /// The trial item's line once its plan's run reached its limit of returns and called the owner, call 2, five and a half
@@ -964,6 +964,79 @@ async fn a_request_held_open_is_answered_as_the_owner_says_something_in_a_talk_a
         (&second["lines"][0]["messages"], &second["lines"][0]["since"]),
         (&json!(2), &json!(START + 2000))
     );
+}
+
+/// The lines of an answer that say what a work waits on the owner for.
+fn for_a_person(answer: &Value) -> Vec<Value> {
+    (answer["lines"].as_array().unwrap().iter())
+        .filter(|line| line["kind"] == json!("forAPerson"))
+        .cloned()
+        .collect()
+}
+
+// A question the architect asked in an item's talk stands since it was asked, whatever the work does after it: said
+// again with the same mark it is not given again for what the owner says or the work does, and where one of two
+// questions is answered the line is given again, since the one asked first. Fails where the line stands since the
+// work's latest activity, so that it is given again at every round of an architect's work as a question that came new.
+#[tokio::test(start_paused = true)]
+async fn a_question_in_a_talk_stands_since_it_was_asked_and_is_not_given_again_for_what_the_work_does_after_it() {
+    let (dir, mut driver) = super::look::opened();
+    let home = super::look::home(&mut driver, "trial");
+    let (item, number) = super::look::add(&mut driver, ("Greet the user", "trial", "Please."), &[home], &[]);
+    for (ask, at) in [
+        ("Which case should we study?", START),
+        ("Which result should we publish?", START + 500),
+    ] {
+        let question = serde_json::from_value(json!({
+            "version": 1,
+            "ask": ask,
+            "options": [
+                { "does": "Use the first", "follows": "One result is enough." },
+                { "does": "Use both", "follows": "The comparison is kept." }
+            ],
+            "recommends": 1,
+            "why": "The first is ready."
+        }))
+        .unwrap();
+        driver
+            .happened(work::Time(at), number, engine::Event::AskedInTalk { question })
+            .unwrap();
+    }
+    drop(driver);
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let (running, _, _) = running_kept(
+        Box::new(store),
+        dir,
+        Scripted::new(trial_script()).carriers(&projects()),
+        &trial_flow(),
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    pass(2000).await;
+    assert_eq!(
+        says(router, item.0, "owner", 2, "What is ready?").await.0,
+        StatusCode::OK
+    );
+    let answer = get_json(router, "/api/v1/attention").await;
+    let lines = for_a_person(&answer);
+    assert_eq!(lines.len(), 1, "{answer}");
+    assert_eq!(lines[0]["since"], json!(START), "{answer}");
+    assert_eq!(lines[0]["waits"].as_array().unwrap().len(), 2, "{answer}");
+    // The work does more, and the owner says more: the questions are the same, and stand as they did.
+    pass(2000).await;
+    assert_eq!(says(router, item.0, "owner", 2, "Is it?").await.0, StatusCode::OK);
+    let again = get_json(router, &format!("/api/v1/attention?since={}", mark(&answer))).await;
+    assert_eq!(for_a_person(&again), Vec::<Value>::new(), "given again: {again}");
+    // The later question answered, one stands, and it is given as a change, since the one asked first.
+    let acts = format!("/api/v1/works/{}/acts", number.0);
+    let choose = json!({ "kind": "answerItemQuestion", "message": 2, "version": 1, "option": 1 });
+    assert_eq!(post(router, &acts, &choose).await.0, StatusCode::NO_CONTENT);
+    let changed = get_json(router, &format!("/api/v1/attention?since={}", mark(&again))).await;
+    let lines = for_a_person(&changed);
+    assert_eq!(lines.len(), 1, "{changed}");
+    assert_eq!(lines[0]["since"], json!(START), "{changed}");
+    assert_eq!(lines[0]["waits"].as_array().unwrap().len(), 1, "{changed}");
 }
 
 // What the owner said in a talk stands as what a work waits on the owner for stands: after the lines of faults and before

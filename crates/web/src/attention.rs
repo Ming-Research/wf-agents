@@ -66,7 +66,7 @@ use crate::items_cache::ItemsCache;
 use crate::overseer_messages::OverseerMessages;
 use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use crate::talks::Talks;
-use crate::works::{Broken, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Ends, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -200,7 +200,8 @@ pub enum Line {
     },
     /// The work waits on the owner, for each of these, as the page counts them: since it came to as its records read
     /// it, else since the wait every work shares began where it waits in that, else since the last thing that happened
-    /// to it.
+    /// to it; where a question in the item's talk is among them, since the earliest of these and of when the question
+    /// was asked, as it holds no round of the work.
     ForAPerson {
         of: Of,
         since: u64,
@@ -1084,8 +1085,13 @@ pub(crate) fn gather(
         // default: a work with no activity yet was last active when it was added.
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
-            let since = (owner_since.get(&work).copied())
-                .or_else(|| shared_since.filter(|_| s.waits.iter().any(|wait| wait.key == driver::owner::AGENTS)))
+            let base = (owner_since.get(&work).copied())
+                .or_else(|| shared_since.filter(|_| s.waits.iter().any(|wait| wait.key == driver::owner::AGENTS)));
+            // A question in the item's talk holds no round of the work, so its time is its own: since it was asked.
+            let since = [base, asked_in_talk(driver, item)?]
+                .into_iter()
+                .flatten()
+                .min()
                 // default: a work waiting for nothing in particular has waited since its last activity.
                 .unwrap_or(last);
             let line = Line::ForAPerson {
@@ -1335,6 +1341,27 @@ fn questions(driver: &Driver, item: &Item) -> Result<Vec<(QuestionPage, u64)>, F
             }
         })
         .collect()
+}
+
+/// Since when the item's oldest question in its talk that waits for the owner has been asked, as the records place it;
+/// none where it has none.
+fn asked_in_talk(driver: &Driver, item: &Item) -> Result<Option<Time>, Failed> {
+    let mut asked = Vec::new();
+    for wait in &item.work.waits {
+        let Ends::ItemAnswer { message, place, .. } = &wait.ends else {
+            continue;
+        };
+        let kept = kept_of(driver, item)?;
+        let time = place.and_then(|place| kept.work.time_of(decide::Seq(place)));
+        let Some(time) = time else {
+            let work = kept.head.number;
+            return Err(Failed::Broken(Broken(format!(
+                "{work} has no time its question {message} in the talk was asked at"
+            ))));
+        };
+        asked.push(time);
+    }
+    Ok(asked.into_iter().min())
 }
 
 /// The item's work, as the driver holds it.
@@ -1621,7 +1648,7 @@ async fn woken(changes: &mut broadcast::Receiver<Changed>, until: Instant) -> Wo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::works::{Checked, Ends, Failure, Found, Service, Until};
+    use crate::works::{Checked, Failure, Found, Service, Until};
 
     #[test]
     fn the_start_of_a_standing_pause_reads_only_the_indexed_boundary() {
