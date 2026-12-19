@@ -1,0 +1,928 @@
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::inputs::{read_attributes, resolved};
+use super::scratch::{APPLICATION, Application};
+use super::*;
+use crate::git::tests::{Repo, WHOSE, WORK, appears, commit, run, sparse_repo, tester, tried, write_ignored};
+use crate::process::Dialogue;
+
+/// The merge of the work's head `work` made in the owner's checkout's private repository, as the act makes it, and not
+/// yet put in the checkout.
+async fn prepared(repo: &Repo, place: &Place, work: &str) -> Prepared {
+    let mut inputs = Inputs::new(&repo.project.main, &repo.project.repo);
+    let main = guarded_main_checkout(&repo.project, place, Some(&mut inputs))
+        .await
+        .expect("the checkout is fit");
+    let lent = inputs.lent().expect("the settings can be lent");
+    prepare(&repo.project, place, &main, work, "A prepared merge", lent)
+        .await
+        .expect("the merge is prepared")
+}
+
+// A prepared merge is put in only while main is at the head it was made on: main moved to the work's head, the second
+// parent of the merge, is refused, with nothing of the checkout changed and nothing left held. Fails where the update
+// checks the head by a read before git's own update, which the work's head passes as the head or as the second parent.
+#[tokio::test]
+async fn a_prepared_local_merge_refuses_a_main_that_moved_to_its_second_parent() {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    let dir = &repo.project.repo;
+    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    let work = commit(&place.dir, "addition", "From the work.\n");
+    let prepared = prepared(&repo, &place, &work).await;
+    run(dir, &["merge", "--ff-only", &work]);
+    let index = run(dir, &["ls-files", "--stage"]);
+
+    let refused = landing::land(&repo.project, &place, &prepared).await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal for moved main");
+    };
+    assert!(why.why.contains("moved") && why.why.contains(&work), "{}", why.why);
+    assert_eq!(run(dir, &["rev-parse", "HEAD"]), work);
+    assert_eq!(run(dir, &["ls-files", "--stage"]), index);
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+    assert!(!dir.join(".git/index.lock").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("addition")).unwrap(),
+        "From the work.\n"
+    );
+}
+
+// The attributes file Git opens is read through directory handles that follow no link: a file there is read whole, a
+// link, a directory or no file is none, and a path through a link is an error. Fails where a link is followed, as a
+// path-based read would, or a missing directory is taken for a failure.
+#[test]
+fn local_attributes_are_read_through_no_link() {
+    let source = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (source, other) = (source.path(), other.path());
+    let root = std::fs::File::open(source).unwrap();
+    assert_eq!(read_attributes(&root, Path::new("")).unwrap(), None);
+    assert_eq!(read_attributes(&root, Path::new("absent")).unwrap(), None);
+
+    std::fs::write(source.join(".gitattributes"), "* merge=union\n").unwrap();
+    assert_eq!(
+        read_attributes(&root, Path::new("")).unwrap().as_deref(),
+        Some(b"* merge=union\n".as_slice())
+    );
+
+    std::fs::remove_file(source.join(".gitattributes")).unwrap();
+    std::fs::write(other.join("elsewhere"), "Not the rules.\n").unwrap();
+    std::os::unix::fs::symlink(other.join("elsewhere"), source.join(".gitattributes")).unwrap();
+    assert_eq!(read_attributes(&root, Path::new("")).unwrap(), None);
+
+    std::fs::remove_file(source.join(".gitattributes")).unwrap();
+    std::fs::create_dir(source.join(".gitattributes")).unwrap();
+    assert_eq!(read_attributes(&root, Path::new("")).unwrap(), None);
+
+    std::fs::write(other.join(".gitattributes"), "Do not read.\n").unwrap();
+    std::os::unix::fs::symlink(other, source.join("linked")).unwrap();
+    read_attributes(&root, Path::new("linked")).expect_err("a directory that is a link is not opened");
+}
+
+/// The update of a prepared merge, as it names itself where it holds and records what it does.
+fn application_of(prepared: &Prepared, place: &Place) -> Application {
+    Application {
+        work: place.branch.clone(),
+        main: prepared.main.clone(),
+        head: prepared.head.clone(),
+        candidate: prepared.candidate.clone(),
+        index: prepared.paths.index.clone(),
+    }
+}
+
+/// A work whose commit and main's commit change different files, so that they merge, and the merge made.
+async fn mergeable() -> (Repo, Place, String, String) {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    let work = commit(&place.dir, "addition", "From the work.\n");
+    let main = commit(&repo.project.repo, "main.txt", "Only on main.\n");
+    (repo, place, main, work)
+}
+
+// Once the index is reserved and the change of the branch is held, nothing else writes what the update depends on: a
+// switch to another branch, a write of `HEAD`'s symbolic reference, a write of main and a commit each fail on a lock,
+// and the branch, the head and the files stay. The held change then commits, and sets the recovery reference. Fails
+// where the update only reads the head before it writes, as another branch at the same head then takes the write.
+#[tokio::test]
+async fn a_held_change_of_the_branch_keeps_the_branch_the_head_and_the_index_against_other_writes() {
+    let (repo, place, main, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let prepared = prepared(&repo, &place, &work).await;
+    let application = application_of(&prepared, &place);
+    let record = application.to_bytes();
+    landing::reserve(&application.lock(), &record).expect("the index is reserved");
+    let talk = landing::transact(&repo.project, &prepared)
+        .await
+        .expect("the change is prepared");
+
+    let competing: [Vec<&str>; 4] = [
+        vec!["switch", "-c", "other"],
+        vec!["symbolic-ref", "HEAD", "refs/heads/other"],
+        vec!["update-ref", "refs/heads/main", work.as_str()],
+        vec!["commit", "--allow-empty", "-q", "-m", "Competing"],
+    ];
+    for args in &competing {
+        // Git retries a lock on a reference for 100 ms by default, and the held lock does not go.
+        let mut command = vec!["-c", "core.filesRefLockTimeout=0"];
+        command.extend(args);
+        let (passed, said) = tried(dir, &command);
+        assert!(!passed, "{args:?} passed while the change was held");
+        assert!(said.contains("lock"), "{args:?}: {said}");
+    }
+    assert_eq!(run(dir, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+
+    landing::commit(talk).await.expect("the change is committed");
+
+    assert_eq!(run(dir, &["rev-parse", "main"]), prepared.candidate);
+    assert_eq!(run(dir, &["rev-parse", "ORIG_HEAD"]), main);
+    assert!(landing::landed(&repo.project, &prepared).await.unwrap());
+    landing::release(&application.lock(), &record).expect("the reservation is let go of");
+    assert!(!application.lock().exists());
+}
+
+// A prepared change is held only for the branch the merge was made on: the checkout switched to another branch at the
+// same head is refused, though git would take the write, with that branch, main and the recovery reference as they
+// were. Fails where only the head is compared, which another branch at the same commit passes.
+#[tokio::test]
+async fn a_prepared_local_merge_refuses_a_checkout_switched_to_another_branch_at_the_same_head() {
+    let (repo, place, main, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let prepared = prepared(&repo, &place, &work).await;
+    run(dir, &["switch", "-c", "other"]);
+    let index = run(dir, &["ls-files", "--stage"]);
+
+    let refused = landing::land(&repo.project, &place, &prepared).await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal for the other branch");
+    };
+    assert!(why.why.contains("other"), "{}", why.why);
+    assert_eq!(run(dir, &["rev-parse", "other"]), main);
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+    assert_eq!(run(dir, &["symbolic-ref", "HEAD"]), "refs/heads/other");
+    assert!(!tried(dir, &["rev-parse", "--verify", "--quiet", "ORIG_HEAD"]).0);
+    assert_eq!(run(dir, &["ls-files", "--stage"]), index);
+    assert!(!dir.join("addition").exists());
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+/// A work and main whose edits of the greeting conflict, and a second change in the work.
+async fn conflicting() -> (Repo, Place, String, String) {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    commit(&place.dir, "greeting.txt", "From the work.\n");
+    let work = commit(&place.dir, "addition.txt", "An addition.\n");
+    let main = commit(&repo.project.repo, "greeting.txt", "From main.\n");
+    (repo, place, main, work)
+}
+
+/// What a refusal of the update says, and the checkout shown to be as it was: the branch's head, the index, the greeting
+/// and the tracked status, with nothing held.
+async fn refused_with_nothing_changed(repo: &Repo, place: &Place, prepared: &Prepared, main: &str) -> String {
+    let dir = &repo.project.repo;
+    let index = run(dir, &["ls-files", "--stage"]);
+    let refused = landing::land(&repo.project, place, prepared).await;
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(run(dir, &["rev-parse", "HEAD"]), main);
+    assert_eq!(run(dir, &["ls-files", "--stage"]), index);
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("greeting.txt")).unwrap(),
+        "From main.\n"
+    );
+    assert!(!dir.join(".git/index.lock").exists());
+    assert!(!dir.join(".git/index.wf-agents-pending").exists());
+    why.why
+}
+
+/// A merge made afresh in the checkout, which reports the conflict of the greeting.
+async fn conflicts_afresh(repo: &Repo, place: &Place) {
+    let fresh = merge_branch(&repo.project, place, "Greet the user", WHOSE).await;
+    let Err(NotMerged::Failed(conflict)) = fresh else {
+        panic!("expected the conflict, got {fresh:?}");
+    };
+    assert!(
+        conflict.why.contains("CONFLICT") && conflict.why.contains("greeting.txt"),
+        "{}",
+        conflict.why
+    );
+}
+
+// The default merge driver changed after the merge was made, with both tips as they were: the update is refused before
+// it writes anything, naming the setting and not its value, and a merge made afresh takes the new setting and reports
+// the conflict a union had hidden. Fails where the update goes on with the merge it holds, which lands the union.
+#[tokio::test]
+async fn a_default_merge_driver_changed_after_the_merge_was_made_refuses_the_update() {
+    let (repo, place, main, work) = conflicting().await;
+    let dir = &repo.project.repo;
+    run(dir, &["config", "merge.default", "union"]);
+    let prepared = prepared(&repo, &place, &work).await;
+    run(dir, &["config", "merge.default", "text"]);
+
+    let why = refused_with_nothing_changed(&repo, &place, &prepared, &main).await;
+
+    assert!(why.contains("merge.default"), "{why}");
+    assert!(!why.contains("union"), "{why}");
+    conflicts_afresh(&repo, &place).await;
+}
+
+// A local attributes file edited after the merge was made, keeping its path and its length, is refused the same way.
+// Fails where the files are compared by name or by size, which this edit passes.
+#[tokio::test]
+async fn a_local_attributes_file_edited_after_the_merge_was_made_refuses_the_update() {
+    let (repo, place, main, work) = conflicting().await;
+    let dir = &repo.project.repo;
+    write_ignored(dir, ".gitattributes", "greeting.txt merge=union\n");
+    let prepared = prepared(&repo, &place, &work).await;
+    std::fs::write(dir.join(".gitattributes"), "greeting.txt merge=unite\n").unwrap();
+
+    let why = refused_with_nothing_changed(&repo, &place, &prepared, &main).await;
+
+    assert!(why.contains("the attributes file .gitattributes"), "{why}");
+    assert!(!why.contains("merge=unite"), "{why}");
+    conflicts_afresh(&repo, &place).await;
+}
+
+// The selection of a sparse checkout changed after the merge was made is refused before a file or the index is written,
+// though tracked status is clean. Fails where the selection is not compared.
+#[tokio::test]
+async fn a_sparse_selection_changed_after_the_merge_was_made_refuses_the_update() {
+    let (repo, place) = sparse_repo("cone").await;
+    let dir = &repo.project.repo;
+    let work = run(&place.dir, &["rev-parse", "HEAD"]);
+    let prepared = prepared(&repo, &place, &work).await;
+    let index = run(dir, &["ls-files", "-t", "--stage"]);
+    std::fs::write(dir.join(".git/info/sparse-checkout"), "/*\n!/*/\n/hide/\n").unwrap();
+
+    let refused = landing::land(&repo.project, &place, &prepared).await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal for the selection");
+    };
+    assert!(why.why.contains("the sparse checkout selection"), "{}", why.why);
+    assert_eq!(run(dir, &["ls-files", "-t", "--stage"]), index);
+    assert!(!dir.join("show/new.txt").exists());
+    assert!(!dir.join("hide").exists());
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+// The update that was running when the engine stopped, in the middle of writing the files, is reported by the retry with
+// what it left, and is not undone, finished or made again: main stays, the reservation stays, and nothing new is made.
+// The write is held by a filter that waits, run only in the owner's checkout. Fails where a retry ignores what is left
+// and merges.
+#[tokio::test]
+async fn an_update_stopped_during_the_write_is_reported_and_neither_undone_finished_nor_repeated() {
+    let mut repo = Repo::new("true");
+    repo.project.allowed_config.push("filter.*".into());
+    let dir = repo.project.repo.clone();
+    let place = repo.place(WORK);
+    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    commit(&place.dir, "incoming.slow", "From the work.\n");
+    let main = commit(&dir, "main.txt", "Only on main.\n");
+    std::fs::write(dir.join(".git/info/attributes"), "*.slow filter=slow\n").unwrap();
+    let started = repo.data.join("started");
+    let wait = format!(
+        "case \"$PWD\" in */repository) cat;; *) touch '{}'; sleep 30; cat;; esac",
+        started.display()
+    );
+    run(&dir, &["config", "filter.slow.smudge", &wait]);
+    {
+        let merge = merge_branch(&repo.project, &place, "Greet the user", WHOSE);
+        tokio::pin!(merge);
+        tokio::select! {
+            done = &mut merge => panic!("the merge ended before its write began: {done:?}"),
+            () = appears(&started) => {}
+        }
+    }
+
+    assert_eq!(run(&dir, &["rev-parse", "main"]), main);
+    let lock = dir.join(".git/index.lock");
+    let held = std::fs::read_to_string(&lock).expect("the reservation is held");
+    assert!(held.contains(&format!("work: {}", place.branch)), "{held}");
+    let retried = merge_branch(&repo.project, &place, "Greet the user", WHOSE).await;
+    let Err(NotMerged::Failed(stopped)) = retried else {
+        panic!("expected the stopped update to be reported, got {retried:?}");
+    };
+    assert!(
+        stopped.why.contains("stopped before it was known to be done"),
+        "{}",
+        stopped.why
+    );
+    assert!(stopped.why.contains(&lock.display().to_string()), "{}", stopped.why);
+    assert!(lock.exists());
+    assert_eq!(run(&dir, &["rev-parse", "main"]), main);
+    assert!(crate::git::checking(&place).exists());
+    // The checkout that was stopped while it wrote left the lock of the index it was writing.
+    let pending_lock = dir.join(".git/index.wf-agents-pending.lock");
+    assert!(pending_lock.exists());
+}
+
+// Once the owner has taken the reservation of an update that stopped away, the retry takes away the index that update was
+// writing and its lock and the record of the update, and makes the merge afresh, which lands. The left files are those a
+// stop in the middle of the write leaves, as the test of that stop shows.
+#[tokio::test]
+async fn a_merge_is_made_afresh_once_the_owner_has_taken_the_reservation_of_a_stopped_update_away() {
+    let (repo, place, main, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let application = Application {
+        work: place.branch.clone(),
+        main: main.clone(),
+        head: work.clone(),
+        candidate: work.clone(),
+        index: dir.join(".git/index"),
+    };
+    let scratch = crate::git::checking(&place);
+    scratch::make(&repo.project, &scratch).unwrap();
+    std::fs::write(scratch.join(APPLICATION), application.to_bytes()).unwrap();
+    std::fs::write(application.pending(), "an index").unwrap();
+    std::fs::write(application.pending_lock(), "").unwrap();
+
+    let merged = merge_branch(&repo.project, &place, "Greet the user", WHOSE)
+        .await
+        .expect("the merge is made afresh once the owner has settled what the update left");
+
+    assert_eq!(
+        run(dir, &["rev-list", "--parents", "-1", "main"]),
+        format!("{merged} {main} {work}")
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("addition")).unwrap(),
+        "From the work.\n"
+    );
+    assert!(!application.lock().exists());
+    assert!(!application.pending().exists());
+    assert!(!application.pending_lock().exists());
+    assert!(!crate::git::checking(&place).exists());
+}
+
+/// A work that adds `incoming.slow` and a main that adds a file, so that they merge, in a repository whose filter for
+/// `*.slow` files runs the shell command `during` only in the owner's checkout, as the update writes the files there: the
+/// point where it holds the index and the change of the branch. Gives the merge made as the engine makes it.
+async fn merged_while(
+    during: impl FnOnce(&Place) -> String,
+) -> (Repo, Place, String, String, Result<String, NotMerged>) {
+    let mut repo = Repo::new("true");
+    repo.project.allowed_config.push("filter.*".into());
+    let dir = repo.project.repo.clone();
+    let place = repo.place(WORK);
+    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    let work = commit(&place.dir, "incoming.slow", "From the work.\n");
+    let main = commit(&dir, "main.txt", "Only on main.\n");
+    std::fs::write(dir.join(".git/info/attributes"), "*.slow filter=slow\n").unwrap();
+    let smudge = format!("case \"$PWD\" in */repository) cat;; *) {}; cat;; esac", during(&place));
+    run(&dir, &["config", "filter.slow.smudge", &smudge]);
+    let merged = merge_branch(&repo.project, &place, "Greet the user", WHOSE).await;
+    (repo, place, main, work, merged)
+}
+
+// Git fails to commit the change of the branch, which the lock of main's file being gone makes it do, after the files were
+// written and the index installed, and main is not at the merge: the update says it cannot tell what it did, how far it
+// was confirmed done and what it holds, and keeps the reservation, the index and the repository; main stays, and a retry
+// reports the stopped update and makes no merge. Fails where a commit that failed is taken for a landed merge, or its
+// failure is dropped.
+#[tokio::test]
+async fn a_commit_that_fails_with_main_not_moved_is_uncertain_keeps_what_it_holds_and_is_not_repeated() {
+    let (repo, place, main, _, merged) = merged_while(|_| "rm -f .git/refs/heads/main.lock".to_string()).await;
+    let dir = &repo.project.repo;
+    let Err(NotMerged::Failed(stopped)) = merged else {
+        panic!("expected the update to be uncertain, got {merged:?}");
+    };
+    let lock = dir.join(".git/index.lock");
+    assert!(stopped.why.contains("the new index was installed"), "{}", stopped.why);
+    assert!(
+        stopped.why.contains("The branch was not confirmed moved"),
+        "{}",
+        stopped.why
+    );
+    assert!(stopped.why.contains(&lock.display().to_string()), "{}", stopped.why);
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+    let held = std::fs::read_to_string(&lock).expect("the reservation is held");
+    assert!(held.contains(&format!("work: {}", place.branch)), "{held}");
+    assert!(run(dir, &["ls-files", "--stage", "incoming.slow"]).contains("incoming.slow"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("incoming.slow")).unwrap(),
+        "From the work.\n"
+    );
+    assert!(!dir.join(".git/index.wf-agents-pending").exists());
+    assert!(crate::git::checking(&place).exists());
+
+    let retried = merge_branch(&repo.project, &place, "Greet the user", WHOSE).await;
+
+    let Err(NotMerged::Failed(again)) = retried else {
+        panic!("expected the stopped update to be reported, got {retried:?}");
+    };
+    assert!(
+        again.why.contains("stopped before it was known to be done"),
+        "{}",
+        again.why
+    );
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+    assert!(lock.exists());
+}
+
+// Git fails to say it committed the change of the branch, and main is at the merge: the merge landed, whatever Git said,
+// and is given as it is, with the reservation let go of, the repository taken away, and no other merge made by a retry.
+// Fails where the failure to acknowledge is taken for a merge that did not land.
+#[tokio::test]
+async fn a_commit_git_failed_to_acknowledge_is_a_landed_merge_where_main_is_at_the_merge() {
+    let moved = "cand=$(sed -n 's/^candidate: //p' .git/index.lock); rm -f .git/refs/heads/main.lock; \
+                 printf '%s\\n' \"$cand\" > .git/refs/heads/main";
+    let (repo, place, main, work, merged) = merged_while(|_| moved.to_string()).await;
+    let dir = &repo.project.repo;
+    let merged = merged.expect("main is at the merge, whatever git said");
+    assert_eq!(
+        run(dir, &["rev-list", "--parents", "-1", "main"]),
+        format!("{merged} {main} {work}")
+    );
+    assert!(!dir.join(".git/index.lock").exists());
+    assert!(!dir.join(".git/index.wf-agents-pending").exists());
+    assert!(!crate::git::checking(&place).exists());
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("incoming.slow")).unwrap(),
+        "From the work.\n"
+    );
+
+    let retried = merge_branch(&repo.project, &place, "Greet the user", WHOSE).await;
+
+    assert_eq!(retried, Ok(merged.clone()));
+    assert_eq!(run(dir, &["rev-parse", "main"]), merged);
+}
+
+// The merge landed, and neither what the update held nor the repository it was made in can be let go of: the reservation's
+// content is another's and the directory's parent cannot be written. The merge is given as landed, the reservation that is
+// not the update's is left as it is, and nothing is reported as a failure of the merge. Fails where either cleanup's
+// failure is made the merge's.
+#[tokio::test]
+async fn a_merge_that_landed_stays_landed_where_what_it_held_cannot_be_let_go_of() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let during = |place: &Place| {
+        let parent = crate::git::checking(place).parent().unwrap().display().to_string();
+        format!("printf 'somebody else' > .git/index.lock; chmod 555 '{parent}'")
+    };
+    let (repo, place, main, work, merged) = merged_while(during).await;
+    let parent = crate::git::checking(&place).parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dir = &repo.project.repo;
+    let merged = merged.expect("the merge landed, whatever could not be let go of");
+    assert_eq!(
+        run(dir, &["rev-list", "--parents", "-1", "main"]),
+        format!("{merged} {main} {work}")
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".git/index.lock")).unwrap(),
+        "somebody else"
+    );
+    assert!(crate::git::checking(&place).exists());
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+}
+
+// A tracked file that differs from the merge once the files are written, as it does where something else writes it while
+// the update runs, is not taken for a merge that landed: the update says it cannot tell what it did, that the files were
+// written and not confirmed to be the merge's, and keeps the reservation, the index it wrote and the repository; main stays.
+// Fails where the files are not compared with the merge, or are said to have been checked where the check failed.
+#[tokio::test]
+async fn a_tracked_file_that_differs_from_the_merge_after_the_write_is_uncertain_and_what_it_holds_is_kept() {
+    let (repo, place, main, _, merged) = merged_while(|_| "echo changed >> main.txt".to_string()).await;
+    let dir = &repo.project.repo;
+    let Err(NotMerged::Failed(stopped)) = merged else {
+        panic!("expected the update to be uncertain, got {merged:?}");
+    };
+    assert!(
+        stopped.why.contains("the files differ from the merge after the write"),
+        "{}",
+        stopped.why
+    );
+    assert!(stopped.why.contains("M main.txt"), "{}", stopped.why);
+    assert!(
+        stopped.why.contains("Whether they are the merge's was not confirmed"),
+        "{}",
+        stopped.why
+    );
+    assert!(!stopped.why.contains("checked against the merge"), "{}", stopped.why);
+    assert_eq!(run(dir, &["rev-parse", "main"]), main);
+    assert!(dir.join(".git/index.lock").exists());
+    assert!(dir.join(".git/index.wf-agents-pending").exists());
+    assert!(crate::git::checking(&place).exists());
+}
+
+/// Merges the work's head into main in the owner's checkout, as a merge that landed before a retry, and gives the merge.
+fn landed_directly(dir: &Path, work: &str) -> String {
+    run(dir, &["merge", "--no-ff", "-q", "-m", "Merged earlier", work]);
+    run(dir, &["rev-parse", "HEAD"])
+}
+
+// A merge that landed and whose reservation was left, as a stop between the commit and the release leaves it, is found
+// landed by a retry, which lets go of the reservation, the index the update wrote and its record, because the
+// reservation's content is the update's own and the merge is on main; and it gives the merge that landed, not another.
+#[tokio::test]
+async fn a_landed_merge_whose_reservation_was_left_is_found_and_the_reservation_let_go_of() {
+    let (repo, place, main, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let merged = landed_directly(dir, &work);
+    let application = Application {
+        work: place.branch.clone(),
+        main,
+        head: work,
+        candidate: merged.clone(),
+        index: dir.join(".git/index"),
+    };
+    let record = application.to_bytes();
+    let scratch = crate::git::checking(&place);
+    scratch::make(&repo.project, &scratch).unwrap();
+    std::fs::write(scratch.join(APPLICATION), &record).unwrap();
+    std::fs::write(application.lock(), &record).unwrap();
+    std::fs::write(application.pending(), "an index").unwrap();
+
+    let again = merge_branch(&repo.project, &place, "Greet the user", WHOSE).await;
+
+    assert_eq!(again, Ok(merged));
+    assert!(!application.lock().exists());
+    assert!(!application.pending().exists());
+    assert!(!scratch.join(APPLICATION).exists());
+}
+
+// A merge that landed is found by a retry after main moved on from it: the merge is given, main's later commit stays
+// its head and the work's checkout is not touched. Fails where the retry gives main's head in place of the merge.
+#[tokio::test]
+async fn a_landed_merge_is_found_after_main_moved_on_from_it() {
+    let (repo, place, _, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let merged = landed_directly(dir, &work);
+    let later = commit(dir, "later.txt", "Later.\n");
+
+    let again = merge_branch(&repo.project, &place, "Greet the user", WHOSE).await;
+
+    assert_eq!(again, Ok(merged));
+    assert_eq!(run(dir, &["rev-parse", "HEAD"]), later);
+    assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), work);
+}
+
+// A reservation whose content is not the update's own is never taken away, whatever the record says: another git
+// command's lock is not the engine's to let go of. Fails where a lock is removed by its name.
+#[tokio::test]
+async fn a_reservation_that_is_not_the_updates_own_is_never_let_go_of() {
+    let (repo, place, main, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let merged = landed_directly(dir, &work);
+    let application = Application {
+        work: place.branch.clone(),
+        main,
+        head: work,
+        candidate: merged.clone(),
+        index: dir.join(".git/index"),
+    };
+    let scratch = crate::git::checking(&place);
+    scratch::make(&repo.project, &scratch).unwrap();
+    std::fs::write(scratch.join(APPLICATION), application.to_bytes()).unwrap();
+    std::fs::write(application.lock(), "another command's").unwrap();
+
+    let again = merge_branch(&repo.project, &place, "Greet the user", WHOSE).await;
+
+    assert_eq!(again, Ok(merged));
+    assert_eq!(
+        std::fs::read_to_string(application.lock()).unwrap(),
+        "another command's"
+    );
+    assert!(!scratch.join(APPLICATION).exists());
+}
+
+// A registration of a checkout whose directory is gone is found by its whole path, a line break in it included, and
+// taken away, with the registration confirmed gone. Fails where the listing is read by lines, which finds a part of the
+// path and leaves the registration.
+#[tokio::test]
+async fn a_registration_of_a_checkout_that_is_gone_is_found_by_its_whole_path_and_taken_away() {
+    let repo = Repo::new("true");
+    let dir = repo.data.join("worktrees").join("odd\nname.check");
+    std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    run(
+        &repo.project.repo,
+        &["worktree", "add", "--detach", dir.to_str().unwrap(), "main"],
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    let named = |listed: &[std::path::PathBuf]| {
+        listed.iter().any(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy() == "odd\nname.check")
+        })
+    };
+    assert!(named(&crate::git::registered(&repo.project.repo).await.unwrap()));
+
+    scratch::vacate(&repo.project, &dir)
+        .await
+        .expect("the place is cleared");
+
+    assert!(!named(&crate::git::registered(&repo.project.repo).await.unwrap()));
+    assert!(!dir.exists());
+}
+
+// What stands where the merge is made and is not the engine's, a directory with a file of someone's or a link, is left
+// as it is, and said, by the merge and by the work's end alike. Fails where a directory is taken away by its name.
+#[tokio::test]
+async fn what_the_engine_did_not_make_stands_in_the_way_and_is_left_as_it_is() {
+    let (repo, place, _, _) = mergeable().await;
+    let scratch = crate::git::checking(&place);
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("mine.txt"), "Not the engine's.\n").unwrap();
+
+    let why = scratch::vacate(&repo.project, &scratch)
+        .await
+        .expect_err("the directory is not the engine's");
+    assert!(why.contains("is there already"), "{why}");
+    crate::git::remove(&repo.project, &place).await.unwrap();
+    assert!(scratch.join("mine.txt").is_file());
+
+    std::fs::remove_dir_all(&scratch).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("other.txt"), "Another's.\n").unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), &scratch).unwrap();
+    scratch::vacate(&repo.project, &scratch)
+        .await
+        .expect_err("a link is not the engine's");
+    assert!(elsewhere.path().join("other.txt").is_file());
+    assert!(std::fs::symlink_metadata(&scratch).unwrap().file_type().is_symlink());
+}
+
+// The work's end takes away the repository a merge was made in, which the marker shows to be the engine's, and keeps
+// one whose update stopped partway, with why, until its reservation is gone. Fails where the end takes away what an
+// update left.
+#[tokio::test]
+async fn the_works_end_takes_away_the_merge_repository_and_keeps_what_an_update_left() {
+    let (repo, place, main, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let scratch = crate::git::checking(&place);
+    scratch::make(&repo.project, &scratch).unwrap();
+    std::fs::create_dir(scratch.join(scratch::REPOSITORY)).unwrap();
+    std::fs::write(scratch.join(scratch::REPOSITORY).join("file"), "Disposable.\n").unwrap();
+    let application = Application {
+        work: place.branch.clone(),
+        main,
+        head: work.clone(),
+        candidate: work,
+        index: dir.join(".git/index"),
+    };
+    let record = application.to_bytes();
+    std::fs::write(scratch.join(APPLICATION), &record).unwrap();
+    std::fs::write(application.lock(), &record).unwrap();
+
+    let why = crate::git::remove(&repo.project, &place)
+        .await
+        .expect_err("the update stopped partway");
+
+    assert!(why.contains("stopped before it was known to be done"), "{why}");
+    assert!(scratch.join(scratch::REPOSITORY).join("file").is_file());
+    assert!(application.lock().is_file());
+
+    std::fs::remove_file(application.lock()).unwrap();
+    crate::git::remove(&repo.project, &place)
+        .await
+        .expect("nothing is held");
+    assert!(!scratch.exists());
+    assert!(!place.dir.exists());
+}
+
+// A repository the merge was made in that cannot be taken away is said by the clearing, which confirms the directory is
+// gone, and the words are added to the refusal they follow, not put in its place. Fails where the removal's error is
+// dropped, which has the clearing succeed with the directory there, or where the refusal is replaced.
+#[tokio::test]
+async fn a_repository_that_cannot_be_taken_away_is_said_and_added_to_the_refusal_it_follows() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    let scratch = crate::git::checking(&place);
+    let parent = scratch.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&parent).unwrap();
+    scratch::make(&repo.project, &scratch).unwrap();
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let cleared = scratch::clear(&repo.project, &scratch).await;
+
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let why = cleared.expect_err("the directory cannot be taken out of a directory that cannot be written");
+    assert!(why.contains(&scratch.display().to_string()), "{why}");
+    assert!(scratch.exists());
+    let NotMerged::Failed(together) = also(
+        NotMerged::refused("The merge was refused.".to_string()),
+        &format!("The repository used to prepare the merge could not be taken away: {why}"),
+    ) else {
+        panic!("expected a failure");
+    };
+    assert!(together.why.starts_with("The merge was refused.\n"), "{}", together.why);
+    assert!(together.why.ends_with(&why), "{}", together.why);
+}
+
+// A `core.attributesFile` value is resolved as Git resolves it where the engine can say it: `~/` in the home the engine
+// gives Git, a relative path from the checkout, an absolute path as it is; `~user` and an installation prefix are Git's
+// alone to expand and give no path. Fails where `~/` is taken for a name in the checkout, which reads no file.
+#[test]
+fn an_attributes_file_value_is_resolved_as_git_resolves_it_where_the_engine_can_say_it() {
+    let home = std::env::var_os("HOME").expect("a home is set");
+    let checkout = Path::new("/checkout");
+    let resolving = |value: &str| resolved(OsStr::new(value), checkout);
+
+    assert_eq!(resolving("~/rules"), Some(Path::new(&home).join("rules")));
+    assert_eq!(resolving("~"), Some(PathBuf::from(&home)));
+    assert_eq!(resolving("rules"), Some(PathBuf::from("/checkout/rules")));
+    assert_eq!(resolving("/etc/rules"), Some(PathBuf::from("/etc/rules")));
+    assert_eq!(resolving("~someone/rules"), None);
+    assert_eq!(resolving("%(prefix)/rules"), None);
+}
+
+// The objects a merge made go to the project's repository from a pack file written in the private repository, and they
+// are the merge's own: the commit and the tree it made, and none that either parent reaches. Fails where the pack holds
+// more, as one of every object does, where it is not a file, or where the project does not get the commit.
+#[tokio::test]
+async fn only_the_objects_the_merge_made_go_to_the_project_from_a_pack_file() {
+    let (repo, place, _, work) = mergeable().await;
+    let dir = &repo.project.repo;
+    let prepared = prepared(&repo, &place, &work).await;
+    let git_dir = &prepared.private.git_dir;
+    let indexes: Vec<PathBuf> = std::fs::read_dir(git_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name.starts_with("wf-agents-pack-") && name.ends_with(".idx")
+            })
+        })
+        .collect();
+    assert_eq!(indexes.len(), 1, "{indexes:?}");
+
+    let listing = run(git_dir, &["verify-pack", "-v", indexes[0].to_str().unwrap()]);
+    let mut held: Vec<&str> = listing
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(' ');
+            let (id, kind) = (fields.next()?, fields.next()?);
+            ["commit", "tree", "blob", "tag"].contains(&kind).then_some(id)
+        })
+        .collect();
+    held.sort_unstable();
+    let tree = run(dir, &["rev-parse", &format!("{}^{{tree}}", prepared.candidate)]);
+    let mut made = vec![prepared.candidate.as_str(), tree.as_str()];
+    made.sort_unstable();
+    assert_eq!(held, made, "{listing}");
+    for id in made {
+        assert!(tried(dir, &["cat-file", "-e", id]).0, "{id} did not reach the project");
+    }
+}
+
+// How the global attributes file of the home is found: Git reads `$XDG_CONFIG_HOME/git/attributes` first where that
+// variable is set and not empty, and the file in `$HOME/.config/git` otherwise. `read_rules` reads the second, which is
+// the one Git is given to read as long as the engine gives Git `HOME` and no `XDG_CONFIG_HOME` (`cli::KEPT`). Fails where
+// that variable is among those Git is given, which this reading would then not follow.
+#[test]
+fn git_is_given_no_xdg_directory_so_the_attributes_file_of_the_home_is_the_one_it_reads() {
+    assert!(crate::cli::KEPT.contains(&"HOME"));
+    assert!(!crate::cli::KEPT.contains(&"XDG_CONFIG_HOME"));
+}
+
+// A zero exit from git that does not acknowledge the commit is no commit: the dialogue says the program ended where an
+// answer was waited for. Fails where an end with status 0 is taken for the acknowledgement.
+#[tokio::test]
+async fn a_commit_git_ends_without_acknowledging_is_no_commit() {
+    let mut command = tokio::process::Command::new("sh");
+    command.args(["-c", "read line; exit 0"]);
+    let talk = Dialogue::begin(command, Duration::from_secs(20)).expect("the shell starts");
+
+    let why = landing::commit(talk).await.expect_err("nothing was acknowledged");
+
+    assert!(why.contains("ended where its answer was waited for"), "{why}");
+}
+
+/// What the private repository lists as its configuration: what `git init` writes, the engine's safe settings, and the
+/// entries given.
+fn private_listing(extra: &[(&str, &str, Option<&str>)]) -> Vec<u8> {
+    let safe: Vec<(String, String)> = crate::git::SAFE
+        .windows(2)
+        .filter(|pair| pair[0] == "-c")
+        .filter_map(|pair| pair[1].split_once('='))
+        .map(|(key, value)| (key.to_ascii_lowercase(), value.to_string()))
+        .collect();
+    let mut entries: Vec<(&str, &str, Option<&str>)> = vec![
+        ("local", "core.repositoryformatversion", Some("0")),
+        ("local", "core.bare", Some("false")),
+    ];
+    entries.extend(
+        safe.iter()
+            .map(|(key, value)| ("command", key.as_str(), Some(value.as_str()))),
+    );
+    entries.extend_from_slice(extra);
+    let mut listed = Vec::new();
+    for (scope, key, value) in entries {
+        listed.extend_from_slice(scope.as_bytes());
+        listed.push(0);
+        listed.extend_from_slice(key.as_bytes());
+        if let Some(value) = value {
+            listed.push(b'\n');
+            listed.extend_from_slice(value.as_bytes());
+        }
+        listed.push(0);
+    }
+    listed
+}
+
+// Only what a merge reads is lent to the private repository: the main branch's options under the name Git reads them by
+// for a detached head, the merge and rename settings, and the drivers and filters the repository names; not another
+// branch's options, a credential helper, a pager, a signature check or a name. Fails where a setting is lent that a
+// merge does not read, or one is dropped.
+#[test]
+fn only_what_a_merge_reads_is_lent() {
+    let mut inputs = Inputs::new("main", Path::new("/owner"));
+    for (key, value) in [
+        ("branch.main.mergeoptions", "-X ours"),
+        ("branch.other.mergeoptions", "-s ours"),
+        ("merge.default", "union"),
+        ("merge.verifysignatures", "true"),
+        ("credential.helper", "store"),
+        ("core.pager", "less"),
+        ("user.name", "Someone"),
+        ("filter.lfs.smudge", "git-lfs smudge"),
+        ("merge.mine.driver", "mine %A"),
+        ("core.sparsecheckout", "true"),
+    ] {
+        inputs.read(key, Some(value.as_bytes()));
+    }
+    let lent = inputs.lent().unwrap();
+    let with = lent.with(&tester());
+    let keys: Vec<&str> = with.config.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "branch.HEAD.mergeoptions",
+            "merge.default",
+            "filter.lfs.smudge",
+            "merge.mine.driver",
+            "core.sparsecheckout"
+        ]
+    );
+    assert!(lent.sparse());
+}
+
+// A key given with a value and without one, or a key with no value whose name git cannot be given on its command line,
+// cannot be lent as the checkout has it: refused, saying the key and never a value.
+#[test]
+fn a_setting_git_cannot_be_given_as_the_checkout_has_it_is_refused_without_its_value() {
+    let mut mixed = Inputs::new("main", Path::new("/owner"));
+    mixed.read("merge.renormalize", None);
+    mixed.read("merge.renormalize", Some(b"secret value"));
+    let why = mixed.lent().expect_err("the two forms cannot be given in their order");
+    assert!(why.contains("merge.renormalize") && !why.contains("secret"), "{why}");
+
+    let mut odd = Inputs::new("main", Path::new("/owner"));
+    odd.read("filter.a=b.required", None);
+    let why = odd.lent().expect_err("the key cannot be given on a command line");
+    assert!(why.contains("filter.a=b.required"), "{why}");
+}
+
+// The private repository's configuration is checked against what was lent before a file is written there: it passes with
+// what `git init` writes, the engine's safe settings and what was lent; and any other scope, a setting not lent, a setting
+// lent and missing, or a key of its own that `git init` does not write is refused, naming the key and never the value.
+#[test]
+fn the_private_configuration_is_what_was_lent_and_nothing_else() {
+    let mut inputs = Inputs::new("main", Path::new("/owner"));
+    inputs.read("merge.default", Some(b"union"));
+    let lent = inputs.lent().unwrap();
+    let union = ("command", "merge.default", Some("union"));
+    lent.verified(&private_listing(&[union]))
+        .expect("what was lent is there");
+    for (what, extra, key) in [
+        (
+            "a global setting",
+            vec![("global", "merge.default", Some("hidden")), union],
+            "global",
+        ),
+        (
+            "a setting not lent",
+            vec![union, ("command", "core.pager", Some("hidden"))],
+            "core.pager",
+        ),
+        ("a setting that is missing", vec![], "merge.default"),
+        (
+            "a local key",
+            vec![union, ("local", "user.name", Some("hidden"))],
+            "user.name",
+        ),
+        (
+            "a worktree key",
+            vec![union, ("worktree", "core.bare", Some("hidden"))],
+            "worktree",
+        ),
+    ] {
+        let why = lent.verified(&private_listing(&extra)).expect_err(what);
+        assert!(why.contains(key), "{what}: {why}");
+        assert!(!why.contains("hidden"), "{what}: {why}");
+    }
+}

@@ -346,6 +346,40 @@ would overwrite an ignored file and preserves the checkout's files and current c
 engine uses the fetched head and logs the reason for the refusal. In a local repository, the merge reports Git's
 reason for each checked work that was to land.
 
+For a local project whose flow has no check, the engine makes the merge commit in a temporary Git repository of its
+own, beside the work's worktree, which reads the project's objects and nothing else of it. That repository is given
+the settings the owner's checkout reads for a merge: the main branch's merge options, the two-head strategy, the rename
+and normalization settings, the default and the named merge drivers and filters that `allowed_config` lets through,
+the settings of line endings and of the file system, the attributes files (`info/attributes`, `core.attributesFile`
+and the local `.gitattributes` files that Git ignores or does not track) and the sparse checkout selection. It reads
+no system or global configuration, and nothing the owner's checkout did not lend it. The merge commit is made there and
+only the objects it made are given to the project; the local attributes files are in no commit and no object of the
+project.
+
+The engine then puts the merge commit into the checkout in one update. It reserves the index by making `index.lock`,
+never replacing one that is there; has Git prepare the change of the main branch from the commit the merge was made on
+to the merge commit, which also refuses while a cherry-pick is under way and sets `ORIG_HEAD`; reads the checkout, the
+settings and the files again; and writes the files with Git's own refusal to overwrite ignored files, to a copy of the
+index that replaces the index only afterwards. If the main branch, the checkout, a setting or a rules file changed since
+the merge was made, the update stops before it writes anything and a retry makes the merge again. When an ignored
+file or its directory is in the way, Git names the path and the engine leaves main, the index and every file as they
+were; move the obstruction before retrying. The merge keeps the sparse selection of a sparse checkout and a split
+index, and, as Git's own merge does, leaves the files of a submodule as they are: where the merge moved its commit, the
+index holds the new commit and `git status` shows the submodule with new commits. If the merge already landed, a retry
+finds that commit.
+
+Git cannot write files and move a branch as one act. If the update stops where the engine cannot tell what it did (the
+engine stopped, a command was lost or timed out, a write failed after it began), it changes nothing more: the work waits
+for you, with what was done, where the branch and `ORIG_HEAD` stand, and what it left. It leaves the reservation
+`index.lock`, whose content names the work and the merge commit, the index it was writing next to your index
+(`index.wf-agents-pending`, with the lock Git made for it), possibly a lock Git itself left on a reference
+(`HEAD.lock`, `ORIG_HEAD.lock`, `CHERRY_PICK_HEAD.lock` or the lock of the main branch, which Git names where it finds
+one), and the temporary repository. Look at the checkout with `git status`; when it is as you want it and no Git
+command runs there, remove the reservation, and the engine goes on: it takes away the index it was writing and its
+lock, and takes the merge for landed if main holds it, and otherwise makes it again. It never undoes or finishes such
+an update itself, and it takes away the temporary repository, and the reservation if it is its own and the merge
+landed, only when the update is known to be over.
+
 A project may let several works be checked and merged together, as a lot (`lot_most` of `[pull_request]`, 1 where left
 out): the works that have waited longest for the project's turn, in that order, each told the list. Each work's commit
 is made on the commit of the work before it, the first on main, and the full workflows run on the last commit alone,

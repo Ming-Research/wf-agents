@@ -355,6 +355,7 @@ impl<A: Api> GitHub<A> {
                 ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
                 ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
             ],
+            ..With::default()
         };
         if let Some(token) = token {
             with.settings.push(format!(

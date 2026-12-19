@@ -17,7 +17,7 @@ use std::sync::{Mutex, PoisonError};
 
 use tokio::sync::Mutex as Held;
 
-use super::{Repo, WHOSE, WORK, commit, landing, run};
+use super::{Repo, WHOSE, WORK, commit, landing, run, write_ignored};
 use crate::git::{self, Place};
 use crate::host::fake::Fake;
 use crate::host::{Asking, Branch, Host, Named, Verdict};
@@ -384,6 +384,79 @@ async fn the_merge_on_the_local_host() {
     .await;
     merged.expect("the work merges");
     made(&starts, &[("git read", 9), ("git change", 1)]);
+}
+
+/// The starts of the unchecked merge of a work on the local host, in a repository that `before` has made what the case
+/// needs: the work holds one commit, which merges without a conflict.
+async fn unchecked_merge_after(before: impl FnOnce(&Path)) -> Vec<Made> {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main")
+        .await
+        .expect("the work starts");
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    before(&repo.project.repo);
+    let host = repo.local();
+    let (merged, starts) = counted(
+        &repo,
+        crate::acts::merge(
+            &host,
+            &branch(&place),
+            None,
+            &Held::new(()),
+            &mut crate::held::Stop::never(),
+        ),
+    )
+    .await;
+    merged.expect("the work merges");
+    starts
+}
+
+// The merge of a local project with no check. Reads: the repository's configuration in the checkout and the work's
+// worktree, its branch, its merge state and its head, and a look at the work's head, whether it is on main and who made
+// its commits (9); where the index and the common directory are (2); the untracked attribute files (1); the worktrees
+// the repository names (1); the private repository's configuration (1); the merge's parents (1); the pack of what the
+// merge made (1); then, with the index and the branch held, the same guard again (5), the branch's head, the reference
+// it leads to and the shared index in one start (1), the untracked attribute files again (1), the head and the files
+// after the write (2); and main's head as the act reads it (1): 26. Changes: the private repository, its checkout of
+// main's head, the merge, the unpacking of its objects into the project's repository, the move of its head back, the
+// held change of the branch, and the write of the owner's files: 7.
+#[tokio::test]
+async fn the_unchecked_merge_on_the_local_host() {
+    let starts = unchecked_merge_after(|_| ()).await;
+    made(&starts, &[("git read", 26), ("git change", 7)]);
+}
+
+// Local attribute files, which Git ignores or does not track, are put in a tree of the private repository by four
+// changes however many there are: its index from main's tree, the files' blobs, the index entries and the tree.
+#[tokio::test]
+async fn the_unchecked_merge_on_the_local_host_with_a_local_attributes_file() {
+    let starts = unchecked_merge_after(|dir| {
+        write_ignored(dir, ".gitattributes", "greeting.txt merge=union\n");
+    })
+    .await;
+    made(&starts, &[("git read", 26), ("git change", 11)]);
+}
+
+// A sparse checkout has the engine ask where its selection is twice, once to copy it and once under the reservation.
+#[tokio::test]
+async fn the_unchecked_merge_on_the_local_host_in_a_sparse_checkout() {
+    let starts = unchecked_merge_after(|dir| {
+        run(dir, &["config", "core.sparseCheckout", "true"]);
+        std::fs::write(dir.join(".git/info/sparse-checkout"), "/*\n").unwrap();
+    })
+    .await;
+    made(&starts, &[("git read", 28), ("git change", 7)]);
+}
+
+// A split index is made again by the owner's repository, which writes its shared base, and read back once.
+#[tokio::test]
+async fn the_unchecked_merge_on_the_local_host_with_a_split_index() {
+    let starts = unchecked_merge_after(|dir| {
+        run(dir, &["update-index", "--split-index"]);
+    })
+    .await;
+    made(&starts, &[("git read", 27), ("git change", 8)]);
 }
 
 /// The worktree of an ended work taken away, with the reference that kept the commit its check made to be landed.

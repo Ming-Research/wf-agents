@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use flow::agents::fill;
 use store::WorkNumber;
 
 use super::*;
@@ -54,6 +55,82 @@ pub(crate) fn run(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8_lossy(&output.stdout).trim_end().to_string()
+}
+
+/// Runs git in the directory, which may fail, and says whether it passed and what it said on its standard error.
+pub(crate) fn tried(dir: &Path, args: &[&str]) -> (bool, String) {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git runs");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// Every file under the directory but git's own, by its path from the directory, in order.
+pub(crate) fn files_on_disk(dir: &Path) -> Vec<String> {
+    fn walk(base: &Path, at: &Path, found: &mut Vec<String>) {
+        for entry in std::fs::read_dir(at).expect("the directory is read") {
+            let path = entry.expect("an entry of the directory").path();
+            if path.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(base, &path, found);
+            } else {
+                let relative = path.strip_prefix(base).expect("the file is under the directory");
+                found.push(relative.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(dir, dir, &mut found);
+    found.sort();
+    found
+}
+
+/// A repository with a sparse checkout in this mode, `cone`, `sparse-index` or `non-cone`, selecting `show` and the
+/// root's files but not `hide`; and a work whose one commit adds a file in each directory, while main adds one in
+/// `show`, so that the two merge without a conflict.
+pub(crate) async fn sparse_repo(mode: &str) -> (Repo, Place) {
+    let mut repo = Repo::new("true");
+    // Git sets `extensions.worktreeConfig` for any sparse checkout, which a project has to allow.
+    repo.project.allowed_config.push("extensions.worktreeconfig".into());
+    let dir = &repo.project.repo;
+    for directory in ["show", "hide"] {
+        std::fs::create_dir(dir.join(directory)).unwrap();
+        std::fs::write(dir.join(directory).join("old.txt"), "Old.\n").unwrap();
+    }
+    run(dir, &["add", "-A"]);
+    run(dir, &["commit", "-q", "-m", "Two directories"]);
+    let place = repo.place(WORK);
+    start(&repo.project, &place, "main", "main").await.unwrap();
+    for file in ["show/new.txt", "hide/new.txt"] {
+        std::fs::write(place.dir.join(file), "From the work.\n").unwrap();
+    }
+    run(&place.dir, &["add", "-A"]);
+    run(&place.dir, &["commit", "-q", "-m", "Two additions"]);
+    commit(dir, "show/main.txt", "Only on main.\n");
+    match mode {
+        "cone" => {
+            run(dir, &["sparse-checkout", "init", "--cone"]);
+            run(dir, &["sparse-checkout", "set", "show"]);
+        }
+        "sparse-index" => {
+            run(dir, &["sparse-checkout", "init", "--cone", "--sparse-index"]);
+            run(dir, &["sparse-checkout", "set", "show"]);
+        }
+        "non-cone" => {
+            run(dir, &["sparse-checkout", "set", "--no-cone", "/greeting.txt", "/show/"]);
+        }
+        other => panic!("no sparse checkout mode {other}"),
+    }
+    assert!(!dir.join("hide").exists(), "{mode}: the checkout is sparse");
+    (repo, place)
 }
 
 /// Writes the file in the directory and commits it there.
@@ -192,6 +269,12 @@ impl Repo {
         Repo::made_once(check, "repository", "", |_| ())
     }
 
+    /// A new repository made by `git init` given these arguments, as its object format or its reference format: git
+    /// that cannot make one fails the test that asks for it, and does not skip it.
+    pub(crate) fn initialized(check: &str, kind: &str, init: &[&str]) -> Repo {
+        Repo::made_by(check, kind, "", init, |_| ())
+    }
+
     /// A repository and its data directory, whose check is this command, copied from the one made once for its
     /// content: the repository [`make`] makes, and what `more` then makes in the directory that holds `repo` and
     /// `data`, as `source`, the text of the file that calls, says it.
@@ -203,9 +286,14 @@ impl Repo {
     /// never one made by other code. The copy's index is brought up to date with its files, which are new files to
     /// the system, as git would find them anyway.
     pub(crate) fn made_once(check: &str, kind: &str, source: &str, more: impl FnOnce(&Path)) -> Repo {
+        Repo::made_by(check, kind, source, &[], more)
+    }
+
+    /// As [`Repo::made_once`], the repository made by `git init` given these arguments beside the ones every test's has.
+    fn made_by(check: &str, kind: &str, source: &str, init: &[&str], more: impl FnOnce(&Path)) -> Repo {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (kind, source, include_str!("tests.rs")).hash(&mut hasher);
+        (kind, source, init, include_str!("tests.rs")).hash(&mut hasher);
         let program = std::env::current_exe().expect("the test program's path");
         let build = (program.parent().and_then(Path::parent)).expect("the directory of the test program's build");
         let made = build
@@ -216,7 +304,7 @@ impl Repo {
             std::fs::create_dir_all(tests).expect("the directory of the tests' repositories is made");
             let making = tempfile::tempdir_in(tests).expect("a directory to make it in");
             let whole = making.path().join("made");
-            make(&whole.join("repo"));
+            make(&whole.join("repo"), init);
             std::fs::create_dir_all(whole.join("data")).expect("the data directory is made");
             more(&whole);
             if let Err(e) = std::fs::rename(&whole, &made) {
@@ -257,9 +345,11 @@ pub(crate) fn tester() -> crate::settings::Identity {
 /// Makes the repository [`Repo::made_once`] copies at `repo`: on its main branch, with a greeting committed. Its
 /// configuration names the identity of the tests' commits, signs nothing, and runs no maintenance of git's own after a
 /// commit, a fetch or a push, which no test reads and which would start one more program each time.
-fn make(repo: &Path) {
+fn make(repo: &Path, init: &[&str]) {
     std::fs::create_dir_all(repo).unwrap();
-    run(repo, &["init", "-q", "-b", "main"]);
+    let mut args = vec!["init", "-q", "-b", "main"];
+    args.extend(init);
+    run(repo, &args);
     no_maintenance(&repo.join(".git"));
     // The identity of the tests' commits, and no signing, written as `git config` writes the three keys: one write in
     // place of a program for each key.
@@ -301,7 +391,7 @@ fn copied(from: &Path, to: &Path) {
     }
 }
 
-const WORK: WorkNumber = WorkNumber(1);
+pub(super) const WORK: WorkNumber = WorkNumber(1);
 
 /// The item and the work whose commits these are.
 pub(crate) const WHOSE: Whose = Whose {
@@ -567,8 +657,8 @@ fn a_branch_is_the_work_whose_number_and_installations_tag_its_name_holds() {
 #[test]
 fn git_is_started_by_its_path_with_safe_given_only_what_is_kept_of_the_environment() {
     let with = With {
-        settings: Vec::new(),
         env: vec![("GIT_SSH_COMMAND".to_string(), "ssh".to_string())],
+        ..With::default()
     };
     let git = build(Git::Read, Path::new("/"), &with, &["status"]);
     let program = Path::new(git.get_program());
@@ -1010,6 +1100,74 @@ async fn what_an_included_file_names_is_refused() {
 }
 
 #[tokio::test]
+async fn a_multiline_git_configuration_value_is_not_read_as_a_key() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let value = "first line\nlocal\tfilter.x.clean=private value";
+    run(dir, &["config", "notes.displayRef", value]);
+    configuration(&repo.project, &repo.place(WORK))
+        .await
+        .expect("the text is one value");
+}
+
+#[tokio::test]
+async fn configuration_names_included_local_and_worktree_keys_without_values() {
+    let mut repo = Repo::new("true");
+    let place = repo.place(WORK);
+    start(&repo.project, &place, "main", "main").await.unwrap();
+    let dir = &repo.project.repo;
+    let included = repo.data.join("included.config");
+    std::fs::write(&included, "[diff \"word\"]\n\ttextconv = first private value\n").unwrap();
+    run(dir, &["config", "include.path", included.to_str().unwrap()]);
+    run(dir, &["config", "extensions.worktreeConfig", "true"]);
+    run(
+        &place.dir,
+        &["config", "--worktree", "filter.x.clean", "second private value"],
+    );
+    repo.project.allowed_config = vec!["include.path".into(), "extensions.worktreeconfig".into()];
+
+    let why = configuration(&repo.project, &place)
+        .await
+        .expect_err("both scopes are guarded");
+
+    assert!(why.contains("diff.word.textconv (local)"), "{why}");
+    assert!(why.contains("filter.x.clean (worktree)"), "{why}");
+    assert!(!why.contains("private value"), "{why}");
+}
+
+#[test]
+fn scoped_git_configuration_keeps_values_and_refuses_incomplete_records() {
+    let listed = b"global\0merge.default\nunion\0local\0merge.default\ntext\0worktree\0merge.renormalize\0\
+                   local\0merge.directoryrenames\n\0local\0notes.displayref\none\nlocal\tfilter.x.clean=value\0";
+    let entries: Vec<_> = config_entries(listed)
+        .unwrap()
+        .into_iter()
+        .map(|(scope, key, value)| (scope, key.into_owned(), value))
+        .collect();
+    let expected = [
+        ("global", "merge.default", Some("union")),
+        ("local", "merge.default", Some("text")),
+        ("worktree", "merge.renormalize", None),
+        ("local", "merge.directoryrenames", Some("")),
+        ("local", "notes.displayref", Some("one\nlocal\tfilter.x.clean=value")),
+    ];
+    assert_eq!(
+        entries,
+        expected.map(|(scope, key, value)| (scope, key.to_string(), value.map(str::as_bytes)))
+    );
+    for malformed in [
+        b"local".as_slice(),
+        b"local\0",
+        b"local\0name\nsecret",
+        b"\0name\0",
+        b"local\0\nsecret\0",
+    ] {
+        let why = config_entries(malformed).expect_err("malformed configuration is refused");
+        assert!(!why.contains("secret"), "{why}");
+    }
+}
+
+#[tokio::test]
 async fn an_allowed_key_lets_the_work_start_and_merge() {
     let mut repo = Repo::new("true");
     run(&repo.project.repo, &["config", "filter.lfs.clean", "cat"]);
@@ -1418,7 +1576,7 @@ async fn a_deep_directory_set_aside_goes_back_whole_where_the_merge_then_fails()
 
 // A merge that failed and could not be taken back says so with what git said of it, and one taken back says only why it
 // failed: the worktree standing in a merge is not left unsaid. Fails where the failure of `merge --abort` is dropped.
-// Microseconds; the one test of the words that both merges (the work's into main, and main's into the work) say.
+// The engine uses these words when taking main into a worktree.
 #[test]
 fn a_merge_that_could_not_be_taken_back_says_so_with_what_git_said_of_it() {
     let why = "CONFLICT in greeting.txt".to_string();

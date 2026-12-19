@@ -15,9 +15,17 @@ Before every fetch, push and listing that carries the token, the GitHub host rea
 - rejected: an agent proposed handing the host the listing the act had just read, so that it is read once; the owner rejected it, because the host's read is the check nearest to the token, costs one start of git a minute a project and does not grow with the works running.
 
 ### decision the-local-main-follows-the-main-the-github-host-fetched
-After the GitHub host fetches main, it moves the local main branch forward to that head, in a checkout only under the rule of the local host's merge: on main, nothing uncommitted, no merge under way.
+After the GitHub host fetches main, it moves local main forward to that head, in a checkout only under the local host's merge rule: on main, nothing uncommitted, no merge or cherry-pick under way.
 - rejected: an agent proposed also moving a checked-out main where its folder has uncommitted changes; the architect rejected it for the owner, because it is a second rule for the same act, and where the changes overlap what main changed, as here, it moves nothing.
 - rejected: an agent proposed never moving a main that is checked out anywhere; the architect rejected it for the owner, because main would stay old wherever it is checked out, and the local host's merge keeps its own rule.
+
+### decision an-unchecked-local-merge-is-made-in-a-repository-of-its-own
+With no check, the local host makes the merge commit in a temporary repository under the project's effective merge rules, then updates the owner's checkout under locks, never over an ignored file.
+- rejected: an agent proposed making it in a temporary checkout that shares the project's configuration, refusing where the two sets of rules differ; the architect rejected it for the owner, because some projects that could merge would stop for the owner over a configuration difference.
+
+### decision an-uncertain-local-update-waits-for-the-owner
+An unchecked local merge whose update stops where files may have changed and main is not known to have moved leaves the checkout, index and locks as they are and says what was done and what to check.
+- rejected: an agent proposed a record of each update that a restart reads to finish the update by itself where the checkout is still that update's; the architect rejected it for the owner, because the engine would keep that record and more interrupted states for good, with checks at every update.
 
 ### decision the-engine-merges-the-pull-request
 The engine merges a work's pull request itself once the check before the merge passes; the owner reviews no pull request.

@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::oneshot;
 
@@ -379,12 +379,41 @@ fn drain(pipe: &impl AsFd, taken: &mut Taken<'_>) {
     }
 }
 
+/// What a program is given on its standard input: bytes the engine holds, or a file, which is copied to the pipe a
+/// buffer at a time as the program reads, so that the engine holds no more of it than that.
+enum Given {
+    Bytes(Vec<u8>),
+    File(tokio::fs::File),
+}
+
 /// Writes what the program is given on its standard input, and closes the pipe once written, which tells the program
-/// it has all of it, unless it is to be kept open.
-async fn push(stdin: &mut Option<(tokio::process::ChildStdin, Vec<u8>)>, keep: bool) {
-    if let Some((pipe, bytes)) = stdin.as_mut() {
-        // default: a program that ends before it reads all of its input closes the pipe, which is its own to do.
-        let _ = pipe.write_all(&bytes[..]).await;
+/// it has all of it, unless it is to be kept open. A file that cannot be read to its end is said in `unread`: the program
+/// has been given part of it, and no run that ends is to be taken for one that had all.
+async fn push(stdin: &mut Option<(tokio::process::ChildStdin, Given)>, keep: bool, unread: &mut Option<String>) {
+    if let Some((pipe, given)) = stdin.as_mut() {
+        match given {
+            // default: a program that ends before it reads all of its input closes the pipe, which is its own to do.
+            Given::Bytes(bytes) => drop(pipe.write_all(&bytes[..]).await),
+            Given::File(file) => {
+                let mut buffer = vec![0u8; 64 << 10];
+                loop {
+                    match file.read(&mut buffer).await {
+                        Ok(0) => break,
+                        Ok(read) => {
+                            // default: a program that ends before it reads all of its input closes the pipe, which is
+                            // its own to do.
+                            if pipe.write_all(&buffer[..read]).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            *unread = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
     if !keep {
         *stdin = None;
@@ -393,9 +422,11 @@ async fn push(stdin: &mut Option<(tokio::process::ChildStdin, Vec<u8>)>, keep: b
 
 /// The pipes of a program, and what came of them.
 struct Pipes<'a> {
-    stdin: Option<(tokio::process::ChildStdin, Vec<u8>)>,
+    stdin: Option<(tokio::process::ChildStdin, Given)>,
     /// Whether the pipe of the standard input is kept open once what the program is given is written.
     keep_input: bool,
+    /// Why the file the program was given could not be read to its end, where it could not.
+    unread: Option<String>,
     stdout: Option<tokio::process::ChildStdout>,
     stderr: Option<tokio::process::ChildStderr>,
     out: Taken<'a>,
@@ -405,11 +436,12 @@ struct Pipes<'a> {
 impl<'a> Pipes<'a> {
     /// The pipes of the child, which is given `stdin` where there is some, and whose standard output is given on a line
     /// at a time to `lines` where they are given.
-    fn of(child: &mut tokio::process::Child, stdin: Option<Vec<u8>>, lines: Option<Lines<'a>>) -> Self {
+    fn of(child: &mut tokio::process::Child, stdin: Option<Given>, lines: Option<Lines<'a>>) -> Self {
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         Pipes {
-            stdin: stdin.zip(child.stdin.take()).map(|(bytes, pipe)| (pipe, bytes)),
+            stdin: stdin.zip(child.stdin.take()).map(|(given, pipe)| (pipe, given)),
             keep_input: false,
+            unread: None,
             out: Taken::new(lines, stdout.is_some()),
             err: Taken::new(None, stderr.is_some()),
             stdout,
@@ -425,6 +457,7 @@ impl<'a> Pipes<'a> {
         let Pipes {
             stdin,
             keep_input,
+            unread,
             stdout,
             stderr,
             out,
@@ -432,7 +465,11 @@ impl<'a> Pipes<'a> {
         } = self;
         let ended = {
             let reading = async {
-                tokio::join!(push(stdin, *keep_input), pull_from(stdout, out), pull_from(stderr, err));
+                tokio::join!(
+                    push(stdin, *keep_input, unread),
+                    pull_from(stdout, out),
+                    pull_from(stderr, err)
+                );
                 std::future::pending::<()>().await;
             };
             tokio::select! {
@@ -459,6 +496,11 @@ impl<'a> Pipes<'a> {
     /// What the program printed on its standard output and on its standard error. Where its standard output could not be
     /// read, why; where its standard error could not be read to its end, what was read, and why it is no more.
     fn into_kept(self, program: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+        if let Some(why) = &self.unread {
+            return Err(format!(
+                "the file {program} was given could not be read to its end: {why}"
+            ));
+        }
         if let Some(why) = &self.out.failed {
             return Err(format!("{program}'s output could not be read: {why}"));
         }
@@ -513,7 +555,7 @@ async fn wait(
     // The input is written beside the reading of the output, so that a child that writes before it has read all does
     // not wait on a pipe nobody empties; the standard error is read beside, so that neither pipe fills while the
     // other is read.
-    let mut pipes = Pipes::of(&mut child, stdin, lines);
+    let mut pipes = Pipes::of(&mut child, stdin.map(Given::Bytes), lines);
     // Once the program has ended and what it left is stopped, its group holds nothing, and its number may be another's:
     // a stop told then signals nothing.
     let left_stopped = AtomicBool::new(false);
@@ -1416,7 +1458,31 @@ async fn output_with(
     limit: Duration,
     pace: Pace,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, stdin, limit, pace, None, None).await
+    output_ended_by(command, Input::Bytes(stdin), limit, pace, None, None).await
+}
+
+/// Runs the program as [`output_given`] does, given the contents of a file on its standard input: they are copied to the
+/// program a buffer at a time as it reads, so that an input as large as the pack of a merge is not held by the engine.
+/// A file that cannot be opened, or cannot be read to its end, is an error and not a shorter input.
+pub(crate) async fn output_given_file(
+    command: Command,
+    input: &Path,
+    limit: Duration,
+) -> Result<std::process::Output, Unrun> {
+    let program = crate::programs::named(command.as_std().get_program());
+    let file = tokio::fs::File::open(input).await.map_err(|e| {
+        Unrun::Cannot(format!(
+            "{} cannot be opened to be given to {program}: {e}",
+            input.display()
+        ))
+    })?;
+    output_ended_by(command, Input::File(file), limit, PACE, None, None).await
+}
+
+/// What [`output_ended_by`] gives the program on its standard input.
+enum Input<'a> {
+    Bytes(&'a [u8]),
+    File(tokio::fs::File),
 }
 
 /// Whether a line of a program's standard output, without its line break, is the answer a program is read until.
@@ -1435,7 +1501,7 @@ pub(crate) async fn output_until(
     limit: Duration,
     answered: Answered<'_>,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, stdin, limit, PACE, Some(answered), None).await
+    output_ended_by(command, Input::Bytes(stdin), limit, PACE, Some(answered), None).await
 }
 
 /// Runs a short command and gives its stdout lines to the reader without keeping a second copy of them.
@@ -1445,21 +1511,224 @@ pub(crate) async fn output_given_with_lines(
     limit: Duration,
     lines: Lines<'_>,
 ) -> Result<std::process::Output, Unrun> {
-    output_ended_by(command, stdin, limit, PACE, None, Some(lines)).await
+    output_ended_by(command, Input::Bytes(stdin), limit, PACE, None, Some(lines)).await
+}
+
+/// A program the engine talks with a line at a time over a stretch of time that holds other work: it is given lines on
+/// its standard input and answers each with a line of its standard output, and its input stays open between the
+/// exchanges until [`Dialogue::end`] closes it. Git's `update-ref --stdin` is such a program: a transaction it prepared
+/// stays prepared for as long as its input is open, and is committed or abandoned by what it is given next.
+///
+/// It runs as every short command does: in a process group of its own, with its standard error read beside, and with
+/// one time limit for the whole dialogue, at which the group is killed. Dropped while it runs, as when the engine stops
+/// in order, the group is killed. A program that ends or goes silent where an answer is waited for is an error that
+/// says so, with what it printed on its standard error, so that no caller goes on as if it had answered.
+pub(crate) struct Dialogue {
+    child: tokio::process::Child,
+    input: Option<tokio::process::ChildStdin>,
+    output: tokio::io::BufReader<tokio::process::ChildStdout>,
+    /// What the program printed on its standard error, as far as it was read.
+    errors: std::sync::Arc<Mutex<Vec<u8>>>,
+    reading_errors: tokio::task::JoinHandle<()>,
+    kill: GroupKill,
+    group: Option<u32>,
+    program: String,
+    limit: Duration,
+    deadline: tokio::time::Instant,
+}
+
+impl Dialogue {
+    /// Starts the program, which has this long in all to be given its lines, answer them and end. Must be called where a
+    /// runtime runs, which reads its standard error beside.
+    pub(crate) fn begin(mut command: Command, limit: Duration) -> Result<Dialogue, Unrun> {
+        let program = crate::programs::named(command.as_std().get_program());
+        command
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command
+            .spawn()
+            .map_err(|e| Unrun::Cannot(format!("{program} cannot be run: {e}")))?;
+        let group = child.id();
+        let kill = GroupKill(group);
+        let (Some(input), Some(output), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(Unrun::Cannot(format!("{program} was given no pipes")));
+        };
+        let errors = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let kept = std::sync::Arc::clone(&errors);
+        // What the program says on its standard error is read as it comes, so that it never waits on a full pipe, and
+        // kept up to the most a pipe's buffer holds.
+        let reading_errors = tokio::spawn(async move {
+            let mut chunk = vec![0; CHUNK];
+            loop {
+                match stderr.read(&mut chunk).await {
+                    // default: a pipe that ended or broke has no more to say, and what was read stands.
+                    Ok(0) | Err(_) => return,
+                    Ok(read) => {
+                        let mut said = locked(&kept);
+                        let room = DRAIN_LIMIT.saturating_sub(said.len()).min(read);
+                        said.extend_from_slice(&chunk[..room]);
+                    }
+                }
+            }
+        });
+        Ok(Dialogue {
+            child,
+            input: Some(input),
+            output: tokio::io::BufReader::new(output),
+            errors,
+            reading_errors,
+            kill,
+            group,
+            program,
+            limit,
+            deadline: tokio::time::Instant::now() + limit,
+        })
+    }
+
+    /// What the program printed on its standard error so far, as text.
+    fn said(&self) -> String {
+        String::from_utf8_lossy(&locked(&self.errors)).trim_end().to_string()
+    }
+
+    /// Stops the program and what it started, waits for it, and says why the dialogue cannot go on, with what the program
+    /// printed on its standard error.
+    async fn broken(&mut self, what: String) -> Unrun {
+        if let Some(group) = self.group {
+            signal(group, Signal::KILL).await;
+        }
+        // default: a program that has ended already is no fault, and its wait only reaps it.
+        let _ = self.child.start_kill();
+        // default: the program was killed just above, and the wait only reaps it.
+        let _ = self.child.wait().await;
+        self.kill.let_go();
+        // What it printed is read once its pipe has ended, which the kill brings about at once.
+        // default: a pipe held open by a process that ignored the kill is not waited for, and what was read stands.
+        let _ = tokio::time::timeout(Duration::from_secs(1), &mut self.reading_errors).await;
+        self.input = None;
+        match self.said() {
+            said if said.is_empty() => Unrun::Cannot(what),
+            said => Unrun::Cannot(format!("{what}: {said}")),
+        }
+    }
+
+    /// Stops the dialogue that did not go on within its limit.
+    async fn timed_out(&mut self, wait: &str) -> Unrun {
+        if let Some(group) = self.group {
+            signal(group, Signal::KILL).await;
+        }
+        // default: a program that has ended already is no fault, and its wait only reaps it.
+        let _ = self.child.start_kill();
+        // default: the program was killed just above, and the wait only reaps it; the dialogue is given up.
+        let _ = self.child.wait().await;
+        self.kill.let_go();
+        self.input = None;
+        Unrun::Timeout(format!(
+            "{} did not {wait} within {} seconds, and was stopped",
+            self.program,
+            self.limit.as_secs()
+        ))
+    }
+
+    /// Gives the program these lines, each ending with its line break, and has them written out.
+    pub(crate) async fn say(&mut self, lines: &str) -> Result<(), Unrun> {
+        let Some(input) = self.input.as_mut() else {
+            return Err(Unrun::Cannot(format!(
+                "{} was given no more lines: its input is closed",
+                self.program
+            )));
+        };
+        let written = tokio::time::timeout_at(self.deadline, async {
+            input.write_all(lines.as_bytes()).await?;
+            input.flush().await
+        })
+        .await;
+        match written {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => {
+                let what = format!("{} could not be given its input: {e}", self.program);
+                Err(self.broken(what).await)
+            }
+            Err(_) => Err(self.timed_out("take its input").await),
+        }
+    }
+
+    /// The line the program answers with, without its line break. A program that ends, or breaks off its line, where an
+    /// answer is waited for has not answered.
+    pub(crate) async fn hear(&mut self) -> Result<String, Unrun> {
+        let mut line = Vec::new();
+        let read = tokio::time::timeout_at(self.deadline, self.output.read_until(b'\n', &mut line)).await;
+        match read {
+            Ok(Ok(_)) if line.ends_with(b"\n") => {
+                line.pop();
+                Ok(String::from_utf8_lossy(&line).into_owned())
+            }
+            Ok(Ok(_)) => {
+                let what = format!("{} ended where its answer was waited for", self.program);
+                Err(self.broken(what).await)
+            }
+            Ok(Err(e)) => {
+                let what = format!("{}'s answer could not be read: {e}", self.program);
+                Err(self.broken(what).await)
+            }
+            Err(_) => Err(self.timed_out("answer").await),
+        }
+    }
+
+    /// Closes the program's input, which tells it it has been given all, waits for it to end, and gives how it ended and
+    /// what it printed on its standard error. What it left running in its group is stopped. A program that does not end
+    /// within the limit is stopped and said not to have.
+    pub(crate) async fn end(mut self) -> Result<(ExitStatus, String), Unrun> {
+        self.input = None;
+        let waited = tokio::time::timeout_at(self.deadline, self.child.wait()).await;
+        match waited {
+            Ok(Ok(status)) => {
+                let program = self.program.clone();
+                let left = left_in(self.group, &program, PACE).await.map_err(Unrun::Cannot)?;
+                if left > 0 {
+                    engine_log::say!(
+                        "{program} left {left} processes running in its group as it ended, which were stopped"
+                    );
+                }
+                self.kill.let_go();
+                // default: a pipe held open by a process that was stopped just above ends at once; what was read stands.
+                let _ = tokio::time::timeout(Duration::from_secs(1), &mut self.reading_errors).await;
+                Ok((status, self.said()))
+            }
+            Ok(Err(e)) => {
+                let what = format!("{} could not be waited for: {e}", self.program);
+                Err(self.broken(what).await)
+            }
+            Err(_) => Err(self.timed_out("end").await),
+        }
+    }
+}
+
+impl Drop for Dialogue {
+    fn drop(&mut self) {
+        self.reading_errors.abort();
+    }
 }
 
 /// Runs the program, to its end or, where `answered` is given, until a line of its output is the answer, as
 /// [`output_given`] and [`output_until`] say, keeping the times `pace` gives.
 async fn output_ended_by(
     mut command: Command,
-    stdin: &[u8],
+    input: Input<'_>,
     limit: Duration,
     pace: Pace,
     answered: Option<Answered<'_>>,
     mut lines: Option<Lines<'_>>,
 ) -> Result<std::process::Output, Unrun> {
     let program = crate::programs::named(command.as_std().get_program());
-    let piped = !stdin.is_empty() || answered.is_some();
+    let piped = match &input {
+        Input::Bytes(bytes) => !bytes.is_empty(),
+        Input::File(_) => true,
+    } || answered.is_some();
     command
         .process_group(0)
         .stdin(if piped { Stdio::piped() } else { Stdio::null() })
@@ -1494,7 +1763,10 @@ async fn output_ended_by(
     };
     let mut pipes = Pipes::of(
         &mut child,
-        piped.then(|| stdin.to_vec()),
+        piped.then(|| match input {
+            Input::Bytes(bytes) => Given::Bytes(bytes.to_vec()),
+            Input::File(file) => Given::File(file),
+        }),
         stream.then_some(&mut each as Lines<'_>),
     );
     pipes.keep_input = answered.is_some();
@@ -1591,6 +1863,7 @@ mod tests {
         Pipes {
             stdin: None,
             keep_input: false,
+            unread: None,
             stdout: None,
             stderr: None,
             out,
@@ -3556,6 +3829,136 @@ while [ ! -s '{file}' ]; do sleep 0.001; done"#,
             gone(started).await,
             "what the program started runs on after it was given up"
         );
+    }
+
+    /// A dialogue with a shell given this script, which has this long in all.
+    fn talking(script: &str, limit: Duration) -> Dialogue {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg(script);
+        Dialogue::begin(command, limit).expect("the shell starts")
+    }
+
+    // A program that answers each line it is given with a line of its own, between other work, and ends once its input
+    // is closed, gives each answer in its turn and its end after. Fails where the input is closed after the first lines,
+    // an answer is read before it is given, or the end is not waited for. A few milliseconds.
+    #[tokio::test]
+    async fn a_dialogue_gives_each_line_and_hears_its_answer_and_ends_where_its_input_is_closed() {
+        let mut talk = talking(
+            r#"while read line; do echo "$line: ok"; done; echo closed >&2"#,
+            Duration::from_secs(20),
+        );
+        talk.say("start\n").await.unwrap();
+        assert_eq!(talk.hear().await.unwrap(), "start: ok");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        talk.say("prepare\ncommit\n").await.unwrap();
+        assert_eq!(talk.hear().await.unwrap(), "prepare: ok");
+        assert_eq!(talk.hear().await.unwrap(), "commit: ok");
+        let (status, said) = talk.end().await.unwrap();
+        assert!(status.success());
+        assert_eq!(said, "closed");
+    }
+
+    // A file is given to a program a buffer at a time: one larger than a pipe holds reaches it whole, a program that reads
+    // only a part of it is no fault of the file, a file that is not there is an error that names it, and one that cannot
+    // be read to its end is an error and not a shorter input. Fails where the file is not read to its end, where a
+    // missing file is an empty input, or where a failed read ends the run as though all had been given. A few
+    // milliseconds.
+    #[tokio::test]
+    async fn a_file_is_given_to_a_program_a_buffer_at_a_time_and_one_that_cannot_be_read_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        let size = 3 << 20;
+        std::fs::write(&path, vec![b'x'; size]).unwrap();
+        let shell = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+
+        let counted = output_given_file(shell("wc -c"), &path, Duration::from_secs(20))
+            .await
+            .expect("the program ends");
+        assert!(counted.status.success());
+        assert_eq!(String::from_utf8_lossy(&counted.stdout).trim(), size.to_string());
+
+        let part = output_given_file(shell("head -c 10 >/dev/null"), &path, Duration::from_secs(20))
+            .await
+            .expect("a program that reads a part of its input is no fault of the file");
+        assert!(part.status.success());
+
+        let missing = output_given_file(
+            shell("cat >/dev/null"),
+            &dir.path().join("none"),
+            Duration::from_secs(20),
+        )
+        .await
+        .expect_err("a file that is not there is no empty input");
+        assert!(String::from(missing).contains("none"));
+
+        let unread = output_given_file(shell("cat >/dev/null"), dir.path(), Duration::from_secs(20))
+            .await
+            .expect_err("a directory cannot be read as a file");
+        assert!(String::from(unread).contains("could not be read to its end"));
+    }
+
+    // A program that ends where an answer is waited for has not answered: the error says so with what it printed on its
+    // standard error, and the lines given after are refused, so that no caller goes on as if it had answered. Fails
+    // where an end is read as an empty answer. A few milliseconds.
+    #[tokio::test]
+    async fn a_dialogue_whose_program_ends_before_it_answers_says_so_with_what_it_printed() {
+        let mut talk = talking("read line; echo fatal: refused >&2; exit 128", Duration::from_secs(20));
+        talk.say("prepare\n").await.unwrap();
+        let Err(Unrun::Cannot(why)) = talk.hear().await else {
+            panic!("a program that ended did not answer");
+        };
+        assert!(why.contains("ended where its answer was waited for"), "{why}");
+        assert!(why.contains("fatal: refused"), "{why}");
+        let Err(Unrun::Cannot(more)) = talk.say("commit\n").await else {
+            panic!("the input of a program that ended takes no line");
+        };
+        assert!(more.contains("input is closed"), "{more}");
+    }
+
+    // A program that breaks its answer off without a line break, or that answers nothing, has not answered either; one
+    // that stays silent is stopped at the limit with what it started, and said not to have answered. Fails where a
+    // partial line is taken for an answer or a silent program holds the engine. Under a second.
+    #[tokio::test]
+    async fn a_dialogue_does_not_take_half_a_line_for_an_answer_and_stops_a_silent_program_at_its_limit() {
+        let mut half = talking("read line; printf 'prepare: o'", Duration::from_secs(20));
+        half.say("prepare\n").await.unwrap();
+        let Err(Unrun::Cannot(why)) = half.hear().await else {
+            panic!("half a line is no answer");
+        };
+        assert!(why.contains("ended where its answer was waited for"), "{why}");
+        let dir = tempfile::tempdir().unwrap();
+        let started = dir.path().join("started");
+        let script = format!("sleep 1000 & echo $! > '{}'; read line; wait", started.display());
+        let mut silent = talking(&script, Duration::from_millis(100));
+        silent.say("prepare\n").await.unwrap();
+        held_until(&started).await;
+        let heard = silent.hear().await;
+        assert!(matches!(heard, Err(Unrun::Timeout(_))), "{heard:?}");
+        let started: u32 = std::fs::read_to_string(&started).unwrap().trim().parse().unwrap();
+        assert!(gone(started).await, "what the program started runs on after the limit");
+    }
+
+    // A dialogue dropped while its program runs, as the engine's stop drops the round that holds it, kills the program
+    // and what it started. Fails where the program is left holding what it prepared. Under a second.
+    #[tokio::test]
+    async fn a_dialogue_dropped_while_its_program_runs_kills_the_program_and_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = dir.path().join("started");
+        let script = format!(
+            "sleep 1000 & echo $! > '{}'; while read line; do echo ok; done",
+            started.display()
+        );
+        let mut talk = talking(&script, Duration::from_secs(60));
+        talk.say("one\n").await.unwrap();
+        assert_eq!(talk.hear().await.unwrap(), "ok");
+        let started: u32 = std::fs::read_to_string(&started).unwrap().trim().parse().unwrap();
+        assert!(runs(started).await);
+        drop(talk);
+        assert!(gone(started).await, "what the program started runs on after the drop");
     }
 
     #[test]

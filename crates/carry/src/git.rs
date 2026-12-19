@@ -3,6 +3,7 @@
 //! finds in them, and the merge into the repository's own main branch. Each is idempotent, since a round may be given
 //! again after the process started again: what was done already is found and said again, not done a second time.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use store::WorkNumber;
@@ -13,12 +14,12 @@ use crate::commit_lines::Whose;
 use crate::host::{Failed, NotMerged};
 use crate::programs::Git;
 use crate::settings::{Identity, Project};
-use flow::agents::fill;
 
 /// What every git command of the engine's is given before its own arguments, as the entry gives it.
 pub use crate::programs::SAFE;
 
 mod aside;
+mod local_merge;
 pub(crate) use aside::set_aside_for;
 // The tests of what stops the engine between the move and the merge move without merging.
 #[cfg(test)]
@@ -136,6 +137,7 @@ pub const LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 pub(crate) struct With {
     pub(crate) settings: Vec<String>,
     pub(crate) env: Vec<(String, String)>,
+    pub(crate) config: Vec<(String, OsString)>,
 }
 
 impl With {
@@ -144,8 +146,8 @@ impl With {
     /// ([`crate::commit_lines::environment`]).
     pub(crate) fn by(identity: &Identity) -> With {
         With {
-            settings: Vec::new(),
             env: identity_variables(identity),
+            ..With::default()
         }
     }
 }
@@ -236,6 +238,13 @@ fn command(purpose: Git, dir: &Path, with: &With, args: &[&str]) -> Command {
 fn build(purpose: Git, dir: &Path, with: &With, args: &[&str]) -> std::process::Command {
     let mut command = crate::programs::git(purpose, dir, &with.settings, args);
     command.envs(with.env.iter().cloned());
+    if !with.config.is_empty() {
+        command.env("GIT_CONFIG_COUNT", with.config.len().to_string());
+        for (index, (key, value)) in with.config.iter().enumerate() {
+            command.env(format!("GIT_CONFIG_KEY_{index}"), key);
+            command.env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
+    }
     command
 }
 
@@ -280,7 +289,12 @@ pub(crate) async fn git_with(purpose: Git, dir: &Path, with: &With, args: &[&str
 /// Reads with git in the directory as [`git`] does, and gives its standard output byte for byte, where a text made of
 /// it could be the same of two outputs.
 pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = crate::process::output(command(Git::Read, dir, &With::default(), args), LIMIT).await?;
+    bytes_with(dir, &With::default(), args).await
+}
+
+/// Reads with git in the directory as [`bytes`] does, with what is given beside its arguments.
+pub(crate) async fn bytes_with(dir: &Path, with: &With, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = crate::process::output(command(Git::Read, dir, with, args), LIMIT).await?;
     if output.status.success() {
         return Ok(output.stdout);
     }
@@ -689,24 +703,40 @@ pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
     Ok(())
 }
 
+/// The directories git names as worktrees of the repository, one for each, as `git worktree list --porcelain -z` gives
+/// them: its records end each field with a NUL, so that a path holding a line break is read whole.
+pub(crate) async fn registered(repo: &Path) -> Result<Vec<PathBuf>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let listed = bytes(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
+    Ok(listed
+        .split(|byte| *byte == 0)
+        .filter_map(|field| field.strip_prefix(b"worktree "))
+        .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+        .collect())
+}
+
 /// Takes away the worktree of the repository that is at this directory, as [`remove`] does, and prunes nothing but
-/// the name of one whose directories a command left unwritable, which it takes away itself.
+/// the name of one whose directories a command left unwritable, which it takes away itself. A directory that is the
+/// scratch of an unchecked local merge ([`local_merge::owned_scratch`]) is taken away as that is, with the checks it
+/// makes first.
 async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
     let repo = &project.repo;
+    if local_merge::owned_scratch(project, place_dir) {
+        return local_merge::clear_scratch(project, place_dir).await;
+    }
     if place_dir.exists() && !a_link(place_dir) {
         let dir = tokio::fs::canonicalize(place_dir)
             .await
             .map_err(|e| format!("{}: {e}", place_dir.display()))?;
         // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
-        let listed = git(Git::Read, repo, &["worktree", "list", "--porcelain"]).await?;
         let mut ours = false;
-        for named in listed.lines().filter_map(|line| line.strip_prefix("worktree ")) {
-            ours |= match tokio::fs::canonicalize(named).await {
+        for named in registered(repo).await? {
+            ours |= match tokio::fs::canonicalize(&named).await {
                 Ok(there) => there == dir,
                 // A worktree git still names whose directory is gone is not the one that is here.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
                 // Whether it is this one is not known, and taking it away or leaving it would be a guess.
-                Err(e) => return Err(format!("{named}: {e}")),
+                Err(e) => return Err(format!("{}: {e}", named.display())),
             };
         }
         if ours {
@@ -776,9 +806,8 @@ fn open_up(dir: &Path) -> bool {
     }
 }
 
-/// Where the local check before the merge runs, beside the work's worktree and named after it: a checkout of the commit
-/// checked and of nothing else, so that what the worktree holds besides the commit is no part of what is judged. One
-/// place for each work, so that a checkout a stopped engine left is found and taken away before the next is made.
+/// Where a local check runs, or an unchecked local merge is prepared, beside the work's worktree. One place for each
+/// work, so that a checkout a stopped engine left is found and taken away before the next is made.
 pub(crate) fn checking(place: &Place) -> PathBuf {
     let mut dir = place.dir.clone().into_os_string();
     dir.push(".check");
@@ -828,6 +857,11 @@ async fn checkouts_of_calls(place: &Place) -> Result<Vec<PathBuf>, String> {
 /// configuration names a program git could run ([`configuration`]), since making it runs git's filters.
 pub(crate) async fn check_out(project: &Project, place: &Place, dir: PathBuf, commit: &str) -> Result<PathBuf, String> {
     configuration(project, place).await?;
+    spare_checkout(project, dir, commit).await
+}
+
+/// Makes a detached checkout after the caller has guarded the project's configuration.
+async fn spare_checkout(project: &Project, dir: PathBuf, commit: &str) -> Result<PathBuf, String> {
     take_away(project, &dir).await?;
     // `--force`: the repository may name a checkout of this place whose directory a stopped engine's run lost.
     git(
@@ -862,13 +896,13 @@ pub fn worktree(place: &Place) -> Result<PathBuf, String> {
 ///
 /// A name with characters outside ASCII is listed as written, not as git's escape of its bytes.
 pub(crate) async fn uncommitted(dir: &Path) -> Result<String, String> {
-    git_with(
-        Git::Read,
-        dir,
-        &verbatim(),
-        &["status", "--porcelain", "--untracked-files=no"],
-    )
-    .await
+    uncommitted_with(dir, &verbatim()).await
+}
+
+/// What the worktree holds that is not committed, as [`uncommitted`] lists it, with what is given beside git's
+/// arguments, which must keep the names as written.
+pub(crate) async fn uncommitted_with(dir: &Path, with: &With) -> Result<String, String> {
+    git_with(Git::Read, dir, with, &["status", "--porcelain", "--untracked-files=no"]).await
 }
 
 /// The files and directories of the worktree that git does not track and does not ignore, one to a line, a directory
@@ -888,7 +922,7 @@ pub(crate) async fn untracked(dir: &Path) -> Result<String, String> {
 fn verbatim() -> With {
     With {
         settings: vec!["core.quotepath=off".to_string()],
-        env: Vec::new(),
+        ..With::default()
     }
 }
 
@@ -955,10 +989,9 @@ async fn head_merged_as(dir: &Path, main: &str, message: &str) -> Result<(String
 
 /// The option, given before git's command, that has git read the files' attributes from the tree of `main`, a commit of
 /// main, and not from the working tree of the directory it runs in. The attributes name the driver each file is merged
-/// with, such as `union`. Every merge the engine makes or works out between main and a branch reads them so, as the
-/// merge into main does: the owner's checkout may stand on an older main, and a work's worktree on an older branch, and
-/// either may hold a change to `.gitattributes` not committed, so their attributes would find conflicts that the merge
-/// into main does not have.
+/// with, such as `union`. Checks and merges that take main into a work use these attributes even when the owner's
+/// checkout or the worktree is at another commit. An unchecked local merge is given the owner's checkout's attributes, local files
+/// included, as a tree of its own repository.
 pub(crate) fn attributes_of(main: &str) -> String {
     format!("--attr-source={main}")
 }
@@ -1207,7 +1240,7 @@ pub(crate) async fn standing_on(repo: &Path, now: &str, checked: &str, beneath: 
 /// project's `commits` and ending with the lines that name the item and the work, by the installation's identity: the
 /// merge commit, or, where the branch holds nothing the main branch does not, the head as it was. A commit not on main
 /// by anyone else is refused either way. A merge is refused while the repository's own configuration names a program
-/// git could run ([`configuration`]), as every act is. Where the merge fails, the merge it began is taken back.
+/// git could run ([`configuration`]), as every act is. An unchecked merge is prepared away from the owner's checkout.
 pub async fn merge(
     project: &Project,
     place: &Place,
@@ -1216,8 +1249,8 @@ pub async fn merge(
     checked: Option<&str>,
 ) -> Result<String, NotMerged> {
     let repo = &project.repo;
-    let now = main_checkout(project, place).await?;
     if let Some(checked) = checked {
+        let now = main_checkout(project, place).await?;
         return match standing(repo, &now, checked).await? {
             Standing::Landed => Ok(checked.to_string()),
             Standing::Apart => Err(NotMerged::Moved {
@@ -1231,7 +1264,7 @@ pub async fn merge(
             }
         };
     }
-    merge_branch(project, place, name, whose).await
+    local_merge::merge_branch(project, place, name, whose).await
 }
 
 /// Refuses a commit between `base` and `tip` that is by another than the installation's identity: no such commit goes
@@ -1248,10 +1281,18 @@ pub(crate) async fn refuses_not_by(repo: &Path, base: &str, tip: &str, identity:
 /// ([`fit_checkout`]), and while the repository's own configuration names a program git could run
 /// ([`configuration`]).
 pub(crate) async fn main_checkout(project: &Project, place: &Place) -> Result<String, NotMerged> {
+    guarded_main_checkout(project, place, None).await
+}
+
+async fn guarded_main_checkout(
+    project: &Project,
+    place: &Place,
+    merge: Option<&mut local_merge::Inputs>,
+) -> Result<String, NotMerged> {
     let repo = &project.repo;
     // The configuration is refused first: the look at what the owner's checkout holds uncommitted runs the filters it
     // names on a file whose time changed.
-    configuration(project, place).await?;
+    refused(project, &configuration_dirs(project, place), merge).await?;
     fit_checkout(project, repo).await?;
     Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
 }
@@ -1261,6 +1302,13 @@ pub(crate) async fn main_checkout(project: &Project, place: &Place) -> Result<St
 /// it names. This is the rule for landing checked work and following fetched main ([`follow_main`]). Git checks for
 /// untracked files it would overwrite during the update itself ([`fast_forward_main`]).
 async fn fit_checkout(project: &Project, dir: &Path) -> Result<(), Failed> {
+    fit_checkout_with(project, dir, &verbatim()).await
+}
+
+/// Refuses a checkout as [`fit_checkout`] does, with what is given beside git's arguments: a look that must leave the
+/// index as it is gives `GIT_OPTIONAL_LOCKS=0`, which has the status take no lock to refresh it. The settings must keep
+/// the names as written ([`verbatim`]).
+async fn fit_checkout_with(project: &Project, dir: &Path, with: &With) -> Result<(), Failed> {
     let on = git(Git::Read, dir, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
     if on != project.main {
         return Err(Failed::refused(format!(
@@ -1269,7 +1317,7 @@ async fn fit_checkout(project: &Project, dir: &Path) -> Result<(), Failed> {
             project.main
         )));
     }
-    let changes = uncommitted(dir).await?;
+    let changes = uncommitted_with(dir, with).await?;
     if !changes.is_empty() {
         return Err(Failed::refused(format!(
             "the repository's checkout {} has changes that are not committed:\n{changes}",
@@ -1358,7 +1406,7 @@ pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Foll
         return Ok(Followed::Moved);
     }
     let dir = PathBuf::from(held);
-    if let Err(why) = refused(project, &[repo.clone(), dir.clone()]).await {
+    if let Err(why) = refused(project, &[repo.clone(), dir.clone()], None).await {
         return Ok(Followed::Left(why));
     }
     if let Err(failed) = fit_checkout(project, &dir).await {
@@ -1370,50 +1418,6 @@ pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Foll
     }
 }
 
-/// Merges the work's branch into main in the repository's own checkout, which [`main_checkout`] found fit, by a commit
-/// named `name`, where the flow has no check ([`merge`]).
-async fn merge_branch(project: &Project, place: &Place, name: &str, whose: Whose) -> Result<String, NotMerged> {
-    let repo = &project.repo;
-    let merging = || async {
-        said(Git::Read, repo, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])
-            .await
-            .map(|s| s.ok)
-    };
-    let head = git(Git::Read, repo, &["rev-parse", &place.reference()]).await?;
-    if said(Git::Read, repo, &["merge-base", "--is-ancestor", &head, "HEAD"])
-        .await?
-        .ok
-    {
-        // Merged already, before the process stopped, or nothing to merge: the merge commit is the newest commit of
-        // the main branch with the branch's head among its later parents.
-        let lines = git(Git::Read, repo, &["rev-list", "--first-parent", "--parents", "HEAD"]).await?;
-        let merge = (lines.lines())
-            .map(|line| line.split(' ').collect::<Vec<_>>())
-            .find(|commits| commits.iter().skip(2).any(|parent| *parent == head))
-            .map(|commits| commits[0].to_string());
-        return match merge {
-            Some(merge) => Ok(merge),
-            None => Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?),
-        };
-    }
-    // No commit by another than the installation's identity goes into main (decision
-    // every-commit-is-by-the-installations-identity).
-    let found = not_by(repo, "HEAD", &head, &project.identity).await?;
-    if let Some(why) = refused_not_by(&format!("the branch {}", place.reference()), &found, &project.identity) {
-        return Err(NotMerged::refused(why));
-    }
-    let words = fill(&project.commits.merge, &[("branch", &place.branch), ("name", name)]);
-    let message = whose.ending(&project.commits, &words);
-    let args = ["merge", "--no-ff", "-m", &message, &head];
-    if let Err(mut why) = git_with(Git::Change, repo, &With::by(&project.identity), &args).await {
-        if merging().await? {
-            why = with_abort(why, git(Git::Change, repo, &["merge", "--abort"]).await);
-        }
-        return Err(why.into());
-    }
-    Ok(git(Git::Read, repo, &["rev-parse", "HEAD"]).await?)
-}
-
 /// Refuses, saying each key, a repository whose own configuration could make git run a program during the engine's
 /// commands: the keys of [`runs_code`] in its local and worktree scopes, and in what a local `include.path` or
 /// `includeIf` brings in, read in the owner's checkout and in the work's worktree where it is made. A key that matches
@@ -1422,34 +1426,43 @@ async fn merge_branch(project: &Project, place: &Place, name: &str, whose: Whose
 /// write the repository's configuration at any moment, between this check and the command it guards. Closing it needs
 /// the agents confined to their worktree by the system, which is not built.
 pub async fn configuration(project: &Project, place: &Place) -> Result<(), String> {
+    refused(project, &configuration_dirs(project, place), None).await
+}
+
+fn configuration_dirs(project: &Project, place: &Place) -> Vec<PathBuf> {
     let mut dirs = vec![project.repo.clone()];
     if place.dir.is_dir() {
         dirs.push(place.dir.clone());
     }
-    refused(project, &dirs).await
+    dirs
 }
 
 /// Refuses, as [`configuration`] does, a repository whose own configuration could make git run a program, read in the
 /// owner's checkout alone: for what the engine does there for no work, such as the watch of main.
 pub async fn repository_configuration(project: &Project) -> Result<(), String> {
-    refused(project, std::slice::from_ref(&project.repo)).await
+    refused(project, std::slice::from_ref(&project.repo), None).await
 }
 
 /// Refuses what the configuration read in these directories names that git could run.
-async fn refused(project: &Project, dirs: &[PathBuf]) -> Result<(), String> {
+async fn refused(
+    project: &Project,
+    dirs: &[PathBuf],
+    mut merge: Option<&mut local_merge::Inputs>,
+) -> Result<(), String> {
     let mut found = std::collections::BTreeSet::new();
-    for dir in dirs {
-        let listed = git(Git::Read, dir, &["config", "--list", "--show-scope", "--includes"]).await?;
-        for line in listed.lines() {
-            let Some((scope, entry)) = line.split_once('\t') else {
-                continue;
-            };
+    for (index, dir) in dirs.iter().enumerate() {
+        let listed = bytes(dir, &["config", "--null", "--list", "--show-scope", "--includes"]).await?;
+        let entries = config_entries(&listed).map_err(|why| format!("git config in {}: {why}", dir.display()))?;
+        for (scope, key, value) in entries {
+            if index == 0
+                && let Some(merge) = merge.as_deref_mut()
+            {
+                merge.read(&key, value);
+            }
             if scope != "local" && scope != "worktree" {
                 continue;
             }
-            // default: `map_or` only cuts the key off an entry, and only lines of the local and worktree scopes are of
-            // the repository's own configuration.
-            let key = entry.split_once('=').map_or(entry, |(key, _)| key).to_ascii_lowercase();
+            let key = key.to_ascii_lowercase();
             if runs_code(&key) && !allowed(&project.allowed_config, &key) {
                 found.insert(format!("{key} ({scope})"));
             }
@@ -1465,6 +1478,33 @@ async fn refused(project: &Project, dirs: &[PathBuf]) -> Result<(), String> {
         project.repo.display(),
         found.join(", ")
     ))
+}
+
+type ConfigEntry<'a> = (&'a str, std::borrow::Cow<'a, str>, Option<&'a [u8]>);
+
+/// Each entry in Git's scoped NUL-delimited listing is a scope and a key with an optional newline before its value.
+/// A newline in the value is data, and a key with no newline differs from a key followed by a newline and no bytes.
+fn config_entries(listed: &[u8]) -> Result<Vec<ConfigEntry<'_>>, &'static str> {
+    let mut entries = Vec::new();
+    let mut fields = listed.split_inclusive(|byte| *byte == 0);
+    while let Some(scope) = fields.next() {
+        let scope = scope
+            .strip_suffix(b"\0")
+            .filter(|scope| !scope.is_empty())
+            .ok_or("missing configuration scope")?;
+        let scope = std::str::from_utf8(scope).map_err(|_| "configuration scope is not UTF-8")?;
+        let entry = fields
+            .next()
+            .and_then(|entry| entry.strip_suffix(b"\0"))
+            .ok_or("incomplete scoped configuration entry")?;
+        let mut parts = entry.splitn(2, |byte| *byte == b'\n');
+        let key = parts
+            .next()
+            .filter(|key| !key.is_empty())
+            .ok_or("missing configuration key")?;
+        entries.push((scope, String::from_utf8_lossy(key), parts.next()));
+    }
+    Ok(entries)
 }
 
 /// Whether a key, in lower case, of a repository's configuration names a program git may run, or brings in another

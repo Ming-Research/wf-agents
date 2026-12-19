@@ -29,8 +29,8 @@ roxmltree.workspace = true
 # The read-only connection of the tool `query`: its authorizer and its time limit are hooks, its value limit a limit.
 rusqlite = { workspace = true, features = ["functions", "hooks", "limits"] }
 # Signals sent to the programs' process groups, and the look whether a group or a process is still there, by the
-# system's call itself, with no program started for either.
-rustix = { workspace = true, features = ["process"] }
+# system's call itself. Copy local Git attributes by directory handles so links cannot redirect the copy.
+rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 service = { path = "../service" }

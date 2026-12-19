@@ -262,7 +262,8 @@ of each part.
    files, as the engine relies on them. This layer is the one to catch a wrong belief about an outside program: the
    form of its output, what git does, a workflow's jobs and results. Such a fault gets a test with the program itself
    where CI can run it, and otherwise with what the program really printed, never with an imitation written from the
-   belief that was wrong.
+   belief that was wrong. The real git tests run on the runner image's git, which follows git's latest release, and no
+   job runs the minimum git that `docs/installing.md` names.
 
 7. **The program whole.** The command runs as a command over a data directory of its own, its agents, acts and tools
    following a script, and the interface's routes are asked as the page asks them, over the engine's loop. This layer
