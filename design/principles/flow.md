@@ -50,6 +50,10 @@ Why: What a work handed in was right by the flow it ran on; running it again for
 A defect is fixed only once seen where it shows, never in a stand-in for it, by a test or else a probe, a log or the owner. If no tool shows it, the work stops at research, going no deeper, and asks the owner: fix the inferred cause, give the conditions, or close the item.
 Why: A cause that was only inferred was once fixed and passed its test in a stand-in for the browser, while the defect stayed and came back as a new item; and it is not known then whether the tools fall short, which a deeper research shares.
 
+### principle check-after-merge-what-cannot-be-checked-before
+A check that cannot run before a merge, such as one needing the installed engine, real accounts or another project's merge, does not hold the work: it merges on the evidence there is and is checked in real runs once installed. The defect it fixes is still seen first.
+Why: Works waited, or built an engine of their own for a trial, for checks only the installed engine could give, holding their slots for days. A fault found in real runs costs one fix, as any defect does.
+
 ### principle the-reviewer-knows-no-less
 Whoever reviews is no less able than the engineer and knows what the engineer knows: the background and the decisions the engineer worked from.
 Why: Engineers mostly do what a review says, so a wrong demand turns good code into bad.
