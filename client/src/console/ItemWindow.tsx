@@ -1460,6 +1460,7 @@ function ItemView({
   const itemPickKey = (message: number, version: number) => `${message}/${version}`;
   const itemToAnswer = talkShown.flatMap((m) =>
     m.question !== undefined && m.question.answer === null && itemWaits.has(m.n)
+      // default: a question with no pick yet has none chosen.
       ? [{ message: m.n, version: m.question.version, chosen: itemPicks[itemPickKey(m.n, m.question.version)] ?? null }]
       : [],
   );
@@ -1678,6 +1679,7 @@ function ItemView({
             key={`${m.n}-${m.question.version}`}
             question={m.question}
             wait={itemWaits.get(m.n)}
+            // default: a question with no pick yet has none chosen.
             chosen={itemPicks[picks] ?? null}
             pick={(option) => pickItemQuestion(picks, option)}
             discuss={() => m.question !== undefined && quoteInto(m.question.ask, 'architect')}
