@@ -37,7 +37,7 @@ import { MESSAGE_BOX, NO_LEVEL, STATE, stateSaid } from '../works/words';
 import { keyed } from '../testing';
 import type { CellNow, Changed, Items, Now, Region, TalkAsked } from '../works-api';
 import { FIXTURES, type Source as PageSource, SourceContext } from '../works/source';
-import { fixtureSource } from './fixtures';
+import { canTake, fixtureSource } from './fixtures';
 import { FIND_SAYS } from './find';
 import { CONSOLE_MARKS } from './help';
 import { talkOf, talkPageOf } from './talk';
@@ -2594,7 +2594,7 @@ describe("the console page, over an item's conversation with messages to the own
     const loadTalk = async (item: number, asked?: TalkAsked) => {
       const base = await made.loadTalk(item, asked);
       if (item !== ITEM) return base;
-      return talkPageOf({ ...talkOf(ITEM, base.title, base.project, messages), recipients: ['architect', 'engineer'] }, asked);
+      return talkPageOf({ ...talkOf(ITEM, base.title, base.project, messages), recipients: canTake('architect', 'engineer') }, asked);
     };
     const container = document.createElement('div');
     document.body.append(container);

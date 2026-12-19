@@ -1,9 +1,11 @@
-// An item has one active draft. Retain the original storage key of a recovered
-// draft so accepting it clears only that revision. A different old draft stays
-// available in the same composer until its own send.
+// An item has one active draft, sent to the recipient chosen among its buttons. A
+// fresh draft goes to the architect, who can take a message on every item. Retain
+// the original storage key of a recovered draft so accepting it clears only that
+// revision. A different old draft stays available in the same composer until its
+// own send.
 import { useLayoutEffect, useState } from 'react';
 
-import type { WorkPage } from '../works-api';
+import type { Recipient, WorkPage } from '../works-api';
 import { TALK_WORDS } from '../works/words';
 import { previousDrafts, useDraft } from './drafts';
 
@@ -26,7 +28,11 @@ function savedAddress(text: string, item: number, prefix: string): Address | nul
   return { key: talkKey(item), role: '', blocked: TALK_WORDS.choose };
 }
 
-export function useRecipient(item: number, work: number, page: WorkPage | null, roles: string[] | undefined, old?: OldBox) {
+/// The item draft's recipient among `offered`, the roles the owner may write to, each with why it cannot take a message
+/// now where it cannot.
+export function useRecipient(item: number, work: number, page: WorkPage | null, offered: Recipient[] | undefined, held?: OldBox) {
+  // A quote held for a box the window no longer draws; one held for the item's draft is no old one.
+  const old = held?.to === 'item' ? undefined : held;
   const prefix = draftKey(work, '');
   const [previous] = useState(() => [...previousDrafts(prefix), ...previousDrafts(talkKey(item)).filter((k) => k === talkKey(item))]);
   const address = useDraft(`wf-agents.console-recipient.${item}`);
@@ -42,36 +48,35 @@ export function useRecipient(item: number, work: number, page: WorkPage | null, 
     : old?.to === 'talk' ? talkKey(item) : previous.find((key) => key.startsWith(prefix));
   // default: a fresh draft uses the item's original talk key.
   const key = saved?.key ?? legacy ?? previous[0] ?? talkKey(item);
-  // default: without a previous destination the owner chooses one, including for an ambiguous old quote.
-  const role = saved?.role ?? (legacy || (!old && previous.length > 0) ? roleOf(key) : '');
+  // The recipient an old draft was written for, where one says it.
+  const kept = legacy || (!old && previous.length > 0) ? roleOf(key) : undefined;
+  // default: a fresh draft goes to the architect; an ambiguous old quote waits for the owner's choice.
+  const role = saved?.role ?? kept ?? (old ? '' : 'architect');
+  const roles = offered?.filter((r) => r.refused === null).map((r) => r.role);
   const enabled = roles?.includes(role) === true;
   const missing = roles !== undefined && role !== '' && !enabled;
-  const reason = page?.speaking?.find((s) => s.to.kind === 'line' && s.to.line === role)?.refused;
+  // A role no longer offered has no reason of its own, and is said as unavailable.
+  const reason = offered?.find((r) => r.role === role)?.refused;
   // default: an address saved with no reason is blocked only where its role cannot receive now.
   const blocked = saved?.blocked ?? (missing ? TALK_WORDS.gone(role, reason) : undefined);
   const save = (value: Address) => address.type(JSON.stringify(value));
   useLayoutEffect(() => {
     if (roles === undefined || page === null) return;
-    if ((saved === null && (role || old)) || (missing && !saved?.blocked)) save({ key, role, blocked });
+    if ((saved === null && (kept !== undefined || old)) || (missing && !saved?.blocked)) save({ key, role, blocked });
   });
   const field = useDraft(key);
-  const draft = {
-    ...field,
-    saved: field.saved && address.saved,
-    type: (text: string) => {
-      // Record an explicit empty selection before saving text. Otherwise an
-      // unaddressed draft would look like an old draft for the architect.
-      if (saved === null) save({ key, role, blocked });
-      field.type(text);
-    },
-  };
+  const draft = { ...field, saved: field.saved && address.saved };
   const [used, setUsed] = useState<string[]>([]);
   return {
     draft,
-    role,
+    /// The recipient chosen, or '' where none is: a recipient that went or refused leaves none until the owner chooses.
+    chosen: blocked === undefined ? role : '',
     blocked,
     ready: enabled && !blocked,
-    choose: (next: string) => save({ key, role: next }),
+    /// Makes `next` the recipient chosen, clearing why the last one could not receive; written only where it changes.
+    choose: (next: string) => {
+      if (saved === null || next !== role || blocked !== undefined) save({ key, role: next });
+    },
     refused: (why: string) => save({ key, role, blocked: TALK_WORDS.refused(role, why) }),
     accepted: () => setUsed((was) => [...was, key]),
     others: previous.filter((k) => k !== key && !used.includes(k)).map((other) => ({

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { TALK_MOST, TALK_PAGE, type TalkMessage } from '../works-api';
+import { canTake } from './fixtures';
 import { answeredNow, nextRead, reachBack, type TalkHeld, talkOf, talkPageOf, took } from './talk';
 
 /// A talk of this many messages, the owner's odd and the architect's even, each having read the one before it.
@@ -131,16 +132,16 @@ it('holds old words by place and refreshes the answer to a carried owner message
   };
   const page = {
     ...talk(1), seen: 91, total: 2, messages: [{ ...talk(1).messages[0], place: 81 }], earlier: 1,
-    recipients: ['architect', 'tester'], answered: { byRole: { architect: 1 }, ownerMessages: { tester_owner_messages: 0 } },
+    recipients: canTake('architect', 'tester'), answered: { byRole: { architect: 1 }, ownerMessages: { tester_owner_messages: 0 } },
   };
   const start = took(null, page, 'latest');
   const earlier = { ...page, before: 81, messages: [old], earlier: 0 };
   const held = took(start, earlier, 'before');
   expect(held.messages.map((m) => m.place)).toEqual([14, 81]);
   expect(answeredNow(old, held.answered).answered).toBe(false);
-  const later = { ...page, seen: 99, answered: { ...page.answered, ownerMessages: { tester_owner_messages: 90 } }, recipients: ['architect'] };
+  const later = { ...page, seen: 99, answered: { ...page.answered, ownerMessages: { tester_owner_messages: 90 } }, recipients: canTake('architect') };
   const refreshed = took(held, later, 'after');
   expect(refreshed.messages.map((m) => m.place)).toEqual([14, 81]);
   expect(answeredNow(old, refreshed.answered).answered).toBe(true);
-  expect(took(refreshed, page, 'after').recipients).toEqual(['architect']);
+  expect(took(refreshed, page, 'after').recipients).toEqual(canTake('architect'));
 });

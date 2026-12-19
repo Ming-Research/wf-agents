@@ -5,7 +5,9 @@
 // that only the owner's presses make it hold more and the time it stays open does not. Pure, so that the rules of what
 // is read and what is kept are tested without drawing.
 
-import { TALK_MOST, TALK_PAGE, type TalkAnswered, type TalkAsked, type TalkMessage, type TalkPage } from '../works-api';
+import {
+  type Recipient, TALK_MOST, TALK_PAGE, type TalkAnswered, type TalkAsked, type TalkMessage, type TalkPage,
+} from '../works-api';
 
 /// The conversation pages in work order. The most recent read supplies
 /// the recipients and answer coverage for all the pages the owner holds.
@@ -17,7 +19,7 @@ export interface TalkHeld {
   most: number;
   seen?: number;
   root?: boolean;
-  recipients?: string[];
+  recipients?: Recipient[];
   total?: number;
   earlier?: number;
   /// The owner opened a question on an earlier page. New messages leave that page in view.

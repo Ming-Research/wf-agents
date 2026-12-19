@@ -544,6 +544,11 @@ async fn what_is_new_and_what_is_unread_are_told_apart_and_a_clear_or_a_mark_giv
     );
     // The plan runs once, and the item is closed in the running scope there.
     plan_ran(router).await;
+    // The plan's line has joined the work, so the owner's page offers it as one that can take a message.
+    assert_eq!(
+        get_json(router, "/api/v1/items/2/conversation").await["recipients"],
+        json!([{ "role": "architect", "refused": null }, { "role": "engineer", "refused": null }])
+    );
     // The owner speaks to the plan, and the work goes on: the plan's line replies with the tool `conversation`, and the
     // run the reply's result begins hands in the plan.
     let say = json!({ "kind": "say", "to": { "kind": "cell", "cell": "plan" }, "words": "Keep it short." });
@@ -707,6 +712,13 @@ async fn words_to_a_line_of_a_work_that_has_run_nothing_are_refused_and_kept_now
     );
     let talk = get_json(router, "/api/v1/items/2/conversation").await;
     assert_eq!(talk["messages"], json!([]), "{talk}");
+    // The owner's page offers the architect and the engineer's line, which cannot take a message yet and says why; the
+    // reviewer's line, no cell of which takes the owner's messages, is not offered.
+    assert_eq!(
+        talk["recipients"],
+        json!([{ "role": "architect", "refused": null }, { "role": "engineer", "refused": why }]),
+        "{talk}"
+    );
 }
 
 // An item added with `follow` set is followed, and one added without it is not: the command line sets it for the

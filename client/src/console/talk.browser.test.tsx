@@ -19,7 +19,7 @@ import { PART_WORDS, TALK_WORDS } from '../works/words';
 import {
   TALK_MOST, TALK_PAGE, type Act, type Item, type NewTalkMessage, type TalkAsked, type TalkMessage, type WorkPage,
 } from '../works-api';
-import { FLOW, fixtureItems } from './fixtures';
+import { canTake, FLOW, fixtureItems } from './fixtures';
 import { ItemPanel, forgetQuotesOfPage } from './ItemWindow';
 import { talkOf, talkPageOf } from './talk';
 
@@ -101,7 +101,7 @@ function draw(
   const loadTalk = async (_: number, asked?: TalkAsked) => {
     question?.read?.(asked);
     const said = question?.messages() ?? messages;
-    return talkPageOf({ ...talkOf(item.number, item.title, item.project, said), recipients }, asked);
+    return talkPageOf({ ...talkOf(item.number, item.title, item.project, said), recipients: canTake(...recipients) }, asked);
   };
   let saidCount = 0;
   const show = (talked = count, waits = item.work.waits, seen = item.work.seen) => flushSync(() =>
@@ -139,6 +139,24 @@ function writeInTalk(box: HTMLTextAreaElement, text: string) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, text);
     box.dispatchEvent(new Event('input', { bubbles: true }));
   });
+}
+
+/// The buttons of the recipients of the item's draft, one for each role offered, in their order.
+const choices = (host: HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('.cw-recipient .switch-choice')];
+
+/// The recipient lit among the buttons, or '' where none is chosen; undefined until they are drawn, once the
+/// conversation that names the recipients is read.
+function chosenIn(host: HTMLElement): string | undefined {
+  const all = choices(host);
+  if (all.length === 0) return undefined;
+  return all.find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent ?? '';
+}
+
+/// Presses the button of this recipient, as the owner does.
+function pick(host: HTMLElement, role: string) {
+  const choice = choices(host).find((b) => b.textContent === role);
+  if (choice === undefined) throw new Error(`the draft offers no ${role}`);
+  flushSync(() => choice.click());
 }
 
 /// Whether the element stands whole in what scrolls it, the nearest ancestor whose content is taller than it.
@@ -189,20 +207,19 @@ it('keeps an unavailable line with the old draft and quote until a new recipient
   localStorage.setItem(`wf-agents.console-message.${work}.tester_spoken_to`, 'Check this case');
   localStorage.setItem('wf-agents.console-quote.2', JSON.stringify({ text: 'From the plan', to: { to: 'agents' } }));
   const { host } = draw(0);
-  const pick = () => host.querySelector<HTMLSelectElement>('select[aria-label="Recipient"]');
   await expect.poll(() => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea')?.value).toBe('Check this case');
   // The recipients come with the conversation: until it is read the page cannot tell that tester is unavailable.
-  await expect.poll(() => pick()?.disabled).toBe(false);
+  await expect.poll(() => chosenIn(host)).toBeDefined();
   expect(host.querySelectorAll('.cw-compose textarea')).toHaveLength(1);
   expect(host.querySelector('.cw-quoted')?.textContent).toContain('From the plan');
-  expect(pick()?.value).toBe('');
+  // The words were meant for tester: no recipient is lit, and the architect is not chosen for them unasked.
+  expect(chosenIn(host)).toBe('');
   await expect.poll(() => host.querySelector('.cw-compose [role="alert"]')?.textContent).toContain('tester');
   const send = () => host.querySelector<HTMLButtonElement>('.cw-compose .write-line button');
   expect(send()?.disabled).toBe(true);
-  const role = pick()!;
-  role.value = 'architect';
-  role.dispatchEvent(new Event('change', { bubbles: true }));
+  pick(host, 'architect');
   await expect.poll(() => send()?.disabled).toBe(false);
+  expect(chosenIn(host)).toBe('architect');
   expect(host.querySelector<HTMLTextAreaElement>('.cw-compose textarea')?.value).toBe('Check this case');
   expect(host.querySelector('.cw-quoted')?.textContent).toContain('From the plan');
 });
@@ -220,11 +237,11 @@ it('prepares a reply and preserves a refused draft through reopening until an ex
   localStorage.setItem('wf-agents.console-quote.2', JSON.stringify({ text: 'Two cases', to: { to: 'agents' } }));
   let { host } = draw(2, [2], false, ['architect', 'engineer'], send);
   const box = () => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea');
-  const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
   const submit = () => host.querySelector<HTMLButtonElement>('.cw-compose .write-line button');
   await expect.poll(() => message(host, 2)?.textContent, { interval: 10 }).toContain('engineer → owner');
   message(host, 2)!.querySelector<HTMLButtonElement>('button')!.click();
-  await expect.poll(() => pick()?.value, { interval: 10 }).toBe('engineer');
+  // Reply lights the engineer's button and sends nothing.
+  await expect.poll(() => chosenIn(host), { interval: 10 }).toBe('engineer');
   expect(calls).toEqual([]);
   submit()!.click();
   await expect.poll(() => host.querySelector('.cw-compose [role="alert"]')?.textContent, { interval: 10 }).toContain('Merge under way');
@@ -234,14 +251,11 @@ it('prepares a reply and preserves a refused draft through reopening until an ex
   forgetQuotesOfPage();
   ({ host } = draw(2, [2], false, ['architect'], send));
   await expect.poll(() => box()?.value, { interval: 10 }).toBe('Check both');
-  // A choice is offered only once the conversation, which names the recipients, is read.
-  await expect.poll(() => pick()?.disabled, { interval: 10 }).toBe(false);
-  expect(pick()?.value).toBe('');
+  // A choice is offered only once the conversation, which names the recipients, is read; the refusal leaves none lit.
+  await expect.poll(() => chosenIn(host), { interval: 10 }).toBe('');
   expect(submit()?.disabled).toBe(true);
   expect(host.querySelector('.cw-quoted')?.textContent).toContain('Two cases');
-  const choose = pick()!;
-  choose.value = 'architect';
-  choose.dispatchEvent(new Event('change', { bubbles: true }));
+  pick(host, 'architect');
   await expect.poll(() => submit()?.disabled, { interval: 10 }).toBe(false);
   submit()!.click();
   await expect.poll(() => box()?.value, { interval: 10 }).toBe('');
@@ -250,24 +264,23 @@ it('prepares a reply and preserves a refused draft through reopening until an ex
   expect(localStorage.getItem('wf-agents.console-talk.2')).toBe('Keep separately');
 });
 
-it('keeps an unaddressed draft unaddressed after reopening even when only the architect can receive', async () => {
+// Reference: decision an-item-has-one-draft-with-one-chosen-recipient. Fails where a fresh draft, or one reopened, has no
+// recipient chosen, so that a single recipient must still be chosen.
+it('chooses the architect for a fresh draft, and still after reopening, so that Send sends it at once', async () => {
   let { host } = draw(0);
-  const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
   const field = () => host.querySelector<HTMLTextAreaElement>('.cw-compose textarea');
-  await expect.poll(() => pick()?.disabled).toBe(false);
-  expect(pick()?.value).toBe('');
-  const box = field()!;
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Who needs this?');
-  box.dispatchEvent(new Event('input', { bubbles: true }));
-  await expect.poll(() => field()?.value).toBe('Who needs this?');
+  const send = () => host.querySelector<HTMLButtonElement>('.cw-compose .write-line button');
+  await expect.poll(() => chosenIn(host)).toBe('architect');
+  expect(choices(host).map((b) => b.textContent)).toEqual(['architect']);
+  writeInTalk(field()!, 'Who needs this?');
+  await expect.poll(() => send()?.disabled).toBe(false);
   unmount?.();
   host.remove();
   forgetQuotesOfPage();
   ({ host } = draw(0));
-  await expect.poll(() => pick()?.disabled).toBe(false);
+  await expect.poll(() => chosenIn(host)).toBe('architect');
   expect(field()?.value).toBe('Who needs this?');
-  expect(pick()?.value).toBe('');
-  expect(host.querySelector<HTMLButtonElement>('.cw-compose .write-line button')?.disabled).toBe(true);
+  expect(send()?.disabled).toBe(false);
 });
 
 describe('an item question in the architect’s talk', () => {
@@ -313,7 +326,7 @@ describe('an item question in the architect’s talk', () => {
     expect(discuss).toBeDefined();
     discuss?.click();
     // Discussing the architect's question addresses the message to the architect.
-    await expect.poll(() => host.querySelector<HTMLSelectElement>('.cw-recipient select')?.value).toBe('architect');
+    await expect.poll(() => chosenIn(host)).toBe('architect');
     const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
     writeInTalk(box, 'Does this cover the missing case?');
     const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
@@ -364,12 +377,8 @@ describe('an item question in the architect’s talk', () => {
       },
     });
     await expect.poll(() => message(host, 2)?.querySelector('[data-wait]')?.textContent, { interval: 10 }).toContain(ask);
-    // The owner addresses the replies to the architect.
-    const pick = () => host.querySelector<HTMLSelectElement>('.cw-recipient select');
-    await expect.poll(() => pick()?.disabled, { interval: 10 }).toBe(false);
-    pick()!.value = 'architect';
-    pick()!.dispatchEvent(new Event('change', { bubbles: true }));
-    await expect.poll(() => pick()?.value, { interval: 10 }).toBe('architect');
+    // The replies go to the architect, chosen for a fresh draft.
+    await expect.poll(() => chosenIn(host), { interval: 10 }).toBe('architect');
     const box = browserPage.getByRole('textbox', { name: TALK_WORDS.box }).element() as HTMLTextAreaElement;
     const send = box.closest('.cw-compose')?.querySelector<HTMLButtonElement>('.write-line button');
     writeInTalk(box, 'Does this include the older results?');

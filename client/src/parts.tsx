@@ -133,16 +133,20 @@ export function Meter({ share, tone, label, mark }: {
 }
 
 /// The fill of the choice taken of a switch, which slides to it as it is taken: it stands under the choices, whose edges
-/// and words stay where they are (`.switch`), and is drawn by whatever draws them, beside them.
+/// and words stay where they are (`.switch`), and is drawn by whatever draws them, beside them. It is placed on the row
+/// of the choice too, for a switch whose choices wrap onto more rows.
 export function SwitchTaken({ value }: { value: string | undefined }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [at, setAt] = useState<{ left: number; width: number } | null>(null);
+  const [at, setAt] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   useLayoutEffect(() => {
     const group = ref.current?.parentElement;
     if (group == null) return;
     const place = () => {
       const taken = group.querySelector(".switch-choice[aria-pressed='true']")?.getBoundingClientRect();
-      setAt(taken === undefined ? null : { left: taken.left - group.getBoundingClientRect().left, width: taken.width });
+      const box = group.getBoundingClientRect();
+      setAt(taken === undefined ? null : {
+        left: taken.left - box.left, top: taken.top - box.top, width: taken.width, height: taken.height,
+      });
     };
     place();
     if (typeof ResizeObserver === 'undefined') return;

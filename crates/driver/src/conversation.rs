@@ -239,6 +239,43 @@ pub fn page<'a>(
     Ok(result)
 }
 
+/// Every role the owner may write to on the item, in the order the owner's page offers them, each with why it cannot
+/// take a message now, where it cannot. The architect comes first and always can. Then, except on an item at a root,
+/// come the lines of the work's version, in the order of the walk. A line is offered where one of its cells takes the
+/// owner's messages. A work that no flow decides now has ended, and each line of its version is offered as ended.
+/// The roles that can take a message now are those [`recipients`] gives the owner.
+pub fn offered_to_owner(kept: Kept<'_>) -> Vec<(Who, Option<engine::spoken::NoOne>)> {
+    let mut offered = vec![(Who::Architect, None)];
+    if kept.on.stands_at_root() {
+        return offered;
+    }
+    // A work on no version kept ended before versions were kept, and nothing says which lines it had.
+    let Some(outline) = kept.on.outline() else {
+        return offered;
+    };
+    let mut lines: Vec<&str> = Vec::new();
+    for line in outline.cells.iter().filter_map(|cell| cell.line.as_deref()) {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    for line in lines {
+        let refused = if kept.on.installed() {
+            let spoken_to = (kept.flow.cells.iter())
+                .any(|c| c.line.as_deref() == Some(line) && engine::spoken::spoken_to(kept.flow, &c.id));
+            if !spoken_to {
+                continue;
+            }
+            let to = engine::spoken::To::Line(line.to_string());
+            engine::spoken::receiver(kept.flow, kept.work, &to).err()
+        } else {
+            Some(engine::spoken::NoOne::Ended)
+        };
+        offered.push((Who::Line(line.to_string()), refused));
+    }
+    offered
+}
+
 /// Only a root may request another item. The owner is always reachable by a line.
 /// A sender cannot send to itself.
 pub fn recipients(kept: Kept<'_>, sender: &Who) -> Vec<Who> {

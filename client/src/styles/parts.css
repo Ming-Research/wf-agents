@@ -455,8 +455,6 @@ textarea:disabled {
 
 .switch-taken {
   position: absolute;
-  top: 0;
-  bottom: 0;
   z-index: -1;
   border-radius: var(--corner);
   background: var(--taken);

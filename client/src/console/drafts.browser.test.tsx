@@ -10,7 +10,7 @@ import { page as browserPage, userEvent } from 'vitest/browser';
 import { ItemTitlesProvider } from '../itemNumbers';
 import { outlineOf } from '../testing';
 import { FIXTURES, type Source, SourceContext } from '../works/source';
-import { CANCEL_DOES, CANCEL_WORK, HOLD_WORDS, TALK_WORDS } from '../works/words';
+import { CANCEL_DOES, CANCEL_WORK, HOLD_WORDS, MESSAGE_BOX, TALK_WORDS } from '../works/words';
 import type { Item, WorkPage } from '../works-api';
 import { DraftScope, Drafts, storedDraft } from './drafts';
 import { FLOW, fixtureItems } from './fixtures';
@@ -100,7 +100,8 @@ function draw(number: number, handlers: Handlers = {}, source: Source = FIXTURES
 const cancel = () => browserPage.getByRole('button', { name: 'Cancel', exact: true });
 const reason = () => browserPage.getByRole('textbox', { name: 'Why it is cancelled' });
 const talkBox = () => browserPage.getByRole('textbox', { name: TALK_WORDS.box });
-const recipient = () => document.querySelector<HTMLSelectElement>('.cw-recipient select');
+const architectChoice = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('.cw-recipient .switch-choice')].find((b) => b.textContent === 'architect');
 const confirm = () => browserPage.getByRole('button', { name: 'Cancel the work', exact: true }).element() as HTMLButtonElement;
 
 function click(button: HTMLElement) {
@@ -120,15 +121,13 @@ function sendOf(box: HTMLElement): HTMLButtonElement {
   return button;
 }
 
-/// Addresses the item's draft to the architect, once the conversation that names the recipients is read.
+/// Addresses the item's draft to the architect with its button, once the conversation that names the recipients is
+/// read.
 async function choose() {
-  await expect.poll(() => recipient()?.disabled, { interval: 10 }).toBe(false);
-  const select = recipient() as HTMLSelectElement;
-  flushSync(() => {
-    select.value = 'architect';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
-  expect(select.value).toBe('architect');
+  await expect.poll(() => architectChoice()?.disabled, { interval: 10 }).toBe(false);
+  const choice = architectChoice() as HTMLButtonElement;
+  flushSync(() => choice.click());
+  expect(choice.getAttribute('aria-pressed')).toBe('true');
 }
 
 describe('the item window drafts', () => {
@@ -285,22 +284,24 @@ describe('the item window drafts', () => {
     expect(document.activeElement).toBe(cancel().element());
   });
 
-  it('sends a message on Enter and inserts a line break on Shift and Enter', async () => {
+  // Reference: decision a-message-is-sent-by-send-or-command-enter. Fails where Enter alone sends, or where Control
+  // and Enter does not.
+  it('sends a message on Control and Enter and inserts a line break on Enter', async () => {
     const sayInTalk = vi.fn<ItemPanelProps['sayInTalk']>().mockResolvedValue({ n: 1 });
     draw(2, { sayInTalk });
     await choose();
     const box = talkBox().element() as HTMLTextAreaElement;
     box.focus();
-    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
     expect(sayInTalk).not.toHaveBeenCalled();
     type(box, 'First line');
-    const composing = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
+    const composing = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true, bubbles: true, cancelable: true });
     expect(box.dispatchEvent(composing)).toBe(true);
-    await userEvent.keyboard('{End}{Shift>}{Enter}{/Shift}');
+    await userEvent.keyboard('{End}{Enter}');
     expect(box.value).toBe('First line\n');
     expect(sayInTalk).not.toHaveBeenCalled();
     type(box, 'First line\nSecond line');
-    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
     expect(sayInTalk.mock.calls).toEqual([[2, { to: 'architect', after: 0, text: 'First line\nSecond line' }]]);
     await expect.poll(() => storedDraft(localStorage, TALK_KEY).text).toBe('');
   });
@@ -318,7 +319,7 @@ describe('the item window drafts', () => {
     const send = sendOf(box);
     expect(send.disabled).toBe(false);
     box.focus();
-    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
     expect(sayInTalk.mock.calls).toEqual([[2, { to: 'architect', after: 0, text: 'Earlier message' }]]);
     type(box, 'Next message');
     expect(send.disabled).toBe(true);
@@ -331,7 +332,7 @@ describe('the item window drafts', () => {
     expect(sayInTalk).toHaveBeenCalledTimes(1);
     expect(box.value).toBe('Earlier message');
     expect(send.disabled).toBe(false);
-    expect(send.title).toContain('Shift+Enter');
+    expect(send.title).toContain(MESSAGE_BOX.keyDoes);
     closePanel();
     drafts = new Drafts();
     draw(2);
@@ -381,8 +382,7 @@ describe('the item window drafts', () => {
     const reopened = talkBox().element() as HTMLTextAreaElement;
     expect(reopened.value).toBe('Earlier message');
     reopened.focus();
-    await userEvent.keyboard('{Enter}');
-    // The old shortcut exercises the send path on the build that still requires a modifier.
+    // A send under way holds the keys too.
     await userEvent.keyboard('{Control>}{Enter}{/Control}');
     expect(sayInTalk).toHaveBeenCalledTimes(1);
 
@@ -391,8 +391,8 @@ describe('the item window drafts', () => {
     expect(sendOf(reopened).title).toBe('Waiting for the engine to confirm the previous send');
     accept();
     await expect.poll(() => sendOf(reopened).disabled).toBe(false);
-    expect(sendOf(reopened).title).toContain('Shift+Enter');
-    await userEvent.keyboard('{Enter}');
+    expect(sendOf(reopened).title).toContain(MESSAGE_BOX.keyDoes);
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
     expect(sayInTalk).toHaveBeenCalledTimes(2);
     expect(sayInTalk.mock.calls[1]?.[1].text).toBe('Next message');
   });

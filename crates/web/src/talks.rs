@@ -6,7 +6,8 @@
 //!   then the others, the newest talk first; with `?project=`, those of that project ([`TalksPage`]). An item that is
 //!   not followed is left out of it, though it has a talk.
 //! - `GET /api/v1/items/{item}/conversation` pages all roles and older cell dialogues by work place.
-//!   The same read returns the available recipients and answer coverage for pages the owner already holds.
+//!   The same read returns each recipient the owner may choose, with why it cannot take a message now where it
+//!   cannot, and answer coverage for pages the owner already holds.
 //! - `GET /api/v1/items/{item}/talk[?before=N][&count=K]`: a page of one item's talk ([`TalkPage`]): its latest
 //!   messages numbered below `before` (the latest where none is given), at most `count` of them ([`PAGE`] where none is
 //!   given, and refused past [`MOST`]), with how many the talk holds and how far each side's messages are answered; 404
@@ -405,9 +406,17 @@ struct Conversation {
     before: Option<u64>,
     earlier: usize,
     root: bool,
-    recipients: Vec<Side>,
+    recipients: Vec<Recipient>,
     answered: Coverage,
     messages: Vec<Entry>,
+}
+
+/// A role the owner may write to on the item, in the order the owner's page offers it, and why it cannot take a
+/// message now, in words, where it cannot ([`driver::conversation::offered_to_owner`]).
+#[derive(Serialize)]
+struct Recipient {
+    role: Side,
+    refused: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -527,9 +536,12 @@ fn history(
         earlier,
         messages,
         root: kept.on.stands_at_root(),
-        recipients: driver::conversation::recipients(kept, &Who::Owner)
+        recipients: driver::conversation::offered_to_owner(kept)
             .into_iter()
-            .map(Side::of)
+            .map(|(role, why)| Recipient {
+                role: Side::of(role),
+                refused: why.map(|why| driver::no_one_clause(&kept.flow.waits, &why)),
+            })
             .collect(),
         answered: Coverage {
             by_role: words.answered_by.clone(),

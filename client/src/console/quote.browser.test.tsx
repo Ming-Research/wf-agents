@@ -17,7 +17,7 @@ import { FIXTURES, SourceContext } from '../works/source';
 import { QUOTE_WORDS, WINDOW_SECTIONS } from '../works/words';
 import type { Item, Speaking, WorkPage } from '../works-api';
 import { architectPage, pagesOf } from './architect.fixtures';
-import { FLOW, fixtureItems } from './fixtures';
+import { canTake, FLOW, fixtureItems } from './fixtures';
 import { forgetQuotesOfPage, ItemPanel, type PageState } from './ItemWindow';
 import { talkOf } from './talk';
 
@@ -82,8 +82,8 @@ function draw(
                 const lines = shownPage && 'summary' in shownPage ? shownPage.speaking ?? [] : [];
                 return {
                   ...talkOf(n, '', null, []), root, seen: shown.work.seen ?? 0, total: 0, earlier: 0,
-                  recipients: ['architect', ...lines.flatMap((s) =>
-                    !root && s.to.kind === 'line' && s.cell !== null ? [s.to.line] : [])],
+                  recipients: canTake('architect', ...lines.flatMap((s) =>
+                    !root && s.to.kind === 'line' && s.cell !== null ? [s.to.line] : [])),
                 };
               }}
               sayInTalk={async (_item, what) => {
@@ -127,16 +127,21 @@ const isOpen = (section: HTMLElement | undefined): boolean =>
 const sendOf = (section: HTMLElement): HTMLButtonElement =>
   [...section.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement;
 
-function recipientOf(host: HTMLElement) {
-  return host.querySelector<HTMLSelectElement>('.cw-recipient select');
+/// The buttons of the recipients of the item's draft, one for each role offered, in their order.
+const choicesOf = (host: HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('.cw-recipient .switch-choice')];
+
+/// The recipient lit among the buttons, or '' where none is chosen; undefined until they are drawn.
+function chosenOf(host: HTMLElement): string | undefined {
+  const all = choicesOf(host);
+  if (all.length === 0) return undefined;
+  return all.find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent ?? '';
 }
 
+/// Presses the button of this recipient once it is offered, as the owner does.
 async function choose(host: HTMLElement, role: string) {
-  await expect.poll(() => Array.from(recipientOf(host)?.options ?? [], (o) => o.value)).toContain(role);
-  const recipient = recipientOf(host)!;
-  recipient.value = role;
-  recipient.dispatchEvent(new Event('change', { bubbles: true }));
-  await expect.poll(() => recipientOf(host)?.value).toBe(role);
+  await expect.poll(() => choicesOf(host).map((b) => b.textContent)).toContain(role);
+  choicesOf(host).find((b) => b.textContent === role)?.click();
+  await expect.poll(() => chosenOf(host)).toBe(role);
 }
 
 /// Types into a box as the browser does, so that the page hears it.
@@ -327,7 +332,7 @@ describe('a passage quoted from an item', () => {
     const text = await quoteBody(host);
     expect(text).not.toBe('');
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(text);
-    expect(recipientOf(host)?.value).toBe('builder');
+    expect(chosenOf(host)).toBe('builder');
     expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
   });
 
@@ -407,13 +412,13 @@ describe('a passage quoted from an item', () => {
     };
     const seen = item.work.seen ?? 0;
     later(seen + 1, []);
-    await expect.poll(() => recipientOf(host)?.value).toBe('');
+    await expect.poll(() => chosenOf(host)).toBe('');
     expect(section()?.querySelector('[role="alert"]')?.textContent).toContain('builder');
     expect(quotedIn(section())).toBe(text);
     expect(document.activeElement).toBe(field);
     later(seen + 2, SPEAKING);
-    await expect.poll(() => recipientOf(host)?.options.length).toBe(3);
-    expect(recipientOf(host)?.value).toBe('');
+    await expect.poll(() => choicesOf(host).length).toBe(2);
+    expect(chosenOf(host)).toBe('');
     expect(quotedIn(section())).toBe(text);
     await choose(host, 'builder');
     expect(section()?.querySelector('[role="alert"]')).toBeNull();
@@ -497,7 +502,7 @@ describe('a passage quoted from an item', () => {
     localStorage.setItem('wf-agents.console-quote.' + item.number, JSON.stringify(kept));
     draw(item, page);
     await expect.poll(() => quotedIn(talk())).toBe(kept.text);
-    expect(recipientOf(host)?.value).toBe('builder');
+    expect(chosenOf(host)).toBe('builder');
     expect(document.activeElement).toBe(field);
   });
 
@@ -869,11 +874,11 @@ describe('a passage quoted from an item', () => {
     const talk = () => sectionNamed(host, WINDOW_SECTIONS.talk);
     await expect.poll(() => quotedIn(talk())).toContain('Is the work to follow this draft of the policy?');
     const text = quotedIn(talk());
-    expect(recipientOf(host)?.value).toBe('architect');
+    expect(chosenOf(host)).toBe('architect');
     redraw(item, { ...page, speaking: [] });
     await expect.poll(() => quotedIn(talk())).toBe(text);
     expect(quotedIn(sectionNamed(host, 'Policy'))).toBe('');
-    expect(recipientOf(host)?.value).toBe('architect');
+    expect(chosenOf(host)).toBe('architect');
   });
 
   it('keeps the whole question in one draft when its cell cannot accept words', async () => {
@@ -1075,7 +1080,7 @@ describe('a passage quoted from an item', () => {
     const work = { ...item.work, seen: (item.work.seen ?? 0) + 1 };
     const without = { ...page, summary: work, speaking: [] };
     redraw({ ...item, work }, without);
-    await expect.poll(() => recipientOf(host)?.value).toBe('');
+    await expect.poll(() => chosenOf(host)).toBe('');
     expect(quotedIn(talk())).toBe(text);
     release();
     await expect.poll(() => quotedIn(talk())).toBe('');
@@ -1123,7 +1128,7 @@ describe('a passage quoted from an item', () => {
     const next = await quoteBody(host);
     expect(next).not.toBe(first);
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe(next);
-    expect(recipientOf(host)?.value).toBe('architect');
+    expect(chosenOf(host)).toBe('architect');
     expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
     expect(JSON.parse(localStorage.getItem(`wf-agents.console-quote.${item.number}`) ?? 'null')).toEqual({
       text: next,
@@ -1204,7 +1209,7 @@ describe('a passage quoted from an item', () => {
     const { host, redraw } = draw(item, null);
     await nextFrame();
     expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual({ text: 'A passage kept from before', to: { to: 'agents' } });
-    expect(recipientOf(host)?.value ?? '').toBe('');
+    expect(chosenOf(host) ?? '').toBe('');
     redraw(item, page);
     await expect.poll(() => quotedIn(sectionNamed(host, WINDOW_SECTIONS.talk))).toBe('A passage kept from before');
     expect(host.querySelectorAll('.cw-quoted')).toHaveLength(1);
