@@ -326,6 +326,7 @@ async fn a_failed_test_that_is_red_on_main_is_said_to_have_failed_there_too_and_
         unit: unit.to_string(),
         name: name.to_string(),
         head: "9f8e7d6c5b4a".to_string(),
+        over_limit: None,
     };
     // A test that passed is never said to have failed, whatever the engine knows of main; and `tools::tests::c` is red
     // on main in another unit, so it is another test than the one of this result.

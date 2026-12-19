@@ -2068,6 +2068,7 @@ mod tests {
                 unit: "carry".to_string(),
                 name: "tools::tests::b".to_string(),
                 head: "9f8e7d6c".to_string(),
+                over_limit: None,
             }],
             checks: vec![RedCheck {
                 name: "lint".to_string(),
@@ -2484,6 +2485,7 @@ mod tests {
                     unit: "u".to_string(),
                     name: name.to_string(),
                     head: head.to_string(),
+                    over_limit: None,
                 })
                 .collect(),
             checks: vec![RedCheck {

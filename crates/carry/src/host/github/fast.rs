@@ -1027,10 +1027,11 @@ fn seconds(millis: u64) -> String {
     format!("{}", millis as f64 / 1000.0)
 }
 
-/// The tests of the passed cases of the runs that took longer than the limit and that the project's merged checks do
-/// not have (`stop`), so that they are new to it, and that no file of the artifact lists as a test run in the whole check on main: each
-/// once, at its slowest, in the order of its unit and name. A run whose results could not be read has none.
-fn slow_new(ran: &[Ran], limit: u64, stop: &Stop) -> Vec<Candidate> {
+/// The tests of the passed cases of the runs that took longer than the limit and that the work may add: neither the
+/// project's merged checks have them nor did a reading on the head of main `main` run them ([`Stop::is_known`]), and no
+/// file of the artifact lists them as tests run in the whole check on main. Each once, at its slowest, in the order of
+/// its unit and name. A run whose results could not be read has none.
+fn slow_new(ran: &[Ran], limit: u64, stop: &Stop, main: &str) -> Vec<Candidate> {
     let nightly = |unit: &str, name: &str| {
         ran.iter()
             .any(|one| one.results.as_ref().is_ok_and(|run| run.night.has(unit, name)))
@@ -1049,7 +1050,7 @@ fn slow_new(ran: &[Ran], limit: u64, stop: &Stop) -> Vec<Candidate> {
             let (unit, name) = (case.test.unit.as_str(), case.test.name.as_str());
             if case.outcome != results::Outcome::Passed
                 || millis <= limit
-                || stop.is_known(unit, name)
+                || stop.is_known(main, unit, name)
                 || nightly(unit, name)
             {
                 continue;
@@ -3531,7 +3532,7 @@ impl<A: Api> GitHub<A> {
         let slow = match given.ci.as_ref().and_then(Ci::test_limit_millis) {
             Some(limit) => Slow {
                 limit,
-                candidates: slow_new(&ran, limit, stop),
+                candidates: slow_new(&ran, limit, stop, main),
             },
             // No limit is declared, so no test is judged for its time, and the limit is never read.
             None => Slow {
@@ -3699,15 +3700,18 @@ impl<A: Api> GitHub<A> {
     /// A test new to the project that took longer than the limit again is run once more, on the commit, and one that
     /// took longer in all three runs is too slow; one that took the limit or less in either is not, and nothing more is
     /// said of it. A test that failed in a run again fails as one the full workflows failed. What failed again, and what
-    /// is too slow, is then run on the head of main, where what failed again fails as before and a test that is too slow
-    /// is red if it took longer than the limit there too.
+    /// is too slow, is then run on the head of main, where what failed again fails as before. A test that is too slow and
+    /// that the run there ran, whatever it came to and however long it took, is one main's head has, however it reached
+    /// main: the change did not add it, a note says so, and it neither fails nor holds the commit, its reading there
+    /// marked where it took longer than the limit there too, which makes main red.
     ///
-    /// Where everything passed there, the commit passes; where everything that failed again or is too slow is red on main
-    /// as well, the commit is held, its change not being what fails it; and otherwise it failed, said as the full
-    /// workflows found it, then as each run again found it. A run again that judged nothing, as one whose results cannot
-    /// be read, and tests or checks that could not be run again, not run, skipped or not built on the commit, fail the
-    /// commit as the full workflows found it and as that run found it, which says why; such a test is not said to have
-    /// failed again, and a test too slow to be judged is said not to be judged yet. None where it was told to stop.
+    /// Where everything that failed again passed there and nothing too slow is missing from main's head, the commit
+    /// passes; where everything that failed again is red on main as well, the commit is held, its change not being what
+    /// fails it; and otherwise it failed, said as the full workflows found it, then as each run again found it. A run
+    /// again that judged nothing, as one whose results cannot be read, and tests or checks that could not be run again,
+    /// not run, skipped or not built on the commit, fail the commit as the full workflows found it and as that run found
+    /// it, which says why; such a test is not said to have failed again, and a test too slow to be judged is said not to
+    /// be judged yet. None where it was told to stop.
     async fn again(
         &self,
         request: Request<'_>,
@@ -3884,17 +3888,19 @@ impl<A: Api> GitHub<A> {
             }));
         }
         let line = seconds(slow.limit);
-        let too_slow: Vec<String> = (confirmed.iter())
-            .map(|(candidate, seen)| {
-                let times: Vec<String> = seen.iter().map(|millis| seconds(*millis)).collect();
-                let slots = [
-                    ("test", candidate.name.as_str()),
-                    ("times", &times.join(", ")),
-                    ("line", &line),
-                ];
-                fill(&check.too_slow, &slots)
-            })
-            .collect();
+        let too_slow_of = |confirmed: &[&(&Candidate, Vec<u64>)]| -> Vec<String> {
+            (confirmed.iter())
+                .map(|(candidate, seen)| {
+                    let times: Vec<String> = seen.iter().map(|millis| seconds(*millis)).collect();
+                    let slots = [
+                        ("test", candidate.name.as_str()),
+                        ("times", &times.join(", ")),
+                        ("line", &line),
+                    ];
+                    fill(&check.too_slow, &slots)
+                })
+                .collect()
+        };
         let slow_ones: Vec<Candidate> = confirmed.iter().map(|(candidate, _)| (*candidate).clone()).collect();
         // What failed again is read on main's head once for every check that waits on it: this one waits its turn, and
         // finds what the one before it read. A test that is too slow is read on main's head by this check alone.
@@ -3919,8 +3925,9 @@ impl<A: Api> GitHub<A> {
             }
         }
         let mut again_on_main = None;
-        // Whether each test that is too slow, in the order of `confirmed`, is red on main's head too.
-        let mut slow_red_there = vec![false; confirmed.len()];
+        // Whether main's head has each test that is too slow, in the order of `confirmed`: the run there ran a test of its
+        // unit and name, whatever it came to.
+        let mut on_main_head = vec![false; confirmed.len()];
         if !main_tests.is_empty() || !unknown_checks.is_empty() {
             let at_main = Request {
                 work: request.work,
@@ -3954,7 +3961,7 @@ impl<A: Api> GitHub<A> {
             let Some(rows_main) = rows_main.filter(|_| came_main.iter().all(|(_, came)| *came != CheckCame::NotRun))
             else {
                 let mut failures = lead(&first, vec![again_on_commit, said_main]);
-                failures.extend(too_slow);
+                failures.extend(too_slow_of(&confirmed.iter().collect::<Vec<_>>()));
                 return Ok(Some(Again {
                     flaky,
                     ..Again::failed(failures)
@@ -3968,18 +3975,12 @@ impl<A: Api> GitHub<A> {
             for (name, came) in &came_main {
                 seen.checks.insert((*name).clone(), *came == CheckCame::Failed);
             }
-            // A test that is too slow is red on main's head where it failed there or took longer than the limit there.
-            for ((candidate, _), red) in confirmed.iter().zip(slow_red_there.iter_mut()) {
-                *red = (rows_main.iter())
+            // A test that is too slow is on main's head where the run there ran a test of its unit and name, passed,
+            // failed or skipped, and whatever it took: one the change did not add.
+            for ((candidate, _), on_head) in confirmed.iter().zip(on_main_head.iter_mut()) {
+                *on_head = (rows_main.iter())
                     .find(|row| row.named == candidate.name)
-                    .is_some_and(|row| {
-                        row.became == Became::Failed
-                            || (row.matched.iter()).any(|case| {
-                                case.test.unit == candidate.unit
-                                    && case.outcome == results::Outcome::Passed
-                                    && case.millis.is_some_and(|millis| millis > slow.limit)
-                            })
-                    });
+                    .is_some_and(|row| (row.matched.iter()).any(|case| case.test.unit == candidate.unit));
             }
             again_on_main = Some(said_main);
         }
@@ -3994,8 +3995,10 @@ impl<A: Api> GitHub<A> {
             fill(word, &[("main", &self.project.main), ("head", main), ("tests", &items)])
         };
         // A test or a check that failed again and did not fail on main, passing there or not run there, as a test the
-        // change adds, is no red of main's: it fails the commit. So is a test that is too slow and is not too slow on
-        // main's head.
+        // change adds, is no red of main's: it fails the commit. So is a test that is too slow and that main's head does
+        // not have. A test that is too slow and that main's head has is not one the change adds, however it reached main:
+        // its time is main's, which the red of main says where it took longer than the limit there too, and it neither
+        // fails nor holds the commit.
         let mut here: Vec<(bool, &str)> = Vec::new();
         let mut also: Vec<(bool, &str)> = Vec::new();
         for (is_check, names) in [(false, &red_tests), (true, &red_checks)] {
@@ -4006,28 +4009,34 @@ impl<A: Api> GitHub<A> {
                 }
             }
         }
-        let mut slow_here: Vec<(bool, &str)> = Vec::new();
-        let mut slow_also: Vec<(bool, &str)> = Vec::new();
-        for ((candidate, _), red) in confirmed.iter().zip(&slow_red_there) {
-            match red {
-                true => slow_also.push((false, candidate.name.as_str())),
-                false => slow_here.push((false, candidate.name.as_str())),
-            }
-        }
+        let slow_here: Vec<&(&Candidate, Vec<u64>)> = (confirmed.iter().zip(&on_main_head))
+            .filter(|(_, on_head)| !**on_head)
+            .map(|(confirmed, _)| confirmed)
+            .collect();
+        let slow_on_head: Vec<(bool, &str)> = (confirmed.iter().zip(&on_main_head))
+            .filter(|(_, on_head)| **on_head)
+            .map(|((candidate, _), _)| (false, candidate.name.as_str()))
+            .collect();
+        let notes: Vec<String> = match slow_on_head.is_empty() {
+            true => Vec::new(),
+            false => vec![filled(&check.slow_on_mains_head, &slow_on_head)],
+        };
+        let too_slow = too_slow_of(&slow_here);
         if here.is_empty() && slow_here.is_empty() {
-            let mut held = Vec::new();
-            if !also.is_empty() {
-                held.push(filled(&check.on_main_too, &also));
+            if also.is_empty() {
+                return Ok(Some(Again {
+                    flaky,
+                    notes,
+                    ..Again::default()
+                }));
             }
-            if !slow_also.is_empty() {
-                held.push(filled(&check.slow_on_main_too, &slow_also));
-            }
+            let mut held = vec![filled(&check.on_main_too, &also)];
             held.extend(lead(&first, vec![again_on_commit]));
             held.extend(again_on_main);
-            held.extend(too_slow);
             return Ok(Some(Again {
                 held: Some(held.join("\n\n")),
                 flaky,
+                notes,
                 ..Again::default()
             }));
         }
@@ -4041,24 +4050,25 @@ impl<A: Api> GitHub<A> {
                 .filter(|(is_check, _)| *is_check)
                 .map(|(_, name)| name.to_string())
                 .collect(),
-            new_tests: (confirmed.iter().zip(&slow_red_there))
-                .filter(|(_, red)| !**red)
-                .map(|((candidate, seen), _)| NewTest {
+            new_tests: (slow_here.iter())
+                .map(|(candidate, seen)| NewTest {
                     name: candidate.name.clone(),
                     millis: seen.clone(),
                     limit: slow.limit,
                 })
                 .collect(),
         };
+        let slow_named: Vec<(bool, &str)> = (slow_here.iter())
+            .map(|(candidate, _)| (false, candidate.name.as_str()))
+            .collect();
         let mut failures = lead(&first, vec![again_on_commit]);
         failures.extend(again_on_main);
         failures.extend(too_slow);
         // What failed on main as well is said so, that what the change did not make is not looked for in the change.
         for (word, items) in [
             (&check.only_here, &here),
-            (&check.slow_only_here, &slow_here),
+            (&check.slow_only_here, &slow_named),
             (&check.on_main_too, &also),
-            (&check.slow_on_main_too, &slow_also),
         ] {
             if !items.is_empty() {
                 failures.push(filled(word, items));
@@ -4066,6 +4076,7 @@ impl<A: Api> GitHub<A> {
         }
         Ok(Some(Again {
             flaky,
+            notes,
             part: Some(part),
             ..Again::failed(failures)
         }))

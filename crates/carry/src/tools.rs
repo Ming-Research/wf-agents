@@ -1669,6 +1669,7 @@ pub(crate) mod tests {
             unit: "carry".to_string(),
             name: "a_test".to_string(),
             head: "m1".to_string(),
+            over_limit: None,
         };
         let check = RedCheck {
             name: "lint".to_string(),

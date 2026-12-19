@@ -44,10 +44,11 @@ expected = ["crates/carry/tests/fixtures/", "crates/flow/tests/project/"]
 
 # The longest one test run before every merge, by the fast and the full workflows, may take: a time of a millisecond or
 # more, such as `200ms`, `2s` or `1m`, which the engine reads from the declaration. A project that writes none has no
-# limit, and nothing is judged against one. A test new to the project (one the merged checks have no record of by its unit
-# and its name) that takes longer than this in the full workflows is run again twice by name; one that takes longer in all
-# three runs fails the check before the merge, and the work is sent back. It is written so, in the `[ci]` table itself,
-# before the tables of the fast and the full workflow.
+# limit, and nothing is judged against one. A test new to the project (one neither the merged checks nor the head of main
+# have, by its unit and its name) that takes longer than this in the full workflows is run again twice by name; one that
+# takes longer in all three runs fails the check before the merge, and the work is sent back. This repository's full
+# workflow holds a pull request that is not a work's to it as well (`ci/new_test_limit.py`). It is written so, in the
+# `[ci]` table itself, before the tables of the fast and the full workflow.
 [ci]
 test_too_long = "200ms"
 

@@ -18,12 +18,17 @@ of each part.
    test's longest time, and whether the tests main already has took longer together than the history of their own
    machine says, which sends the work back at the check before a merge, are judged by that history, not by a number set
    by hand (decision a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine). A test new to the
-   project (one no merged check has, by its unit and its name, so a renamed or moved test is new) is judged by the
-   limit the declaration writes for one test (`test_too_long` of `[ci]`, 200 ms here): where the full workflows read
-   it over the limit, the check before the merge runs it again by name twice, and sends the work back where all three
-   readings are over (decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check). Where it is over on
-   main's head too, the work waits for main instead, and main is reported red. The answer is to make the test
-   faster, do its work in memory, or move it to a nightly group.
+   project (one no merged check has and main's head does not, by its unit and its name, so a renamed or moved test is
+   new) is judged by the limit the declaration writes for one test (`test_too_long` of `[ci]`, 200 ms here): where the
+   full workflows read it over the limit, the check before the merge runs it again by name twice, and sends the work
+   back where all three readings are over (decision a-new-test-over-the-line-in-three-readings-fails-the-merge-check).
+   A test main's head has, as a reading there or the check's run there shows, is not new, however it reached main: it
+   neither fails nor holds the work, and where it took longer than the limit on main's head, main is reported red with
+   what it took (decision a-test-mains-head-has-is-not-new-to-a-work). A pull request that is not a work's is held to
+   the same limit by its run of the full workflow: `check` fails the run where a test the sources of its base do not
+   hold passed and took longer, in that one reading (`ci/new_test_limit.py`; decision
+   a-pull-request-is-held-to-the-limit-of-a-new-test-by-its-full-run). The answer is to make the test faster, do its
+   work in memory, or move it to a nightly group.
 
    What each step of a fast request took is kept with the request, and what each step of the whole rebuild took at
    each commit of main, which the nightly measurement reports, with that commit; a step that a merge made slower is

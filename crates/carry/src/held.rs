@@ -75,7 +75,8 @@ pub(crate) struct Stop {
     /// empty where none was given.
     queue_lines: Arc<BTreeMap<String, u64>>,
     /// The tests the merged checks of the work's project have, by their unit and their name: a test of the check before
-    /// a merge that is not among them is new to the project. Empty where none was given.
+    /// a merge that is not among them, nor on the head of main ([`Stop::is_known`]), is new to the project. Empty where
+    /// none was given.
     known_tests: Arc<BTreeSet<(String, String)>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
@@ -315,10 +316,12 @@ impl Stop {
         self
     }
 
-    /// Whether the merged checks of the work's project have a test of this unit and this name, so that it is not new to
-    /// the project.
-    pub(crate) fn is_known(&self, unit: &str, name: &str) -> bool {
-        self.known_tests.contains(&(unit.to_string(), name.to_string()))
+    /// Whether a test of this unit and this name is one the work does not add: the merged checks of the work's project
+    /// have it, or a reading on the head of main `head` ran it when the round began, which is a test the head has
+    /// however it reached main.
+    pub(crate) fn is_known(&self, head: &str, unit: &str, name: &str) -> bool {
+        let test = (unit.to_string(), name.to_string());
+        self.known_tests.contains(&test) || self.known_on(head).is_some_and(|known| known.ran.contains(&test))
     }
 
     /// The median of a test's times in the project's earlier fast runs, in milliseconds; none where no fast run timed
@@ -782,15 +785,37 @@ mod tests {
     fn a_stop_knows_the_tests_it_was_given_by_their_unit_and_their_name_and_no_other() {
         let given = Arc::new(BTreeSet::from([("carry".to_string(), "tools::tests::a".to_string())]));
         let stop = Stop::never().known_tests(given);
-        assert!(stop.is_known("carry", "tools::tests::a"));
+        assert!(stop.is_known("m1", "carry", "tools::tests::a"));
         assert!(
-            !stop.is_known("other", "tools::tests::a"),
+            !stop.is_known("m1", "other", "tools::tests::a"),
             "a test of another unit is another test"
         );
-        assert!(!stop.is_known("carry", "tools::tests::b"));
+        assert!(!stop.is_known("m1", "carry", "tools::tests::b"));
         assert!(
-            !Stop::never().is_known("carry", "tools::tests::a"),
+            !Stop::never().is_known("m1", "carry", "tools::tests::a"),
             "a stop given none knows none"
+        );
+    }
+
+    // A test a reading on the head of main ran is known on that head, as a test the merged checks have is, however it
+    // reached main: a pull request merged outside the engine adds tests no merged check has. It is not known on another
+    // head, nor in another unit. Fails where a test main's head has is taken for one the work adds.
+    #[test]
+    fn a_stop_knows_a_test_a_reading_on_the_head_of_main_ran_on_that_head_alone() {
+        let on_head = Known {
+            head: "m1".to_string(),
+            ran: BTreeSet::from([("carry".to_string(), "tools::tests::slow".to_string())]),
+            ..Known::default()
+        };
+        let stop = Stop::never().known_on_main(vec![on_head]);
+        assert!(stop.is_known("m1", "carry", "tools::tests::slow"));
+        assert!(
+            !stop.is_known("m2", "carry", "tools::tests::slow"),
+            "another head may not have it"
+        );
+        assert!(
+            !stop.is_known("m1", "other", "tools::tests::slow"),
+            "another unit's test is another test"
         );
     }
 

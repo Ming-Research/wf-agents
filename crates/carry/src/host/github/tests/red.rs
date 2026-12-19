@@ -682,6 +682,7 @@ fn known_of(head: &str, tests: &[(&str, bool)], checks: &[(&str, bool)]) -> Know
         tests: of(tests),
         checks: of(checks),
         workflows: Default::default(),
+        ran: Default::default(),
     }
 }
 

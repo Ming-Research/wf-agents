@@ -2132,20 +2132,41 @@ export const GONE_WRONG_WORDS = {
   failedHeads: ['Ended', 'Work', 'Item', 'Cell', 'Cause', 'Why'],
 };
 
-/// The words of the red main of a project: the tests that fail on its head, and the works that wait for it.
-export function redMainSaidWords(said: {
+/// Some of the things red on main of a project, as its words name them: the first few by name, how many more there are,
+/// how many in all, and the heads of main they were red on.
+export interface RedNamed {
   named: string[];
   more: number;
+  count: number;
   heads: string[];
-  failing: number;
+}
+
+/// The words of the red main of a project: the tests, checks and workflows that fail on its head; the tests that passed
+/// there and took longer than the project's limit for one test (`limitMs`, absent where the engine read none), each named
+/// with what it took; and the works that wait for it.
+export function redMainSaidWords(said: {
+  failed: RedNamed;
+  slow: RedNamed;
+  limitMs?: number;
   since: number;
   waiting: number;
 }): string {
-  const more = said.more > 0 ? ` and ${said.more} more` : '';
+  const named = (part: RedNamed): string => `${part.named.join(', ')}${part.more > 0 ? ` and ${part.more} more` : ''}`;
+  const parts: string[] = [];
+  if (said.failed.count > 0 || said.slow.count === 0) {
+    parts.push(`${named(said.failed)} ${said.failed.count === 1 ? 'fails' : 'fail'} on its head ${said.failed.heads.join(', ')}`);
+  }
+  if (said.slow.count > 0) {
+    const limit = said.limitMs === undefined ? "the project's limit" : `the limit of ${said.limitMs} ms`;
+    parts.push(`${named(said.slow)} took longer than ${limit} for one test on its head ${said.slow.heads.join(', ')}`);
+  }
   const waiting =
     said.waiting === 0 ? 'no work waits for it' : `${said.waiting} ${said.waiting === 1 ? 'work waits' : 'works wait'} for it to pass`;
-  return `${said.named.join(', ')}${more} ${said.failing === 1 ? 'fails' : 'fail'} on its head ${said.heads.join(', ')}, since ${clock(said.since)}; ${waiting}`;
+  return `${parts.join(', and ')}, since ${clock(said.since)}; ${waiting}`;
 }
+
+/// How a test red on main only for its time is named: with what it took on the head.
+export const redSlowTestWords = (name: string, millis: number): string => `${name} (${millis} ms)`;
 
 /// The words of a nightly workflow that failed on main, and of what could not be read of it.
 export const NIGHTLY_WORDS = {

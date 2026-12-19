@@ -861,6 +861,7 @@ fn red_tests(head: &str) -> Vec<driver::red_main::RedTest> {
         unit: "carry".to_string(),
         name: "t".to_string(),
         head: head.to_string(),
+        over_limit: None,
     }]
 }
 
@@ -934,6 +935,73 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 nightly: Vec::new(),
             },
             since: began,
+        }]
+    );
+}
+
+// A test the check read on the head of main as passed and over the project's limit for one test is red there only for
+// its time: the red says what the test took there and the limit the project's declaration writes, as the driver last
+// read it, so that it is not said to fail. Fails where such a test is said as one that failed, or without the limit the
+// declaration writes. Well under a second alone, a store on disk.
+#[test]
+fn a_test_red_on_main_only_for_its_time_is_said_with_what_it_took_and_the_declared_limit() {
+    let mut h = H::with(vec![checked()]);
+    let (_, w) = h.add(new_item("a", &[], "checked"));
+    let text = format!(
+        "{}\n[ci]\ntest_too_long = \"200ms\"\n\n[ci.fast]\nworkflow = \"fast.yml\"\nrunners = [\"github\"]\ntoo_long = \"25m\"\n\n\
+         [ci.full]\nworkflows = [\"ci.yml\"]\nrunners = [\"github\"]\ntoo_long = \"2h\"\n",
+        include_str!("../../../../flow/tests/declaration/wf-agents.toml")
+    );
+    let read = store::DeclarationReading {
+        project: PROJECT.to_string(),
+        commit: "aaaaaaa".to_string(),
+        text: Some(text),
+        unusable: None,
+        start: true,
+    };
+    let now = h.now();
+    h.dm()
+        .keep_declaration(now, super::test_times::ENGINE, &read)
+        .expect("the reading is kept");
+    h.outside("main", "Main is at m1.");
+    comes_to_its_check(&mut h, w);
+    read_test(&mut h, w, "run/1/round/1", work::Source::Full, "own1", true);
+    let mut slow = work::timed::Reading {
+        asking: "run/1/round/1".to_string(),
+        source: work::Source::Fast,
+        commit: "m1".to_string(),
+        workflow: "fast.yml".to_string(),
+        again: 0,
+        slice: 0,
+        measure: String::new(),
+        base: None,
+        steps: Vec::new(),
+        run: None,
+        picked: None,
+        jobs: Vec::new(),
+        tests: Vec::new(),
+    };
+    slow.tests.push(work::timed::Test {
+        unit: "carry".to_string(),
+        name: "t".to_string(),
+        passed: true,
+        millis: Some(535),
+        over_line: true,
+        machine: None,
+    });
+    h.on(w, Event::Timed { reading: slow });
+    let red = h.d().red_main();
+    assert_eq!(red.len(), 1, "{red:?}");
+    assert_eq!(
+        red[0].tests,
+        [driver::red_main::RedTest {
+            unit: "carry".to_string(),
+            name: "t".to_string(),
+            head: "m1".to_string(),
+            over_limit: Some(driver::red_main::OverLimit {
+                millis: 535,
+                limit: Some(200)
+            }),
         }]
     );
 }
@@ -1276,6 +1344,7 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
         tests: Default::default(),
         checks: [("lint".to_string(), false)].into(),
         workflows: Default::default(),
+        ran: Default::default(),
     };
     assert_eq!(h.d().known_on_main(w), [on_m1]);
     // Another work of the project passed the lint on the commit its check judged, and merged it as main's new head.
@@ -1300,6 +1369,7 @@ fn a_named_check_red_on_the_head_of_main_is_a_red_of_main_which_a_merge_of_a_pas
         tests: Default::default(),
         checks: [("lint".to_string(), true)].into(),
         workflows: [("ci.yml".to_string(), true)].into(),
+        ran: Default::default(),
     };
     assert_eq!(h.d().known_on_main(w), [on_m2]);
 }
@@ -1337,6 +1407,7 @@ fn the_lines_of_an_engine_cells_round_hold_what_the_records_know_of_the_head_of_
         tests: Default::default(),
         checks: [("lint".to_string(), false)].into(),
         workflows: Default::default(),
+        ran: Default::default(),
     }];
     assert_eq!(h.d().known_on_main(w), known, "what the records know, the premise");
     let flow = checked();

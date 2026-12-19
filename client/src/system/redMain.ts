@@ -5,21 +5,35 @@
 // its own, and shows a project whose main is not known to be red no row. A nightly workflow of the project that failed
 // on main, and one the engine cannot say as it is (`crates/driver`, module `nightly`), are said here in the same way.
 
-import { NIGHTLY_WORDS, redMainSaidWords } from '../works/words';
+import { NIGHTLY_WORDS, type RedNamed, redMainSaidWords, redSlowTestWords } from '../works/words';
 import type { NightlyRed, NightlyUnknown, RedMain } from './api';
 
-/// How many of the tests, checks and workflows that fail a row names; the rest are counted.
+/// How many of the tests, checks and workflows that fail a row names, and how many of the tests that took too long; the
+/// rest are counted.
 const TESTS = 5;
 
-/// The tests, checks and workflows that fail on main's head, since when, and how many works wait for it to pass.
+/// These, as a row names them: the first few by name, the rest counted, and the heads they were red on.
+function namedOf(red: { name: string; head: string }[]): RedNamed {
+  return {
+    named: red.slice(0, TESTS).map((thing) => thing.name),
+    more: Math.max(0, red.length - TESTS),
+    count: red.length,
+    heads: [...new Set(red.map((thing) => thing.head.slice(0, 12)))],
+  };
+}
+
+/// The tests, checks and workflows that fail on main's head; the tests that passed there and took longer than the
+/// project's limit for one test, with what each took; since when, and how many works wait for it to pass.
 export function redMainWords(red: RedMain): string {
   // default: the engine leaves `checks` and `workflows` out of a project none of whose checks or workflows failed.
-  const failing = [...red.tests, ...(red.checks ?? []), ...(red.workflows ?? [])];
+  const failing = [...red.tests.filter((test) => test.overLimit === undefined), ...(red.checks ?? []), ...(red.workflows ?? [])];
+  const slow = red.tests.flatMap((test) =>
+    test.overLimit === undefined ? [] : [{ name: redSlowTestWords(test.name, test.overLimit.millis), head: test.head }],
+  );
   return redMainSaidWords({
-    named: failing.slice(0, TESTS).map((thing) => thing.name),
-    more: Math.max(0, failing.length - TESTS),
-    heads: [...new Set(failing.map((thing) => thing.head.slice(0, 12)))],
-    failing: failing.length,
+    failed: namedOf(failing),
+    slow: namedOf(slow),
+    limitMs: red.tests.find((test) => test.overLimit?.limit !== undefined)?.overLimit?.limit,
     since: red.since,
     waiting: red.waiting.length,
   });

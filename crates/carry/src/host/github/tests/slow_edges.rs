@@ -1,12 +1,13 @@
 //! The edges of the check of a test new to the project that took longer than the limit the project declares for one test
-//! (`slow`): a time of exactly the line in the last reading, the same name in two units, two tests too slow where only one
-//! is too slow on main's head, a test the results give no time for, and a test that failed. Each rests on what the item
-//! says of the line (a reading over it is one longer than it, one equal to it is not), on the unit and name that tell a
-//! test apart in the JUnit (the contract in `results.rs`), and on the rule that a commit is held only where every test
-//! that makes it fail is red on main as well.
+//! (`slow`): a time of exactly the line in the last reading, the same name in two units, two tests too slow where main's
+//! head has only one, a test the results give no time for, and a test that failed. Each rests on what the item says of
+//! the line (a reading over it is one longer than it, one equal to it is not), on the unit and name that tell a test apart
+//! in the JUnit (the contract in `results.rs`), on the rule that a commit is held only where every test that makes it
+//! fail is red on main as well, and on the rule that a test main's head has is not one the change adds.
 
 use super::slow::{Case, SLOW, asked, fast_in_turn, fast_on, full, junit_of, of_test, run_of};
 use super::*;
+use crate::host::NewTest;
 
 /// The full workflows and two runs again of a new test that took 300 ms, 280 ms and then `third` ms: the verdict and how
 /// many runs were asked for.
@@ -86,10 +87,11 @@ async fn a_slow_known_test_of_the_name_of_a_new_one_does_not_make_the_new_one_to
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
 }
 
-// Two new tests are too slow in all three readings and one of them is also too slow on main's head: the commit is not held,
-// since the other is red only here; it fails, says each as the check says it, and main's head is run once for both.
+// Two new tests are too slow in all three readings and main's head has one of them, which took long there too: the commit
+// fails by the other alone, which main's head does not have, and the one main has is said in a note and not as too slow;
+// main's head is run once for both.
 #[tokio::test]
-async fn two_too_slow_tests_of_which_one_is_too_slow_on_main_too_fail_the_commit_and_say_each() {
+async fn two_too_slow_tests_of_which_mains_head_has_one_fail_the_commit_by_the_other_alone() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     let main = hub.main_on_github();
@@ -100,16 +102,34 @@ async fn two_too_slow_tests_of_which_one_is_too_slow_on_main_too_fail_the_commit
     fast_in_turn(&hub, &main, &[&[("carry", a, true, 400)]]);
     let (verdict, _) = hub.judged_with(&head, &[]).await;
     assert_eq!(verdict.held, None, "{verdict:?}");
-    let failed = verdict.failed.expect("the commit fails");
+    let failed = verdict.failed.as_ref().expect("the commit fails");
     assert!(
         failed.contains(&format!(
-            "These took longer than the limit on the commit, and not on the head of main: `{b}`."
+            "These took longer than the limit on the commit, and the head of main does not have them: `{b}`."
         )),
         "{failed}"
     );
     assert!(
-        failed.contains(&format!("and on the head of main, {main}, as well: `{a}`.")),
+        failed.contains(&format!("The test `{b}` is new to the project")) && !failed.contains(&format!("`{a}`")),
         "{failed}"
+    );
+    assert!(
+        (verdict.notes.iter())
+            .any(|note| note.contains(&format!("{main}, has them already")) && note.ends_with(&format!("`{a}`."))),
+        "{verdict:?}"
+    );
+    assert_eq!(
+        verdict.part,
+        Some(Part::Named {
+            tests: Vec::new(),
+            checks: Vec::new(),
+            new_tests: vec![NewTest {
+                name: b.to_string(),
+                millis: vec![300, 300, 300],
+                limit: 200,
+            }],
+        }),
+        "what a search of a lot judges is the test main's head does not have"
     );
     assert_eq!(
         asked(&hub)
@@ -173,11 +193,11 @@ fn on_the_machine_m(hub: &Hub, commit: &str) {
         .of_workflow("ci.yml", commit, jobs, Some(("test-results", files)));
 }
 
-// The tests main already has took longer together than the history of their machine says, and a test new to the project
-// took longer than the line in all three readings, and on main's head as well, which holds a commit alone: the commit
-// fails, since its own change is what slowed the first, and says both, the held words with the failed ones.
+// The tests main already has took longer together than the history of their machine says, and a test no merged check has
+// took longer than the line in all three readings and is on main's head as well: the commit fails by the history alone,
+// since its own change is what slowed the first, and the other test is said in a note as one main's head has.
 #[tokio::test]
-async fn a_commit_slower_than_its_machines_history_with_a_new_test_too_slow_on_main_too_fails_saying_both() {
+async fn a_commit_slower_than_its_machines_history_with_a_slow_test_mains_head_has_fails_by_the_history_alone() {
     let hub = Hub::limited();
     let head = hub.committed().await;
     let main = hub.main_on_github();
@@ -194,18 +214,16 @@ async fn a_commit_slower_than_its_machines_history_with_a_new_test_too_slow_on_m
     assert_eq!(verdict.held, None, "{verdict:?}");
     // What the new test came to does not narrow what a search judges: the time against the history is the whole check's.
     assert_eq!(verdict.part, Some(Part::Whole), "{verdict:?}");
-    let failed = verdict.failed.expect("the commit fails");
+    let failed = verdict.failed.as_ref().expect("the commit fails");
     assert!(
         failed.contains("The tests that ran on the machine m took longer than that machine's own history says"),
         "{failed}"
     );
+    assert!(!failed.contains(SLOW), "{failed}");
     assert!(
-        failed.contains(&format!(
-            "These took longer than the limit on the commit, and on the head of main, {main}, as well: `{SLOW}`."
-        )),
-        "{failed}"
+        (verdict.notes.iter()).any(|note| note.contains(&format!("{main}, has them already")) && note.contains(SLOW)),
+        "{verdict:?}"
     );
-    assert!(failed.contains("took 0.3, 0.28, 0.25 seconds"), "{failed}");
 }
 
 // The same commit, whose new test took the line or less the first time it was run again: the new test is not too slow,

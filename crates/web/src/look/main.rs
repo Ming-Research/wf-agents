@@ -453,6 +453,7 @@ mod tests {
                 unit: "u".to_string(),
                 name: "t".to_string(),
                 head: "e".repeat(40),
+                over_limit: None,
             }],
             checks: Vec::new(),
             workflows: Vec::new(),
@@ -618,6 +619,7 @@ mod tests {
                 tests: of(tests),
                 checks: of(checks),
                 workflows: of(workflows),
+                ran: Default::default(),
             }]
         };
         assert_eq!(

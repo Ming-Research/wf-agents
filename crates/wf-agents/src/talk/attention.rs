@@ -462,9 +462,9 @@ struct RedOnMain<'a> {
     nightly: &'a [NightlyRed],
 }
 
-/// That the main branch of a project fails these tests, checks and full workflows on its head, and which works wait for
-/// it to pass, and that these nightly workflows failed on it, which no work waits for; since when it has been red, as the
-/// earliest of them.
+/// That the main branch of a project fails these tests, checks and full workflows on its head, and that these tests took
+/// longer there than the project's limit for one test, though they passed; which works wait for it to pass, and that
+/// these nightly workflows failed on it, which no work waits for; since when it has been red, as the earliest of them.
 fn main_red(project: &str, red: RedOnMain<'_>, red_for: String) -> String {
     let RedOnMain {
         tests,
@@ -475,23 +475,49 @@ fn main_red(project: &str, red: RedOnMain<'_>, red_for: String) -> String {
     } = red;
     let mut said = String::new();
     if !tests.is_empty() || !checks.is_empty() || !workflows.is_empty() || nightly.is_empty() {
-        // The tests, then the checks, then the full workflows, each by its name.
-        let red: Vec<&str> = (tests.iter().map(|test| test.name.as_str()))
-            .chain(checks.iter().map(|check| check.name.as_str()))
-            .chain(workflows.iter().map(|workflow| workflow.name.as_str()))
+        // What failed: the tests, then the checks, then the full workflows, each by its name, with the heads it failed on.
+        let failed: Vec<(String, &str)> = (tests.iter())
+            .filter(|test| test.over_limit.is_none())
+            .map(|test| (format!("`{}`", test.name), test.head.as_str()))
+            .chain(
+                checks
+                    .iter()
+                    .map(|check| (format!("`{}`", check.name), check.head.as_str())),
+            )
+            .chain(
+                workflows
+                    .iter()
+                    .map(|workflow| (format!("`{}`", workflow.name), workflow.head.as_str())),
+            )
             .collect();
-        let named: Vec<String> = (red.iter().take(RED_NAMED)).map(|name| format!("`{name}`")).collect();
-        let more = match red.len().saturating_sub(RED_NAMED) {
-            0 => String::new(),
-            left => format!(" and {left} more"),
-        };
-        let mut heads: Vec<&str> = (tests.iter().map(|test| test.head.as_str()))
-            .chain(checks.iter().map(|check| check.head.as_str()))
-            .chain(workflows.iter().map(|workflow| workflow.head.as_str()))
+        // What passed and took longer than the limit, each with what it took.
+        let slow: Vec<(String, &str)> = (tests.iter())
+            .filter_map(|test| {
+                let over = test.over_limit.as_ref()?;
+                Some((format!("`{}` ({} ms)", test.name, over.millis), test.head.as_str()))
+            })
             .collect();
-        heads.sort_unstable();
-        heads.dedup();
-        let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
+        let limit = (tests.iter()).find_map(|test| test.over_limit.as_ref().and_then(|over| over.limit));
+        let mut parts = Vec::new();
+        if !failed.is_empty() || slow.is_empty() {
+            let verb = if failed.len() == 1 { "fails" } else { "fail" };
+            parts.push(format!(
+                "{} {verb} on its head {}",
+                red_named(&failed),
+                red_heads(&failed)
+            ));
+        }
+        if !slow.is_empty() {
+            let limit = match limit {
+                Some(limit) => format!("the limit of {limit} ms"),
+                None => "the project's limit".to_string(),
+            };
+            parts.push(format!(
+                "{} took longer than {limit} for one test on its head {}",
+                red_named(&slow),
+                red_heads(&slow)
+            ));
+        }
         let waiting = if works.is_empty() {
             "No work waits for it.".to_string()
         } else {
@@ -504,10 +530,8 @@ fn main_red(project: &str, red: RedOnMain<'_>, red_for: String) -> String {
             format!("Waiting for it to pass: {}.", waiting.join(", "))
         };
         said = format!(
-            "The main branch of {project} is red: {}{more} fail{} on its head {}, for {red_for}. {waiting}",
-            named.join(", "),
-            if red.len() == 1 { "s" } else { "" },
-            heads.join(", ")
+            "The main branch of {project} is red: {}, for {red_for}. {waiting}",
+            parts.join(", and ")
         );
     }
     if !nightly.is_empty() {
@@ -523,6 +547,24 @@ fn main_red(project: &str, red: RedOnMain<'_>, red_for: String) -> String {
         said.push_str(" The System view says more.");
     }
     said
+}
+
+/// The first few of these, as a red main names them, and how many more there are.
+fn red_named(red: &[(String, &str)]) -> String {
+    let named: Vec<&str> = (red.iter().take(RED_NAMED)).map(|(name, _)| name.as_str()).collect();
+    match red.len().saturating_sub(RED_NAMED) {
+        0 => named.join(", "),
+        left => format!("{} and {left} more", named.join(", ")),
+    }
+}
+
+/// The heads of main these were red on, each once, cut to twelve characters.
+fn red_heads(red: &[(String, &str)]) -> String {
+    let mut heads: Vec<&str> = red.iter().map(|(_, head)| *head).collect();
+    heads.sort_unstable();
+    heads.dedup();
+    let heads: Vec<String> = heads.iter().map(|head| head.chars().take(12).collect()).collect();
+    heads.join(", ")
 }
 
 /// That a nightly workflow failed on main, on which commit and where a person sees the run, which jobs failed, and
@@ -744,6 +786,7 @@ mod tests {
             unit: "carry".to_string(),
             name: name.to_string(),
             head: head.to_string(),
+            over_limit: None,
         };
         let of = |work, item| Of {
             work,
@@ -832,6 +875,43 @@ mod tests {
         );
     }
 
+    // A test that passed on the head and is red only as it took longer than the project's limit for one test is said with
+    // what it took and the limit, not as one that fails; beside a test that fails, each is said as it came to. Fails where
+    // a test only too slow is said to fail.
+    #[test]
+    fn wait_says_a_test_red_only_for_its_time_took_longer_than_the_limit_and_does_not_say_it_fails() {
+        let hour = 3_600_000;
+        let test = |name: &str, over: Option<(u64, Option<u64>)>| RedTest {
+            unit: "carry".to_string(),
+            name: name.to_string(),
+            head: "0123456789abcdef0123".to_string(),
+            over_limit: over.map(|(millis, limit)| web::system::OverLimit { millis, limit }),
+        };
+        let line = |tests: Vec<RedTest>| Line::MainRed {
+            since: hour,
+            project: "wf-agents".to_string(),
+            tests,
+            checks: Vec::new(),
+            workflows: Vec::new(),
+            works: Vec::new(),
+            nightly: Vec::new(),
+        };
+        assert_eq!(
+            heed(&line(vec![test("settings::slow", Some((535, Some(200))))]), 3 * hour),
+            "The main branch of wf-agents is red: `settings::slow` (535 ms) took longer than the limit of 200 ms for \
+             one test on its head 0123456789ab, for 2h 00m. No work waits for it."
+        );
+        assert_eq!(
+            heed(
+                &line(vec![test("tools::a", None), test("settings::slow", Some((250, None)))]),
+                3 * hour
+            ),
+            "The main branch of wf-agents is red: `tools::a` fails on its head 0123456789ab, and `settings::slow` (250 \
+             ms) took longer than the project's limit for one test on its head 0123456789ab, for 2h 00m. No work waits \
+             for it."
+        );
+    }
+
     // A nightly workflow that failed is a red main with no test of its own: it says which workflow, on which commit and
     // where the run is, which jobs failed and which tests, the first few by name and the rest counted, and where the
     // results could not be read, that, with why; what a job's step printed is left to the System view. With tests that fail
@@ -916,6 +996,7 @@ mod tests {
             unit: "carry".to_string(),
             name: "tools::a".to_string(),
             head: "abc".to_string(),
+            over_limit: None,
         };
         let said = heed(&line(vec![red], vec![test]), 3 * hour);
         assert!(
