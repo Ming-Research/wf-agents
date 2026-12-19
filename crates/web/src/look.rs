@@ -33,7 +33,7 @@ use service::{AccountProgram, HostRead};
 use store::{ItemNumber, WorkNumber};
 use work::{Actor, Time};
 
-use crate::works::{Halt, Maker, Now, Obstacle, Outages, Pauser, Summary, Waited, actor_of, pause_actor};
+use crate::works::{Failure, Halt, Maker, Now, Obstacle, Outages, Pauser, Summary, Waited, actor_of, pause_actor};
 
 /// The least room a view is run in: enough for the view of an item to say, for each of its parts, that it is cut and
 /// how to ask for the rest. A view that would have less is not run, and is named as past the bound of the request.
@@ -966,13 +966,33 @@ impl Said<'_> {
                 &[("runs", &runs.to_string()), ("blocks", &blocks.join(", "))],
             ),
             Waited::Slot {} => self.text("waited_slot", &[]),
-            Waited::Agents { outage } => self.text(
-                "waited_agents",
-                &[
-                    ("since", &self.moment(outage.since)),
-                    ("why", &self.free(&outage.why, short)),
-                ],
-            ),
+            Waited::Agents { outage } => {
+                let (failure, why) = outage.down();
+                let said = self.free(why, short);
+                // default: a cause that is no usage limit, or one that names no account, is said as it was found.
+                let why = match (&outage.account, failure) {
+                    (Some(account), Failure::UsageLimit) => {
+                        let windows = if outage.windows.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", outage.windows.join(", "))
+                        };
+                        let resets = match outage.resets {
+                            // A time to come: said as the time alone, as a moment says how long ago it was.
+                            Some(at) => format!(", resetting at {}", engine_log::utc(at)),
+                            None => String::new(),
+                        };
+                        let own = if outage.own {
+                            "; only the works pinned to it wait"
+                        } else {
+                            ""
+                        };
+                        format!("the usage limit of account {account}{windows} was reached{resets}{own}: {said}")
+                    }
+                    _ => said,
+                };
+                self.text("waited_agents", &[("since", &self.moment(outage.since)), ("why", &why)])
+            }
             Waited::UsageCeiling {
                 account,
                 ceiling,
@@ -988,18 +1008,29 @@ impl Said<'_> {
                             "{account} reached its {}% ceiling for {}; it is held until {}",
                             ceiling.percent,
                             ceiling.window,
-                            self.moment(*until)
+                            engine_log::utc(*until)
                         ),
                     ),
                 ],
             ),
-            Waited::ProviderLimit { account, since, until } => {
+            Waited::ProviderLimit {
+                account,
+                since,
+                until,
+                windows,
+            } => {
+                // default: windows the engine has not read leave the sentence without them.
+                let windows = if windows.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", windows.join(", "))
+                };
                 let why = match until {
                     Some(at) => format!(
-                        "the provider reported a usage limit for {account} until {}",
-                        self.moment(*at)
+                        "the provider reported a usage limit for {account}{windows} until {}",
+                        engine_log::utc(*at)
                     ),
-                    None => format!("the provider reported a usage limit for {account}"),
+                    None => format!("the provider reported a usage limit for {account}{windows}"),
                 };
                 self.text("waited_agents", &[("since", &self.moment(*since)), ("why", &why)])
             }
@@ -1062,6 +1093,7 @@ impl Said<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::works::{Checked, Found, Outage, Service, Until};
 
     #[test]
     fn a_look_says_when_the_write_check_reached_its_limit_even_during_a_round() {
@@ -1207,6 +1239,108 @@ mod tests {
         assert_eq!(
             said.waited(&left, false),
             "the owner to let it go on, as its last 3 returns each asked for no call and left owner_waits, happened undealt with at the same version"
+        );
+    }
+
+    // A wait of the agents' rounds at a usage limit is said with the account, the windows refused, and the reset, as a
+    // time alone since it is to come; an account's own wait says that only the works pinned to it wait. A cause that is
+    // no usage limit, or that a later check found down in place of the round's usage limit, is said as it was found.
+    // Fails where the account, a window, the reset or the pinned works are left out, the reset is given as how long ago
+    // it was, or a usage limit is said where the check found another cause down.
+    #[test]
+    fn a_usage_limit_wait_is_said_with_its_account_its_windows_and_its_reset() {
+        let mut beside = repo_flows::beside();
+        let tool = beside.tools.remove("look").expect("the tool `look` has a file");
+        let bounds = tool.bounds.clone().expect("the file gives bounds");
+        let said = Said {
+            tool: &tool,
+            bounds: &bounds,
+            now: Time(1_800_000_000_000),
+            project: None,
+            host: None,
+            automatic: false,
+            shared: Default::default(),
+        };
+        let outage = Outage {
+            service: Service::Agents,
+            failure: Failure::UsageLimit,
+            why: "You've hit your usage limit".to_string(),
+            work: 7,
+            run: 1,
+            round: 2,
+            since: 1_799_989_200_000,
+            checked: None,
+            until: Until::Checked { at: 1_800_086_400_000 },
+            holds: true,
+            first: None,
+            may_move: false,
+            unchecked: false,
+            account: Some("codex".to_string()),
+            own: true,
+            resets: Some(1_800_086_400_000),
+            windows: vec!["seven_day".to_string()],
+        };
+        assert_eq!(
+            said.waited(&Waited::Agents { outage: outage.clone() }, false),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): the usage limit of account codex \
+             (seven_day) was reached, resetting at 2027-01-16T08:00:00Z; only the works pinned to it wait: You've hit \
+             your usage limit"
+        );
+        let shared = Outage {
+            own: false,
+            resets: None,
+            windows: Vec::new(),
+            ..outage.clone()
+        };
+        assert_eq!(
+            said.waited(&Waited::Agents { outage: shared }, false),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): the usage limit of account codex was \
+             reached: You've hit your usage limit"
+        );
+        let passing = Outage {
+            failure: Failure::Passing,
+            why: "connection reset".to_string(),
+            ..outage.clone()
+        };
+        assert_eq!(
+            said.waited(&Waited::Agents { outage: passing }, false),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): connection reset"
+        );
+        // A check that found another cause down after the round met the usage limit says that cause, and its reason.
+        let overtaken = Outage {
+            checked: Some(Checked {
+                at: 1_799_990_000_000,
+                taken: 2,
+                found: Found::Down {
+                    failure: Failure::Offline,
+                    why: "no network".to_string(),
+                },
+            }),
+            ..outage.clone()
+        };
+        assert_eq!(
+            said.waited(&Waited::Agents { outage: overtaken }, false),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): no network"
+        );
+        let offline = Outage {
+            failure: Failure::Offline,
+            why: "connection refused".to_string(),
+            ..outage.clone()
+        };
+        assert_eq!(
+            said.waited(&Waited::Agents { outage: offline }, false),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): connection refused"
+        );
+        let reported = Waited::ProviderLimit {
+            account: "codex".to_string(),
+            since: 1_799_989_200_000,
+            until: Some(1_800_086_400_000),
+            windows: vec!["five_hour".to_string(), "seven_day".to_string()],
+        };
+        assert_eq!(
+            said.waited(&reported, false),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): the provider reported a usage limit \
+             for codex (five_hour, seven_day) until 2027-01-16T08:00:00Z"
         );
     }
 }

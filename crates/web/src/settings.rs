@@ -512,6 +512,10 @@ pub struct AccountCeiling {
 #[serde(rename_all = "camelCase")]
 pub struct UsageWindow {
     pub name: String,
+    /// When the engine took this window's reading, in milliseconds since 1970: each window keeps what it was last said
+    /// as, so the windows of one account are of different times.
+    #[serde(default)]
+    pub read_at: Option<u64>,
     pub utilization: Option<f64>,
     pub resets: Option<u64>,
     pub allowed: bool,
@@ -841,7 +845,7 @@ pub fn accounts_of(driver: &driver::Driver, now: work::Time) -> Vec<Account> {
                         ceiling: Some(hold.reason),
                     })
                 });
-            let mut seen = usage_of(used);
+            let mut seen = usage_of(used, now);
             for reported in &mut seen.windows {
                 if let Some(access) = used.and_then(|usage| usage.window_access(&reported.name)) {
                     reported.allowed = access.allowed;
@@ -862,6 +866,7 @@ pub fn accounts_of(driver: &driver::Driver, now: work::Time) -> Vec<Account> {
                         let access = reading.provider_access();
                         seen.windows.push(UsageWindow {
                             name: window.to_string(),
+                            read_at: Some(reading.at.0),
                             utilization: Some(reading.used),
                             resets: Some(reading.resets.0),
                             allowed: access.allowed,
@@ -891,23 +896,29 @@ pub fn accounts_of(driver: &driver::Driver, now: work::Time) -> Vec<Account> {
         .collect()
 }
 
-/// What the service last said of an account's usage, as the page is given it; nothing where nothing is known.
-fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
+/// What the service last said of an account's usage, as the page is given it at `now`: each window it named as it was
+/// last said, but for those whose cycle has ended; nothing where nothing is known.
+fn usage_of(usage: Option<&driver::Usage>, now: work::Time) -> AccountUsage {
     // default: an account the service has said nothing of is given with no windows, which the page reads as nothing
     // known.
     let usage = usage.cloned().unwrap_or_default();
-    let (windows, read_at): (&[driver::Window], _) = match &usage.seen {
-        Some((at, said)) if !said.windows().is_empty() => (said.windows(), Some(at.0)),
-        // default: an account the service refused with no window named, or said none of, has none to say, so no reading
-        // to date; `limited` says it is at its limit.
-        _ => (&[], None),
-    };
+    // default: an account the service refused with no window named, or said none of, has none to say, so no reading to
+    // date; `limited` says it is at its limit.
+    let kept: Vec<(work::Time, &driver::Window)> = usage.kept_windows(now).collect();
+    // The reading the account is dated by is the week's, which the page draws; where it has none, the latest.
+    let read_at = kept
+        .iter()
+        .filter(|(_, window)| window.lapses)
+        .map(|(at, _)| at.0)
+        .max()
+        .or_else(|| kept.iter().map(|(at, _)| at.0).max());
     AccountUsage {
         read_at,
-        windows: windows
+        windows: kept
             .iter()
-            .map(|window| UsageWindow {
+            .map(|(at, window)| UsageWindow {
                 name: window.name.clone(),
+                read_at: Some(at.0),
                 utilization: window.utilization,
                 resets: window.resets.map(|at| at.0),
                 allowed: window.allowed,

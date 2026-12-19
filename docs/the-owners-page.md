@@ -179,6 +179,9 @@ and those of its look.
     again after each call under it, at most once in five minutes, and each read that finds the usage moves the time,
     though it finds what the last did. What Claude's stream says again of the same usage moves it too, and tells the
     page at most once in five minutes, so the time shown is at most five minutes older than the engine's latest reading.
+    Claude's stream names one window in an event, so the engine keeps the latest reading of each window by its name, each
+    with its own time, and drops a window once its cycle has ended: an event that names the five-hour window leaves the
+    week as it was last said. On pointing, a window heard before the one the share is dated by says when it was read.
     A row with no reading has no time, and neither has one the service refused naming no window. A read that failed
     leaves the earlier share and its time, and says why in words on the row, as a look at it that failed does. A Codex
     account of an API key has no usage windows, and its row says it reports none; one of a login has them, and is said

@@ -111,6 +111,19 @@ pub struct Outage {
     /// account well.
     #[serde(default)]
     pub unchecked: bool,
+    /// The account the latest round that failed so ran under: whose usage limit it is, where the cause is one.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// Whether it is an account's own wait, which holds the rounds of the items pinned to that account alone.
+    #[serde(default)]
+    pub own: bool,
+    /// When the usage limit resets, as the later of the round that met it and the latest check said, where either
+    /// said so.
+    #[serde(default)]
+    pub resets: Option<u64>,
+    /// The windows of the account's usage that its service refuses calls in, where the engine has read them.
+    #[serde(default)]
+    pub windows: Vec<String>,
 }
 
 /// The latest check of the outside of the agents' rounds in a wait: when, how many were taken in the wait, and what it
@@ -1105,6 +1118,9 @@ pub enum Waited {
         account: String,
         since: u64,
         until: Option<u64>,
+        /// The windows of its usage that the service refuses calls in, where the engine has read them.
+        #[serde(default)]
+        windows: Vec<String>,
     },
     /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
     Stopping { since: u64 },
@@ -4509,6 +4525,8 @@ impl Now {
                     account: account.to_string(),
                     since: since.0,
                     until: limit.resets.map(|at| at.0),
+                    // default: an account the engine has read no refused window of has none to say.
+                    windows: outages.refused.get(account).cloned().unwrap_or_default(),
                 });
             }
             let hold = outages.ceilings.get(account)?;
@@ -7197,6 +7215,8 @@ pub struct Outages {
     pub pinned: BTreeMap<String, Outage>,
     pub ceilings: BTreeMap<String, driver::CeilingHold>,
     pub reported_limits: BTreeMap<String, (work::Time, driver::usage::Limited)>,
+    /// The windows of each account's usage that its service refuses calls in, by the account's name.
+    pub refused: BTreeMap<String, Vec<String>>,
     /// The account in use, whose wait the works of the items pinned to none or to it share.
     pub in_use: Option<String>,
     /// When the engine was asked to stop, where a stop stands; none where none does.
@@ -7207,17 +7227,19 @@ impl Outages {
     /// The waits as the driver works them out, each saying whether it holds its rounds now.
     pub(crate) fn of(at_once: &driver::AtOnce) -> Outages {
         let host = at_once.gate().holds_acts();
+        let of = |outage: &driver::Outage, holds: bool| {
+            let windows = outage.account.as_ref().and_then(|account| at_once.refused.get(account));
+            Outage::of(outage, holds).with_windows(windows)
+        };
         Outages {
-            agents: at_once
-                .agents
-                .as_ref()
-                .map(|outage| Outage::of(outage, outage.holds_now())),
+            agents: at_once.agents.as_ref().map(|outage| of(outage, outage.holds_now())),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
             pinned: (at_once.pinned.iter())
-                .map(|(account, outage)| (account.clone(), Outage::of(outage, outage.holds_now())))
+                .map(|(account, outage)| (account.clone(), of(outage, outage.holds_now())))
                 .collect(),
             ceilings: at_once.ceilings.clone(),
             reported_limits: at_once.reported_limits.clone(),
+            refused: at_once.refused.clone(),
             in_use: at_once.in_use.clone(),
             stopping: at_once.stopping.map(|stop| stop.since.0),
         }
@@ -7294,6 +7316,31 @@ impl Outage {
                 .map(|work| work.0),
             may_move: outage.may_move,
             unchecked: outage.unchecked(),
+            account: outage.account.clone(),
+            own: outage.own,
+            resets: outage.reset().map(|at| at.0),
+            windows: Vec::new(),
+        }
+    }
+
+    /// What is down: as the latest check of the outside found it while the wait holds, or else as the round that met
+    /// it did. The kind of the cause and why. Every place that says the cause says this one.
+    pub fn down(&self) -> (Failure, &str) {
+        match &self.checked {
+            Some(Checked {
+                found: Found::Down { failure, why },
+                ..
+            }) if self.holds => (*failure, why),
+            _ => (self.failure, &self.why),
+        }
+    }
+
+    /// The outage with the windows of its account's usage that the service refuses calls in.
+    pub(crate) fn with_windows(self, windows: Option<&Vec<String>>) -> Outage {
+        Outage {
+            // default: an account the engine has read no refused window of has none to say.
+            windows: windows.cloned().unwrap_or_default(),
+            ..self
         }
     }
 }
@@ -7665,6 +7712,8 @@ pub(crate) mod tests {
             trying: None,
             may_move: false,
             moved: true,
+            account: Some("away".to_string()),
+            own: false,
         };
         assert!(Outage::of(&moved, true).unchecked);
         let checked = driver::Outage {
@@ -11619,6 +11668,7 @@ pub(crate) mod tests {
                 pinned: BTreeMap::new(),
                 ceilings: BTreeMap::new(),
                 reported_limits: BTreeMap::new(),
+                refused: BTreeMap::new(),
                 in_use: None,
                 stopping,
             };
@@ -11696,6 +11746,7 @@ pub(crate) mod tests {
             pinned: BTreeMap::new(),
             ceilings: BTreeMap::new(),
             reported_limits: BTreeMap::new(),
+            refused: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };
@@ -11733,6 +11784,7 @@ pub(crate) mod tests {
             pinned: BTreeMap::new(),
             ceilings: BTreeMap::new(),
             reported_limits: BTreeMap::new(),
+            refused: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };
@@ -11774,6 +11826,7 @@ pub(crate) mod tests {
             pinned: BTreeMap::new(),
             ceilings: BTreeMap::new(),
             reported_limits: BTreeMap::new(),
+            refused: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };
@@ -11843,6 +11896,7 @@ pub(crate) mod tests {
             pinned: BTreeMap::new(),
             ceilings: BTreeMap::new(),
             reported_limits: BTreeMap::new(),
+            refused: BTreeMap::new(),
             in_use: None,
             stopping: None,
         };

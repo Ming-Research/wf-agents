@@ -3,7 +3,7 @@
 //! the rounds of the items pinned to an account at its usage limit, and keeps the rounds of the others going.
 
 use decide::run::Failure;
-use driver::{Asked, Found};
+use driver::{Asked, Found, Said, Window};
 use store::{ItemChange, Pin};
 
 use super::outage::{agents_rounds, fails};
@@ -106,6 +106,83 @@ fn limited() -> (H, ItemNumber) {
     let resets = Time(h.clock + 3 * HOUR);
     fails(&mut h, work, Failure::UsageLimit, Some(resets));
     (h, a)
+}
+
+// The wait of a pinned account says whose it is and that it is the account's own, as the wait of the account in use says
+// its account and that it is not; and the windows the service refuses calls in are given for the account beside the
+// waits, once the engine has heard them. Fails where a wait names no account, or the pinned one is not said to be the
+// account's own, or no window is given.
+#[test]
+fn a_wait_says_whose_usage_limit_it_is_and_the_windows_refused_are_given_for_the_account() {
+    let (mut h, _) = limited();
+    let waits = h.d().pinned_waits();
+    assert_eq!(
+        (waits["first"].account.as_deref(), waits["first"].own),
+        (Some("first"), true)
+    );
+    assert_eq!(
+        waits["first"].reset(),
+        waits["first"].resets,
+        "the reset the round said"
+    );
+    assert!(
+        h.d().at_once().refused.is_empty(),
+        "nothing of the windows is heard yet"
+    );
+    let (_, other) = h.add(new_item("other", &[], "plain"));
+    h.let_on(other);
+    h.ran_under(other, "second");
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, other, Failure::UsageLimit, Some(resets));
+    let shared = h.d().outage().expect("the account in use is at its limit");
+    assert_eq!((shared.account.as_deref(), shared.own), (Some("second"), false));
+    let at = h.now();
+    let week = Window {
+        name: "seven_day".to_string(),
+        utilization: Some(1.0),
+        resets: Some(Time(at.0 + 3 * HOUR)),
+        allowed: false,
+        refused: true,
+        length: None,
+        lapses: true,
+    };
+    h.dm().heard_usage(at, "first", Said::Windows(vec![week]));
+    assert_eq!(h.d().at_once().refused["first"], ["seven_day".to_string()]);
+    assert!(!h.d().at_once().refused.contains_key("second"));
+}
+
+// A service that names one window in each event, as Claude's does, has said both windows by its second event: a ceiling
+// can be set for the window the first event named, and still none for a window it never named. Fails where the ceiling
+// is refused for the window an earlier event named, or accepted for one no event named.
+#[test]
+fn a_ceiling_can_be_set_for_a_window_an_earlier_event_named_after_a_later_event_named_another() {
+    let mut h = H::new();
+    h.add_account("home");
+    let at = h.now();
+    let window = |name: &str, resets: u64| Window {
+        name: name.to_string(),
+        utilization: Some(0.5),
+        resets: Some(Time(at.0 + resets)),
+        allowed: true,
+        refused: false,
+        length: None,
+        lapses: true,
+    };
+    h.dm()
+        .heard_usage(at, "home", Said::Windows(vec![window("seven_day", 72 * HOUR)]));
+    h.dm().heard_usage(
+        Time(at.0 + 1_000),
+        "home",
+        Said::Windows(vec![window("five_hour", 3 * HOUR)]),
+    );
+    let later = Time(at.0 + 2_000);
+    assert!(h.dm().set_usage_ceiling(later, "home", "seven_day", Some(95.0)).is_ok());
+    assert_eq!(
+        h.dm().set_usage_ceiling(later, "home", "monthly", Some(95.0)).err(),
+        Some(Failed::UsageCeiling(
+            "This account has no usage window named monthly.".to_string()
+        ))
+    );
 }
 
 // A pinned account's usage limit is its items' wait alone: the account in use has none, an item pinned to the account

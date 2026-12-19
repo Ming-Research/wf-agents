@@ -672,7 +672,9 @@ function UsedCell({ account: a, now, reported }: { account: Account; now: number
     const share = w.utilization === null ? '' : ` ${shareNumber.format(w.utilization * 100)}%`;
     const resets = w.resets === null ? '' : ` · ${resetsWords(w.resets, now)}`;
     const how = w.refused ? ' · refused' : warned(w) ? ' · warns' : '';
-    return `${w.name}${share}${resets}${how}`;
+    // A window heard before the one the cell is dated by says when, so that no window is taken for as new as the rest.
+    const read = w.readAt != null && a.usage.readAt !== null && w.readAt < a.usage.readAt ? ` · read ${clock(w.readAt)}` : '';
+    return `${w.name}${share}${resets}${how}${read}`;
   });
   const title = [
     ...lines,

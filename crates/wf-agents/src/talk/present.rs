@@ -298,7 +298,20 @@ fn waited(waited: &Waited, fit: Fit) -> String {
                 let first = work_number(first);
                 format!("{first}'s {what} to come back: it is well again, and that {what} goes first")
             }
-            None => format!("the agents' rounds to begin again, as {}", cause(o)),
+            None => {
+                let resets = match (o.resets, down_by_usage_limit(o)) {
+                    (Some(at), true) => format!(", resetting at {}", utc(at)),
+                    _ => String::new(),
+                };
+                // Another cause outside every work holds the rounds of every work, an account's own wait included.
+                // default: a wait that is not an account's own, or whose cause is no usage limit, leaves the clause out.
+                let own = if o.own && down_by_usage_limit(o) {
+                    "; only the works pinned to it wait"
+                } else {
+                    ""
+                };
+                format!("the agents' rounds to begin again, as {}{resets}{own}", cause(o))
+            }
         },
         Waited::UsageCeiling {
             account,
@@ -311,10 +324,23 @@ fn waited(waited: &Waited, fit: Fit) -> String {
             ceiling.window,
             utc(*until)
         ),
-        Waited::ProviderLimit { account, until, .. } => match until {
-            Some(at) => format!("{account}'s provider limit to reset at {}", utc(*at)),
-            None => format!("{account}'s provider to lift its usage limit"),
-        },
+        Waited::ProviderLimit {
+            account,
+            until,
+            windows,
+            ..
+        } => {
+            // default: windows the engine has not read leave the clause without them.
+            let windows = if windows.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", windows.join(", "))
+            };
+            match until {
+                Some(at) => format!("{account}'s provider limit{windows} to reset at {}", utc(*at)),
+                None => format!("{account}'s provider to lift its usage limit{windows}"),
+            }
+        }
         Waited::Stopping { since } => format!(
             "the engine to start again, as it was asked to stop {} ago",
             duration(clock().saturating_sub(*since))
@@ -346,7 +372,7 @@ fn waited(waited: &Waited, fit: Fit) -> String {
 
 /// What a wait every work shares has as its cause, as the latest check of the outside found it or else as the round
 /// that met it did, as a clause.
-fn cause(outage: &Outage) -> &'static str {
+fn cause(outage: &Outage) -> String {
     let failure = match &outage.checked {
         Some(Checked {
             found: Found::Down { failure, .. },
@@ -354,22 +380,48 @@ fn cause(outage: &Outage) -> &'static str {
         }) if outage.holds => Some(*failure),
         _ => None,
     };
-    // default: a failure the check did not find leaves the round's own failure to be said.
-    match failure.unwrap_or(outage.failure) {
-        Failure::UsageLimit => "the account's usage limit was reached",
-        Failure::CannotRun => "the agents' command line cannot run",
-        Failure::Offline => "the network cannot be reached",
-        Failure::Unavailable => "the agents' service is down, overloaded or not answering",
-        _ if failure.is_some() => "the engine's check of the outside failed",
-        _ => "a round failed for a cause every work shares",
+    match outage.down().0 {
+        Failure::UsageLimit => format!("{} was reached", usage_limit(outage)),
+        Failure::CannotRun => "the agents' command line cannot run".to_string(),
+        Failure::Offline => "the network cannot be reached".to_string(),
+        Failure::Unavailable => "the agents' service is down, overloaded or not answering".to_string(),
+        _ if failure.is_some() => "the engine's check of the outside failed".to_string(),
+        _ => "a round failed for a cause every work shares".to_string(),
     }
+}
+
+/// Whose usage limit it is, and in which windows the service refuses calls where the engine has read them, as a noun
+/// phrase: of the account the round that met it ran under, where the wait says it.
+fn usage_limit(outage: &Outage) -> String {
+    match &outage.account {
+        Some(account) => {
+            // default: windows the engine has not read leave the phrase without them.
+            let windows = if outage.windows.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", outage.windows.join(", "))
+            };
+            format!("the usage limit of account {account}{windows}")
+        }
+        None => "the account's usage limit".to_string(),
+    }
+}
+
+/// Whether what holds the rounds, as the latest check found it where it found it down and else as the round met it, is
+/// a usage limit.
+fn down_by_usage_limit(outage: &Outage) -> bool {
+    outage.down().0 == Failure::UsageLimit
 }
 
 /// A wait every work shares, in sentences: what is down and since when; what the engine does next, moving to another
 /// account included where the owner lets it; what the latest check of the outside found, where it found it down; and the
 /// round that met it, with what it said.
 fn outage(outage: &Outage) -> String {
-    let what = capital(cause(outage));
+    let what = capital(&cause(outage));
+    let resets = match (outage.resets, down_by_usage_limit(outage)) {
+        (Some(at), true) => format!(" It resets at {}.", utc(at)),
+        _ => String::new(),
+    };
     let until = match (outage.until, outage.first) {
         // A check that finds the account well ends its usage limit for every work; any other cause lets one round go
         // first.
@@ -424,7 +476,7 @@ fn outage(outage: &Outage) -> String {
         _ => String::new(),
     };
     format!(
-        "{what} since {}. {until}{moves}{checked} Round {} of run {} of {} met it. {}",
+        "{what} since {}.{resets} {until}{moves}{checked} Round {} of run {} of {} met it. {}",
         utc(outage.since),
         outage.round,
         outage.run,
@@ -451,12 +503,12 @@ pub(super) fn shared_wait(o: &Outage, held: Option<&str>, mend: Option<&str>) ->
 /// A wait every work shares that holds nothing any more, in the past: what was down, since when, that the engine's
 /// check found it well where it did, and the round that met it, with what it said.
 fn outage_over(outage: &Outage) -> String {
-    let what = capital(match outage.failure {
-        Failure::UsageLimit => "the account's usage limit was reached",
-        Failure::CannotRun => "the agents' command line could not run",
-        Failure::Offline => "the network could not be reached",
-        Failure::Unavailable => "the agents' service was down, overloaded or not answering",
-        _ => "a round failed for a cause every work shares",
+    let what = capital(&match outage.failure {
+        Failure::UsageLimit => format!("{} was reached", usage_limit(outage)),
+        Failure::CannotRun => "the agents' command line could not run".to_string(),
+        Failure::Offline => "the network could not be reached".to_string(),
+        Failure::Unavailable => "the agents' service was down, overloaded or not answering".to_string(),
+        _ => "a round failed for a cause every work shares".to_string(),
     });
     let well = match outage.until {
         Until::Well { at } => format!(" The engine's check at {} found it well.", utc(at)),
@@ -723,6 +775,10 @@ mod tests {
             first: Some(3),
             may_move: false,
             unchecked: false,
+            account: None,
+            own: false,
+            resets: None,
+            windows: Vec::new(),
         };
         assert_eq!(
             waited(&Waited::Agents { outage: outage.clone() }, Fit::Whole),
@@ -737,6 +793,118 @@ mod tests {
         assert!(
             waited(&Waited::Agents { outage }, Fit::Whole).starts_with("the agents' rounds to begin again, as "),
             "a wait no round goes first in says its cause"
+        );
+    }
+
+    // A usage limit is said as the usage limit of an account, with the windows the service refuses calls in where the
+    // engine read them and when it resets, and, where it is the account's own wait, that only the works pinned to it wait;
+    // one that names no account is said as it was. Fails where the account, the windows, the reset or the pin is left
+    // out, or an account's limit is said as no account's. Microseconds.
+    #[test]
+    fn a_usage_limit_is_said_with_its_account_its_windows_and_its_reset() {
+        let hour = 3_600_000;
+        let limit = |account: Option<&str>, own: bool| Outage {
+            service: web::works::Service::Agents,
+            failure: Failure::UsageLimit,
+            why: "You've hit your limit".to_string(),
+            work: 1,
+            run: 2,
+            round: 1,
+            since: 0,
+            checked: None,
+            until: Until::Checked { at: 30_000 },
+            holds: true,
+            first: None,
+            may_move: false,
+            unchecked: false,
+            account: account.map(str::to_string),
+            own,
+            resets: Some(3 * hour),
+            windows: vec!["seven_day".to_string()],
+        };
+        let own = limit(Some("codex"), true);
+        assert_eq!(
+            waited(&Waited::Agents { outage: own.clone() }, Fit::Whole),
+            "the agents' rounds to begin again, as the usage limit of account codex (seven_day) was reached, \
+             resetting at 1970-01-01 03:00 UTC; only the works pinned to it wait"
+        );
+        let said = shared_wait(&own, None, None);
+        assert!(
+            said.contains(
+                "The usage limit of account codex (seven_day) was reached since 1970-01-01 00:00 UTC. It resets at \
+                 1970-01-01 03:00 UTC."
+            ),
+            "{said}"
+        );
+        let shared = limit(Some("home"), false);
+        assert_eq!(
+            waited(&Waited::Agents { outage: shared }, Fit::Whole),
+            "the agents' rounds to begin again, as the usage limit of account home (seven_day) was reached, resetting \
+             at 1970-01-01 03:00 UTC"
+        );
+        let nameless = Outage {
+            windows: Vec::new(),
+            resets: None,
+            ..limit(None, false)
+        };
+        assert_eq!(
+            waited(&Waited::Agents { outage: nameless }, Fit::Whole),
+            "the agents' rounds to begin again, as the account's usage limit was reached"
+        );
+        let provider = Waited::ProviderLimit {
+            account: "codex".to_string(),
+            since: 0,
+            until: Some(3 * hour),
+            windows: vec!["five_hour".to_string(), "seven_day".to_string()],
+        };
+        assert_eq!(
+            waited(&provider, Fit::Whole),
+            "codex's provider limit (five_hour, seven_day) to reset at 1970-01-01 03:00 UTC"
+        );
+    }
+
+    // A cause outside every work holds the rounds of every work, so an account's own wait with such a cause, or whose
+    // round's usage limit a later check found to be such a cause, is not said to hold the pinned works alone, and the
+    // cause said is the one found. Fails where either says the pin, or the round's usage limit where the check found
+    // the network down. Microseconds.
+    #[test]
+    fn an_account_wait_whose_cause_is_no_usage_limit_is_not_said_to_hold_the_pinned_works_alone() {
+        let wait = |failure: Failure, checked: Option<Checked>| Outage {
+            service: web::works::Service::Agents,
+            failure,
+            why: "You've hit your limit".to_string(),
+            work: 1,
+            run: 2,
+            round: 1,
+            since: 0,
+            checked,
+            until: Until::Checked { at: 30_000 },
+            holds: true,
+            first: None,
+            may_move: false,
+            unchecked: false,
+            account: Some("codex".to_string()),
+            own: true,
+            resets: None,
+            windows: vec!["seven_day".to_string()],
+        };
+        let offline = wait(Failure::Offline, None);
+        assert_eq!(
+            waited(&Waited::Agents { outage: offline }, Fit::Whole),
+            "the agents' rounds to begin again, as the network cannot be reached"
+        );
+        let found = Checked {
+            at: 20_000,
+            taken: 2,
+            found: Found::Down {
+                failure: Failure::Offline,
+                why: "no network".to_string(),
+            },
+        };
+        let overtaken = wait(Failure::UsageLimit, Some(found));
+        assert_eq!(
+            waited(&Waited::Agents { outage: overtaken }, Fit::Whole),
+            "the agents' rounds to begin again, as the network cannot be reached"
         );
     }
 

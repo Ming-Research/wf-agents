@@ -69,7 +69,7 @@ use crate::items_cache::ItemsCache;
 use crate::overseer_messages::OverseerMessages;
 use crate::system::{NightlyReason, NightlyRed, RedCheck, RedTest, RedWorkflow};
 use crate::talks::Talks;
-use crate::works::{Broken, Ends, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
+use crate::works::{Broken, Ends, Failure, Halt, Item, Now, Outage, Outages, QuestionPage, Wait, Waited};
 
 /// The most lines an answer holds; how many more there are is said, and they come at the next request.
 pub const LINES: usize = 20;
@@ -109,11 +109,17 @@ pub enum Line {
         until: u64,
         ceiling: store::CeilingReason,
     },
-    /// Work is waiting for the usage limit reported by this account's provider.
+    /// Work is waiting for this account's usage limit, which its provider reported or a round of the account's own
+    /// wait met: the windows the service refuses calls in, where the engine has read them, and the items whose works
+    /// wait for it, which are no part of what the line is as it stands.
     ProviderLimit {
         account: String,
         since: u64,
         until: Option<u64>,
+        #[serde(default)]
+        windows: Vec<String>,
+        #[serde(default)]
+        items: Vec<u64>,
     },
     /// No agent's round of any work begins: a round failed for a cause every work shares. It is about no work. Where
     /// the cause is the agents' command line, which cannot run until the owner mends it, what the owner does, in the
@@ -646,8 +652,11 @@ impl Line {
             Line::UsageCeiling { ceiling, until, .. } => {
                 hash.text(&ceiling.window).text(&ceiling.percent).num(*until);
             }
-            Line::ProviderLimit { until, .. } => {
+            Line::ProviderLimit { until, windows, .. } => {
                 hash.option_num(*until);
+                for window in windows {
+                    hash.text(window);
+                }
             }
             // A move is told from another between the same accounts by the time it was made, which `since` holds.
             Line::Moved {
@@ -866,6 +875,67 @@ pub(crate) enum Failed {
     Broken(Broken),
 }
 
+/// What works wait for of an account's usage limit: the items of those works and, where a round of the account's own wait
+/// met the limit, since when that wait stands and until when it says.
+#[derive(Default)]
+struct HeldAccount {
+    items: Vec<u64>,
+    own: Option<(u64, Option<u64>)>,
+}
+
+/// The accounts whose usage limit or ceiling works wait for, each with the items of those works and, where a round of
+/// the account's own wait met the limit, since when and until when that wait says. Of each work: its item and what it
+/// does now.
+fn held_accounts<'a>(works: impl Iterator<Item = (u64, &'a Now)>) -> BTreeMap<&'a str, HeldAccount> {
+    let mut held_accounts: BTreeMap<&str, HeldAccount> = BTreeMap::new();
+    for (item, now) in works {
+        let Now::Waits { on, .. } = now else {
+            continue;
+        };
+        for waited in on {
+            let (account, own) = match waited {
+                Waited::UsageCeiling { account, .. } | Waited::ProviderLimit { account, .. } => {
+                    (account.as_str(), None)
+                }
+                Waited::Agents { outage } => match &outage.account {
+                    Some(account) if outage.own && outage.down().0 == Failure::UsageLimit => {
+                        (account.as_str(), Some((outage.since, outage.resets)))
+                    }
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let held = held_accounts.entry(account).or_default();
+            held.own = held.own.or(own);
+            held.items.push(item);
+        }
+    }
+    for held in held_accounts.values_mut() {
+        held.items.sort_unstable();
+        held.items.dedup();
+    }
+    held_accounts
+}
+
+/// The line of what works wait for of an account's usage limit, where one stands: as its provider reported it (since
+/// when and until when), else as a round of the account's own wait met it. None where neither stands, which leaves
+/// the account's ceiling, if it holds one, to be said.
+fn limit_line(
+    account: &str,
+    held: HeldAccount,
+    reported: Option<(u64, Option<u64>)>,
+    windows: Vec<String>,
+) -> Option<Line> {
+    let (since, until) = reported.or(held.own)?;
+    Some(Line::ProviderLimit {
+        account: account.to_string(),
+        since,
+        until,
+        windows,
+        items: held.items,
+    })
+}
+
 /// Gathers every thing for the planner from the items as the page reads them, checked against the driver first, and
 /// from the driver's own lines and records, and from how the items' talks and the overseer's messages stand, at this
 /// time, going by these times. The moves of the agents to another account are read only as far back as the mark gives:
@@ -891,28 +961,16 @@ pub(crate) fn gather(
     let mut owner_since: BTreeMap<u64, Time> = BTreeMap::new();
     let mut ended: BTreeMap<u64, Time> = BTreeMap::new();
     let thing = |line: Line, rank: u8, work: u64| Thing { line, rank, work };
-    let held_accounts: std::collections::BTreeSet<_> = items
-        .iter()
-        .flat_map(|item| match &item.work.now {
-            Now::Waits { on, .. } => on.as_slice(),
-            _ => &[],
-        })
-        .filter_map(|waited| match waited {
-            Waited::UsageCeiling { account, .. } | Waited::ProviderLimit { account, .. } => Some(account.as_str()),
-            _ => None,
-        })
-        .collect();
-    for account in held_accounts {
-        if let Some((since, limit)) = at_once.reported_limits.get(account) {
-            things.push(thing(
-                Line::ProviderLimit {
-                    account: account.to_string(),
-                    since: since.0,
-                    until: limit.resets.map(|at| at.0),
-                },
-                0,
-                0,
-            ));
+    let held_accounts = held_accounts(items.iter().map(|item| (item.number, &item.work.now)));
+    for (account, held) in held_accounts {
+        // default: an account the engine has read no refused window of has none to say, which the line leaves out.
+        let windows = at_once.refused.get(account).cloned().unwrap_or_default();
+        let reported = at_once
+            .reported_limits
+            .get(account)
+            .map(|(since, limit)| (since.0, limit.resets.map(|at| at.0)));
+        if let Some(line) = limit_line(account, held, reported, windows) {
+            things.push(thing(line, 0, 0));
         } else if let Some(hold) = at_once.ceilings.get(account) {
             things.push(thing(
                 Line::UsageCeiling {
@@ -952,7 +1010,8 @@ pub(crate) fn gather(
                 things.push(thing(
                     Line::Agents {
                         since: since.0,
-                        outage: Outage::of(&outage, at_once.gate().holds_agents()),
+                        outage: Outage::of(&outage, at_once.gate().holds_agents())
+                            .with_windows(outage.account.as_ref().and_then(|account| at_once.refused.get(account))),
                         mend,
                     },
                     0,
@@ -2539,6 +2598,10 @@ mod tests {
             first: None,
             may_move: false,
             unchecked: false,
+            account: Some("home".to_string()),
+            own: false,
+            resets: None,
+            windows: Vec::new(),
         }
     }
 
@@ -3144,5 +3207,140 @@ mod tests {
         assert_eq!(first.lines.len(), 1);
         let again = answer(vec![line(2, 360)], Vec::new(), Some(&first.mark), Time(2_000));
         assert!(again.lines.is_empty(), "{:?}", again.lines);
+    }
+
+    /// What a work does now when it waits for the wait of this account, which is `own` where it is the account's own.
+    fn waiting_on(account: &str, own: bool, failure: Failure) -> Now {
+        Now::Waits {
+            at: "write".to_string(),
+            on: vec![Waited::Agents {
+                outage: Outage {
+                    account: Some(account.to_string()),
+                    own,
+                    since: 100,
+                    resets: Some(900),
+                    ..outage(1, "limit", Until::Checked { at: 300 }, failure)
+                },
+            }],
+        }
+    }
+
+    // The works that wait for a pinned account's own usage limit make one line of the account, naming their items and the
+    // time of the wait; the wait of the account in use, which is no account's own, and another cause of an account's own
+    // wait add none. Fails where a pinned account's wait has no line, the account in use has a second one, an account
+    // is given a line for a cause that is not its usage limit, or the items are not named once each in order.
+    #[test]
+    fn the_works_that_wait_for_a_pinned_accounts_limit_make_one_line_of_the_account_naming_their_items() {
+        let (a, b, c, d) = (
+            waiting_on("codex", true, Failure::UsageLimit),
+            waiting_on("codex", true, Failure::UsageLimit),
+            waiting_on("home", false, Failure::UsageLimit),
+            waiting_on("other", true, Failure::Offline),
+        );
+        let mut held = held_accounts([(7, &a), (5, &b), (7, &a), (9, &c), (11, &d)].into_iter());
+        assert_eq!(held.keys().copied().collect::<Vec<_>>(), ["codex"]);
+        let line = limit_line(
+            "codex",
+            held.remove("codex").unwrap(),
+            None,
+            vec!["seven_day".to_string()],
+        );
+        assert_eq!(
+            line,
+            Some(Line::ProviderLimit {
+                account: "codex".to_string(),
+                since: 100,
+                until: Some(900),
+                windows: vec!["seven_day".to_string()],
+                items: vec![5, 7],
+            })
+        );
+    }
+
+    // A pinned account's wait whose round met the usage limit, and which a later check found down by another cause, is no
+    // usage limit of the account: no line of the account stands for it. Fails where the round's own kind of cause is
+    // taken for the cause that stands.
+    #[test]
+    fn a_pinned_accounts_wait_that_a_check_found_down_by_another_cause_makes_no_line_of_its_limit() {
+        let mut overtaken = waiting_on("codex", true, Failure::UsageLimit);
+        let Now::Waits { on, .. } = &mut overtaken else {
+            unreachable!("waiting_on makes a wait");
+        };
+        let Waited::Agents { outage } = &mut on[0] else {
+            unreachable!("waiting_on makes the agents' wait");
+        };
+        outage.checked = Some(Checked {
+            at: 400,
+            taken: 2,
+            found: Found::Down {
+                failure: Failure::Offline,
+                why: "no network".to_string(),
+            },
+        });
+        assert!(held_accounts([(7, &overtaken)].into_iter()).is_empty());
+        let standing = waiting_on("codex", true, Failure::UsageLimit);
+        assert_eq!(held_accounts([(7, &standing)].into_iter()).len(), 1);
+    }
+
+    // No work waiting for an account's limit makes no line of it: where no work is held, where the works have gone on to
+    // a round or have ended, and where a work waits for no limit of an account. Fails where an account is kept in the
+    // count by a work that no longer waits for it.
+    #[test]
+    fn no_work_waiting_for_a_pinned_accounts_limit_makes_no_line_of_it() {
+        assert!(held_accounts(std::iter::empty()).is_empty());
+        let round = Now::Round {
+            cell: "write".to_string(),
+            run: 1,
+            round: 1,
+            since: 100,
+            at: None,
+            queued_for: None,
+        };
+        let merged = Now::Merged { time: Some(100) };
+        let waits_for_nothing = Now::Waits {
+            at: "write".to_string(),
+            on: vec![Waited::Slot {}],
+        };
+        let waiting = waiting_on("codex", true, Failure::UsageLimit);
+        let held = held_accounts([(3, &round), (4, &merged), (5, &waits_for_nothing)].into_iter());
+        assert!(held.is_empty(), "{:?}", held.keys().collect::<Vec<_>>());
+        let held = held_accounts([(3, &round), (5, &waiting), (4, &merged)].into_iter());
+        assert_eq!(held["codex"].items, [5], "only the work that waits is named");
+    }
+
+    // The line of an account's usage limit is the account's whichever way the limit is known, and what the architect acts
+    // on in it is when the limit resets and which windows are refused, never which works wait for it: a work that comes to
+    // wait for the account, or stops waiting, is no news to a mark that saw the line. Fails where the key differs by the
+    // source of the limit, or the fingerprint moves with the items.
+    #[test]
+    fn the_line_of_an_accounts_limit_has_the_accounts_key_and_a_fingerprint_that_the_items_do_not_move() {
+        let held = |items: &[u64], own| HeldAccount {
+            items: items.to_vec(),
+            own,
+        };
+        let own = |items: &[u64], windows: &[&str]| {
+            let windows = windows.iter().map(|w| w.to_string()).collect();
+            limit_line("codex", held(items, Some((100, Some(900)))), None, windows).expect("a line stands")
+        };
+        let reported = limit_line("codex", held(&[5], None), Some((40, Some(900))), Vec::new()).expect("a line stands");
+        assert_eq!(
+            own(&[5], &[]).key(),
+            reported.key(),
+            "the account's key whichever way the limit is known"
+        );
+        assert_eq!(
+            own(&[5], &["seven_day"]).fingerprint(),
+            own(&[5, 7, 9], &["seven_day"]).fingerprint()
+        );
+        assert_ne!(
+            own(&[5], &["seven_day"]).fingerprint(),
+            own(&[5], &["five_hour"]).fingerprint()
+        );
+        assert_ne!(
+            own(&[5], &[]).key(),
+            limit_line("home", held(&[5], None), Some((40, None)), Vec::new())
+                .unwrap()
+                .key()
+        );
     }
 }

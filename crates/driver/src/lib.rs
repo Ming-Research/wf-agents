@@ -1098,6 +1098,8 @@ pub struct AtOnce {
     pub ceilings: BTreeMap<String, CeilingHold>,
     /// Usage restrictions reported directly by the providers, with when they were reported.
     pub reported_limits: BTreeMap<String, (Time, usage::Limited)>,
+    /// The windows each account's service refuses calls in, by the account's name, for the accounts that have one.
+    pub refused: BTreeMap<String, Vec<String>>,
     /// The account in use, whose wait the works of the items pinned to none, and of those pinned to it, share.
     pub in_use: Option<String>,
     /// The works whose round under way takes a slot.
@@ -4464,11 +4466,7 @@ impl Driver {
                 "The ceiling must be between 0% and 100%.".to_string(),
             ));
         }
-        let reported = self
-            .usage
-            .of(account)
-            .and_then(|usage| usage.seen.as_ref())
-            .is_some_and(|(_, said)| said.windows().iter().any(|seen| seen.name == window));
+        let reported = self.usage.of(account).is_some_and(|usage| usage.names_window(window));
         if !reported && !self.ceilings.contains(account, window) {
             return Err(Failed::UsageCeiling(format!(
                 "This account has no usage window named {window}."
@@ -7407,6 +7405,14 @@ impl Driver {
                 .usage
                 .each()
                 .filter_map(|(name, _)| Some((name.to_string(), self.provider_hold(name, self.ceilings.time())?)))
+                .collect(),
+            refused: self
+                .usage
+                .each()
+                .filter_map(|(name, usage)| {
+                    let windows = usage.refused_windows(self.ceilings.time());
+                    (!windows.is_empty()).then(|| (name.to_string(), windows))
+                })
                 .collect(),
             in_use: self.accounts.in_use().map(str::to_string),
             taking: self.taking(),

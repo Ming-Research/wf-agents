@@ -110,6 +110,9 @@ impl Said {
 pub struct Usage {
     /// What the service last said of it, and when; none where it never said anything.
     pub seen: Option<(Time, Said)>,
+    /// The latest reading of each window the service named, by its name, with when it was heard: an event names one
+    /// window, so the event last heard says nothing of the others, and each keeps what it was last said as.
+    windows: BTreeMap<String, (Time, Window)>,
     /// Whether a look under the account is under way.
     pub looking: bool,
     /// When the latest look under the account ended, whatever it found.
@@ -155,6 +158,44 @@ struct Restriction<'a> {
 }
 
 impl Usage {
+    /// Keeps the windows of what the service said at this time, each in place of what was last said of the window of its
+    /// name unless that was said later.
+    fn keep_windows(&mut self, at: Time, said: &Said) {
+        for window in said.windows() {
+            match self.windows.get(&window.name) {
+                Some((kept, _)) if *kept > at => {}
+                _ => {
+                    self.windows.insert(window.name.clone(), (at, window.clone()));
+                }
+            }
+        }
+    }
+
+    /// The windows the service named, each as last said and when, but for those whose cycle has ended by `now`: what
+    /// was used in it is no reading of the next. A window that says no reset is kept.
+    pub fn kept_windows(&self, now: Time) -> impl Iterator<Item = (Time, &Window)> {
+        (self.windows.values())
+            .filter(move |(_, window)| window.resets.is_none_or(|resets| resets > now))
+            .map(|(at, window)| (*at, window))
+    }
+
+    /// Whether the service has named a window of this name, in whichever cycle.
+    pub fn names_window(&self, name: &str) -> bool {
+        self.windows.contains_key(name)
+    }
+
+    /// The windows the service refuses the account's calls in at `now`, by name: those whose reset is still to come or
+    /// not said, in the order of their names.
+    pub fn refused_windows(&self, now: Time) -> Vec<String> {
+        let mut names: Vec<String> = (self.restrictions())
+            .filter(|limit| limit.resets.is_none_or(|at| at > now))
+            .filter_map(|limit| limit.window.map(str::to_string))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     /// When the account's usage was last heard of, by a call that said it, a look that ended or a read that did.
     fn last(&self) -> Option<Time> {
         let seen = self.seen.as_ref().map(|(at, _)| *at);
@@ -557,10 +598,17 @@ impl Usages {
         if said.windows().is_empty() && usage.seen.as_ref().is_some_and(|(_, was)| !was.windows().is_empty()) {
             return false;
         }
-        let differs = usage.seen.as_ref().map(|(_, was)| was) != Some(&said);
+        // An event names one window, so it is news where a window of it is not as it was kept, or where its refusal of
+        // the whole account is not as the last said it; the windows it does not name are not said to have changed.
+        let differs = said
+            .windows()
+            .iter()
+            .any(|window| usage.windows.get(&window.name).map(|(_, kept)| kept) != Some(window))
+            || said.refusal() != usage.seen.as_ref().and_then(|(_, was)| was.refusal());
         let told_long_ago = usage
             .told
             .is_none_or(|told| now.0.saturating_sub(told.0) > LOOK_AFTER_MS);
+        usage.keep_windows(now, &said);
         usage.seen = Some((now, said));
         let changed = differs || told_long_ago;
         if changed {
@@ -611,6 +659,7 @@ impl Usages {
         match read {
             Some(Ok(said)) => {
                 if usage.seen.as_ref().is_none_or(|(at, _)| *at <= now) {
+                    usage.keep_windows(now, &said);
                     usage.seen = Some((now, said));
                 }
                 usage.not_read = None;
@@ -639,6 +688,7 @@ impl Usages {
         usage.looking = false;
         usage.looked = Some(now);
         if let Some(said) = said {
+            usage.keep_windows(now, &said);
             usage.seen = Some((now, said));
             usage.told = Some(now);
         }
@@ -1249,5 +1299,69 @@ mod tests {
             "within the spacing since a read told the pages"
         );
         assert!(usages.heard(&accounts, Time(9_000_001 + LOOK_AFTER_MS), "work", week(0.05, true)));
+    }
+
+    // Microseconds, nothing run: an event that names one window, as Claude's stream gives them, leaves the windows heard
+    // before as they were, each with the time it was heard at, and the windows whose cycle has ended by now are not
+    // given. Fails where a later event wipes the earlier windows (the week is gone once a five-hour event follows it), where
+    // an older event replaces a newer one, or where an ended window is given as a reading.
+    #[test]
+    fn an_event_that_names_one_window_leaves_the_windows_heard_before_as_they_were() {
+        let accounts = accounts(&["work"]);
+        let mut usages = Usages::default();
+        let five = named("five_hour", "allowed", Some(8_000_000));
+        assert!(usages.heard(&accounts, Time(1_000), "work", week(0.95, true)));
+        assert!(usages.heard(&accounts, Time(2_000), "work", Said::Windows(vec![five.clone()])));
+        let usage = usages.of("work").unwrap();
+        let kept: Vec<_> = (usage.kept_windows(Time(3_000)))
+            .map(|(at, window)| (at, window.name.as_str(), window.utilization))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (Time(2_000), "five_hour", Some(0.5)),
+                (Time(1_000), "seven_day", Some(0.95))
+            ]
+        );
+        assert!(
+            usage.names_window("seven_day"),
+            "the week is still named after the later event"
+        );
+        let later: Vec<_> = usage
+            .kept_windows(Time(8_500_000))
+            .map(|(_, w)| w.name.as_str())
+            .collect();
+        assert_eq!(later, ["seven_day"], "the five-hour window's cycle has ended");
+        // The same window said again within the spacing is no news, and moves only its own time.
+        assert!(!usages.heard(&accounts, Time(3_000), "work", Said::Windows(vec![five])));
+        // An event older than the latest heard is ignored.
+        assert!(!usages.heard(&accounts, Time(1_500), "work", week(0.1, true)));
+        // A read takes the windows it says as a hearing does.
+        assert!(usages.read(&accounts, Time(4_000), "work", Some(Ok(week(0.96, true)))));
+        let usage = usages.of("work").unwrap();
+        let week_kept: Vec<_> = usage
+            .kept_windows(Time(5_000))
+            .filter(|(_, window)| window.lapses)
+            .map(|(at, window)| (at, window.utilization))
+            .collect();
+        assert_eq!(week_kept, [(Time(4_000), Some(0.96))]);
+    }
+
+    // Microseconds, nothing run: the windows the service refuses calls in are named, those whose reset is still to come
+    // or not said, and none where no window is refused. Fails where an allowed window is named, or one whose reset has
+    // passed.
+    #[test]
+    fn the_windows_the_service_refuses_calls_in_are_named_until_their_reset() {
+        let usage = heard_at(
+            100,
+            vec![
+                named("seven_day", "rejected", Some(10_000)),
+                named("five_hour", "allowed", Some(8_000)),
+            ],
+        );
+        assert_eq!(usage.refused_windows(Time(200)), ["seven_day".to_string()]);
+        assert!(usage.refused_windows(Time(10_000)).is_empty(), "its reset has come");
+        let allowed = heard_at(100, vec![named("seven_day", "allowed", Some(10_000))]);
+        assert!(allowed.refused_windows(Time(200)).is_empty());
     }
 }

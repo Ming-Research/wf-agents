@@ -917,6 +917,10 @@ mod tests {
             first: None,
             may_move: false,
             unchecked: false,
+            account: None,
+            own: false,
+            resets: None,
+            windows: Vec::new(),
         });
         let said = list(&waiting, &Listing::default(), 0);
         let first = said.lines().next().unwrap_or_default();
@@ -959,6 +963,10 @@ mod tests {
             first: None,
             may_move: true,
             unchecked: false,
+            account: None,
+            own: false,
+            resets: None,
+            windows: Vec::new(),
         });
         let moves = "The engine also checks the other accounts and moves every work to the first one it finds well.";
         let said = list(&waiting, &Listing::default(), 0);

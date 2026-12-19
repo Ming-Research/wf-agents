@@ -532,6 +532,29 @@ describe("the Settings view's accounts", () => {
     expect(cell(rows[3], 3).title).toBe(`The latest look under it failed: ${why}`);
   });
 
+  // Each window keeps what it was last said as, so the windows of one account are of different times: on pointing, a
+  // window heard before the one the cell is dated by says when. Fails where an older window is given as new as the rest,
+  // or the one the cell is dated by is given a time of its own.
+  it('says on pointing when a window was read where it is older than the reading the cell is dated by', async () => {
+    const s = settingsSource();
+    const base = fixtureAccounts();
+    const heard = Date.UTC(2026, 10, 19, 11, 57);
+    const usage: AccountUsage = {
+      ...quiet,
+      readAt: heard,
+      windows: [
+        week({ name: 'five_hour', utilization: 0.3, lapses: false, readAt: heard - 2 * HOUR }),
+        week({ readAt: heard }),
+      ],
+    };
+    s.accounts = { ...base, accounts: [{ ...base.accounts[0], usage }, ...base.accounts.slice(1)] };
+    const page = draw(s.source);
+    await settle();
+    const lines = cell(accountRows(page)[0], 3).title.split('\n');
+    expect(lines[0]).toMatch(/^five_hour 30% · resets .* · read \d\d-\d\d \d\d:\d\d$/);
+    expect(lines[1]).toMatch(/^seven_day 50% · resets [^·]*$/);
+  });
+
   it('says of an account of a login that it is one and what it costs, and gives the command to sign it in again where its look found the program could not run', async () => {
     const s = settingsSource();
     const command = 'mkdir -p /data/logins/{name} && CODEX_HOME=/data/logins/{name} codex login';

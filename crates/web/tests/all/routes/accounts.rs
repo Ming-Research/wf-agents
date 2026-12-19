@@ -787,11 +787,24 @@ async fn no_account_is_added_or_taken_while_what_keeps_the_tokens_refuses_one() 
     assert_eq!(get_json(&router, PATH).await["inUse"], Value::Null);
 }
 
-/// The usage of the account of this name as the page lists it.
+/// The usage of the account of this name as the page lists it, each window without the time it was read at, which
+/// [`windows_read_at`] gives.
 fn usage_of(page: &Value, name: &str) -> Value {
     let accounts = page["accounts"].as_array().expect("the accounts");
     let account = accounts.iter().find(|a| a["name"] == name).expect("the account");
-    account["usage"].clone()
+    let mut usage = account["usage"].clone();
+    for window in usage["windows"].as_array_mut().expect("the windows") {
+        window.as_object_mut().expect("a window").remove("readAt");
+    }
+    usage
+}
+
+/// The time each window of the account of this name was read at, as the page lists them.
+fn windows_read_at(page: &Value, name: &str) -> Vec<Value> {
+    let accounts = page["accounts"].as_array().expect("the accounts");
+    let account = accounts.iter().find(|a| a["name"] == name).expect("the account");
+    let windows = account["usage"]["windows"].as_array().expect("the windows");
+    windows.iter().map(|window| window["readAt"].clone()).collect()
 }
 
 /// The week's window as the page is given it.
@@ -858,6 +871,8 @@ async fn each_account_shows_the_services_latest_word_on_its_usage_and_an_opening
         );
     }
     assert_eq!(read_at(&page, "spent"), Value::Null, "no window named, so none read");
+    // Each window is given with its own time, which for the account's one window is the account's.
+    assert_eq!(windows_read_at(&page, "work"), [read_at(&page, "work")]);
     // What says an account is at its limit is one answer: the week it names, or the refusal of the whole account, until
     // when it resets; none for an account the service lets run.
     let limited = |name: &str| {

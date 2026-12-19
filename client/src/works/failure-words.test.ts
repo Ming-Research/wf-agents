@@ -118,4 +118,44 @@ describe('the words of a round that failed and of the waits that follow', () => 
     const agents = (failure: Outage['failure']): Waited => ({ kind: 'agents', outage: outage({ failure }) });
     expect(waitedWords(agents('offline'))).toBe("the agents' rounds to begin again, as the network cannot be reached");
   });
+  // A usage limit says whose it is, in which windows the service refuses calls where the engine read them, and when it
+  // resets; a work waiting for an account's own limit says that only the works pinned to it wait. A limit that names no
+  // account is said as before. Fails where the account, the windows, the reset or the pin is left out.
+  it("says whose usage limit a wait is, its windows and its reset, and that an account's own wait holds the pinned works alone", () => {
+    const limit = outage({ account: 'mbbill-codex', windows: ['seven_day'], resets: 1_797_000_000_000, own: true });
+    expect(outageWords(limit)).toMatch(
+      /^The usage limit of account mbbill-codex \(seven_day\) was reached since [^.]*\. It resets at [^.]*\. No agent's round begins until the limit resets\.$/,
+    );
+    expect(waitedWords({ kind: 'agents', outage: limit })).toMatch(
+      /^the agents' rounds to begin again, as the usage limit of account mbbill-codex \(seven_day\) was reached, resetting at [^;]*; only the works pinned to it wait$/,
+    );
+    const shared = outage({ account: 'mbbill', resets: null });
+    expect(waitedWords({ kind: 'agents', outage: shared })).toBe(
+      "the agents' rounds to begin again, as the usage limit of account mbbill was reached",
+    );
+    expect(waitedWords({ kind: 'agents', outage: outage({}) })).toBe(
+      "the agents' rounds to begin again, as the account's usage limit was reached",
+    );
+    expect(waitedWords({ kind: 'providerLimit', account: 'a', since: 0, until: null, windows: ['five_hour'] })).toBe(
+      "a's provider to lift its usage limit (five_hour)",
+    );
+  });
+
+  // A cause outside every work holds the rounds of every work, an account's own wait included, so an own wait whose
+  // cause is no usage limit, or whose round's usage limit a later check found to be such a cause, does not say that only
+  // the pinned works wait. Fails where the pin is said of the network being down.
+  it("does not say that an account's own wait holds the pinned works alone where its cause is no usage limit", () => {
+    const offline = outage({ failure: 'offline', account: 'mbbill-codex', own: true });
+    expect(waitedWords({ kind: 'agents', outage: offline })).toBe(
+      "the agents' rounds to begin again, as the network cannot be reached",
+    );
+    const overtaken = outage({
+      account: 'mbbill-codex',
+      own: true,
+      checked: { at: 1, taken: 2, found: { kind: 'down', failure: 'offline', why: 'no network' } },
+    });
+    expect(waitedWords({ kind: 'agents', outage: overtaken })).toBe(
+      "the agents' rounds to begin again, as the network cannot be reached",
+    );
+  });
 });

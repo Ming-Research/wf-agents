@@ -172,6 +172,14 @@ export interface Outage {
   /// Whether what holds the rounds is the usage limit of the account left, the account now in use not having been checked:
   /// the check is due at once, and every work goes on once it finds the account well.
   unchecked: boolean;
+  /// The account the latest round that failed so ran under: whose usage limit it is, where the cause is one.
+  account?: string | null;
+  /// Whether it is an account's own wait, which holds the rounds of the items pinned to that account alone.
+  own?: boolean;
+  /// When the usage limit resets, as the round that met it or the latest check said, where either did.
+  resets?: number | null;
+  /// The windows of the account's usage that its service refuses calls in, where the engine has read them.
+  windows?: string[];
 }
 
 /// Who can make a precondition hold: the owner, a source outside the work (such as the items it depends on, as they
@@ -219,7 +227,7 @@ export type Waited =
   /// The wait every work shares: the cell's agent's round does not begin until it is over.
   | { kind: 'agents'; outage: Outage }
   | { kind: 'usageCeiling'; account: string; ceiling: UsageCeilingReason; since: number; until: number }
-  | { kind: 'providerLimit'; account: string; since: number; until: number | null }
+  | { kind: 'providerLimit'; account: string; since: number; until: number | null; windows?: string[] }
   /// The engine was asked to stop at this time, and no new agent round begins until it has started again.
   | { kind: 'stopping'; since: number }
   /// The owner's answer to the latest version of this question, which the cell asked and waits for.

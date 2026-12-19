@@ -278,7 +278,10 @@ starts:
   `N:no-account` takes the pin away. Every round, keep-warm ping and fork of the item's work then runs under that
   account, with the program it belongs to and the model that program's table gives the item's level. The engine never
   moves such a work to another account: where the account is at its usage limit the item's work waits for it, and the
-  works of other items go on. An account an unended item is pinned to is not removed. An item taken off its account,
+  works of other items go on. The work's wait names the account, the windows its service refuses calls in where the
+  engine has read them, and when the limit resets, and `wf-agents wait` has one line for the account that names the items
+  waiting for it, so that whoever plans the work sees whether to pin them to another account or to wait for the reset.
+  An account an unended item is pinned to is not removed. An item taken off its account,
   or put on another, goes on at once under the one it then runs under, and is not held for the limit of the account it
   left.
 - `wf-agents change N:hold-before-merge` makes the work stop at the check before its merge, after everything before it

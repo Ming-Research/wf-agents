@@ -65,6 +65,9 @@ fn attention(answer: &Attention, now: u64) -> String {
     lines.join("\n")
 }
 
+/// How many of the items that wait for an account's usage limit a line of `wait` names.
+const WAITING_ITEMS: usize = 8;
+
 /// One thing for the planner: the item and its work, what it does, and since when.
 pub(super) fn heed(line: &Line, now: u64) -> String {
     let (of, said) = match line {
@@ -81,14 +84,45 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 utc(*until)
             );
         }
-        Line::ProviderLimit { account, until, .. } => {
-            return match until {
-                Some(at) => format!(
-                    "The provider reported a usage limit for {account}. New rounds wait until {}.",
-                    utc(*at)
-                ),
-                None => format!("New rounds wait for the provider to lift {account}'s usage limit."),
+        Line::ProviderLimit {
+            account,
+            until,
+            windows,
+            items,
+            ..
+        } => {
+            // default: windows the engine has not read leave the sentence without them.
+            let windows = if windows.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", windows.join(", "))
             };
+            let limit = format!("The usage limit of account {account}{windows} was reached.");
+            let waiting = match until {
+                Some(at) => format!("New rounds of the works waiting for it begin after {}.", utc(*at)),
+                None => "New rounds of the works waiting for it begin once the provider lifts it.".to_string(),
+            };
+            let works = if items.is_empty() {
+                String::new()
+            } else {
+                let shown: Vec<String> = items
+                    .iter()
+                    .take(WAITING_ITEMS)
+                    .map(|item| item_number(*item))
+                    .collect();
+                let more = items.len().saturating_sub(WAITING_ITEMS);
+                let more = if more == 0 {
+                    String::new()
+                } else {
+                    format!(" and {more} more")
+                };
+                format!(
+                    " Items waiting for it: {}{more}. Where an item is pinned to it, pinning it to another account lets \
+                     its work go on at once.",
+                    shown.join(", ")
+                )
+            };
+            return format!("{limit} {waiting}{works}");
         }
         Line::MainRed {
             since,
@@ -722,6 +756,10 @@ mod tests {
             first: None,
             may_move: false,
             unchecked: false,
+            account: None,
+            own: false,
+            resets: None,
+            windows: Vec::new(),
         };
         let line = Line::Agents {
             since: hour,
@@ -762,6 +800,10 @@ mod tests {
                 first: None,
                 may_move: false,
                 unchecked: false,
+                account: None,
+                own: false,
+                resets: None,
+                windows: Vec::new(),
             };
             heed(
                 &Line::Agents {
@@ -1007,6 +1049,37 @@ mod tests {
                 "The main branch of Firn-wf is red: `tools::a` fails on its head abc, for 2h 00m. No work waits for \
                  it. Also, the nightly workflow nightly.yml failed on commit 0123456789ab"
             ),
+            "{said}"
+        );
+    }
+
+    // An account's usage limit is said with its windows where the engine read them, when it resets where that was said,
+    // and the items whose works wait for it, at most the first few by number with how many more. Fails where the account,
+    // the windows, the reset or the items are left out, or more items than the bound are named.
+    #[test]
+    fn wait_says_an_accounts_usage_limit_with_its_windows_its_reset_and_the_items_waiting_for_it() {
+        let hour = 3_600_000;
+        let limit = |until, windows: &[&str], items: Vec<u64>| Line::ProviderLimit {
+            account: "codex".to_string(),
+            since: 0,
+            until,
+            windows: windows.iter().map(|window| window.to_string()).collect(),
+            items,
+        };
+        assert_eq!(
+            heed(&limit(Some(3 * hour), &["seven_day"], vec![766, 1372]), hour),
+            "The usage limit of account codex (seven_day) was reached. New rounds of the works waiting for it begin after \
+             1970-01-01 03:00 UTC. Items waiting for it: #766, #1372. Where an item is pinned to it, pinning it to \
+             another account lets its work go on at once."
+        );
+        assert_eq!(
+            heed(&limit(None, &[], Vec::new()), hour),
+            "The usage limit of account codex was reached. New rounds of the works waiting for it begin once the \
+             provider lifts it."
+        );
+        let said = heed(&limit(None, &[], (1..=10).collect()), hour);
+        assert!(
+            said.contains("Items waiting for it: #1, #2, #3, #4, #5, #6, #7, #8 and 2 more."),
             "{said}"
         );
     }
@@ -1473,6 +1546,10 @@ mod tests {
             first: None,
             may_move: false,
             unchecked: false,
+            account: None,
+            own: false,
+            resets: None,
+            windows: Vec::new(),
         };
         let line = Line::Agents {
             since: hour,

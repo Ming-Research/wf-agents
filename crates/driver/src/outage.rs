@@ -185,6 +185,11 @@ pub struct Outage {
     /// record says of its reset is then no basis, and the account in use is checked at once. The agents' wait alone has
     /// it.
     pub moved: bool,
+    /// The account the latest round that failed so ran under: whose usage limit it is where the cause is one.
+    pub account: Option<String>,
+    /// Whether it is an account's own wait ([`outage_under`]): the rounds of the items pinned to the account alone are
+    /// held by it, and the others go on.
+    pub own: bool,
 }
 
 /// The usage limit of an account, while it stands: since the first round under the account that met it after the last
@@ -1175,6 +1180,8 @@ fn outage_in<'a>(
         moved: service == Service::Agents
             && latest.failure == Failure::UsageLimit
             && latest.round.account.as_deref() != in_use,
+        account: latest.round.account.clone(),
+        own,
     })
 }
 
@@ -1647,6 +1654,8 @@ mod tests {
             trying: None,
             may_move: false,
             moved: false,
+            account: Some("home".to_string()),
+            own: false,
         }
     }
 
@@ -2520,6 +2529,8 @@ mod tests {
             moved: service == Service::Agents
                 && latest.failure == Failure::UsageLimit
                 && latest.round.account.as_deref() != in_use,
+            account: latest.round.account.clone(),
+            own: false,
         })
     }
 

@@ -492,6 +492,18 @@ export function failureWords(failure: Failure): string {
   }
 }
 
+/// A list of window names as a parenthesis after a name, none where the engine has read none.
+const windowsWords = (windows: string[] | undefined): string => (windows === undefined || windows.length === 0 ? '' : ` (${windows.join(', ')})`);
+
+/// The cause of a wait every work shares as a clause: the kind of cause, and, for a usage limit that names its account,
+/// whose it is and in which windows the service refuses calls where the engine has read them.
+export function outageCauseWords(outage: Outage, failure: Failure): string {
+  if (failure === 'usageLimit' && outage.account != null) {
+    return `the usage limit of account ${outage.account}${windowsWords(outage.windows)} was reached`;
+  }
+  return failureWords(failure);
+}
+
 /// What is down in a wait every work shares: as the latest check of the outside found it while the wait holds, or else
 /// as the round that met it did.
 export function outageDown(outage: Outage): { failure: Failure; why: string } {
@@ -530,17 +542,18 @@ export function outageWords(outage: Outage): string | null {
   if (!outage.holds) return null;
   if (outage.first != null) {
     const what = outage.service === 'host' ? 'act' : 'round';
-    return `${capital(failureWords(outage.failure))} since ${clock(outage.since)}. It is well again: ${workName(outage.first)}'s ${what} goes first, and the rest begin once it comes back.`;
+    return `${capital(outageCauseWords(outage, outage.failure))} since ${clock(outage.since)}. It is well again: ${workName(outage.first)}'s ${what} goes first, and the rest begin once it comes back.`;
   }
   if (outage.unchecked) {
-    return `${capital(failureWords(outage.failure))} since ${clock(outage.since)}, under the account before the one now in use. The engine checks the account now in use at once, and every work goes on once it is well.`;
+    return `${capital(outageCauseWords(outage, outage.failure))} since ${clock(outage.since)}, under the account before the one now in use. The engine checks the account now in use at once, and every work goes on once it is well.`;
   }
   const found = outage.checked?.found;
   const down = outageDown(outage);
   // The check's time, without its day where that is the day the wait began.
   const at = (ms: number) => (dayOf(ms) === dayOf(outage.since) ? minuteOf(ms) : clock(ms));
   const why = outage.checked && found?.kind === 'down' ? ` At ${at(outage.checked.at)} the check found: ${sentence(found.why)}` : '';
-  return `${capital(failureWords(down.failure))} since ${clock(outage.since)}.${why} ${heldWords(outage.service, down.failure, outage.mayMove)}`;
+  const resets = down.failure === 'usageLimit' && outage.resets != null ? ` It resets at ${clock(outage.resets)}.` : '';
+  return `${capital(outageCauseWords(outage, down.failure))} since ${clock(outage.since)}.${resets}${why} ${heldWords(outage.service, down.failure, outage.mayMove)}`;
 }
 
 /// The engine's wait before a tool's call, which the host could not carry out for now, is asked for again, said as the
@@ -586,12 +599,18 @@ export function waitedWords(waited: Waited): string {
         const what = outage.service === 'host' ? 'act' : 'round';
         return `${workName(outage.first)}'s ${what} to come back: it is well again, and that ${what} goes first`;
       }
-      return `the agents' rounds to begin again, as ${failureWords(outageDown(outage).failure)}`;
+      const failure = outageDown(outage).failure;
+      const resets = failure === 'usageLimit' && outage.resets != null ? `, resetting at ${clock(outage.resets)}` : '';
+      // Another cause outside every work holds the rounds of every work, an account's own wait included.
+      const own = outage.own === true && failure === 'usageLimit' ? '; only the works pinned to it wait' : '';
+      return `the agents' rounds to begin again, as ${outageCauseWords(outage, failure)}${resets}${own}`;
     }
     case 'usageCeiling':
       return `${waited.account}'s ${waited.ceiling.percent}% ${usageWindowName(waited.ceiling.window)} ceiling to reset at ${clock(waited.until)}`;
     case 'providerLimit':
-      return waited.until === null ? `${waited.account}'s provider to lift its usage limit` : `${waited.account}'s provider limit to reset at ${clock(waited.until)}`;
+      return waited.until === null
+        ? `${waited.account}'s provider to lift its usage limit${windowsWords(waited.windows)}`
+        : `${waited.account}'s provider limit${windowsWords(waited.windows)} to reset at ${clock(waited.until)}`;
     case 'stopping':
       return `the engine to start again, as it was asked to stop at ${clock(waited.since)}`;
     case 'answer':

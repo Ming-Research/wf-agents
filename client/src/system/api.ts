@@ -808,6 +808,8 @@ export interface AccountUsage {
 /// window an unused quota is lost at, the account's week.
 export interface UsageWindow {
   name: string;
+  /// When the engine took this window's reading: each window keeps what it was last said as.
+  readAt?: number | null;
   utilization: number | null;
   resets: number | null;
   allowed: boolean;
