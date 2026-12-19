@@ -7,6 +7,7 @@ use store::WorkNumber;
 
 use super::*;
 
+mod advance;
 mod follow;
 mod local_host;
 mod short;
@@ -156,12 +157,137 @@ pub(crate) fn write_ignored(dir: &Path, file: &str, text: &str) {
     std::fs::write(dir.join(file), text).unwrap();
 }
 
+/// What the checkout in `dir` holds, written out for a test to compare before and after a call that must leave it as it
+/// was: every reference, `HEAD`, the entries of the index, and each file outside `.git` with its bytes, the ignored
+/// files among them.
+pub(crate) fn checkout_state(dir: &Path) -> String {
+    fn files(root: &Path, at: &Path, out: &mut Vec<String>) {
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(at)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        paths.sort();
+        for path in paths {
+            if path == root.join(".git") {
+                continue;
+            }
+            if path.is_dir() {
+                files(root, &path, out);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                let name = path.strip_prefix(root).unwrap().display().to_string();
+                out.push(format!("{name}: {}", String::from_utf8_lossy(&bytes)));
+            }
+        }
+    }
+    let mut held = Vec::new();
+    files(dir, dir, &mut held);
+    format!(
+        "{}\nHEAD {}\n{}\n{}",
+        run(dir, &["for-each-ref", "--format=%(refname) %(objectname)"]),
+        run(dir, &["rev-parse", "HEAD"]),
+        run(dir, &["ls-files", "--stage"]),
+        held.join("\n")
+    )
+}
+
+/// Every branch of the repository in `dir` but `main`, each with the commit it is at.
+pub(crate) fn other_branches(dir: &Path) -> String {
+    run(
+        dir,
+        &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"],
+    )
+    .lines()
+    .filter(|line| !line.starts_with("refs/heads/main "))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// Makes the submodule `lib` in the checkout `dir`: a repository of its own with two commits, standing at the first,
+/// that main records as a link to that commit, as `git submodule add` does, made without a clone, which Git's default
+/// settings refuse from a path. The submodule's commits are made by one start of `git fast-import`, which writes the
+/// files of neither; one forced checkout of the first writes its file.
+fn make_submodule(dir: &Path) {
+    let lib = dir.join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    run(&lib, &["init", "-q", "-b", "main"]);
+    let stream = commit_command(
+        "main",
+        1_700_000_000,
+        "Write x.txt",
+        None,
+        &file_command("x.txt", "One.\n"),
+    ) + &commit_command(
+        "main",
+        1_700_000_001,
+        "Write y.txt",
+        None,
+        &file_command("y.txt", "Two.\n"),
+    );
+    fast_import(&lib, &stream);
+    let first = run(&lib, &["rev-parse", "main~1"]);
+    run(&lib, &["checkout", "-q", "-f", &first]);
+    run(
+        dir,
+        &["update-index", "--add", "--cacheinfo", &format!("160000,{first},lib")],
+    );
+    run(dir, &["commit", "-q", "-m", "Record the submodule"]);
+}
+
+/// The commands of `git fast-import` that make one commit on the branch `refs/heads/{branch}` by the tests' identity at
+/// `seconds` since 1970, on `from` where it is given and on the branch's tip otherwise, with these file `changes`.
+pub(crate) fn commit_command(branch: &str, seconds: u64, message: &str, from: Option<&str>, changes: &str) -> String {
+    let from = from.map(|from| format!("from {from}\n")).unwrap_or_default();
+    format!(
+        "commit refs/heads/{branch}\ncommitter Tester <tester@example.com> {seconds} +0000\ndata {}\n{message}\n{from}{changes}\n",
+        message.len()
+    )
+}
+
+/// The command of `git fast-import` that writes the file at `path` with this text.
+pub(crate) fn file_command(path: &str, text: &str) -> String {
+    format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len())
+}
+
+/// A commit on the tip of `main` that makes these file `changes` (commands of `git fast-import`), as the branch
+/// `refs/heads/{branch}`, made without touching the checkout, its index or any branch but that one. Gives the commit.
+pub(crate) fn commit_with(dir: &Path, branch: &str, changes: &str) -> String {
+    let stream = commit_command(branch, 1_700_000_000, "Target", Some("refs/heads/main^0"), changes);
+    fast_import(dir, &stream);
+    run(dir, &["rev-parse", &format!("refs/heads/{branch}")])
+}
+
+/// Runs `git fast-import` in the repository at `dir` on this stream of commands, which must pass.
+pub(crate) fn fast_import(dir: &Path, stream: &str) {
+    use std::io::Write;
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("git runs");
+    child
+        .stdin
+        .take()
+        .expect("git fast-import takes input")
+        .write_all(stream.as_bytes())
+        .expect("the stream is written");
+    let output = child.wait_with_output().expect("git fast-import ends");
+    assert!(
+        output.status.success(),
+        "git fast-import: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// Adds one commit to `main` of the repository for each of `commits`, in order, in one start of `git fast-import`, so
 /// that a history of many commits costs one start of git where [`commit`] costs several for each. Each commit is at
 /// its time in seconds since 1970, and writes its path with its text, or removes the path where its text is none. The
 /// first is made on the tip of `main`, which must hold a commit. Gives the ids of the commits it made, oldest first.
 pub(crate) fn history(dir: &Path, commits: &[(u64, &str, Option<&str>)]) -> Vec<String> {
-    use std::io::Write;
     let mut stream = String::new();
     for (index, (seconds, path, text)) in commits.iter().enumerate() {
         let who = format!("Tester <tester@example.com> {seconds} +0000");
@@ -178,27 +304,7 @@ pub(crate) fn history(dir: &Path, commits: &[(u64, &str, Option<&str>)]) -> Vec<
             None => stream += &format!("D {path}\n"),
         }
     }
-    let mut child = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["fast-import", "--quiet"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("git runs");
-    child
-        .stdin
-        .take()
-        .expect("git fast-import takes input")
-        .write_all(stream.as_bytes())
-        .expect("the history is written");
-    let output = child.wait_with_output().expect("git fast-import ends");
-    assert!(
-        output.status.success(),
-        "git fast-import: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    fast_import(dir, &stream);
     let made = run(dir, &["rev-list", "--reverse", "--first-parent", "refs/heads/main"]);
     let made: Vec<String> = made.lines().map(str::to_string).collect();
     made[made.len() - commits.len()..].to_vec()
@@ -273,6 +379,19 @@ impl Repo {
     /// that cannot make one fails the test that asks for it, and does not skip it.
     pub(crate) fn initialized(check: &str, kind: &str, init: &[&str]) -> Repo {
         Repo::made_by(check, kind, "", init, |_| ())
+    }
+
+    /// A new repository whose check is this command and whose main records the submodule `lib` ([`make_submodule`]), a
+    /// copy of one made once. Gives it, the submodule's first commit, where the checkout holds it, and its second.
+    pub(crate) fn with_a_submodule(check: &str) -> (Repo, String, String) {
+        let repo = Repo::made_once(check, "submodule", "", |made| make_submodule(&made.join("repo")));
+        let ids = run(&repo.project.repo.join("lib"), &["rev-parse", "HEAD", "main"]);
+        let mut ids = ids.lines().map(str::to_string);
+        let (first, second) = (
+            ids.next().expect("the first commit"),
+            ids.next().expect("the second commit"),
+        );
+        (repo, first, second)
     }
 
     /// A repository and its data directory, whose check is this command, copied from the one made once for its

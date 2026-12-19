@@ -8,7 +8,7 @@ use tokio::sync::{Notify, watch};
 
 use super::*;
 use crate::branch::Looking;
-use crate::git::tests::{Repo, commit, run, write_ignored};
+use crate::git::tests::{Repo, checkout_state, commit, other_branches, run, write_ignored};
 use crate::host::fake::{Asked, Fake};
 use crate::host::{Local, LotEntry, Pushed, Verdict};
 
@@ -807,6 +807,136 @@ async fn the_local_host_leaves_a_whole_lot_unmerged_if_it_would_overwrite_an_ign
             "{failed}"
         );
     }
+}
+
+/// A lot of two works landed by the local host in `repo`, once `before_landing` has been run in the repository's directory
+/// with the lot's commits made: the repository, main before, the lot's commits, what each work's merge gave and what the
+/// checkout held just before the landing. No branch but main is moved by it.
+async fn lot_in(
+    repo: Repo,
+    before_landing: impl FnOnce(&std::path::Path),
+) -> (
+    Repo,
+    String,
+    [String; 2],
+    [Result<Option<String>, NotMerged>; 2],
+    String,
+) {
+    let works = [(1, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
+    let (list, places, main) = started(&repo, &works).await;
+    let host = repo.local();
+    let c1 = local_commit_to_land(&repo, &host, &branch_of(&places[0], list[0]), &main).await;
+    let c2 = local_commit_to_land(&repo, &host, &branch_of(&places[1], list[1]), &c1).await;
+    let dir = &repo.project.repo;
+    before_landing(dir);
+    let (before, others) = (checkout_state(dir), other_branches(dir));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (mut s1, mut s2) = (Stop::never(), Stop::never());
+    let (one, two) = tokio::join!(
+        merged(&host, &places[0], (&lots, &list, list[0]), &c1, &repository, &mut s1),
+        merged(&host, &places[1], (&lots, &list, list[1]), &c2, &repository, &mut s2),
+    );
+    assert_eq!(other_branches(dir), others, "no branch but main is moved");
+    (repo, main, [c1, c2], [one, two], before)
+}
+
+/// A lot of two works landed by the local host, in a repository whose setting `config` is set and where a file the owner
+/// ignores is at `ignored`, as [`lot_in`] gives it.
+async fn lot_landed(
+    config: (&str, &str),
+    ignored: Option<&str>,
+) -> (
+    Repo,
+    String,
+    [String; 2],
+    [Result<Option<String>, NotMerged>; 2],
+    String,
+) {
+    lot_in(Repo::new("true"), |dir| {
+        run(dir, &["config", config.0, config.1]);
+        if let Some(file) = ignored {
+            write_ignored(dir, file, "Mine.\n");
+        }
+    })
+    .await
+}
+
+/// A lot landed by the local host where the repository's setting `key` is `value`: it lands as its last commit, main
+/// moving to it as it is, which `merge --ff-only` does not under `-s subtree` or `-s ours`.
+async fn lot_lands_as_its_last_commit_under(key: &str, value: &str) {
+    let (repo, _, [c1, c2], results, _) = lot_landed((key, value), None).await;
+    let dir = &repo.project.repo;
+    assert_eq!(
+        results.map(|result| result.ok().flatten()),
+        [Some(c1), Some(c2.clone())],
+        "{key}={value}"
+    );
+    assert_eq!(run(dir, &["rev-parse", "main"]), c2, "{key}={value}");
+    assert_eq!(run(dir, &["rev-parse", "HEAD"]), c2, "{key}={value}");
+    assert_eq!(std::fs::read_to_string(dir.join("two.txt")).unwrap(), "Two.\n");
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+}
+
+// Each fails where main is at another commit than the lot's last.
+#[tokio::test]
+async fn with_the_local_host_a_lot_lands_as_its_last_commit_under_a_subtree_option_of_the_main_branch() {
+    lot_lands_as_its_last_commit_under("branch.main.mergeOptions", "-s subtree").await;
+}
+
+#[tokio::test]
+async fn with_the_local_host_a_lot_lands_as_its_last_commit_under_a_subtree_two_head_strategy() {
+    lot_lands_as_its_last_commit_under("pull.twohead", "subtree").await;
+}
+
+#[tokio::test]
+async fn with_the_local_host_a_lot_lands_as_its_last_commit_under_an_ours_option_of_the_main_branch() {
+    lot_lands_as_its_last_commit_under("branch.main.mergeOptions", "-s ours").await;
+}
+
+/// A lot landed where the repository's setting `key` is `value` and an ignored file is in the way of its last commit: no
+/// commit of the lot lands, and the file stays.
+async fn lot_stays_unmerged_under(key: &str, value: &str) {
+    let (repo, main, _, results, before) = lot_landed((key, value), Some("two.txt")).await;
+    let dir = &repo.project.repo;
+    for result in results {
+        let Err(NotMerged::Failed(failed)) = result else {
+            panic!("neither work lands: {key}={value}: {result:?}");
+        };
+        assert!(
+            failed.why.contains("two.txt") && failed.why.contains("untracked"),
+            "{key}={value}: {failed}"
+        );
+    }
+    assert_eq!(checkout_state(dir), before, "{key}={value}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("two.txt")).unwrap(),
+        "Mine.\n",
+        "{key}={value}"
+    );
+    assert_eq!(run(dir, &["rev-parse", "main"]), main, "{key}={value}");
+    assert!(
+        !dir.join("one.txt").exists(),
+        "no part of the lot landed: {key}={value}"
+    );
+}
+
+// An ignored file in the way of any commit of the lot leaves the whole lot unmerged whatever strategy the repository's
+// settings name. Each fails where the file is overwritten, which `-s subtree` does under `merge --ff-only`.
+#[tokio::test]
+async fn with_the_local_host_an_ignored_file_leaves_a_lot_unmerged_under_a_subtree_option_of_the_main_branch() {
+    lot_stays_unmerged_under("branch.main.mergeOptions", "-s subtree").await;
+}
+
+#[tokio::test]
+async fn with_the_local_host_an_ignored_file_leaves_a_lot_unmerged_under_a_subtree_two_head_strategy() {
+    lot_stays_unmerged_under("pull.twohead", "subtree").await;
+}
+
+// `-s ours` makes Git merge, with the tree of main, where the lot's last commit adds a file an ignored file is in the way
+// of: main moves to that merge and the lot's changes are lost with no file touched. Fails where main moves.
+#[tokio::test]
+async fn with_the_local_host_an_ignored_file_leaves_a_lot_unmerged_under_an_ours_option_of_the_main_branch() {
+    lot_stays_unmerged_under("branch.main.mergeOptions", "-s ours").await;
 }
 
 /// Checks the two works of a lot together, in the order of the list, with the host: what each check gave.

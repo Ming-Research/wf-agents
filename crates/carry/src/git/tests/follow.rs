@@ -1,7 +1,7 @@
 //! The local main branch following the main the host fetched ([`follow_main`]): moved forward where it can be moved
 //! without losing anything, and left, with the reason, where it cannot.
 
-use super::{Repo, commit, run, write_ignored};
+use super::{Repo, checkout_state, commit, commit_with, file_command, run, write_ignored};
 use crate::git::{Followed, follow_main};
 
 /// A repository whose main is checked out, with a commit of `weather.txt` on another branch `fetched` that is main's
@@ -141,4 +141,288 @@ async fn a_merge_under_way_in_a_clean_checkout_keeps_its_main_and_its_files() {
     assert!(why.contains("a merge is under way"), "{why}");
     assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
     assert!(!dir.join("weather.txt").exists());
+}
+
+/// The follow of a fetched head in a repository whose setting `key` is `value`, which names a strategy that Git does not
+/// fast-forward under (`subtree` or `ours`, which `builtin/merge.c` marks `NO_FAST_FORWARD`), for the main branch or as
+/// the default of a merge of two heads: main follows to that very commit, with no merge made and no other branch moved.
+async fn follows_with_no_merge_under(key: &str, value: &str) {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+    run(dir, &["config", key, value]);
+    let configured = run(dir, &["config", "--list", "--show-origin"]);
+    let others = run(
+        dir,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/heads/fetched",
+        ],
+    );
+
+    assert_eq!(
+        follow_main(&repo.project, &head).await,
+        Ok(Followed::Moved),
+        "{key}={value}"
+    );
+
+    assert_eq!(run(dir, &["config", "--list", "--show-origin"]), configured);
+
+    assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), head, "{key}={value}");
+    assert_eq!(run(dir, &["rev-parse", "HEAD"]), head, "{key}={value}");
+    assert_eq!(run(dir, &["status", "--porcelain"]), "", "{key}={value}");
+    assert_eq!(
+        run(
+            dir,
+            &[
+                "for-each-ref",
+                "--format=%(refname) %(objectname)",
+                "refs/heads/fetched"
+            ]
+        ),
+        others
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("weather.txt")).unwrap(), "Sunny.\n");
+}
+
+// Main follows the fetched head to that very commit whatever strategy the repository's settings name: `merge --ff-only`
+// makes a merge commit of a head under `-s subtree` or `-s ours`. Each fails where main is left at a commit that is not
+// the fetched head.
+#[tokio::test]
+async fn a_subtree_option_of_the_main_branch_makes_the_follow_no_merge() {
+    follows_with_no_merge_under("branch.main.mergeOptions", "-s subtree").await;
+}
+
+#[tokio::test]
+async fn a_subtree_two_head_strategy_makes_the_follow_no_merge() {
+    follows_with_no_merge_under("pull.twohead", "subtree").await;
+}
+
+#[tokio::test]
+async fn an_ours_option_of_the_main_branch_makes_the_follow_no_merge() {
+    follows_with_no_merge_under("branch.main.mergeOptions", "-s ours").await;
+}
+
+/// The follow of a fetched head in a repository whose setting `key` is `value`, where an ignored file is in the way of
+/// the head: it stays, with main and the checkout as they were.
+async fn follow_keeps_an_ignored_file_under(key: &str, value: &str) {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+    let was = run(dir, &["rev-parse", "refs/heads/main"]);
+    run(dir, &["config", key, value]);
+    let configured = run(dir, &["config", "--list", "--show-origin"]);
+    write_ignored(dir, "weather.txt", "Mine.\n");
+    let before = checkout_state(dir);
+
+    let result = follow_main(&repo.project, &head).await;
+
+    assert_eq!(checkout_state(dir), before, "{key}={value}");
+
+    assert_eq!(run(dir, &["config", "--list", "--show-origin"]), configured);
+
+    assert_eq!(
+        std::fs::read_to_string(dir.join("weather.txt")).unwrap(),
+        "Mine.\n",
+        "{key}={value}"
+    );
+    assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was, "{key}={value}");
+    assert_eq!(run(dir, &["rev-parse", "HEAD"]), was, "{key}={value}");
+    let Ok(Followed::Left(why)) = result else {
+        panic!("the checkout and main are left: {result:?}");
+    };
+    assert!(why.contains("weather.txt"), "{why}");
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+// An ignored file in the way of the fetched head stays whatever strategy the repository's settings name: `merge --ff-only
+// --no-overwrite-ignore` under `-s subtree` makes a merge that overwrites it. Each fails where the file is overwritten
+// or main moves.
+#[tokio::test]
+async fn a_subtree_option_of_the_main_branch_keeps_an_ignored_file_in_the_way_of_the_follow() {
+    follow_keeps_an_ignored_file_under("branch.main.mergeOptions", "-s subtree").await;
+}
+
+#[tokio::test]
+async fn a_subtree_two_head_strategy_keeps_an_ignored_file_in_the_way_of_the_follow() {
+    follow_keeps_an_ignored_file_under("pull.twohead", "subtree").await;
+}
+
+// `-s ours` makes Git merge, with the tree of main, where the fetched head holds a file an ignored file is in the way
+// of: main moves to that merge and the fetched head's change is lost with no file touched. Fails where main moves.
+#[tokio::test]
+async fn an_ours_option_of_the_main_branch_keeps_an_ignored_file_in_the_way_of_the_follow() {
+    follow_keeps_an_ignored_file_under("branch.main.mergeOptions", "-s ours").await;
+}
+
+/// A repository whose main records a submodule and whose branch `fetched` holds main and one commit more, with the
+/// submodule's second commit and the fetched head. The branch `main` is checked out.
+fn submodule_behind() -> (Repo, String, String) {
+    let (repo, _, second) = Repo::with_a_submodule("true");
+    let head = commit_with(&repo.project.repo, "fetched", &file_command("weather.txt", "Sunny.\n"));
+    (repo, second, head)
+}
+
+// What the index records for a submodule differently from `HEAD` is a change the owner staged, and stops the follow with
+// it left as it is, as any staged change does. Fails where only the submodule's own state is looked at, or a staged link
+// is ignored with it.
+#[tokio::test]
+async fn a_staged_submodule_record_stops_the_follow() {
+    let (repo, second, head) = submodule_behind();
+    let dir = &repo.project.repo;
+    let was = run(dir, &["rev-parse", "refs/heads/main"]);
+    run(&dir.join("lib"), &["checkout", "-q", &second]);
+    run(dir, &["add", "lib"]);
+    assert!(run(dir, &["status", "--porcelain", "--untracked-files=no"]).starts_with('M'));
+
+    let result = follow_main(&repo.project, &head).await;
+
+    let Ok(Followed::Left(why)) = result else {
+        panic!("a staged change is left: {result:?}");
+    };
+    assert!(
+        why.contains("changes that are not committed") && why.contains("lib"),
+        "{why}"
+    );
+    assert_eq!(run(dir, &["rev-parse", "refs/heads/main"]), was);
+    assert!(!dir.join("weather.txt").exists());
+}
+
+// Two checks of one moved main in turn leave nothing behind and the second finds main at the head: the scratch of the
+// move is taken away once the move landed.
+#[tokio::test]
+async fn a_follow_that_landed_leaves_no_scratch_and_no_reservation() {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+
+    assert_eq!(follow_main(&repo.project, &head).await, Ok(Followed::Moved));
+
+    assert!(!dir.join(".git/wf-agents-advance").exists());
+    assert!(!dir.join(".git/index.lock").exists());
+    assert!(!dir.join(".git/index.wf-agents-pending").exists());
+    assert_eq!(follow_main(&repo.project, &head).await, Ok(Followed::Same));
+}
+
+// A follow whose write leaves a tracked file that differs from the fetched head is stopped where the engine cannot tell
+// what it did: it says `Stopped`, naming the file that differs and the reservation of the checkout's index, and leaves
+// main, the reservation and the checkout as the write left them, for the owner to look at. Fails where such a stop is
+// taken for a refusal (`Left`, which says the checkout is as it was), or for a move (`Moved`).
+#[tokio::test]
+async fn a_follow_whose_write_leaves_a_file_that_differs_is_stopped_and_keeps_what_it_holds() {
+    let mut repo = Repo::new("true");
+    repo.project.allowed_config.push("filter.*".into());
+    let dir = repo.project.repo.clone();
+    run(&dir, &["switch", "-q", "-c", "fetched"]);
+    let head = commit(&dir, "incoming.slow", "From fetched.\n");
+    run(&dir, &["switch", "-q", "main"]);
+    let was = run(&dir, &["rev-parse", "refs/heads/main"]);
+    std::fs::write(dir.join(".git/info/attributes"), "*.slow filter=slow\n").unwrap();
+    let smudge = format!("echo changed >> '{}'; cat", dir.join("greeting.txt").display());
+    run(&dir, &["config", "filter.slow.smudge", &smudge]);
+
+    let result = follow_main(&repo.project, &head).await;
+
+    let Ok(Followed::Stopped(why)) = result else {
+        panic!("a write whose files cannot be confirmed is a stop: {result:?}");
+    };
+    let lock = dir.join(".git/index.lock");
+    assert!(
+        why.contains("the files differ from the commit after the write"),
+        "{why}"
+    );
+    assert!(why.contains("M greeting.txt"), "{why}");
+    assert!(why.contains(&lock.display().to_string()), "{why}");
+    assert_eq!(run(&dir, &["rev-parse", "refs/heads/main"]), was);
+    assert!(lock.exists(), "the reservation is left for the owner");
+}
+
+// A reservation of the checkout's index that is there, which another git command holds or one that stopped left, is left
+// as it is: the follow says it is there, moves nothing and leaves nothing of its own. Fails where the reservation is
+// taken over, replaced or taken away.
+#[tokio::test]
+async fn an_index_reservation_that_is_there_is_named_and_left_as_it_is() {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+    let lock = dir.join(".git/index.lock");
+    std::fs::write(&lock, "Held by another git command.\n").unwrap();
+    let was = checkout_state(dir);
+
+    let result = follow_main(&repo.project, &head).await;
+
+    let Ok(Followed::Left(why)) = result else {
+        panic!("a held index is left: {result:?}");
+    };
+    assert!(why.contains(&lock.display().to_string()), "{why}");
+    assert_eq!(
+        std::fs::read_to_string(&lock).unwrap(),
+        "Held by another git command.\n"
+    );
+    assert_eq!(checkout_state(dir), was);
+    assert!(!dir.join(".git/wf-agents-advance").exists());
+    assert!(!dir.join(".git/index.wf-agents-pending").exists());
+}
+
+// A directory of the name the engine prepares a move in that the engine did not make is not taken away and not used:
+// the follow says it is there and moves nothing. Fails where it is taken away, which loses what the owner kept there.
+#[tokio::test]
+async fn a_directory_the_engine_did_not_make_where_a_move_is_prepared_is_left_and_named() {
+    let (repo, head) = behind();
+    let dir = &repo.project.repo;
+    let theirs = dir.join(".git/wf-agents-advance");
+    std::fs::create_dir(&theirs).unwrap();
+    std::fs::write(theirs.join("mine"), "The owner's.\n").unwrap();
+    let was = checkout_state(dir);
+
+    let result = follow_main(&repo.project, &head).await;
+
+    let Ok(Followed::Left(why)) = result else {
+        panic!("a directory that is not the engine's is left: {result:?}");
+    };
+    assert!(why.contains("wf-agents-advance"), "{why}");
+    assert_eq!(std::fs::read_to_string(theirs.join("mine")).unwrap(), "The owner's.\n");
+    assert_eq!(checkout_state(dir), was);
+}
+
+// What a stopped follow left, the reservation of the index and the files its write made, is put right by the owner as the
+// words it said ask, and the next follow goes on from there: it moves main to the fetched head and leaves none of the
+// stopped update behind. Fails where the engine keeps refusing for what the owner has taken away, or leaves the
+// directory or the unfinished index of the update it settled.
+#[tokio::test]
+async fn a_follow_goes_on_once_the_owner_has_put_right_what_a_stopped_follow_left() {
+    let mut repo = Repo::new("true");
+    repo.project.allowed_config.push("filter.*".into());
+    let dir = repo.project.repo.clone();
+    run(&dir, &["switch", "-q", "-c", "fetched"]);
+    let head = commit(&dir, "incoming.slow", "From fetched.\n");
+    run(&dir, &["switch", "-q", "main"]);
+    let was = run(&dir, &["rev-parse", "refs/heads/main"]);
+    std::fs::write(dir.join(".git/info/attributes"), "*.slow filter=slow\n").unwrap();
+    let smudge = format!("echo changed >> '{}'; cat", dir.join("greeting.txt").display());
+    run(&dir, &["config", "filter.slow.smudge", &smudge]);
+    let stopped = follow_main(&repo.project, &head).await;
+    assert!(matches!(stopped, Ok(Followed::Stopped(_))), "{stopped:?}");
+    assert_eq!(run(&dir, &["rev-parse", "refs/heads/main"]), was);
+
+    std::fs::remove_file(dir.join(".git/index.lock")).unwrap();
+    std::fs::remove_file(dir.join("incoming.slow")).unwrap();
+    run(&dir, &["checkout", "-q", "--", "greeting.txt"]);
+    run(&dir, &["config", "--unset", "filter.slow.smudge"]);
+    std::fs::remove_file(dir.join(".git/info/attributes")).unwrap();
+    assert_eq!(run(&dir, &["status", "--porcelain"]), "");
+
+    assert_eq!(follow_main(&repo.project, &head).await, Ok(Followed::Moved));
+
+    assert_eq!(run(&dir, &["rev-parse", "refs/heads/main"]), head);
+    assert_eq!(run(&dir, &["status", "--porcelain"]), "");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("incoming.slow")).unwrap(),
+        "From fetched.\n"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("greeting.txt")).unwrap(), "Hello.\n");
+    for entry in std::fs::read_dir(dir.join(".git")).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("index.") && !name.starts_with("wf-agents"),
+            "the update left {name}"
+        );
+    }
 }

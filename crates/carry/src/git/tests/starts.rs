@@ -360,7 +360,9 @@ async fn the_look_at_whether_a_branch_merges() {
 }
 
 /// The merge of a checked work into main by the local host, with the look at who the commits it brings are by, and the
-/// read of main's head after it.
+/// read of main's head after it. Reads besides the move of main ([`MOVE_OF_MAIN`]): the checkout's configuration (2),
+/// its branch, its status and its merge state (3) and main's head (1) before it; the first parent of the commit to land
+/// (1) and who the commits are by (1); main's head after it (1): 9.
 #[tokio::test]
 async fn the_merge_on_the_local_host() {
     let repo = Repo::new("true");
@@ -383,7 +385,61 @@ async fn the_merge_on_the_local_host() {
     )
     .await;
     merged.expect("the work merges");
-    made(&starts, &[("git read", 9), ("git change", 1)]);
+    made(&starts, &move_of_main_with(9));
+}
+
+// The move of main by the update that holds the index and the branch, as every move of a checked-out main is made.
+// Reads: where the index and the common directory are (2); the checkout's configuration (1); its branch, its status and
+// its merge state (3); main's head (1); that the commit holds it (1); the private repository's configuration (1); then,
+// with the index and the branch held, the same guard again (1 and 3), the branch's head, the reference it leads to and
+// the shared index in one start (1), the head and the files after the write (2): 16. Changes: the private repository,
+// the move of its head to the commit the files are at, the held change of the branch, and the write of the owner's
+// files: 4. No look at the files Git ignores, and no merge, and no listing of the checkout's untracked files.
+const MOVE_OF_MAIN: [(&str, usize); 2] = [("git read", 16), ("git change", 4)];
+
+/// Adds `reads` to the starts a move of main makes.
+fn move_of_main_with(reads: usize) -> [(&'static str, usize); 2] {
+    [
+        ("git read", MOVE_OF_MAIN[0].1 + reads),
+        ("git change", MOVE_OF_MAIN[1].1),
+    ]
+}
+
+// The main a GitHub fetch brought, followed by the local main that a directory holds: the branches of the repository and
+// the commits it holds are read first (2), then the move of main.
+#[tokio::test]
+async fn the_follow_of_a_fetched_main_a_directory_holds() {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    run(dir, &["switch", "-q", "-c", "fetched"]);
+    let head = commit(dir, "weather.txt", "Sunny.\n");
+    run(dir, &["switch", "-q", "main"]);
+    let (followed, starts) = counted(&repo, git::follow_main(&repo.project, &head)).await;
+    assert_eq!(followed, Ok(git::Followed::Moved));
+    made(&starts, &move_of_main_with(2));
+}
+
+// The lot the local host lands by one move of main to its last commit: main's head and where the lot's first commit stands
+// against it are read first (2), then the move of main.
+#[tokio::test]
+async fn the_landing_of_a_lot_on_the_local_host() {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main")
+        .await
+        .expect("the work starts");
+    let head = commit(&place.dir, "farewell.txt", "Bye.\n");
+    let checked = landing(&repo).await;
+    let ready = crate::host::Ready {
+        checked,
+        head,
+        reference: place.reference(),
+        pull: None,
+    };
+    let host = repo.local();
+    let (landed, starts) = counted(&repo, Host::land(&host, std::slice::from_ref(&ready))).await;
+    assert_eq!(landed.expect("the lot lands"), crate::host::Pushed::Landed);
+    made(&starts, &move_of_main_with(2));
 }
 
 /// The starts of the unchecked merge of a work on the local host, in a repository that `before` has made what the case

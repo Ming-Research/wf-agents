@@ -287,8 +287,12 @@ impl Host for Local {
                 self.project.main
             )));
         }
-        git::fast_forward_main(repo, &last.checked).await?;
-        Ok(Pushed::Landed)
+        match git::advance_main(&self.project, repo, &now, &last.checked).await {
+            Ok(()) => Ok(Pushed::Landed),
+            Err(git::Unmoved::Refused(why)) => Ok(Pushed::Refused(why)),
+            // The update left what the owner is to look at, which is said whole and is not made again by a retry.
+            Err(git::Unmoved::Uncertain(why)) => Err(Failed::refused(why)),
+        }
     }
 
     async fn settle(

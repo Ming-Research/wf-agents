@@ -1,7 +1,8 @@
 //! A local merge with no check. Git makes the merge commit in a repository of its own, away from the owner's checkout,
 //! under the settings and rule files the checkout gives a merge ([`inputs`]); only the objects the merge made are given
 //! to the project's repository. The commit is then put into the checkout by one update that holds the index and the
-//! branch and keeps every ignored file ([`landing`]).
+//! branch and keeps every ignored file ([`landing`]). The same update moves a checked-out main forward to a commit that
+//! is made already ([`advance`]), for every move the engine makes of it.
 //!
 //! The repository the merge is made in reads the project's objects through an alternate and writes its own. It has no
 //! system or global configuration and no setting the checkout did not lend it: a worktree of the project's repository
@@ -12,11 +13,11 @@ use std::path::{Path, PathBuf};
 use flow::agents::fill;
 
 use super::{
-    Git, LIMIT, NotMerged, Place, Project, Whose, With, bytes_with, checking, command, git, git_with,
-    guarded_main_checkout, not_by, refused_not_by, said,
+    Git, LIMIT, NotMerged, Place, Project, Whose, With, bytes_with, checking, command, configuration_dirs,
+    fit_checkout, git, git_with, guarded_main_checkout, not_by, refused, refused_not_by, said,
 };
 use inputs::{Lent, Rules};
-use landing::Stopped;
+use scratch::Kind;
 
 mod inputs;
 mod landing;
@@ -26,7 +27,12 @@ mod scratch;
 mod tests;
 
 pub(super) use inputs::Inputs;
+pub(super) use landing::Stopped;
 pub(super) use scratch::{clear as clear_scratch, owned as owned_scratch};
+
+/// The directory of the repository's own git directory that the scratch of the moves of main forward is made in, one
+/// for the repository: the moves of main are made one at a time, each holding the project's repository.
+const ADVANCING: &str = "wf-agents-advance";
 
 /// The beginning of the name of the file the pack of the merge's new objects is written to, in the private repository's
 /// git directory, which is taken away with the repository.
@@ -49,15 +55,19 @@ pub(super) struct Private {
     pub(super) with: With,
 }
 
-/// A merge made and held in its repository, not yet in the owner's checkout.
+/// A commit made or chosen, and held in a repository of its own, not yet in the owner's checkout.
 pub(super) struct Prepared {
-    /// The merge commit.
+    pub(super) kind: Kind,
+    /// The work's branch for a merge; empty for a move of main forward.
+    pub(super) work: String,
+    /// The commit that is put in: the merge commit, or the commit main moves to.
     pub(super) candidate: String,
-    /// The head of main the merge was made on, and the work's head it merges.
+    /// The head of main the commit was prepared on.
     pub(super) main: String,
-    pub(super) head: String,
-    /// The owner's checkout.
+    /// The owner's checkout, and the directories whose own configuration is refused and read again before the commit is
+    /// put in.
     pub(super) owner: PathBuf,
+    pub(super) dirs: Vec<PathBuf>,
     /// The directory the merge was made in.
     pub(super) scratch: PathBuf,
     pub(super) paths: Paths,
@@ -109,7 +119,7 @@ pub(super) async fn merge_branch(
     let lent = inputs.lent().map_err(NotMerged::refused)?;
     let prepared = prepare(project, place, &main, &head, &message, lent).await?;
     let scratch = prepared.scratch.clone();
-    match landing::land(project, place, &prepared).await {
+    match landing::land(project, &prepared).await {
         Ok(()) => {
             // The merge is on main. A directory that could not be taken away is said, and is taken away as the work ends.
             if let Err(why) = scratch::clear(project, &scratch).await {
@@ -127,6 +137,183 @@ pub(super) async fn merge_branch(
         // What the update left, the directory with it, stays for the owner to look at.
         Err(Stopped::Uncertain(why)) => Err(NotMerged::refused(why)),
     }
+}
+
+/// Moves main forward from `from`, the commit the checkout `dir` holds it at, to `to`, a commit that is made already and
+/// holds `from`, by the update that holds the index and the branch and keeps every ignored file ([`landing`]). No merge
+/// is made, and no setting of the repository that a merge reads is read: the checkout's files are written by Git's own
+/// checkout of the commit, in a repository of its own that has only the checkout's head, settings and rules, so that
+/// the branch the checkout is on at the moment of the write is the one that moves, and only where it is main at `from`.
+pub(super) async fn advance(project: &Project, dir: &Path, from: &str, to: &str) -> Result<(), Stopped> {
+    let prepared = prepare_advance(project, dir, from, to).await?;
+    let scratch = prepared.scratch.clone();
+    match landing::land(project, &prepared).await {
+        Ok(()) => {
+            // The commit is on main. A directory that could not be taken away is said, and is settled by the next move.
+            if let Err(why) = scratch::clear(project, &scratch).await {
+                engine_log::say!(
+                    "main was moved, and the repository it was prepared in could not be taken away: {why}"
+                );
+            }
+            Ok(())
+        }
+        Err(Stopped::Refused(why)) => match scratch::clear(project, &scratch).await {
+            Ok(()) => Err(Stopped::Refused(why)),
+            Err(cleanup) => Err(Stopped::Refused(also(
+                why,
+                &format!("The repository used to prepare the update could not be taken away: {cleanup}"),
+            ))),
+        },
+        // What the update left, the directory with it, stays for the owner to look at.
+        Err(uncertain) => Err(uncertain),
+    }
+}
+
+/// Prepares the move of main forward from `from` to `to` in the checkout `dir`, as [`advance`] puts it in. The
+/// configuration of the checkout is refused first, as a merge's is ([`refused`]); a checkout that is not fit is refused;
+/// and a move that stopped before it was known to be done is said, not made again, until the owner has seen to it
+/// ([`scratch::settle`]).
+async fn prepare_advance(project: &Project, dir: &Path, from: &str, to: &str) -> Result<Prepared, Stopped> {
+    let refuse = |why: String| Stopped::Refused(NotMerged::refused(why));
+    let paths = Paths {
+        index: inputs::path_of(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])
+            .await
+            .map_err(refuse)?,
+        common: inputs::path_of(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .await
+            .map_err(refuse)?,
+    };
+    let scratch = paths.common.join(ADVANCING);
+    scratch::settle(project, &scratch).await.map_err(refuse)?;
+    // The checkout the branch is read in leads: it lends the settings.
+    let mut dirs = vec![dir.to_path_buf()];
+    if dir != project.repo {
+        dirs.push(project.repo.clone());
+    }
+    let mut inputs = Inputs::new(&project.main, dir);
+    refused(project, &dirs, Some(&mut inputs)).await.map_err(refuse)?;
+    fit_checkout(project, dir)
+        .await
+        .map_err(|failed| Stopped::Refused(failed.into()))?;
+    let tip = git(Git::Read, dir, &["rev-parse", "HEAD"]).await.map_err(refuse)?;
+    if tip != from {
+        return Err(refuse(format!(
+            "{} is at {tip}, not at {from}, where the move of it to {to} was prepared",
+            project.main
+        )));
+    }
+    let ahead = said(Git::Read, dir, &["merge-base", "--is-ancestor", from, to])
+        .await
+        .map_err(refuse)?;
+    match ahead.code {
+        Some(0) => {}
+        Some(1) => {
+            return Err(refuse(format!(
+                "{to} does not hold {from}, so {} cannot be moved to it",
+                project.main
+            )));
+        }
+        _ => {
+            return Err(refuse(format!(
+                "git merge-base --is-ancestor failed in {}: {}",
+                dir.display(),
+                ahead.err
+            )));
+        }
+    }
+    let lent = inputs.lent().map_err(refuse)?;
+    scratch::vacate_advance(project, &scratch).await.map_err(refuse)?;
+    let rules = inputs::discover(dir, &lent, &paths.common, false)
+        .await
+        .map_err(refuse)?;
+    match make_advance(project, dir, &dirs, &scratch, from, to, lent, rules, paths).await {
+        Ok(prepared) => Ok(prepared),
+        Err(why) => Err(match scratch::clear(project, &scratch).await {
+            Ok(()) => refuse(why),
+            Err(cleanup) => refuse(format!(
+                "{why}\nThe repository used to prepare the update could not be taken away: {cleanup}"
+            )),
+        }),
+    }
+}
+
+/// Makes the repository a move of main is prepared in: it reads the project's objects, has the checkout's settings and
+/// rules, and its head is the commit the checkout's files are at.
+#[allow(clippy::too_many_arguments)]
+async fn make_advance(
+    project: &Project,
+    dir: &Path,
+    dirs: &[PathBuf],
+    scratch: &Path,
+    from: &str,
+    to: &str,
+    lent: Lent,
+    rules: Rules,
+    paths: Paths,
+) -> Result<Prepared, String> {
+    scratch::make(project, scratch)?;
+    // The object format is the project's, which the length of an object id tells.
+    let format = match from.len() {
+        40 => "sha1",
+        64 => "sha256",
+        other => {
+            return Err(format!(
+                "{from} is no object id of a length git has: {other} characters"
+            ));
+        }
+    };
+    let initial = format!("--initial-branch={}", project.main);
+    let object_format = format!("--object-format={format}");
+    git_with(
+        Git::Change,
+        scratch,
+        &inputs::isolated(&project.identity),
+        &[
+            "init",
+            "--quiet",
+            "--template=",
+            &initial,
+            &object_format,
+            scratch::REPOSITORY,
+        ],
+    )
+    .await?;
+    let repository = scratch.join(scratch::REPOSITORY);
+    let private = Private {
+        git_dir: repository.join(".git"),
+        dir: repository,
+        with: lent.with(&project.identity),
+    };
+    equip(&private, &rules, &paths)?;
+    // What it reads is what was lent and nothing else, before any command works on the checkout's files.
+    let listed = bytes_with(
+        &private.dir,
+        &private.with,
+        &["config", "--list", "--show-scope", "--null"],
+    )
+    .await?;
+    lent.verified(&listed)?;
+    // Its head is the commit the checkout's files are at, which is what the write is made from.
+    git_with(
+        Git::Change,
+        &private.dir,
+        &private.with,
+        &["update-ref", "--no-deref", "HEAD", from],
+    )
+    .await?;
+    Ok(Prepared {
+        kind: Kind::Advance,
+        work: String::new(),
+        candidate: to.to_string(),
+        main: from.to_string(),
+        owner: dir.to_path_buf(),
+        dirs: dirs.to_vec(),
+        scratch: scratch.to_path_buf(),
+        paths,
+        private,
+        lent,
+        rules,
+    })
 }
 
 /// A refusal with this added to its words.
@@ -156,15 +343,17 @@ async fn prepare(
         index: inputs::path_of(repo, &["rev-parse", "--path-format=absolute", "--git-path", "index"]).await?,
         common: inputs::path_of(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?,
     };
-    let rules = inputs::discover(repo, &lent, &paths.common).await?;
+    let rules = inputs::discover(repo, &lent, &paths.common, true).await?;
     let scratch = checking(place);
     scratch::vacate(project, &scratch).await?;
     match make(project, &scratch, main, head, message, &lent, &rules, &paths).await {
         Ok((candidate, private)) => Ok(Prepared {
+            kind: Kind::Merge,
+            work: place.branch.clone(),
             candidate,
             main: main.to_string(),
-            head: head.to_string(),
             owner: repo.clone(),
+            dirs: configuration_dirs(project, place),
             scratch,
             paths,
             private,

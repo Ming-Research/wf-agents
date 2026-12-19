@@ -1,13 +1,14 @@
-//! The directory an unchecked local merge is made in, beside the work's worktree ([`checking`]): a repository of its own
-//! with a marker that says the engine made it for this project. Only a directory with that marker is taken away, and
-//! never while the update of the owner's checkout it was made for stopped partway and the merge is not on main: what
-//! such an update left is for the owner to look at, and the evidence of it is kept, with the directory, until then.
+//! The directory an update of the owner's checkout is prepared in: an unchecked local merge's, beside the work's
+//! worktree ([`checking`]), or the move of main forward's, in the repository's git directory. It is a repository of its
+//! own with a marker that says the engine made it for this project. Only a directory with that marker is taken away,
+//! and never while the update of the owner's checkout it was made for stopped partway and the commit is not on main:
+//! what such an update left is for the owner to look at, and the evidence of it is kept, with the directory, until then.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use crate::git::{Git, Standing, git, registered, standing, text};
+use crate::git::{Git, Standing, git, registered, said, standing, text};
 use crate::settings::Project;
 
 /// The file of the directory that says whose it is. It lies outside the private repository, which is disposable.
@@ -76,29 +77,73 @@ pub(super) async fn vacate(project: &Project, dir: &Path) -> Result<(), String> 
     }
 }
 
-/// What the update of the owner's checkout for one merge held, as it writes it where it holds it and keeps it in the
-/// scratch: the reservation of the index names it, so that a reservation is known as the merge's own by its content.
+/// Clears the place of the scratch of the moves of main forward: what an earlier move left there is taken away, unless it
+/// stopped partway ([`clear`]); anything else that stands there is left as it is, and said.
+pub(super) async fn vacate_advance(project: &Project, dir: &Path) -> Result<(), String> {
+    if owned(project, dir) {
+        return clear(project, dir).await;
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(_) => Err(format!(
+            "{} is there already, and the engine did not make it for an update of the checkout: it is left as it is, \
+             and the update waits for it to be moved",
+            dir.display()
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
+}
+
+/// What an update of the owner's checkout is for, which says how it is known to have landed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// An unchecked local merge: the commit is a merge made for a work, which is on main's line of first parents once it
+    /// has landed.
+    Merge,
+    /// The move of main forward to a commit that is made already: it landed where main holds it.
+    Advance,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Merge => "merge",
+            Kind::Advance => "advance",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Kind> {
+        match name {
+            "merge" => Some(Kind::Merge),
+            "advance" => Some(Kind::Advance),
+            _ => None,
+        }
+    }
+}
+
+/// What the update of the owner's checkout held, as it writes it where it holds it and keeps it in the scratch: the
+/// reservation of the index names it, so that a reservation is known as the update's own by its content.
 pub(super) struct Application {
-    /// The work's branch.
+    pub(super) kind: Kind,
+    /// The work's branch for a merge; empty for a move of main.
     pub(super) work: String,
-    /// The head of main the merge was made on, the work's head it merges, and the merge commit.
+    /// The head of main the update was made on, and the commit it puts in.
     pub(super) main: String,
-    pub(super) head: String,
     pub(super) candidate: String,
     /// The index of the owner's checkout, whose reservation is [`Application::lock`].
     pub(super) index: PathBuf,
 }
 
 impl Application {
-    const HEAD: &'static str = "wf-agents: the update of this checkout for an unchecked local merge\n";
+    const HEAD: &'static str = "wf-agents: the update of this checkout for a local update\n";
 
     pub(super) fn to_bytes(&self) -> Vec<u8> {
         let mut held = format!(
-            "{}work: {}\nmain: {}\nwork head: {}\ncandidate: {}\nindex: ",
+            "{}kind: {}\nwork: {}\nmain: {}\ncandidate: {}\nindex: ",
             Self::HEAD,
+            self.kind.name(),
             self.work,
             self.main,
-            self.head,
             self.candidate
         )
         .into_bytes();
@@ -120,12 +165,20 @@ impl Application {
         let mut lines = rest.lines();
         let mut field = |name: &str| -> Option<String> { Some(lines.next()?.strip_prefix(name)?.to_string()) };
         Some(Application {
+            kind: Kind::from_name(&field("kind: ")?)?,
             work: field("work: ")?,
             main: field("main: ")?,
-            head: field("work head: ")?,
             candidate: field("candidate: ")?,
             index: PathBuf::from(OsString::from_vec(path)),
         })
+    }
+
+    /// What the update was for, in words: the merge of the work into main, or the move of main to the commit.
+    pub(super) fn title(&self, main: &str) -> String {
+        match self.kind {
+            Kind::Merge => format!("local merge of {} into {main}", self.work),
+            Kind::Advance => format!("move of {main} forward to {}", self.candidate),
+        }
     }
 
     /// The reservation of the index: the file git makes to write it, which no other command of git writes while it is
@@ -181,7 +234,7 @@ pub(crate) async fn settle(project: &Project, dir: &Path) -> Result<(), String> 
     if holding {
         let repo = &project.repo;
         let tip = git(Git::Read, repo, &["rev-parse", &format!("refs/heads/{}", project.main)]).await?;
-        if standing(repo, &tip, &application.candidate).await? != Standing::Landed {
+        if !on_main(project, application.kind, &application.candidate).await? {
             return Err(stopped(project, dir, &application, &tip));
         }
         remove_file(&lock)?;
@@ -200,19 +253,36 @@ fn remove_file(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Whether the commit an update puts in is on main now: a merge is on main's line of first parents, as its second parent
+/// is the work's head; a commit main was moved to is held by main, whatever came after it.
+pub(super) async fn on_main(project: &Project, kind: Kind, candidate: &str) -> Result<bool, String> {
+    let repo = &project.repo;
+    let reference = format!("refs/heads/{}", project.main);
+    match kind {
+        Kind::Merge => {
+            let tip = git(Git::Read, repo, &["rev-parse", &reference]).await?;
+            Ok(standing(repo, &tip, candidate).await? == Standing::Landed)
+        }
+        Kind::Advance => Ok(
+            said(Git::Read, repo, &["merge-base", "--is-ancestor", candidate, &reference])
+                .await?
+                .ok,
+        ),
+    }
+}
+
 /// What is said of an update that stopped partway: what it left, where main stands, and what the owner is to look at.
 fn stopped(project: &Project, dir: &Path, application: &Application, tip: &str) -> String {
     format!(
-        "An earlier local merge of {work} into {main} in {repo} stopped before it was known to be done, and what it held \
-         is left as it is. It made the merge commit {candidate} on {base} and was putting it into the checkout. \
-         {main} is at {tip}, which does not hold that commit. The files and the index of the checkout may hold part of \
-         the merge. What it left: the reservation of the index, {lock}, whose content names this merge; the index it was \
-         writing, {pending}, if it was written; and the repository the merge was made in, {dir}. Look at the checkout \
-         with `git status`. Where it is as it was before the merge, or holds all of it, and no git command is running in \
-         it, remove {lock}; the engine goes on from there, and makes the merge again if it did not land. If Git then names a \
-         lock it left on a reference (`HEAD.lock`, `ORIG_HEAD.lock`, `CHERRY_PICK_HEAD.lock` or the lock of {main} in \
-         the git directory), remove that too.",
-        work = application.work,
+        "An earlier {title} in {repo} stopped before it was known to be done, and what it held is left as it is. It was \
+         putting the commit {candidate}, made on {base}, into the checkout. {main} is at {tip}, which does not hold that \
+         commit. The files and the index of the checkout may hold part of it. What it left: the reservation of the \
+         index, {lock}, whose content names this update; the index it was writing, {pending}, if it was written; and the \
+         repository it was made in, {dir}. Look at the checkout with `git status`. Where it is as it was before the \
+         update, or holds all of it, and no git command is running in it, remove {lock}; the engine goes on from there, \
+         and makes the update again if it did not land. If Git then names a lock it left on a reference (`HEAD.lock`, \
+         `ORIG_HEAD.lock`, `CHERRY_PICK_HEAD.lock` or the lock of {main} in the git directory), remove that too.",
+        title = application.title(&project.main),
         main = project.main,
         repo = project.repo.display(),
         candidate = application.candidate,

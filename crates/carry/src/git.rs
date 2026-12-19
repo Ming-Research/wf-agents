@@ -905,6 +905,38 @@ pub(crate) async fn uncommitted_with(dir: &Path, with: &With) -> Result<String, 
     git_with(Git::Read, dir, with, &["status", "--porcelain", "--untracked-files=no"]).await
 }
 
+/// What the owner's checkout holds that is not committed and that an update of its files could lose or take for its own:
+/// as [`uncommitted_with`] lists it, with a submodule's own state left out. A submodule's checked-out commit, and what
+/// is changed or new inside it, is the submodule's: neither a merge nor Git's own checkout writes a submodule's files,
+/// so the update leaves them as they are. What the checkout's index records for a submodule differently from `HEAD` is
+/// the owner's staged change, and is listed. One start of git where nothing is listed; a second only where something is,
+/// to tell the files from the submodules.
+pub(crate) async fn checkout_changes_with(dir: &Path, with: &With) -> Result<String, String> {
+    let listed = uncommitted_with(dir, with).await?;
+    if listed.is_empty() {
+        return Ok(listed);
+    }
+    let files = git_with(
+        Git::Read,
+        dir,
+        with,
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+            "--ignore-submodules=all",
+        ],
+    )
+    .await?;
+    if !files.is_empty() {
+        return Ok(listed);
+    }
+    // Only submodules differ from what the index records. A line whose first letter is not blank is a change the index
+    // holds against `HEAD`: staged by the owner.
+    let staged: Vec<&str> = listed.lines().filter(|line| !line.starts_with(' ')).collect();
+    Ok(staged.join("\n"))
+}
+
 /// The files and directories of the worktree that git does not track and does not ignore, one to a line, a directory
 /// that holds only such files as its own name with its trailing slash; nothing where there are none. A name with
 /// characters outside ASCII is listed as written, not as git's escape of its bytes.
@@ -1259,7 +1291,7 @@ pub async fn merge(
             }),
             Standing::Next => {
                 refuses_not_by(repo, "HEAD", checked, &project.identity).await?;
-                fast_forward_main(repo, checked).await?;
+                advance_main(project, repo, &now, checked).await?;
                 Ok(checked.to_string())
             }
         };
@@ -1300,7 +1332,7 @@ async fn guarded_main_checkout(
 /// Refuses a checkout in `dir` that is off main, holds an uncommitted tracked change, or has a merge under way.
 /// The caller checks the repository's configuration first, since looking for uncommitted changes can run the filters
 /// it names. This is the rule for landing checked work and following fetched main ([`follow_main`]). Git checks for
-/// untracked files it would overwrite during the update itself ([`fast_forward_main`]).
+/// untracked files it would overwrite during the update itself ([`advance_main`]).
 async fn fit_checkout(project: &Project, dir: &Path) -> Result<(), Failed> {
     fit_checkout_with(project, dir, &verbatim()).await
 }
@@ -1317,7 +1349,7 @@ async fn fit_checkout_with(project: &Project, dir: &Path, with: &With) -> Result
             project.main
         )));
     }
-    let changes = uncommitted_with(dir, with).await?;
+    let changes = checkout_changes_with(dir, with).await?;
     if !changes.is_empty() {
         return Err(Failed::refused(format!(
             "the repository's checkout {} has changes that are not committed:\n{changes}",
@@ -1336,15 +1368,39 @@ async fn fit_checkout_with(project: &Project, dir: &Path, with: &With) -> Result
     Ok(())
 }
 
-/// Moves a checked-out main forward to `head`, refusing to overwrite untracked files, including ignored ones.
-pub(crate) async fn fast_forward_main(dir: &Path, head: &str) -> Result<(), String> {
-    git(
-        Git::Change,
-        dir,
-        &["merge", "--ff-only", "--quiet", "--no-overwrite-ignore", head],
-    )
-    .await?;
-    Ok(())
+/// Why main was not moved forward, where the move stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unmoved {
+    /// Nothing of the checkout was changed: the checkout, main and the files are as they were, for these words.
+    Refused(String),
+    /// The update stopped where it cannot tell what it did, and what it holds is left for the owner: these words say what
+    /// was done, and what to look at.
+    Uncertain(String),
+}
+
+impl From<Unmoved> for NotMerged {
+    fn from(unmoved: Unmoved) -> Self {
+        match unmoved {
+            Unmoved::Refused(why) | Unmoved::Uncertain(why) => NotMerged::refused(why),
+        }
+    }
+}
+
+/// Moves the main branch, checked out in `dir` at `from`, forward to `to`, a commit that holds it: the commit itself
+/// becomes main's head, with no merge made, and the files of the checkout go with it ([`local_merge::advance`]). A file
+/// the checkout ignores is never overwritten; and the branch moved is the one the checkout is on at the write, only
+/// where it is main at `from`. Where it cannot be moved, why, with the checkout, main and the files as they were, or,
+/// where the engine cannot tell what an interrupted update did, what it left.
+pub(crate) async fn advance_main(project: &Project, dir: &Path, from: &str, to: &str) -> Result<(), Unmoved> {
+    match local_merge::advance(project, dir, from, to).await {
+        Ok(()) => Ok(()),
+        Err(local_merge::Stopped::Refused(NotMerged::Failed(failed))) => Err(Unmoved::Refused(failed.why)),
+        Err(local_merge::Stopped::Refused(NotMerged::Moved { main, checked })) => Err(Unmoved::Refused(format!(
+            "{} is at {main}, which {checked} was not made on",
+            project.main
+        ))),
+        Err(local_merge::Stopped::Uncertain(why)) => Err(Unmoved::Uncertain(why)),
+    }
 }
 
 /// What came of following the main the host fetched with the local main branch ([`follow_main`]).
@@ -1358,14 +1414,18 @@ pub(crate) enum Followed {
     Moved,
     /// The local main branch was left as it is, for this reason.
     Left(String),
+    /// The update of the checkout that holds the local main branch stopped where the engine cannot tell what it did: what
+    /// it holds, the reservation of the checkout's index among it, is left for the owner, with these words.
+    Stopped(String),
 }
 
 /// Moves the local main branch forward to `fetched`, the main the host just fetched, so that what is read from the
 /// name `main` in a work's worktree, which shares the repository's branches, is the main the engine reads. Only forward:
 /// a local main that holds a commit `fetched` does not, or a checkout that is not fit ([`fit_checkout`], with the
 /// repository's configuration refused first), is left as it is, with the reason. A local main that no directory holds
-/// is moved by its reference, compared with what it was; one a directory holds is moved by a merge that can only move
-/// forward, in that directory, so that its files move with it. No local main is made where there is none.
+/// is moved by its reference, compared with what it was; one a directory holds is moved by the update that holds the
+/// directory's index and branch, in that directory, so that its files move with it ([`advance_main`]). No local main
+/// is made where there is none.
 pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Followed, String> {
     let repo = &project.repo;
     let reference = format!("refs/heads/{}", project.main);
@@ -1405,16 +1465,10 @@ pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Foll
         git(Git::Change, repo, &["update-ref", &reference, fetched, local]).await?;
         return Ok(Followed::Moved);
     }
-    let dir = PathBuf::from(held);
-    if let Err(why) = refused(project, &[repo.clone(), dir.clone()], None).await {
-        return Ok(Followed::Left(why));
-    }
-    if let Err(failed) = fit_checkout(project, &dir).await {
-        return Ok(Followed::Left(failed.why));
-    }
-    match fast_forward_main(&dir, fetched).await {
+    match advance_main(project, &PathBuf::from(held), local, fetched).await {
         Ok(()) => Ok(Followed::Moved),
-        Err(why) => Ok(Followed::Left(why)),
+        Err(Unmoved::Refused(why)) => Ok(Followed::Left(why)),
+        Err(Unmoved::Uncertain(why)) => Ok(Followed::Stopped(why)),
     }
 }
 

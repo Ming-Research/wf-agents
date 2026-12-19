@@ -817,6 +817,12 @@ impl<A: Api> Host for GitHub<A> {
             Ok(git::Followed::Left(why)) | Err(why) => {
                 engine_log::say!("the local {main} was not moved to {head}, GitHub's: {why}");
             }
+            Ok(git::Followed::Stopped(why)) => {
+                engine_log::say!(
+                    "the update of the checkout that holds the local {main} to {head}, GitHub's, stopped where it \
+                     cannot tell what it did, and what it holds is left: {why}"
+                );
+            }
             Ok(git::Followed::Absent | git::Followed::Same | git::Followed::Moved) => {}
         }
         Ok(head)

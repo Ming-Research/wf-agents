@@ -15,16 +15,21 @@ Before every fetch, push and listing that carries the token, the GitHub host rea
 - rejected: an agent proposed handing the host the listing the act had just read, so that it is read once; the owner rejected it, because the host's read is the check nearest to the token, costs one start of git a minute a project and does not grow with the works running.
 
 ### decision the-local-main-follows-the-main-the-github-host-fetched
-After the GitHub host fetches main, it moves local main forward to that head, in a checkout only under the local host's merge rule: on main, nothing uncommitted, no merge or cherry-pick under way.
+After the GitHub host fetches main, it moves local main to that head by decision a-checked-out-main-moves-only-by-the-locked-update, in a checkout on main with nothing uncommitted.
 - rejected: an agent proposed also moving a checked-out main where its folder has uncommitted changes; the architect rejected it for the owner, because it is a second rule for the same act, and where the changes overlap what main changed, as here, it moves nothing.
 - rejected: an agent proposed never moving a main that is checked out anywhere; the architect rejected it for the owner, because main would stay old wherever it is checked out, and the local host's merge keeps its own rule.
 
 ### decision an-unchecked-local-merge-is-made-in-a-repository-of-its-own
-With no check, the local host makes the merge commit in a temporary repository under the project's effective merge rules, then updates the owner's checkout under locks, never over an ignored file.
+With no check, the local host makes the merge commit in a temporary repository under the project's effective merge rules, and puts it in by decision a-checked-out-main-moves-only-by-the-locked-update.
 - rejected: an agent proposed making it in a temporary checkout that shares the project's configuration, refusing where the two sets of rules differ; the architect rejected it for the owner, because some projects that could merge would stop for the owner over a configuration difference.
 
+### decision a-checked-out-main-moves-only-by-the-locked-update
+The engine moves a checked-out main to a commit by one update that holds the index and the branch, keeps every ignored file and refuses where the branch or settings changed; it never runs `git merge`.
+- replaced: `git merge --ff-only --no-overwrite-ignore` was on main; the architect changed it for the owner, because under `-s subtree` or `-s ours` it made an extra merge commit and overwrote an ignored file, and it moved the branch checked out when it ran.
+- rejected: an agent proposed keeping `git merge` for the follow, its options replaced on the command; the architect rejected it for the owner, because Git cannot bind it to the branch checked, so a switch in between moves the other branch (data: `research/ignored-files-on-local-main.md`).
+
 ### decision an-uncertain-local-update-waits-for-the-owner
-An unchecked local merge whose update stops where files may have changed and main is not known to have moved leaves the checkout, index and locks as they are and says what was done and what to check.
+A local update of the owner's checkout (a merge or a move of main) that stops where files may have changed, main not known to have moved, leaves the checkout, index and locks and says what was done.
 - rejected: an agent proposed a record of each update that a restart reads to finish the update by itself where the checkout is still that update's; the architect rejected it for the owner, because the engine would keep that record and more interrupted states for good, with checks at every update.
 
 ### decision the-engine-merges-the-pull-request

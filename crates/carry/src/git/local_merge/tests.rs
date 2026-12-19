@@ -3,9 +3,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::inputs::{read_attributes, resolved};
-use super::scratch::{APPLICATION, Application};
+use super::scratch::{APPLICATION, Application, Kind};
 use super::*;
-use crate::git::tests::{Repo, WHOSE, WORK, appears, commit, run, sparse_repo, tester, tried, write_ignored};
+use crate::git::tests::{
+    Repo, WHOSE, WORK, appears, checkout_state, commit, run, sparse_repo, tester, tried, write_ignored,
+};
 use crate::process::Dialogue;
 
 /// The merge of the work's head `work` made in the owner's checkout's private repository, as the act makes it, and not
@@ -35,7 +37,7 @@ async fn a_prepared_local_merge_refuses_a_main_that_moved_to_its_second_parent()
     run(dir, &["merge", "--ff-only", &work]);
     let index = run(dir, &["ls-files", "--stage"]);
 
-    let refused = landing::land(&repo.project, &place, &prepared).await;
+    let refused = landing::land(&repo.project, &prepared).await;
 
     let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
         panic!("expected a refusal for moved main");
@@ -86,9 +88,9 @@ fn local_attributes_are_read_through_no_link() {
 /// The update of a prepared merge, as it names itself where it holds and records what it does.
 fn application_of(prepared: &Prepared, place: &Place) -> Application {
     Application {
+        kind: Kind::Merge,
         work: place.branch.clone(),
         main: prepared.main.clone(),
-        head: prepared.head.clone(),
         candidate: prepared.candidate.clone(),
         index: prepared.paths.index.clone(),
     }
@@ -157,7 +159,7 @@ async fn a_prepared_local_merge_refuses_a_checkout_switched_to_another_branch_at
     run(dir, &["switch", "-c", "other"]);
     let index = run(dir, &["ls-files", "--stage"]);
 
-    let refused = landing::land(&repo.project, &place, &prepared).await;
+    let refused = landing::land(&repo.project, &prepared).await;
 
     let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
         panic!("expected a refusal for the other branch");
@@ -185,10 +187,10 @@ async fn conflicting() -> (Repo, Place, String, String) {
 
 /// What a refusal of the update says, and the checkout shown to be as it was: the branch's head, the index, the greeting
 /// and the tracked status, with nothing held.
-async fn refused_with_nothing_changed(repo: &Repo, place: &Place, prepared: &Prepared, main: &str) -> String {
+async fn refused_with_nothing_changed(repo: &Repo, prepared: &Prepared, main: &str) -> String {
     let dir = &repo.project.repo;
     let index = run(dir, &["ls-files", "--stage"]);
-    let refused = landing::land(&repo.project, place, prepared).await;
+    let refused = landing::land(&repo.project, prepared).await;
     let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
         panic!("expected a refusal");
     };
@@ -228,7 +230,7 @@ async fn a_default_merge_driver_changed_after_the_merge_was_made_refuses_the_upd
     let prepared = prepared(&repo, &place, &work).await;
     run(dir, &["config", "merge.default", "text"]);
 
-    let why = refused_with_nothing_changed(&repo, &place, &prepared, &main).await;
+    let why = refused_with_nothing_changed(&repo, &prepared, &main).await;
 
     assert!(why.contains("merge.default"), "{why}");
     assert!(!why.contains("union"), "{why}");
@@ -245,7 +247,7 @@ async fn a_local_attributes_file_edited_after_the_merge_was_made_refuses_the_upd
     let prepared = prepared(&repo, &place, &work).await;
     std::fs::write(dir.join(".gitattributes"), "greeting.txt merge=unite\n").unwrap();
 
-    let why = refused_with_nothing_changed(&repo, &place, &prepared, &main).await;
+    let why = refused_with_nothing_changed(&repo, &prepared, &main).await;
 
     assert!(why.contains("the attributes file .gitattributes"), "{why}");
     assert!(!why.contains("merge=unite"), "{why}");
@@ -263,7 +265,7 @@ async fn a_sparse_selection_changed_after_the_merge_was_made_refuses_the_update(
     let index = run(dir, &["ls-files", "-t", "--stage"]);
     std::fs::write(dir.join(".git/info/sparse-checkout"), "/*\n!/*/\n/hide/\n").unwrap();
 
-    let refused = landing::land(&repo.project, &place, &prepared).await;
+    let refused = landing::land(&repo.project, &prepared).await;
 
     let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
         panic!("expected a refusal for the selection");
@@ -334,9 +336,9 @@ async fn a_merge_is_made_afresh_once_the_owner_has_taken_the_reservation_of_a_st
     let (repo, place, main, work) = mergeable().await;
     let dir = &repo.project.repo;
     let application = Application {
+        kind: Kind::Merge,
         work: place.branch.clone(),
         main: main.clone(),
-        head: work.clone(),
         candidate: work.clone(),
         index: dir.join(".git/index"),
     };
@@ -499,17 +501,17 @@ async fn a_tracked_file_that_differs_from_the_merge_after_the_write_is_uncertain
         panic!("expected the update to be uncertain, got {merged:?}");
     };
     assert!(
-        stopped.why.contains("the files differ from the merge after the write"),
+        stopped.why.contains("the files differ from the commit after the write"),
         "{}",
         stopped.why
     );
     assert!(stopped.why.contains("M main.txt"), "{}", stopped.why);
     assert!(
-        stopped.why.contains("Whether they are the merge's was not confirmed"),
+        stopped.why.contains("Whether they are the commit's was not confirmed"),
         "{}",
         stopped.why
     );
-    assert!(!stopped.why.contains("checked against the merge"), "{}", stopped.why);
+    assert!(!stopped.why.contains("checked against the commit"), "{}", stopped.why);
     assert_eq!(run(dir, &["rev-parse", "main"]), main);
     assert!(dir.join(".git/index.lock").exists());
     assert!(dir.join(".git/index.wf-agents-pending").exists());
@@ -531,9 +533,9 @@ async fn a_landed_merge_whose_reservation_was_left_is_found_and_the_reservation_
     let dir = &repo.project.repo;
     let merged = landed_directly(dir, &work);
     let application = Application {
+        kind: Kind::Merge,
         work: place.branch.clone(),
         main,
-        head: work,
         candidate: merged.clone(),
         index: dir.join(".git/index"),
     };
@@ -576,9 +578,9 @@ async fn a_reservation_that_is_not_the_updates_own_is_never_let_go_of() {
     let dir = &repo.project.repo;
     let merged = landed_directly(dir, &work);
     let application = Application {
+        kind: Kind::Merge,
         work: place.branch.clone(),
         main,
-        head: work,
         candidate: merged.clone(),
         index: dir.join(".git/index"),
     };
@@ -665,9 +667,9 @@ async fn the_works_end_takes_away_the_merge_repository_and_keeps_what_an_update_
     std::fs::create_dir(scratch.join(scratch::REPOSITORY)).unwrap();
     std::fs::write(scratch.join(scratch::REPOSITORY).join("file"), "Disposable.\n").unwrap();
     let application = Application {
+        kind: Kind::Merge,
         work: place.branch.clone(),
         main,
-        head: work.clone(),
         candidate: work,
         index: dir.join(".git/index"),
     };
@@ -925,4 +927,263 @@ fn the_private_configuration_is_what_was_lent_and_nothing_else() {
         assert!(why.contains(key), "{what}: {why}");
         assert!(!why.contains("hidden"), "{what}: {why}");
     }
+}
+
+/// A repository whose main is at `from`, and a commit `to` on another branch that holds `from` and adds a file.
+fn aheadable() -> (Repo, String, String) {
+    let repo = Repo::new("true");
+    let dir = &repo.project.repo;
+    let from = run(dir, &["rev-parse", "main"]);
+    run(dir, &["switch", "-q", "-c", "ahead"]);
+    let to = commit(dir, "addition", "From ahead.\n");
+    run(dir, &["switch", "-q", "main"]);
+    (repo, from, to)
+}
+
+// A move of main prepared is made only for the branch it was prepared on: the checkout switched to another branch at the
+// same head is refused, though a fast-forward by `git merge` would take the write there, with that branch, main, the
+// index and the files as they were. Git's own `merge --ff-only` run in the checkout after such a switch exits 0, moves
+// the other branch and leaves main (`research/ignored-files-on-local-main.md`), so this has no run before the change:
+// the prepared and the put-in update are one command there. Fails where only the head is compared, which another branch
+// at the same commit passes.
+#[tokio::test]
+async fn a_prepared_advance_refuses_a_checkout_switched_to_another_branch_at_the_same_head() {
+    let (repo, from, to) = aheadable();
+    let dir = &repo.project.repo;
+    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+        .await
+        .expect("the move is prepared");
+    run(dir, &["switch", "-q", "-c", "other"]);
+    let index = run(dir, &["ls-files", "--stage"]);
+
+    let refused = landing::land(&repo.project, &prepared).await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal for the other branch, got {refused:?}");
+    };
+    assert!(why.why.contains("other"), "{}", why.why);
+    assert_eq!(run(dir, &["rev-parse", "other"]), from);
+    assert_eq!(run(dir, &["rev-parse", "main"]), from);
+    assert_eq!(run(dir, &["symbolic-ref", "HEAD"]), "refs/heads/other");
+    assert_eq!(run(dir, &["ls-files", "--stage"]), index);
+    assert!(!dir.join("addition").exists());
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+// Main is moved only from the commit it was prepared at to a commit that holds it: main moved on since, or a target that
+// does not hold main's head, is refused with the checkout as it was and nothing held. Fails where either is moved to.
+#[tokio::test]
+async fn an_advance_is_refused_where_main_moved_or_the_target_does_not_hold_it() {
+    let (repo, from, to) = aheadable();
+    let dir = &repo.project.repo;
+    let later = commit(dir, "later", "Later.\n");
+
+    let moved = advance(&repo.project, dir, &from, &to).await;
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = moved else {
+        panic!("expected a refusal for the moved main, got {moved:?}");
+    };
+    assert!(why.why.contains(&later) && why.why.contains(&from), "{}", why.why);
+
+    let apart = advance(&repo.project, dir, &later, &to).await;
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = apart else {
+        panic!("expected a refusal for a target that does not hold main, got {apart:?}");
+    };
+    assert!(why.why.contains("does not hold"), "{}", why.why);
+    assert_eq!(run(dir, &["rev-parse", "main"]), later);
+    assert!(!dir.join("addition").exists());
+    assert!(!dir.join(".git/index.lock").exists());
+    assert!(!dir.join(".git").join(ADVANCING).exists(), "nothing is left prepared");
+}
+
+// A move that is under way when the engine stops, in the middle of writing the files, is reported by the retry with what it
+// left, and is not undone, finished or made again, as a merge's is. The write is held by a filter that waits, which the
+// private repository the move is prepared in never runs, since it writes no file. Fails where a retry ignores what is left
+// and moves main.
+#[tokio::test]
+async fn an_advance_stopped_during_the_write_is_reported_and_neither_undone_finished_nor_repeated() {
+    let mut repo = Repo::new("true");
+    repo.project.allowed_config.push("filter.*".into());
+    let dir = repo.project.repo.clone();
+    let from = run(&dir, &["rev-parse", "main"]);
+    run(&dir, &["switch", "-q", "-c", "ahead"]);
+    let to = commit(&dir, "incoming.slow", "From ahead.\n");
+    run(&dir, &["switch", "-q", "main"]);
+    std::fs::write(dir.join(".git/info/attributes"), "*.slow filter=slow\n").unwrap();
+    let started = repo.data.join("started");
+    let wait = format!("touch '{}'; sleep 30; cat", started.display());
+    run(&dir, &["config", "filter.slow.smudge", &wait]);
+    {
+        let moving = advance(&repo.project, &dir, &from, &to);
+        tokio::pin!(moving);
+        tokio::select! {
+            done = &mut moving => panic!("the move ended before its write began: {done:?}"),
+            () = appears(&started) => {}
+        }
+    }
+
+    assert_eq!(run(&dir, &["rev-parse", "main"]), from);
+    let lock = dir.join(".git/index.lock");
+    let held = std::fs::read_to_string(&lock).expect("the reservation is held");
+    assert!(
+        held.contains("kind: advance") && held.contains(&format!("candidate: {to}")),
+        "{held}"
+    );
+    let retried = advance(&repo.project, &dir, &from, &to).await;
+    let Err(Stopped::Refused(NotMerged::Failed(stopped))) = retried else {
+        panic!("expected the stopped update to be reported, got {retried:?}");
+    };
+    assert!(
+        stopped.why.contains("stopped before it was known to be done"),
+        "{}",
+        stopped.why
+    );
+    assert!(stopped.why.contains(&lock.display().to_string()), "{}", stopped.why);
+    assert!(lock.exists());
+    assert_eq!(run(&dir, &["rev-parse", "main"]), from);
+    assert!(dir.join(".git").join(ADVANCING).exists());
+}
+
+/// A move of main prepared as [`aheadable`] has it, then what `change` does to the checkout, then the move put in, which
+/// must be refused with these words, and with the checkout as `change` left it: every file, reference and index entry,
+/// the reservation of the index where `change` made one, and no index of the update's own. Gives the repository.
+async fn an_advance_refused_after(setup: impl FnOnce(&Path), change: impl FnOnce(&Path), needle: &str) -> Repo {
+    let (repo, from, to) = aheadable();
+    let dir = &repo.project.repo;
+    setup(dir);
+    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+        .await
+        .expect("the move is prepared");
+    change(dir);
+    let state = checkout_state(dir);
+    let reserved = dir.join(".git/index.lock").exists();
+
+    let refused = landing::land(&repo.project, &prepared).await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal that names {needle}, got {refused:?}");
+    };
+    assert!(why.why.contains(needle), "{}", why.why);
+    assert_eq!(checkout_state(dir), state);
+    assert_eq!(dir.join(".git/index.lock").exists(), reserved);
+    assert!(!dir.join(".git/index.wf-agents-pending").exists());
+    repo
+}
+
+// A prepared move is put in only where what it was prepared on is what the checkout still is: each change of the
+// checkout between the two, the ones Git's own fast-forward would read or be stopped by, is refused with nothing written.
+// Each fails where the update writes the files over what has changed.
+#[tokio::test]
+async fn a_prepared_advance_keeps_an_ignored_file_that_appears_in_the_way_after_it_was_prepared() {
+    let repo = an_advance_refused_after(|_| (), |dir| write_ignored(dir, "addition", "Mine.\n"), "addition").await;
+    assert_eq!(
+        std::fs::read_to_string(repo.project.repo.join("addition")).unwrap(),
+        "Mine.\n"
+    );
+}
+
+#[tokio::test]
+async fn a_prepared_advance_refuses_a_change_staged_after_it_was_prepared() {
+    an_advance_refused_after(
+        |_| (),
+        |dir| {
+            std::fs::write(dir.join("greeting.txt"), "Staged.\n").unwrap();
+            run(dir, &["add", "greeting.txt"]);
+        },
+        "not committed",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_prepared_advance_refuses_a_tracked_file_edited_after_it_was_prepared() {
+    an_advance_refused_after(
+        |_| (),
+        |dir| std::fs::write(dir.join("greeting.txt"), "Edited.\n").unwrap(),
+        "not committed",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_prepared_advance_refuses_an_attributes_file_of_the_git_directory_edited_after_it_was_prepared() {
+    an_advance_refused_after(
+        |dir| std::fs::write(dir.join(".git/info/attributes"), "*.zzz text\n").unwrap(),
+        |dir| std::fs::write(dir.join(".git/info/attributes"), "*.zzy text\n").unwrap(),
+        "info/attributes",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_prepared_advance_refuses_a_setting_that_decides_the_files_changed_after_it_was_prepared() {
+    an_advance_refused_after(
+        |_| (),
+        |dir| {
+            run(dir, &["config", "core.autocrlf", "true"]);
+        },
+        "core.autocrlf",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_prepared_advance_refuses_a_main_that_moved_after_it_was_prepared() {
+    let (repo, from, to) = aheadable();
+    let dir = &repo.project.repo;
+    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+        .await
+        .expect("the move is prepared");
+    let later = commit(dir, "later", "Later.\n");
+    let state = checkout_state(dir);
+
+    let refused = landing::land(&repo.project, &prepared).await;
+
+    let Err(Stopped::Refused(NotMerged::Failed(why))) = refused else {
+        panic!("expected a refusal for the moved main, got {refused:?}");
+    };
+    assert!(why.why.contains("moved") && why.why.contains(&later), "{}", why.why);
+    assert_eq!(checkout_state(dir), state);
+    assert_eq!(run(dir, &["rev-parse", "main"]), later);
+    assert!(!dir.join("addition").exists());
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+// A reservation of the index that is there after the move was prepared is another git command's, or one that stopped:
+// the move is refused naming it, and the reservation is not touched. Fails where the reservation is taken away.
+#[tokio::test]
+async fn a_prepared_advance_leaves_an_index_reservation_that_appeared_after_it_was_prepared() {
+    let repo = an_advance_refused_after(
+        |_| (),
+        |dir| std::fs::write(dir.join(".git/index.lock"), "Another command's.\n").unwrap(),
+        "index.lock",
+    )
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(repo.project.repo.join(".git/index.lock")).unwrap(),
+        "Another command's.\n"
+    );
+}
+
+// The rules that convert the files are read where the files are written, as Git's merge reads them: an attributes file the
+// checkout gets after the move was prepared still converts what the move writes. Fails where the move is written by the
+// rules it was prepared with.
+#[tokio::test]
+async fn a_prepared_advance_writes_by_the_attributes_the_checkout_has_when_it_writes() {
+    let (repo, from, to) = aheadable();
+    let dir = &repo.project.repo;
+    let prepared = prepare_advance(&repo.project, dir, &from, &to)
+        .await
+        .expect("the move is prepared");
+    write_ignored(dir, ".gitattributes", "addition text eol=crlf\n");
+
+    landing::land(&repo.project, &prepared)
+        .await
+        .expect("the move is put in");
+
+    assert_eq!(run(dir, &["rev-parse", "main"]), to);
+    assert_eq!(
+        std::fs::read(dir.join("addition")).unwrap(),
+        b"From ahead.\r\n".to_vec()
+    );
+    assert!(!dir.join(".git/index.lock").exists());
 }

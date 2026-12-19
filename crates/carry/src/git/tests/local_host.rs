@@ -6,10 +6,13 @@ use std::time::Duration;
 use decide::HaltId;
 use tokio::sync::Mutex;
 
-use super::{Repo, WORK, commit, files_on_disk, run, sparse_repo, tried, write_ignored};
+use super::{
+    Repo, WORK, checkout_state, commit, commit_command, commit_with, fast_import, file_command, files_on_disk, landing,
+    other_branches, run, sparse_repo, tried, write_ignored,
+};
 use crate::git::{self, Place};
 use crate::held::{Held, Stop};
-use crate::host::{Asking, Branch, Host, Local, Named, NotMerged};
+use crate::host::{Asking, Branch, Host, Local, Named, NotMerged, Pushed, Readied};
 
 fn branch(place: &Place) -> Branch<'_> {
     Branch {
@@ -783,7 +786,7 @@ fn sparse_state(dir: &std::path::Path) -> (String, String, Vec<String>, String) 
 }
 
 /// Copies a directory and what is in it, links included, to a new place.
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+pub(super) fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -1461,4 +1464,183 @@ async fn an_unchecked_merge_removes_links_and_modes_and_keeps_an_ignored_leftove
         0
     );
     assert_eq!(run(dir, &["status", "--porcelain"]), "");
+}
+
+/// The merge of a checked work whose commit adds `farewell.txt`, where the repository's setting `config` is set and a
+/// file the owner ignores is at `ignored`: the repository, main before the merge, the commit the check made to land,
+/// what the merge gave and what the checkout held just before it. No branch but main is moved by it.
+async fn merge_checked(
+    config: Option<(&str, &str)>,
+    ignored: Option<&str>,
+) -> (Repo, String, String, Result<String, NotMerged>, String) {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    commit(&place.dir, "farewell.txt", "Bye.\n");
+    let dir = &repo.project.repo;
+    let checked = landing(&repo).await;
+    if let Some((key, value)) = config {
+        run(dir, &["config", key, value]);
+    }
+    if let Some(file) = ignored {
+        write_ignored(dir, file, "Mine.\n");
+    }
+    let was = run(dir, &["rev-parse", "main"]);
+    let (before, others) = (checkout_state(dir), other_branches(dir));
+    let merged = crate::acts::merge(
+        &repo.local(),
+        &branch(&place),
+        Some(&checked),
+        &Mutex::new(()),
+        &mut Stop::never(),
+    )
+    .await;
+    assert_eq!(other_branches(dir), others, "no branch but main is moved");
+    (repo, was, checked, merged, before)
+}
+
+// A submodule that stands at a commit other than the one main records does not stop the merge of a checked work: its
+// files are the submodule's, and the update does not write them. The commit the check made lands as it is and the
+// submodule stays where it was. Fails where `git status`'s line for the submodule is taken for a change not committed.
+// The commit is made on main's head by one start of git: the merge reads it by its id and not by how it was made.
+#[tokio::test]
+async fn a_checked_merge_lands_with_a_submodule_off_the_recorded_commit() {
+    let (repo, _, second) = Repo::with_a_submodule("true");
+    let dir = &repo.project.repo;
+    let place = repo.place(WORK);
+    let checked = commit_with(dir, "checked", &file_command("farewell.txt", "Bye.\n"));
+    let lib = dir.join("lib");
+    run(&lib, &["checkout", "-q", &second]);
+    assert!(run(dir, &["status", "--porcelain", "--untracked-files=no"]).contains("lib"));
+
+    let merged = crate::acts::merge(
+        &repo.local(),
+        &branch(&place),
+        Some(&checked),
+        &Mutex::new(()),
+        &mut Stop::never(),
+    )
+    .await;
+
+    assert_eq!(merged.as_deref().ok(), Some(checked.as_str()), "{merged:?}");
+    assert_eq!(run(dir, &["rev-parse", "main"]), checked);
+    assert_eq!(std::fs::read_to_string(dir.join("farewell.txt")).unwrap(), "Bye.\n");
+    assert_eq!(run(&lib, &["rev-parse", "HEAD"]), second, "the submodule is as it was");
+}
+
+// The same for a lot: each work's commit is made ready, which looks at the checkout as a merge does ([`Host::ready`]),
+// and the lot lands by one fast-forward of main to its last commit ([`Host::land`]), with the submodule off the
+// recorded commit left where it was. Fails where the status line of the submodule is taken for a change not committed,
+// which refuses the first work's commit.
+#[tokio::test]
+async fn the_local_host_readies_and_lands_a_lot_with_a_submodule_off_the_recorded_commit() {
+    let (repo, _, second) = Repo::with_a_submodule("true");
+    let dir = &repo.project.repo;
+    let places = [repo.place(WORK), repo.place(store::WorkNumber(2))];
+    let one = commit_with(dir, &places[0].branch, &file_command("one.txt", "One.\n"));
+    let stream = commit_command(
+        &places[1].branch,
+        1_700_000_001,
+        "Two",
+        Some(one.as_str()),
+        &file_command("two.txt", "Two.\n"),
+    );
+    fast_import(dir, &stream);
+    let two = run(dir, &["rev-parse", &places[1].reference()]);
+    let lib = dir.join("lib");
+    run(&lib, &["checkout", "-q", &second]);
+    assert!(run(dir, &["status", "--porcelain", "--untracked-files=no"]).contains("lib"));
+
+    let host = repo.local();
+    let mut lot = Vec::new();
+    for (work, (place, checked)) in [(&places[0], &one), (&places[1], &two)].into_iter().enumerate() {
+        let branch = Branch {
+            work: store::WorkNumber(work as u64 + 1),
+            item: store::ItemNumber(36),
+            title: "Greet the user",
+            about: "",
+            place,
+            continues: None,
+        };
+        match host.ready(&branch, checked, work, &mut Stop::never()).await {
+            Ok(Readied::Ready(ready)) => lot.push(ready),
+            other => panic!("the commit of work {} is made ready: {other:?}", work + 1),
+        }
+    }
+    let landed = host.land(&lot).await;
+
+    assert!(matches!(landed, Ok(Pushed::Landed)), "{landed:?}");
+    assert_eq!(run(dir, &["rev-parse", "main"]), two);
+    assert_eq!(std::fs::read_to_string(dir.join("two.txt")).unwrap(), "Two.\n");
+    assert_eq!(run(&lib, &["rev-parse", "HEAD"]), second, "the submodule is as it was");
+}
+
+/// The merge of a checked work where the repository's setting `key` is `value`: the commit the check made lands on main
+/// as it is, with no merge made after it, which `merge --ff-only` makes under `-s subtree` or `-s ours`.
+async fn checked_merge_lands_as_it_is_under(key: &str, value: &str) {
+    let (repo, _, checked, merged, _) = merge_checked(Some((key, value)), None).await;
+    let dir = &repo.project.repo;
+    assert_eq!(
+        merged.as_deref().ok(),
+        Some(checked.as_str()),
+        "{key}={value}: {merged:?}"
+    );
+    assert_eq!(run(dir, &["rev-parse", "main"]), checked, "{key}={value}");
+    assert_eq!(run(dir, &["rev-parse", "HEAD"]), checked, "{key}={value}");
+    assert_eq!(std::fs::read_to_string(dir.join("farewell.txt")).unwrap(), "Bye.\n");
+    assert_eq!(run(dir, &["status", "--porcelain"]), "");
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+// Each fails where main is at another commit than the checked one.
+#[tokio::test]
+async fn a_checked_merge_lands_the_commit_the_check_made_under_a_subtree_option_of_the_main_branch() {
+    checked_merge_lands_as_it_is_under("branch.main.mergeOptions", "-s subtree").await;
+}
+
+#[tokio::test]
+async fn a_checked_merge_lands_the_commit_the_check_made_under_a_subtree_two_head_strategy() {
+    checked_merge_lands_as_it_is_under("pull.twohead", "subtree").await;
+}
+
+#[tokio::test]
+async fn a_checked_merge_lands_the_commit_the_check_made_under_an_ours_option_of_the_main_branch() {
+    checked_merge_lands_as_it_is_under("branch.main.mergeOptions", "-s ours").await;
+}
+
+/// The merge of a checked work where the repository's setting `key` is `value` and an ignored file is in the way of the
+/// commit: it stays, with main and the checkout as they were.
+async fn checked_merge_keeps_an_ignored_file_under(key: &str, value: &str) {
+    let (repo, was, _, merged, before) = merge_checked(Some((key, value)), Some("farewell.txt")).await;
+    let dir = &repo.project.repo;
+    let why = super::failed(merged.expect_err("the commit would overwrite an ignored file"));
+    assert!(why.contains("farewell.txt"), "{why}");
+    assert_eq!(checkout_state(dir), before, "{key}={value}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("farewell.txt")).unwrap(),
+        "Mine.\n",
+        "{key}={value}"
+    );
+    assert_eq!(run(dir, &["rev-parse", "main"]), was, "{key}={value}");
+    assert_eq!(run(dir, &["status", "--porcelain", "--untracked-files=no"]), "");
+    assert!(!dir.join(".git/index.lock").exists());
+}
+
+// An ignored file in the way of the checked commit stays whatever strategy the repository's settings name. Each fails
+// where the file is overwritten, which `-s subtree` does under `merge --ff-only`.
+#[tokio::test]
+async fn a_checked_merge_keeps_an_ignored_file_in_its_way_under_a_subtree_option_of_the_main_branch() {
+    checked_merge_keeps_an_ignored_file_under("branch.main.mergeOptions", "-s subtree").await;
+}
+
+#[tokio::test]
+async fn a_checked_merge_keeps_an_ignored_file_in_its_way_under_a_subtree_two_head_strategy() {
+    checked_merge_keeps_an_ignored_file_under("pull.twohead", "subtree").await;
+}
+
+// `-s ours` makes Git merge, with the tree of main, where the checked commit adds a file an ignored file is in the way
+// of: main moves to that merge and the checked commit's change is lost with no file touched. Fails where main moves.
+#[tokio::test]
+async fn a_checked_merge_keeps_an_ignored_file_in_its_way_under_an_ours_option_of_the_main_branch() {
+    checked_merge_keeps_an_ignored_file_under("branch.main.mergeOptions", "-s ours").await;
 }

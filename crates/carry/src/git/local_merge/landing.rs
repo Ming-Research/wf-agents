@@ -1,6 +1,6 @@
-//! Putting a merge commit made away from the owner's checkout into it. Git cannot move a branch and write the files of
-//! a checkout as one act, so the update holds each thing it depends on while it runs, and stops where it cannot tell
-//! what it has done:
+//! Putting a commit made away from the owner's checkout into it, a merge commit or a commit main is moved forward to.
+//! Git cannot move a branch and write the files of a checkout as one act, so the update holds each thing it depends on
+//! while it runs, and stops where it cannot tell what it has done:
 //!
 //! 1. The index is reserved by making `index.lock` and never replacing one that is there: no other git command writes
 //!    the index or a branch checked out beside it while the update runs.
@@ -23,15 +23,16 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use super::Prepared;
-use super::scratch::{APPLICATION, Application};
+use super::scratch::{APPLICATION, Application, Kind, on_main};
 use crate::git::{
-    Git, LIMIT, NotMerged, Place, Project, Standing, With, bytes_with, command, configuration_dirs, fit_checkout_with,
-    git_with, said, said_with, standing, text, uncommitted_with, verbatim,
+    Git, LIMIT, NotMerged, Project, With, bytes_with, checkout_changes_with, command, fit_checkout_with, git_with,
+    said, said_with, text, verbatim,
 };
 use crate::process::{Dialogue, Unrun};
 
-/// How an update ended where it did not land the merge.
-pub(super) enum Stopped {
+/// How an update ended where it did not land the commit.
+#[derive(Debug)]
+pub(crate) enum Stopped {
     /// Nothing of the owner's checkout was changed, and what the update held is let go of.
     Refused(NotMerged),
     /// The update may have changed the checkout: what it holds is left, with what the owner is to look at.
@@ -62,11 +63,11 @@ impl Progress {
             }
             Progress::Written => {
                 "The index was reserved, the change of the branch was prepared and the files were written. Whether they \
-                 are the merge's was not confirmed, the index was not installed and the branch was not moved."
+                 are the commit's was not confirmed, the index was not installed and the branch was not moved."
             }
             Progress::CheckedOut => {
                 "The index was reserved, the change of the branch was prepared and the files were written and checked \
-                 against the merge. The index was not installed and the branch was not moved."
+                 against the commit. The index was not installed and the branch was not moved."
             }
             Progress::IndexInstalled => {
                 "The index was reserved, the change of the branch was prepared, the files were written and the new \
@@ -107,14 +108,14 @@ impl Failure {
     }
 }
 
-/// Puts the merge commit into the owner's checkout: the branch moves from the head the merge was made on to the merge
-/// commit, and the files and the index with it, where nothing the checkout holds that Git ignores is overwritten and
-/// nothing the merge was prepared on has changed. Gives how it stopped where it did not.
-pub(super) async fn land(project: &Project, place: &Place, prepared: &Prepared) -> Result<(), Stopped> {
+/// Puts the commit into the owner's checkout: the branch moves from the head the commit was prepared on to the commit,
+/// and the files and the index with it, where nothing the checkout holds that Git ignores is overwritten and nothing
+/// the commit was prepared on has changed. Gives how it stopped where it did not.
+pub(super) async fn land(project: &Project, prepared: &Prepared) -> Result<(), Stopped> {
     let application = Application {
-        work: place.branch.clone(),
+        kind: prepared.kind,
+        work: prepared.work.clone(),
         main: prepared.main.clone(),
-        head: prepared.head.clone(),
         candidate: prepared.candidate.clone(),
         index: prepared.paths.index.clone(),
     };
@@ -127,12 +128,12 @@ pub(super) async fn land(project: &Project, place: &Place, prepared: &Prepared) 
         let why = format!("{}: {e}", written.display());
         return Err(Stopped::Refused(disposed(why.into(), &application, &record)));
     }
-    match apply(project, place, prepared, &application, &mut progress).await {
+    match apply(project, prepared, &application, &mut progress).await {
         Ok(()) => {
-            // The merge is on main. What could not be let go of is said, and is settled the next time the work is
-            // looked at, or as it ends; it makes the merge no less landed.
+            // The commit is on main. What could not be let go of is said, and is settled the next time the update is
+            // looked at, or as the work ends; it makes the update no less landed.
             if let Err(why) = release(&lock, &record) {
-                engine_log::say!("the merge landed, and its reservation of the index could not be let go of: {why}");
+                engine_log::say!("the update landed, and its reservation of the index could not be let go of: {why}");
             }
             Ok(())
         }
@@ -151,7 +152,7 @@ pub(super) fn reserve(lock: &Path, record: &[u8]) -> Result<(), NotMerged> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(NotMerged::refused(format!(
                 "{} is there: another git command holds the index of the checkout, or one stopped and left it. It is \
-                 left as it is, and the merge waits for it to be let go of",
+                 left as it is, and the update waits for it to be let go of",
                 lock.display()
             )));
         }
@@ -291,18 +292,17 @@ struct Held {
 /// The steps of the update, from the reservation to the commit of the change of the branch.
 async fn apply(
     project: &Project,
-    place: &Place,
     prepared: &Prepared,
     application: &Application,
     progress: &mut Progress,
 ) -> Result<(), Failure> {
-    let repo = &project.repo;
+    let repo = &prepared.owner;
     let (index, pending) = (&prepared.paths.index, application.pending());
     let original = copy_index(index, &pending).map_err(|e| format!("{}: {e}", pending.display()))?;
     let talk = transact(project, prepared).await?;
     *progress = Progress::Prepared;
 
-    let held = match reread(project, place, prepared).await {
+    let held = match reread(project, prepared).await {
         Ok(held) => held,
         Err(why) => return Err(abandon(talk, Failure::Refused(why)).await),
     };
@@ -321,7 +321,7 @@ async fn apply(
         Ok(out) if out.status.code() == Some(1) => {
             let said = String::from_utf8_lossy(&out.stderr).trim_end().to_string();
             let said = format!(
-                "git checkout --detach {candidate} refused to write the merge into {}: {said}",
+                "git checkout --detach {candidate} refused to write the commit into {}: {said}",
                 repo.display()
             );
             let failure = match unchanged(project, prepared, original).await {
@@ -344,12 +344,12 @@ async fn apply(
     }
     *progress = Progress::Written;
 
-    if let Err(why) = checked_out(project, prepared, &with).await {
+    if let Err(why) = checked_out(prepared, &with).await {
         return Err(abandon(talk, Failure::Uncertain(why)).await);
     }
     *progress = Progress::CheckedOut;
     if held.shared.is_some()
-        && let Err(why) = split(project, prepared, &pending).await
+        && let Err(why) = split(prepared, &pending).await
     {
         return Err(abandon(talk, Failure::Uncertain(why)).await);
     }
@@ -377,7 +377,7 @@ async fn apply(
             }
             Ok(false) => Err(Failure::Uncertain(why)),
             Err(read) => Err(Failure::Uncertain(format!(
-                "{why}; and whether the merge is on {} could not be read: {read}",
+                "{why}; and whether the commit is on {} could not be read: {read}",
                 project.main
             ))),
         },
@@ -388,7 +388,7 @@ async fn apply(
 /// moves from the head the merge was made on to the merge commit, the recovery reference `ORIG_HEAD` is set to the old
 /// head, as a merge sets it, and no cherry-pick may be under way. The change is held until it is committed or given up.
 pub(super) async fn transact(project: &Project, prepared: &Prepared) -> Result<Dialogue, Failure> {
-    let repo = &project.repo;
+    let repo = &prepared.owner;
     let started = Dialogue::begin(
         command(Git::Change, repo, &With::default(), &["update-ref", "--stdin"]),
         LIMIT,
@@ -416,7 +416,7 @@ pub(super) async fn transact(project: &Project, prepared: &Prepared) -> Result<D
     // Where git ended by itself it let go of what it locked. Whether main moved is what is said of the refusal.
     match said(Git::Read, repo, &["rev-parse", "HEAD"]).await {
         Ok(now) if now.ok && now.out != old => Err(Failure::Refused(NotMerged::refused(format!(
-            "{} moved from {old} to {} while the local merge was being prepared",
+            "{} moved from {old} to {} while the update was being prepared",
             project.main, now.out
         )))),
         _ if stuck => Err(Failure::Uncertain(format!(
@@ -481,26 +481,24 @@ pub(super) async fn commit(mut talk: Dialogue) -> Result<(), String> {
     }
 }
 
-/// Whether the merge commit is on main's line of first parents now.
+/// Whether the commit is on main now ([`on_main`]).
 pub(super) async fn landed(project: &Project, prepared: &Prepared) -> Result<bool, String> {
-    let repo = &project.repo;
-    let tip = crate::git::git(Git::Read, repo, &["rev-parse", &format!("refs/heads/{}", project.main)]).await?;
-    Ok(standing(repo, &tip, &prepared.candidate).await? == Standing::Landed)
+    on_main(project, prepared.kind, &prepared.candidate).await
 }
 
 /// Reads the checkout again, with the branch and the index held, and refuses where anything the merge was prepared on
 /// has changed: the settings Git reads and the files outside the tree that it reads, the checkout's own state, the
 /// branch it is on and the head that branch is at. Nothing is written by these reads. Gives where a split index's shared
 /// base is, where the checkout has one.
-async fn reread(project: &Project, place: &Place, prepared: &Prepared) -> Result<Held, NotMerged> {
-    let repo = &project.repo;
+async fn reread(project: &Project, prepared: &Prepared) -> Result<Held, NotMerged> {
+    let repo = &prepared.owner;
     let mut again = super::Inputs::new(&project.main, repo);
-    crate::git::refused(project, &configuration_dirs(project, place), Some(&mut again)).await?;
+    crate::git::refused(project, &prepared.dirs, Some(&mut again)).await?;
     let lent = again.lent()?;
     let changed = prepared.lent.differs(&lent);
     if !changed.is_empty() {
         return Err(NotMerged::refused(format!(
-            "the settings of the checkout that a merge reads changed while the local merge was being prepared: {}",
+            "the settings of the checkout that an update reads changed while the update was being prepared: {}",
             changed.join(", ")
         )));
     }
@@ -521,7 +519,7 @@ async fn reread(project: &Project, place: &Place, prepared: &Prepared) -> Result
     let held = held_from(&read)?;
     if held.tip != prepared.main {
         return Err(NotMerged::refused(format!(
-            "{} moved from {} to {} while the local merge was being prepared",
+            "{} moved from {} to {} while the update was being prepared",
             project.main, prepared.main, held.tip
         )));
     }
@@ -533,11 +531,13 @@ async fn reread(project: &Project, place: &Place, prepared: &Prepared) -> Result
             held.destination
         )));
     }
-    let rules = super::inputs::discover(repo, &lent, &prepared.paths.common).await?;
+    // Only a merge is made by the untracked attribute files; a commit that is moved to is written by Git from the
+    // owner's files as they stand.
+    let rules = super::inputs::discover(repo, &lent, &prepared.paths.common, prepared.kind == Kind::Merge).await?;
     let changed = prepared.rules.differs(&rules);
     if !changed.is_empty() {
         return Err(NotMerged::refused(format!(
-            "files the merge is made by changed while the local merge was being prepared: {}",
+            "files the update is made by changed while the update was being prepared: {}",
             changed.join(", ")
         )));
     }
@@ -570,7 +570,7 @@ fn held_from(read: &[u8]) -> Result<Held, String> {
 /// was, and no tracked file changed. Git checks every path before it writes any, so an obstruction leaves all three; a
 /// failure that wrote a tracked file shows here.
 async fn unchanged(project: &Project, prepared: &Prepared, original: Digest) -> Result<(), String> {
-    let repo = &project.repo;
+    let repo = &prepared.owner;
     let index = digest_of(&prepared.paths.index).map_err(|e| format!("{}: {e}", prepared.paths.index.display()))?;
     if index != original {
         return Err(format!("{} is not the index it was", prepared.paths.index.display()));
@@ -580,7 +580,7 @@ async fn unchanged(project: &Project, prepared: &Prepared, original: Digest) -> 
     if tip != prepared.main {
         return Err(format!("{} is at {tip}, not at {}", project.main, prepared.main));
     }
-    let changes = uncommitted_with(repo, &quiet).await?;
+    let changes = checkout_changes_with(repo, &quiet).await?;
     if !changes.is_empty() {
         return Err(format!("tracked files changed:\n{changes}"));
     }
@@ -591,8 +591,8 @@ async fn unchanged(project: &Project, prepared: &Prepared, original: Digest) -> 
 /// own checkout is not one of the files: neither the merge nor Git's own checkout writes it, so a submodule whose commit
 /// the merge moved reads as changed after the write, as it does after Git's own merge, and its changes are not asked of
 /// the status.
-async fn checked_out(project: &Project, prepared: &Prepared, with: &With) -> Result<(), String> {
-    let repo = &project.repo;
+async fn checked_out(prepared: &Prepared, with: &With) -> Result<(), String> {
+    let repo = &prepared.owner;
     let head = git_with(Git::Read, repo, with, &["rev-parse", "HEAD"]).await?;
     if head != prepared.candidate {
         return Err(format!(
@@ -615,7 +615,7 @@ async fn checked_out(project: &Project, prepared: &Prepared, with: &With) -> Res
     )
     .await?;
     if !changes.is_empty() {
-        return Err(format!("the files differ from the merge after the write:\n{changes}"));
+        return Err(format!("the files differ from the commit after the write:\n{changes}"));
     }
     Ok(())
 }
@@ -623,8 +623,8 @@ async fn checked_out(project: &Project, prepared: &Prepared, with: &With) -> Res
 /// Makes the index the update wrote a split index again, as the owner's was: git, given the owner's repository and the
 /// index it wrote, writes the new shared base there, and keeps the older ones, which other indexes may use. The owner's
 /// repository is then shown to read the index as the merge's.
-async fn split(project: &Project, prepared: &Prepared, pending: &Path) -> Result<(), String> {
-    let repo = &project.repo;
+async fn split(prepared: &Prepared, pending: &Path) -> Result<(), String> {
+    let repo = &prepared.owner;
     let mut with = With::default();
     with.env.push((
         "GIT_INDEX_FILE".to_string(),
@@ -645,7 +645,7 @@ async fn split(project: &Project, prepared: &Prepared, pending: &Path) -> Result
     .await?;
     if !read.ok {
         return Err(format!(
-            "the owner's repository does not read the new split index as the merge: {}",
+            "the owner's repository does not read the new split index as the commit: {}",
             read.err
         ));
     }
@@ -661,7 +661,7 @@ async fn unsure(
     progress: Progress,
     why: &str,
 ) -> String {
-    let repo = &project.repo;
+    let repo = &prepared.owner;
     let tip = match said(Git::Read, repo, &["rev-parse", "HEAD"]).await {
         Ok(now) if now.ok => now.out,
         Ok(now) => format!("not readable ({})", now.err),
@@ -674,14 +674,14 @@ async fn unsure(
     };
     let pending = application.pending();
     format!(
-        "The local merge of {work} into {main} stopped where it cannot tell what it did, and what it holds is left as \
-         it is: {why}\n{done}\n{main} is at {tip}; the merge commit {candidate} was made on {base}. ORIG_HEAD, which \
-         the merge sets to {base} when it lands, is {recovery}.\nLeft for you to look at: the reservation of the \
-         index of {repo}, {lock}, whose content names this merge; the index the update wrote, {pending}, which is \
-         {written}; and the repository the merge was made in, {scratch}. Look at the checkout with `git status`: the \
-         files and the index may hold part of the merge. Once it is as it should be, and no git command runs in it, \
-         remove {lock}; the engine then goes on from there, and makes the merge again if it did not land.",
-        work = application.work,
+        "The {title} stopped where it cannot tell what it did, and what it holds is left as it is: {why}\n{done}\n{main} \
+         is at {tip}; the commit {candidate} was to be put in on {base}. ORIG_HEAD, which the update sets to {base} when \
+         it lands, is {recovery}.\nLeft for you to look at: the reservation of the index of {repo}, {lock}, whose \
+         content names this update; the index the update wrote, {pending}, which is {written}; and the repository the \
+         update was prepared in, {scratch}. Look at the checkout with `git status`: the files and the index may hold \
+         part of the update. Once it is as it should be, and no git command runs in it, remove {lock}; the engine then \
+         goes on from there, and makes the update again if it did not land.",
+        title = application.title(&project.main),
         main = project.main,
         why = why.trim_end(),
         done = progress.said(),

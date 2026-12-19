@@ -94,7 +94,7 @@ use super::app::stand_in;
 use super::fake::{Asked, Fake};
 use super::*;
 use crate::git::Place;
-use crate::git::tests::{Repo, commit, no_maintenance, run};
+use crate::git::tests::{Repo, commit, history, no_maintenance, run};
 use crate::held::Held;
 
 mod agents;
@@ -489,18 +489,10 @@ fn passed(name: &str) -> Check {
     check(name, Outcome::Passed)
 }
 
-/// Moves main on GitHub by a commit of `weather.txt` made in a clone of its own, and gives the commit.
+/// Moves main on GitHub by a commit of `weather.txt` written to its bare repository by one start of git, as a push of
+/// another's would leave it, and gives the commit.
 fn moved_on_github(hub: &Hub) -> String {
-    let other = hub.repo.data.join("other");
-    run(
-        &hub.repo.data,
-        &["clone", "-q", &hub.github().bare.display().to_string(), "other"],
-    );
-    run(&other, &["config", "user.name", "Someone"]);
-    run(&other, &["config", "user.email", "someone@example.com"]);
-    let moved = commit(&other, "weather.txt", "Sunny.\n");
-    run(&other, &["push", "-q", "origin", "main"]);
-    moved
+    history(&hub.github().bare, &[(1_900_000_000, "weather.txt", Some("Sunny.\n"))]).remove(0)
 }
 
 // Main moves on GitHub and not in the local repository: the fetch gives main's new head, keeps it where the host keeps
@@ -547,6 +539,31 @@ async fn a_works_range_from_the_local_main_is_the_works_own_after_main_moved() {
         ],
     );
     assert_eq!(run(&dir, &["diff", "--name-only", "main...HEAD"]), "farewell.txt");
+}
+
+// Where the update of the checkout that holds the local main stops where the engine cannot tell what it did (a file the
+// write leaves differs from the head), the read of main still gives the head GitHub holds, and the reservation of the
+// checkout's index and the local main are left as they were for the owner. Fails where the stop makes the read fail.
+#[tokio::test]
+async fn a_stopped_update_of_the_checkout_keeps_what_it_holds_where_the_host_reads_main() {
+    let mut hub = Hub::new();
+    let host = Arc::get_mut(&mut hub.host).expect("the host is changed before its machines know of it");
+    host.project.allowed_config.push("filter.*".into());
+    let repo = hub.repo.project.repo.clone();
+    let was = run(&repo, &["rev-parse", "main"]);
+    std::fs::write(repo.join(".git/info/attributes"), "weather.txt filter=slow\n").unwrap();
+    let smudge = format!("echo changed >> '{}'; cat", repo.join("greeting.txt").display());
+    run(&repo, &["config", "filter.slow.smudge", &smudge]);
+    let moved = moved_on_github(&hub);
+
+    assert_eq!(hub.host.main().await, Ok(moved.clone()));
+
+    assert_eq!(run(&repo, &["rev-parse", "refs/remotes/origin/main"]), moved);
+    assert_eq!(run(&repo, &["rev-parse", "main"]), was);
+    assert!(
+        repo.join(".git/index.lock").exists(),
+        "the reservation is left for the owner"
+    );
 }
 
 // Where the repository's checkout holds a change not committed, the local main stays where it was, with the checkout,

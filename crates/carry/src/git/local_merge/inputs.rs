@@ -373,15 +373,22 @@ impl Rules {
 
 /// Reads the rules as they stand in the owner's checkout: the untracked attribute files Git opens, wherever the
 /// ignore rules hide them, the attributes files outside the tree, and the sparse selection. One start of git lists the
-/// untracked names, and a second says where the selection is where the checkout is sparse.
-pub(super) async fn discover(repo: &Path, lent: &Lent, common: &Path) -> Result<Rules, String> {
+/// untracked names, and a second says where the selection is where the checkout is sparse. Where `untracked` is false
+/// the untracked attribute files are not listed, which looks through every directory the checkout holds, the ignored
+/// ones too: a commit that is moved to is written from the checkout's own files, which Git reads where they are.
+pub(super) async fn discover(repo: &Path, lent: &Lent, common: &Path, untracked: bool) -> Result<Rules, String> {
     // Git's index omits these files, and the standard exclusions would omit the ignored ones: the match is of the name
     // in any case, since a volume that does not tell cases apart opens `.GITATTRIBUTES` as `.gitattributes`.
-    let listed = bytes(
-        repo,
-        &["ls-files", "--others", "-z", "--", ":(icase,glob)**/.gitattributes"],
-    )
-    .await?;
+    let listed = match untracked {
+        true => {
+            bytes(
+                repo,
+                &["ls-files", "--others", "-z", "--", ":(icase,glob)**/.gitattributes"],
+            )
+            .await?
+        }
+        false => Vec::new(),
+    };
     let selection = match lent.sparse() {
         true => Some(
             path_of(

@@ -449,3 +449,35 @@ attribute file from union to text, keeping its path and byte length. In each cas
 tracked status still passed. Omitting the comparison allowed the stale union result to land.
 Comparing the respective input while reserved and aborting left the index bytes, files, tips and
 recovery reference unchanged. A fresh direct merge then exited 1 with the content conflict in `f`.
+
+## Moving main to a commit that is made (#1465)
+
+The three moves of a checked-out main that were `git merge --ff-only --quiet --no-overwrite-ignore` (following a fetched
+head, landing one checked commit, landing a lot) were tried on December 18, 2026 with Git 2.56.1 in temporary
+repositories (`/tmp`, no owner's data), with `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` off and a file `notes` that the
+checkout's `info/exclude` ignored, holding `mine`. The incoming commit added `notes` holding `n`.
+
+| Setting | Result of `merge --ff-only --quiet --no-overwrite-ignore up` |
+| --- | --- |
+| `branch.main.mergeOptions=-s subtree` | Exit 0, a merge commit `Merge branch 'up'` on main, `notes` now `n` |
+| `pull.twohead=subtree` | Exit 0, a merge commit, `notes` now `n` |
+| `branch.main.mergeOptions=-s ours`, no ignored file | Exit 0, a merge commit where a fast-forward was asked |
+| `branch.main.mergeOptions=-s subtree` and `-s ort` also on the command line | Exit 0, a merge commit, `notes` now `n`: the strategies add up |
+| `branch.main.mergeOptions` replaced to `-s ort` by `GIT_CONFIG_COUNT` pairs, and `-s ort` | Exit 1, `notes` kept, main kept |
+
+Git 2.41's `builtin/merge.c` marks `ours` and `subtree` with `NO_FAST_FORWARD`, and `cmd_merge` sets the fast-forward
+mode to `FF_NO` when a selected strategy has it, so `--ff-only` is not asked of the merge that follows.
+
+With main and another branch `other` at the same commit, the checkout switched to `other`, `merge --ff-only --quiet
+--no-overwrite-ignore up` exited 0, moved `other` to `up` and left `main` where it was.
+
+With the first commit of a submodule `lib` recorded and the submodule's directory at its second commit (or holding a
+changed tracked file), `git status --porcelain --untracked-files=no` printed ` M lib`, which the engine's look at
+uncommitted changes took for one. `--ignore-submodules=all` printed nothing. A write by `git checkout
+--quiet --no-overwrite-ignore --detach <C>`, run with `GIT_DIR` at a repository holding only the objects through
+`objects/info/alternates` and `HEAD` set by `update-ref --no-deref HEAD <A>`, `GIT_WORK_TREE` at the owner's directory and
+`GIT_INDEX_FILE` at a copy of the owner's index, moved the index's record of `lib` to the new commit and left the
+submodule's directory and its changed file as they were. With ignored `notes` in the way it exited 1, named `notes`, and
+left the files and the copy as they were; without it, it wrote the files.
+
+The engine moves main by that update, which #1454 made for the merge it prepares ([landing](../crates/carry/src/git/local_merge/landing.rs)).
