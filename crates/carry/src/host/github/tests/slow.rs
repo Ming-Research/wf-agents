@@ -339,39 +339,55 @@ fn on_mains_head(main: &str) -> String {
     )
 }
 
-// The test is on main's head, as a test a pull request merged outside the engine adds is, which no merged check has: the
-// change did not add it, so it neither fails nor holds the commit, whether it took longer than the line there too or the
-// line or less. A note says so, and the reading of main's run keeps the test as it passed, marked over the line where it
-// was over there, which the engine reads as red on main. Fails where a slow test main's head has holds or fails a work
-// that did not add it.
+/// The check of `SLOW`, which took longer than the line in the three readings on the commit and `on_main` milliseconds on
+/// main's head, where it passed: it neither fails nor holds the commit, a note says main's head has it, and nothing says
+/// it is too slow. Gives whether the reading of main's run marks it over the line.
+async fn judged_as_mains_with(on_main: u64) -> bool {
+    let (verdict, readings, main) = over_in_three_readings_and_on_main_in(on_main).await;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert!(verdict.notes.contains(&on_mains_head(&main)), "{verdict:?}");
+    assert!(
+        !verdict.notes.iter().any(|note| note.contains("is new to the project")),
+        "it is not said to be too slow: {verdict:?}"
+    );
+    let on_main_reading = fast_on(&readings, &main);
+    assert_eq!(on_main_reading.len(), 1, "{readings:?}");
+    let (passed, over) = of_test(on_main_reading[0], "carry", SLOW).expect("main's run read it");
+    assert!(passed, "{readings:?}");
+    over
+}
+
+// The test is on main's head and took longer than the line there too, as a test a pull request merged outside the engine
+// adds is, which no merged check has: the change did not add it, so it neither fails nor holds the commit, and a note
+// says so. The reading of main's run keeps the test as it passed and marks it over the line, which the engine reads as red
+// on main. Fails where a slow test main's head has holds or fails a work that did not add it.
 #[tokio::test]
-async fn a_slow_test_mains_head_has_neither_fails_nor_holds_the_commit_whatever_it_took_there() {
-    for (on_main, over_there) in [(260, true), (200, false)] {
-        let (verdict, readings, main) = over_in_three_readings_and_on_main_in(on_main).await;
-        assert_eq!(
-            (&verdict.failed, &verdict.held),
-            (&None, &None),
-            "{on_main}: {verdict:?}"
-        );
-        assert!(verdict.notes.contains(&on_mains_head(&main)), "{on_main}: {verdict:?}");
-        assert!(
-            !verdict.notes.iter().any(|note| note.contains("is new to the project")),
-            "{on_main}: it is not said to be too slow: {verdict:?}"
-        );
-        let on_main_reading = fast_on(&readings, &main);
-        assert_eq!(on_main_reading.len(), 1, "{readings:?}");
-        assert_eq!(
-            of_test(on_main_reading[0], "carry", SLOW),
-            Some((true, over_there)),
-            "{on_main}: it passed there, marked over the line only where it was"
-        );
+async fn a_slow_test_mains_head_has_and_took_long_there_neither_fails_nor_holds_the_commit() {
+    assert!(judged_as_mains_with(260).await, "marked over the line on main's head");
+}
+
+// The same test took the line or less on main's head: it is main's all the same, and is not judged as new, as a test the
+// merged checks have is not; its reading there is not marked. Fails where a test main's head has is judged by the limit
+// for new tests.
+#[tokio::test]
+async fn a_slow_test_mains_head_has_and_took_the_line_or_less_there_neither_fails_nor_holds_the_commit() {
+    assert!(!judged_as_mains_with(200).await, "not over the line on main's head");
+}
+
+/// What the records say of the readings on `head`: a reading there ran `SLOW` and judged it over the line, as the check
+/// of an earlier work on that head did.
+fn ran_on(head: &str) -> driver::red_main::Known {
+    driver::red_main::Known {
+        head: head.to_string(),
+        tests: [(SLOW.to_string(), false)].into(),
+        ran: [("carry".to_string(), SLOW.to_string())].into(),
+        ..driver::red_main::Known::default()
     }
 }
 
 // A test merged outside the engine is on main's head, and a check of another work, which the full workflows read over the
 // line, finds it there in the records the round was given (a reading on that head ran it, as the check of an earlier work
 // did): it is not new to the project, so it is not run again and the commit passes with nothing but the full workflows.
-// The same test on a head the records know nothing of is new, as main may have moved past the merge that added it.
 // Fails where a test main's head has, which no merged check has, holds another work's merge or is run again for it.
 #[tokio::test]
 async fn a_test_merged_outside_the_engine_and_already_on_mains_head_does_not_hold_another_works_merge() {
@@ -383,33 +399,32 @@ async fn a_test_merged_outside_the_engine_and_already_on_mains_head_does_not_hol
         &head,
         &[("carry", SLOW, true, 535), ("carry", "tools::tests::a", true, 10)],
     );
-    let known = |head: &str| driver::red_main::Known {
-        head: head.to_string(),
-        tests: [(SLOW.to_string(), false)].into(),
-        ran: [("carry".to_string(), SLOW.to_string())].into(),
-        ..driver::red_main::Known::default()
-    };
     let suites = driver::timed::Suites::default();
-    let (verdict, _) = hub.judged_knowing(&head, &[], suites, vec![known(&main)]).await;
+    let (verdict, _) = hub.judged_knowing(&head, &[], suites, vec![ran_on(&main)]).await;
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
     assert_eq!(asked(&hub), [run_of("ci.yml", &head, "")], "nothing is run again");
+}
 
-    let elsewhere = Hub::limited();
-    let head = elsewhere.committed().await;
-    full(&elsewhere, &head, &[("carry", SLOW, true, 535)]);
-    fast_in_turn(&elsewhere, &head, &[&[("carry", SLOW, true, 100)]]);
+// The same test known only on a head main has left is new on the head main has now, as main may have moved past the merge
+// that added it: it is run again. Fails where a reading of another head is taken for one of main's head.
+#[tokio::test]
+async fn a_test_the_records_know_only_on_a_head_main_has_left_is_judged_as_new() {
+    let hub = Hub::limited();
+    let head = hub.committed().await;
+    full(&hub, &head, &[("carry", SLOW, true, 535)]);
+    fast_in_turn(&hub, &head, &[&[("carry", SLOW, true, 100)]]);
     let suites = driver::timed::Suites::default();
-    let (verdict, _) = (elsewhere)
-        .judged_knowing(&head, &[], suites, vec![known("a-head-main-has-left")])
+    let (verdict, _) = (hub)
+        .judged_knowing(&head, &[], suites, vec![ran_on("a-head-main-has-left")])
         .await;
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
     assert_eq!(
-        asked(&elsewhere),
+        asked(&hub),
         [
             run_of("ci.yml", &head, ""),
             run_of("fast.yml", &head, &format!("{SLOW}\n"))
         ],
-        "a head the records do not know: the test is new there, and run again"
+        "the test is new on main's head, and run again"
     );
 }
 
