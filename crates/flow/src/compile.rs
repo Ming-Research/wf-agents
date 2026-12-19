@@ -701,8 +701,9 @@ pub enum FaultKind {
     /// A line says its agents change only the project's tests, and that they only read: one that only reads changes
     /// no file, tests or other.
     ReadsOnlyAndTestsOnly,
-    /// A messages task may only handle a line's two queues, the owner's messages and other agents', and writes no
-    /// block: it answers by `conversation` (decision a-line-that-stops-applying-handles-its-messages-read-only).
+    /// A messages task handles each of its line's queues and nothing else: other agents' messages, and the owner's
+    /// where the line takes them. It writes no block: it answers by `conversation` (decision
+    /// a-line-that-stops-applying-handles-its-messages-read-only).
     InvalidMessagesTask,
     /// A choice has no values to choose from.
     ValuesEmpty,
@@ -1037,13 +1038,19 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
             }
         }
         if file.messages_only {
-            let input = |id: &BlockId| flow_file.blocks.get(id.as_str());
-            let inbox = |interrupts| {
-                cell.runs_on.iter().any(|b| {
-                    input(b)
-                        .is_some_and(|def| def.outside.as_deref() == Some(CONVERSATION) && def.interrupts == interrupts)
-                })
-            };
+            // The line's queues: other agents' messages, and the owner's where a cell of the line takes them, as on a
+            // line whose cells may ask the owner (principle who-asks-can-be-spoken-to).
+            let queues: Vec<&String> = (parsed.own.lines.iter())
+                .filter(|(_, line)| spec.line.as_ref() == Some(*line))
+                .map(|(block, _)| block)
+                .collect();
+            let each_queue = !cell.runs_on.is_empty()
+                && cell.runs_on.len() == queues.len()
+                && cell.runs_on.iter().all(|b| queues.contains(&&b.0));
+            let agents = cell.runs_on.iter().any(|b| {
+                (flow_file.blocks.get(b.as_str()))
+                    .is_some_and(|def| def.outside.as_deref() == Some(CONVERSATION) && !def.interrupts)
+            });
             let before_end = !cells.iter().any(|other: &Cell| other.ends);
             let one = spec
                 .line
@@ -1060,9 +1067,8 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
                 || file.gathers.is_some()
                 || !file.reads.is_empty()
                 || !file.must_write.is_empty()
-                || cell.runs_on.len() != 2
-                || !inbox(true)
-                || !inbox(false)
+                || !each_queue
+                || !agents
                 || !cell.outputs.is_empty()
             {
                 faults.push(fault(

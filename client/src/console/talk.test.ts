@@ -127,19 +127,19 @@ it('keeps a forwarded owner request due until its own recipient answers the deli
 
 it('holds old words by place and refreshes the answer to a carried owner message with no new message', () => {
   const old = {
-    ...talk(1).messages[0], n: 0, place: 14, to: 'tester',
-    words: { block: 'test_words', original: 't4_words', cell: 'T4', version: 1, carried: ['tester_owner_messages', 90] as [string, number] },
+    ...talk(1).messages[0], n: 0, place: 14, to: 'engineer',
+    words: { block: 'i1_words', original: 'i1_words', cell: 'I1', version: 1, carried: ['engineer_owner_messages', 90] as [string, number] },
   };
   const page = {
     ...talk(1), seen: 91, total: 2, messages: [{ ...talk(1).messages[0], place: 81 }], earlier: 1,
-    recipients: canTake('architect', 'tester'), answered: { byRole: { architect: 1 }, ownerMessages: { tester_owner_messages: 0 } },
+    recipients: canTake('architect', 'engineer'), answered: { byRole: { architect: 1 }, ownerMessages: { engineer_owner_messages: 0 } },
   };
   const start = took(null, page, 'latest');
   const earlier = { ...page, before: 81, messages: [old], earlier: 0 };
   const held = took(start, earlier, 'before');
   expect(held.messages.map((m) => m.place)).toEqual([14, 81]);
   expect(answeredNow(old, held.answered).answered).toBe(false);
-  const later = { ...page, seen: 99, answered: { ...page.answered, ownerMessages: { tester_owner_messages: 90 } }, recipients: canTake('architect') };
+  const later = { ...page, seen: 99, answered: { ...page.answered, ownerMessages: { engineer_owner_messages: 90 } }, recipients: canTake('architect') };
   const refreshed = took(held, later, 'after');
   expect(refreshed.messages.map((m) => m.place)).toEqual([14, 81]);
   expect(answeredNow(old, refreshed.answered).answered).toBe(true);

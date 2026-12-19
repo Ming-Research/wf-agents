@@ -171,7 +171,7 @@ export function faultWords(fault: Fault): string {
     case 'noSuchEntryKind':
       return `The line names the kind of entries ${w.name}, but tree.toml beside the flows has no kind ${w.name}.`;
     case 'invalidMessagesTask':
-      return 'A line may have one unconditional read-only messages task before ending. It watches both queues and may only write its answer.';
+      return "A line may have one unconditional read-only messages task before ending. It watches each of the line's queues, other agents' messages always, and may only write its answer.";
     case 'readsOnlyAndTestsOnly':
       return "The line says its agents change only the project's tests, and that they only read, which changes no file.";
     case 'valuesEmpty':

@@ -129,12 +129,7 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(t2.given.len(), spec.given.len());
     assert_eq!(
         t2.watches.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
-        [
-            "change",
-            "test_review",
-            "code_reviewer_owner_messages",
-            "code_reviewer_agent_messages"
-        ]
+        ["change", "test_review", "code_reviewer_agent_messages"]
     );
     assert_eq!(
         t2.reads.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),

@@ -321,94 +321,6 @@
       },
       {
         "default": null,
-        "name": "code_reviewer_owner_messages",
-        "readBy": {
-          "cells": [
-            "T1",
-            "T2",
-            "T3"
-          ],
-          "conditions": [],
-          "shown": false,
-          "tests": []
-        },
-        "values": null,
-        "what": "New messages from the owner to code_reviewer.",
-        "writes": [
-          [
-            "text",
-            [
-              {
-                "piece": "text",
-                "text": "Message "
-              },
-              {
-                "name": "message",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": ", from "
-              },
-              {
-                "name": "sender",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " to code_reviewer. "
-              },
-              {
-                "name": "header",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": "\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "header",
-            [
-              {
-                "piece": "text",
-                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
-              }
-            ]
-          ],
-          [
-            "held_back",
-            [
-              {
-                "piece": "text",
-                "text": "Reply now with `conversation`. The work is held back: change nothing."
-              }
-            ]
-          ],
-          [
-            "replied",
-            [
-              {
-                "piece": "text",
-                "text": "You replied; now do what it asks, then report the result."
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [],
-          "note": false,
-          "outside": "conversation",
-          "people": false
-        }
-      },
-      {
-        "default": null,
         "name": "d1_questions",
         "readBy": {
           "cells": [
@@ -2133,93 +2045,6 @@
       },
       {
         "default": null,
-        "name": "plan_reviewer_owner_messages",
-        "readBy": {
-          "cells": [
-            "P1",
-            "P2"
-          ],
-          "conditions": [],
-          "shown": false,
-          "tests": []
-        },
-        "values": null,
-        "what": "New messages from the owner to plan_reviewer.",
-        "writes": [
-          [
-            "text",
-            [
-              {
-                "piece": "text",
-                "text": "Message "
-              },
-              {
-                "name": "message",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": ", from "
-              },
-              {
-                "name": "sender",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " to plan_reviewer. "
-              },
-              {
-                "name": "header",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": "\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "header",
-            [
-              {
-                "piece": "text",
-                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
-              }
-            ]
-          ],
-          [
-            "held_back",
-            [
-              {
-                "piece": "text",
-                "text": "Reply now with `conversation`. The work is held back: change nothing."
-              }
-            ]
-          ],
-          [
-            "replied",
-            [
-              {
-                "piece": "text",
-                "text": "You replied; now do what it asks, then report the result."
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [],
-          "note": false,
-          "outside": "conversation",
-          "people": false
-        }
-      },
-      {
-        "default": null,
         "name": "q1_questions",
         "readBy": {
           "cells": [
@@ -3632,93 +3457,6 @@
       },
       {
         "default": null,
-        "name": "tester_owner_messages",
-        "readBy": {
-          "cells": [
-            "T4",
-            "T5"
-          ],
-          "conditions": [],
-          "shown": false,
-          "tests": []
-        },
-        "values": null,
-        "what": "New messages from the owner to tester.",
-        "writes": [
-          [
-            "text",
-            [
-              {
-                "piece": "text",
-                "text": "Message "
-              },
-              {
-                "name": "message",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": ", from "
-              },
-              {
-                "name": "sender",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " to tester. "
-              },
-              {
-                "name": "header",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": "\n\n"
-              },
-              {
-                "name": "words",
-                "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "header",
-            [
-              {
-                "piece": "text",
-                "text": "Reply now with `conversation`. If it asks for work, do it, then report the result."
-              }
-            ]
-          ],
-          [
-            "held_back",
-            [
-              {
-                "piece": "text",
-                "text": "Reply now with `conversation`. The work is held back: change nothing."
-              }
-            ]
-          ],
-          [
-            "replied",
-            [
-              {
-                "piece": "text",
-                "text": "You replied; now do what it asks, then report the result."
-              }
-            ]
-          ]
-        ],
-        "writtenBy": {
-          "cells": [],
-          "note": false,
-          "outside": "conversation",
-          "people": false
-        }
-      },
-      {
-        "default": null,
         "name": "testing",
         "readBy": {
           "cells": [
@@ -4930,13 +4668,6 @@
             "list": "watches"
           },
           {
-            "block": "plan_reviewer_owner_messages",
-            "kind": {
-              "newEntries": 3
-            },
-            "list": "watches"
-          },
-          {
             "block": "plan_reviewer_agent_messages",
             "kind": {
               "newEntries": 3
@@ -5018,13 +4749,6 @@
           },
           {
             "blocks": [
-              "plan_reviewer_owner_messages"
-            ],
-            "do": null,
-            "name": "plan_reviewer_owner_messages"
-          },
-          {
-            "blocks": [
               "plan_reviewer_agent_messages"
             ],
             "do": null,
@@ -5095,13 +4819,6 @@
           {
             "block": "tree_review",
             "kind": "all",
-            "list": "watches"
-          },
-          {
-            "block": "plan_reviewer_owner_messages",
-            "kind": {
-              "newEntries": 3
-            },
             "list": "watches"
           },
           {
@@ -5177,13 +4894,6 @@
             ],
             "do": "Where the writer answered an earlier point in `tree_review`, accept the answer or say why not. Never raise a point again without saying so, and raise nothing new that the answers did not bring up.",
             "name": "tree_review"
-          },
-          {
-            "blocks": [
-              "plan_reviewer_owner_messages"
-            ],
-            "do": null,
-            "name": "plan_reviewer_owner_messages"
           },
           {
             "blocks": [
@@ -6079,13 +5789,6 @@
             "list": "watches"
           },
           {
-            "block": "code_reviewer_owner_messages",
-            "kind": {
-              "newEntries": 3
-            },
-            "list": "watches"
-          },
-          {
             "block": "code_reviewer_agent_messages",
             "kind": {
               "newEntries": 3
@@ -6168,13 +5871,6 @@
             ],
             "do": "Look at what changed: accept each answer in `review` or say why not, and raise nothing new that the fix did not bring up.",
             "name": "review"
-          },
-          {
-            "blocks": [
-              "code_reviewer_owner_messages"
-            ],
-            "do": null,
-            "name": "code_reviewer_owner_messages"
           },
           {
             "blocks": [
@@ -6305,13 +6001,6 @@
             "list": "watches"
           },
           {
-            "block": "code_reviewer_owner_messages",
-            "kind": {
-              "newEntries": 3
-            },
-            "list": "watches"
-          },
-          {
             "block": "code_reviewer_agent_messages",
             "kind": {
               "newEntries": 3
@@ -6429,13 +6118,6 @@
           },
           {
             "blocks": [
-              "code_reviewer_owner_messages"
-            ],
-            "do": null,
-            "name": "code_reviewer_owner_messages"
-          },
-          {
-            "blocks": [
               "code_reviewer_agent_messages"
             ],
             "do": null,
@@ -6534,13 +6216,6 @@
             "list": "watches"
           },
           {
-            "block": "code_reviewer_owner_messages",
-            "kind": {
-              "newEntries": 3
-            },
-            "list": "watches"
-          },
-          {
             "block": "code_reviewer_agent_messages",
             "kind": {
               "newEntries": 3
@@ -6623,13 +6298,6 @@
             ],
             "do": "Look at what changed: accept each answer in `design_review` or say why not, and raise nothing new that the fix did not bring up.",
             "name": "design_review"
-          },
-          {
-            "blocks": [
-              "code_reviewer_owner_messages"
-            ],
-            "do": null,
-            "name": "code_reviewer_owner_messages"
           },
           {
             "blocks": [
@@ -6718,13 +6386,6 @@
           {
             "block": "testing",
             "kind": "all",
-            "list": "watches"
-          },
-          {
-            "block": "tester_owner_messages",
-            "kind": {
-              "newEntries": 3
-            },
             "list": "watches"
           },
           {
@@ -6830,13 +6491,6 @@
             ],
             "do": "Run your tests on the new commit. Accept each answer in `testing` or say why not, and check any test that an answer calls wrong against its reference.",
             "name": "testing"
-          },
-          {
-            "blocks": [
-              "tester_owner_messages"
-            ],
-            "do": null,
-            "name": "tester_owner_messages"
           },
           {
             "blocks": [
@@ -6971,13 +6625,6 @@
             "list": "every_agent"
           },
           {
-            "block": "tester_owner_messages",
-            "kind": {
-              "newEntries": 3
-            },
-            "list": "watches"
-          },
-          {
             "block": "tester_agent_messages",
             "kind": {
               "newEntries": 3
@@ -7011,13 +6658,6 @@
           "conversation"
         ],
         "watches": [
-          {
-            "blocks": [
-              "tester_owner_messages"
-            ],
-            "do": null,
-            "name": "tester_owner_messages"
-          },
           {
             "blocks": [
               "tester_agent_messages"

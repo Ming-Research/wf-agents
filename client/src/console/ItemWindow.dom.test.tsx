@@ -2378,31 +2378,32 @@ describe('the talk with the architect in the window', () => {
     expect(t.said.map(([, m]) => m.text)).toEqual(['Merge it after the review.', 'And the tests?']);
   });
 
-  // Reference: decision an-item-has-one-draft-with-one-chosen-recipient. Fails where a fresh draft has no recipient
-  // chosen, where pressing a recipient sends, or where a line that cannot take a message can be chosen or says nothing
-  // of why.
+  // Reference: decision an-item-has-one-draft-with-one-chosen-recipient. The lines offered are those that may ask the
+  // owner (principle who-asks-can-be-spoken-to): a line that has not started is greyed. Fails where a fresh draft has
+  // no recipient chosen, where pressing a recipient sends, or where a line that cannot take a message can be chosen or
+  // says nothing of why.
   it('offers the architect chosen and the lines after it, greys a line that cannot take a message and says why, and chooses without sending', async () => {
     const line: TalkMessage = {
       n: 4, at: Date.now() - 5 * MIN, from: 'engineer', to: 'owner', actor: null, after: 0, text: 'The counts are in.',
       answered: false,
     };
     const t = talking([...TALK, line]);
-    const why = 'the line `tester` has not started or no longer has a task that can take messages';
+    const why = 'the line `deep_researcher` has not started or no longer has a task that can take messages';
     const talk: Talking = {
       ...t,
       loadTalk: (item: number, asked?: TalkAsked) => t.loadTalk(item, asked).then((read) => ({
-        ...read, recipients: [...canTake('architect', 'engineer'), { role: 'tester', refused: why }],
+        ...read, recipients: [...canTake('architect', 'engineer'), { role: 'deep_researcher', refused: why }],
       })),
     };
     const { el } = await talkPanel({ talk });
     expect(recipientChoices(el).map((b) => [b.textContent, b.disabled, b.title])).toEqual([
       ['architect', false, TALK_WORDS.writeTo('architect')],
       ['engineer', false, TALK_WORDS.writeTo('engineer')],
-      ['tester', true, TALK_WORDS.cannot('tester', why)],
+      ['deep_researcher', true, TALK_WORDS.cannot('deep_researcher', why)],
     ]);
     // A fresh draft goes to the architect, lit with no other mark.
     expect(chosen(el)).toBe('architect');
-    expect(recipientChoices(el).map((b) => b.textContent)).toEqual(['architect', 'engineer', 'tester']);
+    expect(recipientChoices(el).map((b) => b.textContent)).toEqual(['architect', 'engineer', 'deep_researcher']);
     type(draftBox(el), 'Which counts?');
     choose(el, 'engineer');
     expect(chosen(el)).toBe('engineer');

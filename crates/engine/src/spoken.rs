@@ -1,8 +1,10 @@
 //! What is said to a work's lines, and how a line answers the owner (design document `data-and-context`, 35).
 //!
 //! A message goes to a role. To a line, it is kept once in the item's talk and written into one of the line's two
-//! inputs as a reference to it ([`addressed`]): the owner's messages, and other agents' messages. The work chooses the
-//! cell of the line that takes it ([`receiver`]): one that has joined the work and can still run ([`decide::reached`]).
+//! inputs as a reference to it ([`addressed`]): the owner's messages, and other agents' messages. A line takes the
+//! owner's only where one of its cells may ask the owner (principle who-asks-can-be-spoken-to). The work chooses the
+//! cell of the line that takes it ([`receiver_of`]): one that has joined the work and can still run
+//! ([`decide::reached`]).
 //!
 //! Each message is given with a header that says what to do with it ([`render`]): the owner's asks for a reply now with
 //! the tool `conversation`, which the line sends as its own message to the owner, and then for the work it asks; an
@@ -76,7 +78,12 @@ pub enum NoOne {
 
 /// Whether the owner can speak to the cell: it watches its line's input of the owner's messages.
 pub fn spoken_to(flow: &Compiled, cell: &CellId) -> bool {
-    flow.flow.line_input(cell, true).is_some()
+    takes(flow, cell, true)
+}
+
+/// Whether the cell watches its line's input of the owner's messages, `owner`, or of other agents' messages.
+fn takes(flow: &Compiled, cell: &CellId, owner: bool) -> bool {
+    flow.flow.line_input(cell, owner).is_some()
 }
 
 /// Whether the work can still handle messages to its lines. A round that ends it can already be sending a
@@ -98,6 +105,12 @@ pub fn receiving(flow: &Compiled, work: &Work) -> Result<(), NoOne> {
 
 /// The cell the owner's words said to this reach, as the engine chooses it, or why no cell can take them.
 pub fn receiver(flow: &Compiled, work: &Work, to: &To) -> Result<CellId, NoOne> {
+    receiver_of(flow, work, to, true)
+}
+
+/// The cell a message said to this reaches, as the engine chooses it, or why no cell can take it: of the owner's,
+/// `owner`, among the cells that take the owner's messages; of another agent's, among those that take agents'.
+pub fn receiver_of(flow: &Compiled, work: &Work, to: &To, owner: bool) -> Result<CellId, NoOne> {
     receiving(flow, work)?;
     let records = &work.records;
     let cell = match to {
@@ -115,16 +128,19 @@ pub fn receiver(flow: &Compiled, work: &Work, to: &To) -> Result<CellId, NoOne> 
             if of_line.is_empty() {
                 return Err(NoOne::NoSuchLine(line.clone()));
             }
-            // Only a cell that takes the owner's messages counts as where the line stands: one that takes none, as the
-            // reading of the tree a reopened session begins with, is passed over.
-            let can: Vec<CellId> = (of_line.into_iter()).filter(|c| spoken_to(flow, c)).cloned().collect();
+            // Only a cell that takes messages of the sender's kind counts as where the line stands: one that takes none,
+            // as the reading of the tree a reopened session begins with, is passed over.
+            let can: Vec<CellId> = (of_line.into_iter())
+                .filter(|c| takes(flow, c, owner))
+                .cloned()
+                .collect();
             if can.is_empty() {
                 return Err(NoOne::NoneOfTheLine(line.clone()));
             }
             return decide::reached(&flow.flow, records, &can).ok_or_else(|| NoOne::NotReady(line.clone()));
         }
     };
-    if !spoken_to(flow, &cell) {
+    if !takes(flow, &cell, owner) {
         return Err(NoOne::NotSpokenTo(cell));
     }
     if !decide::applies(&flow.flow, records, &cell) {
@@ -339,8 +355,8 @@ pub(crate) fn addressed(
     text: String,
     effects: &mut Vec<Effect>,
 ) -> Result<(), Refused> {
-    let cell = receiver(flow, work, &To::Line(line.clone())).map_err(Refused::NoOneSpokenTo)?;
     let owner = who == Who::Owner;
+    let cell = receiver_of(flow, work, &To::Line(line.clone()), owner).map_err(Refused::NoOneSpokenTo)?;
     let Some(block) = flow.flow.line_input(&cell, owner) else {
         return Err(Refused::NoOneSpokenTo(NoOne::NoneOfTheLine(line)));
     };

@@ -2349,7 +2349,8 @@ impl<'a> Walk<'a> {
     /// have all never run, what it waits for is not at that cell but before it: the first cell that applies and has
     /// never run, none of whose blocks that run it has a version, which a person or a source outside the work can write.
     /// A line's messages is no such block: a message asks the line to answer, not to do its work, and reaches it only once
-    /// the line has joined the work (principle who-takes-part-can-be-spoken-to), so the work never waits for one. The work waits at it for the first version of each such block.
+    /// the line has joined the work, so the work never waits for one. The work waits at it for the first version of each
+    /// such block.
     /// None where the work waits for anything else, where a cell that writes a precondition has run, or where no such
     /// cell stands before this one.
     fn not_begun(&self, i: usize, on: &[Waited]) -> Option<Decision> {

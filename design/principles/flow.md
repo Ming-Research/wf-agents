@@ -66,9 +66,9 @@ Why: A question in free words cannot be answered quickly, and words given with a
 A question an agent puts to the owner says in its first sentence what is to be decided and what it affects, uses no inner names, gives what follows from each option and a recommendation, and keeps its details behind a link; it is short, and is opened only where it is not understood.
 Why: Otherwise the owner reads the whole story again each time; a question written well can be decided with nobody's help.
 
-### principle who-takes-part-can-be-spoken-to
-A line that has joined an item's work and can still receive can be spoken to by the owner, a line that reviews or tests too; a line not yet started, or no longer able to receive, is not.
-Why: The owner may ask back about a question or a judgment, and only the line that made it knows why: words to another line reach one that does not know it. A line not started or ended has nothing to take up, and words to it would wait with nobody to answer them.
+### principle who-asks-can-be-spoken-to
+A cell that may ask the owner a question can be spoken to by the owner; a cell that asks nothing is not spoken to.
+Why: The owner may ask back about a question, and only the cell that asked knows why: words to another cell reach one that does not know it. A cell that asks nothing has nothing to take up; the owner's word on a review goes to the cell that answers it, which fixes the point or has the owner rule.
 
 ### principle the-flow-gives-the-trees-rules
 The rules of the design tree are wf-agents', the same for every project, and the flow gives them to every agent in the system prompt of every session, as the project's guide is: no cell is left to find them. The guide points to them as well, for the agents that work outside the flow.

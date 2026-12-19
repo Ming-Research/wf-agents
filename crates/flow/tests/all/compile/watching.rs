@@ -567,6 +567,59 @@ fn only_the_owners_messages_to_a_line_are_what_a_paused_work_answers_and_both_ki
     assert!(flow.puts_in(&owner) && flow.puts_in(&agents) && !flow.puts_in(&questions));
 }
 
+// A messages task handles each of its line's queues and nothing else (decision
+// a-line-that-stops-applying-handles-its-messages-read-only). A line whose cells ask the owner nothing takes no
+// messages of the owner's (principle who-asks-can-be-spoken-to), and its messages task watches other agents' alone;
+// where a cell of the line takes the owner's messages too, a task that leaves them out is refused. Fails where a
+// messages task must watch the owner's messages on every line, or may leave a queue of its line unhandled.
+#[test]
+fn a_messages_task_watches_each_queue_its_line_takes_and_the_owners_only_where_the_line_takes_them() {
+    let agents = "name = \"{line}_agent_messages\"\nfrom = \"conversation\"\nrecords_entries = true\nput_in = true\n";
+    let source = set(valid(), "../data/of_a_line/agent_messages.toml", agents);
+    let source = set(source, "../data/of_a_line/owner_messages.toml", OWNER_MESSAGES);
+    let judge_takes = "watches = [\"plan\", \"review_agent_messages\"]";
+    let source = edit(source, "cells/judge.toml", "watches = [\"plan\"]", judge_takes);
+    let queue = "review_agent_messages = { new_entries = 3 }";
+    let source = edit(
+        source,
+        "cells/judge.toml",
+        "plan = \"last_and_latest\"",
+        &format!("plan = \"last_and_latest\"\n{queue}"),
+    );
+    let task = format!(
+        "title = \"Handle outstanding messages\"\nkind = \"agent\"\neffort = \"high\"\nline = \"review\"\n\
+         messages_only = true\ntask = \"Handle the messages your line accepted.\"\n\
+         watches = [\"review_agent_messages\"]\n\n[kinds]\n{queue}\n"
+    );
+    let source = set(source, "cells/pending.toml", &task);
+    let source = edit(
+        source,
+        FLOW_FILE,
+        "\"check\", \"merge\"]",
+        "\"pending\", \"check\", \"merge\"]",
+    );
+    let compiled = compiled_all(&source);
+    assert!(compiled.flow.messages_only(&CellId::from("pending")));
+    assert!(!compiled.blocks.contains_key(&BlockId::from("review_owner_messages")));
+    // The judge takes the owner's messages as well: the task that does not handle them is refused.
+    let source = edit(
+        source,
+        "cells/judge.toml",
+        judge_takes,
+        "watches = [\"plan\", \"review_agent_messages\", \"review_owner_messages\"]",
+    );
+    let source = edit(
+        source,
+        "cells/judge.toml",
+        queue,
+        &format!("{queue}\nreview_owner_messages = {{ new_entries = 3 }}"),
+    );
+    assert_eq!(
+        faults_with(&source, &has_all()),
+        [at("cells/pending.toml", "messages_only", InvalidMessagesTask)]
+    );
+}
+
 #[test]
 fn a_cell_that_asks_the_owner_asks_in_its_own_questions_watched_on_its_line_by_a_cell_the_owner_speaks_to() {
     // Another cell's questions are not a cell's to write.

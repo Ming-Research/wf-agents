@@ -198,13 +198,8 @@ fn a_lines_owner_messages_that_give_no_header_for_a_held_back_work_are_refused_w
     let dir = copied();
     without(dir.path(), "data/of_a_line/owner_messages.toml", "held_back = ");
     let lacking = lacking(dir.path());
-    let blocks = [
-        "code_reviewer_owner_messages",
-        "deep_researcher_owner_messages",
-        "engineer_owner_messages",
-        "plan_reviewer_owner_messages",
-        "tester_owner_messages",
-    ];
+    // Only the lines that may ask the owner take the owner's messages (principle who-asks-can-be-spoken-to).
+    let blocks = ["deep_researcher_owner_messages", "engineer_owner_messages"];
     assert_eq!(lacking.len(), blocks.len(), "{lacking:?}");
     for ((file, block, keys), expected) in lacking.iter().zip(blocks) {
         assert!(file.ends_with("data/of_a_line/owner_messages.toml"), "{file}");
