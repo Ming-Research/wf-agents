@@ -21,7 +21,8 @@
 //!   ([`AccountDone`]).
 //! - `POST /api/v1/settings/accounts/look`: the owner opens the accounts: the engine looks under each whose usage it last
 //!   heard of long enough ago, off the loop, and answers at once with the names it looks under ([`Looking`]); the
-//!   accounts are said changed as each look ends (crate `driver`, module `usage`).
+//!   accounts are said changed as each look ends (crate `driver`, module `usage`). The engine also looks under every
+//!   account as it starts, with no look asked, since it keeps what it heard of their usage in memory only.
 //!
 //! The owner changes on the page each key the engine's table of them names (`carry_base::settings::page_keys`, handed in as
 //! [`Install::keys`], which the page holds no copy of): its shape, what the engine takes where the file leaves it out,
@@ -449,8 +450,8 @@ pub struct Account {
 }
 
 /// What the agents' service last said of an account's usage: each window it named, and when the engine took that
-/// reading; whether a look under it is under way; and why the latest look under it failed, where it did, and whether
-/// that was the program that could not run under the account.
+/// reading; whether a look under it is under way, and when the latest look under it ended; and why the latest look under
+/// it failed, where it did, and whether that was the program that could not run under the account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountUsage {
@@ -461,6 +462,10 @@ pub struct AccountUsage {
     /// ([`driver::LOOK_AFTER_MS`]).
     pub read_at: Option<u64>,
     pub looking: bool,
+    /// When the latest look under the account ended, whatever it found, in milliseconds since 1970; none where none has
+    /// ended since the engine started. The page says by it why an account it has no reading of has none: the look heard
+    /// nothing of its usage, or none has ended.
+    pub looked_at: Option<u64>,
     pub failed: Option<String>,
     /// Why the program's own read of the account's usage in the latest look could not be made or read, where the look
     /// made it and it failed.
@@ -726,7 +731,8 @@ async fn restart(State(at): State<Installed>, body: Bytes) -> Response {
 
 /// The accounts of every program as the engine holds them, each with the program it was added for, when its token lasts
 /// until, whether it is at its usage limit now and until when, and what the service last said of its usage; and every
-/// account taken in the last [`MOVES_SPAN_MS`]. Reading spends nothing: a look is the owner's act ([`look`]).
+/// account taken in the last [`MOVES_SPAN_MS`]. Reading spends nothing: a look is taken as the engine starts and as the
+/// owner opens the accounts ([`look`]).
 async fn accounts(State(at): State<Accounted>) -> Response {
     let read = at.handle.read_at(|driver, now| {
         let since = work::Time(now.0.saturating_sub(MOVES_SPAN_MS));
@@ -885,6 +891,7 @@ fn usage_of(usage: Option<&driver::Usage>) -> AccountUsage {
             })
             .collect(),
         looking: usage.looking,
+        looked_at: usage.looked.map(|at| at.0),
         failed: usage.failed,
         not_read: usage.not_read,
         cannot_run: usage.failure == Some(decide::run::Failure::CannotRun),

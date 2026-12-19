@@ -2595,6 +2595,15 @@ export const SETTINGS_ACCOUNT_WORDS = {
     `To add an account signed in as you sign in to the program, run \`${command}\` in a terminal, sign in there, then add it by the same name.`,
   noneInUse: "No account is in use, and no agent's round runs until one is.",
   signInAgain: (name: string): string => `Sign ${name} in again:`,
+  /// Why the usage of an account whose row says it was not seen is not known, in a line under the table: the reading of
+  /// it names no week, the latest look under it heard nothing of its usage, or no look under it has ended since the
+  /// engine started and no call under it has said its usage.
+  weekNotNamed: (name: string, at: string): string =>
+    `The week of ${name} is not known: the reading at ${at} names no weekly window.`,
+  lookHeardNothing: (name: string, at: string): string =>
+    `The usage of ${name} is not known: the look under it at ${at} heard nothing of it.`,
+  nothingSinceStart: (name: string): string =>
+    `The usage of ${name} is not known: no look under it has ended since the engine started, and no call under it has said it.`,
   lookRefused: (why: string): string => `The usage was not looked at: ${why}`,
   closedWhy: (why: string): string => `No account can be added or taken, and no agent runs: ${why}`,
   checkingToken: 'Checking the token: this may take up to two minutes.',

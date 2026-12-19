@@ -69,7 +69,7 @@ function column(): HTMLDivElement {
 async function drawn(
   width: number,
   settings: SettingsPage = fixtureSettings(),
-  accounts?: Pick<SystemSource, 'loadAccounts' | 'account'>,
+  accounts?: Partial<Pick<SystemSource, 'loadAccounts' | 'account'>>,
 ): Promise<HTMLElement> {
   await browserPage.viewport(width, 800);
   const source: SystemSource = {
@@ -214,9 +214,10 @@ describe('the Settings view', () => {
   });
 
   // An account whose usage the page cannot show is said not seen in its row, and a line under the table says why, in view:
-  // no look under it has ended since the engine started and no call under it has said its usage, or the reading the
-  // engine has of it names no week. On the owner's page an account stayed not seen after the engine started again, with
-  // no reason anywhere. Fails where an account is shown not seen and no line in view says why.
+  // no look under it has ended since the engine started and no call under it has said its usage, the look that ended
+  // heard nothing of it, or the reading the engine has of it names no week. On the owner's page an account stayed not
+  // seen after the engine started again, with no reason anywhere. Fails where an account is shown not seen and no line
+  // in view says why.
   it('says in a line under the accounts why the usage of each account not seen is not known', async () => {
     const view = await drawn(1024, fixtureSettingsOfAccounts(), {
       loadAccounts: async () => {
@@ -231,17 +232,19 @@ describe('the Settings view', () => {
           lapses: false,
         };
         const short = { ...old, name: 'short', usage: { ...old.usage, windows: [five], readAt: accounts.now - 60_000 } };
-        accounts.accounts.push(short);
+        const heard = { ...old, name: 'heard', usage: { ...old.usage, lookedAt: accounts.now - 120_000 } };
+        accounts.accounts.push(short, heard);
         return accounts;
       },
     });
     const rows = () => [...view.querySelectorAll<HTMLElement>('table[aria-label="The accounts"] tbody tr')];
-    await expect.poll(() => rows().length, { interval: 5 }).toBe(4);
-    expect(rows().map((r) => r.children[3].textContent?.startsWith('not seen'))).toEqual([false, false, true, true]);
+    await expect.poll(() => rows().length, { interval: 5 }).toBe(5);
+    expect(rows().map((r) => r.children[3].textContent?.startsWith('not seen'))).toEqual([false, false, true, true, true]);
     const now = fixtureAccounts().now;
     const why = [
       'The usage of old is not known: no look under it has ended since the engine started, and no call under it has said it.',
       `The week of short is not known: the reading at ${clock(now - 60_000)} names no weekly window.`,
+      `The usage of heard is not known: the look under it at ${clock(now - 120_000)} heard nothing of it.`,
     ];
     const lines = [...view.querySelectorAll<HTMLElement>('.accounts p')].filter((p) => why.includes(p.textContent ?? ''));
     expect(lines.map((p) => p.textContent)).toEqual(why);

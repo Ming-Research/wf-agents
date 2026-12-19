@@ -34,11 +34,12 @@
 //! been checked by the check of the outside and kept by what keeps the tokens ([`Tokens`]), and its token let go of
 //! once it is removed; a round, a ping and a check of the outside are each given the account in use as they are handed
 //! out, none where none is, which no agent's call runs under (decision no-default-credential). What the agents' service
-//! says of an account's usage, a carrier says under the account its call was handed out with, and the driver keeps it;
-//! as the owner opens the accounts, a look is taken under each whose usage was last heard of long enough ago, with the
-//! check of the outside, off the loop (crate `driver`, module `usage`). How many rounds of agents of each project's works
-//! go on at once is what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the
-//! owner last set of it ([`Handle::set_slots`]), which the driver takes at once; it gives no more.
+//! says of an account's usage, a carrier says under the account its call was handed out with, and the driver keeps it
+//! in memory only, so a start knows none of it. As the loop begins, a look is taken under every account, and as the
+//! owner opens the accounts, under each whose usage was last heard of long enough ago, with the check of the outside,
+//! off the loop (crate `driver`, module `usage`). How many rounds of agents of each project's works go on at once is
+//! what the carriers say of the project as the loop opens ([`Carriers::slots`]), and then what the owner last set of it
+//! ([`Handle::set_slots`]), which the driver takes at once; it gives no more.
 //!
 //! - `act_tool`: the tool `act`, a batch of acts on a project's items, which the loop makes with the driver it holds
 //!   as the call is handed out, before the other calls handed out with it.
@@ -962,9 +963,18 @@ impl Service {
 
     /// Takes what comes, in order, until something stops the loop, or the stop the engine was asked for lets it end:
     /// at once where it was asked to stop at once, else once nothing is under way and the end of what was is kept
-    /// ([`Driver::may_end`]). It gives how the launch ended, as it kept it.
+    /// ([`Driver::may_end`]). Before it takes anything, it looks under every account ([`Service::take_looks`]). It gives
+    /// how the launch ended, as it kept it.
     pub async fn run(mut self, mut inbox: Inbox) -> Result<EndHow, Fault> {
         if let Err(fault) = self.recover_forks().await {
+            self.fail_launch(fault.to_string());
+            return Err(fault);
+        }
+        // What the engine hears of the accounts' usage is kept in memory only (crate `driver`, module `usage`), so it
+        // knows nothing of any account's as it starts. It looks under every account at once, as the owner's opening of
+        // the accounts does: the owner's page, the architect's `look` and the commands then have the usage of each, and
+        // whether it can run, a look's time after the start, whether or not a call is made under it.
+        if let Err(fault) = self.now().map(|now| self.take_looks(now)) {
             self.fail_launch(fault.to_string());
             return Err(fault);
         }
@@ -1466,28 +1476,7 @@ impl Service {
             }
             Message::Look { reply } => {
                 let now = self.now()?;
-                let looks = self.driver.looks(now);
-                for name in &looks {
-                    // A look is taken only under an account added, which has its credential's kind on record.
-                    let Some(checked) = self.account_named(name) else {
-                        continue;
-                    };
-                    let (to, outside, account) = (self.to.clone(), self.carriers.outside.clone(), name.clone());
-                    let addition = checked.addition;
-                    tokio::spawn(async move {
-                        let heard = outside.check(Some(checked)).await;
-                        // default: the send fails only where the loop has ended, and no one is left to hear the look.
-                        let _ = to.send(Message::Looked {
-                            account,
-                            addition,
-                            began: now,
-                            heard,
-                        });
-                    });
-                }
-                if !looks.is_empty() {
-                    self.tell_accounts();
-                }
+                let looks = self.take_looks(now);
                 // default: the asker of the reply has stopped waiting, so there is no one to give it to.
                 let _ = reply.send(Ok(looks));
                 return Ok(());
@@ -2106,6 +2095,36 @@ impl Service {
         self.driver
             .observe_check(now, began, account, &heard.found, &observations_of(now, heard))
             .map_err(Fault::Driver)
+    }
+
+    /// Takes a look under each account whose usage was last heard of long enough ago, or never ([`Driver::looks`]), off
+    /// the loop: each is the check of the outside under its account, and tells the loop what it heard as it ends
+    /// ([`Message::Looked`]). The accounts are said changed where any is looked under. Gives the names of the accounts
+    /// looked under.
+    fn take_looks(&mut self, now: Time) -> Vec<String> {
+        let looks = self.driver.looks(now);
+        for name in &looks {
+            // A look is taken only under an account added, which has its credential's kind on record.
+            let Some(checked) = self.account_named(name) else {
+                continue;
+            };
+            let (to, outside, account) = (self.to.clone(), self.carriers.outside.clone(), name.clone());
+            let addition = checked.addition;
+            tokio::spawn(async move {
+                let heard = outside.check(Some(checked)).await;
+                // default: the send fails only where the loop has ended, and no one is left to hear the look.
+                let _ = to.send(Message::Looked {
+                    account,
+                    addition,
+                    began: now,
+                    heard,
+                });
+            });
+        }
+        if !looks.is_empty() {
+            self.tell_accounts();
+        }
+        looks
     }
 
     /// The account the rounds of the work of this item run under, as the carriers are handed it: the one the item is

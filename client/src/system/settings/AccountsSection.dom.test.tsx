@@ -36,7 +36,15 @@ pageOfThisFile({ sections: [], keys: ['owner.'] });
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-const quiet: AccountUsage = { windows: [], readAt: null, looking: false, failed: null, notRead: null, cannotRun: false };
+const quiet: AccountUsage = {
+  windows: [],
+  readAt: null,
+  looking: false,
+  lookedAt: null,
+  failed: null,
+  notRead: null,
+  cannotRun: false,
+};
 
 /// An account as the page lists it.
 type Row = AccountsPage['accounts'][number];
