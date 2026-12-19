@@ -1557,7 +1557,7 @@ impl OnCopies<'_> {
                     if self.at_root(copies, item) {
                         return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
                     }
-                    if !self.held_of(copies, item).is_some_and(|held| held.item.hold.is_some()) {
+                    if !self.on_hold(copies, item) {
                         return Err(BatchRefused::OutOfReach(OutOfReach::NotOnHold(item)));
                     }
                 }
@@ -1754,6 +1754,16 @@ impl OnCopies<'_> {
             }
         }
         None
+    }
+
+    /// Whether the item is on a hold of its own as the acts so far leave it: the hold the store has, one an earlier act
+    /// of the batch puts on or lifts, or the none an item the batch adds starts with. The batch's planned items hold
+    /// what each change leaves; before any act changed an item, the item's work copy has the stored hold.
+    fn on_hold(&self, copies: &Copies, item: ItemNumber) -> bool {
+        match copies.planned.as_ref().and_then(|planned| planned.get(&item)) {
+            Some(planned) => planned.item.hold.is_some(),
+            None => self.held_of(copies, item).is_some_and(|held| held.item.hold.is_some()),
+        }
     }
 
     /// Refuses to lift the engine's pause while the owner has not switched on that the architects answer: the owner

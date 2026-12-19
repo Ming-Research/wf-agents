@@ -969,6 +969,103 @@ fn a_start_question_is_asked_only_of_an_item_on_hold_and_choosing_to_start_lifts
     assert_eq!(h.d().work(work).unwrap().item.hold, None);
 }
 
+// A start question is judged against the hold the acts before it leave, as every act of a batch is: an item put on
+// hold earlier in the batch, one the batch adds included, is on hold for it. Fails where it is judged against the hold
+// the store had when the batch began, which refuses the whole batch for an item that is not on hold.
+#[test]
+fn a_start_question_is_taken_after_a_hold_of_the_same_batch() {
+    let mut h = harness();
+    let (home, keeping) = root(&mut h);
+    let (item, work) = under(&mut h, "Study the first case", home);
+    let call = asks(&mut h, keeping);
+    let acts = vec![
+        BatchAct::Change {
+            item: Named::Item(item),
+            change: Changing::Hold(Some("The owner decides whether it starts.".to_string())),
+        },
+        BatchAct::AskItem {
+            item: Named::Item(item),
+            question: start_choice(),
+        },
+    ];
+    let result = h.act_batch(keeping, call, "Hold it and ask whether it starts.", acts);
+    assert!(result.made(), "{:?}", refusals(&result));
+    assert!(h.d().work(work).unwrap().item.hold.is_some());
+    h.on(
+        work,
+        Event::AnsweredInTalk {
+            message: 1,
+            version: 1,
+            option: 1,
+        },
+    );
+    assert_eq!(h.d().work(work).unwrap().item.hold, None);
+}
+
+// The same for an item the batch adds and holds itself.
+#[test]
+fn a_start_question_is_taken_for_an_item_the_batch_adds_and_holds() {
+    let mut h = harness();
+    let (home, keeping) = root(&mut h);
+    let call = asks(&mut h, keeping);
+    let added = next_item(&h);
+    let acts = vec![
+        adding("Study the first case", "plain", vec![Named::Item(home)]),
+        BatchAct::Change {
+            item: Named::Added(0),
+            change: Changing::Hold(Some("The owner decides whether it starts.".to_string())),
+        },
+        BatchAct::AskItem {
+            item: Named::Added(0),
+            question: start_choice(),
+        },
+    ];
+    let result = h.act_batch(keeping, call, "Add it, hold it and ask whether it starts.", acts);
+    assert!(result.made(), "{:?}", refusals(&result));
+    let kept = h
+        .d()
+        .works()
+        .find(|kept| kept.head.item == added)
+        .expect("the added item's work");
+    assert!(kept.item.hold.is_some());
+    assert_eq!(work::talk::pending(kept.work).count(), 1);
+}
+
+// A start question follows the order of the acts: asked before the hold, or after the batch lifts the item's hold, the
+// item is not on hold for it. Fails where the question is judged by the store's hold alone or by the batch's end.
+#[test]
+fn a_start_question_is_refused_before_a_hold_and_after_a_lift_of_the_same_batch() {
+    let mut h = harness();
+    let (home, keeping) = root(&mut h);
+    let (item, work) = under(&mut h, "Study the first case", home);
+    let ask = || BatchAct::AskItem {
+        item: Named::Item(item),
+        question: start_choice(),
+    };
+    let hold = BatchAct::Change {
+        item: Named::Item(item),
+        change: Changing::Hold(Some("The owner decides whether it starts.".to_string())),
+    };
+    let call = asks(&mut h, keeping);
+    let result = h.act_batch(keeping, call, "Ask, then hold.", vec![ask(), hold]);
+    assert_eq!(refusals(&result), [out(0, OutOfReach::NotOnHold(item))]);
+    assert!(h.d().work(work).unwrap().item.hold.is_none());
+
+    h.change(
+        item,
+        ItemChange::Hold(Some("The owner decides whether it starts.".to_string())),
+    );
+    let lift = BatchAct::Change {
+        item: Named::Item(item),
+        change: Changing::Hold(None),
+    };
+    let call = asks(&mut h, keeping);
+    let result = h.act_batch(keeping, call, "Lift the hold, then ask.", vec![lift, ask()]);
+    assert_eq!(refusals(&result), [out(1, OutOfReach::NotOnHold(item))]);
+    assert!(h.d().work(work).unwrap().item.hold.is_some());
+    assert!(h.d().work(work).unwrap().work.talked.is_empty());
+}
+
 pub(super) fn start_choice() -> work::talk::ItemQuestion {
     use work::talk::{ChoiceAction, ItemOption, ItemQuestion};
     ItemQuestion {
