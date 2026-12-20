@@ -818,15 +818,15 @@ async fn a_later_slice_may_take_only_what_the_slices_before_it_left_of_the_measu
     tokio::time::resume();
     assert!(
         said.contains(
-            "What slice 2 measured is not known, and the engine reads no log to guess it: the run did not complete \
+            "What slice 2 measured is not known: the run did not complete \
              within 3 seconds, the time it may take, and the engine cancelled it."
         ),
         "{said}"
     );
     assert!(
         said.contains(
-            "It stopped because the run of slice 2 was cancelled by the engine for taking longer than what was left \
-             of the time its slices may take together."
+            "It stopped because the run of slice 2 was cancelled by the engine for running longer than the 3 seconds \
+             it was allowed."
         ),
         "{said}"
     );

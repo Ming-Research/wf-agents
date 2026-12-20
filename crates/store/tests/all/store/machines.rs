@@ -164,6 +164,7 @@ fn turn(ended: u64) -> store::MachineHold {
         how: store::HoldEnd::OverLimit,
         unseen: false,
         disturbed: false,
+        runner_checks_complete: None,
     }
 }
 
@@ -596,4 +597,53 @@ fn a_file_before_the_turns_taken_were_kept_is_migrated_and_then_keeps_a_turn_tak
     };
     store.keep_turn_taken(&turn).expect("the turn is kept");
     assert_eq!(old.open().turns_without_end(WorkNumber(1), "call/1"), Ok(vec![turn]));
+}
+
+// Reference: the migration's own words (db/migrations/202612201400-keep-how-many-complete-runner-checks-a-measurement-turn-had.sql):
+// a turn kept before it has no count of complete runner checks; opened, it reads as it was with none, the file has the
+// columns a new file has, and a turn kept after it keeps its count, a count of none included, and reads back as it was.
+// Fails where the migration gives an old turn a count, where the count is lost on keeping or reading, or where 0 and none
+// are made one.
+#[test]
+fn a_file_before_the_complete_runner_checks_were_counted_is_migrated_and_then_keeps_a_turns_count() {
+    let mut d = Driver::new();
+    d.on(Event::Timed { reading: run() });
+    let (old, new) = kept_in("202612201400", &d.work);
+    assert_eq!(done(&old.path), done_before("202612201400"));
+    {
+        let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+        file.execute(
+            "INSERT INTO machine_holds (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, \
+             disturbed) VALUES (1, 'call/1', 'rust-build', 0, '14900k', 1000, 1200, 9000, 1, 'over_limit', 0, 0)",
+            [],
+        )
+        .expect("a turn of the kind kept before");
+    }
+    let mut store = old.open();
+    assert_eq!(done(&old.path), all_migrations());
+    assert_eq!(shape(&old.path), shape(&new.path));
+    assert_eq!(store.machine_holds(), Ok(vec![turn(9_000)]), "an old turn has no count");
+    let counted = |again: u32, checks: Option<u32>| store::MachineHold {
+        again,
+        runner_checks_complete: checks,
+        ..turn(9_000)
+    };
+    for hold in [counted(1, Some(0)), counted(2, Some(7)), counted(3, None)] {
+        store.keep_machine_hold(&hold).expect("the turn is kept");
+    }
+    assert_eq!(
+        old.open().machine_holds(),
+        Ok(vec![
+            turn(9_000),
+            counted(1, Some(0)),
+            counted(2, Some(7)),
+            counted(3, None)
+        ])
+    );
+    let file = rusqlite::Connection::open(&old.path).expect("the database opens");
+    let refused = file.execute(
+        "UPDATE machine_holds SET runner_checks_complete = -1 WHERE again = 2",
+        [],
+    );
+    assert!(refused.is_err(), "a count below 0 is refused");
 }

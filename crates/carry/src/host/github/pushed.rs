@@ -18,7 +18,7 @@ use tokio::time::Instant;
 use work::{Time, WorkflowCancelKey, WorkflowCancelState};
 
 use super::api::{Api, CancelReply, Check, One, Outcome, Run, RunAt};
-use super::fast::{how_a_job_ended, job_line};
+use super::fast::{job_line, steps_said};
 use super::{GitHub, TRIALS, log, span};
 use crate::held::Stop;
 use crate::host::{Failed, output};
@@ -528,20 +528,7 @@ fn said(words: &PushedWords, result: &ResultWords, commit: &str, followed: &Foll
     )];
     for job in &followed.jobs {
         lines.push(job_line(result, job));
-        if !job.steps.is_empty() {
-            lines.push(words.steps_title.clone());
-            for step in &job.steps {
-                let time = match step.took {
-                    Some(took) => fill(&result.time, &[("time", &took.to_string())]),
-                    None => String::new(),
-                };
-                let how = how_a_job_ended(result, &step.outcome, None);
-                lines.push(fill(
-                    &words.step,
-                    &[("name", &step.name), ("how", &how), ("time", &time)],
-                ));
-            }
-        }
+        lines.extend(steps_said(result, job));
         match followed.printed.iter().find(|(id, _)| *id == job.id) {
             Some((_, Ok(steps))) => {
                 for (command, printed) in steps {

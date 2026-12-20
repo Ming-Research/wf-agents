@@ -121,6 +121,9 @@ struct Kept {
     /// Whether a cancel takes no effect when it is asked, as GitHub's does not at once: the run goes on until a test
     /// finishes or cancels it.
     holds_cancel: bool,
+    /// The jobs GitHub lists of a run by hand that was cancelled, where they are given: each as the cancel left it, a job
+    /// a runner took with the steps it was in. Where none are given, a cancelled run lists one job no runner took.
+    cancelled_jobs: Option<Vec<Check>>,
     cancel_conflict: Option<&'static str>,
     cancellation_refusal: Option<&'static str>,
     cancellation_limit: Option<decide::Retry>,
@@ -738,6 +741,12 @@ impl Fake {
     /// for: for a test of a measurement whose later slice goes on.
     pub(crate) fn runs_go_on_after(&self, runs: usize) {
         self.kept().going_after = Some(runs);
+    }
+
+    /// Has a run by hand that is cancelled list these jobs, whoever cancelled it: for a test of what is said of a job a
+    /// runner took that the cancel cut.
+    pub(crate) fn cancels_into(&self, jobs: Vec<Check>) {
+        self.kept().cancelled_jobs = Some(jobs);
     }
 
     /// Has a cancel of a run take no effect when it is asked, as GitHub's does not at once: the run is asked to be
@@ -1735,23 +1744,26 @@ impl Api for Fake {
                     .max_by_key(|s| s.run.attempt)
                     .map_or_else(Vec::new, |s| s.jobs.clone()),
                 None => (kept.scheduled.iter().find(|s| s.past.id == run)).map_or_else(Vec::new, |s| s.jobs.clone()),
-                Some(asked) if asked.another || asked.run.cancelled() => {
-                    let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
-                    vec![Check {
-                        id: 0,
-                        name: "test".to_string(),
-                        outcome: super::api::Outcome::Broken(how.to_string()),
-                        url: None,
-                        took: None,
-                        queued: None,
-                        labels: Vec::new(),
-                        runner: None,
-                        created: None,
-                        failed_step: None,
-                        unsettled: None,
-                        steps: Vec::new(),
-                    }]
-                }
+                Some(asked) if asked.another || asked.run.cancelled() => match (&kept.cancelled_jobs, asked.another) {
+                    (Some(jobs), false) => jobs.clone(),
+                    _ => {
+                        let how = if asked.another { ANOTHER_CALLS } else { "cancelled" };
+                        vec![Check {
+                            id: 0,
+                            name: "test".to_string(),
+                            outcome: super::api::Outcome::Broken(how.to_string()),
+                            url: None,
+                            took: None,
+                            queued: None,
+                            labels: Vec::new(),
+                            runner: None,
+                            created: None,
+                            failed_step: None,
+                            unsettled: None,
+                            steps: Vec::new(),
+                        }]
+                    }
+                },
                 Some(asked) => {
                     let given = (kept.given(asked)).map_or_else(Vec::new, |(jobs, _)| jobs.clone());
                     (given.into_iter())

@@ -856,6 +856,7 @@ mod tests {
             how: store::HoldEnd::Finished,
             unseen,
             disturbed: false,
+            runner_checks_complete: None,
         }
     }
 
@@ -1114,6 +1115,7 @@ mod tests {
             how: store::HoldEnd::Finished,
             unseen: false,
             disturbed: false,
+            runner_checks_complete: None,
         };
         let mut loads = Loads::default();
         for hold in [

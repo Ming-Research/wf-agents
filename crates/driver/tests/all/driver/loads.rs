@@ -461,6 +461,7 @@ fn turn_of(work: WorkNumber, asked: u64, ended: u64, unseen: bool) -> MachineHol
         how: HoldEnd::Finished,
         unseen,
         disturbed: false,
+        runner_checks_complete: None,
     }
 }
 

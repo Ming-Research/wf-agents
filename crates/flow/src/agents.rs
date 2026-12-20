@@ -3342,6 +3342,11 @@ pub struct ResultWords {
     pub step_unit: String,
     pub step_within: String,
     pub step_over: String,
+    /// The steps of a job that ended with no verdict, or of a job of a workflow the push of a branch started, which GitHub
+    /// lists: the title, and a line for each, `job_step`: `{name}`, `{how}` as the words of a job say how it ended,
+    /// `{time}` as `time` says it.
+    pub job_steps_title: String,
+    pub job_step: String,
 }
 
 impl ResultWords {
@@ -3444,7 +3449,14 @@ pub struct MeasurementWords {
     /// their runs while they were timed, so that what they read may be disturbed: `{machine}`, and `{slices}` their
     /// numbers.
     pub disturbed: String,
-    /// Where a runner check could not tell whether another job ran beside `{slice}` on `{machine}`, and `{why}`.
+    /// What it says of the checks of the machine's runners made while a slice whose run did not finish well timed, on a
+    /// machine the installation names engine-only: `{slice}`, `{machine}`, `{checks}` how many were complete, `{gap}` the
+    /// least time between two, and `{none}`, `runner_checks_none` where there was at least one and no job beside the run
+    /// was seen, and empty otherwise.
+    pub runner_checks: String,
+    /// What `{none}` of `runner_checks` is where no job beside the run was seen in a complete check.
+    pub runner_checks_none: String,
+    /// Where a check of the runners could not be made for `{slice}` on `{machine}`, and `{why}`.
     pub runner_check_unreadable: String,
     /// Why it stopped, after what it held: `{end}`, one of the three `end_` words.
     pub stopped: String,
@@ -3455,10 +3467,10 @@ pub struct MeasurementWords {
     pub end_time: String,
     /// A slice's run ended the measurement: `{slice}` its number from 1, `{how}` one of the `how_` words.
     pub end_slice: String,
-    /// How a slice's run that ended the measurement ended: it finished and a job did not pass; it was cancelled by
-    /// someone else than the engine; it was cancelled by the engine for taking longer than what was left of the time
-    /// the slices may take; that, and GitHub had not ended it a time the run may take after; or it finished and what it
-    /// measured could not be read.
+    /// How a slice's run that ended the measurement ended: it finished and a job did not pass; it was cancelled, not by
+    /// the engine as it ran; it was cancelled by the engine for running longer than `{allowed}`, the time it was
+    /// allowed; that, and GitHub had not ended it a time the run may take after; or it finished and what it measured
+    /// could not be read.
     pub how_job_failed: String,
     pub how_cancelled: String,
     pub how_over_limit: String,
@@ -3615,10 +3627,6 @@ pub struct PushedWords {
     pub cancel_refused: String,
     pub cancel_attempt_unknown: String,
     pub cancel_new_attempt: String,
-    /// The title of the steps of a job, which GitHub lists, and a line for each: `{name}`, `{how}` as the words of a
-    /// job say how it ended, `{time}` as `time` of `[result]` says it.
-    pub steps_title: String,
-    pub step: String,
     /// What opens what a step of the workflow printed: `{command}` the line that began it in the job's log.
     pub printed: String,
     /// What opens log lines whose step could not be identified.

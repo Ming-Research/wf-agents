@@ -131,7 +131,7 @@ pub enum HoldEnd {
     Finished,
     /// Its run was read and a job of it did not pass.
     JobFailed,
-    /// Its run was cancelled by someone else than the engine.
+    /// Its run was cancelled, not by the engine as it ran.
     Cancelled,
     /// The engine cancelled its run for taking longer than the declaration lets it.
     OverLimit,
@@ -201,6 +201,9 @@ pub struct MachineHold {
     /// Whether the engine saw, while the measurement was under way on a machine the installation names engine-only, a
     /// runner busy with a job that is none of the measurement's run.
     pub disturbed: bool,
+    /// How many checks of the machine's runners the engine made, while it held the turn on an engine-only machine, that
+    /// were complete: none for a turn kept before it was kept and for any other machine.
+    pub runner_checks_complete: Option<u32>,
 }
 
 /// A turn on a machine that a slice of a measurement took, kept as it was taken so that the engine's stop does not lose
@@ -1405,12 +1408,28 @@ fn read_machine_holds(
             row.get::<_, bool>(11)?,
             row.get::<_, Option<u32>>(12)?,
             row.get::<_, u32>(13)?,
+            row.get::<_, Option<u32>>(14)?,
         ))
     })?;
     let mut holds = Vec::new();
     for row in rows {
-        let (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, slice, visit) =
-            row?;
+        let (
+            work,
+            asking,
+            measure,
+            again,
+            machine,
+            asked,
+            began,
+            ended,
+            cores,
+            how,
+            unseen,
+            disturbed,
+            slice,
+            visit,
+            runner_checks_complete,
+        ) = row?;
         let how = HoldEnd::named(&how).ok_or_else(|| Fault::Value {
             table: "machine_holds",
             message: format!("{how:?} is no way a turn on a machine ends"),
@@ -1430,6 +1449,7 @@ fn read_machine_holds(
             how,
             unseen,
             disturbed,
+            runner_checks_complete,
         });
     }
     Ok(holds)
@@ -1858,7 +1878,7 @@ impl Storage for Store {
         let mut query = cached(
             &self.db,
             "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, \
-                    NULLIF(slice, -1), visit FROM machine_holds \
+                    NULLIF(slice, -1), visit, runner_checks_complete FROM machine_holds \
              ORDER BY asked, machine, work, asking, measure, again, slice, visit",
         )?;
         read_machine_holds(&mut query, [])
@@ -1868,7 +1888,8 @@ impl Storage for Store {
         let mut query = cached(
             &self.db,
             "SELECT work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, \
-                    NULLIF(slice, -1), visit FROM machine_holds WHERE work = ?1 AND asking = ?2 \
+                    NULLIF(slice, -1), visit, runner_checks_complete FROM machine_holds \
+             WHERE work = ?1 AND asking = ?2 \
              ORDER BY asked, machine, measure, again, slice, visit",
         )?;
         read_machine_holds(&mut query, rusqlite::params![work.0, asking])
@@ -1879,8 +1900,9 @@ impl Storage for Store {
             execute(
                 db,
                 "INSERT OR IGNORE INTO machine_holds \
-                 (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, slice, visit) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(?13, -1), ?14)",
+                 (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, slice, visit, \
+                  runner_checks_complete) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(?13, -1), ?14, ?15)",
                 rusqlite::params![
                     hold.work.0,
                     hold.asking,
@@ -1895,7 +1917,8 @@ impl Storage for Store {
                     hold.unseen,
                     hold.disturbed,
                     hold.slice,
-                    hold.visit
+                    hold.visit,
+                    hold.runner_checks_complete
                 ],
             )?;
             Ok(())

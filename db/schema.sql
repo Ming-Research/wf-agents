@@ -1385,7 +1385,7 @@ CREATE TABLE reported_slow_steps (
 -- engine took and lost at a stop, whose run was found again, has the `asked` and `began` that `turns_taken` kept),
 -- when it ended (`ended`), the cores its workflow times
 -- on as the project declares them (`cores`, NULL where it declares none) and how it ended (`how`): `finished`, `job_failed`
--- (a job of its run did not pass), `cancelled` (its run was cancelled by someone else), `over_limit` (the engine cancelled
+-- (a job of its run did not pass), `cancelled` (its run was cancelled, not by the engine as it ran), `over_limit` (the engine cancelled
 -- it for taking longer than its declaration lets), `unended` (the engine cancelled it and GitHub had not ended it a
 -- time the run may take after), `stopped` (the engine was told to stop while it waited or ran), `paused` (the work was
 -- paused before dispatch and the slice left the queue) or `failed` (the host or its clock failed, or the request was
@@ -1402,6 +1402,14 @@ CREATE TABLE reported_slow_steps (
 -- way on a machine the installation names engine-only, a runner of the machine busy with a job that is none of the
 -- measurement's run: its readings may be disturbed. It is 0 for every other turn, for a machine not named engine-only
 -- included, where a job waiting at the gate is no disturbance and the engine looks for none.
+-- `runner_checks_complete` is how many checks of the machine's runners the engine made, while it held the turn, that were
+-- complete: it read which runners are busy, and every busy runner was either one of the measurement's own or could be told
+-- not to be. A check that could not be made, or that found a busy runner it could not place, is not counted, so 0 says no
+-- complete check, not that none was tried (the result `run_tests` gave says why one was not made), and a turn with
+-- `disturbed` 0 and a count above 0 was looked at and nothing was seen. A check is made at least a slow poll after the
+-- one before it and only once a job of the slice is seen under way, so a job that is shorter may pass between checks. It is
+-- NULL for a turn kept before it was kept and for a turn on a machine not named engine-only; a turn whose run was on the
+-- machine already when the engine started again counts only the checks the engine made since, and is `unseen`.
 -- `slice` identifies the slice in the measurement, from zero, or -1 for a row kept before it was recorded.
 -- `visit` distinguishes separate waits of the same slice, even when they ask in the same millisecond.
 CREATE TABLE machine_holds (
@@ -1421,6 +1429,7 @@ CREATE TABLE machine_holds (
     disturbed INTEGER NOT NULL DEFAULT 0 CHECK (disturbed IN (0, 1)),
     slice INTEGER NOT NULL DEFAULT -1 CHECK (slice >= -1),
     visit INTEGER NOT NULL DEFAULT 0 CHECK (visit >= 0),
+    runner_checks_complete INTEGER CHECK (runner_checks_complete >= 0),
     PRIMARY KEY (work, asking, measure, again, slice, asked, visit)
 );
 

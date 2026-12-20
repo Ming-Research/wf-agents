@@ -601,6 +601,7 @@ fn the_turns_asked_for_on_a_machine_are_kept_once_each_and_read_back_in_the_orde
         how: store::HoldEnd::Finished,
         unseen: false,
         disturbed: false,
+        runner_checks_complete: None,
     };
     store.keep_machine_hold(&hold("14900k", 5_000, 9_000)).expect("kept");
     let waited = store::MachineHold {
@@ -628,6 +629,7 @@ fn the_turns_asked_for_on_a_machine_are_kept_once_each_and_read_back_in_the_orde
             again: n as u32 + 1,
             // A turn kept as one a job ran beside is read back as one, whatever way it ended.
             disturbed: n % 2 == 1,
+            runner_checks_complete: None,
             ..hold("14900k", 20_000 + n as u64, 21_000)
         };
         store.keep_machine_hold(&turn).expect("kept");
@@ -698,6 +700,7 @@ fn a_turn_taken_is_kept_once_and_is_read_as_without_an_end_until_a_turn_that_end
         how: store::HoldEnd::Finished,
         unseen: false,
         disturbed: false,
+        runner_checks_complete: None,
     };
     store
         .keep_machine_hold(&ended(&earlier, 5_000))
@@ -789,6 +792,7 @@ fn turns_of_different_slices_and_visits_can_share_the_same_time() {
             how: store::HoldEnd::Finished,
             unseen: false,
             disturbed: false,
+            runner_checks_complete: None,
         })
         .expect("the first turn ended");
     drop(store);

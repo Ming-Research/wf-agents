@@ -47,7 +47,6 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -63,7 +62,7 @@ use uuid::Uuid;
 
 use super::api::{Api, Artifact, Check, File, Outcome, Run, Runners, WINDOW};
 use super::lot::LotInput;
-use super::machines::{HoldOf, Idle, Placed, Why};
+use super::machines::{HoldOf, Idle, Placed, RunnerWatch, Why};
 use super::metrics::{self, Table};
 use super::results::{self, Became, Case};
 use super::{GitHub, Given, log};
@@ -249,9 +248,9 @@ struct Plan<'a> {
     /// The runs of the call that GitHub listed just before, where the pick read them; the wait takes them as the runs
     /// asked for before it began, and reads them itself where there are none.
     earlier: Option<Vec<Run>>,
-    /// Where a measurement's wait says that a runner of its machine was busy with a job that is none of the run's; none
-    /// for a run that is not a measurement's.
-    beside: Option<&'a AtomicBool>,
+    /// Where a measurement's wait says what it saw of its machine's runners: that one was busy with a job that is none of
+    /// the run's, and how many of its checks were complete; none for a run that is not a measurement's.
+    beside: Option<&'a RunnerWatch>,
     /// Which of the workflows run together this is, in the order they are declared; none where it is run alone. The run
     /// of the first that is not over is the one said to be where the call or the round stands.
     part: Option<usize>,
@@ -539,7 +538,7 @@ struct Ran<T = results::Run> {
 
 /// Whether, how far and why the engine cut a run short.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cut {
+pub(super) enum Cut {
     /// It did not: the run ended as it did by itself, or as someone else made it, a cancel of the engine's that came
     /// after its end included.
     Never,
@@ -1796,6 +1795,8 @@ struct SliceRan {
     ran: Ran<Table>,
     hold: Option<MachineHold>,
     previous_wait_ms: u64,
+    /// The time its run was allowed.
+    allowed: Duration,
 }
 
 /// How a slice that ends the measurement ended: its number from 0, how its run ended, and whether its file could not be
@@ -1805,6 +1806,8 @@ struct SliceEnd {
     number: u32,
     how: RunEnd,
     unread: bool,
+    /// The time its run was allowed.
+    allowed: Duration,
 }
 
 /// Why a measurement stopped.
@@ -1826,6 +1829,8 @@ struct Ended<'a> {
     rule: &'a comparing::Declared,
     left: Duration,
     limit: Duration,
+    /// The least time between two checks of a machine's runners while a slice timed.
+    gap: Duration,
 }
 
 impl<A: Api> GitHub<A> {
@@ -2357,9 +2362,15 @@ impl<A: Api> GitHub<A> {
                 _ => None,
             };
             let unread = slice.ran.results.is_err();
+            let allowed = slice.allowed;
             ran.push(slice);
             let Some(rows) = rows else {
-                let end = SliceEnd { number, how, unread };
+                let end = SliceEnd {
+                    number,
+                    how,
+                    unread,
+                    allowed,
+                };
                 break (comparing::judge(&rule, &read, limit.as_secs_f64()), Stopped::Slice(end));
             };
             read.push(comparing::Slice {
@@ -2391,6 +2402,7 @@ impl<A: Api> GitHub<A> {
             rule: &rule,
             left: limit.saturating_sub(used),
             limit,
+            gap: self.config.slow_poll,
         };
         Ok(Some(measured(
             words,
@@ -2493,9 +2505,9 @@ impl<A: Api> GitHub<A> {
             .filter(|hold| hold.began.is_none() && !hold.unseen)
             .map(|hold| hold.ended.0.saturating_sub(hold.asked.0))
             .sum();
-        // Whether a runner of the machine was seen busy with a job that is none of the run's, which the wait for the run
-        // sets and the turn's record keeps.
-        let beside = Arc::new(AtomicBool::new(false));
+        // What the wait for the run saw of the machine's runners: whether one was busy with a job that is none of the
+        // run's, and how many checks were complete, which the turn's record keeps.
+        let beside = Arc::new(RunnerWatch::default());
         let plan = Plan {
             workflow: &declared.workflow,
             results: &declared.artifact,
@@ -2610,6 +2622,7 @@ impl<A: Api> GitHub<A> {
             ran,
             hold,
             previous_wait_ms,
+            allowed: limit,
         }))
     }
 
@@ -4759,7 +4772,10 @@ impl<A: Api> GitHub<A> {
             let now = tokio::time::Instant::now();
             let machine_seen = if let (Some(beside), Some(listing)) = (plan.beside, listing.as_ref()) {
                 let runners = match listing.beside(plan.runner, &jobs, &jobs_before, &measurement_jobs) {
-                    Ok(Some(Attribution::Checked(runners))) => runners,
+                    Ok(Some(Attribution::Checked(runners))) => {
+                        beside.checked();
+                        runners
+                    }
                     Ok(Some(Attribution::Incomplete { runners, active_jobs })) => {
                         unresolved_runners.entry(active_jobs).or_default().extend(runners);
                         Vec::new()
@@ -4772,7 +4788,7 @@ impl<A: Api> GitHub<A> {
                 };
                 listing.seen().map(|listed| {
                     if runners.iter().any(|runner| !said_beside.contains(runner)) {
-                        beside.store(true, Ordering::Relaxed);
+                        beside.saw_beside();
                         said_beside.extend(runners.iter().cloned());
                         OfMachine::Beside { runners, listed }
                     } else {
@@ -4999,13 +5015,14 @@ impl<A: Api> GitHub<A> {
                 Err(why) => Err(artifact(&said.artifact_not_fetched, &why.to_string())),
             }
         };
-        let ends = self.step_ends(&jobs, &reader.unexplained(&jobs, &results)).await?;
         let cut = match (cut_short, for_first, unended) {
             (false, _, _) => Cut::Never,
             (true, true, _) => Cut::BesideFirst,
             (true, false, true) => Cut::Unended,
             (true, false, false) => Cut::OverLimit,
         };
+        let read_logs = logs_to_read(cut, &jobs, reader.unexplained(&jobs, &results));
+        let ends = self.step_ends(&jobs, &read_logs).await?;
         let runner_check_problem = if unresolved_runners.is_empty() {
             runner_check_unreadable
         } else {
@@ -5588,9 +5605,10 @@ fn held_said(said: &MeasurementWords, ran: &[SliceRan], ended: &Ended<'_>) -> St
                 true => &said.how_unread,
                 false => end.how.said(said),
             };
+            let how = fill(how, &[("allowed", &super::span(end.allowed))]);
             fill(
                 &said.end_slice,
-                &[("slice", &(end.number + 1).to_string()), ("how", how)],
+                &[("slice", &(end.number + 1).to_string()), ("how", &how)],
             )
         }
     };
@@ -5649,6 +5667,33 @@ fn held_said(said: &MeasurementWords, ran: &[SliceRan], ended: &Ended<'_>) -> St
             &[
                 ("machine", &machines_of(disturbed.iter().map(|(_, hold)| *hold))),
                 ("slices", &numbers.join(", ")),
+            ],
+        ));
+    }
+    // A slice whose run did not finish well, or whose file could not be read, on an engine-only machine: how many of the
+    // checks of its machine's runners were complete, since a turn not marked disturbed may have been looked at or not.
+    for (number, slice) in ran.iter().enumerate() {
+        let Some(hold) = slice.hold.as_ref() else {
+            continue;
+        };
+        let (Some(checks), true) = (
+            hold.runner_checks_complete,
+            slice.ran.results.is_err() || hold.how != HoldEnd::Finished,
+        ) else {
+            continue;
+        };
+        let none = match checks > 0 && !hold.disturbed {
+            true => said.runner_checks_none.as_str(),
+            false => "",
+        };
+        parts.push(fill(
+            &said.runner_checks,
+            &[
+                ("slice", &(number + 1).to_string()),
+                ("machine", &hold.machine),
+                ("checks", &checks.to_string()),
+                ("gap", &super::span(ended.gap)),
+                ("none", none),
             ],
         ));
     }
@@ -5943,9 +5988,31 @@ fn state_word<'a>(words: &'a ResultWords, outcome: &Outcome) -> &'a str {
     }
 }
 
+/// The steps GitHub lists beneath a job, in its order, each as it ended and in what time: the title, then a line for each;
+/// none where GitHub lists none.
+pub(super) fn steps_said(words: &ResultWords, job: &Check) -> Vec<String> {
+    if job.steps.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![words.job_steps_title.clone()];
+    for step in &job.steps {
+        let time = match step.took {
+            Some(took) => fill(&words.time, &[("time", &took.to_string())]),
+            None => String::new(),
+        };
+        let how = how_a_job_ended(words, &step.outcome, None);
+        lines.push(fill(
+            &words.job_step,
+            &[("name", &step.name), ("how", &how), ("time", &time)],
+        ));
+    }
+    lines
+}
+
 /// A job's line ([`job_line`]), beneath it `also` where it is said to be red on main as well, and beneath a job whose
 /// log was read, what the step that failed it printed, whole, said as what a failed test said is, or why its log could
-/// not be read, in one line.
+/// not be read, in one line. A job that ended with no verdict ([`unjudged`]) has its steps said first, so that the step it
+/// was in is seen with what that step printed.
 fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd], also: Option<String>) -> String {
     let line = match also {
         Some(also) => format!("{}\n{also}", job_line(words, job)),
@@ -5953,6 +6020,13 @@ fn job_said(words: &ResultWords, job: &Check, ends: &[&StepEnd], also: Option<St
     };
     let Some(end) = ends.iter().find(|end| end.job == job.id) else {
         return line;
+    };
+    let line = match unjudged(job) {
+        true => std::iter::once(line)
+            .chain(steps_said(words, job))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        false => line,
     };
     let below = match &end.said {
         Ok(said) => output::said(&words.output, said),
@@ -6006,6 +6080,26 @@ fn workflow_failed_there(seen: &Seen, known: Option<&Known>, name: &str) -> Opti
 /// Whether a run's results hold a test that failed; none where they could not be read.
 fn failed_case(one: &Ran) -> bool {
     (one.results.as_ref()).is_ok_and(|run| run.cases.iter().any(|c| c.outcome == results::Outcome::Failed))
+}
+
+/// The ids of the jobs whose logs are read: those the reader found red with nothing to say why (`unexplained`), and the
+/// jobs a runner took that ended with no verdict ([`unjudged`]), whose log says which step they were in. A run cut beside a
+/// check that failed has none of the second, as every job of it was cancelled for a reason known.
+pub(super) fn logs_to_read(cut: Cut, jobs: &[Check], mut unexplained: Vec<u64>) -> Vec<u64> {
+    if cut != Cut::BesideFirst {
+        let others: Vec<u64> = (jobs.iter())
+            .filter(|job| unjudged(job) && !unexplained.contains(&job.id))
+            .map(|job| job.id)
+            .collect();
+        unexplained.extend(others);
+    }
+    unexplained
+}
+
+/// Whether a runner took the job and it ended with no verdict on the code, or GitHub did not say how it ended: it was
+/// cancelled, say. Its steps and the log of the step it was in say where it stopped.
+pub(super) fn unjudged(job: &Check) -> bool {
+    job.runner.is_some() && matches!(job.outcome, Outcome::Broken(_) | Outcome::Pending | Outcome::Unknown(_))
 }
 
 /// Whether a job did not pass: one that did not run, its condition false, passed nothing and failed nothing.

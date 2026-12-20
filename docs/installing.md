@@ -614,10 +614,31 @@ On such a machine the engine does what the gate does elsewhere, and no job waits
   the slice and reason in the result. If a busy runner's job could not be attributed because assignments were
   missing, the result says so unless a later job response assigns a job that was active on both sides of that
   runner read to that runner.
+- The turn keeps how many of these checks were complete (`machine_holds.runner_checks_complete`): the runners were
+  read and each busy one was the slice's own or could be told not to be. A check that could not be made, or that
+  found a busy runner it could not place, is not counted. So a turn with `disturbed` 0 and a count above 0 was
+  looked at and nothing was seen, and one with a count of 0 had no complete check; the result says which, for a
+  slice whose run did not finish well, with the count and the least time between two checks.
+  A job shorter than that time can run beside a slice between two checks and go unseen. The engine does not list
+  the repository's other runs, so a busy runner is not tied to a run: only that some job was on it.
 
-Nothing of the gate is installed on such a machine, and no workflow of the repository other than `fast.yml`, `ci.yml`
-and `measure.yml` may name its label. The workflow tests check both rules. Other self-hosted machines that run
-measurements need the gate below.
+What the engine can see and what keeps the machine to the engine's jobs are two things. The engine sees only what the
+checks above read: the runners' busy flags at the times it looks, and the jobs of the slice's own run. The promise that
+no other job is put on the machine is the owner's; three things back it and none of them is the engine's:
+
+- Nothing of the gate is installed on such a machine, and no workflow of the repository other than `fast.yml`, `ci.yml`
+  and `measure.yml` may name its label. The workflow tests check both rules on the files of the commit they run on; a
+  branch cut before them, or a copy in another repository, can still carry a workflow that names the label, and the
+  old cleanup commands of `measure.yml`, which emptied the measurement directories of every runner of the machine,
+  may still be in such a branch.
+- The machine's runners are in a runner group (`nuc-measure`, as read on 12-16, item 1466) that GitHub limits to the
+  repository's `measure.yml` on main. The group is set in GitHub, outside this repository, and nothing here checks it.
+  The same reading found the machine's two runners online and the other machine's eight offline in the default group,
+  which every repository may use.
+- A job of a push-started workflow that names the label and runs on the machine, which the group does not let in,
+  would show to the engine only as a busy runner at one of its checks, if the check fell within the job.
+
+Other self-hosted machines that run measurements need the gate below.
 
 ## The gate on a machine that measurements run on
 

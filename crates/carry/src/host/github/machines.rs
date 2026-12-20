@@ -30,7 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -365,10 +365,33 @@ pub(crate) struct HoldRecord<'a> {
     hold: MachineHold,
     taken: Taken,
     said: bool,
-    /// What the wait for the run says, where a runner of the machine was busy with a job that is none of the run's.
-    beside: Option<Arc<AtomicBool>>,
+    /// What the wait for the run says of the machine's runners.
+    runners: Option<Arc<RunnerWatch>>,
+    /// Whether the machine is one the installation names engine-only, the only kind whose runners are checked.
+    engine_only: bool,
     queue: Option<Queue>,
     pub(crate) paused_wait_ms: u64,
+}
+
+/// What the wait for a measurement's run saw of the machine's runners: whether one was busy with a job that is none of the
+/// run's, and how many of its checks were complete ([`Attribution::Checked`](super::fast)): the busy runners were read and
+/// each was the run's own or could be told not to be.
+#[derive(Default)]
+pub(crate) struct RunnerWatch {
+    beside: AtomicBool,
+    complete: AtomicU32,
+}
+
+impl RunnerWatch {
+    /// Says a runner was busy with a job that is none of the run's.
+    pub(crate) fn saw_beside(&self) {
+        self.beside.store(true, Ordering::Relaxed);
+    }
+
+    /// Says a check of the runners was complete.
+    pub(crate) fn checked(&self) {
+        self.complete.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 /// What a wait for a turn saw of its own: when the turn was taken, and whether a run the engine's turns do not know was
@@ -394,10 +417,11 @@ pub(crate) struct HoldOf<'a> {
 }
 
 impl HoldRecord<'_> {
-    /// Takes what the wait for the run says of a job beside it: the turn is kept as disturbed where it says one was seen,
-    /// whenever the turn ends.
-    pub(crate) fn watch(&mut self, beside: Arc<AtomicBool>) {
-        self.beside = Some(beside);
+    /// Takes what the wait for the run says of the machine's runners: the turn is kept as disturbed where it says a job
+    /// beside the run was seen, and with the number of complete checks where the machine is engine-only, whenever the turn
+    /// ends.
+    pub(crate) fn watch(&mut self, runners: Arc<RunnerWatch>) {
+        self.runners = Some(runners);
     }
 
     /// Where the engine did not see all that was on the machine, as where the run was on it before the request was made:
@@ -456,8 +480,11 @@ impl HoldRecord<'_> {
         self.hold.ended = ended;
         self.hold.began = self.taken.began;
         self.hold.unseen |= self.taken.foreign;
-        if let Some(beside) = &self.beside {
-            self.hold.disturbed |= beside.load(Ordering::Relaxed);
+        if let Some(runners) = &self.runners {
+            self.hold.disturbed |= runners.beside.load(Ordering::Relaxed);
+            if self.engine_only {
+                self.hold.runner_checks_complete = Some(runners.complete.load(Ordering::Relaxed));
+            }
         }
         self.said = true;
         self.stop.machine(&self.hold.machine, Seen::Held(self.hold.clone()));
@@ -486,6 +513,7 @@ impl Machines {
             Some(queue) => queue.asked,
             None => self.now()?,
         };
+        let engine_only = self.is_engine_only(of.machine);
         Ok(HoldRecord {
             stop,
             clock: self.clock.clone(),
@@ -504,10 +532,12 @@ impl Machines {
                 how: HoldEnd::Failed,
                 unseen: false,
                 disturbed: false,
+                runner_checks_complete: None,
             },
             taken: Taken::default(),
             said: false,
-            beside: None,
+            runners: None,
+            engine_only,
             queue,
             paused_wait_ms: 0,
         })

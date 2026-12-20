@@ -108,7 +108,7 @@ job_missing = "the run has no job of that name"
 # Where it was read, what the step that failed it printed, as the job's log on GitHub holds it, without its colours and
 # times, is said as `output` says what a test said, and is cut as that is.
 log_unreadable = "  Its log could not be read: {why}"
-no_junit = "The run uploaded no JUnit results the engine can read, so no test's result is known, and the engine reads no log to guess one: {why}."
+no_junit = "The run uploaded no JUnit results the engine can read, so no test's result is known: {why}."
 verdict_by = "the full workflows of the commit ({urls})"
 verdict_jobs = "The jobs of the full workflows, each with how it ended and its wall time:\n  {jobs}"
 unit_not_built = "{unit}: {why}"
@@ -149,6 +149,11 @@ step = "- {step} (`{command}`{unit}): {seconds} s, {how} {budget} s"
 step_unit = " for the unit {unit}"
 step_within = "within its budget of"
 step_over = "over its budget of"
+# The steps GitHub lists beneath a job that ended with no verdict, as a cancelled job, and beneath a job of a workflow the
+# push of the call's branch started: `job_steps_title`, then a line `job_step` for each, `{name}`, `{how}` as a job's
+# `how` and `{time}` as `time` says it.
+job_steps_title = "  Its steps:"
+job_step = "    - {name}: {how}{time}"
 
 # What a result says of a measurement, which the engine runs in slices: its slices and rounds, what it held of its machine
 # and why it stopped, the resolution each deciding metric is judged by, a line for each comparison and its twin's, how
@@ -161,22 +166,27 @@ came_failed = "not every job passed, as the jobs below say"
 # What it held of its machine, said after the head: `{machine}`, `{turns}`, `{waited}` and `{held}` the turns' waits and
 # holds together, `{cores}` as `cores` or `cores_unknown` says; then the slices that took no turn, `disturbed` where a
 # runner of the machine was busy with a job that is none of a slice's run while it timed, `{machine}` and `{slices}` the
-# slices, an unread runner check, and why it stopped.
+# slices; for a slice whose run did not finish well on an engine-only machine, `runner_checks`: `{slice}`, `{machine}`,
+# `{checks}` how many checks of the runners were complete, `{gap}` the least time between two, and `{none}` as
+# `runner_checks_none` says it where there was at least one and no job beside the run was seen; an unread runner check;
+# and why it stopped.
 held = "It held the machine {machine} in {turns} turn(s), {held} in all, after waiting {waited} in all for them, and timed on {cores}."
 cores = "{cores} core(s)"
 cores_unknown = "a number of cores the project does not say"
 held_hosted = "It ran on machines of GitHub's own, which no other measurement shares, so it held none."
 held_already_running = "The runs of slice(s) {slices} were on the machine {machine} already when they were asked for, so they took no turn, and how long they held it is not known."
-disturbed = "While slice(s) {slices} timed, a runner of the machine {machine} was busy with a job that is none of their runs, though the engine dispatches every job there and holds the machine for the measurement alone, so what they measured may be disturbed."
-runner_check_unreadable = "The engine could not check for other jobs in slice {slice} on {machine} because {why}."
+disturbed = "While slice(s) {slices} timed, a runner of the machine {machine} was busy with a job that is none of their runs, which the engine cannot name as it lists no other runs, so what they measured may be disturbed."
+runner_checks = "Slice {slice}: {checks} complete check(s) of the runners of {machine}, {gap} or more apart{none}; a job shorter than {gap} may be missed."
+runner_checks_none = ", none beside the run"
+runner_check_unreadable = "A check for other jobs in slice {slice} on {machine} could not be made because {why}."
 stopped = "It stopped because {end}."
 end_every = "every piece ended"
 end_time = "a further slice would not end within the {left} left of the {limit} its slices may take together"
 end_slice = "the run of slice {slice} {how}"
 how_job_failed = "finished and a job of it did not pass"
-how_cancelled = "was cancelled by someone else"
-how_over_limit = "was cancelled by the engine for taking longer than what was left of the time its slices may take together"
-how_unended = "was cancelled by the engine for taking longer than what was left of the time its slices may take together, and GitHub had not ended it a time the run may take after"
+how_cancelled = "was cancelled, and who cancelled it is not known"
+how_over_limit = "was cancelled by the engine for running longer than the {allowed} it was allowed"
+how_unended = "was cancelled by the engine for running longer than the {allowed} it was allowed, and GitHub had not ended it a time the run may take after"
 how_unread = "finished, and what it measured could not be read"
 # The resolution each deciding metric's comparisons are judged by, once a metric: `{part}` and `{declared}` in parts in a
 # hundred.
@@ -211,15 +221,16 @@ measured_title = "What the slices wrote to {file}, whose metrics are {units}:"
 unit = "`{metric}` in {unit}"
 units_join = ", "
 measured = "Slice {slice}, {rows} rows:\n{table}"
-unreadable = "What slice {slice} measured is not known, and the engine reads no log to guess it: {why}."
+unreadable = "What slice {slice} measured is not known: {why}."
 
 # What it says of a workflow the push of the call's branch started, which a request names in `workflows`. A job is said as
 # `job` of [result] says it, and what a step printed as `output` of it says what a test said, so that a round is given it
 # cut as that is. `{...}` are filled in a run. `head`: `{workflow}` the file name, `{commit}`, `{url}` of its run, `{came}`
 # as `came_concluded`, `came_unknown` or `came_cancelled` say it, or `over_limit` of [result] where the engine cancelled the run.
 # `came_cancelled` does not say who cancelled it: a call asked again finds the run its earlier try cancelled.
-# `steps_title` and `step` say the steps GitHub lists beneath a job, `printed` what the log says a step printed,
-# `unassigned` what has no clear step, and `queued` that a job still waited for a runner, `{labels}` those it asked for.
+# `printed` says what the log says a step printed, `unassigned` what has no clear step, and `queued` that a job still
+# waited for a runner, `{labels}` those it asked for. The steps GitHub lists beneath a job are said as `job_step` of
+# [result] says them.
 # `no_run`: no run was listed in `{waited}`; `{pattern}` the branches a workflow must start on. `list_cut`: the runs
 # listed are not all of them and none is the workflow's.
 [pushed]
@@ -233,8 +244,6 @@ cancel_conflict = "the first attempt exceeded {limit}, and GitHub returned a con
 cancel_refused = "the first attempt exceeded {limit}. GitHub refused cancellation ({why}). {status}"
 cancel_attempt_unknown = "the first attempt exceeded {limit}. The engine could not confirm which attempt was current and sent no cancellation. {status}"
 cancel_new_attempt = "the first attempt exceeded {limit}. GitHub reports a newer attempt, so the engine sent no cancellation. {status}"
-steps_title = "  Its steps:"
-step = "    - {name}: {how}{time}"
 printed = "  The step that began with the line {command} printed:"
 unassigned = "  These log lines could not be assigned to a step:"
 queued = "A job was still waiting for a runner when the engine cancelled the run; it asked for {labels}, and none of them may be online."

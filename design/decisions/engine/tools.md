@@ -164,7 +164,7 @@ A result is kept whole only where its tool brings in what the store lacks; a rou
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
 
 ### decision a-checks-output-is-kept-whole-and-given-as-a-tests-output-is
-The engine keeps local check output, failed CI step output and named push-run log sections whole in the result file, and gives them cut like failed test output.
+The engine keeps local check output, failed CI step output, the step a cancelled job was in and named push-run log sections whole in the result file, and gives them cut like failed test output.
 - replaced: Keeping only the last 4000 bytes of the step that failed a job with no failed test of its own was on main; the architect changed it for the owner, because a proof check with many long errors could not be read whole, and two extra runs were spent reading them in parts.
 - replaced: Keeping only the last 4000 bytes of the local check command's output in a verdict, with no file, was on main; the architect changed it for the owner, because a check with many long errors could not be read whole on the local host either.
 - replaced: Giving a round the first 20000 bytes of the local check command's output in `run_tests`, its end cut off, was on main; the architect changed it for the owner, because the errors are at the end of the output, and the same cut as GitHub's gives its beginning and its end.

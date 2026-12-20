@@ -672,8 +672,8 @@ async fn a_measurement_cancelled_by_the_engine_or_by_a_person_says_its_turn_ende
     let text = text.expect("said").expect("run");
     assert!(
         text.contains(
-            "It stopped because the run of slice 1 was cancelled by the engine for taking longer than what was left \
-             of the time its slices may take together."
+            "It stopped because the run of slice 1 was cancelled by the engine for running longer than the 1 second \
+             it was allowed."
         ),
         "{text}"
     );
@@ -742,7 +742,7 @@ async fn a_measurement_cancelled_by_the_engine_or_by_a_person_says_its_turn_ende
     tokio::time::resume();
     let text = text.expect("said").expect("run");
     assert!(
-        text.contains("It stopped because the run of slice 1 was cancelled by someone else."),
+        text.contains("It stopped because the run of slice 1 was cancelled, and who cancelled it is not known."),
         "{text}"
     );
     assert!(
@@ -830,8 +830,8 @@ async fn a_measurement_whose_cancel_never_takes_effect_says_its_turn_ended_with_
     let text = text.expect("said").expect("run");
     assert!(
         text.contains(
-            "It stopped because the run of slice 2 was cancelled by the engine for taking longer than what was left \
-             of the time its slices may take together, and GitHub had not ended it a time the run may take after."
+            "It stopped because the run of slice 2 was cancelled by the engine for running longer than the 3 seconds \
+             it was allowed, and GitHub had not ended it a time the run may take after."
         ),
         "{text}"
     );
@@ -1327,7 +1327,11 @@ async fn a_late_runner_assignment_explains_a_job_seen_active_across_the_sample()
             .count(),
         1
     );
-    assert!(!ran.result.contains("could not check for other jobs"), "{}", ran.result);
+    assert!(
+        !ran.result.contains("A check for other jobs in slice"),
+        "{}",
+        ran.result
+    );
 }
 
 // The installation guide says a later assignment explains only samples that the assigned job spanned. The two busy
@@ -1689,7 +1693,11 @@ async fn the_queue_check_can_resolve_an_earlier_busy_sample() {
             .iter()
             .any(|seen| matches!(seen, Seen::Runners(listed) if listed.busy == 2))
     );
-    assert!(!ran.result.contains("could not check for other jobs"), "{}", ran.result);
+    assert!(
+        !ran.result.contains("A check for other jobs in slice"),
+        "{}",
+        ran.result
+    );
 }
 
 // An incomplete listing can still report that a particular runner is idle. It cannot confirm interference.
@@ -1825,7 +1833,11 @@ async fn a_skipped_job_does_not_hide_a_foreign_runner_beside_an_active_job() {
     );
     assert!(ran.turns[0].disturbed, "{:?}", ran.turns);
     assert!(ran.result.contains("none of their runs"), "{}", ran.result);
-    assert!(!ran.result.contains("could not check for other jobs"), "{}", ran.result);
+    assert!(
+        !ran.result.contains("A check for other jobs in slice"),
+        "{}",
+        ran.result
+    );
 }
 
 // The run completes between scheduled looks. A busy runner after that cannot have interfered with the measurement.
@@ -2016,8 +2028,9 @@ async fn a_change_of_jobs_across_the_runner_read_does_not_establish_interference
 }
 
 // On a machine the installation does not name engine-only, a busy runner may be one held at the gate or a job of a pull
-// request, which the engine did not dispatch and does not look for: nothing is said, the turn is kept clear, and the
-// runners are not listed. Fails where a busy runner is reported there, or where the runners are listed.
+// request, which the engine did not dispatch and does not look for: nothing is said, the turn is kept clear and keeps no
+// count of checks, and the runners are not listed. Fails where a busy runner is reported there, where the turn keeps a
+// count, or where the runners are listed.
 #[tokio::test]
 async fn a_busy_runner_on_a_machine_not_named_engine_only_is_not_reported_as_a_job_beside_a_measurement() {
     let ran = measures_while_runners_are(false, [true, true]).await;
@@ -2030,6 +2043,7 @@ async fn a_busy_runner_on_a_machine_not_named_engine_only_is_not_reported_as_a_j
         panic!("one turn is said: {:?}", ran.turns)
     };
     assert!(!turn.disturbed, "{turn:?}");
+    assert_eq!(turn.runner_checks_complete, None, "{turn:?}");
     assert!(!ran.result.contains("none of their runs"), "{}", ran.result);
     assert_eq!(ran.runners_asked, 0, "the runners were not listed");
 }
@@ -2055,12 +2069,12 @@ fn assert_unknown_check(ran: &Beside, why: &str) {
 fn assert_unknown_check_in(ran: &Beside, slice: usize, why: &str) {
     assert!(ran.result.contains("What the slices wrote to"), "{}", ran.result);
     assert_eq!(
-        ran.result.matches("could not check for other jobs in slice ").count(),
+        ran.result.matches("A check for other jobs in slice ").count(),
         1,
         "{}",
         ran.result
     );
-    let warning = format!("could not check for other jobs in slice {slice} on {MACHINE} because ");
+    let warning = format!("A check for other jobs in slice {slice} on {MACHINE} could not be made because ");
     let Some((_, reason)) = ran.result.split_once(&warning) else {
         panic!("the warning belongs to slice {slice}: {}", ran.result);
     };
@@ -2221,4 +2235,201 @@ async fn the_busy_runners_of_a_machine_are_told_only_where_github_says_which_are
         .await
         .expect_err("the repository's layer is unread");
     assert!(refused.why.contains("refused"), "{}", refused.why);
+}
+
+fn bench_failed_on(name: &str) -> Check {
+    Check {
+        runner: Some(name.to_string()),
+        ..check("bench", Outcome::Failed("failure".to_string()))
+    }
+}
+
+/// How many complete checks of the runners the result says slice `slice` had.
+fn checks_said(result: &str, slice: usize) -> Option<u32> {
+    let (_, rest) = result.split_once(&format!("Slice {slice}: "))?;
+    rest.split_once(' ')?.0.parse().ok()
+}
+
+// A measurement whose job failed, with the runners read and none busy beside its run, says how many checks of the runners
+// were complete and that none found a job beside the run, and keeps the same count on its turn, so that a turn not marked
+// disturbed can be told from one never looked at. Fails where the result says nothing of the checks, where the count it
+// says is not the turn's, or where it claims a job beside the run.
+#[tokio::test]
+async fn a_failed_measurement_says_how_many_complete_checks_of_the_runners_saw_no_job_beside_it() {
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1")],
+        vec![bench_failed_on("nuc-1")],
+        async |hub, _| {
+            read_listing(hub, listing([false, false])).await;
+            read_listing(hub, listing([false, false])).await;
+            read_listing(hub, listing([false, false])).await;
+        },
+    )
+    .await;
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert_eq!((turn.how, turn.disturbed), (HoldEnd::JobFailed, false), "{turn:?}");
+    let said = checks_said(&ran.result, 1).unwrap_or_else(|| panic!("the checks are said: {}", ran.result));
+    assert!(said >= 1, "{}", ran.result);
+    assert_eq!(turn.runner_checks_complete, Some(said), "{turn:?}");
+    assert!(
+        ran.result.contains(&format!(
+            "Slice 1: {said} complete check(s) of the runners of {MACHINE}, 0 seconds or more apart, none beside the \
+             run; a job shorter than 0 seconds may be missed."
+        )),
+        "{}",
+        ran.result
+    );
+    assert!(
+        !ran.result.contains("A check for other jobs in slice"),
+        "{}",
+        ran.result
+    );
+}
+
+// A measurement whose job failed while no check of the runners could be read says no complete check, with the reason in
+// a sentence of its own, and its turn has a count of none. Fails where the count is left out, where 0 is said as a check
+// that saw nothing, or where the reason is left out.
+#[tokio::test]
+async fn a_failed_measurement_with_no_complete_check_says_so_and_why() {
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1")],
+        vec![bench_failed_on("nuc-1")],
+        async |hub, _| {
+            read_listing(hub, refused_listing()).await;
+        },
+    )
+    .await;
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert_eq!(turn.runner_checks_complete, Some(0), "{turn:?}");
+    assert!(
+        ran.result.contains(&format!(
+            "Slice 1: 0 complete check(s) of the runners of {MACHINE}, 0 seconds or more apart; a job shorter than 0 \
+             seconds may be missed."
+        )),
+        "{}",
+        ran.result
+    );
+    assert_unknown_check(&ran, "the token may not read the runners");
+}
+
+// Complete checks first and a read that failed after them: the result says the count of the complete ones, never that
+// there was none, and says the failure in its own sentence. Fails where the failure drops the count, says no complete
+// check beside a count above 0, or leaves the failure out.
+#[tokio::test]
+async fn a_failed_measurement_whose_runner_list_was_read_and_then_refused_says_both() {
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1")],
+        vec![bench_failed_on("nuc-1")],
+        async |hub, _| {
+            read_listing(hub, listing([false, false])).await;
+            read_listing(hub, listing([false, false])).await;
+            read_listing(hub, listing([false, false])).await;
+            read_listing(hub, refused_listing()).await;
+        },
+    )
+    .await;
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    let said = checks_said(&ran.result, 1).unwrap_or_else(|| panic!("the checks are said: {}", ran.result));
+    assert!(said >= 1, "{}", ran.result);
+    assert_eq!(turn.runner_checks_complete, Some(said), "{turn:?}");
+    assert_unknown_check(&ran, "the token may not read the runners");
+}
+
+// One complete check, then a busy runner that could not be told from the measurement's own and stays so to the end: the
+// result says the count is 1, as the turn keeps it, and says the problem in its own sentence. The runners are read once
+// for each listing given, and the last listing given is the one that cannot be placed, so a read the host makes again
+// before the run ends counts nothing: the count is exact. Fails where a check that could not place a runner is counted
+// as complete (the count is 2 or more), where the count is not the turn's, or where the problem is left out.
+#[tokio::test]
+async fn a_failed_measurement_with_an_unplaced_busy_runner_says_the_count_and_the_problem() {
+    let first = vec![bench_running_on("nuc-1"), check("prepare", Outcome::Queued)];
+    let finished = vec![bench_failed_on("nuc-1"), check("prepare", Outcome::Passed)];
+    let ran = measure_with_jobs(&beside_hub(true), first, finished, async |hub, _| {
+        read_listing(hub, listing([true, false])).await;
+        read_listing(hub, listing([true, true])).await;
+    })
+    .await;
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert_eq!(turn.runner_checks_complete, Some(1), "{turn:?}");
+    assert!(
+        ran.result.contains(&format!(
+            "Slice 1: 1 complete check(s) of the runners of {MACHINE}, 0 seconds or more apart, none beside the run; a \
+             job shorter than 0 seconds may be missed."
+        )),
+        "{}",
+        ran.result
+    );
+    assert_unknown_check(
+        &ran,
+        "GitHub did not give all its job runner assignments while it listed these runners as busy (nuc-2)",
+    );
+}
+
+// A complete check that saw nothing, then one that saw a runner busy with a job that is none of the measurement's: the
+// result says both checks were complete and that the readings may be disturbed, because the engine lists no other runs and
+// cannot name the job, and does not say that none was beside the run. Fails where "none beside the run" is said of a turn
+// that was disturbed, where the count is not 2 or not the turn's, or where the disturbance is said without that the engine
+// lists no other runs.
+#[tokio::test]
+async fn a_failed_measurement_that_saw_a_runner_busy_beside_it_says_the_count_and_not_that_none_was_beside_the_run() {
+    let ran = measure_with_jobs(
+        &beside_hub(true),
+        vec![bench_running_on("nuc-1")],
+        vec![bench_failed_on("nuc-1")],
+        async |hub, _| {
+            read_listing(hub, listing([false, false])).await;
+            read_listing(hub, listing([true, true])).await;
+        },
+    )
+    .await;
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert_eq!((turn.how, turn.disturbed), (HoldEnd::JobFailed, true), "{turn:?}");
+    assert_eq!(turn.runner_checks_complete, Some(2), "{turn:?}");
+    assert!(
+        ran.result.contains(&format!(
+            "Slice 1: 2 complete check(s) of the runners of {MACHINE}, 0 seconds or more apart; a job shorter than 0 \
+             seconds may be missed."
+        )),
+        "{}",
+        ran.result
+    );
+    assert!(!ran.result.contains("none beside the run"), "{}", ran.result);
+    assert!(
+        ran.result.contains(
+            "was busy with a job that is none of their runs, which the engine cannot name as it lists no other runs, so \
+             what they measured may be disturbed."
+        ),
+        "{}",
+        ran.result
+    );
+    assert!(
+        !ran.result.contains("A check for other jobs in slice"),
+        "{}",
+        ran.result
+    );
+}
+
+// A measurement that finished says nothing of the count, though its turn keeps it. Fails where a finished slice says the
+// count, or where the turn keeps none.
+#[tokio::test]
+async fn a_finished_measurement_keeps_its_count_of_complete_checks_and_does_not_say_it() {
+    let ran = measures_while_runners_are(true, [false, false]).await;
+    let [turn] = &ran.turns[..] else {
+        panic!("one turn is said: {:?}", ran.turns)
+    };
+    assert!(turn.runner_checks_complete.is_some_and(|n| n >= 1), "{turn:?}");
+    assert!(!ran.result.contains("complete check(s)"), "{}", ran.result);
 }

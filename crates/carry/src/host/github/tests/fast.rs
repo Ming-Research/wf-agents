@@ -7,7 +7,7 @@ use driver::red_main::{RedCheck, RedTest};
 
 use std::collections::BTreeMap;
 
-use super::super::api::{Check, Outcome};
+use super::super::api::{Check, Outcome, Step};
 use super::*;
 use crate::host::{Measure, Named};
 use decide::Obstacle;
@@ -880,8 +880,8 @@ async fn a_run_that_uploads_no_junit_is_said_so_and_a_log_that_cannot_be_read_is
     let said = hub.named_check(&named(&["a"], &[])).await.unwrap().expect("run");
     assert!(
         said.contains(
-            "The run uploaded no JUnit results the engine can read, so no test's result is known, and the engine reads \
-             no log to guess one: RUN-ARTIFACT-MISSING test-results."
+            "The run uploaded no JUnit results the engine can read, so no test's result is known: \
+             RUN-ARTIFACT-MISSING test-results."
         ),
         "{said}"
     );
@@ -2306,8 +2306,12 @@ async fn a_refusal_that_comes_of_the_declaration_says_which_reading_it_was_made_
 }
 
 // A measurement's run is waited for as long as its own declaration says, not as long as the fast workflow's: one that
-// goes on past it is cancelled, and said so, with no metric given, and so is one a person cancels. The wait passes on
-// the stopped clock; the one test of the limit of a measurement's run and of one cancelled.
+// goes on past it is cancelled, and said so, with the time it was allowed and no metric given, and so is one a person
+// cancels, said not to be known who cancelled it. Each is said with the steps of the jobs a runner took, that ended with
+// no verdict, and what the step each was in printed, or why the log of one cannot be read. The wait passes on the stopped
+// clock; the one test of the limit of a measurement's run and of one cancelled. Fails where a
+// cancelled job is said with its line alone, where the log of a job is left unsaid or read twice in a request, where
+// the time allowed is left out, or where the cancel of a person is said to be someone else's.
 #[tokio::test]
 async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_gives_no_metric() {
     let hub = Hub::new().with(measuring).with(|config| {
@@ -2323,6 +2327,17 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
         vec![check("bench", Outcome::Pending)],
         Some(("measurement", timings())),
     );
+    // Two jobs a runner took, cut in their third step: the log of one is kept, that of the other is not.
+    let took = |name: &str, id: u64| Check {
+        runner: Some("runner-1".to_string()),
+        steps: steps_cut_in_the_third(),
+        ..job(name, Outcome::Broken("cancelled".to_string()), id)
+    };
+    hub.github().cancels_into(vec![took("bench", 7), took("prepare", 8)]);
+    hub.github().logged(7, &cancelled_log());
+    let unread_job = "- prepare: ended without judging the code (cancelled) https://github.example/checks/prepare\n  Its \
+                      steps:\n    - Set up job: passed in 2 s\n    - Build: passed in 40 s\n    - Time the benchmark: ended \
+                      without judging the code (cancelled)\n  Its log could not be read: HTTP 404: Not Found";
     let asked = measured(&["compare"]);
     let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
     tokio::time::resume();
@@ -2330,7 +2345,16 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     assert!(said.contains("not every job passed"), "{said}");
     assert!(
         said.contains(
-            "What slice 1 measured is not known, and the engine reads no log to guess it: the run did not complete \
+            "It stopped because the run of slice 1 was cancelled by the engine for running longer than the 1 second \
+             it was allowed."
+        ),
+        "{said}"
+    );
+    assert!(said.contains(&cancelled_job_said("bench")), "{said}");
+    assert!(said.contains(unread_job), "{said}");
+    assert!(
+        said.contains(
+            "What slice 1 measured is not known: the run did not complete \
              within 1 second, the time it may take, and the engine cancelled it."
         ),
         "{said}"
@@ -2348,16 +2372,141 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     });
     let said = said.expect("said").expect("run");
     assert!(
-        said.contains("- test: ended without judging the code (cancelled)"),
+        said.contains("It stopped because the run of slice 1 was cancelled, and who cancelled it is not known."),
         "{said}"
     );
+    assert!(!said.contains("someone else"), "{said}");
+    assert!(said.contains(&cancelled_job_said("bench")), "{said}");
+    assert!(said.contains(unread_job), "{said}");
     assert!(
         said.contains(
-            "What slice 1 measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-MISSING \
+            "What slice 1 measured is not known: RUN-ARTIFACT-MISSING \
              measurement."
         ),
         "{said}"
     );
+    let mut logs = hub.github().logs_asked();
+    logs.sort_unstable();
+    assert_eq!(logs, [7, 7, 8, 8], "the log of each job is read once in a request");
+}
+
+/// The steps of a job a runner took that was cancelled in its third, as GitHub lists them.
+fn steps_cut_in_the_third() -> Vec<Step> {
+    let step = |name: &str, outcome: Outcome, took: Option<u64>| Step {
+        name: name.to_string(),
+        outcome,
+        took,
+        reported_time: None,
+    };
+    vec![
+        step("Set up job", Outcome::Passed, Some(2)),
+        step("Build", Outcome::Passed, Some(40)),
+        step("Time the benchmark", Outcome::Broken("cancelled".to_string()), None),
+    ]
+}
+
+/// The log of that job as GitHub keeps it: its first two steps ran to their end, the third was cut by the cancellation.
+fn cancelled_log() -> String {
+    let lines = [
+        "Current runner version: '2.329.0'",
+        "##[group]Run ./build.sh",
+        "./build.sh",
+        "##[endgroup]",
+        "built",
+        "##[group]Run ./time.sh",
+        "./time.sh",
+        "##[endgroup]",
+        "round 3 of 6",
+        "##[error]The operation was canceled.",
+        "Post job cleanup.",
+        "Cleaning up orphan processes",
+    ];
+    let stamped: String = (lines.iter().enumerate())
+        .map(|(n, line)| format!("2026-12-20T09:48:{n:02}.0000000Z {line}\n"))
+        .collect();
+    format!("\u{feff}{stamped}")
+}
+
+/// The step of [`cancelled_log`] the job was in, as a reader of what a job said is given it.
+const CANCELLED_STEP: &str = "##[group]Run ./time.sh
+./time.sh
+##[endgroup]
+round 3 of 6
+##[error]The operation was canceled.";
+
+/// What is said beneath the cancelled job `name` of [`steps_cut_in_the_third`]: its line, its steps and what the step it was
+/// in printed.
+fn cancelled_job_said(name: &str) -> String {
+    format!(
+        "- {name}: ended without judging the code (cancelled) https://github.example/checks/{name}\n  Its steps:\n    \
+         - Set up job: passed in 2 s\n    - Build: passed in 40 s\n    - Time the benchmark: ended without judging the \
+         code (cancelled)\n  What it said:\n```\n{CANCELLED_STEP}\n```"
+    )
+}
+
+// A run of the fast workflow the engine cut for its time says the steps and the log of the job a runner took that was
+// cancelled, as a measurement does, and reads no log of a job no runner took. The time passes on the stopped clock. Fails
+// where the cancelled job is said with its line alone, or where the log of a job no runner took is asked for.
+#[tokio::test]
+async fn a_run_cut_for_its_time_says_the_steps_and_the_log_of_the_job_a_runner_took() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.too_long = "1s".to_string();
+        ci.fast.checks = ["lint", "page"].map(String::from).to_vec();
+    });
+    let head = hub.committed().await;
+    hub.github().runs_go_on();
+    let lint = Check {
+        runner: Some("runner-1".to_string()),
+        steps: steps_cut_in_the_third(),
+        ..job("lint", Outcome::Broken("cancelled".to_string()), 9)
+    };
+    let waiting = job("page", Outcome::Broken("cancelled".to_string()), 10);
+    hub.github().fast(
+        &head,
+        vec![check("lint", Outcome::Pending), check("page", Outcome::Pending)],
+        Some(("test-results", junit())),
+    );
+    hub.github().cancels_into(vec![lint, waiting]);
+    hub.github().logged(9, &cancelled_log());
+    let asked = named(&["a"], &["lint", "page"]);
+    let (said, ()) = tokio::join!(hub.named_check(&asked), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    let said = said.expect("said").expect("run");
+    assert!(said.contains(&cancelled_job_said("lint")), "{said}");
+    assert!(
+        said.contains("- page: ended without judging the code (cancelled) https://github.example/checks/page"),
+        "{said}"
+    );
+    assert_eq!(said.matches("Its steps:").count(), 1, "{said}");
+    assert_eq!(hub.github().logs_asked(), [9]);
+}
+
+// The logs read are those of the jobs the reader found red with nothing to say why and of the jobs a runner took that
+// ended with no verdict, each once; none of the second where the run was cut beside a check that failed. Fails where a
+// job no runner took, a job that passed, or any job of a run cut beside a failed check is read, or where a job is read
+// twice.
+#[test]
+fn the_logs_read_are_those_of_jobs_that_ended_with_no_verdict_after_a_runner_took_them() {
+    use super::super::fast::{Cut, logs_to_read};
+    let took = |name: &str, outcome: Outcome, id: u64| Check {
+        runner: Some("runner-1".to_string()),
+        ..job(name, outcome, id)
+    };
+    let jobs = vec![
+        took("cancelled", Outcome::Broken("cancelled".to_string()), 1),
+        job("never taken", Outcome::Broken("cancelled".to_string()), 2),
+        took("passed", Outcome::Passed, 3),
+        took("failed", Outcome::Failed("failure".to_string()), 4),
+        took("running", Outcome::Pending, 5),
+        took("unknown", Outcome::Unknown(None), 6),
+        took("skipped", Outcome::Skipped, 7),
+    ];
+    for cut in [Cut::Never, Cut::OverLimit, Cut::Unended] {
+        assert_eq!(logs_to_read(cut, &jobs, vec![4]), [4, 1, 5, 6], "{cut:?}");
+        assert_eq!(logs_to_read(cut, &jobs, vec![1]), [1, 5, 6], "{cut:?}");
+    }
+    assert_eq!(logs_to_read(Cut::BesideFirst, &jobs, vec![4]), [4]);
 }
 
 // A measurement whose job failed is said so, with what its failed step printed, and what it measured all
@@ -2403,7 +2552,7 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
     let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("run");
     assert!(
         said.contains(
-            "What slice 1 measured is not known, and the engine reads no log to guess it: RUN-ARTIFACT-UNREAD \
+            "What slice 1 measured is not known: RUN-ARTIFACT-UNREAD \
              measurement: bench.csv is not as the measurement's contract says:\n- it has no column side"
         ),
         "{said}"
