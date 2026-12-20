@@ -1018,9 +1018,36 @@ impl Build<'_> {
             return join(pieces);
         };
         let reasons = |unmet: &[Unmet]| -> String {
-            let items: Vec<String> = (unmet.iter())
-                .map(|u| words.item.replace("{text}", &self.fault(u)))
-                .collect();
+            // Keep each fault in the records. Give the round one correction for a long list of missing questions.
+            const SAMPLE: usize = 3;
+            let mut names = Vec::new();
+            let mut count = 0;
+            for u in unmet {
+                if let Unmet::NoSuchQuestion { name } = u {
+                    count += 1;
+                    if names.len() < SAMPLE {
+                        names.push(format!("`{name}`"));
+                    }
+                }
+            }
+            let summary = words.missing_questions.as_deref().filter(|_| count > SAMPLE);
+            let mut shown = false;
+            let mut items = Vec::new();
+            for u in unmet {
+                let reason = if let (Some(summary), Unmet::NoSuchQuestion { .. }) = (summary, u) {
+                    if shown {
+                        continue;
+                    }
+                    shown = true;
+                    flow::agents::fill(
+                        summary,
+                        &[("count", &count.to_string()), ("names", &names.join(&words.between))],
+                    )
+                } else {
+                    self.fault(u)
+                };
+                items.push(words.item.replace("{text}", &reason));
+            }
             items.join("\n")
         };
         let mut text = String::new();

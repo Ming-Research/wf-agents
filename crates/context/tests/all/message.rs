@@ -1414,6 +1414,40 @@ fn each_reason_for_sending_a_return_back_has_its_key_in_the_file_and_its_words_t
     );
 }
 
+// One return tried to withdraw 1,606 questions that never stood. Keep the count and a sample beside other faults.
+#[test]
+fn many_missing_questions_share_one_correction_without_hiding_other_faults() {
+    let mut sim = support::small();
+    sim.writes("request", "Greet the user.");
+    carry(&mut sim, &[("plan", "Greet by name.", None)]);
+    let round = sim.round().expect("the build is entered");
+    let entered = sim.enter(&round, sim.begins(&round));
+    sim.tries(&round, 1, entered.fills);
+    let mut came = Came::hands_in(Vec::new());
+    came.found = (0..1606)
+        .map(|i| Unmet::NoSuchQuestion {
+            name: format!("question-{i}"),
+        })
+        .collect();
+    came.found.insert(
+        1,
+        Unmet::Unexplained {
+            path: "AGENTS.md".into(),
+        },
+    );
+    sim.returns(&round, came, 0);
+    let again = sim.round().expect("the correction");
+    let entered = sim.enter(&again, false);
+    let words = &told().sent_back;
+    let sample = fill(
+        words.missing_questions.as_deref().unwrap(),
+        &[("count", "1606"), ("names", "`question-0`, `question-1`, `question-2`")],
+    );
+    assert_eq!(entered.text.matches(&sample).count(), 1);
+    assert_eq!(entered.text.matches("question-").count(), 3);
+    assert!(entered.text.contains(&fault("unexplained", &[("path", "AGENTS.md")])));
+}
+
 // A return the engine found leaving files the project protects changed with nothing to say why is sent back naming
 // each, in the words of the files beside the flows.
 #[test]

@@ -81,7 +81,9 @@ impl Inputs {
             main_dependent: driver.main_dependent(item),
             runs: (driver.along_of(number).into_iter())
                 .filter_map(|(under, along)| match along {
-                    Along::Runs { .. } | Along::WaitsForMachine { .. } => Some((under, along.clone())),
+                    Along::Runs { .. } | Along::WaitsForMachine { .. } | Along::WaitingForResume => {
+                        Some((under, along.clone()))
+                    }
                     Along::Going(_) => None,
                 })
                 .collect(),

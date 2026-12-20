@@ -35,6 +35,8 @@ pub enum Along {
         since: u64,
         behind: Option<WorkNumber>,
     },
+    /// A measurement has no slice running. The next one waits until its work resumes.
+    WaitingForResume,
     /// An agent's round: what its calls to the model have come to so far.
     Going(Going),
 }

@@ -122,7 +122,7 @@ describe("the bar's engine part", () => {
 
   // Reference: decision the-running-scope-is-the-owners. Start and Stop each stand on their own condition: Stop while
   // any item is open, Start while not every project is. With every project open the bar says Running and offers Stop;
-  // with none, Stopped in the grey of a pause and offers Start; with only some items open, as the command line leaves
+  // with none, it counts the last round and offers Start. With only some items open, as the command line leaves
   // it, Running (part), naming the open items on pointing, and offers both. Fails where one button is the other's
   // switch, or where a part of the items open reads as all of them.
   it('offers Stop while an item is open and Start while not every project is, and says when only part runs', async () => {
@@ -131,8 +131,8 @@ describe("the bar's engine part", () => {
 
     const none = await drawn(engineWith({ scope: { open: [], whole: false } }));
     expect(buttons(none)).toEqual(['Start']);
-    expect(none.querySelector('.engine-words')?.textContent).toBe('Stopped');
-    expect(none.querySelector('.engine-dot-paused')).not.toBeNull();
+    expect(none.querySelector('.engine-words')?.textContent).toBe('Stopping: 1/3');
+    expect(none.querySelector('.engine-dot-pausing')).not.toBeNull();
 
     const part = await drawn(engineWith({ scope: { open: [12, 40], whole: false } }));
     expect(buttons(part)).toEqual(['Start', 'Stop']);

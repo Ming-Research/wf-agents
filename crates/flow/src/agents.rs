@@ -2837,8 +2837,7 @@ impl ReturnKind {
     }
 }
 
-/// `agents/return/sent_back.toml`: what a round is told of the return before it that was sent back, each thing wrong
-/// with it on a line of its own, and nothing else.
+/// `agents/return/sent_back.toml`: what a round is told of the return before it that was sent back.
 #[derive(Clone, Debug, Deserialize)]
 pub struct SentBack {
     /// What comes before the list.
@@ -2848,6 +2847,8 @@ pub struct SentBack {
     pub earlier: String,
     /// An item of the list, `{text}` the words of one thing wrong.
     pub item: String,
+    /// A long list of withdrawals of missing questions, with `{count}` and sample `{names}`. Older flows list each.
+    pub missing_questions: Option<String>,
     /// What comes between two names where a text names several.
     pub between: String,
     /// What follows the list.

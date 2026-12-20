@@ -285,6 +285,7 @@ pub(super) fn texted() -> Vec<Texted> {
                 made: 0,
                 at: None,
                 queued_for: None,
+                waiting_for_resume: false,
                 machine: None,
                 held: None,
             }],

@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Engine } from './Engine';
-import type { Engine as EngineState } from './works-api';
+import type { Engine as EngineState, Items, Now, Waited } from './works-api';
 import { fixtureItems } from './works/fixtures';
 import { type Source, SourceContext } from './works/source';
 
@@ -37,7 +37,7 @@ function named(property: string, value: string): string {
 }
 
 /// The bar's engine part, in a bar this wide, on an engine that stands so.
-async function drawn(engine: EngineState, width: number): Promise<HTMLElement> {
+async function drawn(engine: EngineState, width: number) {
   const source = {
     loadEngine: async () => engine,
     actOnEngine: async () => null,
@@ -49,18 +49,20 @@ async function drawn(engine: EngineState, width: number): Promise<HTMLElement> {
   document.body.append(host);
   root = createRoot(host);
   const r = root;
-  flushSync(() =>
-    r.render(
-      <SourceContext.Provider value={source}>
-        <Engine items={fixtureItems()} failed={null} />
-      </SourceContext.Provider>,
-    ),
-  );
+  const update = (items: Items) =>
+    flushSync(() =>
+      r.render(
+        <SourceContext.Provider value={source}>
+          <Engine items={items} failed={null} />
+        </SourceContext.Provider>,
+      ),
+    );
+  update(fixtureItems());
   await expect.poll(() => host?.querySelectorAll('.engine button').length ?? 0).toBeGreaterThan(0);
-  return host.querySelector('.engine') as HTMLElement;
+  return { engine: host.querySelector('.engine') as HTMLElement, update };
 }
 
-describe("the bar's engine part with only part of the items open", () => {
+describe("the bar's engine part", () => {
   const part: EngineState = {
     slots: [{ project: 'wf', slots: 3, taken: 1 }],
     scope: { open: [12], whole: false },
@@ -69,7 +71,7 @@ describe("the bar's engine part with only part of the items open", () => {
   };
 
   it('stands in one row that fits a window of a thousand pixels, with Start and Stop side by side and looking alike', async () => {
-    const engine = await drawn(part, 1000);
+    const { engine } = await drawn(part, 1000);
     const bar = (host as HTMLElement).getBoundingClientRect();
     const mine = engine.getBoundingClientRect();
     const scopeButtons = [...engine.querySelectorAll('button')].filter((b) => /^(Start|Stop)$/.test(b.textContent ?? ''));
@@ -93,21 +95,47 @@ describe("the bar's engine part with only part of the items open", () => {
     }
   });
 
-  it('says on one line that part runs with the slots held, in green, and Stopped in the grey of a pause', async () => {
-    const engine = await drawn(part, 1000);
+  it('says on one line that part runs with the slots held, in green', async () => {
+    const { engine } = await drawn(part, 1000);
     const words = engine.querySelector('.engine-words') as HTMLElement;
     expect(words.textContent).toBe('Running (part): 1/3');
     // The words are on one line.
     expect(words.getBoundingClientRect().height).toBeLessThan(2 * parseFloat(getComputedStyle(words).lineHeight));
     const dot = getComputedStyle(engine.querySelector('.engine-dot') as HTMLElement);
     expect(dot.backgroundColor).toBe(named('background-color', 'var(--green)'));
-    const stopped = await (async () => {
-      root?.unmount();
-      host?.remove();
-      return drawn({ ...part, scope: { open: [], whole: false } }, 1000);
-    })();
-    expect(stopped.querySelector('.engine-words')?.textContent).toBe('Stopped');
-    const grey = getComputedStyle(stopped.querySelector('.engine-dot') as HTMLElement);
+  });
+
+  it('counts each item still finishing after Stop until the last check ends, even with no slots held', async () => {
+    const { engine, update } = await drawn({
+      ...part,
+      scope: { open: [], whole: false },
+      slots: [{ project: 'wf', slots: 12, taken: 0 }, { project: 'other', slots: 4, taken: 0 }],
+    }, 1000);
+    const sample = fixtureItems().items[0];
+    const show = (...states: Now[]) => {
+      const items = states.map((now, number) => ({ ...sample, number, work: { ...sample.work, now } }));
+      update({ items });
+      return engine.querySelector('.engine-words')?.textContent;
+    };
+    const round: Now = { kind: 'round', cell: 'build', run: 1, round: 1, since: 0 };
+    const check: Now = {
+      kind: 'waits', at: 'build',
+      on: [1, 2].map<Waited>((halt) => ({
+        kind: 'halt', halt, who: null, what: { kind: 'tool', name: 'run_tests', input: '{}' },
+      })),
+    };
+    const merge: Now = { kind: 'waits', at: 'merge', on: [{ kind: 'turn', holder: 1, lot: [1], since: 0 }] };
+    const closed: Now = { kind: 'outOfScope', at: 'build', ran: true };
+    const answer: Now = { kind: 'waits', at: 'plan', on: [{ kind: 'answer', question: 'size' }] };
+    expect(show(...Array<Now>(8).fill(round), check, merge, closed, answer)).toBe('Stopping: 10/16');
+    expect(engine.querySelector('.engine-dot-pausing')).not.toBeNull();
+    const betweenSlices: Now = {
+      kind: 'waits', at: 'build',
+      on: [{ kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'run_tests', input: '{}' }, waitingForResume: true }],
+    };
+    expect(show(check, closed, answer, betweenSlices)).toBe('Stopping: 1/16');
+    expect(show(closed, answer, betweenSlices)).toBe('Stopped: 0/16');
+    const grey = getComputedStyle(engine.querySelector('.engine-dot') as HTMLElement);
     expect(grey.backgroundColor).toBe(named('background-color', 'var(--muted)'));
   });
 });

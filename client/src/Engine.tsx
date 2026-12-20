@@ -1,10 +1,9 @@
 // The engine's part of the bar, at its right: how the engine stands, in a dot and a few words. Running says the slots
 // its started works hold of every project's slots together, each project's said on pointing at them, and "(part)"
-// where only some items are open; Stopped says that no item is open; Stopping stands while a stop asked for on the
-// command line does. Then Start, which opens every project, where not every project is open, and Stop, which closes
-// every item, where any is open; the switch that keeps waiting sessions warm; and the switch that has the architects
-// answer the questions put to the owner. All of them are the engine's own, and with the mocks shown (`mock-data.ts`)
-// the made-up ones of engine-mock.ts stand in for them.
+// where only some items are open. After Stop the bar counts items still finishing against the same total until none
+// remain. Start opens every project and Stop closes every item. The two switches keep waiting sessions warm
+// and let architects answer questions put to the owner. With the mocks shown (`mock-data.ts`), engine-mock.ts
+// supplies the state of the engine.
 
 import { useState } from 'react';
 
@@ -14,7 +13,7 @@ import { Button, Switch } from './parts';
 import type { Engine as EngineState, EngineAct, Items, RunningScope } from './works-api';
 import { useStreamLost } from './changes';
 import { useStillOld } from './served';
-import { ARCHITECT_ANSWERS_WORDS, ENGINE_BAR_WORDS, READ_WORDS, SERVED_WORDS } from './works/words';
+import { ARCHITECT_ANSWERS_WORDS, ENGINE_BAR_WORDS, READ_WORDS, SERVED_WORDS, engineToolCall } from './works/words';
 import { useEngine, useItems, useSource } from './works/source';
 
 /// The sum of these numbers.
@@ -119,6 +118,12 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   // The slots held of every project's together; with the mocks, the rounds under way of the made-up slots.
   const held = mocks || real === null ? running : sum(real.slots.map((s) => s.taken));
   const slots = mocks || real === null ? mock.slots : sum(real.slots.map((s) => s.slots));
+  // A work can give up its slot while a tool still runs or it waits to merge. Count it once across all its calls.
+  const finishing = open ? 0 : items.items.filter(({ work: { now } }) => {
+    if (now.kind === 'round' || now.kind === 'next') return true;
+    if (now.kind !== 'waits' && now.kind !== 'onHold') return false;
+    return now.on.some((w) => w.kind === 'turn' || (engineToolCall(w) && !w.waitingForResume));
+  }).length;
   const [dot, words, title] = stopping
     ? [
         'pausing',
@@ -130,7 +135,9 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
         ? ['paused', READ_WORDS.reading, ENGINE_BAR_WORDS.readingTitle]
         : ['off', ENGINE_BAR_WORDS.scopeUnknown, ENGINE_BAR_WORDS.scopeUnknownTitle]
       : !open
-        ? ['paused', ENGINE_BAR_WORDS.stopped, ENGINE_BAR_WORDS.stoppedTitle]
+        ? finishing > 0
+          ? ['pausing', ENGINE_BAR_WORDS.finishing(finishing, slots), ENGINE_BAR_WORDS.stoppedTitle]
+          : ['paused', ENGINE_BAR_WORDS.stopped(slots), ENGINE_BAR_WORDS.stoppedTitle]
         : scope.whole
           ? ['run', ENGINE_BAR_WORDS.running(held, slots), slotsTitle(mocks ? null : real)]
           : [

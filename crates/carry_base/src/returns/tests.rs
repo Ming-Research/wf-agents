@@ -246,7 +246,7 @@ fn what_a_return_says_beside_its_work_is_kept() {
     r["outcome"]["outputs"]["write_questions"] = json!([
         {"name": "which_name", "waits": true, "recommends": 1, "ask": "Which name?",
             "options": [{"does": "first name", "follows": "warmer"}]},
-        {"name": "old", "withdrawn": "Settled by the request."},
+        {"withdraw": "old", "why": "Settled by the request."},
     ]);
     let said = *read(&r).expect("it is read").said;
     assert_eq!(
@@ -326,7 +326,7 @@ fn a_question_that_recommends_none_of_its_options_or_has_the_name_of_the_engine_
         {"name": "past", "waits": false, "recommends": 2, "ask": "Which?", "options": option},
         {"name": "empty", "waits": true, "recommends": 1, "ask": "Which?", "options": []},
         {"name": "protected_files", "waits": false, "recommends": 1, "ask": "Which?", "options": option},
-        {"name": "protected_files", "withdrawn": "Settled."},
+        {"withdraw": "protected_files", "why": "Settled."},
     ]);
     let found = read(&r).expect("it is read").found;
     let named = |name: &str| name.to_string();
@@ -683,10 +683,14 @@ fn a_null_of_the_other_shape_of_a_question_is_left_out() {
     let r = json!({"outcome": {"outputs": {"write_questions": [
         {"name": "q", "waits": false, "recommends": 1, "ask": "Which?", "options": [], "withdrawn": null},
         {"name": "p", "withdrawn": "No longer.", "waits": null, "ask": null},
+        {"withdraw": "p", "why": "No longer.", "name": null, "ask": null},
+        {"name": "q", "waits": false, "recommends": 1, "ask": "Which?", "options": [], "withdraw": null, "why": null},
     ]}}});
     let questions = read(&r).expect("it is read").said.questions;
     assert!(matches!(&questions[0], Question::Asked { name, .. } if name == "q"));
     assert!(matches!(&questions[1], Question::Withdrawn { name, .. } if name == "p"));
+    assert_eq!(questions[1], questions[2]);
+    assert_eq!(questions[0], questions[3]);
 }
 
 #[test]
@@ -696,6 +700,10 @@ fn what_an_item_requires_is_never_made_up() {
         json!({"outcome": {"outputs": {"write_questions": [{"name": "q", "waits": null, "recommends": 1, "ask": "Which?",
             "options": []}]}}}),
         json!({"outcome": {"outputs": {"write_questions": [{"name": null, "withdrawn": "No longer."}]}}}),
+        json!({"outcome": {"outputs": {"write_questions": [{"withdraw": "q"}]}}}),
+        json!({"outcome": {"outputs": {"write_questions": [{"name": "q", "why": "No longer."}]}}}),
+        json!({"outcome": {"outputs": {"write_questions": [{"withdraw": "q", "withdrawn": "No longer."}]}}}),
+        json!({"outcome": {"outputs": {"write_questions": [{"withdraw": "q", "why": "Done.", "name": "q"}]}}}),
         json!({"outcome": {"outputs": {"write_questions": [{"name": "q", "waits": false, "recommends": 1, "ask": "Which?",
             "options": [{"does": "this"}]}]}}}),
     ] {

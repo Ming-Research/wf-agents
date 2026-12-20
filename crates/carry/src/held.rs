@@ -169,11 +169,14 @@ struct Says {
 }
 
 impl Says {
-    /// What the call shows now: the main part first, then the first numbered part that still has a place.
+    /// Show the main part first, except when it is paused while another part still runs.
     fn current(&self) -> Option<(&Along, Option<u64>)> {
-        match self.main.as_ref() {
-            Some((along, pause)) => Some((along, *pause)),
-            None => self.parts.iter().flatten().next().map(|along| (along, None)),
+        let main = self.main.as_ref().map(|(along, pause)| (along, *pause));
+        match main {
+            None | Some((Along::WaitingForResume, _)) => {
+                self.parts.iter().flatten().next().map(|along| (along, None)).or(main)
+            }
+            _ => main,
         }
     }
 }
@@ -234,7 +237,11 @@ impl Stop {
         let Some(mut status) = self.measurement() else {
             return true;
         };
-        tokio::select! {
+        if !status.receiver.borrow().paused {
+            return !self.was_told();
+        }
+        self.say(Some(Along::WaitingForResume));
+        let ready = tokio::select! {
             biased;
             () = self.told() => false,
             () = async {
@@ -242,7 +249,9 @@ impl Stop {
                     std::future::pending::<()>().await;
                 }
             } => true,
-        }
+        };
+        self.say(None);
+        ready
     }
 
     /// Waits for `wait`, what is carried out waiting meanwhile for the other works of its lot: its clock does not run.
@@ -920,6 +929,40 @@ mod tests {
         for _ in 0..3 {
             assert!(tokio::time::timeout(soon, never.told()).await.is_err(), "never told");
         }
+    }
+
+    // A measurement between slices is quiet after Stop. Any other run of the call still counts until it finishes.
+    #[tokio::test(start_paused = true)]
+    async fn a_measurement_reports_when_only_resuming_its_work_can_start_the_next_slice() {
+        let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let reply = service::CallReply::new(store::WorkNumber(1), decide::HaltId(2), to);
+        let (status, receiver) = watch::channel(service::MeasurementStatus::default());
+        status.send_modify(|s| s.paused = true);
+        let mut live = MeasurementWatch::fixed(true);
+        live.receiver = receiver;
+        let stop = Stop::never().saying(reply.saying()).measurements(Some(live), false);
+        let run = Along::Runs {
+            at: "check".into(),
+            queued_for: None,
+        };
+        stop.say_part(0, run.clone());
+        let ready = stop.can_measure();
+        tokio::pin!(ready);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(1), &mut ready)
+                .await
+                .is_err()
+        );
+        stop.part_ended(Some(0));
+        status.send_modify(|s| s.paused = false);
+        assert!(ready.await);
+        let mut said = Vec::new();
+        while let Ok(message) = heard.try_recv() {
+            if let service::Message::Along { along, .. } = message {
+                said.push(along);
+            }
+        }
+        assert_eq!(said, [Some(run), Some(Along::WaitingForResume), None]);
     }
 
     #[test]

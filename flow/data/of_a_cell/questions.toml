@@ -31,8 +31,8 @@ plain words what the option does; `follows` what the owner gains and pays, not w
 cannot go on without the answer, or if the owner may well take another option and changing to it would mean doing most
 of the work again: the work stops at this cell until the answer runs you again. Otherwise the work goes on by your
 recommendation. In a text, point to a question as `{{name}}`; `recommends` counts the options from
-1. To rewrite a question, write it again under its name; to withdraw it, give its name and why, once it is not needed. A
-question you do not write again stands, with its answer.'''
+1. Ask or revise by `name`. To withdraw your own unanswered question, set `withdraw` to its name and give `why`.
+Omitted questions and answers stand.'''
 # Told after the words, only to a cell that hands in a block every time.
 words_if_marked = '''
 A return with a question you wait for may leave out the blocks marked "hand it in every time", since the work stops at this cell until the answer comes.'''
@@ -48,8 +48,8 @@ additionalProperties = false
 
 [[shape.items.anyOf]]
 type = "object"
-properties = { name = { type = "string" }, withdrawn = { type = "string" } }
-required = ["name", "withdrawn"]
+properties = { withdraw = { type = "string" }, why = { type = "string" } }
+required = ["withdraw", "why"]
 additionalProperties = false
 
 # What the engine writes of each version. An answer, as the owner answers a version of a question: `{question}` its
