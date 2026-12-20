@@ -704,7 +704,7 @@ pub struct Held {
 /// A wait delivered to the architect that the engine verified: the work that waited and the reference its entry gave,
 /// which names the wait's occurrence (the place of its question or pause, the call of its limit, the cell's count), so
 /// that a wait is counted once.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct WaitDisposition {
     pub work: u64,
     pub reference: String,

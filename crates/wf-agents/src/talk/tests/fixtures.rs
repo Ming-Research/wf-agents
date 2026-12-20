@@ -151,6 +151,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
                 wrote: None,
             }),
             remark: None,
+            reservation: None,
             skipped: None,
         })
         .collect();

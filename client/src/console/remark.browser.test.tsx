@@ -140,6 +140,23 @@ describe("the architect's remark on a question's card", () => {
     });
   }
 
+  it('shows the reservation and later advice on the original answerable question', async () => {
+    const at = Date.now();
+    const host = draw([
+      question('holds', {
+        waits: true,
+        reservation: { version: 2, at, text: 'Project policy reserves this decision.' },
+        remark: { version: 2, at, text: 'I recommend keeping it.' },
+      }),
+    ]);
+    const card = await cardOf(host, 'holds');
+    expect(Array.from(card.querySelectorAll('.cw-remark p'), (node) => node.textContent)).toEqual([
+      'Project policy reserves this decision.',
+      'I recommend keeping it.',
+    ]);
+    expect(card.querySelector('.cw-options')).not.toBeNull();
+  });
+
   it('is muted where the question was asked anew since it was written, its text with it', async () => {
     const at = Date.now();
     const host = draw([

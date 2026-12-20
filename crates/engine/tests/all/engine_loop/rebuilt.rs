@@ -43,6 +43,7 @@ fn rebuilt(work: &Work) -> Work {
         item_answers: work.item_answers.clone(),
         talk_questions: work.talk_questions.clone(),
         remarks: work.remarks.clone(),
+        remark_reservations: work.remark_reservations.clone(),
         acted: work.acted.clone(),
     }
 }

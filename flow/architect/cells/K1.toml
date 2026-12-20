@@ -42,8 +42,8 @@ happened = """Deal with each new entry as the architect's rules say for it."""
 talks = """For a choice of the owner's, use the question and the option taken given with the entry, then arrange what follows."""
 p1_questions = """The owner answered whether to follow the draft of the policy. Where the answer is not to follow it, write in `policy_change` what the answer, or the owner's messages in the root's talk since the draft, say to change, marking any reason you add as yours. Where they say nothing of it, ask the owner what to change with a `talk` in `act` on the root and write no `policy_change`; asking deals with the answer."""
 architects = """Another project's architect or the overseer wrote to you: read the items it names, then act, and answer with `tell` only where it asked you for something."""
-policy = """The policy changed: look at the items the change touches, and hold, unhold or move them as the policy now says."""
-owner_waits = """Clear each current wait you can by the architect's rules before marking the entries dealt with."""
+policy = """The policy changed: look at the items the change touches, and hold, unhold or move them as the policy now says. If it changes who decides, review affected handoffs as the architect's rules say."""
+owner_waits = """Mark the batch dealt with once each current wait is cleared or handed to the owner. Leave it open while you still owe an answer, including after arranging a dependency for it."""
 
 # A record of entries is given as the entries new to the cell since it last worked from it, the earliest first, up to
 # a bound, so that none piles up unread while the cell does not run, as while the work is paused, and a work that never

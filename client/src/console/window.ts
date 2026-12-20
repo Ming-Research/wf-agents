@@ -29,6 +29,7 @@ export type Part =
       skipped?: string;
       /// The recorded remark on it.
       remark?: Remark;
+      reservation?: Remark;
       answer?: NonNullable<Question['answer']>;
     };
 

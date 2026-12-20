@@ -24,6 +24,8 @@ words = '''
     it is given; with `"oldest": true` the oldest first, and `"after": n` only those numbered above n;
     `{"observations": n}`, On whole.
   - `{"owner": 0}`: what in your project waits on the owner. Add `"wait": "reference"` to check a delivered wait or one you marked. Find your current mark in the item's `now` part.
+    Use `{"owner": 0, "reserved": true}` for open questions handed to the owner, including those answerable ahead.
+    Copy the next request to continue after the last question read, even if you have already dealt with it.
   - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
     branches on the host with no pull request and no item, as the host says when you ask.
   - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
@@ -430,6 +432,12 @@ owner_head = "What in {project} waits on the owner, {count}:"
 owner_none = "Nothing of {project} waits on the owner."
 owner_line = "- {named}: {why}{question}"
 owner_question = " (question {name}, version {version})"
+reserved_head = "Open questions in {project} handed to the owner:"
+reserved_line = "- {item}, {question} version {version}: {basis}"
+reserved_none = "No more open questions handed to the owner."
+reserved_more = "For the next page, ask `{request}`."
+reserved_cut = "Ask for this page of reserved questions alone."
+reserved_bound = "The {bytes}-byte limit is too small for this page of reserved questions."
 # A view of the asking work's project, `pulls` or `main`: `no_own_project` where its item is of none. After the lines
 # that fit, `{count}` the lines left out and `{bytes}` the room the view had: `left_bound` where that was its bound,
 # and `left_alone` where the request's other views left it less.
@@ -560,4 +568,4 @@ accounts_cannot_run = "; the program cannot run under the account"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

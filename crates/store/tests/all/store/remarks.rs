@@ -6,7 +6,7 @@ use engine::{Question, Way};
 use store::{Divergence, Entry, Fault};
 use work::Remark;
 
-use super::opening::{all_migrations, done, done_before, kept_in, shape};
+use super::opening::{all_migrations, done, done_before, kept_in, migration, shape};
 use super::*;
 
 /// A question that the work goes on by its recommended option without.
@@ -36,6 +36,7 @@ fn asks(d: &mut Driver, names: &[&str]) {
 /// The architect remarks this on the version of the question.
 fn remark(question: &str, version: u64, text: &str) -> Event {
     Event::Remarked {
+        reservation: None,
         question: question.to_string(),
         version,
         text: text.to_string(),
@@ -64,7 +65,12 @@ fn a_remark_loads_back_on_its_version_and_the_last_on_a_version_stands() {
     d.wrote("main", Outsider::Outside, None);
     asks(&mut d, &["which", "scope"]);
     let (which, scope) = (version_of(&d, "which"), version_of(&d, "scope"));
-    d.on(remark("which", 1, "建议选 1。\n\n它改得少。"));
+    d.on(Event::Remarked {
+        question: "which".into(),
+        version: 1,
+        text: "建议选 1。\n\n它改得少。".into(),
+        reservation: Some(work::remark::Reservation::OwnerDecision),
+    });
     d.on(remark("scope", 2, "Take 2."));
     d.on(remark("which", 1, "建议选 2。"));
     // The writer asks one of them anew.
@@ -87,6 +93,12 @@ fn a_remark_loads_back_on_its_version_and_the_last_on_a_version_stands() {
         (stands(which), stands(scope), stands(anew)),
         (Some("建议选 2。"), Some("Take 2."), None)
     );
+    assert_eq!(
+        work::remark::reservation_on(&kept, which).map(|remark| remark.text.as_str()),
+        Some("建议选 1。\n\n它改得少。")
+    );
+    assert!(work::remark::reservation_on(&kept, scope).is_none());
+    assert!(work::remark::reservation_on(&kept, anew).is_none());
     let times: Vec<Option<Time>> = kept.remarks.iter().map(|r| kept.time_of(r.at)).collect();
     assert!(
         times.iter().all(Option::is_some) && times.windows(2).all(|two| two[0] < two[1]),
@@ -151,6 +163,7 @@ fn a_remark_on_a_version_the_work_has_no_question_of_is_refused_and_nothing_is_k
     let mut stray = d.work.clone();
     let at = stray.tick();
     stray.remarks.push(Remark {
+        reservation: None,
         at,
         question: "which".to_string(),
         version: Seq(at.0 + 100),
@@ -189,4 +202,55 @@ fn a_file_before_the_remarks_were_kept_is_migrated_with_no_remark_and_takes_one(
     let kept = old.open().load(WorkNumber(1)).expect("the work loads");
     assert_eq!(kept, d.work);
     assert_eq!(kept.remarks.len(), 1);
+}
+
+#[test]
+fn a_remark_kept_before_reservations_loads_without_a_reservation_after_migration() {
+    const MIGRATION: &str = "202612200000";
+    const TEXT: &str = "Keep the wording.";
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    asks(&mut d, &["which"]);
+    d.on(remark("which", 1, TEXT));
+    let old = Db::new();
+    let number = {
+        let mut store = old.open();
+        let number = first_work(&mut store);
+        store.save(number, &d.work).expect("the work with its remark is saved");
+        number
+    };
+
+    {
+        // This migration adds only one nullable column. Undo it on the fixture, keeping the saved row
+        // and leaving only this migration to run on the next open.
+        let mut file = Connection::open(&old.path).expect("the fixture opens");
+        let before = file.transaction().unwrap();
+        before
+            .execute("ALTER TABLE remarks DROP COLUMN reservation", [])
+            .unwrap();
+        assert_eq!(
+            before
+                .execute("DELETE FROM migrations WHERE name = ?1", [migration(MIGRATION)])
+                .unwrap(),
+            1
+        );
+        let text: String = before
+            .query_row("SELECT text FROM remarks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(text, TEXT);
+        let columns: u64 = before
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('remarks') WHERE name = 'reservation'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 0);
+        before.commit().unwrap();
+    }
+
+    let work = old.open().load(number).expect("the work loads after migration");
+    assert_eq!(work, d.work);
+    assert_eq!(work.remarks[0].reservation, None);
+    assert!(work::remark::reservation_on(&work, version_of(&d, "which")).is_none());
 }

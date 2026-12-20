@@ -4,6 +4,7 @@
 //! the index kept up by the entries added also holds it to the one built anew, and its check to the whole check.
 
 use decide::questions::{Standing, asked_alike_since, questions_before};
+use decide::records::{CallEvidence, CallProgress, HaltId, WaitDisposition};
 use decide::{
     Answered, CellId, Finished, Halted, Lists, Pause, Questioned, Reading, Records, Room, Started, Writer, decide_in,
     entries_read, indexes_built, latest_by_cell, latest_letting_on, latest_ruled, latest_version, lettings_on, runs_on,
@@ -268,6 +269,48 @@ fn records_read_before_a_place_read_as_a_copy_of_them_with_only_the_entries_befo
 fn records_with_their_kept_index_can_be_read_from_any_thread() {
     fn read_anywhere<T: Send + Sync>() {}
     read_anywhere::<Records>();
+}
+
+#[test]
+fn a_waits_latest_disposition_is_read_without_scanning_unrelated_progress() {
+    let wait = WaitDisposition {
+        work: 1,
+        reference: "#1/question/1".into(),
+    };
+    let mut records = Records::default();
+    let mut keep = |at, evidence| {
+        records.push_call_progress(CallProgress {
+            at: Seq(at),
+            evidence: CallEvidence::Disposed {
+                halt: HaltId(at),
+                waits: vec![evidence],
+            },
+        });
+    };
+    keep(1, wait.clone());
+    for at in 2..1000 {
+        keep(
+            at,
+            WaitDisposition {
+                work: at,
+                reference: wait.reference.clone(),
+            },
+        );
+    }
+    assert!(records.wait_disposed_after(&wait, Seq(0)));
+    let before = entries_read();
+    assert!(!records.wait_disposed_after(&wait, Seq(1)));
+    assert!(records.wait_disposed_after(&wait, Seq(0)));
+    assert!(entries_read() - before <= 2);
+    records.push_call_progress(CallProgress {
+        at: Seq(1000),
+        evidence: CallEvidence::Disposed {
+            halt: HaltId(1000),
+            waits: vec![wait.clone()],
+        },
+    });
+    assert!(records.wait_disposed_after(&wait, Seq(999)));
+    assert!(!records.wait_disposed_after(&wait, Seq(1000)));
 }
 
 // Records with no index kept, read once, build their whole index once, built with debug assertions too: the index built

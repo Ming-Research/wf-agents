@@ -178,8 +178,8 @@ pub struct Watched {
     /// times the work's cells were let go on, so that a stop after a letting go is another stop.
     pub at_limit: BTreeSet<(ItemNumber, String, usize)>,
     owner_waits: BTreeMap<(ItemNumber, WaitKey), String>,
-    /// Every wait that stood, of the works the set is worked out of, only added to: an occurrence of a wait is told
-    /// once, and one that stands again once its work's cell has run is the same occurrence.
+    /// The waits that stood, by item and occurrence. An occurrence is normally told once, even if it stands again
+    /// after a run. An active question reservation removes its key so ending it can hand the same wait on again.
     stood: BTreeSet<(ItemNumber, WaitKey)>,
     /// Each item whose work is stuck, and whether it is so because its records cannot be a work's.
     pub stuck: BTreeMap<ItemNumber, bool>,
@@ -468,7 +468,8 @@ pub(crate) struct OfWork {
     /// the work was let go on.
     limited: Option<(String, usize)>,
     owner_waits: BTreeMap<WaitKey, String>,
-    /// The keys of every wait of the work that stood, only added to.
+    /// The waits of the work that stood, by occurrence. An active question reservation removes its key so the wait
+    /// can be handed on again when the reservation ends.
     stood: BTreeSet<WaitKey>,
     /// Whether the work is stuck, and whether it is so because its records cannot be a work's.
     stuck: Option<bool>,
@@ -1110,34 +1111,122 @@ impl Driver {
         let Some(named) = dealt_with.iter().find(|named| names(named)) else {
             return Vec::new();
         };
-        let disposed = held.work.records.dispositions_since(since);
-        waits
+        self.outstanding_waits(|number| self.room(Some(number), true, now), work, since, waits)
             .into_iter()
-            .filter(|(_, (_, proof))| !disposed.contains(proof))
-            .filter_map(|(reference, (item, _))| {
-                let reach = self.wait_owed(item, &reference, now)?;
-                let (block, reference) = (named.clone(), reference);
-                match reach {
-                    owner::Reach::Untouched => None,
-                    owner::Reach::Clear => Some(Unmet::WaitAnswerable { block, reference }),
-                    owner::Reach::ClearOrLeave | owner::Reach::Leave => Some(Unmet::WaitStands { block, reference }),
+            .filter_map(|(reference, due)| {
+                let block = named.clone();
+                match due {
+                    WaitDue::Answer => Some(Unmet::WaitAnswerable { block, reference }),
+                    WaitDue::Explanation => Some(Unmet::WaitStands { block, reference }),
+                    WaitDue::Unknown => None,
                 }
             })
             .collect()
     }
 
-    /// What an act of the architect can do to the wait of this reference as it stands now ([`Self::owner_wait_reach`]), as the
-    /// live decision of its item's work says it: none where the wait does not stand, the work's cell is running, which
-    /// waits for no one, or the decision cannot be read.
-    fn wait_owed(&self, item: ItemNumber, reference: &str, now: Time) -> Option<owner::Reach> {
-        let held = self.held_of(item)?;
-        let (going_on, waits) = current_state(held, self.room(Some(held.head.number), true, now))?;
+    fn outstanding_waits(
+        &self,
+        room: impl Fn(WorkNumber) -> decide::Room,
+        work: WorkNumber,
+        since: Seq,
+        waits: GivenWaits,
+    ) -> Vec<(String, WaitDue)> {
+        let records = &self.works[&work].work.records;
+        waits
+            .into_iter()
+            .filter_map(|(reference, (item, proof))| {
+                let due = match self.current_wait(item, &reference, &room) {
+                    CurrentWait::Absent | CurrentWait::Standing(owner::Reach::Untouched) => return None,
+                    CurrentWait::Unknown => WaitDue::Unknown,
+                    // The source question decides what remains due. A call that verified a reservation
+                    // is still progress even if a later remark ended that reservation.
+                    CurrentWait::Standing(owner::Reach::Clear) => WaitDue::Answer,
+                    CurrentWait::Standing(owner::Reach::ClearOrLeave | owner::Reach::Leave)
+                        if records.wait_disposed_after(&proof, since) =>
+                    {
+                        return None;
+                    }
+                    CurrentWait::Standing(owner::Reach::ClearOrLeave | owner::Reach::Leave) => WaitDue::Explanation,
+                };
+                Some((reference, due))
+            })
+            .collect()
+    }
+
+    /// What the source work's live decision says about this exact wait.
+    fn current_wait(
+        &self,
+        item: ItemNumber,
+        reference: &str,
+        room: impl Fn(WorkNumber) -> decide::Room,
+    ) -> CurrentWait {
+        let Some(held) = self.held_of(item) else {
+            return CurrentWait::Unknown;
+        };
+        let Some((going_on, waits)) = current_state(held, room(held.head.number)) else {
+            return CurrentWait::Unknown;
+        };
         if going_on {
+            return CurrentWait::Absent;
+        }
+        for (key, wait) in waits {
+            if key.reference(item) == reference && !is_reserved(&held.work, &key) {
+                return CurrentWait::Standing(self.owner_wait_reach(held.kept(), &wait.ends));
+            }
+        }
+        CurrentWait::Absent
+    }
+
+    /// Current waits that explain a limit. The last return and its predecessors keep what was found then.
+    pub(crate) fn wait_limit_detail(
+        &self,
+        work: WorkNumber,
+        decision: &decide::Decision,
+        at_once: &crate::AtOnce,
+        ends: &Ends,
+    ) -> Option<String> {
+        if !self.architect_answers {
             return None;
         }
-        (waits.iter())
-            .find(|(key, _)| key.reference(item) == reference)
-            .map(|(_, wait)| self.owner_wait_reach(held.kept(), &wait.ends))
+        let decide::Decision::Wait { at, on } = decision else {
+            return None;
+        };
+        let held = self.works.get(&work)?;
+        let run = match ends {
+            Ends::GoOn { halt } => held.work.records.halted_of(*halt).map(|record| record.run),
+            Ends::LetGo { cell }
+                if cell == at
+                    && on
+                        .iter()
+                        .any(|wait| matches!(wait, decide::Waited::Left { .. } | decide::Waited::Calls { .. })) =>
+            {
+                held.work
+                    .records
+                    .last_finish_of_cell(cell, Seq(u64::MAX))
+                    .map(|record| record.run)
+            }
+            _ => None,
+        }?;
+        let (block, since, waits) = self.waits_given(work, run)?;
+        if on
+            .iter()
+            .any(|wait| matches!(wait, decide::Waited::Left { blocks, .. } if !blocks.contains(&block)))
+        {
+            return None;
+        }
+        let outstanding = self.outstanding_waits(|number| self.room_at(number, at_once), work, since, waits);
+        let words = &held.flow.waits.owner;
+        let mut detail = String::new();
+        for (reference, due) in outstanding {
+            let text = match due {
+                WaitDue::Answer => &words.wait_due_answer,
+                WaitDue::Explanation => &words.wait_due_explanation,
+                WaitDue::Unknown => &words.wait_due_unknown,
+            };
+            detail.push('\n');
+            detail.push_str(&fill(text, &[("reference", &reference)]));
+        }
+        (!detail.is_empty()).then_some(detail)
     }
 
     fn watches_waits(&self, work: WorkNumber) -> bool {
@@ -1171,12 +1260,12 @@ impl Driver {
             return Vec::new();
         };
         let all = handoff.includes(&work);
-        let pending = self
-            .beside_watched
-            .wait_queues
-            .get(&work)
-            .filter(|_| !matches!(handoff, Handoff::None))
-            .map(|queue| (queue, wait_queue_boundary(held, block, true)));
+        let pending = self.beside_watched.wait_queues.get(&work).map(|queue| {
+            (
+                queue,
+                wait_queue_boundary(held, block, !matches!(handoff, Handoff::None)),
+            )
+        });
         current
             .owner_waits
             .iter()
@@ -1389,11 +1478,16 @@ impl Driver {
                     }
                     _ => {}
                 }
-                // A key names one occurrence of a wait, so the keys are only added to: the occurrence is told once,
-                // whatever the work does between (it waits for no one while its cell runs), and a wait that stands
-                // again once its cell has run is not told again.
+                // A key names one occurrence of a wait, normally told once even if it stands again after a run.
+                // An active reservation removes its key so ending the reservation can hand that same wait on again.
                 if let Some(old) = old {
                     of.stood.clone_from(&old.stood);
+                }
+                for (_, version, _) in &of.questions {
+                    let key = WaitKey::Question(*version);
+                    if is_reserved(&held.work, &key) {
+                        of.stood.remove(&key);
+                    }
                 }
                 of.stood.extend(of.owner_waits.keys().cloned());
             }
@@ -1994,6 +2088,18 @@ fn adopted(held: &Held) -> Option<Time> {
 /// that clears it, as the engine keeps one.
 type GivenWaits = BTreeMap<String, (ItemNumber, decide::records::WaitDisposition)>;
 
+enum CurrentWait {
+    Standing(owner::Reach),
+    Absent,
+    Unknown,
+}
+
+enum WaitDue {
+    Answer,
+    Explanation,
+    Unknown,
+}
+
 fn record_of<'a>(flow: &'a flow::Compiled, source: &str) -> Option<(&'a BlockId, &'a flow::Block)> {
     (flow.blocks.iter())
         .find(|(block, declared)| declared.writers.outside.as_deref() == Some(source) && flow.flow.adds_entries(block))
@@ -2146,7 +2252,7 @@ fn work_waits(held: &Held, room: decide::Room) -> BTreeMap<WaitKey, String> {
     waits
         .into_iter()
         // The architect does not need a notice of a question it just asked. The answer comes through the talk.
-        .filter(|(_, wait)| !matches!(wait.ends, Ends::ItemAnswer { .. }))
+        .filter(|(key, wait)| !matches!(wait.ends, Ends::ItemAnswer { .. }) && !is_reserved(&held.work, key))
         .map(|(key, wait)| {
             let why = first_words(&wait.why);
             let why = match wait.ends {
@@ -2156,6 +2262,10 @@ fn work_waits(held: &Held, room: decide::Room) -> BTreeMap<WaitKey, String> {
             (key, why)
         })
         .collect()
+}
+
+fn is_reserved(work: &work::Work, key: &WaitKey) -> bool {
+    matches!(key, WaitKey::Question(version) if work::remark::reservation_on(work, *version).is_some())
 }
 
 impl Watched {

@@ -91,9 +91,14 @@ impl Looking {
 enum View {
     /// The item of this number, whole, or one of its parts from a byte of it on, the course read before a time where
     /// one is asked.
-    Item { item: u64, part: Option<item::Asked> },
+    Item {
+        item: u64,
+        part: Option<item::Asked>,
+    },
     /// The tree of the asking work's project, or the tree under the item of this number.
-    Items { under: Option<u64> },
+    Items {
+        under: Option<u64>,
+    },
     /// A version of a block of an item, the latest where none is named, from a byte of it on.
     Text {
         item: u64,
@@ -103,12 +108,17 @@ enum View {
     },
     /// What happened to the project's items in the last days of this number, none naming the bound's, up to a moment,
     /// in milliseconds since 1970, where one is named.
-    Recent { days: u64, to: Option<u64> },
+    Recent {
+        days: u64,
+        to: Option<u64>,
+    },
     /// The project's items not ended in the order its free slots go to them, each with how it stands, and its slots.
     Order,
     /// The items the item of this number depends on, in their order, each with how it stands; the project's root where
     /// the number is 0.
-    Layer { parent: u64 },
+    Layer {
+        parent: u64,
+    },
     /// Where a text is mentioned: in the asking work's project, or in another project's titles and backgrounds; in
     /// every item where `ended` says, else in those not ended.
     Search {
@@ -123,9 +133,17 @@ enum View {
         order: observations::Order,
     },
     /// One observation whole, from a byte of its text on.
-    Observation { number: u64, from: usize },
+    Observation {
+        number: u64,
+        from: usize,
+    },
     /// What in the project waits on the owner.
-    Owner { wait: Option<String> },
+    Owner {
+        wait: Option<String>,
+    },
+    Reserved {
+        after: Option<owner::ReservationCursor>,
+    },
     /// The open pull requests and the branches of the asking work's project on its host.
     Pulls,
     /// Main of the asking work's project: its head, whether it is red, and its nightly workflows.
@@ -307,6 +325,12 @@ impl Looking {
                     alone().min(self.bounds.observations)
                 }),
             ),
+            Ok(View::Reserved { after }) => owner::reserved(
+                driver,
+                said,
+                after,
+                (left.min(self.bounds.owner), || alone().min(self.bounds.owner)),
+            ),
             Ok(View::Owner { wait: None }) => owner::view(driver, levels, said, left.min(self.bounds.owner)),
             Ok(View::Owner { wait: Some(reference) }) => {
                 let checked = driver.check_owner_wait(work, halt, &reference, &said.shared);
@@ -371,7 +395,7 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         "text" => &["block", "version", "from"],
         "recent" => &["to"],
         "search" => &["ended", "project"],
-        "owner" => &["wait"],
+        "owner" => &["wait", "reserved", "after_reservation"],
         "observations" => &["tag", "to", "from", "oldest", "after"],
         _ => &[],
     };
@@ -446,9 +470,22 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         "order" | "owner" | "pulls" | "main" | "accounts" if own != 0 => Err(not_a_value(said, name, &object[name])),
         "order" => Ok(View::Order),
         "layer" => Ok(View::Layer { parent: own }),
-        "owner" => Ok(View::Owner {
-            wait: named_by("wait")?,
-        }),
+        "owner" => match object.get("reserved") {
+            Some(Value::Bool(true)) if !object.contains_key("wait") => {
+                let after = named_by("after_reservation")?
+                    .map(|cursor| {
+                        owner::reservation_cursor(&cursor)
+                            .ok_or_else(|| not_a_value(said, "after_reservation", &object["after_reservation"]))
+                    })
+                    .transpose()?;
+                Ok(View::Reserved { after })
+            }
+            Some(_) => Err(not_a_value(said, "reserved", &object["reserved"])),
+            None if object.contains_key("after_reservation") => Err(not_with("after_reservation")),
+            None => Ok(View::Owner {
+                wait: named_by("wait")?,
+            }),
+        },
         "pulls" => Ok(View::Pulls),
         "main" => Ok(View::Main),
         "accounts" => Ok(View::Accounts),

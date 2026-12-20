@@ -346,15 +346,22 @@ fn emptied_in(text: &str, table: &str, key: &str) -> String {
     lines.join("\n")
 }
 
-// The words of why the engine paused a work for what it refused, and of what it adds as an observation for a work that
-// had ended, are each a fault where their text is empty, and each is named alone: a pause with an empty reason would be
-// shown as no reason. Every key of these tables is tried, as it is read from the file, so that a key added to the file
+// The words of a refusal, an owner wait, a stray todo or a work observation are each a fault where their text is empty,
+// and each is named alone: an empty reason would be shown as no reason. Every key of these tables is tried as it is
+// read from the file, so that a key added to the file
 // and left out of the driver's list fails here. The flow is compiled once, with the file as it is; each emptied file is
 // read into the flow's words as the compiler reads the file, by its shape alone, so that a key costs no compile of the
 // whole flow.
 #[test]
 fn a_refusal_word_the_words_beside_the_flows_leave_empty_is_a_fault_naming_it_alone() {
-    let tables = ["refused_from", "refused_why", "stray_todo", "stray_why", "observed"];
+    let tables = [
+        "refused_from",
+        "refused_why",
+        "stray_todo",
+        "stray_why",
+        "observed",
+        "owner",
+    ];
     let flows = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
     let source = flow::read(&flows.join("engineer")).expect("the engineer's flow is read");
     let waits = source.files[&flow::waits_file()].clone();

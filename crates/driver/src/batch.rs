@@ -63,20 +63,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use decide::records::WaitDisposition;
-use decide::{BlockId, CellId, End, HaltId, Outsider, Room};
+use decide::{BlockId, CellId, End, HaltId, Outsider, Room, Seq};
 use engine::{Effect, Event, Gate, Refused};
 use flow::agents::fill;
 use store::{
     BatchOutcome, Change, Continues, Dependents, First, Item, ItemChange, ItemNumber, NewObservation,
     ObservationChange, Place, PullClose, PullClosing, Selection, Storage, WorkHead, WorkNumber,
 };
-use work::{Acted, Actor, Ask, Halt, Taken, Time, Work};
+use work::{Acted, Actor, Ask, Halt, Taken, Time, Work, remark::Reservation};
 
 use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
 use crate::main_line;
 use crate::owner::{self, Ends};
-use crate::watched::current_waits;
+use crate::watched::{WaitKey, current_waits};
 use crate::{ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo};
 
 /// The tool by which a project's architect keeps the project's items: a call of it is one batch of acts.
@@ -189,6 +189,7 @@ pub enum BatchAct {
         question: String,
         version: u64,
         text: String,
+        reservation: Option<Reservation>,
     },
     /// Answers this version of the question, taking this option, counted from one, for the batch's reason: the
     /// question in which a cell asks how its work is to be split, always; any other, only while the owner has
@@ -323,6 +324,7 @@ pub enum OutOfReach {
     /// The act would tell the architect of its own project.
     OwnProject,
     WaitNotForOwner,
+    ReservationAnswersOff,
     /// No work of the project of this name keeps what other projects' architects say: it has no root on a flow that
     /// keeps it, or there is no such project.
     NoArchitect(String),
@@ -539,6 +541,13 @@ impl Copies {
     }
 }
 
+/// What must still be true of a wait for an act of the batch to count as progress.
+enum Disposition {
+    Cleared,
+    Explained,
+    Reserved(Seq),
+}
+
 /// The acts of one batch as they are made on the copies: the driver as it stands, the project's and root's the batch
 /// reaches, the batch's reason and maker, the time, the numbers the store gives the next item and work, and the
 /// observations the acts name, as the store holds them.
@@ -700,8 +709,8 @@ impl Driver {
                     why: refused,
                 });
             } else {
-                dispositions.extend(candidates.into_iter().filter(|(reference, (item, explained))| {
-                    on.wait_stands(&copies, *item, reference) == Some(*explained)
+                dispositions.extend(candidates.into_iter().filter(|(reference, (item, disposition))| {
+                    on.disposition_holds(&copies, *item, reference, disposition)
                 }));
             }
         }
@@ -729,8 +738,9 @@ impl Driver {
         batched.resumed = copies.resumed.iter().copied().collect();
         let progress = dispositions
             .into_iter()
-            .filter_map(|(reference, (item, explained))| {
-                (on.wait_stands(&copies, item, &reference) == Some(explained)).then(|| delivered[&reference].1.clone())
+            .filter_map(|(reference, (item, disposition))| {
+                on.disposition_holds(&copies, item, &reference, &disposition)
+                    .then(|| delivered[&reference].1.clone())
             })
             .collect();
         let said = result(&batched);
@@ -1233,10 +1243,19 @@ impl OnCopies<'_> {
         limits
     }
 
-    fn wait_stands(&self, copies: &Copies, item: ItemNumber, reference: &str) -> Option<bool> {
-        let held = self.held_of(copies, item)?;
-        let waits = current_waits(held, self.driver.room(Some(held.head.number), true, self.now))?;
-        Some(waits.iter().any(|(key, _)| key.reference(item) == reference))
+    fn disposition_holds(&self, copies: &Copies, item: ItemNumber, reference: &str, disposition: &Disposition) -> bool {
+        let Some(held) = self.held_of(copies, item) else {
+            return false;
+        };
+        let Some(waits) = current_waits(held, self.driver.room(Some(held.head.number), true, self.now)) else {
+            return false;
+        };
+        let stands = waits.iter().any(|(key, _)| key.reference(item) == reference);
+        match disposition {
+            Disposition::Cleared => !stands,
+            Disposition::Explained => stands,
+            Disposition::Reserved(version) => stands && work::remark::reservation_on(&held.work, *version).is_some(),
+        }
     }
 
     /// The exact live waits this act can dispose of, before trying the act on the copies.
@@ -1245,7 +1264,7 @@ impl OnCopies<'_> {
         copies: &Copies,
         act: &BatchAct,
         delivered: &BTreeMap<String, (ItemNumber, WaitDisposition)>,
-    ) -> Vec<(String, (ItemNumber, bool))> {
+    ) -> Vec<(String, (ItemNumber, Disposition))> {
         if delivered.is_empty() || !self.driver.architect_answers() {
             return Vec::new();
         }
@@ -1281,16 +1300,27 @@ impl OnCopies<'_> {
                 }
                 // Whether the architect may leave the wait to the owner, saying why, as a disposition of it.
                 let left = self.driver.owner_wait_reach(held.kept(), &wait.ends).may_leave();
-                let explained = match (act, &wait.ends) {
+                let disposition = match (act, &wait.ends) {
                     // An act on a version that is not the question's latest, or a message that says nothing, is
                     // refused by the engine, and a batch with a refused act is refused whole: only the wait is matched.
-                    (BatchAct::Answer { question, .. }, Ends::Answer { question: q, .. }) if question == q => false,
-                    (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
-                    | (BatchAct::Resume { .. }, Ends::Resume) => false,
-                    (BatchAct::Write { block, .. }, Ends::Write { block: waited, .. }) if block == waited => false,
-                    (BatchAct::Remark { question, .. }, Ends::Answer { question: q, .. }) if left && question == q => {
-                        true
+                    (BatchAct::Answer { question, .. }, Ends::Answer { question: q, .. }) if question == q => {
+                        Disposition::Cleared
                     }
+                    (BatchAct::GoOn { .. }, Ends::LetGo { .. } | Ends::GoOn { .. })
+                    | (BatchAct::Resume { .. }, Ends::Resume) => Disposition::Cleared,
+                    (BatchAct::Write { block, .. }, Ends::Write { block: waited, .. }) if block == waited => {
+                        Disposition::Cleared
+                    }
+                    (
+                        BatchAct::Remark {
+                            question, reservation, ..
+                        },
+                        Ends::Answer { question: q, .. },
+                    ) if question == q => match (reservation, key) {
+                        (Some(kind), WaitKey::Question(version)) if kind.is_active() => Disposition::Reserved(version),
+                        (None, _) if left => Disposition::Explained,
+                        _ => return None,
+                    },
                     (
                         BatchAct::Talk {
                             to: work::talk::Who::Owner,
@@ -1298,10 +1328,10 @@ impl OnCopies<'_> {
                             ..
                         },
                         _,
-                    ) if left && link == &reference => true,
+                    ) if left && link == &reference => Disposition::Explained,
                     _ => return None,
                 };
-                Some((reference, (item, explained)))
+                Some((reference, (item, disposition)))
             })
             .collect()
     }
@@ -1494,12 +1524,17 @@ impl OnCopies<'_> {
                 question,
                 version,
                 text,
+                reservation,
             } => {
                 let item = self.reached(copies, adds, item)?;
+                if reservation.is_some_and(Reservation::is_active) && !self.driver.architect_answers() {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::ReservationAnswersOff));
+                }
                 let remarked = Event::Remarked {
                     question,
                     version,
                     text,
+                    reservation,
                 };
                 self.happened(at, item, remarked, &acted, copies)
             }

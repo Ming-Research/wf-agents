@@ -1751,24 +1751,35 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )? {
         work::talk::keep_answer(&mut out, answer);
     }
-    out.remarks = rows(
+    for (at, question, version, text, reservation) in rows(
         db,
         query!(
             part,
-            "SELECT at, question, version, text FROM remarks WHERE work = ?1 ORDER BY at",
+            "SELECT at, question, version, text, reservation FROM remarks WHERE work = ?1 ORDER BY at",
             End::at("remarks"),
         ),
         &values,
         |row| {
-            Ok(Remark {
-                at: Seq(row.get(0)?),
-                question: row.get(1)?,
-                version: Seq(row.get(2)?),
-                text: row.get(3)?,
-            })
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
         },
-    )?
-    .into();
+    )? {
+        work::remark::keep(
+            &mut out,
+            Remark {
+                at: Seq(at),
+                question,
+                version: Seq(version),
+                text,
+                reservation: reservation.map(|kind| from_name("remarks", kind)).transpose()?,
+            },
+        );
+    }
     // In the order they were kept, which their numbers keep.
     let observed = rows(
         db,
@@ -2137,10 +2148,11 @@ pub(crate) fn save(
         )?;
     }
     for r in remarks {
+        let reservation = r.reservation.as_ref().map(|kind| name("remarks", kind)).transpose()?;
         execute(
             db,
-            "INSERT INTO remarks (work, at, question, version, text) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, r.at.0, r.question, r.version.0, r.text],
+            "INSERT INTO remarks (work, at, question, version, text, reservation) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, r.at.0, r.question, r.version.0, r.text, reservation],
         )?;
     }
     for e in let_go {

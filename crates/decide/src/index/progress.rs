@@ -10,6 +10,8 @@ pub(super) struct Progress {
     /// The runs whose return asked a request new to their cell's row of calls.
     anew: SharedMap<RunId, ()>,
     evidence: SharedMap<HaltId, usize>,
+    /// The most recent verified disposition of each exact wait.
+    disposed: SharedMap<WaitDisposition, Seq>,
     credited: SharedMap<(u64, String), ()>,
     settled: SharedMap<CellId, SharedVec<CallStep>>,
 }
@@ -31,7 +33,13 @@ impl Index {
         for (n, entry) in (evidence..).zip(r.call_progress.tail_from(evidence)) {
             match &entry.evidence {
                 CallEvidence::Track { run, .. } => self.progress.tracked.insert(*run, n),
-                CallEvidence::Disposed { halt, .. } => self.progress.evidence.insert(*halt, n),
+                CallEvidence::Disposed { halt, waits } => {
+                    for wait in waits {
+                        let latest = self.progress.disposed.get_or_default(wait.clone());
+                        *latest = (*latest).max(entry.at);
+                    }
+                    self.progress.evidence.insert(*halt, n)
+                }
                 CallEvidence::NewRequests { run, .. } => self.progress.anew.insert(*run, ()),
             };
         }
@@ -174,6 +182,11 @@ impl<'a> Indexed<'a> {
 }
 
 impl Records {
+    /// Whether a verified disposition for this exact wait was kept after this place.
+    pub fn wait_disposed_after(&self, wait: &WaitDisposition, since: Seq) -> bool {
+        self.with_index(|index, _, _| index.progress.disposed.get(wait).is_some_and(|at| *at > since))
+    }
+
     /// The verified dispositions that the results of calls kept after this place: the waits a made act of a batch
     /// cleared, or explained why only the owner can clear. A run that asks for calls ends, and the cell's next run is
     /// given the results, so the calls of a cell's runs since it last dealt with a datum are what its next return is

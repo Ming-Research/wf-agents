@@ -56,7 +56,7 @@ pub const ACTS: [(&str, &[&str]); 20] = [
     ("cancel", &[]),
     ("reopen", &[]),
     ("follow", &[]),
-    ("remark", &["question", "version", "text"]),
+    ("remark", &["question", "version", "text", "reserved_for_owner"]),
     ("answer", &["question", "version", "option"]),
     ("talk", &["to", "after", "text", "wait"]),
     ("ask_item", &["choice"]),
@@ -485,12 +485,24 @@ impl Reader<'_> {
                 let question = self.required_text(name, "question", faults);
                 let version = self.number(name, "version", true, faults);
                 let text = self.required_text(name, "text", faults);
+                let reservation =
+                    self.act
+                        .get("reserved_for_owner")
+                        .and_then(|value| match serde_json::from_value(value.clone()) {
+                            Ok(reservation) => Some(reservation),
+                            // default: the fault refuses the batch, so no reservation reaches the driver.
+                            Err(_) => {
+                                faults.push(self.not_a_value("reserved_for_owner", value));
+                                None
+                            }
+                        });
                 if let (Some(item), Some(question), Some(version), Some(text)) = (item, question, version, text) {
                     acts.push(BatchAct::Remark {
                         item,
                         question,
                         version,
                         text,
+                        reservation,
                     });
                 }
             }
@@ -1003,6 +1015,7 @@ impl Words<'_> {
             OutOfReach::AnsweringOff(question) => self.said("answering_off", &[("question", question)]),
             OutOfReach::OwnersOnly(question) => self.said("owners_only", &[("question", question)]),
             OutOfReach::WaitNotForOwner => self.said("wait_not_for_owner", &[]),
+            OutOfReach::ReservationAnswersOff => self.said("reservation_answers_off", &[]),
             OutOfReach::OwnProject => self.said("own_project", &[]),
             OutOfReach::NoArchitect(project) => self.said("no_architect", &[("project", project)]),
             OutOfReach::PullOfWork { pull, item } => {

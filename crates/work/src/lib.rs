@@ -162,6 +162,8 @@ pub struct Work {
     pub talk_questions: talk::Questions,
     /// Each remark of the architect's on a question put to the owner, in order (module [`remark`]).
     pub remarks: List<Remark>,
+    /// Positions of the latest explicit reservation decisions, indexed by question version.
+    pub remark_reservations: decide::SharedMap<Seq, usize>,
     /// Who did each thing a person did to the work, and why where they gave a reason of the thing's own, by the place
     /// its moment begins at ([`Moment::from`]): a thing the engine did has none, and so has one a person did before who
     /// did it was kept. Read an entry's by [`Work::acted_for`].
@@ -372,6 +374,7 @@ impl Work {
             item_answers,
             talk_questions,
             remarks,
+            remark_reservations,
             acted,
         } = self;
         Work {
@@ -413,6 +416,7 @@ impl Work {
             item_answers: item_answers.clone(),
             talk_questions: talk_questions.clone(),
             remarks: remarks.clone(),
+            remark_reservations: remark_reservations.clone(),
             acted: acted.clone(),
         }
     }
@@ -1632,6 +1636,7 @@ mod tests {
             question: question.into(),
             version: Seq(version),
             text: text.into(),
+            reservation: None,
         };
         let mut work = Work::default();
         assert_eq!(remark::latest(&work, "which"), None, "a question with no remark");

@@ -475,9 +475,11 @@ fn question_entry(
         text.push_str(&said.text("recommends", &[("number", &recommends.to_string())]));
         text.push('\n');
     }
-    if own && let Some(remark) = &question.remark {
-        text.push_str(&said.text("remark", &[("at", &said.moment(remark.at)), ("text", &remark.text)]));
-        text.push('\n');
+    if own {
+        for remark in [&question.reservation, &question.remark].into_iter().flatten() {
+            text.push_str(&said.text("remark", &[("at", &said.moment(remark.at)), ("text", &remark.text)]));
+            text.push('\n');
+        }
     }
     text
 }

@@ -16,7 +16,7 @@ An agent told that its run went on past its limit receives the permission to pro
 - rejected: an agent proposed naming the recorded actor in the limit message; the architect rejected it for the owner, because the agent's task needs only the release and the shorter message carries no attribution to get wrong.
 
 ### decision a-person-wait-says-who-can-answer
-The page and command line count all waits for a person and name the owner, or the owner and the project's architect when the architect can end that wait.
+The page and command line count all person waits and name who follows up, showing the owner alone after a question handoff while the flow and switch still decide who can answer.
 - rejected: an agent proposed counting only waits that only the owner can end; the architect rejected it for the owner, because one count must cover every wait and listing the others separately would give the owner two places to read.
 
 ### decision a-request-names-who-makes-it

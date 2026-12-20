@@ -5,7 +5,8 @@
 //! What a summary is made from ([`Inputs`]) is cheap to read and holds none of the records' content: how far the
 //! work's records and its item's changes have come, which item's dependency on it is its main one, which a change of
 //! another item can move, where each of its round and calls under way stands as a CI run,
-//! the room the engine leaves it (a slot, the turn), the items it waits for, and what holds
+//! the room the engine leaves it (a slot, the turn), the items it waits for, its limit's reading of waits in other
+//! works, and what holds
 //! every work at once. Time changes the bar of a work that has begun and has not ended. A read that names its item
 //! works it out again once the bound has passed.
 //! [`Item::of`] is what a summary is worked out by, and stays the one reading of it: the cache only decides when to
@@ -60,6 +61,8 @@ struct Inputs {
     /// The items it waits for, those its pause waits for, whose turn to check and merge it is, and its item's hold,
     /// which a change of another item can bring or take away.
     others: Others,
+    /// Limit messages whose exact references and reasons depend on the state of other works.
+    wait_limit_messages: Vec<String>,
 }
 
 impl Inputs {
@@ -84,6 +87,7 @@ impl Inputs {
                 .collect(),
             room: driver.room_at(number, at_once),
             others: Others::of(driver, number, item, at_once, standings),
+            wait_limit_messages: driver.wait_limit_messages_at(number, at_once),
         }
     }
 }

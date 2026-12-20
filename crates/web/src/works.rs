@@ -1587,6 +1587,9 @@ pub struct QuestionPage {
     pub answer: Option<AnswerPage>,
     /// The architect's remark on it, the latest, on whichever of its versions; none while it has none.
     pub remark: Option<RemarkPage>,
+    /// The basis of a live reservation, where it is not already the displayed remark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation: Option<RemarkPage>,
     /// Why its cell does not run now, said as a stalled work says it, where its condition does not hold; none while it
     /// does. A question of a cell that does not run holds the work at no cell.
     #[serde(default)]
@@ -1702,8 +1705,8 @@ impl QuestionPage {
                     }
                     _ => None,
                 };
-                let remark = match work::remark::latest(work, name) {
-                    Some(remark) => Some(RemarkPage {
+                let show_remark = |remark: &work::Remark| -> Result<RemarkPage, Broken> {
+                    Ok(RemarkPage {
                         version: kept.question_version(&q.latest.cell, remark.version),
                         at: (work.time_of(remark.at))
                             .ok_or_else(|| {
@@ -1715,9 +1718,14 @@ impl QuestionPage {
                             .0,
                         text: remark.text.clone(),
                         actor: actor_of(work, remark.at),
-                    }),
-                    None => None,
+                    })
                 };
+                let latest_remark = work::remark::latest(work, name);
+                let remark = latest_remark.map(show_remark).transpose()?;
+                let reservation = work::remark::reservation_on(work, q.latest.at)
+                    .filter(|saved| q.unanswered() && Some(*saved) != latest_remark)
+                    .map(show_remark)
+                    .transpose()?;
                 Ok(QuestionPage {
                     name: name.to_string(),
                     cell: q.latest.cell.to_string(),
@@ -1738,6 +1746,7 @@ impl QuestionPage {
                         wrote: (kept.question_version(&q.latest.cell, a.at)).map(|_| a.at.0 + 1),
                     }),
                     remark,
+                    reservation,
                     skipped,
                 })
             })
@@ -7977,6 +7986,7 @@ pub(crate) mod tests {
                 options: Vec::new(),
                 recommends: None,
                 answer: None,
+                reservation: None,
                 remark: on.map(|version| RemarkPage {
                     version,
                     at: 1,
@@ -8013,6 +8023,7 @@ pub(crate) mod tests {
             recommends: None,
             answer: None,
             remark: None,
+            reservation: None,
             skipped: None,
         };
         let answered = QuestionPage {

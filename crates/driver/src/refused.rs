@@ -209,6 +209,7 @@ fn no_remark_clause(waits: &Waits, why: &NoRemark) -> String {
     match why {
         NoRemark::Ended => w.no_remark_ended.clone(),
         NoRemark::Empty => w.no_remark_empty.clone(),
+        NoRemark::NotReserved(question) => fill(&w.no_remark_not_reserved, &[("question", question)]),
         NoRemark::NoSuchQuestion(question) => fill(&w.no_such_question, &[("question", question)]),
         NoRemark::Withdrawn(question) => fill(&w.no_remark_withdrawn, &[("question", question)]),
         NoRemark::NotTheLatest {

@@ -68,8 +68,8 @@ pub enum Ends {
     Outside { what: String },
 }
 
-/// What an act of a project's architect can do to a wait of the owner's: the one reading that the page's mark of who
-/// can end the wait and the check of a return that deals with the waits both take.
+/// What an act of a project's architect can do to a wait of the owner's. The page also reads the active handoff
+/// to say who is following up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
     /// An act of the architect clears it, and saying why it stays is no disposition: a question the architect may
@@ -131,7 +131,7 @@ impl Driver {
         reach(kept, self.architect_answers(), ends)
     }
 
-    /// The owner-facing name of the project's architect where the architect can end this wait.
+    /// The owner-facing name of the project's architect where they can end this wait and have not handed it off.
     pub fn architect_for_wait<'a>(&self, kept: Kept<'a>, ends: &Ends) -> Option<&'a str> {
         architect_for_wait(kept, self.architect_answers(), ends)
     }
@@ -139,6 +139,12 @@ impl Driver {
 
 fn architect_for_wait<'a>(kept: Kept<'a>, answers: bool, ends: &Ends) -> Option<&'a str> {
     let project = kept.item.project.as_deref()?;
+    if let Ends::Answer { question, .. } = ends
+        && let Some(open) = questions::question(&kept.work.records, question, None)
+        && work::remark::reservation_on(kept.work, open.latest.at).is_some()
+    {
+        return None;
+    }
     reach(kept, answers, ends).ends().then_some(project)
 }
 

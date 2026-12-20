@@ -569,7 +569,7 @@ fn what_rests_for_a_person_comes_first_the_longest_waiting_first() {
 
 /// Makes the records of the work faulty behind the driver's back, an entry at the place of its first, and opens the
 /// driver again on them, the owner letting on at once the works it pauses as it opens.
-fn at_fault(h: &mut H, work: WorkNumber) {
+pub(super) fn at_fault(h: &mut H, work: WorkNumber) {
     let conn = Connection::open(&h.db.path).expect("the database opens");
     let changed = conn
         .execute(

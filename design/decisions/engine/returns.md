@@ -18,7 +18,7 @@ A return that deals with nothing and asks for no call is sent back only where it
 - replaced: Sending back each return that dealt with nothing and asked for no call was on main; the architect changed it for the owner, because a cell that could deal with none of it had to pad with calls (data: `research/calls-rows-counted-whole-replayed.md`).
 
 ### decision a-wait-left-standing-is-sent-back
-A return dealing with a block of waits is sent back for a wait left with no act clearing it or, where it may be left to the owner, a talk giving its reference; a stop no act touches is not asked.
+A return acknowledging waits must clear each one still due, explain a wait the flow allows leaving, or have a current reservation on the question version. A wait no act touches is exempt.
 - rejected: an agent proposed taking a talk that says the wait is dealt with as the disposition; the architect rejected it for the owner, because the check must not parse the talk, and a remark or a talk with the wait's reference is what the engine already verifies.
 
 ### decision one-form-for-a-line

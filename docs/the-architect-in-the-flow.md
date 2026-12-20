@@ -187,26 +187,25 @@ policy changed: look at the items the change touches, and hold, unhold or move t
 architects that each answered every word of the other would run each other's K1 without end, so an architect answers
 only where it was asked for something.
 
-An answer, release or write that clears a delivered owner wait breaks K1's streak of calls without progress. For a
-question reserved to the owner, a block of words people write (which the architect may write: a block with a list of
-values is the owner's alone to write), and a pause or a limit the architect leaves to the owner, a remark on its current
-question or a talk linked to its reference also counts; a question the architect may answer is answered, not
-explained. What the architect can do to each kind of wait is read in one place, which the page's mark of who can end the
-wait and the check below both take. To confirm that a delivered wait has gone, use its reference in the `look` owner view. Each occurrence
-counts once, even if it was delivered again. K1 acknowledges its input with its usual outcome after it has handled the batch.
+An answer, release or write that clears a delivered owner wait breaks K1's streak of calls without progress. A plain
+remark on the current question or a talk linked to the wait also counts where the flow permits leaving the wait to
+the owner. When project rules or an owner's decision reserve a question, K1 records that basis in an explicit
+reservation on its current version. That remark also serves before the question blocks the work. The owner still sees
+and answers the question at its original place. The engine does not deliver the reserved version to the architect
+again, and takes any copy already delivered as handled.
 
-The engine looks at that acknowledgement. Where the architects answer, a return that names `owner_waits` as dealt with
-while a wait it was given in this run still stands, with no such answer, release, write, remark or talk among the calls made since it last dealt with the block (the calls of the runs that asked for them end those runs, and the results go to the next),
-is sent back, naming each standing wait by its reference: a batch refused as a whole makes none of its acts, so a K1 that
-only said in the talk that it answered has left the wait where it was. The words say which of two things the wait is: one
-the architect may leave to the owner, saying why in a remark or a linked talk (`wait_stands`), or a question the architect
-may answer itself, which no remark or talk explains and only an answer clears (`wait_answerable`). The engine takes the
-kind from the same reading of what the architect can do to the wait that the page's mark uses. The check is of the declaration the block's file
-makes (`verifies_dispositions`), which also says that a verified disposition breaks the streak of calls, and it counts
-against the limit of returns sent back like any other thing wrong with a return. It is not made while the switch is off
-(the waits are the owner's then, and no act could clear one), for a wait of a work whose cell is running (whether it
-stands is not known), for a wait no act of the architect touches (the agents' program that cannot run, and a choice such as a verdict, which only the owner writes), or for a return that does not say what it dealt with. It does not read what K1 says in
-a talk.
+When new authority changes who decides, K1 looks up the open reservations and revisits the affected questions. It
+answers where it can, or records that a reservation ended and says why, even with the answering switch off. The
+owner can still answer with the switch off. A standing question whose reservation ended
+runs the architect again if an earlier copy was already acknowledged. A fresh question version has its own status.
+
+The engine checks the current waits in the batch when K1 names it as dealt with. It returns every outstanding reference.
+A live answerable question needs a current reservation or an answer. Ordinary remarks, linked talks and evidence of a
+reservation that ended cannot acknowledge it. A reservation counts as progress if it is active when its batch
+commits, even if a later batch ends it.
+The check is declared by the block's file (`verifies_dispositions`). It does not judge waits while the switch is off,
+while their work is running, or where no architect's act touches them. At a limit, the wait detail shows what is still
+due, or that a reference cannot currently be checked. Earlier send-backs keep what was found when they were written.
 
 Every cell's streak of calls without progress is also broken by a request new to the cell's row of calls. The row is the
 cell's runs in a row that dealt with nothing and asked for calls, up to the run whose return is being taken. As the
@@ -250,7 +249,7 @@ release the overseer relays for the owner waits no ten minutes.
 | `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran; K1 watches them |
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |
 | `happened` | the engine | what in the project needs the architect, one entry each | those new to K1, the earliest hundred; why it runs names them by the first, the last and how many |
-| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a question's version, a limit) is handed once, and one that stands again once its work's cell has run, or while a pause holds its sent-back round, is the same wait and is not handed again, but at a handoff (the switch turned on, a flow installed) | those new to K1, the earliest twenty |
+| `owner_waits` | the engine | per-work waits on the owner handed to the architect when the switch is on; each occurrence of a wait (an engine pause, a question's version, a limit) is handed once, with another delivery when a reservation ends and the wait is no longer queued, or at a handoff (the switch turned on, a flow installed); a reserved question is the owner's through all such handoffs | those new to K1, the earliest twenty |
 | `talks` | the engine | each message addressed to the architect in the project's items, the root's included, by the owner or a line, and each option the owner chooses of the architect's questions there | those new to K1, the earliest three, each with its item once, at most 96 KB of items |
 | `architects` | the engine | what other projects' architects and the overseer said to this one | those new to K1, the earliest twenty |
 | `tree` | the engine | the design tree's files that changed | the files that changed |

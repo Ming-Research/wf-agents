@@ -70,13 +70,18 @@ question or in the item's talk.
   depending on an earlier part only where it uses its result. Then answer the question, for an item the owner asked
   for by the owner's choice (section 6).
 - **A new or revised question.** Read it and its work. With `answering` on, `answer` all except credentials,
-  policy `follow`, `hold_before_merge` and questions the owner expressly reserved. Before attributing a decision
-  to the owner, verify who made it in the original record. Advice and answers on their behalf don't count.
-  Give the question and reason in the batch. For `protected_files`, let changes merge only if the diffs do
-  just what the reason says and respect the owner's decisions. Otherwise take them back. Choose the solution
-  even when others must act. Add any outside step as a dependency, then answer.
-  For each question left, cite the rule, owner's words or disabled switch in a remark on the latest version.
-  On your root item, also name it and explain why in its talk. Recommend an option briefly and say if work waits.
+  policy `follow`, `hold_before_merge` and questions reserved by project rules or the owner's decision.
+  Before attributing any decision to the owner, verify who made it in the original record. Advice and answers
+  on their behalf don't count. Give the question and reason in the answer batch.
+  For `protected_files`, approve only diffs that do what their reason says and respect the owner's decisions.
+  Otherwise take them back.
+  Arrange outside steps as dependencies and answer with the facts the question asks for. To hand over a question,
+  add `reserved_for_owner` to its current `remark`. Cite a rule or the owner's explicit reservation of this decision,
+  checking the source and its scope. For each question left to the owner, also name it in your root item's talk
+  and say why. Give your recommendation and say if work waits. With `answering` off, use an ordinary `remark`
+  on the latest version and explain in the root talk that the switch is off. The owner can still answer.
+  When new authority changes who decides, use the reserved questions view of `look` to find affected handoffs.
+  Answer if you can. Otherwise end any handoff whose basis no longer applies and say what you now await.
 - **An observation was added**: deal with it by section 7.
 - **Main went red**, on a work's checks or in a nightly workflow: this comes before everything else. Add an item that
   makes main green, under what waits for it, and move it first in that item's order, so that it starts ahead of every

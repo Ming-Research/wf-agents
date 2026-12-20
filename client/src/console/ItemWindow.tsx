@@ -211,6 +211,7 @@ function questionsStanding(questions: Question[] | undefined, s: Summary): Choic
         asks: { cell: q.cell, question: q.name, version: q.version },
         ...(q.skipped ? { skipped: q.skipped } : {}),
         ...(q.remark ? { remark: q.remark } : {}),
+        ...(q.reservation ? { reservation: q.reservation } : {}),
         ...(q.answer !== null ? { answer: q.answer } : {}),
         ...held,
       },
@@ -2762,6 +2763,7 @@ function ChoiceBox({ p, by, pick, discuss, discussTitle, messages, jump, links, 
       {open && p.answer !== undefined && (p.answer.why !== null || architectAnswered(p.answer.actor)) ? (
         <AnswerReason answer={p.answer} />
       ) : null}
+      {open && p.reservation !== undefined ? <Remark remark={p.reservation} asks={p.asks} /> : null}
       {open && p.remark !== undefined ? <Remark remark={p.remark} asks={p.asks} /> : null}
       {foot ? (
         <div className="cw-choice-foot">

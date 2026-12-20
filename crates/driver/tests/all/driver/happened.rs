@@ -635,6 +635,7 @@ fn talk_about(item: ItemNumber, text: &str, wait: Option<String>) -> BatchAct {
 
 fn remark_on(item: ItemNumber, question: &str, version: u64, text: &str) -> BatchAct {
     BatchAct::Remark {
+        reservation: None,
         item: Named::Item(item),
         question: question.to_string(),
         version,
@@ -3057,6 +3058,300 @@ fn a_question_the_architect_may_answer_is_sent_back_as_one_a_remark_or_a_talk_do
     assert_eq!(kinds, expected);
 }
 
+fn reservation(
+    item: ItemNumber,
+    question: &str,
+    version: u64,
+    kind: work::remark::Reservation,
+    text: &str,
+) -> BatchAct {
+    BatchAct::Remark {
+        item: Named::Item(item),
+        question: question.to_string(),
+        version,
+        text: text.to_string(),
+        reservation: Some(kind),
+    }
+}
+
+#[test]
+fn a_reserved_question_stays_with_the_owner_when_it_blocks_after_restart() {
+    let (mut h, top, ours) = reservation_trial(project_architect(true), asking_with_merge_gate(true));
+    let (item, work) = h.add(under(top, "A decision the owner reserved", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", false)];
+    h.returns(work, came);
+    assert!(entries(&h, ours, "owner_waits").is_empty());
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Hand the decision to the owner before the check.",
+        vec![reservation(
+            item,
+            "scope",
+            1,
+            work::remark::Reservation::OwnerDecision,
+            WORDS
+        )],
+    ));
+    deals_with_everything(&mut h, ours);
+    // Verify the saved handoff before opening it with a new driver.
+    h.check();
+    h.restart();
+
+    let todos = h.hands_in(work, &[("checked", None)]);
+    assert!(entries(&h, ours, "owner_waits").is_empty());
+    assert!(rounds(&todos).iter().all(|(work, ..)| *work != ours));
+    let waits = waits_on_owner(&h, work);
+    let [wait] = waits.as_slice() else {
+        panic!("the owner waits on one question: {waits:?}");
+    };
+    assert!(matches!(&wait.ends, driver::owner::Ends::Answer { question, .. } if question == "scope"));
+    let kept = h.d().work(work).unwrap();
+    assert_eq!(h.d().architect_for_wait(kept, &wait.ends), None);
+
+    message_to_architect(&mut h, ours, "Please review the next release's schedule.");
+    assert_eq!(h.round(ours).1, "K1", "the owner's message starts a new round");
+    assert!(entries(&h, ours, "owner_waits").is_empty(), "the handoff still applies");
+
+    h.set_architect_answers(false);
+    assert_eq!(waits_on_owner(&h, work), waits);
+    h.on(
+        work,
+        Event::Answer {
+            question: "scope".to_string(),
+            version: 1,
+            option: 1,
+            why: None,
+        },
+    );
+    assert!(waits_on_owner(&h, work).is_empty());
+    h.check();
+}
+
+/// Two flows suffice for a question and its architect. Check the store at the outcomes the tests assert,
+/// without re-reading every work between the setup and each return.
+fn reservation_trial(architect: flow::Compiled, worker: flow::Compiled) -> (H, ItemNumber, WorkNumber) {
+    let mut h = H::with_slots(vec![architect, worker], SLOTS);
+    h.checking = false;
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    (h, top, ours)
+}
+
+fn revoked_reservation(acknowledged: bool) {
+    use work::remark::Reservation::{NoLongerReserved, ProjectRule};
+
+    let (mut h, top, ours) = reservation_trial(project_architect(true), asking());
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+    let reference = reference_of(&h, ours, "scope");
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Explain the project rule.",
+        vec![reservation(item, "scope", 1, ProjectRule, WORDS)],
+    ));
+    if acknowledged {
+        deals_with_everything(&mut h, ours);
+        assert!(was_taken(&h, ours));
+        h.set_architect_answers(false);
+    }
+    let progress = |h: &H| {
+        h.d()
+            .work(ours)
+            .unwrap()
+            .work
+            .records
+            .dispositions_since(decide::Seq(0))
+    };
+    let before = progress(&h);
+    assert!(before.iter().any(|wait| wait.reference == reference));
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "The owner delegated the decision.",
+        vec![reservation(
+            item,
+            "scope",
+            1,
+            NoLongerReserved,
+            "I will finish this once the report arrives."
+        )],
+    ));
+    assert_eq!(progress(&h), before);
+    if acknowledged {
+        assert_eq!(references_of_all(&h, ours, "owner_waits").len(), 1);
+        h.set_architect_answers(true);
+    }
+    assert_eq!(
+        references_of_all(&h, ours, "owner_waits").len(),
+        if acknowledged { 2 } else { 1 }
+    );
+    if acknowledged {
+        // The result of the act can start a round before the new notice is handed to it.
+        h.returns(ours, Came::works(Vec::new(), Vec::new()));
+    }
+    deals_with_everything(&mut h, ours);
+    assert!(
+        !was_taken(&h, ours),
+        "the earlier handoff was accepted after revocation"
+    );
+    assert_eq!(sent_back_for(&h, ours), [reference]);
+    let answer = scope_answer(&h, item);
+    assert!(one_batch(&mut h, ours, "The report is available.", vec![answer]));
+    deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+    h.check();
+}
+
+#[test]
+fn revoking_a_reservation_revives_the_wait_in_its_pending_batch() {
+    revoked_reservation(false);
+}
+
+#[test]
+fn a_wait_is_due_after_its_acknowledged_reservation_is_revoked_and_redelivered() {
+    revoked_reservation(true);
+}
+
+#[test]
+fn a_reservation_ended_in_its_own_batch_gives_no_wait_progress() {
+    use work::remark::Reservation::{NoLongerReserved, ProjectRule};
+
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+    let reference = reference_of(&h, ours, "scope");
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Record the handoff and its end.",
+        vec![
+            reservation(item, "scope", 1, ProjectRule, WORDS),
+            reservation(item, "scope", 1, NoLongerReserved, "The decision is delegated."),
+        ],
+    ));
+    let records = &h.d().work(ours).unwrap().work.records;
+    assert!(records.dispositions_since(decide::Seq(0)).is_empty());
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_for(&h, ours), [reference]);
+}
+
+#[test]
+fn a_mixed_return_acknowledges_a_reservation_and_requires_an_ordinary_answer() {
+    use driver::batch::{BatchRefused, Refusal};
+    use engine::{Refused, remark::NoRemark};
+    use work::remark::Reservation::ProjectRule;
+
+    let (mut h, top, ours) = reservation_trial(project_architect(true), asking());
+    h.hands_in(ours, &[]);
+    let (item, work) = h.add(under(top, "Two decisions", "asking"));
+    h.let_on(work);
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![question("scope", true), question("timing", true)];
+    h.returns(work, came);
+
+    let scope = version_of(&h, work, "scope");
+    let timing = version_of(&h, work, "timing");
+    let original_scope = reference_of(&h, ours, "scope");
+    let reference = reference_of(&h, ours, "timing");
+    let mark = reservation(item, "scope", scope, ProjectRule, WORDS);
+    let note = remark_on(item, "timing", timing, "I recommend the first option.");
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Hand off scope and advise on timing.",
+        vec![mark, note]
+    ));
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_for(&h, ours), [reference]);
+    assert!(one_batch(
+        &mut h,
+        ours,
+        "Answer the timing question.",
+        vec![BatchAct::Answer {
+            item: Named::Item(item),
+            question: "timing".into(),
+            version: timing,
+            option: 1,
+        }]
+    ));
+    let todos = deals_with_everything(&mut h, ours);
+    assert!(was_taken(&h, ours));
+    assert!(rounds(&todos).iter().all(|(work, ..)| *work != ours));
+    let kept = h.d().work(work).unwrap();
+    assert!(
+        decide::questions::question(&kept.work.records, "scope", None)
+            .unwrap()
+            .unanswered()
+    );
+
+    let mut revised = question("scope", true);
+    let Question::Asked { ask, .. } = &mut revised else {
+        panic!("the asking cell revises its question");
+    };
+    *ask = "Which way for the revised scope?".to_string();
+    let mut came = hands_in(&[("text", None)]);
+    came.said.questions = vec![revised];
+    h.returns(work, came);
+    let revised_scope = entries(&h, ours, "owner_waits")
+        .last()
+        .and_then(|entry| entry.lines().next())
+        .expect("K1 was told of the revised question")
+        .to_string();
+    assert_ne!(revised_scope, original_scope);
+    let latest = version_of(&h, work, "scope");
+    assert!(latest > scope);
+    let remarks = h.d().work(work).unwrap().work.remarks.clone();
+    let call = asks_a_batch(&mut h, ours);
+    let batch = h.act_batch(
+        ours,
+        call,
+        "Try to hand over the revised scope.",
+        vec![
+            reservation(item, "scope", latest, ProjectRule, WORDS),
+            reservation(item, "scope", scope, ProjectRule, WORDS),
+            reservation(item, "scope", latest, ProjectRule, " "),
+        ],
+    );
+    let [stale, empty] = batch.refused.as_slice() else {
+        panic!("the old version and the empty reason must both be refused: {batch:?}");
+    };
+    assert!(
+        matches!(
+            stale,
+            Refusal {
+                at: Some(1),
+                why: BatchRefused::Failed(driver::Failed::Refused {
+                    refused: Refused::NoRemark(NoRemark::NotTheLatest { question, version, latest: Some(current) }),
+                    ..
+                }),
+            } if question == "scope" && *version == scope && *current == latest
+        ),
+        "{stale:?}"
+    );
+    assert!(
+        matches!(
+            empty,
+            Refusal {
+                at: Some(2),
+                why: BatchRefused::Failed(driver::Failed::Refused {
+                    refused: Refused::NoRemark(NoRemark::Empty),
+                    ..
+                }),
+            }
+        ),
+        "{empty:?}"
+    );
+    assert_eq!(h.d().work(work).unwrap().work.remarks, remarks);
+    deals_with_everything(&mut h, ours);
+    assert_eq!(sent_back_for(&h, ours), [revised_scope]);
+    h.check();
+}
+
 // A wait whose item is cancelled before the return is taken no longer stands, though no verified disposition of it was
 // made: the return that names the waits is taken. Fails where a wait that is gone is sent back for.
 #[test]
@@ -3147,6 +3442,141 @@ fn a_return_sent_back_for_a_standing_wait_again_and_again_stops_the_work_at_the_
             .any(|wait| matches!(wait.ends, driver::owner::Ends::GoOn { .. })),
         "the work waits for the owner to let it go on"
     );
+}
+
+#[test]
+fn a_return_limit_lists_only_waits_still_due() {
+    let (mut h, ours, item, work) = three_questions_asked();
+    let timing = remark_on(item, "timing", version_of(&h, work, "timing"), WORDS);
+    assert!(one_batch(&mut h, ours, "Explain the owner decision.", vec![timing]));
+    let scope = reference_of(&h, ours, "scope");
+    let other = reference_of(&h, ours, "other");
+    deals_with_everything(&mut h, ours);
+    let (run, _, round, historical) = h.round(ours);
+    let mut both = [scope.clone(), other.clone()];
+    both.sort();
+    assert_eq!(sent_back_for(&h, ours), both);
+    let version = version_of(&h, work, "scope");
+    h.on(
+        work,
+        Event::Answer {
+            question: "scope".into(),
+            version,
+            option: 1,
+            why: None,
+        },
+    );
+    // The answer runs the asking cell. Its other questions stand again once that round ends.
+    h.hands_in(work, &[]);
+    assert!(
+        waits_on_owner(&h, work)
+            .iter()
+            .any(|wait| matches!(&wait.ends, driver::owner::Ends::Answer { question, .. } if question == "other"))
+    );
+    for _ in 0..2 {
+        deals_with_everything(&mut h, ours);
+    }
+    let at_limit = deals_with_everything(&mut h, ours);
+    assert!(
+        !at_limit
+            .iter()
+            .any(|todo| todo.work == ours && matches!(todo.effect, Effect::Round { .. })),
+        "{at_limit:?}"
+    );
+    let waits = waits_on_owner(&h, ours);
+    let detail = &waits
+        .iter()
+        .find(|wait| matches!(wait.ends, driver::owner::Ends::GoOn { .. }))
+        .unwrap()
+        .why;
+    assert!(
+        detail.contains(&other) && detail.contains("ordinary remark"),
+        "{detail}"
+    );
+    assert!(!detail.contains(&scope), "{detail}");
+    let saved = h.d().work(ours).unwrap().work.given.get(&(run, round)).unwrap();
+    assert_eq!(saved, &historical);
+}
+
+#[test]
+fn a_return_limit_names_waits_whose_source_is_now_at_fault() {
+    let mut architect = project_architect(true);
+    architect
+        .cells
+        .iter_mut()
+        .find(|cell| cell.id.as_str() == "K1")
+        .unwrap()
+        .returns = 1;
+    let (mut h, top, ours) = reservation_trial(architect, asking());
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+    let work = h.d().work_of_item(item).unwrap();
+    let scope = reference_of(&h, ours, "scope");
+    deals_with_everything(&mut h, ours);
+    let (run, _, round, historical) = h.round(ours);
+    assert!(sent_back_for(&h, ours).contains(&scope));
+    deals_with_everything(&mut h, ours);
+    h.check();
+    super::attention::at_fault(&mut h, work);
+    let waits = waits_on_owner(&h, ours);
+    let detail = &waits
+        .iter()
+        .find(|wait| matches!(wait.ends, driver::owner::Ends::GoOn { .. }))
+        .expect("the architect is still at its return limit")
+        .why;
+    assert!(
+        detail.contains(&format!("Current status unknown: {scope}.")),
+        "{detail}"
+    );
+    let saved = h.d().work(ours).unwrap().work.given.get(&(run, round)).unwrap();
+    assert_eq!(saved, &historical);
+    h.check();
+}
+
+#[test]
+fn a_leaves_limit_names_the_wait_the_architect_left_and_new_input_runs_it() {
+    let (mut h, top, ours) = with_project_architect();
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (item, _) = ask_the_owner(&mut h, top);
+    let reference = reference_of(&h, ours, "scope");
+
+    for _ in 0..3 {
+        h.returns(ours, Came::works(Vec::new(), Vec::new()));
+    }
+    assert!(matches!(h.decision(ours), Decision::Wait { on, .. }
+        if on.iter().any(|wait| matches!(wait, Waited::Left { .. }))));
+    let [wait] = waits_on_owner(&h, ours)
+        .try_into()
+        .expect("the limit waits on the owner");
+    let driver::owner::Waiting { why, .. } = wait;
+    assert!(why.contains(&reference) && why.contains("ordinary remark"), "{why}");
+
+    let work = h.d().work_of_item(item).unwrap();
+    message_to_architect(&mut h, work, "Here is new information about the question.");
+    assert_eq!(h.round(ours).1, "K1");
+}
+
+#[test]
+fn a_calls_limit_names_the_wait_the_architect_can_still_answer() {
+    let mut h = H::with_slots(vec![architect_flow(true, Some(2)), asking()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    ask_the_owner(&mut h, top);
+    let reference = reference_of(&h, ours, "scope");
+
+    for _ in 0..2 {
+        let [call] = architect_calls(&mut h, ours, vec![tool("look")]).try_into().unwrap();
+        h.answer(ours, call);
+    }
+    assert!(matches!(h.decision(ours), Decision::Wait { on, .. }
+        if on.iter().any(|wait| matches!(wait, Waited::Calls { .. }))));
+    let [wait] = waits_on_owner(&h, ours)
+        .try_into()
+        .expect("the limit waits on the owner");
+    let driver::owner::Waiting { why, .. } = wait;
+    assert!(why.contains(&reference) && why.contains("needs an answer"), "{why}");
 }
 
 // The check names no block: where the flow gives the block of waits another name, a return that names it is sent back

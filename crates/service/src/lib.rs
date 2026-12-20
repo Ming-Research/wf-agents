@@ -2378,6 +2378,7 @@ impl Service {
                 let remarks = |driver: &Driver| driver.work(work).map(|kept| kept.work.remarks.len());
                 let before = remarks(&self.driver).ok_or(Refusal::Failed(Failed::NoSuchWork(work)))?;
                 let remarked = Event::Remarked {
+                    reservation: None,
                     question,
                     version,
                     text,

@@ -99,6 +99,7 @@ fn every_list() -> Work {
     });
     let place = at(&w);
     w.remarks.push(work::Remark {
+        reservation: None,
         at: place,
         question: "way".to_string(),
         version: asked,
@@ -537,6 +538,7 @@ fn put(made: &mut Work, part: Work) {
         item_answers,
         talk_questions: _,
         remarks,
+        remark_reservations: _,
         acted,
     } = part;
     // The part's lists, copied out of its records, which are read as their lists and cannot be taken apart.
@@ -669,7 +671,9 @@ fn put(made: &mut Work, part: Work) {
     for answer in item_answers {
         work::talk::keep_answer(made, answer);
     }
-    made.remarks.extend(remarks);
+    for remark in remarks {
+        work::remark::keep(made, remark);
+    }
     made.acted.extend(acted);
 }
 

@@ -376,13 +376,16 @@ CREATE TABLE answers (
 
 -- The architect's remark on a version of a question (`version`, its place), such as which option to take and why, for
 -- the owner to read with the question; the last on a version is the one that stands. It answers nothing.
--- Hidden from agents: a remark is no cell's input and no agent's to read.
+-- Hidden from agents.
+-- An explicit reservation records who follows up. The project's architect can read the active reservation and its
+-- reason through the handoff view. Ordinary remarks stay with the question.
 CREATE TABLE remarks (
     work INTEGER NOT NULL REFERENCES works (number),
     at INTEGER NOT NULL,
     question TEXT NOT NULL,
     version INTEGER NOT NULL,
     text TEXT NOT NULL,
+    reservation TEXT CHECK (reservation IN ('project_rule', 'owner_decision', 'no_longer_reserved')),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, version) REFERENCES questions (work, at)
 );

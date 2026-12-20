@@ -349,8 +349,12 @@ fn question(q: &QuestionPage, whole: bool, ask_above: bool) -> Vec<String> {
 /// of a question that stands unanswered, where its latest version has none yet, how to write one.
 fn remark(q: &QuestionPage, whole: bool) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(remark) = &q.remark {
-        let before = if q.remarked() { "" } else { " on what was asked before" };
+    for remark in [&q.reservation, &q.remark].into_iter().flatten() {
+        let before = if remark.version.is_some() && remark.version == q.version {
+            ""
+        } else {
+            " on what was asked before"
+        };
         let head = format!(
             "    remark{before}, {}, by {}:",
             utc(remark.at),
@@ -1573,6 +1577,7 @@ mod tests {
             recommends: None,
             answer: None,
             remark,
+            reservation: None,
             skipped: None,
         }
     }

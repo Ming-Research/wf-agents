@@ -39,7 +39,9 @@ words = '''
   - `{"remark": "#n", "question": "...", "version": n, "text": "..."}`; `{"answer": "#n", "question": "...",
     "version": n, "option": n}` answers the question for the owner with any option, giving the batch's reason: the
     question in which a cell asks how its work is split always, any other while the owner has switched on that you
-    answer.
+    answer. On a `remark`, give `reserved_for_owner` as `project_rule` or `owner_decision` to hand off this version
+    and cite its basis in `text`. Set `"reserved_for_owner": "no_longer_reserved"` to end the handoff, with the reason.
+    You can end it while answering is off.
   - `{"talk": "#n", "to": "engineer", "after": n, "text": "..."}`: your message in the item's talk to one role:
     `"owner"`, or a line of that item that `conversation` lists now. `after` is the latest message you read. Give
     `"wait": "reference"` only on a message to the owner that explains why that delivered wait needs them.
@@ -144,6 +146,7 @@ held_by_engine = "the engine paused {item}: you let it on only while the owner h
 not_on_hold = "{item} is not on hold: a question that decides whether it starts asks only of an item on hold"
 talk_to = "`to` must name the owner or one receiving line of this item"
 wait_not_for_owner = "only a message to the owner may name a `wait`"
+reservation_answers_off = "you can hand a question to the owner only while the owner has switched on that you answer"
 not_at_limit = "{item} waits at no limit that you let it go on past"
 limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
 limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
@@ -219,6 +222,7 @@ cancel = { type = "string" }
 reopen = { type = "string" }
 follow = { type = "string" }
 remark = { type = "string" }
+reserved_for_owner = { type = "string", enum = ["project_rule", "owner_decision", "no_longer_reserved"] }
 answer = { type = "string" }
 talk = { type = "string" }
 to = { type = "string" }

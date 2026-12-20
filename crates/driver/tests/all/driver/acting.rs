@@ -1691,6 +1691,7 @@ fn an_answer_then_a_remark_on_the_same_question_is_refused_at_the_remark_and_the
     let call = asks(&mut h, keeper);
     let mut acts = answering(planned, "other", other, 1);
     acts.push(BatchAct::Remark {
+        reservation: None,
         item: Named::Item(planned),
         question: "other".to_string(),
         version: other,

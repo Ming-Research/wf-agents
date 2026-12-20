@@ -322,6 +322,7 @@ fn the_acts_of_questions_talks_observations_and_pull_requests_each_read_into_the
         acts(&input),
         [
             BatchAct::Remark {
+                reservation: None,
                 item: item(2),
                 question: "scope".to_string(),
                 version: 3,
@@ -798,6 +799,37 @@ fn a_reason_of_a_question_answered_earlier_is_told_the_same_with_no_answer_among
     assert!(said.contains("- act 1, `remark`: "), "{said}");
     assert!(!said.contains("answer"), "{said}");
     assert!(!said.contains("not made"), "{said}");
+}
+
+#[test]
+fn a_remark_can_record_that_a_project_rule_reserves_the_question_for_the_owner() {
+    let input = request(concat!(
+        r##"{"remark": "#5", "question": "scope", "version": 3, "reserved_for_owner": "project_rule", "##,
+        r##""text": "The project policy reserves changes to its language specification for the owner. This choice changes the rule for return values."}"##,
+    ));
+    let parsed = acts(&input);
+    assert!(matches!(
+        parsed.as_slice(),
+        [BatchAct::Remark {
+            item: target,
+            question,
+            version: 3,
+            text,
+            reservation: Some(work::remark::Reservation::ProjectRule),
+        }]
+            if *target == item(5) && question == "scope" && text.contains("return values")
+    ));
+}
+
+#[test]
+fn an_unknown_reservation_kind_refuses_the_remark() {
+    let input = request(
+        r##"{"remark": "#5", "question": "scope", "version": 3, "text": "Waiting for a report.", "reserved_for_owner": "awaiting_report"}"##,
+    );
+    assert!(
+        refused(&input).contains("`reserved_for_owner` holds"),
+        "the kind itself must be refused"
+    );
 }
 
 // The refusal names each contributing request act once, even when one was read into several driver acts.

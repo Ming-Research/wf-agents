@@ -2,6 +2,10 @@
 
 What the engine keeps of the questions put to the owner and of his answers, and what the engine itself asks the owner.
 
+### decision question-handoffs-follow-the-question-version
+An early handoff applies when the same question version begins to block work, with a new judgment when the version or the authority it rests on changes.
+- rejected: an agent proposed confirming a handoff only once its question blocks the work; the architect rejected it for the owner, because an already handed-over version would need another check at the merge gate.
+
 ### decision a-cell-that-asks-has-its-own-questions
 Each cell that may ask has a datum of its own, `{cell}_questions`, which it writes and it or another cell of its line watches; answers are versions of it, given to every agent cell.
 - replaced: Each asking cell watching its own questions was on main; the owner changed it, because with K1 taking the answer not to follow P1's draft, the reason and the answer meet in one cell, P1 does not run before the reason has come, and each refusal is drafted again at most once.

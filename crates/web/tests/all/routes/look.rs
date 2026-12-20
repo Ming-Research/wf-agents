@@ -23,6 +23,10 @@ pub(super) fn tool() -> flow::agents::Tool {
 pub(super) fn looking(bound: impl FnOnce(&mut flow::agents::ViewBounds)) -> Looking {
     let mut tool = tool();
     bound(tool.bounds.as_mut().expect("the file gives bounds"));
+    looking_with(tool)
+}
+
+pub(super) fn looking_with(tool: flow::agents::Tool) -> Looking {
     let standing = service::Standing::cell(levels(), projects(), times());
     Looking::live(tool, standing, service::Swap::new(account_programs())).expect("the views are made")
 }

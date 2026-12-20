@@ -428,6 +428,10 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("refused_why.no_remark_ended", &waits.refused_why.no_remark_ended),
         ("refused_why.no_remark_empty", &waits.refused_why.no_remark_empty),
         (
+            "refused_why.no_remark_not_reserved",
+            &waits.refused_why.no_remark_not_reserved,
+        ),
+        (
             "refused_why.no_remark_withdrawn",
             &waits.refused_why.no_remark_withdrawn,
         ),
@@ -555,6 +559,9 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("owner.calls_flow", &waits.owner.calls_flow),
         ("owner.left", &waits.owner.left),
         ("owner.returns", &waits.owner.returns),
+        ("owner.wait_due_answer", &waits.owner.wait_due_answer),
+        ("owner.wait_due_explanation", &waits.owner.wait_due_explanation),
+        ("owner.wait_due_unknown", &waits.owner.wait_due_unknown),
         ("owner.made", &waits.owner.made),
         ("owner.ruling", &waits.owner.ruling),
         ("owner.new_version", &waits.owner.new_version),
@@ -7382,7 +7389,33 @@ impl Driver {
         let Some(kept) = self.work(number) else {
             return Vec::new();
         };
-        owner::waits_now(&kept, &view.decision, held, at_once.shared())
+        let mut waits = owner::waits_now(&kept, &view.decision, held, at_once.shared());
+        for wait in &mut waits {
+            if let Some(detail) = self.wait_limit_detail(number, &view.decision, at_once, &wait.ends) {
+                wait.why.push_str(&detail);
+            }
+        }
+        waits
+    }
+
+    /// Limit messages that depend on waits in other works, for the item's summary cache.
+    pub fn wait_limit_messages_at(&self, number: WorkNumber, at_once: &AtOnce) -> Vec<String> {
+        if !self.architect_answers {
+            return Vec::new();
+        }
+        let Some(held) = self
+            .works
+            .get(&number)
+            .filter(|held| held.on.stands_at_root() && held.limited.is_some())
+        else {
+            return Vec::new();
+        };
+        let work = &held.work;
+        let decision = decide::decide_in(&held.flow.flow, &work.records, self.room_at(number, at_once));
+        owner::limit_ends(work, &decision)
+            .into_iter()
+            .filter_map(|ends| self.wait_limit_detail(number, &decision, at_once, &ends))
+            .collect()
     }
 
     /// What holds every work at once as it stands ([`AtOnce`]), worked out from every work's records.

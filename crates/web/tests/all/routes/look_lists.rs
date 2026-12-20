@@ -7,9 +7,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use driver::batch::{BatchAct, Named};
 use serde_json::Value;
 use store::{ItemNumber, NewObservation, ObservationChange, Observations, Store, WorkNumber};
-use work::{Acted, Actor, Time};
+use work::{Acted, Actor, Time, remark::Reservation};
 
 use crate::routes::look::{add, asked_in, first_view, happened, home, in_memory_dir, look, looking, opened, opus};
 use crate::routes::{START, project_slots, trial_dir, trial_has_with_messages};
@@ -1464,12 +1465,16 @@ fn hand_in(name: &str) -> engine::Came {
 /// The project's architect, added as the project's root, let on, and past its first two cells: the item of the root and
 /// the architect's work.
 fn started_architect(driver: &mut driver::Driver) -> (ItemNumber, WorkNumber) {
+    started_architect_of(driver, "trial")
+}
+
+fn started_architect_of(driver: &mut driver::Driver, project: &str) -> (ItemNumber, WorkNumber) {
     let (root, architect, _, _) = driver
         .add(
             Time(START),
             driver::NewItem {
                 title: "The architect".to_string(),
-                project: "trial".to_string(),
+                project: project.to_string(),
                 default_level: "2".to_string(),
                 flow: "architect".to_string(),
                 root: true,
@@ -1509,6 +1514,374 @@ fn asks_all(names: &[String]) -> engine::Came {
         })
         .collect();
     came
+}
+
+fn ask_ahead(
+    driver: &mut driver::Driver,
+    at: u64,
+    (project, parent): (&str, ItemNumber),
+    names: &[String],
+) -> ItemNumber {
+    let (item, work) = add_at(driver, at, ("Prepare the change", project), (&[parent], &[]));
+    let_on(driver, at, work, "Prepare the change.");
+    let mut came = asks_all(names);
+    for question in &mut came.said.questions {
+        let work::Question::Asked { waits, .. } = question else {
+            panic!("the trial asks a question");
+        };
+        *waits = false;
+    }
+    finish_round(driver, at, work, came);
+    item
+}
+
+fn record_handoffs(driver: &mut driver::Driver, at: u64, architect: WorkNumber, acts: Vec<BatchAct>) {
+    finish_round(
+        driver,
+        at,
+        architect,
+        engine::Came::asks(vec![engine::Ask::Tool {
+            name: "act".to_string(),
+            input: "{}".to_string(),
+        }]),
+    );
+    let call = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
+    let (batch, _) = driver
+        .act_batch(Time(at), (architect, call), "Record who decides.", acts, |_| {
+            "The batch was made.".to_string()
+        })
+        .unwrap();
+    assert!(batch.made(), "{batch:?}");
+}
+
+fn handoff(item: ItemNumber, (question, version): (&str, u64), kind: Reservation, text: &str) -> BatchAct {
+    BatchAct::Remark {
+        item: Named::Item(item),
+        question: question.to_string(),
+        version,
+        text: text.to_string(),
+        reservation: Some(kind),
+    }
+}
+
+#[test]
+fn the_owner_view_finds_a_reservation_before_the_question_blocks() {
+    use work::remark::Reservation::{NoLongerReserved, OwnerDecision};
+
+    let questions = [("reserved-ahead", 1), ("reserved-next", 2), ("reserved-last", 3)];
+    let names = questions.map(|(name, _)| name.to_string());
+    let trial = asking_trial(&[]);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    let (other_root, other_architect) = started_architect_of(&mut driver, "other");
+    let at = START + S;
+    driver.set_architect_answers(Time(at), true).unwrap();
+    let item = ask_ahead(&mut driver, at, ("trial", root), &names);
+    let other_names = ["other-reservation".to_string()];
+    let other_item = ask_ahead(&mut driver, at, ("other", other_root), &other_names);
+    let basis = "The owner reserves the release decision. It includes choosing the release date and approving the public wording.";
+    record_handoffs(
+        &mut driver,
+        at,
+        architect,
+        questions
+            .iter()
+            .map(|&question| handoff(item, question, OwnerDecision, basis))
+            .collect(),
+    );
+    let other_basis = "The owner's release decision in the other project.";
+    record_handoffs(
+        &mut driver,
+        at,
+        other_architect,
+        vec![handoff(other_item, (&other_names[0], 1), OwnerDecision, other_basis)],
+    );
+    let looking = looking(|_| {});
+    let ordinary = look(&driver, &looking, at, "trial", r#"[{"owner": 0}]"#);
+    assert!(questions.iter().all(|&(name, _)| !first_view(&ordinary).contains(name)));
+    let request = r#"[{"owner": 0, "reserved": true}]"#;
+    let current = look(&driver, &looking, at, "trial", request);
+    let other = look(&driver, &looking, at, "other", request);
+    let current = first_view(&current);
+    let other = first_view(&other);
+    for (name, version) in questions {
+        assert!(current.contains(&format!("{name} version {version}: {basis}")));
+        assert!(!other.contains(name), "{other}");
+    }
+    assert!(other.contains(&format!("{} version 1: {other_basis}", other_names[0])));
+    assert!(!other.contains(basis), "{other}");
+    assert!(
+        !current.contains(&other_names[0]) && !current.contains(other_basis),
+        "{current}"
+    );
+    let small = crate::routes::look::looking(|bounds| bounds.owner = 300);
+    let page = look(&driver, &small, at, "trial", request);
+    let page = first_view(&page);
+    let shown: Vec<_> = questions.into_iter().filter(|&(name, _)| page.contains(name)).collect();
+    let [first] = shown.as_slice() else {
+        panic!("the page shows exactly one question: {page}");
+    };
+    let continuation = page
+        .split('`')
+        .nth(1)
+        .unwrap_or_else(|| panic!("the page gives a continuation request: {page}"));
+    let from_other = look(&driver, &looking, at, "other", continuation);
+    let from_other = first_view(&from_other);
+    assert!(from_other.contains(other_basis), "{from_other}");
+    assert!(
+        questions.iter().all(|&(name, _)| !from_other.contains(name)),
+        "{from_other}"
+    );
+    assert!(!from_other.contains(basis), "{from_other}");
+
+    let foreign_project = r#"[{"owner": 0, "reserved": true, "project": "other"}]"#;
+    let refused = look(&driver, &looking, at, "trial", foreign_project);
+    let refused = first_view(&refused);
+    assert!(refused.contains("`owner` takes no `project`"), "{refused}");
+    assert!(!refused.contains(other_basis), "{refused}");
+
+    let question_view = serde_json::json!([{"item": other_item.0, "part": "questions"}]).to_string();
+    let own_question = look(&driver, &looking, at, "other", &question_view);
+    assert!(first_view(&own_question).contains(other_basis), "{own_question}");
+    let foreign_question = look(&driver, &looking, at, "trial", &question_view);
+    let foreign_question = first_view(&foreign_question);
+    assert!(foreign_question.contains(&other_names[0]), "{foreign_question}");
+    assert!(!foreign_question.contains(other_basis), "{foreign_question}");
+
+    record_handoffs(
+        &mut driver,
+        at,
+        architect,
+        vec![handoff(item, *first, NoLongerReserved, "The architect now decides.")],
+    );
+    let paged = look(&driver, &looking, at, "trial", continuation);
+    let paged = first_view(&paged);
+    for question in questions {
+        assert_eq!(paged.contains(question.0), question != *first, "{paged}");
+    }
+    assert!(!paged.contains(other_basis), "{paged}");
+    let cursor: Value = serde_json::from_str(continuation).unwrap();
+    let work = driver.work_of_item(item).unwrap();
+    assert_eq!(
+        cursor[0]["after_reservation"],
+        format!("{}/plan_questions/{}", work.0, first.1)
+    );
+}
+
+#[test]
+fn a_reservation_page_can_continue_past_a_question_name_longer_than_its_bound() {
+    let trial = asking_trial(&[]);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    let at = START + S;
+    driver.set_architect_answers(Time(at), true).unwrap();
+    let mut bound = 0;
+    let looking = looking(|bounds| bound = bounds.owner);
+    let prefix = "版";
+    let names = [prefix.repeat(bound / prefix.len() + 1), "next-release".to_string()];
+    let item = ask_ahead(&mut driver, at, ("trial", root), &names);
+    let basis = format!(
+        "The owner sets the first release date. {}",
+        "The project policy reserves release dates and wording. ".repeat(8),
+    );
+    let next_basis = "The owner sets the next release date. The decision also covers which supported versions ship, when the announcement goes out, and which changes wait for a later release.";
+    record_handoffs(
+        &mut driver,
+        at,
+        architect,
+        vec![
+            handoff(item, (&names[0], 1), Reservation::OwnerDecision, &basis),
+            handoff(item, (&names[1], 2), Reservation::OwnerDecision, next_basis),
+        ],
+    );
+    let listing = |request| look(&driver, &looking, at, "trial", request);
+    let page = listing(r#"[{"owner": 0, "reserved": true}]"#);
+    let view = first_view(&page);
+    assert!(
+        view.len() <= bound,
+        "the reserved view exceeds its configured byte bound"
+    );
+    assert!(
+        view.contains("… version 1: The owner sets the first release date."),
+        "{view}"
+    );
+    if !view.contains(next_basis) {
+        let next = view
+            .split('`')
+            .nth(1)
+            .expect("the bounded view gives a continuation request");
+        let continuation = listing(next);
+        assert!(first_view(&continuation).contains(next_basis), "{continuation}");
+    }
+
+    let small = crate::routes::look::looking(|bounds| bounds.owner = 300);
+    let listing = |request| look(&driver, &small, at, "trial", request);
+    let page = listing(r#"[{"owner": 0, "reserved": true}]"#);
+    let view = first_view(&page);
+    assert!(view.len() <= 300, "{view}");
+    assert!(view.contains(&format!("{item}, ")), "{view}");
+    assert!(
+        view.contains("… version 1: The owner sets the first release date."),
+        "{view}"
+    );
+    let next = view.split('`').nth(1).expect("the page gives a continuation");
+    let continuation = listing(next);
+    let next_view = first_view(&continuation);
+    assert!(next_view.len() <= 300, "{next_view}");
+    assert!(
+        next_view.contains(&format!("next-release version 2: {next_basis}")),
+        "{next_view}"
+    );
+
+    let request = r#"[{"owner":0,"reserved":true}]"#;
+    let marked_row = format!("- {item}, … version 1: …");
+    let minimum = view.lines().next().unwrap().len() + marked_row.len() + view.lines().last().unwrap().len() + 3;
+    for limit in [128, minimum - "……".len(), minimum - 1] {
+        let tiny = crate::routes::look::looking(|bounds| bounds.owner = limit);
+        let page = look(&driver, &tiny, at, "trial", request);
+        let view = first_view(&page);
+        assert!(view.len() <= limit, "{view}");
+        assert!(
+            view.contains(&format!(
+                "The {limit}-byte limit is too small for this page of reserved questions."
+            )),
+            "{view}"
+        );
+        assert!(!view.contains("alone"), "{view}");
+    }
+    let exact = crate::routes::look::looking(|bounds| bounds.owner = minimum);
+    let page = look(&driver, &exact, at, "trial", request);
+    let view = first_view(&page);
+    assert!(view.len() <= minimum, "{view}");
+    assert_eq!(view.lines().nth(1), Some(marked_row.as_str()), "{view}");
+    let next = view.split('`').nth(1).expect("the marked row can be paged past");
+    let page = look(&driver, &exact, at, "trial", next);
+    assert!(first_view(&page).contains("next-release version 2:"), "{page}");
+
+    // Make the heading take enough space that the preceding view can crowd it out of a shared request.
+    let mut tool = crate::routes::look::tool();
+    tool.bounds.as_mut().unwrap().total = 3000;
+    tool.texts.insert("reserved_head".into(), "h".repeat(2300));
+    tool.texts.insert("owner_none".into(), "a".repeat(600));
+    let crowded = crate::routes::look::looking_with(tool);
+    let combined = r#"[{"owner":0},{"owner":0,"reserved":true}]"#;
+    let page = look(&driver, &crowded, at, "trial", combined);
+    assert!(
+        page.contains("Ask for this page of reserved questions alone."),
+        "{page}"
+    );
+    let alone = look(&driver, &crowded, at, "trial", request);
+    assert!(
+        first_view(&alone).contains("The owner sets the first release date."),
+        "{alone}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn answering_a_source_question_refreshes_the_architects_cached_limit() {
+    use crate::routes::{get_json, levels, post, projects, running_compiled_flows};
+    use serde_json::json;
+
+    let trial = asking_trial(&[]);
+    let dir = in_memory_dir();
+    let mut driver = open_with_architect(dir.path(), &trial, false, None, START);
+    let (root, architect) = started_architect(&mut driver);
+    let mut sources = Vec::new();
+    for name in ["first-scope", "second-scope"] {
+        let (item, work) = add_at(&mut driver, START, (name, "trial"), (&[root], &[]));
+        let_on(&mut driver, START, work, "Ask the owner.");
+        finish_round(&mut driver, START, work, asks_all(&[name.to_string()]));
+        let at = driver.work(work).unwrap().work.records.questions.last().unwrap().at;
+        sources.push((item, work, format!("{item}/question/{}", at.0)));
+    }
+    driver.set_architect_answers(Time(START), true).unwrap();
+    for _ in 0..5 {
+        let Some(run) = driver.pending().into_iter().find_map(|todo| match todo.effect {
+            engine::Effect::Round { run, .. } if todo.work == architect => Some(run),
+            _ => None,
+        }) else {
+            break;
+        };
+        let kept = driver.work(architect).unwrap();
+        let dealt_with = kept
+            .work
+            .records
+            .started_of(run)
+            .unwrap()
+            .basis
+            .keys()
+            .cloned()
+            .collect();
+        happened(
+            &mut driver,
+            START,
+            architect,
+            engine::Event::Ran {
+                run,
+                attempt: 1,
+                on: opus(),
+            },
+        );
+        happened(
+            &mut driver,
+            START,
+            architect,
+            engine::Event::Returned {
+                run,
+                came: engine::Came::works(dealt_with, Vec::new()),
+                spent: engine::Spent::NOTHING,
+            },
+        );
+    }
+    drop(driver);
+
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let carriers = service::Scripted::new(service::Script {
+        slots: Some(10),
+        ..Default::default()
+    })
+    .carriers(&projects());
+    let (running, cache, handle) = running_compiled_flows(
+        Box::new(store),
+        dir,
+        carriers,
+        vec![trial, architect_flow(&path, false, None)],
+        levels(),
+        web::items_cache::BOUND_MS,
+    );
+    let router = &running.router;
+    let url = format!("/api/v1/works/{}", architect.0);
+    let initial = get_json(router, "/api/v1/items").await;
+    let before = get_json(router, &url).await["summary"]["waits"].to_string();
+    let [(item, first, first_ref), (other, _, other_ref)] = sources.as_slice() else {
+        panic!("two works ask the owner");
+    };
+    assert!(before.contains(first_ref) && before.contains(other_ref), "{before}");
+    let revision = handle.read(move |driver| driver.revision(architect)).await.unwrap();
+    let built = cache.built();
+
+    let answer = json!({"kind": "answer", "question": "first-scope", "version": 1, "option": 1});
+    let (status, body) = post(router, &format!("/api/v1/works/{}/acts", first.0), &answer).await;
+    assert_eq!(status, axum::http::StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        handle.read(move |driver| driver.revision(architect)).await.unwrap(),
+        revision
+    );
+    let cursor = initial["cursor"].as_str().unwrap();
+    let changed = get_json(router, &format!("/api/v1/items?since={cursor}")).await;
+    let changed = changed["items"].as_array().unwrap();
+    assert!(changed.iter().any(|entry| entry["number"] == root.0), "{changed:?}");
+    assert!(changed.iter().any(|entry| entry["number"] == item.0), "{changed:?}");
+    assert!(changed.iter().all(|entry| entry["number"] != other.0), "{changed:?}");
+    let after = get_json(router, &url).await["summary"]["waits"].to_string();
+    assert!(!after.contains(first_ref) && after.contains(other_ref), "{after}");
+    assert!(cache.built() > built);
+    let built = cache.built();
+    get_json(router, "/api/v1/items").await;
+    assert_eq!(cache.built(), built);
 }
 
 // Owner waits that stood before the architect watched them, with the notices before them already dealt with, are

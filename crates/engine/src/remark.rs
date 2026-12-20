@@ -6,7 +6,10 @@
 use decide::questions::questions;
 use decide::{Decision, decide};
 use flow::Compiled;
-use work::{Remark, Work};
+use work::{
+    Remark, Work,
+    remark::{self, Reservation},
+};
 
 use crate::asked::number_of;
 
@@ -30,6 +33,8 @@ pub enum NoRemark {
     },
     /// The owner has answered the latest version of the question, with this option.
     Answered { question: String, option: u64 },
+    /// The architect tried to end a reservation that is not active on this version.
+    NotReserved(String),
 }
 
 /// Takes the architect's remark on the version of the question of this number ([`number_of`]), the question's latest;
@@ -40,6 +45,7 @@ pub(crate) fn write(
     question: String,
     version: u64,
     text: String,
+    reservation: Option<Reservation>,
 ) -> Result<(), NoRemark> {
     let r = &work.records;
     if matches!(decide(&flow.flow, r), Decision::Ended(_)) {
@@ -68,12 +74,19 @@ pub(crate) fn write(
         return Err(NoRemark::Answered { question, option });
     }
     let on = standing.latest.at;
+    if reservation == Some(Reservation::NoLongerReserved) && remark::reservation_on(work, on).is_none() {
+        return Err(NoRemark::NotReserved(question));
+    }
     let at = work.tick();
-    work.remarks.push(Remark {
-        at,
-        question,
-        version: on,
-        text,
-    });
+    remark::keep(
+        work,
+        Remark {
+            at,
+            question,
+            version: on,
+            text,
+            reservation,
+        },
+    );
     Ok(())
 }

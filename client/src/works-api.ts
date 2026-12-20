@@ -1452,6 +1452,7 @@ export interface Question {
   /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was
   /// asked anew since. None while it has none; absent from an engine that does not give it.
   remark?: Remark | null;
+  reservation?: Remark | null;
   /// Why its cell does not run now, where its condition does not hold: a question of such a cell holds the work at no
   /// cell. None while the cell runs; absent from an engine that does not give it.
   skipped?: string | null;
