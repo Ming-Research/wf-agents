@@ -38,7 +38,9 @@ The architect changes items without the owner's approval and says why with every
 - rejected: the owner proposed collecting every change the architect makes to the items and putting them to him, with the architect writing them only once he allowed it; the owner rejected it, because he reads the record of its changes afterwards.
 
 ### decision what-waits-for-a-person-is-the-owners
-What the engine holds for a person (a limit, a spent budget, its pause after a fault) is the owner's to let on, and the architect's while the owner's switch is on, bar a stopped exchange.
+What the engine holds for a person (a limit, a spent budget, a pause after a fault) is the owner's to let on, and the architect's while his switch is on, bar a stopped exchange or a safety refusal.
+- replaced: The architect letting on a work paused for a provider's safety refusal, as every other pause, was on main; the architect changed it for the owner, because the boundary must not rest on its care: one resume would send the refused content to the same service again, at the owner's cost.
+- rejected: an agent proposed leaving the safety-refused pause to the architect's rules and the refusal's words, the engine still letting it resume; the architect rejected it for the owner, because an old session keeps the old rules and the same content would then be sent again to the same service.
 - replaced: The architect telling the owner of what the engine holds for a person and letting none of it on was on main; the owner changed it, because with the owner away the held works stayed stuck.
 - rejected: an agent proposed that the architect let a work on once for the same cause and wait for the owner after that; the owner rejected it, because it is a new engine mechanism, and a long work that makes progress would still stop at the owner.
 - rejected: an agent proposed that, while the switch is on, an architect that took no part in a stopped exchange of messages let it on; the architect rejected it for the owner, because the architect may take part in an exchange itself, and no party to an exchange may let it go on spending.

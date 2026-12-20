@@ -32,6 +32,6 @@ The engine tells a connection failure by the shape of what git, gh and curl say 
 - replaced: A failure of the connection that no act told, counted as one in passing and pausing the work at the ninth in a row, was on main; the owner changed it, because the owner may be away, and the work should go on by itself once the network is back.
 
 ### decision a-provider-safety-refusal-pauses-the-work
-A provider safety refusal pauses the work as any failed round that trying again cannot mend, and its line begins a new session as the round is recorded; nothing holds the work beside the pause.
+A provider safety refusal pauses the work as any failed round that trying again cannot mend, and its line begins a new session as the round is recorded; only the owner or the overseer lets it on.
 - replaced: A provider safety refusal holding the work through reopen, with no pin, new session or let-on and cancellation only by the owner or overseer for a recorded reason, was on main; the owner changed it, because one wrong refusal should not stop a work for good.
 - rejected: an agent proposed trying the round again once at once in a new session and pausing only at the second refusal; the owner rejected it, because every refusal should be seen and the same content should not be sent again automatically.

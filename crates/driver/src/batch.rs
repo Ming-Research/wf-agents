@@ -124,7 +124,6 @@ pub enum Changing {
     /// The item's dependency on this one is made that one's main one: that one is drawn under the item.
     Main(Named),
     Continues(Option<Continues>),
-    Account(Option<String>),
     HoldsBeforeMerge(bool),
     RepairsMain(Option<String>),
     /// The item is put on hold for this reason, or, with none, its own hold is lifted.
@@ -284,6 +283,9 @@ pub enum OutOfReach {
     /// The item's work was paused by the engine, and not let on since, whatever pause was made over the engine's, and
     /// the owner has not switched on that the architects answer: the owner alone lets it on, or reopens it.
     HeldByEngine(ItemNumber),
+    /// The item's work is paused because the provider's safety check refused a round: the owner and the overseer let
+    /// it on, never the architect.
+    SafetyHold(ItemNumber),
     /// The question asks whether the item is to start, and the item is not on hold by a hold of its own.
     NotOnHold(ItemNumber),
     /// The item's work is not at a limit that is the owner's to let it go on past.
@@ -1002,7 +1004,7 @@ impl Driver {
             if matches!(change, ItemChange::DependsOn(_) | ItemChange::NoLongerDependsOn(_)) {
                 dependencies.insert(work);
             }
-            if matches!(change, ItemChange::Account(_) | ItemChange::HoldsBeforeMerge(_)) {
+            if matches!(change, ItemChange::HoldsBeforeMerge(_)) {
                 affected.insert(work);
             }
             let change = Change {
@@ -1381,15 +1383,6 @@ impl OnCopies<'_> {
                         Asked::Item(ItemChange::Main(on))
                     }
                     Changing::Continues(continues) => Asked::Item(ItemChange::Continues(continues)),
-                    Changing::Account(name) => {
-                        self.controls(copies, item)?;
-                        let pin = name
-                            .as_deref()
-                            .map(|name| self.driver.account_pin(name))
-                            .transpose()
-                            .map_err(BatchRefused::Failed)?;
-                        Asked::Item(ItemChange::Account(pin))
-                    }
                     Changing::HoldsBeforeMerge(holds) => {
                         self.check_merge_hold(copies, item, holds)?;
                         Asked::Item(ItemChange::HoldsBeforeMerge(holds))
@@ -1473,6 +1466,7 @@ impl OnCopies<'_> {
             BatchAct::Resume { item } => {
                 let item = self.reached(copies, adds, item)?;
                 self.not_held(copies, item)?;
+                self.not_safety_held(copies, item)?;
                 self.happened(at, item, Event::Resumed, &with_why, copies)?;
                 if let Some(work) = self.held_of(copies, item).map(|held| held.head.number) {
                     copies.resumed.insert(work);
@@ -1820,6 +1814,18 @@ impl OnCopies<'_> {
         let held = (self.held_of(copies, item)).is_some_and(|held| decide::engine_hold(&held.work.records).is_some());
         match held && !self.driver.architect_answers() {
             true => Err(BatchRefused::OutOfReach(OutOfReach::HeldByEngine(item))),
+            false => Ok(()),
+        }
+    }
+
+    /// Refused where the item's work is paused for a round the provider's safety check refused ([`Work::paused_for_safety`]):
+    /// the same content would be sent again to the same service, so the owner or the overseer lets it on.
+    fn not_safety_held(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
+        match self
+            .held_of(copies, item)
+            .is_some_and(|held| held.work.paused_for_safety())
+        {
+            true => Err(BatchRefused::OutOfReach(OutOfReach::SafetyHold(item))),
             false => Ok(()),
         }
     }

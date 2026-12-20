@@ -119,6 +119,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "no_act",
             "two_acts",
             "not_taken",
+            "account_is_the_owners",
             "missing",
             "not_a_value",
             "no_item",
@@ -143,6 +144,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "limit_removed_many",
             "go_on_off",
             "controls_off",
+            "safety_hold",
             "merge_check_started",
             "hold_set_by_someone_else",
             "drawn_under",
@@ -4703,7 +4705,7 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
         let file = at.join("tools").join(format!("{name}.toml"));
         let required = |key| match (*name, key) {
             ("act", "bad_item_choice" | "no_question_bound" | "question_too_long") => act_has("ask_item"),
-            ("act", "controls_off") => ["account", "hold_before_merge", "new_session"].into_iter().any(act_has),
+            ("act", "controls_off") => ["hold_before_merge", "new_session"].into_iter().any(act_has),
             ("act", "merge_check_started" | "hold_set_by_someone_else") => act_has("hold_before_merge"),
             ("look", "course_new_session") => act_has("new_session"),
             _ => true,

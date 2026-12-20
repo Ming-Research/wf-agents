@@ -79,7 +79,7 @@ pub(crate) enum Reach {
     /// owner: a pause, a limit, a block of words the architect may write.
     ClearOrLeave,
     /// No act clears it, and a remark or a talk that gives its reference says why it is left to the owner: a question
-    /// the owner reserved.
+    /// the owner reserved, or a pause for a round the provider's safety check refused.
     Leave,
     /// No act of the architect touches it, so that nothing is owed: the agents' program that cannot run, a choice only the owner writes, a wait of the project's root or of a work
     /// with no project, and, while the owner has not switched on that the architect answers, a question, a pause and a
@@ -112,6 +112,9 @@ fn reach(kept: Kept<'_>, answers: bool, ends: &Ends) -> Reach {
             Err(AnswerRefusal::SwitchOff) => Reach::Untouched,
         },
         Ends::ReleaseExchange { .. } => Reach::Untouched,
+        // The provider's safety check refused a round of the work: the owner or the overseer lets it on, and the
+        // architect may only leave it to them, saying why.
+        Ends::Resume if answers && kept.work.paused_for_safety() => Reach::Leave,
         Ends::GoOn { .. } | Ends::LetGo { .. } | Ends::Resume if answers => Reach::ClearOrLeave,
         Ends::Write { block, .. } if kept.flow.blocks.get(block).is_some_and(flow::Block::architect_writes) => {
             Reach::ClearOrLeave

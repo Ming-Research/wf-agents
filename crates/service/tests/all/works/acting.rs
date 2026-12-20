@@ -17,14 +17,21 @@ use work::{Ask, Halt, Time, Work};
 use super::looking::HostAsked;
 use crate::works::{Forks, KEEPER, Trial, home, new_item, trial_script_text};
 
-/// The tool `act` as the repository's file says it, the items' level the one level of the tests.
-fn acting() -> Arc<service::Acting> {
-    let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../flow/agents/tools/act.toml"));
+/// The file of the tool `act` in the repository.
+const ACT_FILE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../flow/agents/tools/act.toml"));
+
+/// The tool `act` as this file says it, the items' level the one level of the tests.
+fn acting_of(file: &str) -> Arc<service::Acting> {
     let tool: flow::agents::Tool = toml::from_str(file).expect("the file of act reads");
     Arc::new(service::Acting {
         tool,
         levels: service::Levels::one("1", "The one level of the tests."),
     })
+}
+
+/// The tool `act` as the repository's file says it.
+fn acting() -> Arc<service::Acting> {
+    acting_of(ACT_FILE)
 }
 
 /// The trial's script, with the keeper's build asking for these calls in its first round, as the trial's build asks
@@ -195,49 +202,77 @@ async fn a_batch_is_made_before_the_reads_its_return_asks_and_they_see_what_it_m
     assert!(root.contains(&added), "the root depends on the item added under it");
 }
 
-#[tokio::test(start_paused = true)]
-async fn the_architect_can_pin_a_new_comparison_item_in_its_add_batch() {
-    let batch = concat!(
-        r##"{"why": "Compare the models on the same work.", "acts": ["##,
-        r##"{"add": "Compare the greeting", "as": "comparison", "flow": "trial", "under": ["#1"]}, "##,
-        r##"{"change": "comparison", "account": "comparison-account", "hold_before_merge": true}]}"##,
-    );
-    let mut trial = trial(script_asking(&act(batch)), None);
-    let (reply, mut answer) = tokio::sync::oneshot::channel();
-    trial.take(Message::Account {
-        name: "comparison-account".to_string(),
-        change: service::AccountChange::Add {
-            kind: store::AccountKind::Token,
-            program: "claude".to_string(),
-            heard: None,
-        },
-        reply,
-    });
-    answer
-        .try_recv()
-        .expect("the loop answers")
-        .expect("the account is added");
+/// The result of a batch the root's architect asks for with answering on, how many works the batch added and whether the
+/// store kept it as made, under the tool `act` of this file.
+async fn asked_with_answering(batch: &str, file: &str) -> (String, usize, Vec<Option<bool>>) {
+    let forks = Forks {
+        acting: Some(acting_of(file)),
+        ..Forks::default()
+    };
+    let mut trial = Trial::opened_by(script_asking(&act(batch)), (None, None), Scripted::halts(), forks);
     let (reply, mut answer) = tokio::sync::oneshot::channel();
     trial.take(Message::SetArchitectAnswers { answering: true, reply });
     answer.try_recv().expect("the loop answers").expect("the switch is on");
     let work = root(&mut trial);
-
+    let before = works(&trial);
     let result = until_acted(&mut trial, work, 1).await.remove(0);
-    assert_eq!(made_of(&trial, work), [Some(true)], "{result}");
-    let driver = trial.service.driver();
-    let item = &driver.work(WorkNumber(2)).expect("the comparison work is added").item;
-    let pin = item.account.as_ref().expect("the comparison is pinned");
-    assert_eq!(
-        (pin.account.as_str(), pin.program.as_str()),
-        ("comparison-account", "claude")
-    );
-    assert!(item.holds_before_merge);
-    let changes = item.changes();
-    assert_eq!(changes.len(), 2, "both changes were recorded");
-    for change in changes {
-        assert_eq!(change.why.as_deref(), Some("Compare the models on the same work."));
-        assert!(matches!(&change.by, Some(work::Actor::Architect { work: 1, .. })));
+    let added = works(&trial) - before;
+    (result, added, made_of(&trial, work))
+}
+
+/// What the refusal of an `account` key says of act number `n`, which is a `change`.
+fn account_refused(n: usize) -> String {
+    format!(
+        "Nothing was done, as the batch was refused:\n\
+         - act {n}, `change`: an item's account is the owner's and no act changes it; a work paused for a safety \
+         refusal stays paused for the owner."
+    )
+}
+
+// No act of the architect names an account, whether answering is on or not and whatever else the batch holds: a
+// `change` that carries `account`, a name or null, is refused whole in words that say whose the account is, and the
+// add before it is not made. Fails where the architect's batch pins, rebinds or unpins an item, or makes any act of
+// a batch that asks for it.
+#[tokio::test(start_paused = true)]
+async fn an_architects_change_naming_an_account_is_refused_whole_and_makes_nothing() {
+    let add = r##"{"add": "Compare the greeting", "as": "a", "flow": "trial", "under": ["#1"]}"##;
+    for (account, hold) in [
+        (r#""comparison-account""#, r#", "hold_before_merge": true"#),
+        ("null", ""),
+    ] {
+        let batch = format!(
+            r##"{{"why": "Compare the models.", "acts": [{add}, {{"change": "a", "account": {account}{hold}}}]}}"##
+        );
+        let (result, added, made) = asked_with_answering(&batch, ACT_FILE).await;
+        assert_eq!(result, account_refused(2));
+        assert_eq!(added, 0, "the add of the refused batch is not made");
+        assert_eq!(made, [Some(false)], "the batch is kept as refused");
     }
+}
+
+// An old session that still pins and lets the work on in one batch is refused at the pin, and the work stays as it was.
+// The refusal does not depend on the words of the flow: it holds on a flow whose `act` still declares `account`.
+// Fails where the engine takes the key because the flow's file declares it.
+#[tokio::test(start_paused = true)]
+async fn an_old_flows_account_property_does_not_let_the_architect_pin_and_resume_in_one_batch() {
+    // The file as it stood before the property was taken out, or the repository's file where it already is.
+    let declared = match ACT_FILE.contains("\naccount = {") {
+        true => ACT_FILE.to_string(),
+        false => ACT_FILE.replace(
+            "hold_before_merge = { type = \"boolean\" }",
+            "account = { type = [\"string\", \"null\"] }\nhold_before_merge = { type = \"boolean\" }",
+        ),
+    };
+    assert!(declared.contains("\naccount = {"), "the old file declares `account`");
+    let batch = concat!(
+        r##"{"why": "Try the other account.", "acts": ["##,
+        r##"{"add": "Refused work", "as": "a", "flow": "trial", "under": ["#1"]}, "##,
+        r##"{"change": "a", "account": "other"}, {"resume": "a"}]}"##,
+    );
+    let (result, added, made) = asked_with_answering(batch, &declared).await;
+    assert_eq!(result, account_refused(2));
+    assert_eq!(added, 0);
+    assert_eq!(made, [Some(false)]);
 }
 
 #[tokio::test(start_paused = true)]

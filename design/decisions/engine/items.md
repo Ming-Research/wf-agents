@@ -32,5 +32,6 @@ A work is ended as merged outside the engine only where the host says its pull r
 - rejected: an agent proposed holding the request and asking GitHub again by itself for a few minutes; the owner rejected it, because the retries cannot be seen on the chart, the command may be cut by the command line's time limit, and it is a second way beside the engine's recorded waits.
 
 ### decision who-can-set-an-items-account-pin-and-merge-hold
-The CLI and the project's architect can pin accounts and set merge holds, with the architect acting while answering is on and only managing its own merge holds before the first merge check starts.
+The CLI can pin accounts and set merge holds, and the project's architect only sets merge holds, while answering is on and its own before the first merge check starts.
+- replaced: The architect pinning accounts was on main; the owner changed it, because project policy decides the order of work, not which account the owner's usage is spent on, and a pin kept a work on its account after the owner switched accounts.
 - rejected: an agent proposed a control on the item's card to set and clear the account and the hold; the owner rejected it, because it costs a new control and a list of accounts on the card for something used only now and then.

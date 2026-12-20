@@ -713,6 +713,55 @@ fn relative() -> String {
     said(&acting().tool, "relative", &[])
 }
 
+// A request that carries an `account` key is not read, whatever act carries it and whatever else it holds, and says
+// whose the account is. The reading takes no switch of the owner's, so the refusal is the same with answering on or off.
+// Fails where the key is read as a pin, or said as one more key an act does not take.
+#[test]
+fn a_request_carrying_an_account_is_refused_in_the_words_that_say_the_account_is_the_owners() {
+    let words = "an item's account is the owner's and no act changes it; a work paused for a safety refusal stays paused \
+                 for the owner";
+    for act in [
+        r##"{"change": "#5", "account": "other"}"##,
+        r##"{"change": "#5", "account": null}"##,
+        r##"{"change": "#5", "title": "Say goodbye", "account": "other", "hold_before_merge": true}"##,
+        r##"{"add": "Compare", "flow": "trial", "under": ["#1"], "account": "other"}"##,
+    ] {
+        let said = refused(&request(act));
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines.len(), 2, "{said}");
+        assert!(lines[1].ends_with(&format!(": {words}.")), "{said}");
+    }
+    // A key no act takes beside it is still said as such, after the words about the account.
+    let said = refused(&request(r##"{"change": "#5", "account": "other", "colour": "red"}"##));
+    assert!(
+        said.contains(words) && said.contains("`change` takes no `colour`"),
+        "{said}"
+    );
+}
+
+// A `resume` the driver refuses because the provider's safety check refused a round of the item's work is said in the
+// tool's words: the item, and that the owner or the overseer lets it on. Fails where the refusal is said in no words of
+// the file, or without the item.
+#[test]
+fn a_resume_refused_for_a_safety_pause_says_who_lets_the_item_on() {
+    let input = request(r##"{"resume": "#5"}"##);
+    let read = read(&acting(), &input, ENGINE).expect("the request is read");
+    let batched = Batched {
+        refused: vec![Refusal {
+            at: Some(0),
+            why: BatchRefused::OutOfReach(OutOfReach::SafetyHold(ItemNumber(5))),
+        }],
+        ..Batched::default()
+    };
+    let said = result(&acting(), &read, &batched);
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(
+        lines[1],
+        "- act 1, `resume`: #5 is paused because the provider's safety check refused a round: only the owner or the \
+         overseer lets it on."
+    );
+}
+
 // A batch refused at its second act says that each reason is judged on the items as the batch's acts would leave them,
 // and names the first act as not made though no reason names it, so that a reason that says a question is answered is
 // not read as the question's state when the answer it speaks of is the batch's own. Fails where either line is left

@@ -42,7 +42,6 @@ pub const ACTS: [(&str, &[&str]); 20] = [
             "continues",
             "repairs_main",
             "merged_outside",
-            "account",
             "hold_before_merge",
         ],
     ),
@@ -252,21 +251,27 @@ impl Reader<'_> {
         let takes = (ACTS.iter().find(|(act, _)| *act == name)).map(|(_, keys)| *keys);
         // default: every name in `named` is one of `ACTS`, so its keys are found.
         let takes: &[&str] = takes.unwrap_or_default();
-        let extra: Vec<String> = (self.act.keys())
+        let mut extra: Vec<String> = (self.act.keys())
             .filter(|key| {
                 let key = key.as_str();
                 key != name
-                    && (!takes.contains(&key)
-                        || matches!(key, "account" | "hold_before_merge") && !self.acting.tool.act_property(key))
+                    && (!takes.contains(&key) || key == "hold_before_merge" && !self.acting.tool.act_property(key))
             })
             .map(|key| format!("`{key}`"))
             .collect();
         if !extra.is_empty() {
-            let keys = extra.join(", ");
-            return (
-                name,
-                Err(vec![self.said("not_taken", &[("act", name), ("keys", &keys)])]),
-            );
+            // Which account an item's work runs under is the owner's: no act of the architect names one, so the key is
+            // refused with the words that say whose it is, not as one more key the act does not take.
+            let mut said = Vec::new();
+            if let Some(at) = extra.iter().position(|key| key == "`account`") {
+                extra.remove(at);
+                said.push(self.said("account_is_the_owners", &[]));
+            }
+            if !extra.is_empty() {
+                let keys = extra.join(", ");
+                said.push(self.said("not_taken", &[("act", name), ("keys", &keys)]));
+            }
+            return (name, Err(said));
         }
         let mut faults = Vec::new();
         let acts = self.acts_of(name, &mut faults);
@@ -370,11 +375,6 @@ impl Reader<'_> {
                 }
                 if let Some(continues) = self.continues(faults) {
                     change(Changing::Continues(continues));
-                }
-                if self.act.get("account") == Some(&Value::Null) {
-                    change(Changing::Account(None));
-                } else if let Some(account) = self.optional_text("account", faults) {
-                    change(Changing::Account(Some(account)));
                 }
                 if let Some(holds) = self.flag("hold_before_merge", faults) {
                     change(Changing::HoldsBeforeMerge(holds));
@@ -978,6 +978,7 @@ impl Words<'_> {
             OutOfReach::RootFlow(flow) => self.said("root_flow", &[("flow", flow)]),
             OutOfReach::MainOfOther(item) => at_item("main_of_other", item),
             OutOfReach::HeldByEngine(item) => at_item("held_by_engine", item),
+            OutOfReach::SafetyHold(item) => at_item("safety_hold", item),
             OutOfReach::NotOnHold(item) => at_item("not_on_hold", item),
             OutOfReach::NotAtLimit(item) => at_item("not_at_limit", item),
             OutOfReach::LimitRemovedInBatch { item, cell, acts } => {

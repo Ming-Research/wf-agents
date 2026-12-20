@@ -269,10 +269,11 @@ all of them as of the backup. The engine checks each saved reading's deadline at
 ### Running an item under an account, and holding it before its merge
 
 To compare models, two items that are the same but for their numbers each run under an account of its own, and stop
-before they merge; one is then cancelled and the other let merge. The commands are the overseer's to run. The project's
-architect sets the same two with `change` (`account` and `hold_before_merge`) while the owner has switched on that
-architects answer, and clears only a hold the architect of its own project set, before the work's first merge check
-starts:
+before they merge; one is then cancelled and the other let merge. The commands are the overseer's to run. Which account
+an item runs under is the owner's: no act of the project's architect names an account, so a request of its `act` that
+carries `account` is refused whole. The architect sets only a merge hold, with `change` (`hold_before_merge`) while the
+owner has switched on that architects answer, and clears only a hold the architect of its own project set, before the
+work's first merge check starts:
 
 - `wf-agents change N:account=NAME` pins item `N` to an account added under that name, whichever program it belongs to;
   `N:no-account` takes the pin away. Every round, keep-warm ping and fork of the item's work then runs under that
@@ -280,7 +281,7 @@ starts:
   moves such a work to another account: where the account is at its usage limit the item's work waits for it, and the
   works of other items go on. The work's wait names the account, the windows its service refuses calls in where the
   engine has read them, and when the limit resets, and `wf-agents wait` has one line for the account that names the items
-  waiting for it, so that whoever plans the work sees whether to pin them to another account or to wait for the reset.
+  waiting for it, so that the owner or the overseer sees whether to pin them to another account or to wait for the reset.
   An account an unended item is pinned to is not removed. An item taken off its account,
   or put on another, goes on at once under the one it then runs under, and is not held for the limit of the account it
   left.

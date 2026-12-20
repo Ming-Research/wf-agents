@@ -223,7 +223,8 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     h.take_account("ready");
     let (root, keeper) = root(&mut h);
     // The item that meets the limit stands under an item on hold until it is pinned, so that its round begins pinned:
-    // the limit is then the pinned account's alone, and holds no round of an item pinned to none.
+    // the limit is then the pinned account's alone, and holds no round of an item pinned to none. The pins are the
+    // owner's: no act of a batch names an account.
     let (pinning, _) = under(&mut h, "Pin first", root);
     h.change(
         pinning,
@@ -258,26 +259,31 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     };
     let limited = add_comparison(&mut h, "Limited comparison");
     let ready = add_comparison(&mut h, "Ready comparison");
+    for (number, account) in [(limited, "limited"), (ready, "ready")] {
+        let pin = ItemChange::Account(Some(store::Pin {
+            account: account.into(),
+            program: String::new(),
+        }));
+        h.change(number, pin);
+    }
     h.set_architect_answers(true);
-    let calls = asks_many(&mut h, keeper, 2);
+    let calls = asks_many(&mut h, keeper, 1);
     let mut acts = vec![BatchAct::Change {
         item: Named::Item(compare),
         change: Changing::Hold(None),
     }];
-    for (number, account) in [(limited, "limited"), (ready, "ready")] {
-        let item = Named::Item(number);
-        acts.extend([
-            BatchAct::Change {
-                item,
-                change: Changing::Account(Some(account.into())),
-            },
-            BatchAct::Change {
-                item,
-                change: Changing::HoldsBeforeMerge(true),
-            },
-        ]);
+    for number in [limited, ready] {
+        acts.push(BatchAct::Change {
+            item: Named::Item(number),
+            change: Changing::HoldsBeforeMerge(true),
+        });
     }
-    let batched = h.act_batch(keeper, calls[0], "Compare under the registered accounts.", acts);
+    let batched = h.act_batch(
+        keeper,
+        calls[0],
+        "Let the comparisons begin and hold them before their merge.",
+        acts,
+    );
     assert!(batched.made(), "{batched:?}");
     let admitted = |h: &H, item| h.d().work(work_of(h, item)).unwrap().work.records.rounds.len();
     // How the work stands, said where a round it should have begun did not: its item's standing, what the walk decides,
@@ -304,106 +310,37 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
     );
     assert!(item(&h, ready).holds_before_merge);
 
-    let batched = h.act_batch(
-        keeper,
-        calls[1],
-        "Use the account in use.",
-        vec![BatchAct::Change {
-            item: Named::Item(limited),
-            change: Changing::Account(None),
-        }],
-    );
-    assert!(batched.made(), "{batched:?}");
+    // The owner takes the item off its account: it goes on at once under the account in use.
+    assert!(h.change(limited, ItemChange::Account(None)).0);
     assert!(item(&h, limited).account.is_none());
     assert_eq!(admitted(&h, limited), 1, "unpinning selects the ready account");
 }
 
 #[test]
-fn a_pin_needs_a_registered_account_an_item_in_scope_and_the_live_switch() {
+fn a_merge_hold_needs_an_item_in_scope_and_the_live_switch() {
     let mut h = harness();
-    h.add_account("ready");
     let (root, keeper) = root(&mut h);
     let (own, _) = under(&mut h, "Keep its title", root);
     let (other, _) = of_another_project(&mut h, "Other project's work");
-    let calls = asks_many(&mut h, keeper, 4);
-    let pin = |item, account: &str| BatchAct::Change {
+    let calls = asks_many(&mut h, keeper, 3);
+    let hold = |item| BatchAct::Change {
         item: Named::Item(item),
-        change: Changing::Account(Some(account.into())),
+        change: Changing::HoldsBeforeMerge(true),
     };
-    let batched = h.act_batch(keeper, calls[0], "Compare accounts.", vec![pin(own, "ready")]);
+    let batched = h.act_batch(keeper, calls[0], "Hold it.", vec![hold(own)]);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::ControlsOff(own))]);
     h.set_architect_answers(true);
-    let batched = h.act_batch(keeper, calls[1], "Compare accounts.", vec![pin(root, "ready")]);
+    let batched = h.act_batch(keeper, calls[1], "Hold it.", vec![hold(root)]);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::OnRoot(root))]);
-    let batched = h.act_batch(keeper, calls[2], "Compare accounts.", vec![pin(other, "ready")]);
+    let batched = h.act_batch(keeper, calls[2], "Hold it.", vec![hold(other)]);
     assert_eq!(refusals(&batched), [out(0, OutOfReach::OtherProject(other))]);
-
-    let batched = h.act_batch(
-        keeper,
-        calls[3],
-        "Compare accounts.",
-        vec![
-            BatchAct::Change {
-                item: Named::Item(own),
-                change: Changing::Title("Staged title".into()),
-            },
-            pin(own, "unknown"),
-        ],
-    );
-    assert_eq!(
-        refusals(&batched),
-        [(Some(1), BatchRefused::Failed(Failed::NoSuchAccount("unknown".into())))]
-    );
-    assert_eq!(item(&h, own).title, "Keep its title");
     for number in [root, own, other] {
-        assert!(item(&h, number).account.is_none());
+        assert!(!item(&h, number).holds_before_merge);
     }
 }
 
-// A work the service's safety check flagged is paused as any work whose failed round trying again cannot mend, and
-// nothing holds it beside the pause: the architect pins it to another account and lets it on in one batch, and its line
-// goes on in a session of its own. Fails where the refusal keeps the pin, the let-on or the round from the work.
-#[test]
-fn an_architect_pins_a_work_a_safety_refusal_paused_to_another_account_and_lets_it_on() {
-    let mut h = harness();
-    h.add_account("ready");
-    let (root, keeper) = root(&mut h);
-    let (own, refused) = under(&mut h, "Refused by the service", root);
-    h.let_on(refused);
-    super::outage::fails(&mut h, refused, decide::run::Failure::Flagged, None);
-    let before = h.d().work(refused).unwrap();
-    assert!(
-        decide::paused(&before.work.records),
-        "the first refusal pauses the work"
-    );
-    let rounds = before.work.records.rounds.len();
-    h.set_architect_answers(true);
-    let calls = asks_many(&mut h, keeper, 1);
-    let item = Named::Item(own);
-    let batched = h.act_batch(
-        keeper,
-        calls[0],
-        "Try it under the other program's account.",
-        vec![
-            BatchAct::Change {
-                item,
-                change: Changing::Account(Some("ready".into())),
-            },
-            BatchAct::Resume { item },
-        ],
-    );
-    assert!(batched.made(), "{batched:?}");
-    assert_eq!(
-        self::item(&h, own).account.as_ref().map(|pin| pin.account.as_str()),
-        Some("ready")
-    );
-    let kept = h.d().work(refused).unwrap();
-    assert!(!decide::paused(&kept.work.records), "the architect let it on");
-    assert!(kept.work.records.rounds.len() > rounds, "its next round was given");
-}
-
-// The owner pins a work a safety refusal paused to an account of the other program from the command line, as the
-// architect does in a batch, and lets it on: the pin is kept, the work goes on, and its line has the one session the
+// The owner pins a work a safety refusal paused to an account of the other program from the command line, which no act
+// of the architect's batch does, and lets it on: the pin is kept, the work goes on, and its line has the one session the
 // refusal began and no other. Fails where the refusal keeps the pin or the let-on from the owner, or begins no session.
 #[test]
 fn the_owner_pins_a_work_a_safety_refusal_paused_to_an_account_of_the_other_program_and_lets_it_on() {
@@ -432,6 +369,163 @@ fn the_owner_pins_a_work_a_safety_refusal_paused_to_an_account_of_the_other_prog
         whys,
         [work::Why::Flagged],
         "the refusal began one session, and no other follows"
+    );
+}
+
+/// The round of the work under way fails as a round the provider's safety check refused: the kind the agents' program
+/// told, or, as an earlier release kept it, an unclassified error that carries the words of Codex's refusal.
+fn refused_for_safety(h: &mut H, work: WorkNumber, as_kind: bool) {
+    let (run, ..) = h.round(work);
+    let spent = h.spent();
+    let (failure, why) = match as_kind {
+        true => (decide::run::Failure::Flagged, "flagged".to_string()),
+        false => (
+            decide::run::Failure::Other,
+            format!("codex exited with code 1: {}", decide::run::CODEX_SAFETY_REFUSAL),
+        ),
+    };
+    h.on(
+        work,
+        Event::Failed {
+            run,
+            why,
+            failure,
+            resets: None,
+            hindrance: None,
+            spent,
+        },
+    );
+}
+
+/// A batch of the architect's `resume` of this item, made by this call, with answering on or not as the harness is.
+fn resumes(h: &mut H, keeper: WorkNumber, call: HaltId, item: ItemNumber) -> Batched {
+    h.act_batch(
+        keeper,
+        call,
+        "Let it go on.",
+        vec![BatchAct::Resume {
+            item: Named::Item(item),
+        }],
+    )
+}
+
+// A work the provider's safety check refused a round of is let on by the owner or the overseer alone: the architect's
+// `resume` is refused with answering on, whether the failure was told as a safety refusal or kept by an earlier release
+// as an unclassified error with Codex's words, and the work stays paused; the owner's letting on goes on as before.
+// Fails where the architect lets such a work on, or the owner cannot.
+#[test]
+fn the_architect_cannot_resume_a_work_a_safety_refusal_paused_and_the_owner_can() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let mut refused = Vec::new();
+    for as_kind in [true, false] {
+        let (own, work) = under(&mut h, "Refused by the service", root);
+        h.let_on(work);
+        refused_for_safety(&mut h, work, as_kind);
+        assert!(decide::paused(&h.d().work(work).unwrap().work.records));
+        refused.push((own, work));
+    }
+    h.set_architect_answers(true);
+    let calls = asks_many(&mut h, keeper, refused.len());
+    for ((own, work), call) in refused.into_iter().zip(calls) {
+        let rounds = h.d().work(work).unwrap().work.records.rounds.len();
+        let batched = resumes(&mut h, keeper, call, own);
+        assert_eq!(refusals(&batched), [out(0, OutOfReach::SafetyHold(own))]);
+        let kept = h.d().work(work).unwrap();
+        assert!(decide::paused(&kept.work.records), "the architect's resume was refused");
+        assert_eq!(kept.work.records.rounds.len(), rounds);
+        h.let_on(work);
+        assert!(
+            !decide::paused(&h.d().work(work).unwrap().work.records),
+            "the owner let it on"
+        );
+    }
+}
+
+// Any other pause is the architect's to let on while answering is on, as before: a round that failed for another kind
+// of cause, and one that failed with words no safety check says. Fails where the refusal reaches a pause that no safety
+// check made.
+#[test]
+fn the_architect_still_resumes_a_work_that_another_failure_paused() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    let mut paused = Vec::new();
+    for failure in [decide::run::Failure::Other, decide::run::Failure::PromptTooLong] {
+        let (own, work) = under(&mut h, "Failed in its own way", root);
+        h.let_on(work);
+        super::outage::fails(&mut h, work, failure, None);
+        assert!(decide::paused(&h.d().work(work).unwrap().work.records));
+        paused.push((own, work));
+    }
+    h.set_architect_answers(true);
+    let calls = asks_many(&mut h, keeper, paused.len());
+    for ((own, work), call) in paused.into_iter().zip(calls) {
+        let batched = resumes(&mut h, keeper, call, own);
+        assert!(batched.made(), "{batched:?}");
+        assert!(!decide::paused(&h.d().work(work).unwrap().work.records));
+    }
+}
+
+// What a safety refusal paused is judged from the rounds since the owner last let the work on: once the owner lets it
+// on, a later pause of the engine, whether a round failed for another cause or the engine paused with no failed round,
+// is the architect's to let on again. Fails where the refusal before the letting on still holds the work's later pause.
+#[test]
+fn a_pause_after_the_owner_let_a_safety_pause_on_is_the_architects_again() {
+    let mut h = harness();
+    let (root, keeper) = root(&mut h);
+    h.set_architect_answers(true);
+    let mut paused = Vec::new();
+    for failed_round in [true, false] {
+        let (own, work) = under(&mut h, "Refused, then paused again", root);
+        h.let_on(work);
+        refused_for_safety(&mut h, work, true);
+        h.let_on(work);
+        if failed_round {
+            super::outage::fails(&mut h, work, decide::run::Failure::Other, None);
+        } else {
+            h.on(
+                work,
+                Event::Paused {
+                    by: Pauser::Engine,
+                    why: Some("The engine paused it.".to_string()),
+                    waits_for: Vec::new(),
+                    batch: None,
+                },
+            );
+        }
+        assert!(decide::paused(&h.d().work(work).unwrap().work.records));
+        paused.push((own, work));
+    }
+    let calls = asks_many(&mut h, keeper, paused.len());
+    for ((own, _), call) in paused.into_iter().zip(calls) {
+        let batched = resumes(&mut h, keeper, call, own);
+        assert!(batched.made(), "{batched:?}");
+    }
+}
+
+// The wait of a safety pause is the owner's alone: no act of the architect ends it, and the page names no architect to
+// follow it up; the wait of another pause names the project's architect while answering is on. Fails where the two are
+// read alike.
+#[test]
+fn the_wait_of_a_safety_pause_is_the_owners_alone() {
+    use driver::owner::Ends;
+    let mut h = harness();
+    let (root, _) = root(&mut h);
+    let (_, refused) = under(&mut h, "Refused by the service", root);
+    let (_, failed) = under(&mut h, "Failed in its own way", root);
+    h.let_on(refused);
+    h.let_on(failed);
+    refused_for_safety(&mut h, refused, true);
+    super::outage::fails(&mut h, failed, decide::run::Failure::Other, None);
+    h.set_architect_answers(true);
+    let driver = h.d();
+    assert_eq!(
+        driver.architect_for_wait(driver.work(refused).unwrap(), &Ends::Resume),
+        None
+    );
+    assert_eq!(
+        driver.architect_for_wait(driver.work(failed).unwrap(), &Ends::Resume),
+        Some(PROJECT)
     );
 }
 

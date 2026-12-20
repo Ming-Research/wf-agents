@@ -2108,10 +2108,7 @@ fn architect_control_texts_are_required_by_the_tools_that_declare_the_controls()
     let missing_act = agents::read(&dir);
     fs::write(
         &act,
-        without(
-            &act_without_texts,
-            &["account", "hold_before_merge", "new_session", "line"],
-        ),
+        without(&act_without_texts, &["hold_before_merge", "new_session", "line"]),
     )
     .unwrap();
     let earlier = agents::read(&dir);
@@ -2120,6 +2117,19 @@ fn architect_control_texts_are_required_by_the_tools_that_declare_the_controls()
     assert!(missing_act.unwrap_err().contains("controls_off"));
     assert!(missing_look.unwrap_err().contains("course_new_session"));
     assert!(earlier.is_ok(), "{:?}", earlier.unwrap_err());
+}
+
+// No act of the architect names an account: the owner decides which account a work runs under. Fails where the act
+// tool declares an `account` property, or lacks the words its refusal says.
+#[test]
+fn the_act_tool_of_the_real_flow_takes_no_account_and_says_whose_it_is() {
+    let read = read_beside();
+    let act = &read.tools["act"];
+    assert!(!act.act_property("account"), "an act takes `account`");
+    assert!(act.act_property("hold_before_merge"));
+    assert!(act.act_property("new_session"));
+    assert!(act.texts.contains_key("account_is_the_owners"));
+    assert!(!act.words.contains("`account`"), "the act tool's words name `account`");
 }
 
 #[test]

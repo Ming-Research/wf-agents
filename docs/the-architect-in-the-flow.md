@@ -458,7 +458,8 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `order_layer
   each kept as the move of one item, and none where the layer stands so already.
   `change` changes the title, background, level, tags, dependencies, the main dependency,
   what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
-  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason. `go_on`
+  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason, and is refused for a work the provider's safety check
+  refused a round of. `go_on`
   names an item and keeps a reason too: it lets the work go on past the limit of a cell or of its run that it waits at,
   and the engine refuses it where the work waits at no limit or the owner's switch of the architects' answers is off.
   If earlier request acts that pass validation remove the work's initial limit, the refusal names the original cell
@@ -507,12 +508,13 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `order_layer
   switch of the architects' answers is off, or any question the switch does not reach (the question whether to follow
   the policy, the hold before a merge, a question the rules keep from it), unfollow an item or clear what is new. While
   the switch is on, an answer to a question about protected files lets the change merge, as the owner's does. While it
-  is on, the architect can pin an item to a registered account, clear the pin, set a merge hold, or clear its project's
-  own hold before the first merge check starts. The owner answers any merge release question. The architect can ask for
+  is on, the architect can set a merge hold, or clear its project's own hold before the first merge check starts. No act
+  of the architect names an account: which account an item's work runs under is the owner's, so a request of `act`
+  that carries `account` is refused whole. The owner answers any merge release question. The architect can ask for
   a new session on one line from its next round. The item's Record shows who asked and why as soon as the batch is
   saved. The line's session notice waits for any round under way to return. The engine admits rounds after the whole
-  batch is saved, with its final pin, hold and session records. While it is on, `resume` also lifts the engine's pause
-  of a work (after a spent budget or a failed round) and reopens one the engine held, and `go_on` lets a work go on past
+  batch is saved, with its final hold and session records. While it is on, `resume` also lifts the engine's pause
+  of a work (after a spent budget or a failed round, but not one a refused round made, below) and reopens one the engine held, and `go_on` lets a work go on past
   the limit of a cell or of its run; with it off, `resume` of such a work and `go_on` are refused and the hold stays
   among what waits on the owner. `resume` leaves a limit as it is and `go_on` lifts no pause, so that each act has one
   meaning. These are let-ons, not answers: the batch's reason says what the architect saw of the work's progress, and
@@ -522,12 +524,12 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `order_layer
   work on each time the engine stops it, and the reasons it gives are what the owner reads afterwards to judge whether
   the spend was worth it. A provider safety refusal pauses the work on the first refusal, as any failed round that
   trying again cannot mend does, and the line of the refused round begins a new session at once, since the message
-  refused stays in the session that holds it. Nothing is held beside the pause. Trying again on the same program may be
-  refused again, so the architect pins the item to an account of the other program, read by its program from the `look`
-  view of the accounts (Codex where Claude's safeguards stopped the round, Claude where Codex flagged it as a
-  cybersecurity risk), and `resume`s it; only where the project has none does it leave the work paused for the overseer.
-  Anyone who may cancel a work may cancel it. A project architect that was refused is a pause of the project's root,
-  which no act of the architect reaches: the owner or the overseer pins and lets it on by the command line.
+  refused stays in the session that holds it. Nothing is held beside the pause but who may let it on: the engine reads
+  from the rounds that the pause came from a refused round, and refuses the architect's `resume` of it, so that the
+  same content is not sent again to the service unseen; the owner or the overseer decides whether to let it on, with
+  another account if they pin one by the command line, and the wait is counted as the owner's alone. Anyone who may
+  cancel a work may cancel it. A project architect that was refused is a pause of the project's root, which no act of
+  the architect reaches: the owner or the overseer pins and lets it on by the command line.
 
 ### The switch of the architects' answers
 

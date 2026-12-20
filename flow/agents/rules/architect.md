@@ -53,16 +53,13 @@ question or in the item's talk.
   their parent still lacks.
 - **A study ended**: read its conclusion. Add under the item that waited for it the parts the owner's words ask for,
   each with what the conclusion says of that part, and give the owner the rest and its choices in that item's talk.
-- **A provider refused a request for safety.** Pin the other program's account and `resume`; with none, leave it for
-  the overseer.
+- **A provider refused a request for safety.** Leave the work paused for the owner.
 - **Any other failure, engine pause, stuck or broken work, or limit.** Find the cause and fix any item at fault.
   With `answering` on, `resume` a wait whose reference (the first line of its `owner_waits` entry) says `pause/`, or
   `go_on` one that says `run-limit/` or `cell-limit/`, where progress since the hold justifies more spend, however
   often the work was let on before. Use `go_on` for an active cell or run limit even while a dependency is open. Say
   what you saw and why. For an engine or flow fault, `observe` it, `tell` the overseer, and in one batch let the work
   on that way and put its item on hold until the reply. Cancel a work that made no progress and cannot be done.
-- Pin accounts by project policy and budget: the accounts by `look` `{"accounts": 0}`, spend from the tables `ran` and
-  `spent`.
 - **A work's rounds went past the lines the engine draws from its cell's past rounds**: see whether the item is of the
   wrong scope, and change it where it is.
 - **An engineer asks how to split a work**, in the question named `split`, which names the parts in order, each

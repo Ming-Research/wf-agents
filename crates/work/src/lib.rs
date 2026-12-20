@@ -1136,6 +1136,31 @@ impl Question {
 }
 
 impl Work {
+    /// Whether the engine's pause that holds the work now was written as a round the provider's safety check refused
+    /// failed: the last round to end before the pause, and after the owner last let the work on, failed so
+    /// ([`decide::run::refused_for_safety`]). A pause of a person or of a batch, and one written for another cause, is
+    /// not one. Read from the records alone, since the pause keeps only the words it was said in.
+    pub fn paused_for_safety(&self) -> bool {
+        let records = &self.records;
+        let Some(pause) = decide::engine_hold(records) else {
+            return false;
+        };
+        let returned = &records.returned;
+        // The round that failed is among the last to end before the pause; a round that ends under the pause is later.
+        let ended = (returned.held_from()..returned.len())
+            .rev()
+            .filter_map(|i| returned.get(i))
+            .find(|ended| ended.at < pause.at);
+        let Some(ended) = ended.filter(|ended| records.resumed_at().is_none_or(|resumed| ended.at > resumed)) else {
+            return false;
+        };
+        let number = records.returns_before(ended.run, ended.at) + 1;
+        matches!(
+            self.back.get(&(ended.run, number)).map(|back| &**back),
+            Some(Back::Failed { failure, why, .. }) if decide::run::refused_for_safety(*failure, why)
+        )
+    }
+
     /// What the version of a question asks and its options, or why it was withdrawn: of a version the engine kept on
     /// its own, as it was recorded then ([`Work::asked_at_finish`]); of what it asked otherwise, beside the return of
     /// the last round of its run to end before the version was written; of what the agent said, as the latest return

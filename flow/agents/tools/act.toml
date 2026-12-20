@@ -22,7 +22,7 @@ words = '''
     `repairs_main` to one current failure ID from `look main`, including a nightly failure. Its measurements get
     priority across projects on a shared machine while the engine confirms that failure. Slices already sent to CI
     keep running. The priority ends when the failure clears. Use `""` to remove the link.
-  - With `answering` on, `change` takes `account` (a registered name, or null to unpin) and `hold_before_merge` (true or false).
+  - With `answering` on, `change` takes `hold_before_merge` (true or false).
     Set or clear the item's hold before its work's first merge check starts. Clear only holds your project's architect set.
     The owner answers the merge hold question.
   - With `answering` on, `{"new_session": "#n", "line": "..."}` starts the line's next round in a new session.
@@ -32,7 +32,8 @@ words = '''
     item among what `parent` depends on. Free slots go to your project's items in that order, from your root down.
   - `{"order_layer": "#p", "items": ["#a", "#b", ...]}`: puts what `#p` depends on and has not ended in that order,
     `items` naming each of them once; an item left out or not among them refuses the batch.
-  - `{"resume": "#n"}` (lifts the engine's pause, while the owner has switched on that you answer),
+  - `{"resume": "#n"}` (lifts the engine's pause, except one a provider's safety refusal made, while the owner has
+    switched on that you answer),
     `{"cancel": "#n"}`, `{"reopen": "#n"}`, `{"follow": "#n"}`.
   - `{"go_on": "#n"}`: lets the work go on past the limit it waits at, a cell's or its run's, while the owner has
     switched on that you answer.
@@ -79,11 +80,11 @@ words = '''
 # what the reading said; `second` where the return asked for a batch before it, which only a call kept before a return
 # held at most one request of `act` can be.
 # Why an act is not read: `no_act`, `two_acts` (`{acts}` those it names), `not_taken` (`{keys}` the keys `{act}` does
-# not take), `missing` (`{key}` the key `{act}` needs), `not_a_value` (`{key}` holds `{value}`), `no_item` (`{name}`
+# not take), `account_is_the_owners` (an `account` key, which no act takes), `missing` (`{key}` the key `{act}` needs), `not_a_value` (`{key}` holds `{value}`), `no_item` (`{name}`
 # names no item), `bad_label` and `label_twice` (`{label}` the `as`), `level` and `title` (`{why}` the installation's
 # levels say), `continues`, `no_observation` (`{name}` names no observation), `take_or_delete`, `order_place`.
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
-# `main_of_other`, `held_by_engine`, `not_on_hold`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
+# `main_of_other`, `held_by_engine`, `safety_hold`, `not_on_hold`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
 # at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
 # (`{pull}` the pull request),
 # `answering_off` and `owners_only` (`{question}`),
@@ -125,6 +126,7 @@ new_unlabelled = "the item act {n} adds"
 no_act = "it names no act"
 two_acts = "it names more than one act: {acts}"
 not_taken = "`{act}` takes no {keys}"
+account_is_the_owners = "an item's account is the owner's and no act changes it; a work paused for a safety refusal stays paused for the owner"
 missing = "`{act}` needs `{key}`"
 not_a_value = "`{key}` holds {value}, which it does not take"
 no_item = "\"{name}\" names no item: write an item as \"#721\", or as the `as` of an earlier `add`"
@@ -151,6 +153,7 @@ not_at_limit = "{item} waits at no limit that you let it go on past"
 limit_removed = "{item} would no longer wait at its limit at {cell} after act {acts} in this batch"
 limit_removed_many = "{item} would no longer wait at its limit at {cell} after acts {acts} in this batch"
 controls_off = "{item} takes this change only while the owner has switched on that you answer"
+safety_hold = "{item} is paused because the provider's safety check refused a round: only the owner or the overseer lets it on"
 merge_check_started = "{item} has started its merge check, which has already read the hold"
 hold_set_by_someone_else = "{item} has a merge hold that your project's architect did not set"
 go_on_off = "{item} waits at a limit: you let it go on past it only while the owner has switched on that you answer"
@@ -208,7 +211,6 @@ additionalProperties = false
 [request.properties.acts.items.properties]
 add = { type = "string" }
 change = { type = "string" }
-account = { type = ["string", "null"] }
 hold_before_merge = { type = "boolean" }
 new_session = { type = "string" }
 line = { type = "string" }
