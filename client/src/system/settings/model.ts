@@ -602,14 +602,15 @@ export function ceilingPercent(typed: string): number | null | undefined {
   return /^\d+(\.\d+)?$/.test(text) && Number(text) <= 100 ? Number(text) : undefined;
 }
 
-/// The windows an account's row has a box of a ceiling for: each its service named, each a ceiling is saved for, and
-/// each one is typed for, so that what was typed is always in view.
+/// The extra weekly reading stays in the usage details without adding a second empty box beside the weekly ceiling.
+/// Keep every saved or drafted ceiling so the owner can still change or clear it.
 export function ceilingWindows(a: Account, draft: Draft): string[] {
   const prefix = ceilingKey(a, '');
   const typed = Object.keys(draft).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
   // default: an account with no saved ceilings adds no windows to those its service named.
   const saved = (a.ceilings ?? []).map((c) => c.window);
-  return [...new Set([...a.usage.windows.map((w) => w.name), ...saved, ...typed])];
+  const reported = a.usage.windows.map((w) => w.name).filter((name) => name !== 'seven_day_overage_included');
+  return [...new Set([...reported, ...saved, ...typed])];
 }
 
 /// A usage ceiling changed and not saved: its key in the draft, its account and window, and the ceiling saved and as

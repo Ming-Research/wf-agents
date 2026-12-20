@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { SETTINGS_PROJECT_WORDS } from '../../works/words';
-import { fixtureSettings } from '../fixtures';
+import { fixtureAccounts, fixtureSettings } from '../fixtures';
 import {
   addedKey,
   addedPendings,
   addedProblems,
   addedProjects,
   addedSets,
+  ceilingChanges,
+  ceilingKey,
+  ceilingWindows,
   changeables,
   type Draft,
   lacks,
@@ -23,6 +26,20 @@ import {
 
 const keys = () => changeables(fixtureSettings());
 const runnersOf = (project: string) => keys().find((c) => c.key === `projects.${project}.github.runners`)!;
+
+it('keeps a saved or drafted ceiling for the extra weekly reading editable under its own name', () => {
+  const page = fixtureAccounts();
+  const home = page.accounts[1];
+  const window = 'seven_day_overage_included';
+  home.usage.windows.push({ ...home.usage.windows[0], name: window, lapses: false });
+  const key = ceilingKey(home, window);
+  const draft = { [key]: '82' };
+  expect(ceilingWindows(home, {})).toEqual(['seven_day']);
+  expect(ceilingWindows(home, draft)).toEqual(['seven_day', window]);
+  home.ceilings = [{ window, percent: 75 }];
+  expect(ceilingWindows(home, {})).toEqual(['seven_day', window]);
+  expect(ceilingChanges(draft, page)).toEqual([{ key, account: home.name, window, saved: '75', typed: '82' }]);
+});
 
 describe('a list of names typed or written in a file', () => {
   // A file's list written over lines may end with the comma TOML allows. Fails where it reads as no list, which made a file

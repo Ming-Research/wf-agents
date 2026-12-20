@@ -192,9 +192,10 @@ and those of its look.
     why: the reading of it names no week, the latest look under it heard nothing of its usage, or no look under it has
     ended since the engine started and no call under it has said its usage.
 
-    The Ceiling column holds, for each window the account reports or has a ceiling for, a box with the percentage
-    ceiling saved, or empty with "none" in it where none is set, and "%" after it; where an account has more than one
-    window, each box has the window's name before it. A ceiling is typed as any field of the view is: the change is
+    The Ceiling column shows a box for each reported window except the extra weekly reading
+    (`seven_day_overage_included`), which stays in the usage details. A saved or edited ceiling always has a box.
+    Each box shows the saved percentage or "none", followed by "%". Only rows with several boxes name each window.
+    The owner edits a ceiling like any other field. The change is
     listed in the bar at the foot ("work weekly ceiling", from the ceiling saved to the one typed, "none" for no
     ceiling), the box has the fill of what is not saved, and Save gives it to the engine, which takes it at once; a box
     emptied and saved clears the ceiling. A box that holds no percentage from 0 to 100 has the red edge of a wrong

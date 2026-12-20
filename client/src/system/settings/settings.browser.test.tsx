@@ -154,9 +154,12 @@ describe('the Settings view', () => {
       loadAccounts: async () => {
         const accounts = fixtureAccounts();
         const work = accounts.accounts[0];
-        // The account reports its week alone, as every account does now.
-        work.usage.windows = work.usage.windows.filter((window) => window.name === 'seven_day');
-        work.usage.windows[0].utilization = 0.8999;
+        // When the service reported both readings, the extra label pushed the weekly box out of the column.
+        const week = work.usage.windows.find((w) => w.name === 'seven_day')!;
+        work.usage.windows = [
+          { ...week, utilization: 0.8999 },
+          { ...week, name: 'seven_day_overage_included', lapses: false },
+        ];
         if (percent !== null) work.ceilings = [{ window: 'seven_day', percent }];
         return accounts;
       },
@@ -177,6 +180,8 @@ describe('the Settings view', () => {
     // The one box of the week, with no name before it and `%` after it, stands whole inside its cell.
     box().scrollIntoView({ block: 'nearest' });
     const cell = box().closest('td')!;
+    expect(account.children[3].getAttribute('title')).toContain('seven_day_overage_included');
+    expect(cell.querySelectorAll('input')).toHaveLength(1);
     expect(cell.textContent).toBe(' %');
     const room = cell.getBoundingClientRect();
     const whole = box().closest('.account-ceiling')!.getBoundingClientRect();

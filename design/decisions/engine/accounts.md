@@ -29,7 +29,8 @@ The Settings view lists the accounts of every program, each marked with its prog
 - rejected: an agent proposed listing every program's accounts but looking under none of another program's, showing only what rounds last learned; the owner rejected it, because a login gone stale or an account at its limit would then be known only once an item pinned to it failed.
 
 ### decision an-accounts-ceilings-stand-in-its-row-and-are-saved-with-the-page
-An account's usage ceilings stand in its row on the Settings view, each a box saved by the page's Save as a key of the file is, and the weekly one is drawn on the bar of the week.
+Settings saves the ceiling boxes in each account's row and marks the weekly ceiling on its bar, with a box for the extra weekly reading only for a saved or drafted ceiling.
+- replaced: A box for every reported window was on main; the owner changed it, because an extra weekly reading hid the weekly percentage behind a clipped label.
 - replaced: A Ceilings button in the row, opening a row for each window with a box, Save ceiling and Clear ceiling, was on main; the owner changed it, because a saved ceiling could not be seen without pressing the button, and setting one took a press, typing and another press.
 - rejected: an agent proposed sending a ceiling as Enter is pressed or its box is left; the owner rejected it, because a ceiling is to behave as every other field of the Settings view does.
 
