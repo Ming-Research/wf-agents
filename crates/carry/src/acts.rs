@@ -1091,7 +1091,8 @@ pub(crate) async fn merge_in_lot(
 /// whatever became of what it continued. Where the branch was there already, as a work's that was cancelled and
 /// reopened, what the host held for it that the cancel let go is taken up again ([`Host::reopen`]), on every start,
 /// worktree or not: a start that failed after the branch was made, or a cancel whose letting go failed after the pull
-/// request was closed, leaves it to the next.
+/// request was closed, leaves it to the next. A worktree there already whose checkout was cut is taken away and made
+/// again ([`git::start`]).
 pub(crate) async fn start(
     project: &Project,
     host: &impl Host,
@@ -1117,8 +1118,9 @@ pub(crate) async fn start(
 }
 
 /// Makes the directory of a work that follows main, holding the repository: at the head of main the host gives, on no
-/// branch ([`git::place_on_main`]); a directory there already, as one a `place` that stopped before it said so leaves,
-/// is taken as it is, at the commit it holds, and no second is made. The configuration is refused before the host's
+/// branch ([`git::place_on_main`]); a finished directory there already, as one a `place` that stopped before it said so
+/// leaves, is taken as it is, at the commit it holds, and no second is made, and one whose checkout was cut is taken
+/// away and made again. The configuration is refused before the host's
 /// read, a fetch on GitHub, and again just before the directory is made, as for [`start`]. The commit the directory
 /// holds is kept beside it ([`crate::follows::keep`]), so that the first run of the work starts no program to move it
 /// where main has not moved since.

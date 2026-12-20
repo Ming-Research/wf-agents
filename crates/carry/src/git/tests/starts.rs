@@ -162,7 +162,7 @@ async fn the_start_of_a_new_work() {
     )
     .await;
     started.expect("the work starts");
-    made(&starts, &[("git read", 3), ("git change", 2)]);
+    made(&starts, &[("git read", 4), ("git change", 2)]);
 }
 
 #[tokio::test]
@@ -180,12 +180,13 @@ async fn the_start_of_a_work_given_again() {
     )
     .await;
     started.expect("the work starts again");
-    made(&starts, &[("git read", 7)]);
+    made(&starts, &[("git read", 8)]);
 }
 
 /// The directory of a new work that follows main, made by `place`: the repository's configuration, read before the
 /// host's read of main's head and again just before the directory is made, since making it runs the filters the
-/// configuration names; the repository's worktrees pruned, as for a work's start, since one whose directory was taken
+/// configuration names; the repository's worktrees listed, to find one whose add was cut, which git would refuse a new
+/// one beside; the repository's worktrees pruned, as for a work's start, since one whose directory was taken
 /// away is still named and would refuse a new one there; and the worktree made, on no branch. A worktree's files, its
 /// index and its entry in the repository are git's to write, so git makes it. A work's start makes the same starts but
 /// the read of whether its branch is made already, as a work that follows main has no branch.
@@ -200,7 +201,7 @@ async fn the_place_of_a_new_work_that_follows_main() {
     )
     .await;
     placed.expect("the directory is made");
-    made(&starts, &[("git read", 2), ("git change", 2)]);
+    made(&starts, &[("git read", 3), ("git change", 2)]);
 }
 
 /// The `place` of a work that follows main given again after a stop, its directory made: the configuration, read in
@@ -221,7 +222,7 @@ async fn the_place_of_a_work_that_follows_main_given_again() {
     )
     .await;
     placed.expect("the directory is taken");
-    made(&starts, &[("git read", 5)]);
+    made(&starts, &[("git read", 6)]);
 }
 
 /// The directory of a work that follows main moved to main's new head before a run of a cell on a line that follows
@@ -516,6 +517,26 @@ async fn the_unchecked_merge_on_the_local_host_with_a_split_index() {
     made(&starts, &[("git read", 27), ("git change", 8)]);
 }
 
+/// The end of a work whose worktree is taken away already lists no worktree: only a directory that is there is looked for
+/// in git's listing, so that the checkouts of calls, which are taken away each time, cost nothing more.
+#[tokio::test]
+async fn the_removal_of_a_worktree_taken_away_already_lists_no_worktrees() {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    let (removed, starts) = counted(&repo, git::remove(&repo.project, &place)).await;
+    removed.expect("nothing is to be taken away");
+    assert!(
+        starts.iter().all(|start| !start.said.contains("worktree list")),
+        "a listing of the worktrees was started:\n{}",
+        starts
+            .iter()
+            .map(|start| start.said.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    made(&starts, &[("git read", 1), ("git change", 2)]);
+}
+
 /// The worktree of an ended work taken away, with the reference that kept the commit its check made to be landed.
 #[tokio::test]
 async fn the_removal_of_a_works_worktree() {
@@ -598,7 +619,7 @@ async fn a_call_of_run_tests_on_the_local_host() {
     made(
         &starts,
         &[
-            ("git read", 9),
+            ("git read", 10),
             ("git change", 2),
             ("declared", 1),
             ("group stopper", 1),
@@ -631,7 +652,7 @@ async fn the_verdict_of_the_local_host() {
     made(
         &starts,
         &[
-            ("git read", 3),
+            ("git read", 4),
             ("git change", 2),
             ("declared", 1),
             ("group stopper", 1),

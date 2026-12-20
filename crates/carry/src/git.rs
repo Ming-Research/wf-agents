@@ -513,12 +513,16 @@ pub(crate) async fn branch_made(project: &Project, place: &Place) -> Result<bool
 }
 
 /// Makes the work's branch at `at`, the commit its work starts from: the head of main as the host gives it, or what its
-/// item continues; and its worktree, keeping both where they are made already. `main` is the head of main, by which
-/// the commit of main the branch started from is worked out.
+/// item continues; and its worktree, keeping both where they are made already, a worktree whose checkout was cut
+/// excepted, which is taken away and made again. `main` is the head of main, by which the commit of main the branch
+/// started from is worked out.
 pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Result<Started, String> {
     configuration(project, place).await?;
     let repo = &project.repo;
     let branch = place.reference();
+    // A worktree whose checkout a stop or a crash cut is made again: it is not the work's worktree, whatever its
+    // directory holds ([`clear_unfinished`]).
+    clear_unfinished(project, &place.dir).await?;
     let kept = said(Git::Read, repo, &["rev-parse", "--verify", "--quiet", &branch])
         .await?
         .ok;
@@ -544,7 +548,7 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
         let dir = text(&place.dir);
         // `worktree add` checks a branch out by its short name; given the full reference it would detach HEAD.
         if kept {
-            git(Git::Change, repo, &["worktree", "add", &dir, &place.branch]).await?;
+            worktree_add(repo, &[&dir, &place.branch]).await?;
         } else {
             // A branch with no history in common with main could never be merged into it. It is refused before the
             // branch is made: a branch made is taken as it is by the next start, which reads nothing of what the item
@@ -566,7 +570,7 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
                     }
                 }
             };
-            git(Git::Change, repo, &["worktree", "add", "-b", &place.branch, &dir, at]).await?;
+            worktree_add(repo, &["-b", &place.branch, &dir, at]).await?;
             made_from = Some(shared);
         }
     }
@@ -596,11 +600,13 @@ pub struct OnMain {
 
 /// Makes the directory of a work that follows main at `at`, the head of main as the host gives it: a worktree of the
 /// repository on no branch, so that no branch is made and none ever takes main in by a merge (decision
-/// a-work-that-follows-main-has-no-branch). A directory there already, as one a `place` that stopped before it said so
-/// leaves, is taken as it is, at the commit it holds, and no second is made; one that is on a branch is no directory of
-/// a work that follows main, and is refused.
+/// a-work-that-follows-main-has-no-branch). A finished directory there already, as one a `place` that stopped before it
+/// said so leaves, is taken as it is, at the commit it holds, and no second is made; one whose checkout was cut is taken
+/// away and made again ([`clear_unfinished`]); one that is on a branch is no directory of a work that follows main, and
+/// is refused.
 pub async fn place_on_main(project: &Project, place: &Place, at: &str) -> Result<OnMain, String> {
     configuration(project, place).await?;
+    clear_unfinished(project, &place.dir).await?;
     if place.dir.exists() {
         // The commit it holds, and the name of what it is on, `HEAD` where it is on no branch: one start of git.
         let said = git(
@@ -635,7 +641,7 @@ pub async fn place_on_main(project: &Project, place: &Place, at: &str) -> Result
     // A worktree whose directory was taken away is still named by the repository until it is pruned.
     git(Git::Change, &project.repo, &["worktree", "prune"]).await?;
     let dir = text(&place.dir);
-    git(Git::Change, &project.repo, &["worktree", "add", "--detach", &dir, at]).await?;
+    worktree_add(&project.repo, &["--detach", &dir, at]).await?;
     Ok(OnMain {
         place: place.clone(),
         at: at.to_string(),
@@ -704,22 +710,122 @@ pub async fn remove(project: &Project, place: &Place) -> Result<(), String> {
     Ok(())
 }
 
-/// The directories git names as worktrees of the repository, one for each, as `git worktree list --porcelain -z` gives
-/// them: its records end each field with a NUL, so that a path holding a line break is read whole.
-pub(crate) async fn registered(repo: &Path) -> Result<Vec<PathBuf>, String> {
+/// A worktree the repository names: where it is, and, where it is locked, the reason it is locked for, which is empty
+/// where the lock gives none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub(crate) path: PathBuf,
+    pub(crate) locked: Option<String>,
+}
+
+/// The reason git locks a worktree for while `git worktree add` checks its files out, and takes the lock away when it
+/// has: a worktree locked so is one an add began and did not end. Git writes it in the language of the locale it runs
+/// in, so the engine runs every add in English ([`worktree_add`]).
+const INITIALIZING: &str = "initializing";
+
+impl Listed {
+    /// Whether an add began this worktree and did not end.
+    fn unfinished(&self) -> bool {
+        self.locked.as_deref() == Some(INITIALIZING)
+    }
+}
+
+/// The worktrees git names in the repository, one for each, as `git worktree list --porcelain -z` gives them: its
+/// records end each field with a NUL, so that a path holding a line break is read whole.
+pub(crate) async fn listed(repo: &Path) -> Result<Vec<Listed>, String> {
     use std::os::unix::ffi::OsStrExt;
-    let listed = bytes(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    Ok(listed
-        .split(|byte| *byte == 0)
-        .filter_map(|field| field.strip_prefix(b"worktree "))
-        .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
-        .collect())
+    let said = bytes(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
+    let mut found: Vec<Listed> = Vec::new();
+    for field in said.split(|byte| *byte == 0) {
+        if let Some(path) = field.strip_prefix(b"worktree ") {
+            found.push(Listed {
+                path: PathBuf::from(std::ffi::OsStr::from_bytes(path)),
+                locked: None,
+            });
+        } else if let Some(last) = found.last_mut() {
+            if field == b"locked" {
+                last.locked = Some(String::new());
+            } else if let Some(reason) = field.strip_prefix(b"locked ") {
+                last.locked = Some(String::from_utf8_lossy(reason).into_owned());
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The directories git names as worktrees of the repository, one for each ([`listed`]).
+pub(crate) async fn registered(repo: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(listed(repo).await?.into_iter().map(|worktree| worktree.path).collect())
+}
+
+/// Where git names a worktree made at this directory: the directory resolved through its links, or, where it is gone,
+/// the directory above it resolved, with its name.
+fn resolved(dir: &Path) -> PathBuf {
+    // default: a directory that cannot be resolved as a whole is not there, as one gone is not, and is resolved by the
+    // directory above it, below.
+    if let Ok(whole) = std::fs::canonicalize(dir) {
+        return whole;
+    }
+    match (dir.parent().map(std::fs::canonicalize), dir.file_name()) {
+        (Some(Ok(parent)), Some(name)) => parent.join(name),
+        // default: a directory above that cannot be resolved leaves the path as it was given, which git's listing is
+        // compared with as it is.
+        _ => dir.to_path_buf(),
+    }
+}
+
+/// Whether the repository names a worktree at this directory that a `git worktree add` began and did not end, as one
+/// the engine stopped, or that it was cut off in, leaves: the directory holds part of the files and an empty index, or
+/// is gone, and git refuses to add a worktree there again. Read from git's own listing, which sees both. A link at the
+/// directory is no worktree of the engine's, as [`take_away`] holds, and is not looked through.
+pub(crate) async fn unfinished(repo: &Path, dir: &Path) -> Result<bool, String> {
+    if a_link(dir) {
+        return Ok(false);
+    }
+    let wanted = resolved(dir);
+    Ok((listed(repo).await?.iter()).any(|worktree| worktree.unfinished() && resolved(&worktree.path) == wanted))
+}
+
+/// Takes away the worktree at `dir` where an add began it and did not end ([`unfinished`]), the directory and the
+/// registration; any other, a finished one with changes in it included, is left as it is. One start of git to look, and
+/// one to take away. What it takes away held no work: no agent works in a worktree before its add has ended.
+pub(crate) async fn clear_unfinished(project: &Project, dir: &Path) -> Result<(), String> {
+    if unfinished(&project.repo, dir).await? {
+        // Git refuses to take away a worktree locked while it is added unless it is told twice, which it is where the
+        // directory is gone as well.
+        git(
+            Git::Change,
+            &project.repo,
+            &["worktree", "remove", "--force", "--force", &text(dir)],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Runs `git worktree add` with these arguments, as every add of the engine's is run: in English, whatever the
+/// locale of the engine's environment, so that the reason git locks the worktree for while it adds it is the one
+/// [`unfinished`] knows.
+pub(crate) async fn worktree_add(repo: &Path, args: &[&str]) -> Result<String, String> {
+    let mut all = vec!["worktree", "add"];
+    all.extend_from_slice(args);
+    git_with(Git::Change, repo, &added_in_english(), &all).await
+}
+
+/// What an add is given beside its arguments: the messages' language fixed, which the environment kept for git leaves
+/// to the locale ([`crate::programs::kept`]).
+fn added_in_english() -> With {
+    With {
+        env: vec![("LC_ALL".to_string(), "C".to_string())],
+        ..With::default()
+    }
 }
 
 /// Takes away the worktree of the repository that is at this directory, as [`remove`] does, and prunes nothing but
 /// the name of one whose directories a command left unwritable, which it takes away itself. A directory that is the
 /// scratch of an unchecked local merge ([`local_merge::owned_scratch`]) is taken away as that is, with the checks it
-/// makes first.
+/// makes first. A worktree whose add did not end ([`unfinished`]) is locked, and is taken away as git asks it of a
+/// locked one, by the same listing.
 async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
     let repo = &project.repo;
     if local_merge::owned_scratch(project, place_dir) {
@@ -730,18 +836,25 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
             .await
             .map_err(|e| format!("{}: {e}", place_dir.display()))?;
         // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
-        let mut ours = false;
-        for named in registered(repo).await? {
-            ours |= match tokio::fs::canonicalize(&named).await {
+        let (mut ours, mut cut) = (false, false);
+        for named in listed(repo).await? {
+            let here = match tokio::fs::canonicalize(&named.path).await {
                 Ok(there) => there == dir,
                 // A worktree git still names whose directory is gone is not the one that is here.
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
                 // Whether it is this one is not known, and taking it away or leaving it would be a guess.
-                Err(e) => return Err(format!("{}: {e}", named.display())),
+                Err(e) => return Err(format!("{}: {e}", named.path.display())),
             };
+            ours |= here;
+            cut |= here && named.unfinished();
         }
         if ours {
-            let removed = git(Git::Change, repo, &["worktree", "remove", "--force", &text(place_dir)]).await;
+            let place_dir = text(place_dir);
+            let forced: &[&str] = if cut { &["--force", "--force"] } else { &["--force"] };
+            let mut args = vec!["worktree", "remove"];
+            args.extend_from_slice(forced);
+            args.push(&place_dir);
+            let removed = git(Git::Change, repo, &args).await;
             if let Err(why) = removed {
                 // A command run in the worktree may leave a directory that does not let its owner take a file out of
                 // it, which git cannot take away, and git has taken away part of the worktree by then, so that it
@@ -864,13 +977,10 @@ pub(crate) async fn check_out(project: &Project, place: &Place, dir: PathBuf, co
 /// Makes a detached checkout after the caller has guarded the project's configuration.
 async fn spare_checkout(project: &Project, dir: PathBuf, commit: &str) -> Result<PathBuf, String> {
     take_away(project, &dir).await?;
+    // A checkout whose add a stopped engine cut is locked, and is refused even with `--force` once its directory is gone.
+    clear_unfinished(project, &dir).await?;
     // `--force`: the repository may name a checkout of this place whose directory a stopped engine's run lost.
-    git(
-        Git::Change,
-        &project.repo,
-        &["worktree", "add", "--detach", "--force", &text(&dir), commit],
-    )
-    .await?;
+    worktree_add(&project.repo, &["--detach", "--force", &text(&dir), commit]).await?;
     Ok(dir)
 }
 

@@ -587,8 +587,8 @@ mod tests {
         assert_eq!(head(&place), before);
     }
 
-    // How often a request for the lock files that lands a commit starts git: the look at the worktree, the checkout, the
-    // commit made there, the checkout taken away, and the update that puts the commit into the worktree. The update
+    // How often a request for the lock files that lands a commit starts git: the look at the worktree, the look for a
+    // checkout whose add was cut and the checkout, the commit made there, the checkout taken away, and the update that puts the commit into the worktree. The update
     // reads the configuration, the branch, the changes and the head again under the locks it holds, and Git checks out
     // the commit in a repository of its own, so it is the greater part. A request runs commands of seconds and starts
     // the update once.
@@ -604,7 +604,7 @@ mod tests {
         crate::git::tests::starts::made(
             &starts,
             &[
-                ("git read", 34),
+                ("git read", 35),
                 ("git change", 8),
                 ("declared", 1),
                 ("group stopper", 1),

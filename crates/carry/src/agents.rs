@@ -2673,6 +2673,11 @@ impl Inner {
         let checkout = |why| ForkFailed::before_start(why, ForkPreparation::WorktreeUnavailable);
         let standing = if fork.ended {
             git::configuration(&of.project(), &place).await.map_err(checkout)?;
+            // A worktree of an ended work whose checkout was cut is no worktree to run in: it is taken away, and a
+            // checkout is made in its place. The worktree of a work that goes on was made whole by its start.
+            git::clear_unfinished(&of.project(), &place.dir)
+                .await
+                .map_err(checkout)?;
             !place.dir.exists()
                 || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"])
                     .await
@@ -2694,12 +2699,7 @@ impl Inner {
                 .await
                 .map_err(checkout)?;
             let dir = place.dir.to_string_lossy().to_string();
-            let added = git::git(
-                Git::Change,
-                &of.project().repo,
-                &["worktree", "add", "--detach", &dir, &place.reference()],
-            )
-            .await;
+            let added = git::worktree_add(&of.project().repo, &["--detach", &dir, &place.reference()]).await;
             added.map_err(|why| {
                 checkout(format!(
                     "The work's worktree is gone, and its branch could not stand in: {why}"
@@ -6744,6 +6744,22 @@ mod tests {
         );
         agents.inner.fork(&ended).await.expect("asked in what was left");
         assert!(!place.dir.exists());
+        // The work's worktree whose checkout was cut, locked as one being added and missing a file, is no worktree to
+        // run in: the fork is asked in a checkout made for it, which is taken away after.
+        git::tests::run(&repo.project.repo, &["worktree", "add", &dir, &place.branch]);
+        std::fs::remove_file(place.dir.join("greeting.txt")).expect("a file the cut checkout did not write");
+        let admin = repo
+            .project
+            .repo
+            .join(".git/worktrees")
+            .join(place.dir.file_name().expect("a name"));
+        std::fs::write(admin.join("locked"), "initializing").expect("the lock is written");
+        agents.inner.fork(&ended).await.expect("asked in a checkout made again");
+        let listed = std::fs::read_to_string(data.join("listed")).expect("what it held");
+        assert!(listed.lines().any(|f| f == "greeting.txt"), "{listed}");
+        assert!(!place.dir.exists());
+        let worktrees = git::tests::run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+        assert_eq!(worktrees.lines().filter(|l| l.starts_with("worktree ")).count(), 1);
     }
 
     /// A call of the model's, as the stand-in program's stream says it of the fork's first message and of its question.

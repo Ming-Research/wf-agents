@@ -30,7 +30,8 @@ async fn a_read_of_the_branches_on_github() {
     made(&starts, &[("git read", 1), ("git remote", 1)]);
 }
 
-/// The start of a new work, from main's head on GitHub, whose read also looks at the local main branch.
+/// The start of a new work, from main's head on GitHub, whose read also looks at the local main branch, and which looks
+/// in git's listing of the worktrees for one whose add was cut before it makes the work's.
 #[tokio::test]
 async fn the_start_of_a_new_work_on_github() {
     let hub = Hub::new();
@@ -41,7 +42,7 @@ async fn the_start_of_a_new_work_on_github() {
     )
     .await;
     started.expect("the work starts");
-    made(&starts, &[("git read", 5), ("git change", 2), ("git remote", 1)]);
+    made(&starts, &[("git read", 6), ("git change", 2), ("git remote", 1)]);
 }
 
 /// What the check asks the host before it judges: who made the commits the work's head brings, the repository's
