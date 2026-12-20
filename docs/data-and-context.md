@@ -204,6 +204,18 @@ new session lacks it.
     version's number among the datum's, the number a round is told it by, and is given it in the next round as a
     datum given as its latest is filled (decision a-cell-reads-its-datas-versions-by-version).
 
+    The engineer and architect flows use `item_text` to read stored block contents of an item. An item number lists its
+    readable blocks, a version list gives each readable version's number and provenance, and a text request reads the
+    latest readable version or a named version. The flow at the time of a write determines whether the version is
+    readable. The tool omits old cell dialogues and versions written before the work has a retained flow version.
+    Reopening a work makes later writes readable where the installed flow allows them. Version numbers keep their
+    original positions within the block, so the list may skip numbers.
+
+    The block directory pages over an index of readable versions, checking at most 32 entries and one lookahead per
+    request. Directory continuations name only readable blocks, and text continuations keep the version they started
+    from. A fence preserves the end of the text when a tool result is trimmed on its way to the next round. A reply
+    takes at most 49,152 bytes.
+
     A version, and what changed in it, is filled whole only as far as a bound in the flow's words allows
     (`agents/message/given.toml`). One longer is filled as its beginning and its end, with the lines and bytes left out
     said where they were and, after it, that the tool `version` gives it whole: so that no one version makes a message
@@ -218,7 +230,7 @@ new session lacks it.
     first that would pass it and every older one is given under its own heading as one sentence. A result whose tool
     keeps its results, as a run of the tests or a fork, or whose call read the project's host, is written whole to a
     file for the round, and its sentence says how many bytes its whole is and which file holds it. A result of a tool
-    that keeps none (`look`, `query`, `version`), which is worked out again when asked again, is written to no file
+    that keeps none (`item_text`, `look`, `query`, `version`), which is worked out again when asked again, is written to no file
     unless it is cut, and its sentence says to ask for it again. A result left out counts as given: the session holds
     it, and a later round of it is not given it again.
 

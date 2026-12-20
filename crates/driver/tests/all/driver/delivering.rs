@@ -48,7 +48,7 @@ pub(super) fn engineer() -> Compiled {
         ]),
         // The tools the flow names for its agent cells, the fields of a return its data are written through, and the
         // place the engine fills with what changed of the tree.
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the engineer's flow compiles")

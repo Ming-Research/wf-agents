@@ -327,7 +327,16 @@ pub fn compiled_as(name: &str, source: &flow::Source) -> Compiled {
             "adopt",
             "place",
         ]),
-        tools: names(&["act", "fork", "look", "query", "run_tests", "version", "conversation"]),
+        tools: names(&[
+            "act",
+            "fork",
+            "item_text",
+            "look",
+            "query",
+            "run_tests",
+            "version",
+            "conversation",
+        ]),
         system: flow::system::reserved(beside()).into_iter().collect(),
         ..Default::default()
     };

@@ -1366,7 +1366,7 @@ fn architect_flow(path: &Path, old: bool, slice: Option<usize>) -> flow::Compile
             "words",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version", "conversation"]),
+        tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
         texts: driver::texts(),
         ..Default::default()
     };

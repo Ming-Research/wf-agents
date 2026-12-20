@@ -1367,6 +1367,8 @@ pub struct Carriers {
     pub fork_tool: Option<flow::agents::Tool>,
     /// A call of this tool stays on the loop so the send and its result commit together.
     pub conversation_tool: Option<flow::agents::Tool>,
+    /// The bounded item text reader uses the records held by the loop.
+    pub item_text_tool: Option<flow::agents::Tool>,
     /// What works out the views of the tool [`LOOK`], which the loop answers a call of with. With none, a call of it is
     /// given to the tools like any other, which have no such tool.
     pub views: Option<Arc<dyn Views>>,
@@ -2173,6 +2175,7 @@ mod tests {
             tests_tool: None,
             fork_tool: None,
             conversation_tool: None,
+            item_text_tool: None,
             views: None,
             acting: None,
         }

@@ -60,8 +60,8 @@ pub use view::{
     CellView, InputView, OpenRun, PagedVersion, Seen, VersionPage, VersionView, View, Writer, first_version_number,
     latest_by_cell, latest_holding, latest_ruled, latest_version, latest_written, ruled_versions,
     ruled_versions_of_blocks, run_versions, runs_on, seen_by, version_at_place, version_count, version_from_end,
-    version_number, version_page, version_places, version_view, versions, versions_from, versions_of_blocks, view,
-    view_in, written_version,
+    version_number, version_page, version_places, version_view, version_writer, versions, versions_from,
+    versions_of_blocks, view, view_in, written_version,
 };
 pub use walk::{
     Abandoning, CompletionInvalidated, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies,

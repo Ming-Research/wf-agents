@@ -59,7 +59,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "check_completion",
             "complete_unchanged",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(source, &has).expect("the flow compiles")
@@ -404,7 +404,10 @@ fn how_you_return_holds_each_fields_and_each_flow_tools_words() {
         assert!(told.contains(field.words.trim_end()), "{name}:\n{told}");
     }
     let tools = flow::form::tools(&flow);
-    assert_eq!(tools, ["fork", "query", "run_tests", "version", "conversation"]);
+    assert_eq!(
+        tools,
+        ["fork", "query", "run_tests", "version", "conversation", "item_text"]
+    );
     for name in tools {
         assert!(told.contains(agents.tools[name].words.trim_end()), "{name}:\n{told}");
     }
@@ -437,11 +440,13 @@ fn the_system_prompt_says_how_many_requests_each_tool_takes_per_return() {
     let heading = "## What you may ask the engine for";
     let (_, tools) = prompt.split_once(heading).expect("the tool instructions are sent");
     let expected = format!(
-        "Maximum requests per return: `fork` 6, `query` {}, `run_tests` {}, `version` {}, `conversation` {}.",
+        "Maximum requests per return: `fork` 6, `query` {}, `run_tests` {}, `version` {}, `conversation` {}, \
+         `item_text` {}.",
         agents.tools["query"].requests,
         agents.tools["run_tests"].requests,
         agents.tools["version"].requests,
         agents.tools["conversation"].requests,
+        agents.tools["item_text"].requests,
     );
     assert!(
         tools.lines().any(|line| line == expected),
@@ -470,7 +475,7 @@ fn architect() -> Compiled {
             "conversation",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version", "conversation"]),
+        tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the architect's flow compiles")
@@ -492,12 +497,14 @@ fn the_architects_prompt_says_each_tools_limit_and_gives_look_as_one_request_of_
     let (_, tools) = prompt.split_once(heading).expect("the tool instructions are sent");
     let introduction = format!(
         "\n\nEach `tools` field lists its tool's requests. Requests run together. The cell resumes with their results.\n\
-         Maximum requests per return: `look` {}, `act` {}, `query` {}, `version` {}, `conversation` {}.\n\n",
+         Maximum requests per return: `look` {}, `act` {}, `query` {}, `version` {}, `conversation` {}, \
+         `item_text` {}.\n\n",
         agents.tools["look"].requests,
         agents.tools["act"].requests,
         agents.tools["query"].requests,
         agents.tools["version"].requests,
         agents.tools["conversation"].requests,
+        agents.tools["item_text"].requests,
     );
     assert!(tools.starts_with(&introduction), "{tools}");
     let opening = "`look`: reads current item views. One request holds at most ten views. For example,";

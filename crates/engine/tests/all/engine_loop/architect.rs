@@ -55,7 +55,7 @@ fn compiled(source: &flow::Source) -> Result<Compiled, Vec<flow::Fault>> {
             "conversation",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version", "conversation"]),
+        tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
         ..Default::default()
     };
     compile(source, &has)

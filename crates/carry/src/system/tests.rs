@@ -76,7 +76,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "check_completion",
             "complete_unchanged",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(source, &has).expect("the flow compiles")

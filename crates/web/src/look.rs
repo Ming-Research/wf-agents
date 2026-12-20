@@ -29,6 +29,7 @@ use std::sync::Arc;
 use driver::{AtOnce, Driver, Kept, OwnerWaitStatus, UncheckedWait};
 use flow::agents::{Tool, ViewBounds, fill};
 use serde_json::{Map, Value};
+use service::item_text::cut_at;
 use service::{AccountProgram, HostRead};
 use store::{ItemNumber, WorkNumber};
 use work::{Actor, Time};
@@ -622,22 +623,6 @@ fn fit(head: &str, lines: &[String], room: usize, left: impl Fn(usize) -> String
         out.push('\n');
     }
     out
-}
-
-/// Where a text of at most `room` bytes cut from `text` ends: at the last line's end within the room, where that keeps
-/// at least half of it, and otherwise at the last whole character within it.
-fn cut_at(text: &str, room: usize) -> usize {
-    if text.len() <= room {
-        return text.len();
-    }
-    let mut at = room;
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    match text[..at].rfind('\n') {
-        Some(line) if line + 1 >= at / 2 => line + 1,
-        _ => at,
-    }
 }
 
 /// Lines given whole where they fit in `room` bytes, and else as many as fit before a line that says how many are left:

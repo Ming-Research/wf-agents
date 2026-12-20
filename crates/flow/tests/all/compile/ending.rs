@@ -104,7 +104,7 @@ fn engineer() -> flow::Compiled {
                 "check_completion",
                 "complete_unchanged",
             ]),
-            tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+            tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
             ..Default::default()
         },
     )
@@ -127,7 +127,7 @@ fn the_engineer_flow_can_end_an_accepted_work_without_merging() {
 // cell. None of the three stands at a root. Fails where any of them would end at another cell, or at none.
 #[test]
 fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_before() {
-    let tools = names(&["fork", "query", "run_tests", "version", "conversation"]);
+    let tools = names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]);
     let engineer = engineer();
     let study = repository(
         "study",
@@ -216,7 +216,7 @@ pub(super) fn architect() -> flow::Compiled {
                 "conversation",
             ]),
             acts: names(&["place", "adopt"]),
-            tools: names(&["act", "look", "query", "version", "conversation"]),
+            tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
             ..Default::default()
         },
     )

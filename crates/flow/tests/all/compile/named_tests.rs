@@ -678,7 +678,7 @@ fn the_architects_test_of_an_answer_gives_the_words_the_engine_asks_follow_in() 
             "conversation",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version", "conversation"]),
+        tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
         ..Default::default()
     };
     let architect = flow::compile(&source, &has).unwrap_or_else(|faults| {

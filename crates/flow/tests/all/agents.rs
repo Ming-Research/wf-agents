@@ -347,16 +347,16 @@ fn a_project_declares_its_files_settings_protection_and_heavy_commands_in_its_ow
 }
 
 // A tool says in its own file whether the engine keeps its results, so that the engine names no tool: the reads of the
-// engine's own records, `look`, `conversation`, `query` and `version`, say they are not kept; `run_tests` and `fork`,
-// which bring in what the store does not hold, say nothing and keep theirs; and a file with `kept = false` taken out
-// keeps them too.
+// engine's own records, `look`, `item_text`, `conversation`, `query` and `version`, say they are not kept; `run_tests`
+// and `fork`, which bring in what the store does not hold, say nothing and keep theirs; and a file with `kept = false`
+// taken out keeps them too.
 // Fails where the engine keeps or drops a tool's results by its name, where a file that says nothing drops them, or
 // where the views of `look`, worked out from the records at the moment they are asked for, are kept as a copy of them.
 #[test]
 fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_keeps_them() {
     let read = read_beside();
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
-    assert_eq!(not_kept, ["conversation", "look", "query", "version"]);
+    assert_eq!(not_kept, ["conversation", "item_text", "look", "query", "version"]);
     assert!(read.tools["run_tests"].kept && read.tools["fork"].kept);
     let dir = copy("results-kept");
     change(&dir, "agents/tools/query.toml", "kept = false\n", "");
@@ -364,27 +364,27 @@ fn a_tool_s_file_says_whether_its_results_are_kept_and_one_that_says_nothing_kee
     fs::remove_dir_all(&dir).unwrap();
     assert!(read.tools["query"].kept);
     let not_kept: Vec<String> = read.results_not_kept().into_iter().collect();
-    assert_eq!(not_kept, ["conversation", "look", "version"]);
+    assert_eq!(not_kept, ["conversation", "item_text", "look", "version"]);
 }
 
 // A tool says in its own file whether a request of it that its cell had not asked in its row of calls is progress toward
-// the limit of calls, so that the engine names no tool: the reads of the engine's records and views, `query`, `version`
-// and `look`, and `act`, say so; `run_tests` and `fork`, whose same request can bring something new on new code or cost
-// each time, say nothing and are not. A file that says nothing is not, and one that says it in other than a yes or a no
-// is refused. Fails where the engine counts a request new by a tool's name, where a file that says nothing is progress,
-// or where a value that is no boolean is taken.
+// the limit of calls, so that the engine names no tool: the reads of the engine's records and views, `query`, `version`,
+// `look` and `item_text`, and `act`, say so; `run_tests` and `fork`, whose same request can bring something new on new
+// code or cost each time, say nothing and are not. A file that says nothing is not, and one that says it in other than
+// a yes or a no is refused. Fails where the engine counts a request new by a tool's name, where a file that says
+// nothing is progress, or where a value that is no boolean is taken.
 #[test]
 fn a_tool_s_file_says_whether_a_new_request_of_it_is_progress_and_one_that_says_nothing_is_not() {
     let read = read_beside();
     let progress: Vec<String> = read.progress_tools().into_iter().collect();
-    assert_eq!(progress, ["act", "look", "query", "version"]);
+    assert_eq!(progress, ["act", "item_text", "look", "query", "version"]);
     assert!(!read.tools["run_tests"].new_request_is_progress && !read.tools["fork"].new_request_is_progress);
     let dir = copy("progress-tools");
     change(&dir, "agents/tools/query.toml", "new_request_is_progress = true\n", "");
     let read = agents::read(&dir).unwrap();
     assert!(!read.tools["query"].new_request_is_progress);
     let progress: Vec<String> = read.progress_tools().into_iter().collect();
-    assert_eq!(progress, ["act", "look", "version"]);
+    assert_eq!(progress, ["act", "item_text", "look", "version"]);
     change(
         &dir,
         "agents/tools/look.toml",
@@ -422,18 +422,22 @@ fn a_compaction_mentions_only_the_tools_this_round_can_ask_for() {
     let version = "`tools.version` gets text by block and version number.";
     let conversation = "Read your item's messages with `conversation` and `before` zero. A line sends with `to` and \
                         `text`.";
+    let item_text = "`item_text` lists and reads other items' block versions. Follow the continuation in its result.";
     assert_eq!(read.after_compaction(&[]), "");
     assert_eq!(read.after_compaction(&["look".into()]), "");
     assert_eq!(read.after_compaction(&["query".into()]), query);
     assert_eq!(read.after_compaction(&["version".into()]), version);
-    for name in ["engineer", "study", "architect"] {
+    // The study flow is not given `item_text`, so its reminder names none.
+    for (name, reads_items) in [("engineer", true), ("study", false), ("architect", true)] {
         let source = fs::read_to_string(root.join(name).join("flow.toml")).unwrap();
         let flow: flow::source::FlowFile = toml::from_str(&source).unwrap();
-        assert_eq!(
-            read.after_compaction(&flow.tools),
-            format!("{query} {version} {conversation}"),
-            "{name}"
-        );
+        let reminder = format!("{query} {version} {conversation}");
+        let expected = if reads_items {
+            format!("{reminder} {item_text}")
+        } else {
+            reminder
+        };
+        assert_eq!(read.after_compaction(&flow.tools), expected, "{name}");
     }
 }
 

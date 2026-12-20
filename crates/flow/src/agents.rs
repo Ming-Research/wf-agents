@@ -64,6 +64,31 @@ pub const YOUR_LINE_FILE: &str = "your_line.toml";
 /// A tool not named here has none.
 pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
     (
+        "item_text",
+        &[
+            "invalid",
+            "unavailable",
+            "blocks",
+            "block",
+            "versions",
+            "version",
+            "body",
+            "slice",
+            "next",
+            "none",
+            "no_block",
+            "no_text",
+            "invalid_offset",
+            "too_large",
+            "owner",
+            "session",
+            "architect",
+            "engine",
+            "run",
+            "unknown",
+        ],
+    ),
+    (
         "conversation",
         &[
             "refused",

@@ -4052,7 +4052,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -4237,7 +4238,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -4414,7 +4416,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -4600,7 +4603,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -4791,7 +4795,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -4954,7 +4959,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -5102,7 +5108,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -5308,7 +5315,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -5527,7 +5535,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -5804,7 +5813,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -6183,7 +6193,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -6439,7 +6450,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -6634,7 +6646,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -6826,7 +6839,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -6933,7 +6947,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -7013,7 +7028,8 @@
           "query",
           "run_tests",
           "version",
-          "conversation"
+          "conversation",
+          "item_text"
         ],
         "watches": [
           {
@@ -7774,7 +7790,8 @@
       "query",
       "run_tests",
       "version",
-      "conversation"
+      "conversation",
+      "item_text"
     ]
   },
   "state": "compiled"

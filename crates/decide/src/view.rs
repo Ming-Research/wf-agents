@@ -807,6 +807,16 @@ pub fn version_view(records: &Records, block: &BlockId, at: Seq) -> Option<Versi
     view
 }
 
+/// Who wrote a block's version at this place, without reading its meaning or its content.
+pub fn version_writer(records: &Records, block: &BlockId, at: Seq) -> Option<Writer> {
+    records.with_index(|index, _, _| {
+        let indexed = Indexed::new(records, index);
+        let versions = indexed.block(block)?;
+        let position = indexed.first_at(versions, at, versions.count())?;
+        Some(writer(&indexed.raw(versions, position)))
+    })
+}
+
 /// The version of the block at this position among its versions, with the meaning it has, for whoever shows it; `ruled`
 /// says whether it is a judge's point the owner ruled on.
 fn view_of<'a>(

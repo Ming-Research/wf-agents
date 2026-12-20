@@ -21,8 +21,9 @@
 //!   `work`, module `talk`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::{Excluded, Unbounded};
 
-use decide::{BlockId, CellId, Heard, Records, Seq};
+use decide::{BlockId, CellId, Heard, Records, Seq, SharedVec};
 use flow::CardEntry;
 use work::Work;
 
@@ -429,6 +430,8 @@ pub struct Words {
     /// what was put in to it before.
     unstarted: BTreeSet<decide::RunId>,
     blocks: BTreeMap<BlockId, Said>,
+    /// The versions of each block that the flow at the write identifies as ordinary stored text.
+    readable: BTreeMap<BlockId, SharedVec<Seq>>,
 }
 
 /// What a keeping of a work's words was read by: the tally's key, and what the outlines declare of each words block.
@@ -447,6 +450,8 @@ struct Declared {
     cells: BTreeSet<CellId>,
     reply: Option<String>,
     owners: bool,
+    /// Flow assignments whose outline puts this block in a cell's conversation.
+    conversation_from: BTreeSet<Seq>,
 }
 
 /// What is kept of one words block of a work.
@@ -522,6 +527,18 @@ impl Words {
         self.blocks.get(block)
     }
 
+    /// Blocks with readable text and their version places, starting after the given block.
+    pub fn readable_blocks(&self, after: Option<&BlockId>) -> impl Iterator<Item = (&BlockId, &SharedVec<Seq>)> {
+        // default: a directory with no cursor starts at the first block.
+        let from = after.map_or(Unbounded, Excluded);
+        self.readable.range((from, Unbounded))
+    }
+
+    /// The places of the block's accessible stored versions, in write order.
+    pub fn readable_versions(&self, block: &BlockId) -> Option<&SharedVec<Seq>> {
+        self.readable.get(block)
+    }
+
     /// The words of the work kept, read whole, its tally read by `by`: what one caught up from nothing holds.
     pub fn whole(kept: &Kept<'_>, by: (Option<&str>, usize)) -> Words {
         let mut words = Words::default();
@@ -595,8 +612,7 @@ impl Words {
             }
             latest = latest.max(Some(at));
         }
-        // The writes of the words blocks, a person's or the outside's and a run's, in the order of their places, a
-        // person's or the outside's first at one place.
+        // Writes in the order of their places, a person's or the outside's first at one place.
         let mut writes: Vec<(Seq, WordsWrite)> = Vec::new();
         for (k, w) in written.iter().enumerate() {
             if kept.from(&w.block) == Some(flow::CONVERSATION)
@@ -604,19 +620,34 @@ impl Words {
             {
                 self.carried.insert(original, (w.block.clone(), w.at));
             }
-            if key.declared.contains_key(&w.block) {
-                writes.push((w.at, WordsWrite::Written(k)));
-            }
+            writes.push((w.at, WordsWrite::Written(k)));
         }
         for (k, f) in finished.iter().enumerate() {
-            for (j, w) in f.writes.iter().enumerate() {
-                if key.declared.contains_key(&w.block) {
-                    writes.push((f.at, WordsWrite::Run(k, j)));
-                }
+            for j in 0..f.writes.len() {
+                writes.push((f.at, WordsWrite::Run(k, j)));
             }
         }
         writes.sort();
         for (at, write) in writes {
+            let block = match write {
+                WordsWrite::Written(k) => &written[k].block,
+                WordsWrite::Run(k, j) => &finished[k].writes[j].block,
+            };
+            let assignment = work.flows.partition_point(|flow| flow.at < at).checked_sub(1);
+            if let Some(flow) = assignment.and_then(|index| work.flows.get(index))
+                && flow.version.is_some()
+                && kept.on.outline().is_some()
+                && key
+                    .declared
+                    .get(block)
+                    .is_none_or(|declared| !declared.conversation_from.contains(&flow.at))
+                && work.contents.contains_key(&(block.clone(), at))
+            {
+                let readable = self.readable.entry(block.clone()).or_default();
+                if readable.last() != Some(&at) {
+                    readable.push(at);
+                }
+            }
             match write {
                 WordsWrite::Written(k) => {
                     let w = &written[k];
@@ -875,7 +906,9 @@ enum WordsWrite {
 fn declared(kept: &Kept<'_>) -> BTreeMap<BlockId, Declared> {
     let mut out: BTreeMap<BlockId, Declared> = BTreeMap::new();
     let Some(now) = kept.on.outline() else { return out };
+    let mut assignments = kept.work.flows.back().filter(|flow| flow.version.is_some());
     for outline in std::iter::once(now).chain(kept.passed.iter().rev().map(|o| &**o)) {
+        let assignment = assignments.next();
         let reading = flow::reading(now, outline.earlier_ids.len());
         for cell in &outline.cells {
             let Some(words) = &cell.words else { continue };
@@ -884,7 +917,11 @@ fn declared(kept: &Kept<'_>) -> BTreeMap<BlockId, Declared> {
                 cells: BTreeSet::new(),
                 reply: None,
                 owners: false,
+                conversation_from: BTreeSet::new(),
             });
+            if let Some(flow) = assignment {
+                declared.conversation_from.insert(flow.at);
+            }
             declared.owners |= outline
                 .from
                 .get(&words.block)

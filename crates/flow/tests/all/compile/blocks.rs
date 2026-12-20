@@ -568,7 +568,7 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
             "check_completion",
             "complete_unchanged",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has).expect("the engineer's flow compiles");
@@ -661,7 +661,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "check_completion",
             "complete_unchanged",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has).expect("the engineer's flow compiles");
@@ -714,7 +714,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "check_completion",
             "complete_unchanged",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     let compiled = flow::compile(&source, &has);

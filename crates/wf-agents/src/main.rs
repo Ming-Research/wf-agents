@@ -757,10 +757,19 @@ const ACTS: [&str; 13] = [
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's
 /// records, `run_tests`, which runs named tests and checks, or all of them, where the host checks the work, `version`,
 /// which gives a version of a datum the cell is given, `fork`, which asks a fork of a round of a work a
-/// question, `look`, which gives views of the items as the engine works them out, `conversation`, which reads and sends item messages,
-/// and `act`, which changes a project's items by a batch of acts. A cell may name them; the system prompt of its line tells of those its flow names, with
-/// their words beside the flows (`agents/tools/`), and the form of the return holds them.
-const TOOLS: [&str; 7] = ["act", "fork", "look", "conversation", "query", "run_tests", "version"];
+/// question, `look`, which gives views of items, `item_text`, which reads an item's numbered block versions, and
+/// `conversation`, which reads and sends item messages. `act` changes a project's items by a batch of acts. An agent
+/// receives the tool forms and words its flow names (`agents/tools/`).
+const TOOLS: [&str; 8] = [
+    "act",
+    "fork",
+    "look",
+    "conversation",
+    "query",
+    "run_tests",
+    "version",
+    service::item_text::NAME,
+];
 
 /// The agents' programs the engine may run its rounds with, by their names: Claude's command line, which is also the
 /// program of every record kept before the records named a program, and Codex's command line.

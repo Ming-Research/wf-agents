@@ -116,18 +116,29 @@ fn a_run_that_hands_something_in_gets_no_evidence() {
 
 #[test]
 fn a_cell_asking_a_new_request_in_each_run_is_not_stopped_and_one_asking_the_same_one_is() {
-    let (mut w, mut write, _) = requested();
+    assert_new_requests_break_the_streak("query", |n| format!(r#"{{"sql": "select {n}"}}"#));
+}
+
+#[test]
+fn new_item_text_pages_break_the_streak_and_repeating_a_page_reaches_the_limit() {
+    assert_new_requests_break_the_streak("item_text", |n| {
+        format!(r#"{{"item":7,"block":"conclusion","version":4,"from":{n}}}"#)
+    });
+}
+
+fn assert_new_requests_break_the_streak(tool: &str, request: impl Fn(u64) -> String) {
+    let (mut w, mut write, _) = W::requested();
+    w.flow.progress_tools = repo_flows::beside().progress_tools();
     // More runs than the flow's three that only ask, each asking something new.
     for n in 0..6 {
-        let sql = format!(r#"{{"sql": "select {n}"}}"#);
-        let calls = halts_of(&w.returns(write, Came::asks(vec![asking("query", &sql)])));
+        let calls = halts_of(&w.returns(write, Came::asks(vec![asking(tool, &request(n))])));
         write = answered(&mut w, &calls);
     }
     assert_eq!(new_requests(&w).len(), 6);
     // Then the same request, asked before, again and again: the third such run is past the limit of three.
     let mut runs = 0;
     loop {
-        let calls = halts_of(&w.returns(write, Came::asks(vec![asking("query", r#"{"sql": "select 0"}"#)])));
+        let calls = halts_of(&w.returns(write, Came::asks(vec![asking(tool, &request(0))])));
         runs += 1;
         let effects = w.done(calls[0]);
         if effects.is_empty() {

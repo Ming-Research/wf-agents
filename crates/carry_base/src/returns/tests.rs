@@ -367,7 +367,7 @@ fn architect() -> Compiled {
             "conversation",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version", "conversation"]),
+        tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).unwrap_or_else(|faults| {

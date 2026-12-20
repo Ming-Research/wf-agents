@@ -647,7 +647,7 @@ mod tests {
                         "landable",
                         "merge",
                     ]),
-                    tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+                    tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
                     ..Default::default()
                 },
             )

@@ -70,7 +70,7 @@ fn has() -> Has {
             "check_completion",
             "complete_unchanged",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     }
 }
@@ -382,7 +382,7 @@ fn an_unknown_key_in_the_tables_of_a_blocks_words_for_the_page_is_named_once() {
             "conversation",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version", "conversation"]),
+        tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the architect's flow compiles as it is");
@@ -635,6 +635,16 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/fork.toml: request.properties.run (0 lines name it)",
     "agents/tools/fork.toml: request.properties.work (0 lines name it)",
     "agents/tools/fork.toml: texts (0 lines name it)",
+    "agents/tools/item_text.toml: request (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties.after (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties.before (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties.block (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties.from (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties.item (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties.version (0 lines name it)",
+    "agents/tools/item_text.toml: request.properties.versions (0 lines name it)",
+    "agents/tools/item_text.toml: texts (0 lines name it)",
     "agents/tools/look.toml: request (0 lines name it)",
     "agents/tools/look.toml: request.items (0 lines name it)",
     "agents/tools/look.toml: request.items.properties (0 lines name it)",

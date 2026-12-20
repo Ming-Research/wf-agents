@@ -4717,7 +4717,7 @@ mod tests {
                 "check_completion",
                 "complete_unchanged",
             ]),
-            tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+            tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
             ..Default::default()
         };
         let source = flow::read(&root.join("engineer")).expect("the flow is read");

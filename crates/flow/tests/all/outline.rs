@@ -45,7 +45,7 @@ fn engineer() -> Compiled {
             "check_completion",
             "complete_unchanged",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()
     };

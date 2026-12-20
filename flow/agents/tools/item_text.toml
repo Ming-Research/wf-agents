@@ -1,0 +1,38 @@
+kept = false
+# Two replies of up to 49,152 bytes each fit the round's 100,000-byte result budget.
+requests = 2
+new_request_is_progress = true
+words = '''
+`item_text`: read an item's stored block text by number within the block, or list the available blocks and versions.
+  - `{"item":352}` lists blocks. Use `{"item":352,"block":"conclusion","versions":true}` for their version details.
+  - `{"item":352,"block":"conclusion","version":4}` reads that version. Omit `version` for the latest.
+  - Where a reply gives a continuation, copy its request to read the rest. Text continuations keep the same version.'''
+after_compaction = "`item_text` lists and reads other items' block versions. Follow the continuation in its result."
+
+[texts]
+invalid = "Ask for an item, its block's versions, or its block text. A text offset needs an exact version."
+unavailable = "Item {item} is unavailable."
+blocks = "Blocks of {item}"
+block = "- `{block}`, {count} versions"
+versions = "Versions of `{block}` of {item}"
+version = "- Version {version}, {size} bytes, by {by} at {at}"
+body = "`{block}` of {item}, version {version}, {size} bytes, by {by} at {at}"
+slice = "Text from byte {from}, {given} bytes:"
+next = "Continue with `{request}`."
+none = "No more entries."
+no_block = "{item} has no versions of that block."
+no_text = "No readable text for version {version} of this block."
+invalid_offset = "Use a nonnegative byte offset at a UTF-8 character boundary or at the end of the text."
+too_large = "The reply cannot fit within the item text limit."
+owner = "the owner"
+session = "session {name}"
+architect = "the architect of {project}"
+engine = "the engine"
+run = "{cell} run {run}"
+unknown = "unknown"
+
+[request]
+type = "object"
+properties = { item = { type = "integer" }, block = { type = "string" }, after = { type = "string" }, versions = { type = "boolean" }, before = { type = "integer" }, version = { type = "integer" }, from = { type = "integer" } }
+required = ["item"]
+additionalProperties = false

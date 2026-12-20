@@ -59,6 +59,7 @@ mod carriers;
 mod clock;
 mod conversation;
 mod fork_tool;
+pub mod item_text;
 mod levels;
 mod live;
 mod projects;
@@ -2825,6 +2826,15 @@ impl Service {
                 ..
             } if name == LOOK && self.carriers.views.is_some() => {
                 return Ok(self.views(now, (work, kept.item.project.as_deref()), *call, input));
+            }
+            Effect::Halt {
+                halt,
+                what: Halt::Asked(Ask::Tool { name, input }),
+                ..
+            } if name == item_text::NAME && self.carriers.item_text_tool.is_some() => {
+                let tool = self.carriers.item_text_tool.as_ref().expect("the tool is configured");
+                let result = item_text::answer(&self.driver, tool, input);
+                return Ok(Some(Event::Done { halt: *halt, result }));
             }
             Effect::Halt {
                 halt: call,

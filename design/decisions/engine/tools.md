@@ -115,7 +115,9 @@ The lot manifest input is one JSON object holding the versioned manifest and its
 - rejected: an agent proposed sending the original text and its digest in two inputs; the architect rejected it for the owner, because every workflow would have to declare both inputs and check that they arrive together.
 
 ### decision agents-read-the-records-by-one-query
-An agent reads the engine's records through `query`, a read-only SQL query asked for in its return, and its cell's data by `version`; the architect also reads through `look` what the engine works out.
+Agents read records with `query` and cell inputs with `version`; `item_text` reads an item's numbered block text and its directory, and the architect reads computed views with `look`.
+- replaced: Reading other items' text only through SQL in the engineer flow was on main; the architect changed it for the owner, because the review had to locate versions and split long texts by hand.
+- rejected: an agent proposed extending `version` to other items; the architect rejected it for the owner, because the tool for a cell's own inputs would also have to read other items.
 - rejected: an agent proposed that the engine give each round everything it might need from the records; the owner rejected it, because SQL is needed: an agent given a query, the store and a short description gets what it wants on the first try, while what the engine gives is a guess.
 - rejected: an agent proposed a few fixed commands for reading the records; the owner rejected it, because fixed commands grow with every question, and a query reads more easily than commands wrapped around it.
 - rejected: an agent proposed giving agents the item's data as files or commands; the owner rejected it, because the engine and the agents may be on different machines, and the way into the store is his to control.

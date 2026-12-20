@@ -38,6 +38,7 @@ tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sig
 web = { path = "../web" }
 
 [dev-dependencies]
+repo_flows = { path = "../repo_flows" }
 # The guard of names, whose checks are the crate's, given what the engine itself declares (`src/tests/names.rs`).
 repo_rules = { path = "../repo_rules" }
 # The tests of the engine as a program read the launches it kept from its store's file, and the test of the check

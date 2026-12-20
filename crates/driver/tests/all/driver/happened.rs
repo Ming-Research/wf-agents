@@ -359,7 +359,7 @@ fn compile_architect(source: &Source) -> flow::Compiled {
             "words",
         ]),
         acts: names(&["place", "adopt"]),
-        tools: names(&["act", "look", "query", "version", "conversation"]),
+        tools: names(&["act", "item_text", "look", "query", "version", "conversation"]),
         texts: driver::texts(),
         ..Default::default()
     };

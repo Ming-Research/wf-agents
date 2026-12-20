@@ -21,6 +21,7 @@ mod fork_streams;
 mod forms;
 mod going;
 mod head;
+mod item_text;
 mod left;
 mod levels;
 mod login;
@@ -364,6 +365,8 @@ fn refused_stream() -> String {
 /// Which flow a test runs on.
 #[derive(Clone, Copy)]
 pub enum On {
+    /// The trial flow with a review that can read item text.
+    ItemText,
     /// The trial flow, which has no start and no check: the test makes the work's place.
     Trial,
     /// The flow here, with a start, a check and a merge.
@@ -505,7 +508,7 @@ fn compiled(on: On) -> Compiled {
         return repo_flows::deliver();
     }
     let dir = match on {
-        On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit => {
+        On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit | On::ItemText => {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
         }
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
@@ -514,6 +517,10 @@ fn compiled(on: On) -> Compiled {
         On::Study => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/study"),
     };
     let mut source = flow::read(&dir).expect("the flow is read");
+    if let On::ItemText = on {
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        *review = format!("tools = [\"item_text\"]\n{review}");
+    }
     if let On::Looking = on {
         let order = "order = [\"start\", \"build\", \"check\", \"merge\"]";
         assert!(source.flow.contains(order), "the flow here has the order of its cells");
@@ -675,7 +682,7 @@ fn compiled(on: On) -> Compiled {
             "conclude",
             "place",
         ]),
-        tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
+        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
     flow::compile(&source, &has).expect("the flow compiles")
@@ -696,7 +703,7 @@ const READS_THE_MESSAGE: &str = r###"function has(phrase) { return index(raw, ph
 }
 END {
     heading = "# (Plan|Build|Review|Study|Understand the problem and the design tree)$"
-    first = ""; dealt = ""; why = 0; answered = "no"; titled = "no"
+    first = ""; dealt = ""; why = 0; answered = "no"; titled = "no"; next_byte = ""
     n = split(text, lines, "\n")
     for (i = 1; i <= n; i++) {
         l = lines[i]
@@ -711,6 +718,10 @@ END {
             if (name == "build_questions") answered = "yes"
         }
         if (l ~ /^- `title`/) titled = "yes"
+        if (l ~ /^Continue with `/ && match(l, /\\"from\\":[0-9]+/)) {
+            next_byte = substr(l, RSTART, RLENGTH)
+            sub(/^.*:/, "", next_byte)
+        }
     }
     print "first='" first "'"
     print "dealt='" dealt "'"
@@ -725,6 +736,7 @@ END {
     print "protects=" has("is a file the project protects")
     print "expects=" has("holds expected values of the project")
     print "no_entry=" has("names no entry of the design tree")
+    print "next_byte=" next_byte
 }
 "###;
 
@@ -1038,6 +1050,15 @@ case "$first" in
     Study)
         out='"conclusion":"What was found, and the items to make."' ;;
     Review)
+        if [ -f "$log/item-text-requests" ]; then
+            if [ -n "$next_byte" ]; then
+                read -r item < "$log/item-text-source"
+                calls="\"item_text\":[{{\"item\":$item,\"block\":\"request\",\"version\":1,\"from\":$next_byte}}]"
+            elif [ ! -f "$log/item-text-started" ]; then
+                read -r calls < "$log/item-text-requests"
+                : > "$log/item-text-started"
+            fi
+        fi
         if [ '{review_leaves}' = yes ]; then
             echo "$n" >> greeting.txt
         fi

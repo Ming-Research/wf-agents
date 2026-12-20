@@ -988,6 +988,7 @@ fn open(
             toml::from_str(include_str!("../../../../../flow/agents/tools/conversation.toml"))
                 .expect("the messages tool reads")
         }),
+        item_text_tool: None,
         views: forks.views.clone(),
         acting: forks.acting.clone(),
     };

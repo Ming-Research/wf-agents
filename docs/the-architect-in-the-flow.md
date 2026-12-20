@@ -149,7 +149,7 @@ sees on the chart (Article 7).
 **K1 Keep the items** (agent). Run by `happened`, `owner_waits`, `talks`, `architects`, `policy`, `answering` and the
 owner's answer not to follow a draft in P1's questions. It is given the policy,
 the notes and `main`, and, as every agent cell of the flow is, P1's questions; of the data that run it, it is given what
-it has not dealt with. It uses `look`, `act`, `query`, `version` and `conversation`. It writes `notes` and `policy_change`.
+it has not dealt with. It uses `look`, `act`, `query`, `version`, `conversation` and `item_text`. It writes `notes` and `policy_change`.
 What concerns an item it writes in that item's talk, to the owner or to a line of the item's work. It uses `ask_item`
 for choices that belong in an item's talk. The choice appears once among the owner's waits and the owner answers it in
 that talk. The answer gives K1 the question, the option chosen and what follows even after the question has moved off
@@ -210,7 +210,7 @@ due, or that a reference cannot currently be checked. Earlier send-backs keep wh
 Every cell's streak of calls without progress is also broken by a request new to the cell's row of calls. The row is the
 cell's runs in a row that dealt with nothing and asked for calls, up to the run whose return is being taken. As the
 engine takes that return it compares each request of a tool whose file says `new_request_is_progress` (`query`,
-`version`, `look`, `act`) with the requests asked in the row and earlier in the return: the same tool and the same JSON,
+`version`, `look`, `item_text`, `act`) with the requests asked in the row and earlier in the return: the same tool and the same JSON,
 whatever the order of its keys. If any is new, it keeps one `NewRequests` entry in the call evidence, before the run's
 finish, and the walk and the history of the limit read only that entry, so a flow of a later day does not judge past
 runs again. `run_tests` and `fork` are not such tools. A request the tool will refuse counts as new, since no result
@@ -383,9 +383,9 @@ before each new run.
 
 The architect deals with items all day, and `query` cannot give where a work stands, which the engine works out and
 does not store, nor read talks and remarks, which are hidden from agents; putting an item together by SQL takes several
-rounds and goes wrong, which is why `version` was added. So the architect has two tools of its own, asked for in the
-return like every tool (decision tools-are-asked-for-in-the-return), and `query` stays for what they do not cover. A
-view is made only for what the engine works out or what `query` cannot read, never for a plain read of the records.
+rounds and goes wrong. The architect uses `look` for views the engine works out and `act` for changes, both asked for
+in its return (decision tools-are-asked-for-in-the-return). It shares `item_text` with the engineer flow to find and read
+numbered block text. The earlier `look` text view uses the same block reader.
 
 - `look` only reads; `act` changes items, and each act is kept with the architect of the project, the round, and why.
 - Each tool's file says how many requests of it one return holds (`requests`): one of `act` and one of `look` by
@@ -395,14 +395,14 @@ view is made only for what the engine works out or what `query` cannot read, nev
   the line `Maximum requests per return:` of the tool introduction in its system prompt lists each tool's `requests`,
   and the opening of `look` shows a return of one request of two views, `{"tools":{"look":[[{"item":721},{"items":0}]]}}`,
   so that the number of requests and the number of views in one are not taken for each other.
-  The `look`, `query` and `version` requests of a return run after its batch of `act`, and see what it made. A `look`
+  The `look`, `item_text`, `query` and `version` requests of a return run after its batch of `act`, and see what it made. A `look`
   request holds at most ten views.
 - What `look` gives is worked out by the engine at that moment, by the same code as the page. What the engine does not
   know is said as not known, never as none or as normal.
 - Bounds are in bytes, as every tool's are; one return's views come to at most 96 KB, and a view past the total is not
   run and is named. A cut says how much is left and how to ask for it. A round is given its results whole within 100 KB,
   counted from the latest, which is always whole; each older one past it is given as one sentence (principle
-  what-grows-is-read-in-bounded-parts). A result of `look`, `query` or `version`, which is worked out again when asked
+  what-grows-is-read-in-bounded-parts). A result of `look`, `item_text`, `query` or `version`, which is worked out again when asked
   again, is written to no file, and its sentence says to ask for it again; the result of `act`, of a `look` that read the
   project's host and of any tool that keeps its results is written to a file for the round, which its sentence names.
   One exception stands until the engine keeps, with the work in the store, which calls read the host: after the engine
@@ -411,7 +411,7 @@ view is made only for what the engine works out or what `query` cannot read, nev
 - Each result begins with the moment it was worked out, and a time is written as a moment with how long ago it was.
 - Talks and remarks are given of the project's own items only; a search of another project reads titles and
   backgrounds.
-- The flow gives every agent cell the four tools, `look`, `act`, `query` and `version` (`tools` of its `flow.toml`): the
+- The flow gives every agent cell the same tools (`tools` of its `flow.toml`): the
   form of a return and the system prompt are the line's, the same on every call of a session (principle
   one-form-of-return-for-a-session), and every cell is given the same tools. L1's and P1's tasks ask only for `look`.
 
@@ -781,7 +781,7 @@ is given are in the data's table above; the page's are in part 2.
   bar of every item, a piece of its own.
 - Tool results: a tool's result is kept whole only where it brings in what the store does not hold (`run_tests`,
   `fork`), as decision a-tools-result-is-kept-whole-and-given-cut says. What the engine works out from its own records
-  is not kept again: the records keep what was asked and when. `query`, `version` and `look` say so in their files
+  is not kept again: the records keep what was asked and when. `query`, `version`, `look` and `item_text` say so in their files
   (`kept = false`). The engine holds such a text in memory only until the run given it has finished, so that the
   root's work does not grow in memory for as long as it lives; the page reads it from the message of the round it was
   given in. The result of `act` is kept: it says what its batch made, or every refusal, as they stood when the
