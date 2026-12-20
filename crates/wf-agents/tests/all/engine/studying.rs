@@ -68,6 +68,9 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
     };
     add("Study it", "study", None);
     add("Build on it", "engineer", Some("3"));
+    // Opening the dependent item also opens its study. Hold the zero-time study until the list has seen the wait.
+    // The extra CLI call sets the hold through the engine, which the script cannot do.
+    engine.says(&["hold", "3", "--why", "Read the wait before the study ends."]);
     engine.says(&["open", "5"]);
     // The item that depends on the study waits for it to have ended, not for the owner.
     let list = plain(&engine.says(&["list"]));
@@ -81,7 +84,7 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
 
     // Once the study ends, #5 is let on: it no longer waits for #3. Its own run to its merge goes as that of the
     // engineer's item of the test of a deliverable (`delivering`).
-    engine.says(&["open", "3"]);
+    engine.says(&["unhold", "3", "--why", "The list showed the wait."]);
     engine.until(&["list", "--all"], |line| {
         plain_line(line).starts_with("#5 (project script) \"Build on it\" at level 1, W5 on engineer, after #3: ")
             && !line.contains("for the items it depends on to merge")
