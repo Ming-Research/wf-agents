@@ -8,7 +8,8 @@ The page draws the Markdown that agents write with its own renderer and its own 
 - rejected: an agent proposed a Markdown library; the owner rejected it, because the page needs only a few forms, and nothing an agent writes may become markup the page did not intend.
 
 ### decision the-bar-starts-and-stops-every-project
-The bar has one Start and one Stop for every project, and says Running with the slots held of the slots, Running (part) where only some items are open, or Stopped.
+The bar starts and stops every project, shows slots held over total slots while running (or running in part), then items still finishing over total slots until Stopped at zero.
+- replaced: Saying Stopped as soon as all items closed was on main; the owner changed it, because rounds, checks and merges can still be running then.
 - replaced: Pause all and Start all, beside a count of the rounds under way and of the works paused together, was on main; the owner changed it, because the bar should hold little, and one Start and Stop with the slots held beside it is clearer.
 - rejected: an agent proposed a button in each item's window to run only that item or to stop it; the owner rejected it, because each window would gain a button seldom used, and the overseer opens a part on the owner's word.
 

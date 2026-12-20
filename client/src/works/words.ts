@@ -1380,7 +1380,7 @@ export function waitsItsTurn(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits
 }
 
 /// Whether a wait is for the result of a tool's call the engine carries out.
-const engineToolCall = (w: Waited): w is Extract<Waited, { kind: 'halt' }> & { what: { kind: 'tool' } } =>
+export const engineToolCall = (w: Waited): w is Extract<Waited, { kind: 'halt' }> & { what: { kind: 'tool' } } =>
   w.kind === 'halt' && w.who === null && w.what.kind === 'tool';
 
 /// What a work that waits for calls of tools waits for, the word of its state, in pieces: each tool by its name, and
@@ -3306,8 +3306,9 @@ export const ENGINE_BAR_WORDS = {
   scopeUnknown: 'Not known which items run',
   scopeUnknownTitle:
     'The engine does not say which items are open: it runs a version older than this page. Start and Stop come back once it says.',
-  stopped: 'Stopped',
-  stoppedTitle: 'No item is open, and no work begins a round. Start opens every project.',
+  finishing: (items: number, slots: number): string => `Stopping: ${items}/${slots}`,
+  stopped: (slots: number): string => `Stopped: 0/${slots}`,
+  stoppedTitle: 'Items still finishing / total slots across all projects. Each item counts once, including checks and merges. Start opens every project.',
   stoppingTitle: 'The engine is stopping. Rounds in progress finish and queued works can still merge into main.',
   start: 'Start',
   startTitle: "Opens every project: each item not on hold runs, in its project's order, as slots come free.",
