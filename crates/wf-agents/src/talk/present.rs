@@ -986,6 +986,7 @@ mod tests {
             made: 1,
             at: None,
             queued_for: None,
+            waiting_for_resume: false,
             machine: None,
             held,
         };
@@ -1019,6 +1020,7 @@ mod tests {
             made: 1,
             at: None,
             queued_for: None,
+            waiting_for_resume: false,
             machine: Some(web::works::MachineWait {
                 machine: "14900k".to_string(),
                 since: 1_700_000_000_000,
@@ -1075,6 +1077,7 @@ mod tests {
             made: 0,
             at: None,
             queued_for: None,
+            waiting_for_resume: false,
             machine: None,
             held: None,
         };

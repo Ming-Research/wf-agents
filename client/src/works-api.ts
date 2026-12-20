@@ -209,6 +209,8 @@ export type Waited =
       machine?: { machine: string; since: number; behind?: number | null } | null;
       /// Where the host could not carry the call out for now: the engine asks for it again once its wait is over.
       held?: HeldCall | null;
+      /// The next measurement slice needs the work to resume. The current slice has already ended.
+      waitingForResume?: boolean;
     }
   /// A precondition of the cell does not hold: the named test, the words shown for it, and each who can make it hold,
   /// by writing a block that keeps it from holding.

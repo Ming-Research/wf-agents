@@ -1072,6 +1072,9 @@ pub enum Waited {
         /// Where the call waits for its turn on a machine, the machine and since when.
         #[serde(default)]
         machine: Option<MachineWait>,
+        /// The next measurement slice waits for this work to resume. No slice is running.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waiting_for_resume: bool,
         /// Where the call is held because the host could not carry it out for now, until when the engine waits to
         /// ask for it again.
         #[serde(default)]
@@ -4666,6 +4669,7 @@ impl Now {
                                     at,
                                     queued_for,
                                     machine: call_waits_for_machine(held.as_ref(), said),
+                                    waiting_for_resume: matches!(said, Some(Along::WaitingForResume)),
                                     held,
                                 }
                             }
@@ -7766,6 +7770,7 @@ pub(crate) mod tests {
             made: 0,
             at: None,
             queued_for: None,
+            waiting_for_resume: false,
             machine: None,
             held: None,
         }
@@ -7847,6 +7852,7 @@ pub(crate) mod tests {
             made: 0,
             at: None,
             queued_for: None,
+            waiting_for_resume: false,
             machine: None,
             held: None,
         };
@@ -12382,6 +12388,7 @@ pub(crate) mod tests {
             made: 9,
             at,
             queued_for,
+            waiting_for_resume: false,
             machine: None,
             held: None,
         };
@@ -12437,6 +12444,7 @@ pub(crate) mod tests {
             made: 9,
             at: None,
             queued_for: None,
+            waiting_for_resume: false,
             machine: Some(wait),
             held: None,
         };

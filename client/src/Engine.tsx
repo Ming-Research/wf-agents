@@ -122,7 +122,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const finishing = open ? 0 : items.items.filter(({ work: { now } }) => {
     if (now.kind === 'round' || now.kind === 'next') return true;
     if (now.kind !== 'waits' && now.kind !== 'onHold') return false;
-    return now.on.some((w) => w.kind === 'turn' || engineToolCall(w));
+    return now.on.some((w) => w.kind === 'turn' || (engineToolCall(w) && !w.waitingForResume));
   }).length;
   const [dot, words, title] = stopping
     ? [

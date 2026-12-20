@@ -129,8 +129,12 @@ describe("the bar's engine part", () => {
     const answer: Now = { kind: 'waits', at: 'plan', on: [{ kind: 'answer', question: 'size' }] };
     expect(show(...Array<Now>(8).fill(round), check, merge, closed, answer)).toBe('Stopping: 10/16');
     expect(engine.querySelector('.engine-dot-pausing')).not.toBeNull();
-    expect(show(check, closed, answer)).toBe('Stopping: 1/16');
-    expect(show(closed, answer)).toBe('Stopped: 0/16');
+    const betweenSlices: Now = {
+      kind: 'waits', at: 'build',
+      on: [{ kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'run_tests', input: '{}' }, waitingForResume: true }],
+    };
+    expect(show(check, closed, answer, betweenSlices)).toBe('Stopping: 1/16');
+    expect(show(closed, answer, betweenSlices)).toBe('Stopped: 0/16');
     const grey = getComputedStyle(engine.querySelector('.engine-dot') as HTMLElement);
     expect(grey.backgroundColor).toBe(named('background-color', 'var(--muted)'));
   });
