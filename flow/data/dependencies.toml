@@ -1,9 +1,17 @@
-what = "Whether each dependency has ended: `ready` once each has ended or there is none, and `waiting` while one is still open."
+what = "Whether each dependency has ended: `ready` once each has ended or there is none, and `waiting` while one is still open. The text lists each dependency with its title and how it stands."
 values = ["waiting", "ready"]
 from = "dependencies"
 
+# What the engine writes with each value, then one line for each dependency, in the order the item names them. Filled in
+# a run: `{item}` the dependency's number, `{title}` its title as it stood when the block was written, `{state}` one of
+# the four words below. `item_untitled` is the line of a dependency whose title the engine does not hold.
 [writes]
 ready = "Every item this one depends on has ended."
-waiting = "The work waits for the items {items} to end."
-completed = "Completed without changes: {items}. Their work records hold the conclusions and evidence."
-between = ", "
+waiting = "The work waits until the items below that are open have ended."
+none = "It depends on no other item."
+item = "{item} \"{title}\": {state}"
+item_untitled = "{item}: {state}"
+state_merged = "merged"
+state_completed = "completed without changes; its work record holds the conclusion and evidence"
+state_cancelled = "cancelled"
+state_open = "open"

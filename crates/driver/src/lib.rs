@@ -225,6 +225,29 @@ pub const WAITING: &str = "waiting";
 pub const MERGED: &str = "merged";
 /// The dependency block's affirmative value when every dependency has ended.
 pub const READY: &str = "ready";
+/// The texts the engine fills for a block of [`DEPENDENCIES`], besides the text of the value it writes: the first line
+/// where the item depends on none, a dependency's line with its title and without it, and a word for each way a
+/// dependency stands: merged, completed without changes, cancelled, or not ended.
+pub const DEPENDENCIES_WORDS: [&str; 8] = [
+    WAITING,
+    NONE,
+    ITEM,
+    ITEM_UNTITLED,
+    STATE_MERGED,
+    STATE_COMPLETED,
+    STATE_CANCELLED,
+    STATE_OPEN,
+];
+/// The first line of a [`DEPENDENCIES`] block of an item that depends on none.
+const NONE: &str = "none";
+/// The line of a [`DEPENDENCIES`] block for one dependency, with its title.
+const ITEM: &str = "item";
+/// The same, of a dependency whose title the driver does not hold.
+const ITEM_UNTITLED: &str = "item_untitled";
+const STATE_MERGED: &str = "state_merged";
+const STATE_COMPLETED: &str = "state_completed";
+const STATE_CANCELLED: &str = "state_cancelled";
+const STATE_OPEN: &str = "state_open";
 
 /// The source of the block the driver writes of whether the work's item runs: [`RUNNING_NOW`] while it is in the
 /// running scope and not on hold, [`ON_HOLD`] while it is on hold, [`OUT`] while it is outside the scope
@@ -276,7 +299,7 @@ pub const ANSWERING: &str = "answering";
 pub const ANSWERING_WORDS: [&str; 2] = ["on", "off"];
 
 /// The texts the engine fills for the blocks of each source it writes, which a block of that source gives in its
-/// `writes` (what [`flow::Has::texts`] holds): the `between` and the two values of [`DEPENDENCIES`], the three values
+/// `writes` (what [`flow::Has::texts`] holds): the words of [`DEPENDENCIES_WORDS`], the three values
 /// of [`RUNNING`], the `text` of [`START`], of [`MAIN`] and of [`engine::handed_in::HANDED_IN`], the `text` and
 /// `between` of [`lot::LOT`], the `on` and `off` of [`ANSWERING`], the words of [`SESSION`], the two values and
 /// `between` of [`engine::asked::ASKED`], the words of the datum of the tests' times and of the calls of `run_tests`
@@ -289,7 +312,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
     let sources: [(&str, Vec<String>); 18] = [
-        (DEPENDENCIES, keys(&[WAITING, BETWEEN])),
+        (DEPENDENCIES, keys(&DEPENDENCIES_WORDS)),
         (RUNNING, keys(&[RUNNING_NOW, ON_HOLD, OUT])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -7603,14 +7626,29 @@ impl Driver {
         self.waited_for(&held.item.depends_on)
     }
 
-    /// Of these items, each whose work has not ended: the one reading of what a block of
-    /// [`DEPENDENCIES`] waits for, which writes the block and says which items a work waits for. An item with no work
-    /// yet goes on.
+    /// Of these items, each whose work has not ended ([`Driver::dependencies`]), the same reading that writes a block of
+    /// [`DEPENDENCIES`]: the items a work waits for. An item with no work yet is waited for.
     fn waited_for(&self, depends_on: &[ItemNumber]) -> Vec<ItemNumber> {
-        (depends_on.iter().copied())
-            .filter(|on| {
-                let work = self.of_item.get(on).and_then(|work| self.works.get(work));
-                !work.is_some_and(|held| matches!(held.standing, Standing::Ended(_)))
+        open_items(&self.dependencies(depends_on))
+    }
+
+    /// Each of these items as the driver holds it, in the given order: its title and how its work has ended, none
+    /// while it has not, where it has one (a work at a fault has not ended, and an item with no work yet has no title
+    /// here). The one reading of how the items a work depends on stand, which the work's block of [`DEPENDENCIES`]
+    /// is written from and [`Driver::waited_for`] takes the items it waits for from.
+    fn dependencies(&self, depends_on: &[ItemNumber]) -> Vec<Dependency<'_>> {
+        depends_on
+            .iter()
+            .map(|&item| {
+                let held = self.of_item.get(&item).and_then(|number| self.works.get(number));
+                Dependency {
+                    item,
+                    title: held.map(|held| held.item.title.as_str()),
+                    ended: held.and_then(|held| match held.standing {
+                        Standing::Ended(end) => Some(end),
+                        Standing::Going | Standing::AtFault => None,
+                    }),
+                }
             })
             .collect()
     }
@@ -8171,21 +8209,35 @@ impl Driver {
     }
 
     /// The write of the flow's [`DEPENDENCIES`] block, for a work whose item depends on these items, that makes it
-    /// say whether they have all ended, and which it waits for, in the words its definition gives
-    /// (`writes`); none where the flow has no such block, or the block says so already.
+    /// say whether they have all ended and how each stands, in the words its definition gives (`writes`); none where
+    /// the flow has no such block, or the block says so already.
     fn block(&self, flow: &Compiled, depends_on: &[ItemNumber], work: &Work) -> Option<Event> {
-        let completed: Vec<_> = depends_on
-            .iter()
-            .copied()
-            .filter(|item| {
-                self.of_item
-                    .get(item)
-                    .and_then(|number| self.works.get(number))
-                    .is_some_and(|held| held.standing == Standing::Ended(End::Completed))
-            })
-            .collect();
-        block_waiting_for(flow, &self.waited_for(depends_on), &completed, work)
+        block_waiting_for(flow, &self.dependencies(depends_on), work)
     }
+}
+
+/// An item the work's item depends on, as the work's block of [`DEPENDENCIES`] says it: its number, its title where the
+/// driver holds the item (the title as it stands as the block is written), and how its work ended, none while it has
+/// not. Built by [`Driver::dependencies`], and for a batch's plan by the same reading of the items the plan holds.
+pub(crate) struct Dependency<'a> {
+    pub(crate) item: ItemNumber,
+    pub(crate) title: Option<&'a str>,
+    pub(crate) ended: Option<End>,
+}
+
+impl Dependency<'_> {
+    /// Whether its work has not ended: the work that depends on it waits for it.
+    pub(crate) fn is_open(&self) -> bool {
+        self.ended.is_none()
+    }
+}
+
+/// The items among these whose works have not ended, in their order: the items a work waits for.
+pub(crate) fn open_items(dependencies: &[Dependency<'_>]) -> Vec<ItemNumber> {
+    (dependencies.iter())
+        .filter(|dependency| dependency.is_open())
+        .map(|dependency| dependency.item)
+        .collect()
 }
 
 /// Whether the work goes on by itself: it has not ended, it goes on as a work whose item runs
@@ -8230,42 +8282,50 @@ fn completion_hold_input(flow: &Compiled, work: &Work, item: &Item) -> Option<Ev
     })
 }
 
-/// The write of the flow's [`DEPENDENCIES`] block, for a work that waits for these items, that makes it say whether it
-/// waits for any and for which ([`Driver::block`]), in the words its definition gives; none where the flow has no such
-/// block, or the block says so already.
-fn block_waiting_for(flow: &Compiled, waited: &[ItemNumber], completed: &[ItemNumber], work: &Work) -> Option<Event> {
+/// The write of the flow's [`DEPENDENCIES`] block, for a work whose item depends on these items, that makes it say
+/// whether any is still open and, in one line each, how every one stands ([`Driver::block`]), in the words its
+/// definition gives; none where the flow has no such block, or the block says so already. Its first line is the text of
+/// the value: `waiting` while one is open, otherwise `ready`, or `none` where the item depends on none.
+fn block_waiting_for(flow: &Compiled, dependencies: &[Dependency<'_>], work: &Work) -> Option<Event> {
     let (block, declared) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(DEPENDENCIES))?;
     let says = |name: &str| declared.writes.must(name);
-    let waited: Vec<String> = waited.iter().map(|on| on.to_string()).collect();
-    let (value, mut content) = if waited.is_empty() {
-        let ready = if declared.writes.get(READY).is_some() {
+    let open = dependencies.iter().any(Dependency::is_open);
+    let (value, first) = if open {
+        (WAITING, WAITING)
+    } else {
+        // default: a flow whose block offers no `ready` is one written before a work could complete without changes.
+        let value = if declared.writes.get(READY).is_some() {
             READY
         } else {
             MERGED
         };
-        (ready, says(ready).to_string())
-    } else {
-        (
-            WAITING,
-            fill(says(WAITING), &[("items", &waited.join(says(engine::BETWEEN)))]),
-        )
+        (value, if dependencies.is_empty() { NONE } else { value })
     };
-    if !completed.is_empty()
-        && let Some(words) = declared.writes.get("completed")
-    {
-        let items: Vec<_> = completed.iter().map(ToString::to_string).collect();
+    let mut content = says(first).to_string();
+    for dependency in dependencies {
+        let state = match dependency.ended {
+            None => STATE_OPEN,
+            Some(End::Merged | End::MergedOutside) => STATE_MERGED,
+            Some(End::Completed) => STATE_COMPLETED,
+            Some(End::Cancelled) => STATE_CANCELLED,
+        };
+        let item = dependency.item.to_string();
+        let line = match dependency.title {
+            Some(title) => fill(says(ITEM), &[("item", &item), ("title", title), ("state", says(state))]),
+            None => fill(says(ITEM_UNTITLED), &[("item", &item), ("state", says(state))]),
+        };
         content.push('\n');
-        content.push_str(&fill(words, &[("items", &items.join(says(engine::BETWEEN)))]));
+        content.push_str(&line);
     }
     let current = decide::latest_version(&work.records, block, None)
         .and_then(|at| decide::version_view(&work.records, block, at));
-    let says = current.as_ref().map(|version| {
+    let said = current.as_ref().map(|version| {
         (
             version.value.as_deref(),
             work.contents.get(&(block.clone(), version.at)).map(|c| &**c),
         )
     });
-    if says == Some((Some(value), Some(content.as_str()))) {
+    if said == Some((Some(value), Some(content.as_str()))) {
         return None;
     }
     Some(Event::Wrote {
@@ -9685,7 +9745,10 @@ mod tests {
                 (
                     "blocks/deps.toml",
                     "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n\
-                     writes = { merged = \"They merged.\", waiting = \"Waits for {items}.\", between = \", \" }\n",
+                     writes = { merged = \"They merged.\", waiting = \"Waits for the open ones.\", none = \"None.\", \
+                     item = '{item} \"{title}\": {state}', item_untitled = '{item}: {state}', \
+                     state_merged = \"merged\", state_completed = \"completed\", state_cancelled = \"cancelled\", \
+                     state_open = \"open\" }\n",
                 ),
                 ("blocks/text.toml", ""),
                 ("blocks/merged.toml", "shown = true\n"),

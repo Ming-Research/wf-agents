@@ -141,7 +141,9 @@ pub const DEPENDENCIES_BLOCK: (&str, &str) = (
     "blocks/deps.toml",
     "values = [\"waiting\", \"merged\"]\nfrom = \"dependencies\"\n\
      writes = { merged = \"Every item this one depends on has merged.\", \
-     waiting = \"Waits for the items {items} to merge.\", between = \", \" }\n",
+     waiting = \"Waits for the items below that are open.\", none = \"It depends on no item.\", \
+     item = '{item} \"{title}\": {state}', item_untitled = '{item}: {state}', state_merged = \"merged\", \
+     state_completed = \"completed without changes\", state_cancelled = \"cancelled\", state_open = \"open\" }\n",
 );
 
 /// The block the driver writes as the item of a work comes to run or stops running, which holds back the work's rounds
@@ -2704,7 +2706,7 @@ impl H {
                     );
                     let text = dependencies_text(kept.flow, kept.work).unwrap_or_default();
                     assert_eq!(
-                        named(text.lines().next().unwrap_or_default()),
+                        named(&text),
                         waited,
                         "the dependencies block of work {} does not say which items it waits for: {text}",
                         number.0
@@ -3721,11 +3723,13 @@ pub fn dependencies_text(flow: &Compiled, work: &Work) -> Option<String> {
     work.contents.get(&(block.clone(), at)).map(|c| c.to_string())
 }
 
-/// The items a dependencies block's text names, by their numbers.
+/// The items a dependencies block's text says are open, by their numbers: those of its lines after the first that end
+/// with the word `open`.
 pub fn named(text: &str) -> BTreeSet<String> {
-    (text.split(|c: char| !c.is_ascii_alphanumeric()))
-        .filter(|word| word.starts_with(|c: char| c.is_ascii_digit()))
-        .map(str::to_string)
+    (text.lines().skip(1))
+        .filter(|line| line.ends_with(": open"))
+        .filter_map(|line| line.strip_prefix('#'))
+        .map(|rest| rest.chars().take_while(char::is_ascii_digit).collect())
         .collect()
 }
 

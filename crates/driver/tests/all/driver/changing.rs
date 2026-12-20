@@ -977,7 +977,7 @@ fn an_item_reopened_is_waited_for_again_by_those_that_depend_on_it_and_have_not_
     let kept = h.d().work(wb).expect("the work is there");
     assert_eq!(
         dependencies_text(kept.flow, kept.work).as_deref(),
-        Some("Waits for the items #3 to merge.")
+        Some("Waits for the items below that are open.\n#3 \"a\": open")
     );
     assert_eq!(rounds(&h.let_on(wb)), [(wa, "draft".to_string(), 1)]);
     assert_eq!(h.decision(wb), waits_for_dependencies("draft"));

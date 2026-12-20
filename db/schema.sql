@@ -33,7 +33,9 @@ CREATE TABLE items (
     continues TEXT
 );
 
--- An item depends on another as it is added, one added before it, of its own project or another.
+-- An item depends on another as it is added, one added before it, of its own project or another. Only those it was added
+-- depending on are here: what it came to depend on or no longer depends on since is in `item_changes`, and what it
+-- depends on now is these rows with each such change made in turn.
 CREATE TABLE depends (
     item INTEGER NOT NULL REFERENCES items (number),
     on_item INTEGER NOT NULL REFERENCES items (number),

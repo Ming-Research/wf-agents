@@ -52,8 +52,8 @@ fn a_choice_that_is_no_verdict_is_reminded_of_where_its_cell_does_not_read_it() 
     let source = edit(
         engineer(),
         "cells/R1.toml",
-        "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\", \"deep_needed\"]",
-        "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\"]",
+        "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\", \"deep_needed\", \"dependencies\"]",
+        "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\", \"dependencies\"]",
     );
     let source = edit(source, "cells/R1.toml", "\ndeep_needed = \"latest\"", "");
     assert_eq!(named(&engineers(&source)), pairs(&[("R1", "deep_needed")]));

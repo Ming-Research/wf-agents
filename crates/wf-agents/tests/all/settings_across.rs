@@ -101,10 +101,14 @@ fn the_check_of_the_settings_tells_no_reminder_of_the_flows_it_compiles() {
     copy(&root().join("flow"), &flows);
     let research = flows.join("engineer/cells/R1.toml");
     let text = std::fs::read_to_string(&research).expect("the research's file is read");
-    let reads = "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\", \"deep_needed\"]";
+    let reads = "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\", \"deep_needed\", \"dependencies\"]";
     assert!(text.contains(reads), "R1 reads no deep_needed");
     let text = text
-        .replacen(reads, "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\"]", 1)
+        .replacen(
+            reads,
+            "reads = [\"tree\", \"tree_entries\", \"plan\", \"found\", \"dependencies\"]",
+            1,
+        )
         .replacen("\ndeep_needed = \"latest\"", "", 1);
     std::fs::write(&research, text).expect("the research's file is written");
     let flow = flows.join("engineer").display().to_string();

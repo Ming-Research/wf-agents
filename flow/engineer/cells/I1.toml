@@ -17,8 +17,7 @@ reason for removing, skipping or weakening a test.
 
 If the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the
 tree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as
-accepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too: judge it,
-and write `plan_doubts` again only where a doubt still stands.
+accepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.
 
 For a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes
 for your last commit. Hand in `title` with your first `code` and whenever what the change does changes.
@@ -61,6 +60,7 @@ outputs = [
 # What the cell does when each datum it watches is new; a datum with none is the task's alone.
 [do]
 plan = """Look at what changed in the plan since the version you last built from (all of it, if you have built from none), and bring the code up to date with it."""
+plan_doubts = """Judge the writer's answer. Write `plan_doubts` only for a doubt that still stands; otherwise name it in `dealt_with` and write nothing."""
 i1_questions = """The owner has answered one of your questions in `i1_questions`, either with an option other than the one you recommended or one you were waiting for: follow the option the owner took."""
 review = """Answer each point in `review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 test_review = """Answer each point in `test_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""

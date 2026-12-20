@@ -191,6 +191,24 @@ fn a_persons_confirmation_that_leaves_a_choice_as_it_was_runs_nobody_and_a_chang
     assert_eq!(w.records.next_person_value_change(&block, "yes", Some(no_again)), None);
 }
 
+// The block the engine writes from outside as a choice with a text beside its value, as a work's block of what it depends
+// on: a text that lists one more item under the value it already has changes no meaning, and a value that changes does.
+#[test]
+fn the_outside_writing_a_choice_again_with_the_value_it_has_runs_nobody_and_another_value_runs_its_readers() {
+    let (mut w, choice) = chosen();
+    w.outside_sets("choice", "yes");
+    assert_eq!(w.decide(), resting());
+    let no = w.outside_sets("choice", "no");
+    assert_eq!(
+        w.decide(),
+        runs(
+            "use",
+            vec![changed("choice", Some(choice), false)],
+            &[("choice", Some(no))]
+        )
+    );
+}
+
 #[test]
 fn a_cell_writing_a_choice_again_with_the_same_value_changes_no_meaning() {
     let (mut w, _) = chosen();

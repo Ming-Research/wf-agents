@@ -184,6 +184,19 @@ fn a_main_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_h
     );
 }
 
+// The block of what a work's item depends on gives the words of each dependency's line and of how it stands: where its
+// file gives none, the flow is refused, one fault on that file naming every word it lacks.
+#[test]
+fn a_dependencies_block_that_gives_no_words_for_a_dependency_is_refused_with_a_fault_on_the_file_that_holds_them() {
+    let dir = copied();
+    without(dir.path(), "data/dependencies.toml", "item = ");
+    without(dir.path(), "data/dependencies.toml", "state_cancelled = ");
+    let lacking = lacking(dir.path());
+    assert_eq!(lacking.len(), 1, "{lacking:?}");
+    assert!(lacking[0].0.ends_with("data/dependencies.toml"), "{lacking:?}");
+    assert_eq!(lacking[0].2, ["item".to_string(), "state_cancelled".to_string()]);
+}
+
 // The block that says a cell has handed in gives the words the engine writes with its yes: where its file gives none,
 // each cell's of them is refused, each a fault on that file.
 #[test]

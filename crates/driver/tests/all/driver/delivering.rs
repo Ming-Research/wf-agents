@@ -103,11 +103,15 @@ fn a_deliverable_waits_while_an_item_it_is_made_of_has_not_merged_and_is_deliver
         [(wa, "draft".to_string(), 1), (wb, "write".to_string(), 1)]
     );
     assert_eq!(h.decision(wd), waits_to_be_delivered());
-    // The block says which items it waits for, each written as an item's number is: with a `#`.
+    // The block says which items it waits for, one line each with its title, each number written as an item's number
+    // is: with a `#`.
     let kept = h.d().work(wd).expect("the work is there");
     let text = dependencies_text(kept.flow, kept.work).expect("the block says what it waits for");
-    assert_eq!(text, format!("The work waits for the items {a}, {b} to end."));
-    assert_eq!(text, "The work waits for the items #3, #5 to end.");
+    assert_eq!(
+        text,
+        format!("The work waits until the items below that are open have ended.\n{a} \"a\": open\n{b} \"b\": open")
+    );
+    assert!(text.contains("#3 \"a\": open\n#5 \"b\": open"), "{text}");
     // One of the two merges: the deliverable still waits.
     let todos = h.through(wa);
     assert_eq!(todos, vec![]);
@@ -212,10 +216,10 @@ fn a_deliverable_all_of_whose_items_were_cancelled_is_delivered_as_the_last_is_c
     assert_eq!(runs(&h, wd), 1);
 }
 
-#[test]
-fn a_deliverable_can_use_a_completed_dependency_and_find_its_conclusion() {
+/// A flow of one engine cell that ends the work as completed without changes.
+fn completion() -> Compiled {
     let acts = flow::act_file("start");
-    let completed = compiled(
+    compiled(
         r#"
         name = "completion"
         order = ["finish"]
@@ -240,7 +244,12 @@ fn a_deliverable_can_use_a_completed_dependency_and_find_its_conclusion() {
             outputs = ["completed"]
         "#,
         )],
-    );
+    )
+}
+
+#[test]
+fn a_deliverable_can_use_a_completed_dependency_and_find_its_conclusion() {
+    let completed = completion();
     let mut h = H::with(vec![deliver(), completed]);
     let (item, work) = h.add(new_item("Ruling on existing evidence", &[], "completion"));
     let (_, dependent) = h.add(new_item("Use the conclusion", &[item], "deliver"));
@@ -252,7 +261,57 @@ fn a_deliverable_can_use_a_completed_dependency_and_find_its_conclusion() {
     assert_eq!(rounds(&todos), [(dependent, "V1".to_string(), 1)]);
     let kept = h.d().work(dependent).expect("the dependent");
     let text = dependencies_text(kept.flow, kept.work).expect("the dependency result was kept");
-    assert!(text.contains(&format!("Completed without changes: {item}.")), "{text}");
+    assert_eq!(
+        text,
+        format!(
+            "Every item this one depends on has ended.\n{item} \"Ruling on existing evidence\": completed without \
+             changes; its work record holds the conclusion and evidence"
+        )
+    );
+}
+
+#[test]
+fn a_deliverables_block_says_how_each_item_it_is_made_of_stands_with_its_title() {
+    let mut flows = flows();
+    flows.extend([deliver(), completion()]);
+    let mut h = H::with(flows);
+    let (merged, wm) = h.add(new_item("Merged one", &[], "short"));
+    let (cancelled, _) = h.add(new_item("Cancelled one", &[], "plain"));
+    let (open, _) = h.add(new_item("Open one", &[], "plain"));
+    let (completed, wc) = h.add(new_item("Completed one", &[], "completion"));
+    let (_, wd) = h.add(new_item("d", &[merged, cancelled, open, completed], "deliver"));
+    hold(&mut h, cancelled);
+    hold(&mut h, open);
+    h.let_on(wd);
+    h.through(wm);
+    let todos = h.hands_in(wc, &[("completed", None)]);
+    h.released(todos);
+    let (_, todos) = h
+        .changes(vec![(cancelled, Asked::Cancel)])
+        .expect("cancelled is cancelled");
+    h.released(todos);
+    let said = |h: &H| {
+        let kept = h.d().work(wd).expect("the deliverable");
+        dependencies_text(kept.flow, kept.work).expect("the block says how each dependency stands")
+    };
+    let lines = format!(
+        "{merged} \"Merged one\": merged\n{cancelled} \"Cancelled one\": cancelled\n{open} \"Open one\": open\n\
+         {completed} \"Completed one\": completed without changes; its work record holds the conclusion and evidence"
+    );
+    assert_eq!(
+        said(&h),
+        format!("The work waits until the items below that are open have ended.\n{lines}")
+    );
+    // The last item ends: the block says every one has, and how.
+    let (_, todos) = h.changes(vec![(open, Asked::Cancel)]).expect("open is cancelled");
+    h.released(todos);
+    assert_eq!(
+        said(&h),
+        format!(
+            "Every item this one depends on has ended.\n{}",
+            lines.replace("\"Open one\": open", "\"Open one\": cancelled")
+        )
+    );
 }
 
 fn completion_ending(proof: &str) -> Compiled {

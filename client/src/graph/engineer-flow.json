@@ -957,7 +957,9 @@
         "default": null,
         "name": "dependencies",
         "readBy": {
-          "cells": [],
+          "cells": [
+            "R1"
+          ],
           "conditions": [
             "S1"
           ],
@@ -968,7 +970,7 @@
           "waiting",
           "ready"
         ],
-        "what": "Whether each dependency has ended: `ready` once each has ended or there is none, and `waiting` while one is still open.",
+        "what": "Whether each dependency has ended: `ready` once each has ended or there is none, and `waiting` while one is still open. The text lists each dependency with its title and how it stands.",
         "writes": [
           [
             "ready",
@@ -984,41 +986,94 @@
             [
               {
                 "piece": "text",
-                "text": "The work waits for the items "
-              },
-              {
-                "name": "items",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " to end."
+                "text": "The work waits until the items below that are open have ended."
               }
             ]
           ],
           [
-            "completed",
+            "none",
             [
               {
                 "piece": "text",
-                "text": "Completed without changes: "
-              },
-              {
-                "name": "items",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": ". Their work records hold the conclusions and evidence."
+                "text": "It depends on no other item."
               }
             ]
           ],
           [
-            "between",
+            "item",
+            [
+              {
+                "name": "item",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " \""
+              },
+              {
+                "name": "title",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "\": "
+              },
+              {
+                "name": "state",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "item_untitled",
+            [
+              {
+                "name": "item",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ": "
+              },
+              {
+                "name": "state",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "state_merged",
             [
               {
                 "piece": "text",
-                "text": ", "
+                "text": "merged"
+              }
+            ]
+          ],
+          [
+            "state_completed",
+            [
+              {
+                "piece": "text",
+                "text": "completed without changes; its work record holds the conclusion and evidence"
+              }
+            ]
+          ],
+          [
+            "state_cancelled",
+            [
+              {
+                "piece": "text",
+                "text": "cancelled"
+              }
+            ]
+          ],
+          [
+            "state_open",
+            [
+              {
+                "piece": "text",
+                "text": "open"
               }
             ]
           ]
@@ -4126,6 +4181,11 @@
             "list": "reads"
           },
           {
+            "block": "dependencies",
+            "kind": "latest",
+            "list": "reads"
+          },
+          {
             "block": "background",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -4225,6 +4285,12 @@
               "deep_needed"
             ],
             "name": "deep_needed"
+          },
+          {
+            "blocks": [
+              "dependencies"
+            ],
+            "name": "dependencies"
           }
         ],
         "requires": [],
@@ -5805,7 +5871,7 @@
         "requires": [],
         "takesMain": true,
         "takesTurn": false,
-        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too: judge it,\nand write `plan_doubts` again only where a doubt still stands.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes\nfor your last commit. Hand in `title` with your first `code` and whenever what the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nIf main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists\non, or have the owner rule on it. For an ordinary submission, if what the item asks needs no change, ask the owner.\n",
+        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes\nfor your last commit. Hand in `title` with your first `code` and whenever what the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nIf main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists\non, or have the owner rule on it. For an ordinary submission, if what the item asks needs no change, ask the owner.\n",
         "taskFile": null,
         "title": "Implement",
         "tools": [
@@ -5830,7 +5896,7 @@
             "blocks": [
               "plan_doubts"
             ],
-            "do": null,
+            "do": "Judge the writer's answer. Write `plan_doubts` only for a doubt that still stands; otherwise name it in `dealt_with` and write nothing.",
             "name": "plan_doubts"
           },
           {

@@ -33,7 +33,7 @@ watches = [
   "engineer_owner_messages",
   "engineer_agent_messages",
 ]
-reads = ["tree", "tree_entries", "plan", "found", "deep_needed"]
+reads = ["tree", "tree_entries", "plan", "found", "deep_needed", "dependencies"]
 outputs = [
   "deep_needed",
   "found",
@@ -67,6 +67,8 @@ tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.
 tree_entries = "latest"
 background = "last_and_latest"
+# The items the work's item depends on, with how each stands, as the engine last wrote them.
+dependencies = "latest"
 better_found = "all"
 plan_review = "all"
 tree_review = "all"

@@ -73,6 +73,39 @@ fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_
     }
 }
 
+// The research is the cell that plans from what the work's item depends on, so its first message holds the block that
+// lists each dependency with its title and how it stands, as the engine last wrote it.
+#[test]
+fn the_research_is_given_the_dependencies_block_with_each_dependency_and_how_it_stands() {
+    let beside = support::words();
+    let mut sim = support::sim_of(engineer(), beside);
+    let listing = "Every item this one depends on has ended.\n#509 \"Fix the definitions\": merged\n\
+                   #495 \"Rule on the evidence\": cancelled";
+    sim.wrote("dependencies", listing, Some("ready"), Outsider::Outside);
+    sim.writes("background", "Greet the user by name.");
+    let round = loop {
+        let round = sim.round().expect("a round is given");
+        let id = sim.cell(&round).id.as_str().to_string();
+        let blocks: &[(&str, &str, Option<&str>)] = match id.as_str() {
+            "S1" => &[("place", "the branch and its worktree", None)],
+            "R0" => &[("tree_entries", ENTRIES, None)],
+            "R1" => break round,
+            other => panic!("{other} is entered before the research"),
+        };
+        if sim.cell(&round).line.is_some() {
+            let entered = sim.enter(&round, sim.begins(&round));
+            sim.tries(&round, 1, entered.fills);
+        }
+        sim.hands_in(&round, blocks);
+    };
+    let entered = sim.enter(&round, sim.begins(&round));
+    assert!(
+        entered.text.contains("## `dependencies`, version 1") && entered.text.contains(listing),
+        "the block is not in:\n{}",
+        test_support::cut(&entered.text, 4_000)
+    );
+}
+
 // The project's guide is in the system prompt of each session, and is no datum a cell is given (design document
 // `data-and-context`, 24): the first message of the first agent's cell of a work names it nowhere, neither among what
 // it is given nor among what ran it.

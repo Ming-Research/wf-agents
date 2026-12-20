@@ -5,6 +5,7 @@
 //! ends, and, on opening, wherever the block and what it stands for have come apart.
 
 use driver::{Asked, MERGED, NewItem, WAITING};
+use flow::Compiled;
 use store::{ItemChange, Storage};
 
 use super::*;
@@ -106,6 +107,146 @@ fn a_started_work_waits_for_each_item_it_depends_on_and_goes_on_where_it_stands_
         .map(|s| s.cell.to_string())
         .collect();
     assert_eq!(cells, ["write", "judge"]);
+}
+
+#[test]
+fn the_block_of_a_work_that_depends_on_nothing_says_so_and_lists_a_dependency_added_after_it_started() {
+    let mut h = H::new();
+    let (a, wa) = h.add(new_item("a", &[], "short"));
+    let (b, wb) = h.add(new_item("b", &[], "judged"));
+    assert_eq!(versions_of(&h, wb), [version(MERGED, "It depends on no item.")]);
+    h.let_on(wb);
+    assert_eq!(h.round(wb).1, "write");
+    // The dependency comes while the work's round is under way: the block lists it, open, beside the value it now has.
+    assert!(h.change(b, ItemChange::DependsOn(a)).0);
+    let kept = h.d().work(wb).expect("the work is there");
+    let came = proper(kept.flow, "write");
+    assert_eq!(h.returns(wb, came), vec![]);
+    assert_eq!(
+        versions_of(&h, wb),
+        [
+            version(MERGED, "It depends on no item."),
+            version(WAITING, &says(OPEN, &[(a, "a", "open")])),
+        ]
+    );
+    // It merges: the block lists it as merged, and the value is the one of a work that waits for nothing.
+    h.through(wa);
+    assert_eq!(
+        versions_of(&h, wb).last(),
+        Some(&version(MERGED, &says(ENDED, &[(a, "a", "merged")])))
+    );
+}
+
+/// A flow whose agent cell watches the dependencies block and is run only while the block says every dependency has
+/// merged, as the first cell of each flow is, and the merge, which waits for a verdict nobody gives: once the cell has
+/// returned, the work stands at the merge with no round under way, where a round of the cell may begin.
+fn watcher() -> Compiled {
+    let flow = r#"
+        name = "watcher"
+        order = ["note", "merge"]
+        [limits]
+        runs = 3
+        returns = 3
+        calls = 3
+        leaves = 3
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/text.toml", ""),
+        ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
+        ("blocks/merged.toml", "shown = true\n"),
+        DEPENDENCIES_BLOCK,
+        RUNNING_BLOCK,
+        READY_TEST,
+    ];
+    let note = r#"
+        title = "Note"
+        kind = "agent"
+        effort = "high"
+        line = "main"
+        task = "Note what the work depends on."
+        requires = { test = "ready" }
+        watches = ["deps"]
+        outputs = ["text"]
+
+        [kinds]
+        deps = "latest"
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        requires = { verdict = "yes" }
+        watches = ["text", "verdict"]
+        outputs = ["merged"]
+    "#;
+    compiled(flow, &parts, &[("note", note), ("merge", merge)])
+}
+
+/// Whether these todos begin a round of the cell `note` of the work.
+fn begins_note(todos: &[Todo], work: WorkNumber) -> bool {
+    (todos.iter())
+        .any(|todo| todo.work == work && matches!(&todo.effect, Effect::Round { cell, .. } if cell.0 == "note"))
+}
+
+// A dependency that has ended joins the list under the value the block already has: the text changes and no cell that
+// watches the block is run again. One that has not ended changes the value, and the cell is run once the work waits for
+// nothing: the same work, in the same place, with only the value told apart.
+#[test]
+fn a_dependency_that_has_ended_is_listed_under_the_same_value_and_runs_no_cell_that_watches_the_block() {
+    let mut flows = flows();
+    flows.push(watcher());
+    let mut h = H::with(flows);
+    let (a, _) = h.add(new_item("a", &[], "plain"));
+    let (x, wx) = h.add(new_item("x", &[], "watcher"));
+    let (_, todos) = h.changes(vec![(a, Asked::Cancel)]).expect("a is cancelled");
+    h.released(todos);
+    assert_eq!(rounds(&h.let_on(wx)), [(wx, "note".to_string(), 1)]);
+    let kept = h.d().work(wx).expect("the work is there");
+    let came = proper(kept.flow, "note");
+    h.returns(wx, came);
+    assert_eq!(versions_of(&h, wx), [version(MERGED, "It depends on no item.")]);
+    // The work stands at the merge, waiting for the verdict, and no round is under way, so one of `note` could begin.
+    assert!(
+        h.d().pending().iter().all(|todo| todo.work != wx),
+        "{:?}",
+        h.d().pending()
+    );
+    let (made, todos) = h.change(x, ItemChange::DependsOn(a));
+    assert!(made);
+    assert!(!begins_note(&todos, wx), "{todos:?}");
+    assert_eq!(
+        versions_of(&h, wx),
+        [
+            version(MERGED, "It depends on no item."),
+            version(MERGED, &says(ENDED, &[(a, "a", "cancelled")])),
+        ]
+    );
+    // A dependency that is still open changes the value: the work waits for it, and when it ends, the value changes
+    // again and the cell is run.
+    let (c, wc) = h.add(new_item("c", &[], "plain"));
+    let (made, todos) = h.change(x, ItemChange::DependsOn(c));
+    assert!(made);
+    assert!(!begins_note(&todos, wx), "{todos:?}");
+    assert_eq!(
+        versions_of(&h, wx).last(),
+        Some(&version(
+            WAITING,
+            &says(OPEN, &[(a, "a", "cancelled"), (c, "c", "open")])
+        ))
+    );
+    // The round of the cancelled work is stopped first; the work depends on it until it has ended.
+    let (_, todos) = h.changes(vec![(c, Asked::Cancel)]).expect("c is cancelled");
+    assert!(!begins_note(&todos, wx), "{todos:?}");
+    let todos = h.stops(wc);
+    assert!(begins_note(&todos, wx), "{todos:?}");
+    assert_eq!(
+        versions_of(&h, wx).last(),
+        Some(&version(
+            MERGED,
+            &says(ENDED, &[(a, "a", "cancelled"), (c, "c", "cancelled")])
+        ))
+    );
 }
 
 #[test]
@@ -368,6 +509,20 @@ fn version(value: &str, text: &str) -> (Option<String>, String) {
     (Some(value.to_string()), text.to_string())
 }
 
+/// The first line of the test flow's block while an item it depends on is open, and once none is.
+const OPEN: &str = "Waits for the items below that are open.";
+const ENDED: &str = "Every item this one depends on has merged.";
+
+/// What the test flow's block says: its first line, then one line for each dependency, as the block's `writes` word
+/// them.
+fn says(first: &str, dependencies: &[(ItemNumber, &str, &str)]) -> String {
+    let mut text = first.to_string();
+    for (item, title, state) in dependencies {
+        text.push_str(&format!("\n{item} \"{title}\": {state}"));
+    }
+    text
+}
+
 #[test]
 fn the_blocks_text_says_which_items_are_still_waited_for_and_a_cancelled_one_is_not_among_them() {
     let mut h = H::new();
@@ -402,9 +557,9 @@ fn the_blocks_text_says_which_items_are_still_waited_for_and_a_cancelled_one_is_
     assert_eq!(
         versions_of(&h, wc),
         [
-            version(WAITING, "Waits for the items #3, #5 to merge."),
-            version(WAITING, "Waits for the items #5 to merge."),
-            version(MERGED, "Every item this one depends on has merged."),
+            version(WAITING, &says(OPEN, &[(a, "a", "open"), (b, "b", "open")])),
+            version(WAITING, &says(OPEN, &[(a, "a", "merged"), (b, "b", "open")])),
+            version(MERGED, &says(ENDED, &[(a, "a", "merged"), (b, "b", "cancelled")])),
         ]
     );
     assert_eq!(h.d().items_waited_for(wc), Vec::<ItemNumber>::new());
@@ -423,8 +578,8 @@ fn a_cancelled_dependency_is_waited_for_no_more_beside_one_still_going() {
     assert_eq!(
         versions_of(&h, wc),
         [
-            version(WAITING, "Waits for the items #3, #5 to merge."),
-            version(WAITING, "Waits for the items #5 to merge."),
+            version(WAITING, &says(OPEN, &[(a, "a", "open"), (b, "b", "open")])),
+            version(WAITING, &says(OPEN, &[(a, "a", "cancelled"), (b, "b", "open")])),
         ]
     );
     // Opened, it brings the one still going into the running scope, which begins.

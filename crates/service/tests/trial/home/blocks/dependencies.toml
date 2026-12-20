@@ -3,5 +3,11 @@ from = "dependencies"
 
 [writes]
 merged = "Every item this one depends on has merged."
-waiting = "Waits for the items {items} to merge."
-between = ", "
+waiting = "Waits for the items below that are open."
+none = "It depends on no item."
+item = '{item} "{title}": {state}'
+item_untitled = "{item}: {state}"
+state_merged = "merged"
+state_completed = "completed without changes"
+state_cancelled = "cancelled"
+state_open = "open"

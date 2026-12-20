@@ -562,7 +562,8 @@ async fn a_work_is_given_as_it_is_now_and_step_by_step_with_the_flow_it_runs_on(
                         "meaning": 1,
                         "value": "merged",
                         "saidTo": null,
-                        "chars": 42,
+                        // It depends on nothing, so the block says so with the trial flow's `none` (22 characters).
+                        "chars": 22,
                         "empty": false,
                         // Neither is a cell's reply to the owner, and neither is news to them: the item is not followed.
                         "reply": false,

@@ -77,7 +77,9 @@ use crate::entries::ARCHITECTS;
 use crate::main_line;
 use crate::owner::{self, Ends};
 use crate::watched::{WaitKey, current_waits};
-use crate::{ADDED_UNDER, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo};
+use crate::{
+    ADDED_UNDER, Dependency, Driver, Failed, Fault, FirstWrite, Held, Placing, Policy, Standing, TEXT, Todo, open_items,
+};
 
 /// The tool by which a project's architect keeps the project's items: a call of it is one batch of acts.
 pub const ACT: &str = "act";
@@ -1163,27 +1165,34 @@ fn block_now(driver: &Driver, planned: Option<&BTreeMap<ItemNumber, Planned>>, h
     let Some(planned) = planned else {
         return driver.wanted(held);
     };
-    let waited = waited_in_plan(planned, &held.item);
-    let completed: Vec<_> = held
-        .item
-        .depends_on
-        .iter()
-        .copied()
-        .filter(|on| planned.get(on).is_some_and(|dep| dep.ended == Some(End::Completed)))
-        .collect();
-    crate::block_waiting_for(&held.flow, &waited, &completed, &held.work)
+    crate::block_waiting_for(&held.flow, &dependencies_in_plan(planned, &held.item), &held.work)
 }
 
-/// The item's open dependencies in item number order, as the batch so far leaves them.
-fn waited_in_plan(planned: &BTreeMap<ItemNumber, Planned>, item: &Item) -> Vec<ItemNumber> {
+/// The items the item depends on, as the batch so far leaves them: the plan's reading of what [`Driver::dependencies`]
+/// reads of the driver, which the block of what a work waits for ([`block_now`]) is written from and
+/// [`waited_in_plan`] takes the items it waits for from. An item the plan does not hold has no work yet, and no title.
+fn dependencies_in_plan<'a>(planned: &'a BTreeMap<ItemNumber, Planned>, item: &'a Item) -> Vec<Dependency<'a>> {
     let depends_on = planned
         .get(&item.number)
         // default: an item no act of the batch has judged depends on what the driver holds it to.
         .map_or(&item.depends_on, |item| &item.item.depends_on);
-    // An item the batch has not ended is waited for, and one that has no work yet as well.
-    (depends_on.iter().copied())
-        .filter(|on| planned.get(on).is_none_or(|item| item.ended.is_none()))
+    depends_on
+        .iter()
+        .map(|&item| {
+            let dep = planned.get(&item);
+            Dependency {
+                item,
+                title: dep.map(|dep| dep.item.title.as_str()),
+                ended: dep.and_then(|dep| dep.ended),
+            }
+        })
         .collect()
+}
+
+/// The item's open dependencies in the order the item names them, as the batch so far leaves them: those its work has
+/// not ended and those that have no work yet.
+fn waited_in_plan(planned: &BTreeMap<ItemNumber, Planned>, item: &Item) -> Vec<ItemNumber> {
+    open_items(&dependencies_in_plan(planned, item))
 }
 
 /// Records an act and who did it on a copy of a work. Round admission and automatic session changes read the item
