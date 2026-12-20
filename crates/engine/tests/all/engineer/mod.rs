@@ -39,6 +39,7 @@ fn compiled(source: &Source) -> Compiled {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "conversation",
@@ -56,7 +57,16 @@ fn compiled(source: &Source) -> Compiled {
             "test_runs",
             "tree",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         // The tools the flow names for its agent cells, the fields of a return its data are written through, and the
         // place the engine fills with what changed of the tree.
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),

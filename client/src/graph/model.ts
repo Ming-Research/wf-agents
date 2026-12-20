@@ -178,6 +178,7 @@ export const FAILS = '✗';
 /// it to the cell after, labelled with the values left, each knowing which; and where that branch comes to a cell whose
 /// `when` is on the same block and may hold, that is a branch of the same fork. The branches join again where they
 /// reach the same node. A `requires` is a gate the path waits at, not a fork: the path goes through it into its cell.
+/// A path stops at a cell that ends the work.
 export function mainPath(flow: Flow): MainPath {
   const blocks = new Map(flow.blocks.map((b) => [b.name, b]));
   const cells = flow.cells;
@@ -278,8 +279,11 @@ export function mainPath(flow: Flow): MainPath {
       if (each.includes('no')) continue;
       const open = cell.when.filter((_, k) => each[k] === 'either');
       const branchIn = at?.past ? pastWords(at.past, known) : null;
-      const onward = (inside: Known) =>
-        go(j + 1, { node: cellNode(cell.id), cell: cell.id, past: null }, written(inside, cell), [...ran, cell]);
+      const onward = (inside: Known) => {
+        if (!cell.endsWork) {
+          go(j + 1, { node: cellNode(cell.id), cell: cell.id, past: null }, written(inside, cell), [...ran, cell]);
+        }
+      };
       if (cell.requires.length > 0) through.add(cell.id);
       if (open.length === 0) {
         step(at, entryOf(cell), cell.id, branchIn);

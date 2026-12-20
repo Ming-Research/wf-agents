@@ -1,6 +1,6 @@
 title = "Deliver"
 kind = "engine"
 act = "deliver"
-requires = { dependencies = "merged" }
+requires = { dependencies = "ready" }
 watches = ["dependencies"]
 outputs = ["delivered"]

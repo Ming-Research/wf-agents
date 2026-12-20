@@ -1650,7 +1650,7 @@ describe('the console page', () => {
     expect(boxes().map((l) => l.textContent)).toEqual(['Open', 'Done', 'Cancelled']);
     expect(boxes().map((l) => l.title)).toEqual([
       'The items not done or cancelled: running, paused, waiting or not started',
-      'The items whose work merged',
+      'The items whose work merged or completed without changes',
       'The items whose work was cancelled',
     ]);
     expect(['Open', 'Done', 'Cancelled'].map((n) => box(n).checked)).toEqual([true, false, false]);

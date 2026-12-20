@@ -65,6 +65,7 @@ pub(super) fn view(driver: &Driver, levels: &Levels, said: &Said<'_>, parent: u6
             }
             Layered::Ended { end, .. } => {
                 let end = match end {
+                    End::Completed => said.text("layer_completed", &[]),
                     End::Cancelled => said.text("layer_cancelled", &[]),
                     End::Merged | End::MergedOutside => said.text("layer_merged", &[]),
                 };

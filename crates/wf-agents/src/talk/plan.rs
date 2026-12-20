@@ -152,6 +152,7 @@ pub(super) fn row(row: &Row) -> String {
         level(row.level.as_deref()),
         match row.standing {
             Standing::Merged => "merged",
+            Standing::Completed => "completed without changes",
             Standing::Cancelled => "cancelled",
             Standing::OnHold => "on hold",
             Standing::OutOfScope => "out of scope",
@@ -241,6 +242,7 @@ pub(super) fn layer_said(layer: &Layer) -> String {
     for on in &layer.items {
         let standing = match &on.standing {
             LayerStanding::Merged => "merged".to_string(),
+            LayerStanding::Completed => "completed without changes".to_string(),
             LayerStanding::Cancelled => "cancelled".to_string(),
             LayerStanding::OnHold { from, reason } if *from == on.item => {
                 format!("on hold: {}", cut_title(reason))

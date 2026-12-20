@@ -687,8 +687,9 @@ export const STATE = {
   outOfScope: 'Out of scope',
   running: 'Running',
   merged: 'Merged',
+  completed: 'Completed without changes',
   cancelled: 'Cancelled',
-  /// Waiting for the items the work's item depends on to merge.
+  /// Waiting for the items the work's item depends on to end.
   items: 'Waiting for the items it depends on',
   /// Waiting for the project's turn to check and merge, which another work of the project has.
   turn: 'Waiting for its turn to check and merge',
@@ -1421,7 +1422,7 @@ export function callsTook(calls: CallWaited[], time: number): string | null {
 /// whatever it waits for, or that it has not started. Its own state word names who paused it, as `pausedWords` says; a
 /// work that has ended is held by no pause.
 export function pausedUnder(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | 'paused'>): boolean {
-  const ended = s.now.kind === 'merged' || s.now.kind === 'cancelled';
+  const ended = s.now.kind === 'merged' || s.now.kind === 'completed' || s.now.kind === 'cancelled';
   return s.paused === 'owner' && !ended && stateOf(s).which !== 'paused';
 }
 
@@ -1524,6 +1525,8 @@ export function stateOf(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits' | '
       return { tone: 'failed', word: STATE.broken, which, cell };
     case 'merged':
       return { tone: 'done', word: STATE.merged, which, cell };
+    case 'completed':
+      return { tone: 'done', word: STATE.completed, which, cell };
     case 'cancelled':
       return { tone: 'quiet', word: STATE.cancelled, which, cell };
   }
@@ -1544,6 +1547,7 @@ export const LISTED_STATES = [
   'outOfScope',
   'notStarted',
   'merged',
+  'completed',
   'cancelled',
 ] as const;
 
@@ -1555,7 +1559,7 @@ export function listedState(s: Pick<Summary, 'state' | 'now' | 'cells' | 'waits'
   if (tone === 'owner') return 'owner';
   if (tone === 'failed') return 'stuck';
   if (tone === 'running') return 'running';
-  if (tone === 'done') return 'merged';
+  if (tone === 'done') return which === 'completed' ? 'completed' : 'merged';
   if (
     which === 'cancelled' ||
     which === 'notStarted' ||
@@ -1582,6 +1586,7 @@ export const LISTED_TONES: Record<ListedState, Tone> = {
   outOfScope: 'quiet',
   notStarted: 'quiet',
   merged: 'done',
+  completed: 'done',
   cancelled: 'quiet',
 };
 
@@ -1855,7 +1860,7 @@ export const REASON_WORDS = {
 
 /// Whether a work has ended: merged, or its item cancelled.
 export function hasEnded(summary: Pick<Summary, 'now'>): boolean {
-  return summary.now.kind === 'merged' || summary.now.kind === 'cancelled';
+  return summary.now.kind === 'merged' || summary.now.kind === 'completed' || summary.now.kind === 'cancelled';
 }
 
 
@@ -2001,7 +2006,7 @@ export const PRODUCED_WORDS = {
 /// The name each cause of a wait has in a tile and as a head of the week table, and what it counts, said on pointing at it.
 export const WAIT_WORDS: Record<import('../system/api').WaitReason, { name: string; title: string }> = {
   owner: { name: 'For the owner', title: 'A work stopped for a person to answer, decide or mend a fault' },
-  items: { name: 'For items', title: 'A work stopped for the items its item depends on to merge or be cancelled' },
+  items: { name: 'For items', title: 'A work stopped for the items its item depends on to end' },
   slot: {
     name: 'For a slot',
     title: 'The engine would have begun a round of an agent, and no slot of its project was free',
@@ -3226,7 +3231,7 @@ export const HELP_SAYS = {
 /// Each kind of item as the boxes over the console's tree name it, and what pointing at the box says.
 export const CONSOLE_SHOWS: Record<ItemStanding, { name: string; title: string }> = {
   open: { name: 'Open', title: 'The items not done or cancelled: running, paused, waiting or not started' },
-  done: { name: 'Done', title: 'The items whose work merged' },
+  done: { name: 'Done', title: 'The items whose work merged or completed without changes' },
   cancelled: { name: 'Cancelled', title: 'The items whose work was cancelled' },
 };
 

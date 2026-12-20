@@ -64,12 +64,12 @@ pub use view::{
     view_in, written_version,
 };
 pub use walk::{
-    Abandoning, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies, asked_in_call_row,
-    began_while_held_back, calls_line, calls_line_before, decide, decide_and_count, decide_before, decide_in,
-    decide_indexed_before, ended, ended_at, ended_at_before, engine_hold, engine_hold_before, exchange_at_limit,
-    first_let_go_on, guard_abandons, held_back_since, hold, hold_in, input_is_new_indexed_at, judges, keeping,
-    keeping_before, keeping_indexed_before, latest_letting_on, latest_pause, latest_pause_before, lettings_on, new_to,
-    owed, pause, pause_before, paused, queued_as_stopped, reached, retired_pause_before, skipped, stop_value,
-    stop_value_before, stopped_before, stopping, stops_at, streaks, streaks_after, stuck_blocks, told, told_and_count,
-    told_before,
+    Abandoning, CompletionInvalidated, Decision, End, Judge, Maker, Stalling, Streak, Unrun, Waited, applies,
+    asked_in_call_row, began_while_held_back, calls_line, calls_line_before, check_completion_finish, decide,
+    decide_and_count, decide_before, decide_in, decide_indexed_before, ended, ended_at, ended_at_before, ended_with,
+    engine_hold, engine_hold_before, exchange_at_limit, first_let_go_on, guard_abandons, held_back_since, hold,
+    hold_in, input_is_new_indexed_at, judges, keeping, keeping_before, keeping_indexed_before, latest_letting_on,
+    latest_pause, latest_pause_before, lettings_on, new_to, owed, pause, pause_before, paused, queued_as_stopped,
+    reached, retired_pause_before, skipped, stop_value, stop_value_before, stopped_before, stopping, stops_at, streaks,
+    streaks_after, stuck_blocks, told, told_and_count, told_before,
 };

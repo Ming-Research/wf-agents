@@ -1,10 +1,12 @@
-title = "Merge"
+title = "Check before the merge"
 kind = "engine"
-act = "merge"
-requires = { checked = "yes" }
-watches = ["checked"]
-outputs = ["merged"]
-named_by = "title"
-# The works of a project check and merge a lot at a time, the works `lot` lists: the check and this cell take the
-# project's turn, and the works of a lot land together, by one push.
+act = "check"
+when = { work_result = "merge" }
+requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
+# `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.
+watches = ["head", "main", "asked", "not_landed", "lot", "work_result"]
+outputs = ["checked", "check"]
+describes = ["code"]
+# The works of a project check and merge a lot at a time, the works `lot` lists: this cell and the merge take the
+# project's turn, and a new list begins this cell again.
 takes_turn = true

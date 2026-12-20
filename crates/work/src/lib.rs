@@ -74,9 +74,9 @@ pub struct Work {
     /// come back in the order of their keys within each save that kept them. A round that ended after its run was
     /// abandoned has none: what came back was dropped. Each is held once, and a copy of the work shares it.
     pub back: Keyed<(RunId, usize), Arc<Back>>,
-    /// What the engine asked the owner as a run finished, by the place of the version of the question it is: the
-    /// question a test of an answer names, in the words the test gave as it was asked, which no return holds. What it
-    /// asks as a round ends is kept with what came back from the round.
+    /// The engine's versions of questions made outside a round return, by their places. A test's question or a
+    /// completion question's withdrawal keeps the words used at the time. What the engine asks as a round ends is
+    /// kept with what came back from the round.
     pub asked_at_finish: Map<Seq, Question>,
     /// What each halt is, in the order the halts were made ([`Keyed`]). Rows a store kept before it kept that order
     /// come back in the order of their keys within each save that kept them.
@@ -1136,8 +1136,8 @@ impl Question {
 }
 
 impl Work {
-    /// What the version of a question asks and its options, or why it was withdrawn: of what the engine asked as a
-    /// run finished, as it was kept then ([`Work::asked_at_finish`]); of what it asked otherwise, beside the return of
+    /// What the version of a question asks and its options, or why it was withdrawn: of a version the engine kept on
+    /// its own, as it was recorded then ([`Work::asked_at_finish`]); of what it asked otherwise, beside the return of
     /// the last round of its run to end before the version was written; of what the agent said, as the latest return
     /// of the run up to that round that wrote it ([`Work::asked_by`]), since a return completes the one sent back
     /// before it. None where nothing holds a question of the name.
@@ -1819,6 +1819,7 @@ mod tests {
             run: RunId(2),
             at: Seq(6),
             guarded: false,
+            why: None,
         });
         assert_eq!(work.run_under_way(&cell("merge")), None, "its run was abandoned");
     }

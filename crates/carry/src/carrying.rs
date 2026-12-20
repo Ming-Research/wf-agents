@@ -667,6 +667,7 @@ fn build(
         paths: declaration.protected.paths.clone(),
         words: Some(beside.asks.protected.clone()),
         hold: Some(beside.asks.hold.clone()),
+        completion_hold: beside.asks.completion_hold.clone(),
         tree: declaration.tree.clone(),
         judging: None,
     });

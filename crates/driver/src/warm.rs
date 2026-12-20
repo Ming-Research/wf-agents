@@ -412,6 +412,7 @@ mod tests {
             run,
             at: Seq(3),
             guarded: false,
+            why: None,
         });
         assert!(line_busy(&flow, &work, "main"), "its round is being stopped");
         work.records.push_returned(Returned {

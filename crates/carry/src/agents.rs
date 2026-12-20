@@ -4688,6 +4688,7 @@ mod tests {
         let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
         let has = flow::Has {
             sources: names(&[
+                "completion_hold",
                 "answer",
                 "asked",
                 "dependencies",
@@ -4705,7 +4706,17 @@ mod tests {
                 "conversation",
                 "words",
             ]),
-            acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
+            acts: names(&[
+                "start",
+                "check",
+                "mergeable",
+                "landable",
+                "merge",
+                "deliver",
+                "prepare_completion",
+                "check_completion",
+                "complete_unchanged",
+            ]),
             tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
             ..Default::default()
         };
@@ -7687,6 +7698,7 @@ mod tests {
                 run,
                 at: Seq(at),
                 guarded: false,
+                why: None,
             });
         }
         work.records.push_cancels(Seq(302));

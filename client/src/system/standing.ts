@@ -39,6 +39,7 @@ export function standingOf(work: Summary): Standing | null {
   if (which === 'notStarted' || which === 'idle' || which === 'onHold' || which === 'outOfScope') return which;
   switch (now.kind) {
     case 'merged':
+    case 'completed':
     case 'cancelled':
       return null;
     case 'fault':

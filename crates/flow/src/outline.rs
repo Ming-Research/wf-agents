@@ -99,6 +99,11 @@ pub struct OutlinedCell {
     /// said so has it for no cell: such a version's last cell ended its work ([`Outline::ending`]).
     #[serde(default)]
     pub ends: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub completes: bool,
+    /// The output that the completion act writes its final Git proof to, as the cell declared it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_proof: Option<BlockId>,
 }
 
 /// A block a cell is given, with what its session must hold of it and the list of the definition that gives it.
@@ -171,35 +176,46 @@ impl Outline {
             })
         };
         let cells = (flow.cells.iter())
-            .map(|spec| OutlinedCell {
-                id: spec.id.clone(),
-                title: spec.title.clone(),
-                line: spec.line.clone(),
-                messages_only: flow.flow.messages_only(&spec.id),
-                agent: spec.kind == Kind::Agent,
-                given: (spec.given.iter())
-                    .map(|g| OutlinedGiven {
-                        block: g.block.clone(),
-                        kind: g.kind,
-                        list: g.list,
+            .map(|spec| {
+                let completes = flow.flow.completing().contains(&spec.id);
+                let completion_proof = completes
+                    .then(|| {
+                        let place = flow.flow.place(&spec.id)?;
+                        flow.flow.cells()[place].outputs.get(1).cloned()
                     })
-                    .collect(),
-                watches: (spec.watches.iter())
-                    .map(|w| OutlinedWatch {
-                        name: w.name.clone(),
-                        blocks: w.blocks.clone(),
-                        does: w.does.clone(),
-                    })
-                    .collect(),
-                reads: (spec.reads.iter())
-                    .map(|r| OutlinedRead {
-                        name: r.name.clone(),
-                        blocks: r.blocks.clone(),
-                    })
-                    .collect(),
-                words: words(&spec.id),
-                questions: own(&spec.id, crate::compile::ANSWER).cloned(),
-                ends: Some(flow.flow.ending().contains(&spec.id)),
+                    .flatten();
+                OutlinedCell {
+                    id: spec.id.clone(),
+                    title: spec.title.clone(),
+                    line: spec.line.clone(),
+                    messages_only: flow.flow.messages_only(&spec.id),
+                    agent: spec.kind == Kind::Agent,
+                    given: (spec.given.iter())
+                        .map(|g| OutlinedGiven {
+                            block: g.block.clone(),
+                            kind: g.kind,
+                            list: g.list,
+                        })
+                        .collect(),
+                    watches: (spec.watches.iter())
+                        .map(|w| OutlinedWatch {
+                            name: w.name.clone(),
+                            blocks: w.blocks.clone(),
+                            does: w.does.clone(),
+                        })
+                        .collect(),
+                    reads: (spec.reads.iter())
+                        .map(|r| OutlinedRead {
+                            name: r.name.clone(),
+                            blocks: r.blocks.clone(),
+                        })
+                        .collect(),
+                    words: words(&spec.id),
+                    questions: own(&spec.id, crate::compile::ANSWER).cloned(),
+                    ends: Some(flow.flow.ending().contains(&spec.id)),
+                    completes,
+                    completion_proof,
+                }
             })
             .collect();
         Outline {
@@ -255,6 +271,14 @@ impl Outline {
             return self.cells.iter().filter(ends).map(|cell| cell.id.clone()).collect();
         }
         self.cells.last().map(|cell| cell.id.clone()).into_iter().collect()
+    }
+
+    pub fn completing(&self) -> Vec<CellId> {
+        self.cells
+            .iter()
+            .filter(|cell| cell.completes && cell.ends == Some(true))
+            .map(|cell| cell.id.clone())
+            .collect()
     }
 
     /// The cell of this id.

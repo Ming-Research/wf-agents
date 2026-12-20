@@ -189,8 +189,8 @@ pub enum Line {
     /// The work is stalled: no cell will write what it waits for, and nothing pauses it.
     Stalled { of: Of, since: u64, now: Now },
     /// The work waits for the overseer, a session outside the engine, to write these blocks, whatever else it waits
-    /// for: the step it stands for is the overseer's to do. `behind` are the items it depends on that have not merged
-    /// or been cancelled, each with how its work stands, none once the step is the overseer's alone.
+    /// for: the step it stands for is the overseer's to do. `behind` are the items it depends on that have not ended,
+    /// each with how its work stands, none once the step is the overseer's alone.
     ForTheOverseer {
         of: Of,
         since: u64,
@@ -280,7 +280,7 @@ pub enum Line {
         since: u64,
         questions: Vec<Unremarked>,
     },
-    /// The work ended, merged or cancelled.
+    /// The work ended: merged, completed without changes or cancelled.
     Ended { of: Of, since: u64, now: Now },
 }
 
@@ -1169,7 +1169,10 @@ pub(crate) fn gather(
     for item in &items {
         let s = &item.work;
         let work = s.number;
-        let going = !matches!(s.now, Now::Merged { .. } | Now::Cancelled { .. });
+        let going = !matches!(
+            s.now,
+            Now::Merged { .. } | Now::Cancelled { .. } | Now::Completed { .. }
+        );
         // default: a work with no activity yet was last active when it was added.
         let last = Time(s.last.unwrap_or(s.added));
         if !s.waits.is_empty() {
@@ -1290,7 +1293,10 @@ pub(crate) fn gather(
     // stand at a root, as a project's root is, stands there rightly and is none of them.
     let nodes: Vec<driver::Node<'_, u64, Option<&str>>> = (items.iter())
         .map(|item| {
-            let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
+            let ended = matches!(
+                item.work.now,
+                Now::Merged { .. } | Now::Cancelled { .. } | Now::Completed { .. }
+            );
             (
                 item.number,
                 item.project.as_deref(),
@@ -1315,7 +1321,10 @@ pub(crate) fn gather(
             let released = driver.released_since(store::ItemNumber(item.number), project);
             Rooted {
                 of: of_item(item),
-                ended: matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. }),
+                ended: matches!(
+                    item.work.now,
+                    Now::Merged { .. } | Now::Cancelled { .. } | Now::Completed { .. }
+                ),
                 since: root_since((item.number, project, Time(item.added)), &under, released).0,
             }
         })
@@ -1344,7 +1353,10 @@ pub(crate) fn gather(
     }
     things.extend(requests(overseer, |work| {
         let item = item_of(&by_work, work)?;
-        let ended = matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
+        let ended = matches!(
+            item.work.now,
+            Now::Merged { .. } | Now::Cancelled { .. } | Now::Completed { .. }
+        );
         Ok((of_item(item), ended))
     })?);
     for (holder, waiting) in turns {

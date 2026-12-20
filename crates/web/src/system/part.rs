@@ -1400,7 +1400,7 @@ fn slot_stretches(
     if let Some(from) = given {
         // A work that ended gives its slot back as it ends, with no take-back kept but at a cancel, which a reopen
         // undoes.
-        let end = decide::ended(kept.flow.flow.ending(), &work.records);
+        let end = decide::ended_with(kept.flow.flow.ending(), kept.flow.flow.completing(), &work.records);
         let at = end.and_then(|end| decide::ended_at(end, &work.records));
         stretches.push((from, at.map(|at| time(work, at)).transpose()?));
     }
@@ -1589,6 +1589,7 @@ fn ended(driver: &Driver, kept: Kept<'_>, at_once: &driver::AtOnce) -> Result<Op
     let ending: fn(u64) -> Ending = match end {
         End::Merged => Ending::Merged,
         End::Cancelled => Ending::Cancelled,
+        End::Completed => return Ok(None),
         End::MergedOutside => Ending::MergedOutside,
     };
     let Some(at) = decide::ended_at(end, &kept.work.records) else {
@@ -1748,6 +1749,7 @@ mod tests {
                 run: RunId(run),
                 at,
                 guarded: false,
+                why: None,
             });
         }
 

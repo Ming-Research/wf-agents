@@ -299,7 +299,7 @@ fn split(given: &str, flag: &str) -> Result<(String, String), String> {
 }
 
 /// Which items a list gives: those carrying the tag alone, where one is given; those of the project alone, where one
-/// is given; from the item given; and those that ended, merged or cancelled, only where `all`. Where `followed`, those
+/// is given; from the item given; and those that ended, only where `all`. Where `followed`, those
 /// the owner follows alone, those that ended among them.
 #[derive(Clone, Debug, Default)]
 pub struct Listing {
@@ -328,12 +328,13 @@ fn state_words(state: State) -> &'static str {
         State::Broken => "broken",
         State::Merged => "merged",
         State::Cancelled => "cancelled",
+        State::Completed => "completed without changes",
     }
 }
 
 /// How many items are in each state, a line for each project, by its name, none where it names none, the projects in
 /// the order of their names: its items that have not ended and in which states they are, in the order of
-/// [`State::place`], and, where `ended`, how many have merged and been cancelled. Every state an item is in is counted:
+/// [`State::place`], and, where `ended`, how many have merged, been cancelled or completed without changes. Every state is counted:
 /// what the states say adds up to the count of the items that have not ended.
 fn counts_said(items: &[&web::works::Item], ended: bool) -> Vec<String> {
     type Counts = std::collections::BTreeMap<usize, (State, usize)>;
@@ -347,7 +348,7 @@ fn counts_said(items: &[&web::works::Item], ended: bool) -> Vec<String> {
             .or_insert((state, 0))
             .1 += 1;
     }
-    let over = |state: State| matches!(state, State::Merged | State::Cancelled);
+    let over = |state: State| matches!(state, State::Merged | State::Cancelled | State::Completed);
     let said = |counts: &Counts, wanted: bool| -> Vec<String> {
         (counts.values())
             .filter(|(state, _)| over(*state) == wanted)
@@ -403,7 +404,12 @@ pub(super) fn list(items: &Items, listing: &Listing, now: u64) -> String {
         .map(|o| shared_wait(o, None, None))
         .collect();
     lines.extend(counts_said(&chosen_of, all));
-    let ended = |item: &&web::works::Item| matches!(item.work.now, Now::Merged { .. } | Now::Cancelled { .. });
+    let ended = |item: &&web::works::Item| {
+        matches!(
+            item.work.now,
+            Now::Merged { .. } | Now::Cancelled { .. } | Now::Completed { .. }
+        )
+    };
     let asked: Vec<_> = (chosen_of.iter().copied())
         .filter(|item| from.is_none_or(|from| item.number >= from))
         .collect();
@@ -477,9 +483,9 @@ pub(super) fn list(items: &Items, listing: &Listing, now: u64) -> String {
     }
     if hidden > 0 {
         let items = if hidden == 1 {
-            "item that ended, merged or cancelled"
+            "item that ended"
         } else {
-            "items that ended, merged or cancelled"
+            "items that ended"
         };
         // default: `tag.map_or_else(String::new, ..)` and `from.map_or_else(String::new, ..)` write the `--tag` and
         // `--from` of the follow-up command only where the filters were given.
@@ -619,7 +625,7 @@ fn changed(changes: &[ChangeAsked], done: &[bool], items: Option<&Items>) -> Str
             }
             (ChangeAsked::DependsOn { item, on }, true) => {
                 format!(
-                    "{item} depends on {on}: its work waits for it to merge.",
+                    "{item} depends on {on}: its work waits for it to end.",
                     item = item_number(*item),
                     on = item_number(*on)
                 )
@@ -992,7 +998,7 @@ mod tests {
         assert_eq!(
             changed(&asked, &[true, true], Some(&some)),
             "#3 depends on #1, which is cancelled: its work does not wait for it.\n#3 depends on #2: its work waits \
-             for it to merge."
+             for it to end."
         );
     }
 
@@ -1036,13 +1042,13 @@ mod tests {
         assert_eq!(
             list(&some, &page(false), 0),
             "script: 1 not ended (1 stuck).\n#2 (project script) \"item 2\" at level 1, W2 on trial, after #1, tagged \
-             page: waits at S1 for the items it depends on to merge: #1 (nothing has happened yet)\nAnd 1 item that \
-             ended, merged or cancelled: wf-agents list --tag page --all"
+             page: waits at S1 for the items it depends on to end: #1 (nothing has happened yet)\nAnd 1 item that \
+             ended: wf-agents list --tag page --all"
         );
         assert_eq!(
             list(&some, &page(true), 0),
             "script: 1 not ended (1 stuck); 1 merged.\n#2 (project script) \"item 2\" at level 1, W2 on trial, after \
-             #1, tagged page: waits at S1 for the items it depends on to merge: #1 (nothing has happened yet)\n#3 \
+             #1, tagged page: waits at S1 for the items it depends on to end: #1 (nothing has happened yet)\n#3 \
              (project script) \"item 3\" at level 1, W3 on trial, tagged page: merged (nothing has happened yet)"
         );
         let none = Listing {
@@ -1057,7 +1063,7 @@ mod tests {
         let ended = items(vec![item(3, true, &[], &[])]);
         assert_eq!(
             list(&ended, &Listing::default(), 0),
-            "script: 0 not ended.\nNo item that has not ended.\nAnd 1 item that ended, merged or cancelled: wf-agents \
+            "script: 0 not ended.\nNo item that has not ended.\nAnd 1 item that ended: wf-agents \
              list --all"
         );
     }
@@ -1359,6 +1365,7 @@ mod tests {
         it.work.now = match state {
             State::Merged => Now::Merged { time: None },
             State::Cancelled => Now::Cancelled { time: None },
+            State::Completed => Now::Completed { time: None },
             _ => Now::Next {
                 cell: "plan".to_string(),
             },
@@ -1431,7 +1438,7 @@ mod tests {
     }
 
     /// Every state a work is in.
-    const EVERY_STATE: [State; 14] = [
+    const EVERY_STATE: [State; 15] = [
         State::Owner,
         State::Running,
         State::Calling,
@@ -1446,6 +1453,7 @@ mod tests {
         State::Broken,
         State::Merged,
         State::Cancelled,
+        State::Completed,
     ];
 
     // The words of every state are different from each other, and each state has a place of its own in a count.
@@ -1478,13 +1486,18 @@ mod tests {
             .map(|part| part.split(' ').next().unwrap().parse::<usize>().unwrap())
             .sum();
         assert_eq!(not_ended.parse::<usize>().unwrap(), sum, "{line}");
-        // The ended are named after them, merged and cancelled each, as many as each state's place in the list gives.
+        // The ended are named after them, as many as each state's place in the list gives.
         let ended = |state| EVERY_STATE.iter().position(|s| *s == state).unwrap() + 1;
-        let named = format!("{} merged, {} cancelled", ended(State::Merged), ended(State::Cancelled));
+        let named = format!(
+            "{} merged, {} cancelled, {} completed without changes",
+            ended(State::Merged),
+            ended(State::Cancelled),
+            ended(State::Completed)
+        );
         assert!(after.contains(&named), "{line}");
         for state in EVERY_STATE
             .iter()
-            .filter(|s| !matches!(s, State::Merged | State::Cancelled))
+            .filter(|s| !matches!(s, State::Merged | State::Cancelled | State::Completed))
         {
             assert!(inside.contains(state_words(*state)), "{line}");
         }

@@ -64,7 +64,7 @@ fn the_deliver_flow_is_one_act_of_the_engines_held_until_the_items_it_is_made_of
         cell.requires,
         [decide::Condition::Is {
             block: dependencies(&flow),
-            value: "merged".to_string(),
+            value: "ready".to_string(),
         }]
     );
     assert_eq!(cell.outputs, ["delivered".into()]);
@@ -100,7 +100,7 @@ fn a_work_waits_at_its_cell_until_its_items_have_merged_then_runs_it_once_and_ha
         on: vec![Waited::Precondition {
             on: decide::Condition::Is {
                 block: deps.clone(),
-                value: "merged".to_string(),
+                value: "ready".to_string(),
             },
             // The items it is made of merging is what makes it hold: no person can.
             by: vec![Maker::Outside {
@@ -115,7 +115,7 @@ fn a_work_waits_at_its_cell_until_its_items_have_merged_then_runs_it_once_and_ha
         vec![]
     );
     assert_eq!(decide(&flow.flow, &work.records), waits);
-    let effects = take(&mut work, wrote(&deps, Outsider::Outside, Some("merged")));
+    let effects = take(&mut work, wrote(&deps, Outsider::Outside, Some("ready")));
     let [
         Effect::Round {
             run,

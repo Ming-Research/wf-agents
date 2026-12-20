@@ -267,6 +267,31 @@ describe("the people named in a work's page", () => {
   });
 });
 
+describe('an accepted work completed without changes', () => {
+  it('shows a distinct completion status in the item window', async () => {
+    const page = structuredClone(fixtureWork(41));
+    page.summary.state = 'completed';
+    page.summary.now = { kind: 'completed', time: null };
+    const items = structuredClone(fixtureItems());
+    items.items = items.items.map((item) => (item.work.number === page.summary.number ? { ...item, work: page.summary } : item));
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    unmount = () => flushSync(() => root.unmount());
+    root.render(
+      <div className="page">
+        <div className="view">
+          <SourceContext.Provider value={{ ...source, loadItems: async () => items }}>
+            <WorkScreen page={page} onActed={() => undefined} />
+          </SourceContext.Provider>
+        </div>
+      </div>,
+    );
+    const status = () => host.querySelectorAll('.cw-item > .status-line > .status-word')[1]?.textContent;
+    await expect.poll(status).toContain('Completed without changes');
+  });
+});
+
 describe("a work's history where its item was ended as merged outside the engine", () => {
   it('draws the end as a line half as high as a run, a dashed line across the cells, saying so at the right', async () => {
     const page = structuredClone(fixtureWork(41));

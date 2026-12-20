@@ -179,13 +179,16 @@ impl<'a> Read<'a> {
         // default: nothing happened to a work since its item was added where nothing is said to have.
         let last = item.work.last.unwrap_or(item.added);
         let still = said.text("tree_still", &[("ago", &ago(said.now.0.saturating_sub(last)))]);
-        let ended = match (node.merged.len(), node.cancelled.len()) {
+        let mut ended = match (node.merged.len(), node.cancelled.len()) {
             (0, 0) => String::new(),
             (merged, cancelled) => said.text(
                 "tree_ended",
                 &[("merged", &merged.to_string()), ("cancelled", &cancelled.to_string())],
             ),
         };
+        if !node.completed.is_empty() {
+            ended.push_str(&said.text("tree_completed", &[("count", &node.completed.len().to_string())]));
+        }
         let past = match self.past.get(&kept.head.number) {
             Some(count) => said.text("tree_past", &[("count", &count.to_string())]),
             None => String::new(),
@@ -222,7 +225,7 @@ impl<'a> Read<'a> {
                         stuck += 1;
                     }
                 }
-                Some(Standing::Cancelled) | None => {}
+                Some(Standing::Completed | Standing::Cancelled) | None => {}
             }
         }
         self.said.text(

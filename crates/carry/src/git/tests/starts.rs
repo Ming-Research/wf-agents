@@ -298,6 +298,7 @@ async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate
         paths: vec!["AGENTS.md".to_string()],
         words: Some(crate::acts::asks().protected),
         hold: None,
+        completion_hold: None,
         tree: "design/".to_string(),
         judging: None,
     };

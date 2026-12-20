@@ -705,7 +705,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// other projects said to it; and `answering`, whether the architects answer the owner's questions, written as the
 /// owner turns the switch of it. `overseer` is written by the overseer, the session outside the engine, with
 /// `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
-const SOURCES: [&str; 22] = [
+const SOURCES: [&str; 23] = [
     "answer",
     "answering",
     "architects",
@@ -728,6 +728,7 @@ const SOURCES: [&str; 22] = [
     "test_times",
     "tree",
     "conversation",
+    flow::COMPLETION_HOLD,
 ];
 
 /// The names of the acts of the engine's own that carry out an engine cell: `start` makes the place a work is done
@@ -737,7 +738,7 @@ const SOURCES: [&str; 22] = [
 /// concluded, `complete` says that a step outside the engine is done, `adopt` writes a version the owner answered that
 /// the work is to follow as the cell's output, and `place` makes the directory of a work that follows main, at main's
 /// head on no branch.
-const ACTS: [&str; 10] = [
+const ACTS: [&str; 13] = [
     "start",
     "check",
     "mergeable",
@@ -748,6 +749,9 @@ const ACTS: [&str; 10] = [
     "complete",
     "adopt",
     "place",
+    "prepare_completion",
+    "check_completion",
+    "complete_unchanged",
 ];
 
 /// The names of the tools an agent may ask the engine for in its return: `query`, one read-only query on the engine's

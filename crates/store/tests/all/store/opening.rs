@@ -1791,13 +1791,15 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             continue;
         }
         // The migration that keeps whether a run was abandoned for the run guard adds a column to `abandoned`, zero in
-        // each row kept before.
+        // each row kept before. The one that keeps why a completion result was discarded adds a second, null in each
+        // row kept before: no explanation was kept for them.
         if table == "abandoned" {
             let mut for_another_reason: Vec<Vec<String>> = rows
                 .iter()
                 .map(|row| {
                     let mut row = row.clone();
                     row.push("Integer(0)".to_string());
+                    row.push("Null".to_string());
                     row
                 })
                 .collect();

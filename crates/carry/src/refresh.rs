@@ -429,6 +429,7 @@ impl Refresh {
             paths: declaration.protected.paths.clone(),
             words: Some(beside.asks.protected.clone()),
             hold: Some(beside.asks.hold.clone()),
+            completion_hold: beside.asks.completion_hold.clone(),
             tree: declaration.tree.clone(),
             judging: Some(Judging(self.inputs.clone())),
         });
@@ -710,6 +711,7 @@ mod tests {
                 paths: vec!["old/".to_string()],
                 words: None,
                 hold: None,
+                completion_hold: None,
                 tree: "old-tree/".to_string(),
                 judging: None,
             }),

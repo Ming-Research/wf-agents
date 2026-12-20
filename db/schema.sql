@@ -264,12 +264,14 @@ CREATE TABLE writes (
 );
 
 -- A run was abandoned. `guarded` is 1 where the walk abandoned it because the run guard stopped its round twice in a
--- row, which the walk reads to count such runs of its cell in a row.
+-- row, which the walk reads to count such runs of its cell in a row. `why` holds the recorded explanation of a
+-- discarded act result, where the engine gave one.
 CREATE TABLE abandoned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     run INTEGER NOT NULL,
     guarded INTEGER NOT NULL DEFAULT 0 CHECK (guarded IN (0, 1)),
+    why TEXT,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );

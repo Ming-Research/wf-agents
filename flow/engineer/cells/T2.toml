@@ -7,6 +7,10 @@ kind = "agent"
 line = "code_reviewer"
 effort = "high"
 task = '''
+For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence
+as the deliverable. Judge whether the cited results meet acceptance on the main in `completion_submission`.
+Report any applicable question you did not check.
+
 Review only the tests and evidence for `code`. Read the whole change with the command given with `head`. Judge only
 against `plan_agent`, `acceptance` and the repository's rules.
 
@@ -31,7 +35,7 @@ against `plan_agent`, `acceptance` and the repository's rules.
 7. Does the reason of each file in `expected_files` show that the new value is what the plan or a specification gives,
    not what the code prints? Read the file's change in the whole change of `head`.
 
-In `test_ok`'s why, answer each question by number with what you checked and found. Make each unchecked question a
+In `test_ok`'s why, answer each question by number with what you checked and found. For an ordinary change, make each unchecked question a
 point that says what must be shown. Report all points together in `test_review` and omit preferences. Omit
 `test_review` if `test_ok` is yes. In `needs_testing`'s why, name the affected kind or say there is none. Keep a
 prior yes while the part that made it so remains.
@@ -85,3 +89,5 @@ test_runs = { latest_entries = 5 }
 fork_runs = { latest_entries = 5 }
 # Once said yes, it is kept while what made it so is still there.
 needs_testing = "latest"
+work_result = "latest"
+completion_submission = "latest"

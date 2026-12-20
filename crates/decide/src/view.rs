@@ -243,6 +243,42 @@ pub fn consumed_version_before(records: &Records, cell: &CellId, block: &BlockId
         .unwrap_or_else(|| consumed_version(&records.before(before), cell, block))
 }
 
+/// Whether every applicable judge of this submission passed its current version. A verdict after a
+/// dialogue can use the submission the judge covered earlier. An owner's ruling takes the place of the
+/// judge's latest verdict on the submission it covered.
+pub fn reviews_cover(flow: &Flow, records: &Records, check: &CellId, submission: &BlockId) -> bool {
+    let Some(version) = latest_version(records, submission, None) else {
+        return false;
+    };
+    let judges = crate::walk::judges(flow, records, check, submission);
+    !judges.is_empty()
+        && judges.iter().all(|judge| {
+            let Some(cell) = flow.place(&judge.cell).map(|place| &flow.cells()[place]) else {
+                return false;
+            };
+            !cell.verdicts.is_empty()
+                && cell.verdicts.iter().all(|(verdict, rule)| {
+                    let Some(at) = latest_version(records, verdict, None) else {
+                        return false;
+                    };
+                    let Some(value) = version_view(records, verdict, at) else {
+                        return false;
+                    };
+                    if value.value.as_deref().is_none_or(|value| value == rule.fails) {
+                        return false;
+                    }
+                    let judged_at = match value.by {
+                        Writer::Run(run) => records.finish_of(run).map(|finished| finished.at),
+                        Writer::Person => latest_by_cell(flow, records, verdict, &cell.id, Some(at)),
+                        Writer::Outside => None,
+                    };
+                    judged_at.is_some_and(|at| {
+                        consumed_version_before(records, &cell.id, submission, Seq(at.0 + 1)) == Some(version)
+                    })
+                })
+        })
+}
+
 /// The versions of these blocks as [`seen_by`] gives them, each from the place given with it on: the first with its
 /// meaning read back to the latest version that gave the block one, and each after it as [`seen_by`] reads it, so that
 /// what is read grows with the versions given, not the block's history; every version of a block given with none. A

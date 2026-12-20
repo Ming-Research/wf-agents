@@ -826,6 +826,7 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
         at: Seq(19),
         run,
         guarded: false,
+        why: None,
     });
     kept.records.push_cancels(Seq(20));
     let (_, number) = store
@@ -942,6 +943,7 @@ async fn recovery_keeps_both_fork_charges_when_a_later_rounds_line_is_unreadable
             at: Seq(at + 4),
             run,
             guarded: false,
+            why: None,
         });
     }
     for (at, n) in [(6, 1), (7, 3)] {

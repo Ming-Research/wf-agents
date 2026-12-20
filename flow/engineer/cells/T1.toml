@@ -6,6 +6,9 @@ kind = "agent"
 line = "code_reviewer"
 effort = "high"
 task = '''
+For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence
+as the deliverable. Judge whether the conclusion fulfills them. Report any applicable question you did not check.
+
 Review the code of the change in `code`, in a session of your own. Read the whole change with the
 command given with `head`. Judge only by what the implementation was asked to do (`plan_owner`, `acceptance`) and by
 the repository's rules. Old code that already lagged behind a decision before this work is not a point. Do not review
@@ -18,7 +21,7 @@ the tests or the design tree.
 4. Is each exception that the change gives a check a deliberate design choice, not a fault it hides?
 5. Is each change to a file the project protects one the work needs?
 
-In the why of `review_ok`, answer each question by its number: what you checked and what you found. A question you did
+In the why of `review_ok`, answer each question by its number: what you checked and what you found. For an ordinary change, a question you did
 not check is a point: say what must be shown. Write every point in `review` at once. Leave out preferences: the engineer
 fixes nearly everything a review raises, so a wrong point makes good code worse. If `review_ok` is yes, leave `review`
 out of your return.
@@ -53,3 +56,5 @@ acceptance = "last_and_latest"
 tests = "last_and_latest"
 head = "last_and_latest"
 background = "latest"
+work_result = "latest"
+completion_submission = "latest"

@@ -27,13 +27,14 @@
 #         is no test stops the request, so a test renamed shows at the change that renames it. Optional.
 
 [group.console]
-why = "The console's browser tests draw the page in a real Chromium, each taking seconds, and catch what a page in Node does not: layout, the pointer and the keys. They read all of the page's sources and styles, so `paths` is `client/` whole."
+why = "The console's browser tests draw the page in a real Chromium to check layout, the pointer and the keys. The completion test opens the recorded implementation and ending steps and reads the saved versions through the item window, which a status-label test does not show. It took 0.346 s in fast run 50584183784. The tests read the page's sources and styles, so `paths` is `client/` whole."
 paths = ["client/"]
 page = [
   "src/console/console.browser.test.tsx",
   "src/console/named.browser.test.tsx",
   "src/console/place-in-console.browser.test.tsx",
   "src/console/replies.browser.test.tsx",
+  "src/works/CompletedRecord.browser.test.tsx",
 ]
 
 [group.build-scripts]
@@ -119,7 +120,7 @@ requests = { page = ["the page’s sources that are not tests > take no missing 
 page = ["src/guard/page-sources.test.ts"]
 
 [group.carriers]
-why = "The tests that take works through the loop with the real carriers, real git and the tests' stand-in for the agents' program. Each starts some sixty programs, fifty of them git, and a round of the carriers looks at its processes with `ps` twice, so a case takes 0.1 to 0.3 s of one core and the whole module about 14 s; no faster test holds the carriers, git and the loop together. `paths` holds the crates the carriers and the loop are made of, the flows, the store's tables, the declaration and what decides how they are built."
+why = "The tests that take works through the loop with the real carriers, real git and the tests' stand-in for the agents' program. Each starts some sixty programs, fifty of them git, and a round of the carriers looks at its processes with `ps` twice, so a case takes 0.1 to 0.3 s of one core and the whole module about 14 s. The completion tests drive preparation, Git verification and the final read through the engine to check that it saves the same main the reviewer received. The upgrade cases show that a submission or proof saved in the old format still passes the real Git acts and reaches completion. They took 0.268 s and 0.262 s in fast run 50587436134. `paths` holds the crates the carriers and the loop are made of, the flows, the store's tables, the declaration and what decides how they are built."
 paths = [
   ".cargo/",
   "Cargo.lock",
@@ -146,7 +147,12 @@ paths = [
   "rust-toolchain.toml",
   "wf-agents.toml",
 ]
-rust = ["binary_id(=carry::all) & test(/^real::/)"]
+rust = [
+  "binary_id(=carry::all) & test(/^real::/)",
+  "binary_id(=carry) & test(=acts::completion::tests::a_reviewed_submission_saved_with_record_positions_still_passes_the_git_check)",
+  "binary_id(=carry) & test(=acts::completion::tests::a_checked_proof_saved_with_record_positions_still_lets_the_work_end)",
+  "binary_id(=carry) & test(=acts::completion::tests::the_engine_saves_the_reviewed_evidence_and_the_two_commits_checked_in_git)",
+]
 
 [group.settings-in-force]
 why = "The tests that start the real carriers, and all but one the real loop, on a real git repository, and put settings in force in them as the page's Save does. They catch what no smaller test sees: that after one step of the loop the page's cell, the carriers' settings, the driver's slots and the pages' times agree, with one key of every family changed together; that an added project is watched and its slots given and a removed one's tasks stop; that the task which keeps the database's copies is ended and another started as the plan changes; that the loop's own step, and not only the page's check, refuses settings that give the program of the account in use no table; what `prepare` makes for each change (nothing for a key taken in place, one project for an added or moved one); and, in the one test of the carriers alone, that putting settings in force starts git only in the repository of a project it adds, and refuses settings that leave a held declaration unusable. Each reader of a key has a test of its own; these hold that the parts are put in force together. An engine's start and one application cost 0.16 s and 0.29 s in two fast runs of 19 December 2026 (runs 50465785346 and 50465785873 of a trial that timed each step: the repository 13 and 20 ms, the flows read and compiled 35 and 61 ms, the carriers 50 and 97 ms, the store 10 and 18 ms, the loop 14 and 23 ms, one application 39 and 69 ms), so a test that starts one cannot take less than the limit for one test; each needs its own engine, because the account in use, the files of the copies and the repositories are given as it opens. `paths` holds the crates the engine and its page are made of, the flows, the store's tables, the declaration and what decides how they are built."
@@ -192,6 +198,7 @@ paths = [
   ".cargo/",
   "Cargo.lock",
   "Cargo.toml",
+  "client/src/works/completed-record.json",
   "crates/",
   "db/",
   "flow/",

@@ -1,0 +1,6 @@
+title = "Prepare the no-change submission"
+kind = "engine"
+act = "prepare_completion"
+when = { work_result = "no_change" }
+watches = ["work_result", "plan", "evidence", "head", "main"]
+outputs = ["completion_submission", "check"]

@@ -1,8 +1,8 @@
-//! Other works: an item waits before its first cell until every item it depends on has merged or was cancelled, a
+//! Other works: an item waits before its first cell until every item it depends on has ended, a
 //! dependency on a cancelled item holding as one on a merged item does, and a work that has started waits where it
 //! stands for one it came to depend on. That those items have ended so reaches the work
 //! as its dependencies block, which the driver writes as the item is added, in the very call in which the last of them
-//! merges or is cancelled, and, on opening, wherever the block and what it stands for have come apart.
+//! ends, and, on opening, wherever the block and what it stands for have come apart.
 
 use driver::{Asked, MERGED, NewItem, WAITING};
 use store::{ItemChange, Storage};

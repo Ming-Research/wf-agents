@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::records::{CallEvidence, CallProgress};
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, Abandoning, BlockId, CellId, Cleared, Decision, Done, End, Ending, Finished, Follow, FollowCause,
-    Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause,
-    Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, SlotHold, Started, Waited, Who, Write,
-    Written, decide, decide_in, hold_in, told,
+    Abandoned, Abandoning, BlockId, CellId, Cleared, CompletionInvalidated, Decision, Done, End, Ending, Finished,
+    Follow, FollowCause, Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge,
+    Outsider, Pause, Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, SlotHold, Started,
+    Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
 use flow::{Compiled, Kind};
 
@@ -86,6 +86,19 @@ pub fn handle_then(
     hold: impl Into<Hold>,
     then: &mut dyn FnMut(&Compiled, &Work) -> Vec<Event>,
 ) -> Result<Vec<Effect>, Refused> {
+    handle_with_inputs(flow, work, now, (Vec::new(), event), room, hold, then)
+}
+
+/// Takes outside inputs read for this step before accepting its event.
+pub fn handle_with_inputs(
+    flow: &Compiled,
+    work: &mut Work,
+    now: Taken,
+    (inputs, event): (Vec<Event>, Event),
+    room: Room,
+    hold: impl Into<Hold>,
+    then: &mut dyn FnMut(&Compiled, &Work) -> Vec<Event>,
+) -> Result<Vec<Effect>, Refused> {
     let hold: Hold = hold.into();
     let taken = work.not_before_last(now);
     let now = taken.at;
@@ -105,6 +118,12 @@ pub fn handle_then(
     let ended = end_of(flow, work).is_some();
     let mut effects = Vec::new();
     let made_again_before = work.made_again.len();
+    for input in inputs {
+        take(flow, work, now, input, &mut effects)?;
+    }
+    if !ended && matches!(&event, Event::Look) {
+        asked::reconcile_completion(flow, work);
+    }
     take(flow, work, now, event, &mut effects)?;
     // A call held is asked for again once its wait has its result.
     if let Some(wait) = result_of {
@@ -461,7 +480,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             // A block a person writes to a work that merged is read by no cell, ever: the merge is permanent. One
             // written to a cancelled work is the latest input of the work once it is reopened.
             if by == Outsider::Person
-                && let Some(end @ (End::Merged | End::MergedOutside)) = end_of(flow, work)
+                && let Some(end @ (End::Merged | End::MergedOutside | End::Completed)) = end_of(flow, work)
             {
                 return Err(Refused::HasEnded(end));
             }
@@ -489,6 +508,9 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             });
             if by == Outsider::Outside {
                 spoken::put_in(flow, work, &block, at, effects);
+            }
+            if declared.writers.outside.as_deref() == Some(flow::COMPLETION_HOLD) {
+                asked::reconcile_completion(flow, work);
             }
         }
         Event::WroteForRound { run, block, content } => {
@@ -1443,7 +1465,12 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 effects.extend(open_halts(work, run).into_iter().map(|halt| Effect::Withdraw { halt }));
                 let at = work.tick();
                 let guarded = matches!(because, Abandoning::Guarded);
-                work.records.push_abandoned(Abandoned { run, at, guarded });
+                work.records.push_abandoned(Abandoned {
+                    run,
+                    at,
+                    guarded,
+                    why: None,
+                });
                 continue;
             }
             Decision::Fault(_)
@@ -1615,6 +1642,32 @@ fn finish(
     writes: Vec<Write>,
     effects: &mut Vec<Effect>,
 ) {
+    let completing = work
+        .records
+        .started_of(run)
+        .is_some_and(|started| flow.flow.completing().contains(&started.cell));
+    if completing {
+        let words = &flow.waits.abandoned;
+        let why = match decide::check_completion_finish(&flow.flow, &work.records, run) {
+            Err(CompletionInvalidated::Input(block)) => Some(flow::agents::fill(
+                &words.completion_input_changed,
+                &[("block", block.as_str())],
+            )),
+            Err(CompletionInvalidated::Conditions) => Some(words.completion_conditions_changed.clone()),
+            Ok(()) if work.merge_may_have_landed() => Some(words.completion_merge_pending.clone()),
+            Ok(()) => None,
+        };
+        if let Some(why) = why {
+            let at = work.tick();
+            work.records.push_abandoned(Abandoned {
+                run,
+                at,
+                guarded: false,
+                why: Some(why),
+            });
+            return;
+        }
+    }
     let mut questions = Vec::new();
     let mut waits = None;
     let mut read = Vec::new();
@@ -1708,6 +1761,7 @@ fn finish(
     if work.records.questions.len() > asked_before {
         asked::tell(flow, work);
     }
+    asked::reconcile_completion(flow, work);
 }
 
 /// What the cell's runs before this one asked in its row of calls, as asks: of each call, its tool and request.
@@ -1934,8 +1988,9 @@ pub(crate) fn stuck_blocks(
 
 /// Of each block that runs the run's cell and that an act of the engine's after the cell writes, what runs that act
 /// again, as the flow's graph says it: the blocks that run the act, and whether the block of the questions' standing is
-/// among them; and, as the records say it, whether one of them is new to the act already. None where the run's cell is
-/// not in the flow.
+/// among them; and, as the records say it, whether one of them is new to the act already. Where several acts write a
+/// block and some apply to the work now, those that do not run on nothing and answer nothing for it; where none
+/// applies, each answers as its graph says. None where the run's cell is not in the flow.
 pub(crate) fn answers(flow: &Compiled, work: &Work, run: RunId) -> BTreeMap<BlockId, Answer> {
     let mut answers: BTreeMap<BlockId, Answer> = BTreeMap::new();
     let started = work.records.started_of(run);
@@ -1946,14 +2001,29 @@ pub(crate) fn answers(flow: &Compiled, work: &Work, run: RunId) -> BTreeMap<Bloc
     let cells = flow.flow.cells();
     let runs_on = &cells[place].runs_on;
     let acts = (flow.cells.iter().zip(cells)).skip(place + 1);
-    for (_, act) in
-        acts.filter(|(spec, act)| spec.kind == Kind::Engine && act.outputs.iter().any(|b| runs_on.contains(b)))
-    {
+    let acts: Vec<_> = acts
+        .filter(|(spec, act)| spec.kind == Kind::Engine && act.outputs.iter().any(|b| runs_on.contains(b)))
+        .map(|(_, act)| (act, decide::applies(&flow.flow, &work.records, &act.id)))
+        .collect();
+    for (act, applies) in &acts {
         // What is new to the act is the act's alone, whichever of the cell's blocks it wrote.
         let new = !decide::new_to(&flow.flow, &work.records, &act.id).is_empty();
         for block in runs_on.iter().filter(|b| act.outputs.contains(b)) {
+            // The cells of a completion without changes write `check` beside the check before the merge, and each runs
+            // only for its own result of the work: what runs one that does not apply runs nothing, so that a return is
+            // not taken as answering the check of a merge by what runs the completion.
+            let another_applies =
+                (acts.iter()).any(|(other, other_applies)| *other_applies && other.outputs.contains(block));
+            if !applies && another_applies {
+                continue;
+            }
             let answer = answers.entry(block.clone()).or_default();
-            answer.runs.extend(act.runs_on.iter().cloned());
+            // Several acts may write one block; what runs each is told once, in the order of the acts.
+            for read in &act.runs_on {
+                if !answer.runs.contains(read) {
+                    answer.runs.push(read.clone());
+                }
+            }
             answer.question |= asked.is_some_and(|(id, _)| act.runs_on.contains(id));
             answer.new |= new;
         }

@@ -123,7 +123,7 @@ got in the way and what would have helped.
    no note in a pull request. Work seen outside the items, such as an open pull request or a branch not merged, is
    given an item that continues it; whoever takes it looks at what is there first, and may start over.
 2. There are four kinds of item. A **deliver item** (the deliver flow) has no work of its own, and is delivered when all
-   it depends on has merged or was cancelled; you make and write it, and no engineer touches it. A **work item** (the
+   it depends on has ended; you make and write it, and no engineer touches it. A **work item** (the
    engineer flow) is one change one engineer delivers in one pull request. A **study item** (the study flow) is one
    study one agent ends with a conclusion; it merges nothing, and the items made from its conclusion depend on it. An
    **outside item** (the outside flow) is one step no work of the engine can do: the overseer does it, or hands it to
@@ -159,7 +159,7 @@ got in the way and what would have helped.
 - Depend on needed results, including studies. When splitting work, check for known interface breaks. Shared code,
   preferred order and busy resources alone create no dependency.
 - Put any unfinished work a finished item needs in a new item.
-- Add a dependency found midway so the work waits where it stands until the dependency merges or is cancelled. Once
+- Add a dependency found midway so the work waits where it stands until the dependency ends. Once
   the merge is under way, put work that needs an unfinished dependency in a new item.
 - When adding or changing an item that needs changes the running engine lacks, make it depend on an outside item to
   install a build with those changes and restart the engine. Reuse a pending restart that covers those changes or

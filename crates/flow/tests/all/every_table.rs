@@ -42,6 +42,7 @@ fn has() -> Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -58,7 +59,17 @@ fn has() -> Has {
             "tree",
             "conversation",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "deliver",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     }
@@ -356,6 +367,7 @@ fn an_unknown_key_in_the_tables_of_a_blocks_words_for_the_page_is_named_once() {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "answering",
             "architects",
@@ -460,9 +472,16 @@ const EXPECTED_FLOW: &[&str] = &[
     "cells/I1.toml: do (0 lines name it)",
     "cells/I1.toml: kinds (0 lines name it)",
     "cells/I2.toml: requires (0 lines name it)",
+    "cells/I3.toml: when (0 lines name it)",
     "cells/M1.toml: requires (0 lines name it)",
+    "cells/M1.toml: when (0 lines name it)",
     "cells/M2.toml: requires (0 lines name it)",
+    "cells/M2.toml: when (0 lines name it)",
     "cells/M3.toml: requires (0 lines name it)",
+    "cells/M3.toml: when (0 lines name it)",
+    "cells/M4.toml: requires (0 lines name it)",
+    "cells/M4.toml: when (0 lines name it)",
+    "cells/M5.toml: requires (0 lines name it)",
     "cells/P1.toml: do (0 lines name it)",
     "cells/P1.toml: kinds (0 lines name it)",
     "cells/P2.toml: do (0 lines name it)",
@@ -495,12 +514,15 @@ const EXPECTED_FLOW: &[&str] = &[
     "cells/T4.toml: when (0 lines name it)",
     "cells/T5.toml: kinds (0 lines name it)",
     "flow.toml: earlier_ids.0.ids (0 lines name it)",
+    "flow.toml: earlier_ids.1.ids (0 lines name it)",
     "flow.toml: every_agent.kinds (0 lines name it)",
     "flow.toml: groups (0 lines name it)",
 ];
 
 const EXPECTED_BESIDE: &[&str] = &[
+    "agents/acts/check_completion.toml:  (0 lines name it)",
     "agents/acts/mergeable.toml:  (0 lines name it)",
+    "agents/acts/prepare_completion.toml:  (0 lines name it)",
     "agents/refused.toml: environment (0 lines name it)",
     "agents/return/fields/dealt_with.toml: shape (0 lines name it)",
     "agents/return/fields/dealt_with.toml: shape.items (0 lines name it)",

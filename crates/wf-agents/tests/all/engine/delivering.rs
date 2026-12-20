@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::engine::starting::get_json;
 use crate::engine::{Engine, Place, home_flow, plain, plain_line};
 
 /// A script that says nothing of any cell, so that each round hands in what its cell writes, a choice with its first
@@ -70,7 +71,7 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
     assert!(
         list.contains(
             "\n#5 (project script) \"Deliver it\" at level 1, W5 on deliver, after #3: waits at V1 for the items it \
-             depends on to merge: #3\n"
+             depends on to end: #3\n"
         ),
         "{list}"
     );
@@ -78,7 +79,7 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
     assert!(
         list.contains(
             "\n#7 (project script) \"Build on it\" at level 1, W7 on engineer, after #5: waits at S1 for the items it \
-             depends on to merge: #5\n"
+             depends on to end: #5\n"
         ),
         "{list}"
     );
@@ -88,7 +89,7 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
     engine.says(&["open", "3"]);
     engine.until(&["list", "--all"], |line| {
         plain_line(line).starts_with("#7 (project script) \"Build on it\" at level 1, W7 on engineer, after #5: ")
-            && !line.contains("for the items it depends on to merge")
+            && !line.contains("for the items it depends on to end")
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(
@@ -105,5 +106,83 @@ fn a_deliverable_made_of_an_engineers_item_is_delivered_once_it_merges_and_lets_
     assert!(
         shown.contains("\n  background: 1 version, the latest 22 characters, by the session architect\n"),
         "{shown}"
+    );
+}
+
+#[test]
+fn the_command_line_and_browser_read_the_saved_completion_and_its_evidence() {
+    let script = r#"
+[took]
+ms = 0
+
+[[flows.engineer.rounds]]
+cell = "I1"
+hands_in = [
+    { block = "code", content = "Keep the current configuration." },
+    { block = "evidence", content = "The branch has no changes against the reviewed baseline." },
+    { block = "title", content = "Keep the current configuration" },
+    { block = "work_result", value = "no_change" },
+]
+
+[[flows.engineer.rounds]]
+cell = "M1"
+hands_in = [
+    { block = "completion_checked", value = "yes" },
+    { block = "completion_proof", content = '{"head":"2222222222222222222222222222222222222222","main":"1111111111111111111111111111111111111111","version_numbers":{"main":1}}' },
+]
+
+[[flows.engineer.rounds]]
+cell = "M2"
+hands_in = [
+    { block = "completed", content = "Completed without changes. The work's branch at 2222222222222222222222222222222222222222 leaves main at 1111111111111111111111111111111111111111 unchanged." },
+    { block = "completion_proof", content = '{"head":"2222222222222222222222222222222222222222","main":"1111111111111111111111111111111111111111","version_numbers":{"main":1}}' },
+]
+"#;
+    let place = Place::new(script);
+    let engine = Engine::start_with(run_both(&place));
+    engine.add(&[
+        "add",
+        "--title",
+        "Keep the configuration",
+        "--flow",
+        "engineer",
+        "--project",
+        "script",
+        "--write",
+        "background=Review the existing configuration.",
+    ]);
+    engine.says(&["open", "3"]);
+    engine.until(&["list", "--all"], |line| {
+        let line = plain_line(line);
+        line.starts_with("#3 ") && line.ends_with("completed without changes")
+    });
+    let page = get_json(engine.port, "/api/v1/works/3");
+    let blocks = page["blocks"].as_array().unwrap();
+    let latest = |name: &str| {
+        blocks.iter().find(|block| block["name"] == name).unwrap()["versions"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+    };
+    assert_eq!(latest("completed")["at"], latest("completion_proof")["at"]);
+    let mut versions = Vec::new();
+    for name in ["code", "evidence", "completed", "completion_proof"] {
+        let number = latest(name)["number"].as_u64().unwrap();
+        let version = get_json(engine.port, &format!("/api/v1/works/3/versions/{name}/{number}"));
+        let text = engine.says(&["text", "3", name, "--whole"]);
+        assert!(text.contains(version["content"].as_str().unwrap()), "{text}");
+        versions.push(version);
+    }
+    let browser: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../../client/src/works/completed-record.json")).unwrap();
+    assert_eq!(
+        browser,
+        serde_json::json!({ "state": page["summary"]["state"], "versions": versions })
+    );
+    let open = engine.says(&["list"]);
+    assert!(
+        !open.lines().any(|line| plain_line(line).starts_with("#3 ")),
+        "the open item list includes a completed work: {open}"
     );
 }

@@ -7,7 +7,7 @@ Items relate to one another only by what each depends on, a graph with no cycle:
 - rejected: an agent proposed two kinds of relation, a parent owning its children and one item waiting on another; the owner rejected it, because an item owns nothing: it only depends on others, and their relations are a directed graph with no cycle.
 
 ### decision an-items-kind-is-its-flow
-The engine has no kinds of item: an item is added on a flow, and one that only delivers what the items it depends on make runs on `deliver`, whose one cell waits for them to merge or be cancelled.
+An item's flow defines its kind, and the single cell of `deliver` waits until all dependencies have merged, completed without changes, or been cancelled.
 - rejected: an agent proposed keeping the engine without kinds and telling a deliverable item apart on the page alone, by a rule that guesses it from the open items under it; the owner rejected it, because each kind of item has its own flow, with its state like any other item's.
 
 ### decision an-item-needs-a-parent

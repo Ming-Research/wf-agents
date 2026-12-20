@@ -43,6 +43,9 @@ describe('where a work stands', () => {
 
   it('is in one place, what needs the owner first, and nowhere once it has ended', () => {
     expect(standingOf(work({ kind: 'merged', time: 5000 }))).toBeNull();
+    const completed = work({ kind: 'completed', time: 5000 });
+    expect(completed.state).toBe('completed');
+    expect(standingOf(completed)).toBeNull();
     expect(standingOf(work({ kind: 'cancelled', time: 5000 }))).toBeNull();
     expect(standingOf(work({ kind: 'fault', words: 'broken' }))).toBe('stuck');
     expect(standingOf(work({ kind: 'broken', words: 'the driver names no turn' }))).toBe('broken');

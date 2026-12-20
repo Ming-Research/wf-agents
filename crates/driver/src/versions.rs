@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use decide::{CellId, End, Reading, Records, Seq};
+use decide::{BlockId, CellId, End, Reading, Records, Seq};
 use flow::outline::OutlinedCell;
 use flow::{Compiled, Outline};
 use store::{KeptFlow, Storage, WorkNumber};
@@ -278,28 +278,43 @@ impl<'a> WasOn<'a> {
     /// The line of the cell of this id, as the records name it, as the version the work was on at this place had it:
     /// what a round that began there ran as.
     pub fn cell(&self, id: &CellId, at: Seq) -> RoundLine {
-        let Some(now) = self.now else {
-            return RoundLine::BeforeVersions;
+        match self.definition(id, at) {
+            Ok((cell, outline)) => RoundLine::in_outline(cell, outline),
+            Err(line) => line,
+        }
+    }
+
+    /// The proof written by this ending, by the block name the work's records now read it as.
+    pub(crate) fn completion_proof(&self, id: &CellId, at: Seq) -> Option<BlockId> {
+        // default: without the recorded definition there is no usable proof, so release leaves the checkout in place.
+        let Ok((cell, outline)) = self.definition(id, at) else {
+            return None;
         };
+        let now = self.now?;
+        let proof = cell
+            .completion_proof
+            .as_ref()
+            .filter(|_| cell.completes && cell.ends == Some(true))?;
+        Some(flow::reading(now, outline.earlier_ids.len()).block(proof))
+    }
+
+    fn definition(&self, id: &CellId, at: Seq) -> Result<(&'a OutlinedCell, &'a Outline), RoundLine> {
+        let now = self.now.ok_or(RoundLine::BeforeVersions)?;
         if self.named_from.is_some_and(|from| at <= from) {
-            return RoundLine::BeforeVersions;
+            return Err(RoundLine::BeforeVersions);
         }
         let (placed, outline) = if self.now_from.is_none_or(|from| from < at) {
             (now.cell(id), now)
         } else {
-            let Some(earlier) = &self.earlier else {
-                return RoundLine::Unreadable;
-            };
-            let Some(latest) = earlier.partition_point(|past| past.from < at).checked_sub(1) else {
-                return RoundLine::Unreadable;
-            };
+            let earlier = self.earlier.as_ref().ok_or(RoundLine::Unreadable)?;
+            let latest = earlier
+                .partition_point(|past| past.from < at)
+                .checked_sub(1)
+                .ok_or(RoundLine::Unreadable)?;
             let past = &earlier[latest];
             (past.cells.get(id).copied(), past.outline)
         };
-        match placed {
-            Some(cell) => RoundLine::in_outline(cell, outline),
-            None => RoundLine::Unreadable,
-        }
+        placed.map(|cell| (cell, outline)).ok_or(RoundLine::Unreadable)
     }
 }
 
@@ -372,7 +387,7 @@ pub(crate) fn misread(installed: &Outline, kept: &Outline) -> Option<Misread> {
 /// has a run that finished, an outline kept before it said so ending a work at its last cell; or its cancel stands
 /// with no run open.
 pub(crate) fn ended(outline: &Outline, records: &Records) -> Option<End> {
-    decide::ended(&outline.ending(), records)
+    decide::ended_with(&outline.ending(), &outline.completing(), records)
 }
 
 /// How a work on no version kept ended: merged outside the engine where that is recorded, cancelled where its cancel

@@ -792,6 +792,9 @@ pub struct Abandoned {
     /// before the engine kept it read every run as abandoned for another reason.
     #[serde(default)]
     pub guarded: bool,
+    /// Why an act's result was discarded, in the words of the flow in effect when the run was abandoned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// A version of a block was put into the round of the run that was under way, after the round began, so that the

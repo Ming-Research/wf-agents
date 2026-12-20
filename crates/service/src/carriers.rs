@@ -653,6 +653,8 @@ pub struct Release {
     pub work: WorkNumber,
     /// How it ended.
     pub end: End,
+    /// The proof version written with a no-change conclusion, from the recorded ending's flow.
+    pub completion_proof: Option<(BlockId, Seq)>,
     /// The flow the work runs on.
     pub flow: Arc<Compiled>,
     /// The item the work is done for.

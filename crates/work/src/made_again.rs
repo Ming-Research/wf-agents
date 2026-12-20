@@ -187,6 +187,7 @@ mod tests {
             run: RunId(2),
             at: Seq(9),
             guarded: false,
+            why: None,
         });
         assert_eq!(abandoned.given_for_good(&both()), BTreeSet::<HaltId>::new());
     }
@@ -218,6 +219,7 @@ mod tests {
             run: RunId(2),
             at: Seq(9),
             guarded: false,
+            why: None,
         });
         assert!(!asked.waits_for_answer(HaltId(1)), "no open run is given it");
         assert!(

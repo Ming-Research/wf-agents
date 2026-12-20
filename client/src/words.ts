@@ -534,6 +534,7 @@ export const FLOW_CHART_WORDS = {
   couldNotLayOut: (why: string): string => `The chart could not be laid out: ${why}`,
   layingOut: 'Laying the chart out',
   outside: (sources: string): string => `outside ${sources}`,
+  endsWork: 'Ends work',
   forkOn: (block: string): string => `fork on ${block}`,
   cellWhen: (cell: string, keys: string): string => `${cell} when ${keys}`,
   cellCondition: (cell: string, requires: boolean, words: string): string => `${cell} ${requires ? 'requires' : 'when'} ${words}`,

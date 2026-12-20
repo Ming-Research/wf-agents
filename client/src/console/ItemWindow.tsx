@@ -155,8 +155,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const spanWords = (span: { since: number; until: number }): string =>
   BAR_WORDS.span(Math.round((span.until - span.since) / DAY_MS), ago(span.since), ago(span.until));
 
-/// Whether a work has ended: merged or cancelled.
-const ended = (s: Summary) => s.now.kind === 'merged' || s.now.kind === 'cancelled';
+/// Whether a work has ended: merged, completed without changes or cancelled.
+const ended = (s: Summary) => s.now.kind === 'merged' || s.now.kind === 'completed' || s.now.kind === 'cancelled';
 
 /// The work's page as the panel has it: read, not read, or still being read.
 export type PageState = { page: WorkPage } | { failed: string } | null;

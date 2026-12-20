@@ -73,8 +73,8 @@ fn an_item_is_added_let_on_answered_and_merged_from_the_command_line() {
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{RUNNING_3}\nscript: 2 not ended (1 waiting for items, 1 out of scope).\n{}\n{}\nAnd 1 item that ended, \
-             merged or cancelled: wf-agents list --all\n",
+            "{RUNNING_3}\nscript: 2 not ended (1 waiting for items, 1 out of scope).\n{}\n{}\nAnd 1 item that ended: \
+             wf-agents list --all\n",
             root_waits(1),
             home_left(3)
         )
@@ -188,7 +188,7 @@ fn a_work_is_opened_written_and_cancelled_and_a_cell_not_at_its_limit_is_not_let
     );
     // A precondition holds the work before its cell whether or not its item is open, and the items it depends on, not
     // the owner, can make it hold: it waits for those that have not merged.
-    let waits = "waits at plan for the items it depends on to merge: #3";
+    let waits = "waits at plan for the items it depends on to end: #3";
     let list = plain(&engine.says(&["list"]));
     assert!(
         list.ends_with(&format!(
@@ -335,7 +335,7 @@ fn an_item_is_added_where_it_stands_and_a_change_that_leaves_an_item_at_a_root_i
             "5:no-longer-depends-on=3",
             "4:depends-on=3"
         ]),
-        "#5 no longer depends on #3.\n#4 depends on #3: its work waits for it to merge.\n"
+        "#5 no longer depends on #3.\n#4 depends on #3: its work waits for it to end.\n"
     );
 }
 
@@ -410,8 +410,8 @@ fn an_item_added_from_the_command_line_is_followed_until_it_is_not_and_stays_so_
     assert_eq!(
         plain(&engine.says(&["list"])),
         format!(
-            "{RUNNING_3}\nscript: 2 not ended (1 waiting for items, 1 out of scope).\n{}\n{}\nAnd 1 item that ended, \
-             merged or cancelled: wf-agents list --all\n",
+            "{RUNNING_3}\nscript: 2 not ended (1 waiting for items, 1 out of scope).\n{}\n{}\nAnd 1 item that ended: \
+             wf-agents list --all\n",
             root_waits(1),
             home_left(3)
         )

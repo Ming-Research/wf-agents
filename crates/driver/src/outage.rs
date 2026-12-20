@@ -2139,6 +2139,8 @@ mod tests {
             words: None,
             questions: None,
             ends: None,
+            completes: false,
+            completion_proof: None,
         };
         Outline {
             name: "small".to_string(),

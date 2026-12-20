@@ -1,0 +1,9 @@
+{
+  "state": "completed",
+  "versions": [
+    { "block": "code", "number": 1, "content": "Keep the current configuration." },
+    { "block": "evidence", "number": 1, "content": "The branch has no changes against the reviewed baseline." },
+    { "block": "completed", "number": 1, "content": "Completed without changes. The work's branch at 2222222222222222222222222222222222222222 leaves main at 1111111111111111111111111111111111111111 unchanged." },
+    { "block": "completion_proof", "number": 2, "content": "{\"head\":\"2222222222222222222222222222222222222222\",\"main\":\"1111111111111111111111111111111111111111\",\"version_numbers\":{\"main\":1}}" }
+  ]
+}

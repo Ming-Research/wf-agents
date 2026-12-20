@@ -81,6 +81,7 @@ fn a_run_both_finished_and_abandoned_is_a_fault() {
         run,
         at,
         guarded: false,
+        why: None,
     });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::FinishedAndAbandoned(run)));
 }
@@ -290,6 +291,7 @@ fn a_version_put_in_while_its_run_has_no_round_under_way_is_a_fault() {
         run,
         at: gone,
         guarded: false,
+        why: None,
     });
     w.stopped(run);
     let at = put(&mut w, run, version);
@@ -312,6 +314,7 @@ fn a_version_put_into_the_round_of_a_run_abandoned_while_it_is_still_under_way_i
         run,
         at: gone,
         guarded: false,
+        why: None,
     });
     put(&mut w, run, version);
     assert!(!matches!(w.decide(), Decision::Fault(_)), "{:?}", w.decide());
@@ -387,6 +390,7 @@ fn a_call_made_after_its_run_ended_is_a_fault() {
         run,
         at: gone,
         guarded: false,
+        why: None,
     });
     called(&mut w, run);
     assert_eq!(w.decide(), Decision::Fault(RecordFault::HaltedAfterEnd(HaltId(99))));

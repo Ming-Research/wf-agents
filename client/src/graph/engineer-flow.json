@@ -15,10 +15,13 @@
             "Q1",
             "Q2",
             "I1",
+            "I3",
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "M1",
+            "M2"
           ],
           "conditions": [],
           "shown": false,
@@ -44,10 +47,14 @@
         "name": "asked",
         "readBy": {
           "cells": [
-            "M1"
+            "M1",
+            "M2",
+            "M3"
           ],
           "conditions": [
-            "M1"
+            "M1",
+            "M2",
+            "M3"
           ],
           "shown": true,
           "tests": []
@@ -183,7 +190,9 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M1"
+            "I3",
+            "M1",
+            "M3"
           ],
           "note": false,
           "outside": null,
@@ -195,12 +204,12 @@
         "name": "checked",
         "readBy": {
           "cells": [
-            "M2",
-            "M3"
+            "M4",
+            "M5"
           ],
           "conditions": [
-            "M2",
-            "M3"
+            "M4",
+            "M5"
           ],
           "shown": true,
           "tests": []
@@ -213,7 +222,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M1"
+            "M3"
           ],
           "note": false,
           "outside": null,
@@ -316,6 +325,126 @@
           "cells": [],
           "note": false,
           "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "completed",
+        "readBy": {
+          "cells": [],
+          "conditions": [],
+          "shown": true,
+          "tests": []
+        },
+        "values": null,
+        "what": "The no-change conclusion and the Git commits checked at completion.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "M2"
+          ],
+          "note": false,
+          "outside": null,
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "completion_checked",
+        "readBy": {
+          "cells": [],
+          "conditions": [
+            "M2"
+          ],
+          "shown": false,
+          "tests": []
+        },
+        "values": [
+          "yes",
+          "no"
+        ],
+        "what": "Whether the no-change submission passed the branch and workspace checks.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "M1"
+          ],
+          "note": false,
+          "outside": null,
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "completion_hold",
+        "readBy": {
+          "cells": [
+            "M1",
+            "M2"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "The item's latest merge hold change, which the no-change check takes into account.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "completion_hold",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "completion_proof",
+        "readBy": {
+          "cells": [
+            "M2"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "The checked versions and commits, written again with the final snapshot when the work completes.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "M1",
+            "M2"
+          ],
+          "note": false,
+          "outside": null,
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "completion_submission",
+        "readBy": {
+          "cells": [
+            "T1",
+            "T2",
+            "T3",
+            "M1",
+            "M2"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "The versions of the no-change submission and the main commit given to its evidence-writing round.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "I3"
+          ],
+          "note": false,
+          "outside": null,
           "people": false
         }
       },
@@ -837,16 +966,16 @@
         },
         "values": [
           "waiting",
-          "merged"
+          "ready"
         ],
-        "what": "Whether the items the work's item depends on have merged or been cancelled: `merged` once each has, or it depends on none; `waiting` while one has not.",
+        "what": "Whether each dependency has ended: `ready` once each has ended or there is none, and `waiting` while one is still open.",
         "writes": [
           [
-            "merged",
+            "ready",
             [
               {
                 "piece": "text",
-                "text": "Every item this one depends on has merged or was cancelled."
+                "text": "Every item this one depends on has ended."
               }
             ]
           ],
@@ -863,7 +992,24 @@
               },
               {
                 "piece": "text",
-                "text": " to merge."
+                "text": " to end."
+              }
+            ]
+          ],
+          [
+            "completed",
+            [
+              {
+                "piece": "text",
+                "text": "Completed without changes: "
+              },
+              {
+                "name": "items",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": ". Their work records hold the conclusions and evidence."
               }
             ]
           ],
@@ -888,9 +1034,14 @@
         "default": null,
         "name": "design_ok",
         "readBy": {
-          "cells": [],
+          "cells": [
+            "M1",
+            "M2"
+          ],
           "conditions": [
-            "M1"
+            "M1",
+            "M2",
+            "M3"
           ],
           "shown": true,
           "tests": [
@@ -1101,10 +1252,13 @@
         "readBy": {
           "cells": [
             "I1",
+            "I3",
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "M1",
+            "M2"
           ],
           "conditions": [],
           "shown": false,
@@ -1299,10 +1453,13 @@
         "readBy": {
           "cells": [
             "I2",
+            "I3",
             "T1",
             "T2",
             "T3",
-            "M1"
+            "M1",
+            "M2",
+            "M3"
           ],
           "conditions": [],
           "shown": false,
@@ -1603,7 +1760,7 @@
         "name": "lot",
         "readBy": {
           "cells": [
-            "M1"
+            "M3"
           ],
           "conditions": [],
           "shown": true,
@@ -1651,9 +1808,13 @@
         "name": "main",
         "readBy": {
           "cells": [
+            "I1",
             "I2",
+            "I3",
             "M1",
-            "M2"
+            "M2",
+            "M3",
+            "M4"
           ],
           "conditions": [],
           "shown": false,
@@ -1732,7 +1893,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M3"
+            "M5"
           ],
           "note": false,
           "outside": null,
@@ -1773,7 +1934,7 @@
         "name": "not_landed",
         "readBy": {
           "cells": [
-            "M1"
+            "M3"
           ],
           "conditions": [],
           "shown": false,
@@ -1784,7 +1945,7 @@
         "writes": [],
         "writtenBy": {
           "cells": [
-            "M2"
+            "M4"
           ],
           "note": false,
           "outside": null,
@@ -1826,10 +1987,13 @@
             "Q1",
             "Q2",
             "I1",
+            "I3",
             "T1",
             "T2",
             "T3",
-            "T4"
+            "T4",
+            "M1",
+            "M2"
           ],
           "conditions": [],
           "shown": false,
@@ -1883,7 +2047,10 @@
         "default": null,
         "name": "plan_ok",
         "readBy": {
-          "cells": [],
+          "cells": [
+            "M1",
+            "M2"
+          ],
           "conditions": [
             "Q1",
             "Q2"
@@ -1922,9 +2089,12 @@
             "Q1",
             "Q2",
             "I1",
+            "I3",
             "T1",
             "T2",
-            "T3"
+            "T3",
+            "M1",
+            "M2"
           ],
           "conditions": [],
           "shown": true,
@@ -2946,9 +3116,14 @@
         "default": null,
         "name": "review_ok",
         "readBy": {
-          "cells": [],
+          "cells": [
+            "M1",
+            "M2"
+          ],
           "conditions": [
-            "M1"
+            "M1",
+            "M2",
+            "M3"
           ],
           "shown": true,
           "tests": [
@@ -3068,9 +3243,14 @@
         "default": null,
         "name": "test_ok",
         "readBy": {
-          "cells": [],
+          "cells": [
+            "M1",
+            "M2"
+          ],
           "conditions": [
-            "M1"
+            "M1",
+            "M2",
+            "M3"
           ],
           "shown": true,
           "tests": [
@@ -3484,7 +3664,10 @@
         "default": null,
         "name": "testing_ok",
         "readBy": {
-          "cells": [],
+          "cells": [
+            "M1",
+            "M2"
+          ],
           "conditions": [],
           "shown": true,
           "tests": [
@@ -3541,7 +3724,7 @@
             "T1",
             "T2",
             "T3",
-            "M3"
+            "M5"
           ],
           "conditions": [],
           "shown": false,
@@ -3639,7 +3822,10 @@
         "default": null,
         "name": "tree_ok",
         "readBy": {
-          "cells": [],
+          "cells": [
+            "M1",
+            "M2"
+          ],
           "conditions": [
             "Q1",
             "Q2"
@@ -3692,6 +3878,46 @@
           "outside": null,
           "people": false
         }
+      },
+      {
+        "default": "merge",
+        "name": "work_result",
+        "readBy": {
+          "cells": [
+            "I1",
+            "I3",
+            "T1",
+            "T2",
+            "T3",
+            "M1",
+            "M2",
+            "M3"
+          ],
+          "conditions": [
+            "I3",
+            "M1",
+            "M2",
+            "M3",
+            "M4",
+            "M5"
+          ],
+          "shown": false,
+          "tests": []
+        },
+        "values": [
+          "merge",
+          "no_change"
+        ],
+        "what": "How this submission fulfills the plan: `no_change` offers a conclusion with evidence and no repository change, and `merge` offers a change to merge.",
+        "writes": [],
+        "writtenBy": {
+          "cells": [
+            "I1"
+          ],
+          "note": false,
+          "outside": null,
+          "people": false
+        }
       }
     ],
     "card": [
@@ -3721,7 +3947,7 @@
           {
             "block": "dependencies",
             "on": "block",
-            "value": "merged"
+            "value": "ready"
           }
         ],
         "takesMain": false,
@@ -5410,6 +5636,16 @@
             "list": "reads"
           },
           {
+            "block": "main",
+            "kind": "latest",
+            "list": "reads"
+          },
+          {
+            "block": "work_result",
+            "kind": "latest",
+            "list": "reads"
+          },
+          {
             "block": "plan_owner",
             "kind": "lastAndLatest",
             "list": "watches"
@@ -5493,6 +5729,7 @@
           "code",
           "title",
           "evidence",
+          "work_result",
           "review",
           "test_review",
           "design_review",
@@ -5542,12 +5779,24 @@
               "evidence"
             ],
             "name": "evidence"
+          },
+          {
+            "blocks": [
+              "main"
+            ],
+            "name": "main"
+          },
+          {
+            "blocks": [
+              "work_result"
+            ],
+            "name": "work_result"
           }
         ],
         "requires": [],
         "takesMain": true,
         "takesTurn": false,
-        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too: judge it,\nand write `plan_doubts` again only where a doubt still stands.\n\nCommit everything in the worktree. Hand in `code` and `evidence` only when `run_tests` passes for the change\non your last commit. Hand in `title` with your first `code` and whenever what the change does changes.\n\nIf main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists\non, or have the owner rule on it. If what the item asks needs no change, ask the owner.\n",
+        "task": "Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond\n`tree_entries`, for what the change touches. For each question put to the owner, follow the option the owner took, or\nelse the one it recommends. Write into the design tree each choice that a question of the work asks about and that its\nrules record. If main's tree has changed since, an entry may follow its wording and place, but not change its meaning.\n\nWhere a test can show the change, start with a failing test from research or write one. Verify added or extended\ntests before and after the change. Cite matching `test_runs` in `evidence` and run missing cases. Give a technical\nreason for removing, skipping or weakening a test.\n\nIf the plan does not hold (its direction is wrong, a condition of `acceptance` is wrong, or it needs a decision of the\ntree changed that `plan_owner` does not tell of, or a choice between approaches that the plan does not make, such as\naccepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too: judge it,\nand write `plan_doubts` again only where a doubt still stands.\n\nFor a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes\nfor your last commit. Hand in `title` with your first `code` and whenever what the change does changes.\n\nIf the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence\nmeets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any\nchecks the acceptance requires. The plan and existing decisions supply permission for this result.\nIf a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.\n\nIf main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists\non, or have the owner rule on it. For an ordinary submission, if what the item asks needs no change, ask the owner.\n",
         "taskFile": null,
         "title": "Implement",
         "tools": [
@@ -5606,7 +5855,7 @@
             "blocks": [
               "check"
             ],
-            "do": "Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner.",
+            "do": "For a no-change submission, refresh stale evidence or account for pending work. For an ordinary change: Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner.",
             "name": "check"
           },
           {
@@ -5700,6 +5949,79 @@
         "when": []
       },
       {
+        "act": "prepare_completion",
+        "effort": null,
+        "given": [],
+        "id": "I3",
+        "kind": "engine",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": null,
+        "mustWrite": [],
+        "outputs": [
+          "completion_submission",
+          "check"
+        ],
+        "reads": [],
+        "requires": [],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": null,
+        "taskFile": null,
+        "title": "Prepare the no-change submission",
+        "tools": [],
+        "watches": [
+          {
+            "blocks": [
+              "work_result"
+            ],
+            "do": null,
+            "name": "work_result"
+          },
+          {
+            "blocks": [
+              "plan_owner",
+              "plan_agent",
+              "acceptance"
+            ],
+            "do": null,
+            "name": "plan"
+          },
+          {
+            "blocks": [
+              "evidence"
+            ],
+            "do": null,
+            "name": "evidence"
+          },
+          {
+            "blocks": [
+              "head"
+            ],
+            "do": null,
+            "name": "head"
+          },
+          {
+            "blocks": [
+              "main"
+            ],
+            "do": null,
+            "name": "main"
+          }
+        ],
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "no_change"
+          }
+        ]
+      },
+      {
         "act": null,
         "effort": "high",
         "given": [
@@ -5784,6 +6106,16 @@
             "list": "watches"
           },
           {
+            "block": "work_result",
+            "kind": "latest",
+            "list": "watches"
+          },
+          {
+            "block": "completion_submission",
+            "kind": "latest",
+            "list": "watches"
+          },
+          {
             "block": "review",
             "kind": "all",
             "list": "watches"
@@ -5843,7 +6175,7 @@
         "requires": [],
         "takesMain": false,
         "takesTurn": false,
-        "task": "Review the code of the change in `code`, in a session of your own. Read the whole change with the\ncommand given with `head`. Judge only by what the implementation was asked to do (`plan_owner`, `acceptance`) and by\nthe repository's rules. Old code that already lagged behind a decision before this work is not a point. Do not review\nthe tests or the design tree.\n\n1. Does the code do what the plan says, with no shortcut, different method, change of direction, or more than the work\n   needs?\n2. Is it well built, by the standards of software engineering?\n3. Does the change reach every place where the same thing happens, not only the one the item names?\n4. Is each exception that the change gives a check a deliberate design choice, not a fault it hides?\n5. Is each change to a file the project protects one the work needs?\n\nIn the why of `review_ok`, answer each question by its number: what you checked and what you found. A question you did\nnot check is a point: say what must be shown. Write every point in `review` at once. Leave out preferences: the engineer\nfixes nearly everything a review raises, so a wrong point makes good code worse. If `review_ok` is yes, leave `review`\nout of your return.\n",
+        "task": "For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence\nas the deliverable. Judge whether the conclusion fulfills them. Report any applicable question you did not check.\n\nReview the code of the change in `code`, in a session of your own. Read the whole change with the\ncommand given with `head`. Judge only by what the implementation was asked to do (`plan_owner`, `acceptance`) and by\nthe repository's rules. Old code that already lagged behind a decision before this work is not a point. Do not review\nthe tests or the design tree.\n\n1. Does the code do what the plan says, with no shortcut, different method, change of direction, or more than the work\n   needs?\n2. Is it well built, by the standards of software engineering?\n3. Does the change reach every place where the same thing happens, not only the one the item names?\n4. Is each exception that the change gives a check a deliberate design choice, not a fault it hides?\n5. Is each change to a file the project protects one the work needs?\n\nIn the why of `review_ok`, answer each question by its number: what you checked and what you found. For an ordinary change, a question you did\nnot check is a point: say what must be shown. Write every point in `review` at once. Leave out preferences: the engineer\nfixes nearly everything a review raises, so a wrong point makes good code worse. If `review_ok` is yes, leave `review`\nout of your return.\n",
         "taskFile": null,
         "title": "Code review",
         "tools": [
@@ -5860,7 +6192,9 @@
               "title",
               "evidence",
               "tests",
-              "head"
+              "head",
+              "work_result",
+              "completion_submission"
             ],
             "do": "Look at what changed since the version you last reviewed (all of it, if you have reviewed none), and review it.",
             "name": "change"
@@ -5996,6 +6330,16 @@
             "list": "watches"
           },
           {
+            "block": "work_result",
+            "kind": "latest",
+            "list": "watches"
+          },
+          {
+            "block": "completion_submission",
+            "kind": "latest",
+            "list": "watches"
+          },
+          {
             "block": "test_review",
             "kind": "all",
             "list": "watches"
@@ -6087,7 +6431,7 @@
         "requires": [],
         "takesMain": false,
         "takesTurn": false,
-        "task": "Review only the tests and evidence for `code`. Read the whole change with the command given with `head`. Judge only\nagainst `plan_agent`, `acceptance` and the repository's rules.\n\n1. Does `evidence` show each condition of `acceptance`? Match citations in `evidence` and `tests` to this work's\n   `test_runs` or `fork_runs`. Accept test reuse under the evidence rules. Require a run if unsure. Use `version` by\n   call number. For commits or CI runs, search `test_runs` in `contents` via `query`. Match overlapping chunks with\n   `instr(part('contents', 'content', rowid, start, length), term)`. The first line gives the call number.\n2. Do new and extended tests pass on the change? Before it, did tests of new behaviour fail for the intended reason\n   and tests of existing behaviour pass? Verify why any test could not run.\n3. For each test the change removes, skips, narrows or weakens: is what it checked still checked, or is a technical\n   reason given?\n4. Is the time of the change's tests worth a question? Judge it from `test_times`. Where it shows time worth asking\n   about, list the tests in one point, each with what it must show it catches that no other test catches and why it\n   cannot be smaller, faster or folded into another. Where `test_times` says the host gives no test's time, ask nothing\n   about time.\n5. Where the task calls for performance measurements under the general rules, does the evidence settle the decision?\n6. Does the change need adversarial testing? Where the project's design tree has a principle `adversarial-testing`,\n   take it as the standard. Otherwise: yes where the change decides what a program accepts, rejects or produces for\n   inputs too many to list (a parser, a checker, a compiler, a runtime, the reading of a data format, concurrency,\n   security) and a wrong result would pass the engineer's own tests; no for wording, comments, documents, dead code\n   removed, renames, layout, and a fixed set of forms or cases that tests list.\n7. Does the reason of each file in `expected_files` show that the new value is what the plan or a specification gives,\n   not what the code prints? Read the file's change in the whole change of `head`.\n\nIn `test_ok`'s why, answer each question by number with what you checked and found. Make each unchecked question a\npoint that says what must be shown. Report all points together in `test_review` and omit preferences. Omit\n`test_review` if `test_ok` is yes. In `needs_testing`'s why, name the affected kind or say there is none. Keep a\nprior yes while the part that made it so remains.\n",
+        "task": "For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence\nas the deliverable. Judge whether the cited results meet acceptance on the main in `completion_submission`.\nReport any applicable question you did not check.\n\nReview only the tests and evidence for `code`. Read the whole change with the command given with `head`. Judge only\nagainst `plan_agent`, `acceptance` and the repository's rules.\n\n1. Does `evidence` show each condition of `acceptance`? Match citations in `evidence` and `tests` to this work's\n   `test_runs` or `fork_runs`. Accept test reuse under the evidence rules. Require a run if unsure. Use `version` by\n   call number. For commits or CI runs, search `test_runs` in `contents` via `query`. Match overlapping chunks with\n   `instr(part('contents', 'content', rowid, start, length), term)`. The first line gives the call number.\n2. Do new and extended tests pass on the change? Before it, did tests of new behaviour fail for the intended reason\n   and tests of existing behaviour pass? Verify why any test could not run.\n3. For each test the change removes, skips, narrows or weakens: is what it checked still checked, or is a technical\n   reason given?\n4. Is the time of the change's tests worth a question? Judge it from `test_times`. Where it shows time worth asking\n   about, list the tests in one point, each with what it must show it catches that no other test catches and why it\n   cannot be smaller, faster or folded into another. Where `test_times` says the host gives no test's time, ask nothing\n   about time.\n5. Where the task calls for performance measurements under the general rules, does the evidence settle the decision?\n6. Does the change need adversarial testing? Where the project's design tree has a principle `adversarial-testing`,\n   take it as the standard. Otherwise: yes where the change decides what a program accepts, rejects or produces for\n   inputs too many to list (a parser, a checker, a compiler, a runtime, the reading of a data format, concurrency,\n   security) and a wrong result would pass the engineer's own tests; no for wording, comments, documents, dead code\n   removed, renames, layout, and a fixed set of forms or cases that tests list.\n7. Does the reason of each file in `expected_files` show that the new value is what the plan or a specification gives,\n   not what the code prints? Read the file's change in the whole change of `head`.\n\nIn `test_ok`'s why, answer each question by number with what you checked and found. For an ordinary change, make each unchecked question a\npoint that says what must be shown. Report all points together in `test_review` and omit preferences. Omit\n`test_review` if `test_ok` is yes. In `needs_testing`'s why, name the affected kind or say there is none. Keep a\nprior yes while the part that made it so remains.\n",
         "taskFile": null,
         "title": "Test review",
         "tools": [
@@ -6104,7 +6448,9 @@
               "title",
               "evidence",
               "tests",
-              "head"
+              "head",
+              "work_result",
+              "completion_submission"
             ],
             "do": "Look at what changed since the version you last reviewed (all of it, if you have reviewed none), and review it.",
             "name": "change"
@@ -6211,6 +6557,16 @@
             "list": "watches"
           },
           {
+            "block": "work_result",
+            "kind": "latest",
+            "list": "watches"
+          },
+          {
+            "block": "completion_submission",
+            "kind": "latest",
+            "list": "watches"
+          },
+          {
             "block": "design_review",
             "kind": "all",
             "list": "watches"
@@ -6270,7 +6626,7 @@
         "requires": [],
         "takesMain": false,
         "takesTurn": false,
-        "task": "Review the change in `code` against the design tree, in a session of your own. Read the whole change with the\ncommand given with `head`, and read in full each file of decisions whose topic the change touches. Judge the code and\nthe tests only for these questions.\n\n1. Does the change go against a principle or a decision of the tree, where no question asked the owner about that\n   change?\n2. For each line the change adds to the tree, which answer of the owner's or sentence of `background` made that choice,\n   and what makes it costly to take back? Is each such choice that the tree's rules record written, faithfully, by the\n   option taken or else recommended; and does every other change of the tree mend an entry the change made untrue?\n3. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?\n\nIn the why of `design_ok`, answer each question by its number: what you checked and what you found. A question you did\nnot check is a point: say what must be shown. Write every point in `design_review` at once. Leave out preferences: the\nengineer fixes nearly everything a review raises, so a wrong point makes good code worse. If `design_ok` is yes, leave\n`design_review` out of your return.\n",
+        "task": "For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence\nas the deliverable. Judge the conclusion and evidence against the design tree. Report any applicable question you did not check.\n\nReview the change in `code` against the design tree, in a session of your own. Read the whole change with the\ncommand given with `head`, and read in full each file of decisions whose topic the change touches. Judge the code and\nthe tests only for these questions.\n\n1. Does the change go against a principle or a decision of the tree, where no question asked the owner about that\n   change?\n2. For each line the change adds to the tree, which answer of the owner's or sentence of `background` made that choice,\n   and what makes it costly to take back? Is each such choice that the tree's rules record written, faithfully, by the\n   option taken or else recommended; and does every other change of the tree mend an entry the change made untrue?\n3. Does the change leave an entry of the tree untrue, or a comment that goes against the tree?\n\nIn the why of `design_ok`, answer each question by its number: what you checked and what you found. For an ordinary change, a question you did\nnot check is a point: say what must be shown. Write every point in `design_review` at once. Leave out preferences: the\nengineer fixes nearly everything a review raises, so a wrong point makes good code worse. If `design_ok` is yes, leave\n`design_review` out of your return.\n",
         "taskFile": null,
         "title": "Design tree review of the change",
         "tools": [
@@ -6287,7 +6643,9 @@
               "title",
               "evidence",
               "tests",
-              "head"
+              "head",
+              "work_result",
+              "completion_submission"
             ],
             "do": "Look at what changed since the version you last reviewed (all of it, if you have reviewed none), and review it.",
             "name": "change"
@@ -6669,10 +7027,374 @@
         "when": []
       },
       {
-        "act": "check",
+        "act": "check_completion",
         "effort": null,
         "given": [],
         "id": "M1",
+        "kind": "engine",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": null,
+        "mustWrite": [],
+        "outputs": [
+          "completion_checked",
+          "completion_proof",
+          "check"
+        ],
+        "reads": [],
+        "requires": [
+          {
+            "on": "test",
+            "test": {
+              "file": "tests/settled.toml",
+              "is": "no",
+              "kind": "noneStanding",
+              "name": "settled",
+              "reads": [
+                "plan_ok",
+                "tree_ok",
+                "review_ok",
+                "test_ok",
+                "design_ok",
+                "testing_ok"
+              ],
+              "words": "No cell that judged the work says it is not settled"
+            }
+          },
+          {
+            "block": "asked",
+            "on": "block",
+            "value": "answered"
+          },
+          {
+            "block": "review_ok",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "block": "test_ok",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "block": "design_ok",
+            "on": "block",
+            "value": "yes"
+          }
+        ],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": null,
+        "taskFile": null,
+        "title": "Verify the no-change submission",
+        "tools": [],
+        "watches": [
+          {
+            "blocks": [
+              "completion_submission"
+            ],
+            "do": null,
+            "name": "completion_submission"
+          },
+          {
+            "blocks": [
+              "work_result"
+            ],
+            "do": null,
+            "name": "work_result"
+          },
+          {
+            "blocks": [
+              "plan_owner",
+              "plan_agent",
+              "acceptance"
+            ],
+            "do": null,
+            "name": "plan"
+          },
+          {
+            "blocks": [
+              "evidence"
+            ],
+            "do": null,
+            "name": "evidence"
+          },
+          {
+            "blocks": [
+              "head"
+            ],
+            "do": null,
+            "name": "head"
+          },
+          {
+            "blocks": [
+              "main"
+            ],
+            "do": null,
+            "name": "main"
+          },
+          {
+            "blocks": [
+              "asked"
+            ],
+            "do": null,
+            "name": "asked"
+          },
+          {
+            "blocks": [
+              "plan_ok"
+            ],
+            "do": null,
+            "name": "plan_ok"
+          },
+          {
+            "blocks": [
+              "tree_ok"
+            ],
+            "do": null,
+            "name": "tree_ok"
+          },
+          {
+            "blocks": [
+              "review_ok"
+            ],
+            "do": null,
+            "name": "review_ok"
+          },
+          {
+            "blocks": [
+              "test_ok"
+            ],
+            "do": null,
+            "name": "test_ok"
+          },
+          {
+            "blocks": [
+              "design_ok"
+            ],
+            "do": null,
+            "name": "design_ok"
+          },
+          {
+            "blocks": [
+              "testing_ok"
+            ],
+            "do": null,
+            "name": "testing_ok"
+          },
+          {
+            "blocks": [
+              "completion_hold"
+            ],
+            "do": null,
+            "name": "completion_hold"
+          }
+        ],
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "no_change"
+          }
+        ]
+      },
+      {
+        "act": "complete_unchanged",
+        "effort": null,
+        "endsWork": true,
+        "given": [],
+        "id": "M2",
+        "kind": "engine",
+        "limits": {
+          "calls": 40,
+          "leaves": 3,
+          "returns": 3,
+          "runs": 3
+        },
+        "line": null,
+        "mustWrite": [],
+        "outputs": [
+          "completed",
+          "completion_proof"
+        ],
+        "reads": [],
+        "requires": [
+          {
+            "block": "completion_checked",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "on": "test",
+            "test": {
+              "file": "tests/settled.toml",
+              "is": "no",
+              "kind": "noneStanding",
+              "name": "settled",
+              "reads": [
+                "plan_ok",
+                "tree_ok",
+                "review_ok",
+                "test_ok",
+                "design_ok",
+                "testing_ok"
+              ],
+              "words": "No cell that judged the work says it is not settled"
+            }
+          },
+          {
+            "block": "asked",
+            "on": "block",
+            "value": "answered"
+          },
+          {
+            "block": "review_ok",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "block": "test_ok",
+            "on": "block",
+            "value": "yes"
+          },
+          {
+            "block": "design_ok",
+            "on": "block",
+            "value": "yes"
+          }
+        ],
+        "takesMain": false,
+        "takesTurn": false,
+        "task": null,
+        "taskFile": null,
+        "title": "Complete without changes",
+        "tools": [],
+        "watches": [
+          {
+            "blocks": [
+              "completion_proof"
+            ],
+            "do": null,
+            "name": "completion_proof"
+          },
+          {
+            "blocks": [
+              "completion_submission"
+            ],
+            "do": null,
+            "name": "completion_submission"
+          },
+          {
+            "blocks": [
+              "work_result"
+            ],
+            "do": null,
+            "name": "work_result"
+          },
+          {
+            "blocks": [
+              "plan_owner",
+              "plan_agent",
+              "acceptance"
+            ],
+            "do": null,
+            "name": "plan"
+          },
+          {
+            "blocks": [
+              "evidence"
+            ],
+            "do": null,
+            "name": "evidence"
+          },
+          {
+            "blocks": [
+              "head"
+            ],
+            "do": null,
+            "name": "head"
+          },
+          {
+            "blocks": [
+              "main"
+            ],
+            "do": null,
+            "name": "main"
+          },
+          {
+            "blocks": [
+              "asked"
+            ],
+            "do": null,
+            "name": "asked"
+          },
+          {
+            "blocks": [
+              "plan_ok"
+            ],
+            "do": null,
+            "name": "plan_ok"
+          },
+          {
+            "blocks": [
+              "tree_ok"
+            ],
+            "do": null,
+            "name": "tree_ok"
+          },
+          {
+            "blocks": [
+              "review_ok"
+            ],
+            "do": null,
+            "name": "review_ok"
+          },
+          {
+            "blocks": [
+              "test_ok"
+            ],
+            "do": null,
+            "name": "test_ok"
+          },
+          {
+            "blocks": [
+              "design_ok"
+            ],
+            "do": null,
+            "name": "design_ok"
+          },
+          {
+            "blocks": [
+              "testing_ok"
+            ],
+            "do": null,
+            "name": "testing_ok"
+          },
+          {
+            "blocks": [
+              "completion_hold"
+            ],
+            "do": null,
+            "name": "completion_hold"
+          }
+        ],
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "no_change"
+          }
+        ]
+      },
+      {
+        "act": "check",
+        "effort": null,
+        "given": [],
+        "id": "M3",
         "kind": "engine",
         "limits": {
           "calls": 40,
@@ -6768,15 +7490,28 @@
             ],
             "do": null,
             "name": "lot"
+          },
+          {
+            "blocks": [
+              "work_result"
+            ],
+            "do": null,
+            "name": "work_result"
           }
         ],
-        "when": []
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "merge"
+          }
+        ]
       },
       {
         "act": "landable",
         "effort": null,
         "given": [],
-        "id": "M2",
+        "id": "M4",
         "kind": "engine",
         "limits": {
           "calls": 40,
@@ -6819,13 +7554,20 @@
             "name": "main"
           }
         ],
-        "when": []
+        "when": [
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "merge"
+          }
+        ]
       },
       {
         "act": "merge",
         "effort": null,
+        "endsWork": true,
         "given": [],
-        "id": "M3",
+        "id": "M5",
         "kind": "engine",
         "limits": {
           "calls": 40,
@@ -6844,6 +7586,11 @@
             "block": "checked",
             "on": "block",
             "value": "yes"
+          },
+          {
+            "block": "work_result",
+            "on": "block",
+            "value": "merge"
           }
         ],
         "takesMain": false,
@@ -6888,7 +7635,9 @@
           "title",
           "evidence",
           "tests",
-          "head"
+          "head",
+          "work_result",
+          "completion_submission"
         ],
         "name": "change"
       },

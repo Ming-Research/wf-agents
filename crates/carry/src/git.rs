@@ -20,6 +20,7 @@ pub use crate::programs::SAFE;
 
 mod aside;
 mod local_merge;
+pub(crate) use aside::pending as pending_aside;
 pub(crate) use aside::set_aside_for;
 // The tests of what stops the engine between the move and the merge move without merging.
 #[cfg(test)]
@@ -1519,6 +1520,11 @@ fn configuration_dirs(project: &Project, place: &Place) -> Vec<PathBuf> {
 /// owner's checkout alone: for what the engine does there for no work, such as the watch of main.
 pub async fn repository_configuration(project: &Project) -> Result<(), String> {
     refused(project, std::slice::from_ref(&project.repo), None).await
+}
+
+/// Refuses a submodule's own configuration before running commands in its checkout.
+pub(crate) async fn checkout_configuration(project: &Project, dir: &Path) -> Result<(), String> {
+    refused(project, &[dir.to_path_buf()], None).await
 }
 
 /// Refuses what the configuration read in these directories names that git could run.

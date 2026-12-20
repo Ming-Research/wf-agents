@@ -157,8 +157,8 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Makes an item depend on another, until its work ends: its work then waits for that one to merge as well, unless
-    /// that one is cancelled, when it waits for nothing. A work that has started finishes the round it has under way
+    /// Makes an item depend on another, until its work ends: its work then waits for that one to end as well, and for
+    /// nothing where that one has ended already. A work that has started finishes the round it has under way
     /// and waits where it stands. Refused where that one depends on it already, by way of any items, and, for a work
     /// whose merge is under way, where that one has not ended. The first dependency on that one is its main one, under
     /// which the owner's page draws it whole; with --main, this one is, in place of the one before, as `wf-agents
@@ -247,7 +247,7 @@ pub(super) enum Command {
         /// The item to list from, the first where none is given.
         #[arg(long, value_name = "ITEM")]
         from: Option<u64>,
-        /// The items that ended, merged or cancelled, as well.
+        /// The items that ended as well.
         #[arg(long)]
         all: bool,
         /// Only the items the owner follows, those that ended among them: each says how many messages of its

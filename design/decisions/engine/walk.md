@@ -12,7 +12,7 @@ Each time something happens to a work, the walk goes through the cells from the 
 - rejected: an agent proposed that the maker answers only once every review of what it made has seen its latest version; the owner rejected it, because the rules have only reads, writes and the runs that reads bring, and a condition made for reviews would be a new mechanism.
 
 ### decision a-work-ends-only-by-a-cell-that-ends-it
-A work ends as merged when a cell whose act's file says the act ends a work has a run that finished; a work with no such cell ends only by a cancel or a merge outside the engine.
+A finished ending cell records the outcome declared by its act; a work with no ending cell ends only by cancel or by a merge outside the engine.
 - replaced: A work ending when its last cell had a run that finished was on main; the owner changed it, because the work of a project's root, the project's architect, stays for good, its last cell keeping the items as each new thing comes.
 
 ### decision conditions-and-preconditions
@@ -45,7 +45,7 @@ A cell's consecutive runs that only ask for calls, with no verified progress or 
 - rejected: an agent proposed counting every run that only asks for calls, new requests too; the architect rejected it for the owner, because it would stop about 15 rows a week that ended in work, and the one loop found only after it ended (data: `research/calls-rows-counted-whole-replayed.md`).
 
 ### decision dependencies-reach-the-walk-as-a-datum
-The walk learns whether the items a work depends on have merged or been cancelled only from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.
+The walk learns whether each dependency has ended from versions of `dependencies`, which the engine writes from outside; no test of the flow reads another work.
 - rejected: an agent proposed a named test that reads in memory whether the items the work depends on merged; the owner rejected it, because then a replay of the work's records could not reach the same decision.
 
 ### decision the-deciding-code-reads-the-records-through-a-kept-index

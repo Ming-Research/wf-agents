@@ -1,11 +1,7 @@
-title = "Check before the merge"
+title = "Verify the no-change submission"
 kind = "engine"
-act = "check"
+act = "check_completion"
+when = { work_result = "no_change" }
 requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
-# `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.
-watches = ["head", "main", "asked", "not_landed", "lot"]
-outputs = ["checked", "check"]
-describes = ["code"]
-# The works of a project check and merge a lot at a time, the works `lot` lists: this cell and the merge take the
-# project's turn, and a new list begins this cell again.
-takes_turn = true
+watches = ["completion_submission", "work_result", "plan", "evidence", "head", "main", "asked", "plan_ok", "tree_ok", "review_ok", "test_ok", "design_ok", "testing_ok", "completion_hold"]
+outputs = ["completion_checked", "completion_proof", "check"]

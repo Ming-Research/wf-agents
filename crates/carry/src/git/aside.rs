@@ -100,6 +100,17 @@ fn files_under(root: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Everything still set aside, including files from earlier main heads.
+pub(crate) fn pending(dir: &Path) -> Result<Vec<String>, String> {
+    let root = aside_of(dir);
+    match root.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => files_under(&root),
+        Ok(_) => Err(format!("{} is not a directory", root.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("{}: {error}", root.display())),
+    }
+}
+
 /// Where the files the engine set aside for main's head now stand, one to a file, each the whole path of the file,
 /// which ends with the path it had in the worktree; none where it set none aside; why, where what it set aside cannot
 /// be read, which is not that it set none aside.

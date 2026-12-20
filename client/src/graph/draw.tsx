@@ -133,7 +133,8 @@ export function sizes(chart: Chart, flow: Flow): Measured {
       const ls = wrapped(cell?.title ?? '', f.title, WRAP);
       lines.set(n.id, ls);
       const head = measure(n.cell, f.id) + GAP * 2 + measure(cell ? headFacts(cell).by : '', f.badge) + 2 * GAP;
-      const width = Math.max(LEAST, ...ls.map((l) => measure(l, f.title)), head);
+      const ending = cell?.endsWork ? measure(FLOW_CHART_WORDS.endsWork, f.badge) + 3 * GAP : 0;
+      const width = Math.max(LEAST, ...ls.map((l) => measure(l, f.title)), head + ending);
       size.set(n.id, {
         width: Math.ceil(width + 2 * PAD_X + EDGES + 2),
         height: EDGES + 2 * PAD_Y + HEAD + UNDER_HEAD + ls.length * LINE,
@@ -302,7 +303,8 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
       if (!cell) return null;
       const facts = headFacts(cell);
       const isChosen = chosenCell === cell.id;
-      const name = [`${cell.id} ${cell.title}`, facts.by, facts.when, facts.waits].filter((x) => x !== null).join(', ');
+      const ending = cell.endsWork ? FLOW_CHART_WORDS.endsWork : null;
+      const name = [`${cell.id} ${cell.title}`, facts.by, ending, facts.when, facts.waits].filter((x) => x !== null).join(', ');
       return (
         <button
           key={n.id}
@@ -317,6 +319,7 @@ export function Sheet({ flow, chart, laid, measured, pad, dataLabels, aside, cho
         >
           <span className="graph-cell-head">
             <span className="cell-id">{cell.id}</span>
+            {ending !== null && <span className="graph-badge">{ending}</span>}
             <span className={`graph-badge ${cell.kind === 'agent' ? 'line-name' : ''}`}>{facts.by}</span>
           </span>
           {/* default: a node with no wrapped lines shows its cell's title whole. */}

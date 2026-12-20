@@ -154,11 +154,67 @@ pub(crate) fn own<'f>(flow: &'f Compiled, cell: &CellId, source: &str) -> Option
 /// brought by the run's return, or asked by the engine (`engine`) with the run's round or as the run finished: each at
 /// a place of its own, in the order given, and each also written, as changing nothing, as a version of that cell's
 /// questions in the words of their file. Which cell it is asked in is the caller's: an agent's questions are its
-/// cell's, and the engine asks where the flow says.
+/// cell's, and the engine asks where the flow says. A late completion question belongs only in the round's return.
 pub(crate) fn record(flow: &Compiled, work: &mut Work, run: RunId, cell: &CellId, engine: bool, asked: &[Question]) {
     for question in asked {
+        if engine
+            && flow
+                .completion_hold_question
+                .as_ref()
+                .is_some_and(|ask| ask.name == question.name())
+            && matches!(question, Question::Asked { .. })
+            && !completion_permission_is_current(flow, work, run, question)
+        {
+            continue;
+        }
         version(flow, work, run, cell, engine, question);
     }
+}
+
+/// A completion question belongs to the hold its verifier saw and to the route that verifier serves.
+fn completion_permission_is_current(flow: &Compiled, work: &Work, run: RunId, question: &Question) -> bool {
+    let Question::Asked { about: Some(about), .. } = question else {
+        return false;
+    };
+    let hold = flow
+        .blocks
+        .iter()
+        .find(|(_, declared)| declared.writers.outside.as_deref() == Some(flow::COMPLETION_HOLD))
+        .and_then(|(block, _)| decide::latest_version(&work.records, block, None));
+    hold.is_some_and(|at| *about == at.0.to_string())
+        && work
+            .records
+            .started_of(run)
+            .is_some_and(|started| decide::applies(&flow.flow, &work.records, &started.cell))
+}
+
+/// Retires an unanswered completion question that no longer governs the work. An answer already given remains
+/// in the records and applies only to the hold and operation it authorized.
+pub(crate) fn reconcile_completion(flow: &Compiled, work: &mut Work) {
+    let Some(question) = &flow.completion_hold_question else {
+        return;
+    };
+    let Some(standing) = work.records.standing_of(&question.name) else {
+        return;
+    };
+    let asked = standing.latest;
+    if !asked.engine
+        || asked.withdrawn
+        || standing.answer.is_some()
+        || work
+            .question(asked)
+            .is_some_and(|question| completion_permission_is_current(flow, work, asked.run, question))
+    {
+        return;
+    }
+    let (run, cell) = (asked.run, asked.cell.clone());
+    let withdrawn = Question::Withdrawn {
+        name: question.name.clone(),
+        why: question.withdrawn.clone(),
+    };
+    let at = version(flow, work, run, &cell, true, &withdrawn);
+    work.asked_at_finish.insert(at, withdrawn);
+    tell(flow, work);
 }
 
 /// Records the question as a version of it in the questions of this cell, as [`record`] does: its place.

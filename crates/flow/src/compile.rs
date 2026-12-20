@@ -10,13 +10,14 @@ use std::num::{NonZeroU32, NonZeroUsize};
 
 use decide::run::ReturnRules;
 use decide::{
-    Answer, BlockId, Cell, CellId, Condition, Flow, FlowFault, Gathers, Outsiders, Test, TestKind, TestName, Verdict,
+    Answer, BlockId, Cell, CellId, Condition, End, Flow, FlowFault, Gathers, Outsiders, Test, TestKind, TestName,
+    Verdict,
 };
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{AskOption, Asks, RuleSetFile, Tree, Waits};
+use crate::agents::{AskCompletionHold, AskOption, Asks, RuleSetFile, Tree, Waits};
 use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardFileEntry, CardPart, CellFile, ChangedBy, DATA_DIR,
@@ -72,6 +73,8 @@ pub struct Compiled {
     /// The names of the questions the engine asks that the owner alone answers, and a project's architect does not
     /// (`owner_only` in `agents/asks.toml`).
     pub owner_only_questions: Vec<String>,
+    /// The shared question that authorizes no-change completion under a merge hold and gives its withdrawal words.
+    pub completion_hold_question: Option<AskCompletionHold>,
     /// The words of the question each test of an answer names, by the test's name, as its file gives them: the engine
     /// asks it in them, in the questions of the cell the test names, as a run finishes having written a block the test
     /// reads (design document `data-and-context`, 34). Every test of an answer has its words.
@@ -302,6 +305,8 @@ const LINE: &str = "{line}";
 /// 30, 31). A block of this source a cell writes holds the questions it asks, and the cells that write one are those
 /// that may ask.
 pub const ANSWER: &str = "answer";
+/// The source that records changes to an item's merge hold for no-change completion.
+pub const COMPLETION_HOLD: &str = "completion_hold";
 
 /// The source of a cell's own word that it has handed its work in: the engine writes yes into it as the first run of
 /// the cell that dealt with something finishes, and never writes it again (design document `data-and-context`, 2).
@@ -1082,6 +1087,35 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         specs.push(spec);
     }
 
+    let completing: Vec<_> = specs
+        .iter()
+        .filter(|spec| {
+            spec.kind == Kind::Engine && spec.act.as_ref().and_then(|act| def.ending.get(act)) == Some(&End::Completed)
+        })
+        .map(|spec| spec.id.clone())
+        .collect();
+    if !completing.is_empty() {
+        let file = waits_file();
+        let words = &parsed.waits.abandoned;
+        for (field, text) in [
+            ("abandoned.completion_input_changed", &words.completion_input_changed),
+            (
+                "abandoned.completion_conditions_changed",
+                &words.completion_conditions_changed,
+            ),
+            ("abandoned.completion_merge_pending", &words.completion_merge_pending),
+        ] {
+            if text.trim().is_empty() {
+                faults.push(fault(
+                    &file,
+                    field,
+                    FaultKind::Unreadable {
+                        message: "a flow that completes without changes needs an explanation here".to_string(),
+                    },
+                ));
+            }
+        }
+    }
     if !faults.is_empty() {
         sort(&mut faults, Some(&def.place), &parsed.places);
         return Err(faults);
@@ -1126,7 +1160,8 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         .map_err(|f| vec![fault(FLOW_FILE, "order", FaultKind::Flow(f))])?
         .with_defaults(defaults)
         .with_line_inputs(parsed.own.lines.keys().map(|name| BlockId(name.clone())))
-        .with_messages_only(message_tasks.into_values());
+        .with_messages_only(message_tasks.into_values())
+        .with_completing(completing);
     let reminders = def.reminders(&specs);
     Ok(Compiled {
         name: flow_file.name.clone(),
@@ -1164,6 +1199,7 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         holds_review_hours,
         engine_asks_in: parsed.engine_asks_in.as_ref().map(|c| CellId(c.clone())),
         owner_only_questions: parsed.owner_only_questions.clone(),
+        completion_hold_question: parsed.completion_hold_question.clone(),
         question_words: (flow_file.tests.iter())
             .filter(|(_, test)| test.kind == TestKind::Answered)
             .filter_map(|(name, test)| {
@@ -1290,14 +1326,15 @@ struct Parsed {
     root: bool,
     /// How many hours apart the items on hold are told, as `flow.toml` says.
     holds_review_hours: Option<i64>,
-    /// The acts whose files beside the flows say that a cell they carry out ends its work (`ends_work = true`).
-    ending: BTreeSet<String>,
+    /// The acts whose files beside the flows declare an ending, with the kind of ending each records.
+    ending: BTreeMap<String, End>,
     /// The name of the question the engine asks of a change to the paths a project protects, as the file beside the
     /// flows writes it; none where the flow's files hold no such file.
     protected_question: Option<String>,
     /// The names of the questions the engine asks that the owner alone answers, as the file beside the flows says
     /// (`owner_only`); none where the flow's files hold no such file.
     owner_only_questions: Vec<String>,
+    completion_hold_question: Option<AskCompletionHold>,
 }
 
 /// What `flow.toml` says of the flow as a whole beside its order, limits and groups: the engine's data it uses, the
@@ -1428,9 +1465,14 @@ fn parse(source: &Source) -> Result<Parsed, Vec<Fault>> {
                 holds_review_hours: whole.holds_review_hours,
                 ending: files.ending,
                 protected_question: files.asks.as_ref().map(|asks| asks.protected.name.clone()),
+                completion_hold_question: files.asks.as_ref().and_then(|asks| asks.completion_hold.clone()),
                 owner_only_questions: (files.asks.iter())
-                    .filter(|asks| asks.hold.owner_only)
-                    .map(|asks| asks.hold.name.clone())
+                    .flat_map(|asks| {
+                        std::iter::once((&asks.hold.name, asks.hold.owner_only))
+                            .chain(asks.completion_hold.iter().map(|ask| (&ask.name, ask.owner_only)))
+                    })
+                    .filter(|(_, owner_only)| *owner_only)
+                    .map(|(name, _)| name.clone())
                     .collect(),
             })
         }
@@ -1568,19 +1610,18 @@ fn acted_by(path: &str) -> Option<&str> {
     (act_file(act) == path).then_some(act)
 }
 
-/// Whether the act's file says that a cell the act carries out ends its work: its key `ends_work`, true or false. A
-/// file that does not say it ends none; one that says it with another value is at fault there.
-fn ends_work(path: &str, text: &str, faults: &mut Vec<Fault>) -> bool {
-    let Some(table) = shape::<toml::Table>(path, text, faults) else {
-        return false;
-    };
+/// The act's `ends_work` declares the usual ending with `true` or completion without changes with `"completed"`.
+/// `false` or an absent key declares no ending. Any other value is a fault.
+fn ends_work(path: &str, text: &str, faults: &mut Vec<Fault>) -> Option<End> {
+    let table = shape::<toml::Table>(path, text, faults)?;
     match table.get(ENDS_WORK) {
-        None => false,
-        Some(toml::Value::Boolean(ends)) => *ends,
+        None | Some(toml::Value::Boolean(false)) => None,
+        Some(toml::Value::Boolean(true)) => Some(End::Merged),
+        Some(toml::Value::String(kind)) if kind == "completed" => Some(End::Completed),
         Some(other) => {
-            let message = format!("`{ENDS_WORK}` is true or false, and is {other}");
+            let message = format!("`{ENDS_WORK}` takes true, false, or \"completed\", and is {other}");
             faults.push(fault(path, ENDS_WORK, FaultKind::Unreadable { message }));
-            false
+            None
         }
     }
 }
@@ -1628,7 +1669,7 @@ struct Files {
     /// What the engine itself asks the owner, whose question of a protected change has a name of its own.
     asks: Option<Asks>,
     /// The acts whose files say that a cell they carry out ends its work, each by its name.
-    ending: BTreeSet<String>,
+    ending: BTreeMap<String, End>,
 }
 
 impl Files {
@@ -1658,9 +1699,9 @@ impl Files {
             } else if path == asks_file() {
                 read.asks = shape(&path, text, faults);
             } else if let Some(act) = acted_by(&path)
-                && ends_work(&path, text, faults)
+                && let Some(kind) = ends_work(&path, text, faults)
             {
-                read.ending.insert(act.to_string());
+                read.ending.insert(act.to_string(), kind);
             }
         }
         read.waits = read_waits(files, faults);
@@ -1952,7 +1993,7 @@ struct Definition<'a> {
     /// The cell the engine asks in, as `flow.toml` names it.
     engine_asks_in: Option<&'a str>,
     /// The acts whose files say that a cell they carry out ends its work.
-    ending: &'a BTreeSet<String>,
+    ending: &'a BTreeMap<String, End>,
     /// The name of the question the engine asks of a change to the paths a project protects, where the flow's files
     /// say it.
     protected_question: Option<&'a str>,
@@ -2661,7 +2702,7 @@ impl<'a> Definition<'a> {
 
         // The cell ends the work where the file of its act says the act ends one.
         let ends_at = |file: &CellFile| {
-            file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains(act))
+            file.kind == Kind::Engine && (file.act.as_ref()).is_some_and(|act| self.ending.contains_key(act))
         };
         let ends = ends_at(file);
         let last_end = ends

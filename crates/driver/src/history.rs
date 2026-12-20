@@ -3943,6 +3943,7 @@ mod tests {
                 run: RunId(run),
                 at,
                 guarded,
+                why: None,
             });
         }
 

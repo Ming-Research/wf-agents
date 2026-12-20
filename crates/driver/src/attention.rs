@@ -1,7 +1,7 @@
 //! What needs whoever plans the work, as the records of every work say it: the owner's assistant and an architect.
 //!
 //! A line is a work that stands where only someone outside its flow can move it, with since when it stands so: it
-//! ended, merged or cancelled; it waits on the owner, for what the one definition of that names ([`crate::owner`]), the
+//! ended; it waits on the owner, for what the one definition of that names ([`crate::owner`]), the
 //! engine's pause among it, and a work that ended and could not let go of what it held, which the engine paused saying
 //! why; it is stalled, no cell able to write what it waits for; it waits for items none of which is going on; it waits
 //! for the overseer to write what ends a step, with the items it still waits for as well; or its records cannot be
@@ -98,8 +98,7 @@ pub enum Heed {
     /// The work is stalled: no cell will write what it waits for, and nothing pauses it.
     Stalled { work: WorkNumber },
     /// The work waits for the overseer to write these blocks, a session outside the engine, whatever else it waits for:
-    /// the step the work stands for is the overseer's to do, once the items it depends on, these, have merged or been
-    /// cancelled.
+    /// the step the work stands for is the overseer's to do, once the items it depends on, these, have ended.
     ForTheOverseer {
         work: WorkNumber,
         blocks: Vec<String>,
@@ -601,7 +600,7 @@ impl Reader<'_> {
 
     /// Since when the work has stood as it does; for a work that waits for items none of which is going on, since the
     /// latest of that, of the times the items it waits for stopped going on, and of the times those it waited for
-    /// merged or were cancelled: it did not stand so before the last of them ended.
+    /// ended: it did not stand so before the last of them ended.
     fn since(&mut self, number: WorkNumber) -> Time {
         if let Some(since) = self.since.get(&number) {
             return *since;
@@ -617,7 +616,7 @@ impl Reader<'_> {
     }
 
     /// The works the work has stood as it does no longer than: for a work that waits for items none of which is going
-    /// on, those of the items it waits for and of those it waited for that merged or were cancelled.
+    /// on, those of the items it waits for and of those it waited for that ended.
     fn rests_on(&self, number: WorkNumber) -> Vec<WorkNumber> {
         match self.not_going_on.get(&number) {
             Some(Some(items)) => (items.iter().map(|item| self.of_item[&item.item]))
@@ -627,7 +626,7 @@ impl Reader<'_> {
         }
     }
 
-    /// The works of the items the work's item depends on that merged or were cancelled, which it waits for no more.
+    /// The works of the items the work's item depends on that ended, which it waits for no more.
     fn ended_waited_for(&self, number: WorkNumber) -> impl Iterator<Item = WorkNumber> + '_ {
         (self.works[&number].item.depends_on.iter())
             .filter_map(|item| self.of_item.get(item).copied())
@@ -723,7 +722,7 @@ impl Reader<'_> {
             };
             items.push(NotGoingOn { item: *item, why });
         }
-        // Waiting for items that have all merged or were cancelled, the work is about to be told so.
+        // Waiting for items that have all ended, the work is about to be told so.
         (!items.is_empty()).then_some(items)
     }
 }

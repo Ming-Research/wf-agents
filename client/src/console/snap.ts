@@ -1224,6 +1224,7 @@ function toneOf(s: Shown): Tone | 'under' {
     case 'idle':
       return 'under';
     case 'merged':
+    case 'completed':
       return 'green';
     default:
       return 'grey';

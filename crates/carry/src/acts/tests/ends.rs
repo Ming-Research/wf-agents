@@ -8,7 +8,7 @@ use store::{First, Item, ItemNumber};
 use work::Time;
 
 use super::*;
-use crate::git::tests::{Repo, TAG, commit, run};
+use crate::git::tests::{Repo, TAG, commit, run, write_ignored};
 use crate::host::Verdict;
 use crate::host::fake::{Asked, Fake, Told};
 
@@ -51,6 +51,7 @@ fn item(title: &str) -> Item {
 fn release(end: End) -> Release {
     let flow = Arc::new(acts_flow());
     Release {
+        completion_proof: None,
         work: WORK,
         end,
         flow,
@@ -128,6 +129,120 @@ async fn a_cancelled_work_has_what_the_host_holds_closed_and_its_worktree_taken_
     assert_eq!(acts.inner.host.asked(), [Asked::End(place.branch.clone(), false)]);
     assert!(!place.dir.exists());
     run(&repo.project.repo, &["rev-parse", "--verify", &place.reference()]);
+}
+
+#[tokio::test]
+async fn completion_release_preserves_an_ignored_draft() {
+    let repo = Repo::new("true");
+    let main = commit(&repo.project.repo, ".gitignore", "notes.local\n");
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, &main, &main).await.unwrap();
+
+    let draft = place.dir.join("notes.local");
+    std::fs::write(&draft, "Notes that have not been handed in.\n").unwrap();
+    assert_eq!(run(&place.dir, &["check-ignore", "notes.local"]), "notes.local");
+    let result = acts(&repo, Fake::new(&main))
+        .inner
+        .release(&completed_release(&main))
+        .await;
+    assert!(
+        draft.is_file(),
+        "completion release discarded the ignored draft and returned {result:?}"
+    );
+    let why = result.expect_err("pending work must prevent release");
+    assert!(why.contains("notes.local"), "{why}");
+    assert_eq!(
+        std::fs::read_to_string(&draft).unwrap(),
+        "Notes that have not been handed in.\n"
+    );
+}
+
+#[tokio::test]
+async fn completion_release_preserves_an_ignored_draft_in_an_initialized_submodule() {
+    let (repo, place, main) = completion_submodule().await;
+    let lib = place.dir.join("lib");
+    let draft = lib.join("notes.local");
+    let status = [
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=normal",
+        "--ignored",
+        "--ignore-submodules=none",
+    ];
+    assert_eq!(run(&place.dir, &status), "");
+    assert_eq!(run(&lib, &status), "!! notes.local");
+
+    let acts = acts(&repo, Fake::new(&main));
+    let result = acts.inner.release(&completed_release(&main)).await;
+    assert!(
+        draft.is_file(),
+        "completion release discarded the submodule's ignored draft and returned {result:?}"
+    );
+    let why = result.expect_err("pending submodule work must prevent release");
+    assert!(why.contains("lib/notes.local"), "{why}");
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), SUBMODULE_NOTES);
+    assert!(acts.inner.host.asked().is_empty());
+}
+
+#[tokio::test]
+async fn completion_release_refuses_a_submodule_with_a_different_git_worktree_root() {
+    let (repo, place, main) = completion_submodule().await;
+    let lib = place.dir.join("lib");
+    let clean = repo.data.join("clean-checkout");
+    std::fs::create_dir(&clean).unwrap();
+    std::fs::copy(lib.join("x.txt"), clean.join("x.txt")).unwrap();
+    run(&lib, &["config", "core.worktree", clean.to_str().unwrap()]);
+    assert_eq!(
+        run(&lib, &["rev-parse", "--show-toplevel"]),
+        clean.canonicalize().unwrap().to_str().unwrap()
+    );
+    let status = ["status", "--porcelain=v1", "--ignored", "--ignore-submodules=none"];
+    assert_eq!(run(&place.dir, &status), "");
+    assert_eq!(run(&lib, &status), "");
+
+    let acts = acts(&repo, Fake::new(&main));
+    let result = acts.inner.release(&completed_release(&main)).await;
+    let draft = lib.join("notes.local");
+    assert!(draft.is_file(), "release discarded the draft and returned {result:?}");
+    let why = result.expect_err("a different Git worktree root must prevent release");
+    assert!(
+        why.contains(&lib.canonicalize().unwrap().display().to_string()),
+        "{why}"
+    );
+    assert!(why.contains("worktree root"), "{why}");
+    assert_eq!(std::fs::read_to_string(&draft).unwrap(), SUBMODULE_NOTES);
+    assert!(acts.inner.host.asked().is_empty());
+}
+
+const SUBMODULE_NOTES: &str = "Notes in the submodule.\n";
+
+async fn completion_submodule() -> (Repo, git::Place, String) {
+    let (repo, _, _) = Repo::with_a_submodule("true");
+    let main = run(&repo.project.repo, &["rev-parse", "HEAD"]);
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, &main, &main).await.unwrap();
+
+    // Install the fixture's checkout at the gitlink and give it a gitfile, as an initialized submodule has.
+    let lib = place.dir.join("lib");
+    std::fs::rename(repo.project.repo.join("lib"), &lib).unwrap();
+    write_ignored(&lib, "notes.local", SUBMODULE_NOTES);
+    let git_dir = repo.data.join("lib.git");
+    std::fs::rename(lib.join(".git"), &git_dir).unwrap();
+    std::fs::write(lib.join(".git"), format!("gitdir: {}\n", git_dir.display())).unwrap();
+    (repo, place, main)
+}
+
+fn completed_release(main: &str) -> Release {
+    let reference = ("checked_checkout".into(), decide::Seq(1));
+    let mut release = release(End::Completed);
+    Arc::make_mut(&mut release.kept).contents.insert(
+        reference.clone(),
+        serde_json::json!({ "head": main, "main": main, "version_numbers": {} })
+            .to_string()
+            .into(),
+    );
+    release.completion_proof = Some(reference);
+    release
 }
 
 #[tokio::test]

@@ -1,0 +1,1 @@
+ALTER TABLE abandoned ADD COLUMN why TEXT;

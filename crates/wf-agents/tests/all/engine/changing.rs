@@ -32,7 +32,7 @@ fn an_item_not_begun_is_retitled_made_to_wait_cancelled_and_reopened_saying_why_
     );
     assert_eq!(
         engine.says(&["add-dependency", "5", "3", "--why", "It greets first."]),
-        "#5 depends on #3: its work waits for it to merge.\n"
+        "#5 depends on #3: its work waits for it to end.\n"
     );
     assert_eq!(
         engine.refuses(&["add-dependency", "3", "5", "--why", "Turned round."]),
@@ -234,7 +234,7 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
             "--why",
             "It stands under the wave."
         ]),
-        "#7 depends on #3: its work waits for it to merge.\n#7 depends on #3 by its main dependency: the page draws #3 \
+        "#7 depends on #3: its work waits for it to end.\n#7 depends on #3 by its main dependency: the page draws #3 \
          whole under #7.\n"
     );
     assert_eq!(
@@ -292,7 +292,7 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
     // of those that reach no other, and asking for #7 again is refused.
     assert_eq!(
         engine.says(&["add-dependency", "7", "5", "--why", "It uses the greeting."]),
-        "#7 depends on #5: its work waits for it to merge.\n"
+        "#7 depends on #5: its work waits for it to end.\n"
     );
     let shown = engine.says(&["show", "3"]);
     assert!(
@@ -318,9 +318,9 @@ fn a_work_that_has_begun_waits_for_an_item_it_comes_to_depend_on_and_goes_on_whe
     // It comes to depend on an item whose work never begins, and is said to wait for it, in the list and as shown.
     assert_eq!(
         engine.says(&["add-dependency", "3", "5", "--why", "The greeting needs the goodbye."]),
-        "#3 depends on #5: its work waits for it to merge.\n"
+        "#3 depends on #5: its work waits for it to end.\n"
     );
-    let waits = "the items it depends on to merge: #5";
+    let waits = "the items it depends on to end: #5";
     engine.until(&["list"], |line| {
         line.contains("\"Greet the user\"") && line.contains(waits)
     });
@@ -363,7 +363,7 @@ fn several_changes_are_made_at_once_or_none_and_tags_classify_items() {
             "5:tag=page",
             "5:title=B, the page",
         ]),
-        "#7 depends on #3: its work waits for it to merge.\n#7 is tagged parser.\n#5 is tagged page.\n#5 is \
+        "#7 depends on #3: its work waits for it to end.\n#7 is tagged parser.\n#5 is tagged page.\n#5 is \
          titled \"B, the page\"; the title it had is kept in its history.\n"
     );
     assert_eq!(

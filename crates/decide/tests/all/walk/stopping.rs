@@ -342,6 +342,7 @@ fn the_owners_words_told_to_a_run_that_was_abandoned_enter_the_waiting_cell_agai
         run: answering,
         at,
         guarded: false,
+        why: None,
     });
     w.stopped(answering);
     let Decision::Run { because, .. } = w.decide() else {

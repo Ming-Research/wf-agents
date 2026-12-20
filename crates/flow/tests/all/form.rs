@@ -161,6 +161,7 @@ fn engineer() -> Compiled {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -177,7 +178,17 @@ fn engineer() -> Compiled {
             "tree",
             "conversation",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "deliver",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()

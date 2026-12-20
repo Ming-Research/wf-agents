@@ -141,6 +141,8 @@ export interface Cell {
   taskFile: string | null;
   /// The act of the engine's own that carries out an engine's cell; an agent's cell has none.
   act: string | null;
+  /// A finished run of this cell ends the work.
+  endsWork?: boolean;
   /// The reasoning effort an agent's cell's rounds run at; an engine's cell has none.
   effort: string | null;
   /// The work's branch takes the latest main in as each run of the cell starts.

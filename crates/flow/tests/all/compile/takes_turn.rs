@@ -53,6 +53,7 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
     let source = flow::read(&dir).expect("the engineer's flow is read");
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -69,7 +70,16 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
             "tree",
             "conversation",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
@@ -80,5 +90,5 @@ fn the_engineer_s_check_and_merge_take_the_turn_and_no_other_cell_does() {
         .filter(|c| c.takes_turn)
         .map(|c| c.id.as_str())
         .collect();
-    assert_eq!(taking, ["M1", "M3"]);
+    assert_eq!(taking, ["M3", "M5"]);
 }

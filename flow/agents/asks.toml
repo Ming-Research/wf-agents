@@ -61,3 +61,14 @@ merges = 1
 [[hold.options]]
 does = "Let it merge"
 follows = "the check before the merge goes on, and the work merges once it passes."
+
+[completion_hold]
+name = "hold_before_completion"
+owner_only = true
+ask = "This item has a merge hold. May the accepted conclusion close the work without changes?"
+withdrawn = "The merge hold or the work's choice to complete without changes no longer applies."
+completes = 1
+
+[[completion_hold.options]]
+does = "Let the work complete"
+follows = "The work completes when the no-change check passes."

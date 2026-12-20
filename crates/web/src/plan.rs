@@ -42,6 +42,7 @@ pub struct Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Standing {
+    Completed,
     /// It merged.
     Merged,
     /// It was cancelled.
@@ -62,6 +63,7 @@ impl Standing {
     pub(crate) fn of(kept: &Kept<'_>) -> Standing {
         match kept.decision() {
             Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
+            Decision::Ended(End::Completed) => Standing::Completed,
             Decision::Ended(End::Cancelled) => Standing::Cancelled,
             Decision::Fault(_) => Standing::Fault,
             Decision::Stopped { value, .. } if value == driver::ON_HOLD => Standing::OnHold,
@@ -77,7 +79,7 @@ impl Standing {
 
     /// Whether the work has ended.
     pub fn ended(self) -> bool {
-        matches!(self, Standing::Merged | Standing::Cancelled)
+        matches!(self, Standing::Merged | Standing::Cancelled | Standing::Completed)
     }
 }
 
@@ -301,6 +303,7 @@ pub struct LayerItem {
     deny_unknown_fields
 )]
 pub enum LayerStanding {
+    Completed,
     Merged,
     Cancelled,
     /// It is on hold: `from` is the item whose hold it is, itself or an item that depends on it, and `reason` the
@@ -356,6 +359,7 @@ impl Layer {
                     }
                     Layered::Ended { work, end } => {
                         let standing = match end {
+                            End::Completed => LayerStanding::Completed,
                             End::Cancelled => LayerStanding::Cancelled,
                             End::Merged | End::MergedOutside => LayerStanding::Merged,
                         };

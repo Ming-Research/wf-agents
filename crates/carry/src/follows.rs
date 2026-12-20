@@ -29,7 +29,15 @@ use crate::settings::Project;
 pub(crate) const PLACE: &str = "place";
 
 /// The acts that work on a work's branch, which a work that follows main has none of.
-const ON_A_BRANCH: [&str; 5] = ["start", "check", "mergeable", "landable", "merge"];
+const ON_A_BRANCH: [&str; 7] = [
+    "start",
+    "check",
+    "mergeable",
+    "landable",
+    "merge",
+    "check_completion",
+    "complete_unchanged",
+];
 
 /// Where the engine keeps the commit it last put the directory of a work that follows main at: a file beside the
 /// directory, named after it, as the checkouts of the work's checks are.
@@ -63,13 +71,13 @@ pub(crate) async fn keep(place: &Place, commit: &str) -> Result<(), String> {
 }
 
 /// The flow's block that the watch of main writes, with its definition; none where the flow has none.
-fn main_block(flow: &Compiled) -> Option<(&BlockId, &Block)> {
+pub(crate) fn main_block(flow: &Compiled) -> Option<(&BlockId, &Block)> {
     (flow.blocks.iter()).find(|(_, block)| block.writers.outside.as_deref() == Some(crate::acts::MAIN))
 }
 
 /// The head of main a content of the block of main says, read back by the block's words, `{main}` filled with the name
 /// of the main branch: a whole id of a commit, and none where the content gives none.
-fn head_in(content: &str, words: &str, main: &str) -> Option<String> {
+pub(crate) fn head_in(content: &str, words: &str, main: &str) -> Option<String> {
     let (before, after) = words.split_once("{head}")?;
     let (before, after) = (fill(before, &[("main", main)]), fill(after, &[("main", main)]));
     let head = content.strip_prefix(before.as_str())?.strip_suffix(after.as_str())?;

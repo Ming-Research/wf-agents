@@ -1993,6 +1993,7 @@ mod tests {
             run: RunId(3),
             at: Seq(7),
             guarded: false,
+            why: None,
         });
         assert_eq!(taken_in(&work), [2, 5]);
     }

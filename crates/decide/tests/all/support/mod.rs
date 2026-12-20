@@ -536,7 +536,12 @@ impl World {
         };
         let at = self.tick();
         let guarded = matches!(because, Abandoning::Guarded);
-        self.records.push_abandoned(Abandoned { run, at, guarded });
+        self.records.push_abandoned(Abandoned {
+            run,
+            at,
+            guarded,
+            why: None,
+        });
         because
     }
 

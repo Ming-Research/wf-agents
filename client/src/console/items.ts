@@ -139,7 +139,7 @@ export const hasUnread = (s: Pick<Shown, 'unread'>): boolean => s.unread > 0;
 /// What an item's work makes of it.
 export function standingOf(i: Item | undefined): ItemStanding {
   const now = i?.work.now;
-  return now?.kind === 'merged' ? 'done' : now?.kind === 'cancelled' ? 'cancelled' : 'open';
+  return now?.kind === 'merged' || now?.kind === 'completed' ? 'done' : now?.kind === 'cancelled' ? 'cancelled' : 'open';
 }
 
 /// How many things a work waits on the owner for.
@@ -150,7 +150,7 @@ export const asksOf = (w: Pick<Summary, 'waits'>): number => waitsOf(w).length;
 export const started = (w: Summary): boolean => w.from != null;
 
 /// Whether a work still goes on: not merged and not cancelled.
-const live = (w: Summary) => w.now.kind !== 'merged' && w.now.kind !== 'cancelled';
+const live = (w: Summary) => w.now.kind !== 'merged' && w.now.kind !== 'completed' && w.now.kind !== 'cancelled';
 
 /// Whether a work is under way: it has begun ([`started`]), has not ended, and is not paused.
 export const underWay = (w: Summary): boolean =>
@@ -162,7 +162,7 @@ export const underWay = (w: Summary): boolean =>
 /// or waiting for other items before its first round draws no work, as an open item with none, and neither does one
 /// cancelled.
 const drawn = (w: Summary) => {
-  if (!live(w)) return started(w) && w.now.kind === 'merged';
+  if (!live(w)) return started(w) && (w.now.kind === 'merged' || w.now.kind === 'completed');
   const { tone } = stateOf(w);
   return started(w) || tone === 'owner' || tone === 'failed';
 };

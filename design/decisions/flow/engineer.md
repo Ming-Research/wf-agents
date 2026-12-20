@@ -1,9 +1,9 @@
 # The engineer's flow
 
-What the engineer's flow is from its start to the merge: its cells and their order, and what is true of all of them.
+What the engineer's flow is from its start to its end: its cells and their order, and what is true of all of them.
 
 ### decision the-cells-are-laid-out-from-what-each-solves
-The flow's order is S1, R0, R1, R2, D1, D2, P1, P2, Q1, Q2, I1, I2, T1, T2, T3, T4, M1, M2, M3, and each agent cell's file opens with the problem it is there to solve.
+The flow's order is S1, R0, R1, R2, D1, D2, P1, P2, Q1, Q2, I1, I2, I3, T1, T2, T3, T4, D3, T5, M1, M2, M3, M4, M5, and each agent cell's file opens with the problem it is there to solve.
 - replaced: The old engineer's flow, of about twenty-five cells, was on main; the owner changed it, because in the new design the cells were to be laid out from the problem each one solves, since copying the old cells would bring their problems back.
 - rejected: an agent proposed mapping the old cells onto thirteen new ones; the owner rejected it, because what he wants is the problems solved, by a layout that follows the new design, not the old cells copied.
 
@@ -16,3 +16,7 @@ How heavy a work runs is decided during the work: R1 says in `deep_needed` wheth
 ### decision opinions-are-inputs
 What a judging or doubting cell says about a cell's work goes into their dialogue, and that cell answers by running again; no separate cell fixes what was objected to or checks the fix.
 - replaced: A cell that fixed what the review found, and another that checked the fix, was on main; the owner changed it, because a fix is an increment: the old chart handled it badly, and the new one runs it as the implementation running again on what changed.
+
+### decision an-accepted-unchanged-work-ends-with-its-evidence
+The engine completes a permitted evidence-only submission once reviews, existing decisions and the Git checks pass, preserving its conclusion and releasing dependents.
+- rejected: an agent proposed an extra confirmation for every eligible conclusion; the architect rejected it for the owner, because the work and its dependents would wait for that confirmation.

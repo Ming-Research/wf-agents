@@ -541,6 +541,7 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -557,7 +558,16 @@ fn the_engineer_s_flow_records_calls_and_dialogues_and_turns_only_on_dialogues()
             "tree",
             "conversation",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
@@ -624,6 +634,7 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -640,7 +651,16 @@ fn a_datum_of_a_cell_s_own_named_only_in_a_condition_is_made_for_that_cell() {
             "tree",
             "conversation",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
@@ -667,6 +687,7 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -683,7 +704,16 @@ fn the_engineers_flow_is_refused_where_a_cell_that_asks_cannot_be_spoken_to() {
             "tree",
             "conversation",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };

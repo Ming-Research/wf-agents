@@ -77,7 +77,7 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
     assert!(
         list.contains(
             "\n#5 (project script) \"Build on it\" at level 1, W5 on engineer, after #3: waits at S1 for the items it \
-             depends on to merge: #3\n"
+             depends on to end: #3\n"
         ),
         "{list}"
     );
@@ -87,7 +87,7 @@ fn a_study_ends_with_its_conclusion_which_the_architect_reads_and_lets_on_the_it
     engine.says(&["unhold", "3", "--why", "The list showed the wait."]);
     engine.until(&["list", "--all"], |line| {
         plain_line(line).starts_with("#5 (project script) \"Build on it\" at level 1, W5 on engineer, after #3: ")
-            && !line.contains("for the items it depends on to merge")
+            && !line.contains("for the items it depends on to end")
     });
     let list = plain(&engine.says(&["list", "--all"]));
     assert!(

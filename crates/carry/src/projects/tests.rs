@@ -171,6 +171,7 @@ fn call(item: Item) -> ToolCall {
 
 fn release(item: Item) -> Release {
     Release {
+        completion_proof: None,
         work: WORK,
         end: End::Cancelled,
         flow: flow(),

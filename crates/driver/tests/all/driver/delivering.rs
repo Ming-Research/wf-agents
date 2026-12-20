@@ -1,12 +1,12 @@
 //! Deliverable items: an item on the deliver flow as the repository defines it (`flow/deliver`), which has nothing to
-//! do of its own and is made of the items it depends on. Its one cell waits until each has merged or was cancelled,
+//! do of its own and is made of the items it depends on. Its one cell waits until each has ended,
 //! runs once, and the work has then ended as merged, so that an item that depends on it may start in its turn. The
 //! driver knows no flow by its name: the deliver flow is one more definition with a dependencies block. What the item
 //! is to deliver is its background, which people write and no cell reads.
 
 use std::path::Path;
 
-use driver::{Asked, DEPENDENCIES, MERGED};
+use driver::{Asked, DEPENDENCIES, READY};
 use flow::{Compiled, Has};
 
 use super::*;
@@ -18,6 +18,7 @@ pub(super) fn engineer() -> Compiled {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "handed_in",
@@ -35,7 +36,16 @@ pub(super) fn engineer() -> Compiled {
             "test_runs",
             "tree",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         // The tools the flow names for its agent cells, the fields of a return its data are written through, and the
         // place the engine fills with what changed of the tree.
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
@@ -45,10 +55,10 @@ pub(super) fn engineer() -> Compiled {
 }
 
 /// The key the first cell of the deliver flow and of the engineer's waits on: the items the item depends on merged.
-fn merged() -> decide::Condition {
+fn ready() -> decide::Condition {
     decide::Condition::Is {
         block: DEPENDENCIES.into(),
-        value: MERGED.to_string(),
+        value: READY.to_string(),
     }
 }
 
@@ -59,12 +69,12 @@ fn harness() -> H {
     H::with(flows)
 }
 
-/// The deliverable waits at its one cell for the items it is made of to have merged or been cancelled.
+/// The deliverable waits at its one cell for the items it is made of to have ended.
 fn waits_to_be_delivered() -> Decision {
     Decision::Wait {
         at: "V1".into(),
         on: vec![Waited::Precondition {
-            on: merged(),
+            on: ready(),
             by: vec![dependencies()],
         }],
     }
@@ -96,8 +106,8 @@ fn a_deliverable_waits_while_an_item_it_is_made_of_has_not_merged_and_is_deliver
     // The block says which items it waits for, each written as an item's number is: with a `#`.
     let kept = h.d().work(wd).expect("the work is there");
     let text = dependencies_text(kept.flow, kept.work).expect("the block says what it waits for");
-    assert_eq!(text, format!("The work waits for the items {a}, {b} to merge."));
-    assert_eq!(text, "The work waits for the items #3, #5 to merge.");
+    assert_eq!(text, format!("The work waits for the items {a}, {b} to end."));
+    assert_eq!(text, "The work waits for the items #3, #5 to end.");
     // One of the two merges: the deliverable still waits.
     let todos = h.through(wa);
     assert_eq!(todos, vec![]);
@@ -118,7 +128,7 @@ fn a_deliverable_made_of_no_item_is_delivered_as_soon_as_it_is_let_on() {
     let mut h = harness();
     let (_, wd) = h.add(new_item("d", &[], "deliver"));
     // It waits for nothing but its item to come into the running scope.
-    assert_eq!(h.dependencies(wd).as_deref(), Some(MERGED));
+    assert_eq!(h.dependencies(wd).as_deref(), Some(READY));
     assert!(
         matches!(h.decision(wd), Decision::Stopped { ref value, .. } if value == driver::OUT),
         "{:?}",
@@ -143,8 +153,8 @@ fn an_engineers_item_that_depends_on_a_deliverable_starts_only_once_the_delivera
     let waits_to_start = Decision::Wait {
         at: "S1".into(),
         on: vec![Waited::Precondition {
-            on: merged(),
-            // The engineer's item waits for the items it depends on to merge, not for the owner.
+            on: ready(),
+            // The engineer's item waits for the items it depends on to end, not for the owner.
             by: vec![dependencies()],
         }],
     };
@@ -200,6 +210,126 @@ fn a_deliverable_all_of_whose_items_were_cancelled_is_delivered_as_the_last_is_c
     h.hands_in(wd, &[("delivered", None)]);
     assert_eq!(h.decision(wd), Decision::Ended(End::Merged));
     assert_eq!(runs(&h, wd), 1);
+}
+
+#[test]
+fn a_deliverable_can_use_a_completed_dependency_and_find_its_conclusion() {
+    let acts = flow::act_file("start");
+    let completed = compiled(
+        r#"
+        name = "completion"
+        order = ["finish"]
+        [limits]
+        runs = 1
+        returns = 1
+        calls = 1
+        leaves = 1
+        "#,
+        &[
+            (acts.as_str(), "ends_work = \"completed\""),
+            START_BLOCK,
+            ("blocks/completed.toml", "shown = true"),
+        ],
+        &[(
+            "finish",
+            r#"
+            title = "Complete"
+            kind = "engine"
+            act = "start"
+            watches = ["start"]
+            outputs = ["completed"]
+        "#,
+        )],
+    );
+    let mut h = H::with(vec![deliver(), completed]);
+    let (item, work) = h.add(new_item("Ruling on existing evidence", &[], "completion"));
+    let (_, dependent) = h.add(new_item("Use the conclusion", &[item], "deliver"));
+    h.let_on(dependent);
+    assert_eq!(h.decision(dependent), waits_to_be_delivered());
+    let todos = h.hands_in(work, &[("completed", None)]);
+    let todos = h.released(todos);
+    assert_eq!(h.decision(work), Decision::Ended(End::Completed));
+    assert_eq!(rounds(&todos), [(dependent, "V1".to_string(), 1)]);
+    let kept = h.d().work(dependent).expect("the dependent");
+    let text = dependencies_text(kept.flow, kept.work).expect("the dependency result was kept");
+    assert!(text.contains(&format!("Completed without changes: {item}.")), "{text}");
+}
+
+fn completion_ending(proof: &str) -> Compiled {
+    let act = flow::act_file("start");
+    let block = format!("blocks/{proof}.toml");
+    let cell = format!(
+        r#"
+            title = "Complete"
+            kind = "engine"
+            act = "start"
+            watches = ["start"]
+            outputs = ["conclusion", "{proof}"]
+        "#
+    );
+    compiled(
+        "name = \"completion\"\norder = [\"finish\"]\n[limits]\nruns = 1\nreturns = 1\ncalls = 1\nleaves = 1\n",
+        &[
+            (act.as_str(), "ends_work = \"completed\""),
+            START_BLOCK,
+            ("blocks/conclusion.toml", "shown = true"),
+            (&block, "shown = true"),
+        ],
+        &[("finish", &cell)],
+    )
+}
+
+#[test]
+fn a_release_after_an_upgrade_uses_the_proof_output_declared_by_the_recorded_ending() {
+    let mut h = H::with(vec![completion_ending("old_snapshot")]);
+    let (_, work) = h.add_let_on(new_item("Review the evidence", &[], "completion"));
+    h.hands_in(work, &[("conclusion", None), ("old_snapshot", None)]);
+    let todos = h.install(vec![completion_ending("fresh_snapshot")]);
+    let kept = h.d().work(work).expect("the completed work is kept");
+    assert!(!kept.on.installed());
+    assert_eq!(kept.decision(), Decision::Ended(End::Completed));
+    assert_eq!(
+        kept.completion_proof(),
+        Some(("old_snapshot".into(), kept.work.records.finished.last().unwrap().at))
+    );
+    assert_eq!(
+        todos
+            .iter()
+            .filter(|todo| matches!(todo.effect, Effect::Release { .. }) && todo.work == work)
+            .count(),
+        1
+    );
+    h.released(todos);
+    assert!(
+        !h.restart()
+            .iter()
+            .any(|todo| matches!(todo.effect, Effect::Release { .. }) && todo.work == work)
+    );
+    assert_eq!(runs(&h, work), 1);
+}
+
+#[test]
+fn a_completion_round_resumed_across_an_upgrade_releases_with_the_proof_it_actually_wrote() {
+    let mut h = H::with(vec![completion_ending("old_snapshot")]);
+    let (_, work) = h.add_let_on(new_item("Review the evidence", &[], "completion"));
+    let began = h.d().work(work).unwrap().work.records.started.last().unwrap().at;
+    let todos = h.install(vec![completion_ending("fresh_snapshot")]);
+    assert_eq!(rounds(&todos), [(work, "finish".into(), 1)]);
+    let todos = h.hands_in(work, &[("conclusion", None), ("fresh_snapshot", None)]);
+    let kept = h.d().work(work).expect("the completed work is kept");
+    assert_eq!(kept.work.records.started.last().unwrap().at, began);
+    assert_eq!(kept.decision(), Decision::Ended(End::Completed));
+    assert_eq!(
+        kept.completion_proof(),
+        Some(("fresh_snapshot".into(), kept.work.records.finished.last().unwrap().at))
+    );
+    assert_eq!(
+        todos
+            .iter()
+            .filter(|todo| matches!(todo.effect, Effect::Release { .. }))
+            .count(),
+        1
+    );
 }
 
 #[test]

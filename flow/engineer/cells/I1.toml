@@ -20,11 +20,16 @@ tree changed that `plan_owner` does not tell of, or a choice between approaches 
 accepting a slowdown), do not work around it. Say where and why in `plan_doubts`. The answer comes there too: judge it,
 and write `plan_doubts` again only where a doubt still stands.
 
-Commit everything in the worktree. Hand in `code` and `evidence` only when `run_tests` passes for the change
-on your last commit. Hand in `title` with your first `code` and whenever what the change does changes.
+For a repository change, commit everything in the worktree. Hand in `code` and `evidence` once `run_tests` passes
+for your last commit. Hand in `title` with your first `code` and whenever what the change does changes.
+
+If the current plan and acceptance explicitly allow a conclusion and evidence as the deliverable, and the evidence
+meets acceptance, hand in `work_result = no_change` with the conclusion in `code`, its title and evidence. Use the given `main` and run any
+checks the acceptance requires. The plan and existing decisions supply permission for this result.
+If a previous submission chose `no_change` and you now make a change, hand in `work_result = merge`.
 
 If main does not merge into the branch, merge it in yourself and run the check again. Fix a point its judge insists
-on, or have the owner rule on it. If what the item asks needs no change, ask the owner.
+on, or have the owner rule on it. For an ordinary submission, if what the item asks needs no change, ask the owner.
 '''
 watches = [
   "plan",
@@ -39,11 +44,12 @@ watches = [
   "engineer_owner_messages",
   "engineer_agent_messages",
 ]
-reads = ["background", "tree", "tree_entries", "test_times", "code", "title", "evidence"]
+reads = ["background", "tree", "tree_entries", "test_times", "code", "title", "evidence", "main", "work_result"]
 outputs = [
   "code",
   "title",
   "evidence",
+  "work_result",
   "review",
   "test_review",
   "design_review",
@@ -60,7 +66,7 @@ review = """Answer each point in `review` there: fixed, with its commit, or why 
 test_review = """Answer each point in `test_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 design_review = """Answer each point in `design_review` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
 testing = """Answer each point in `testing` there: fixed, with its commit, or why not. Settle a dispute over a fact with a run."""
-check = """Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner."""
+check = """For a no-change submission, refresh stale evidence or account for pending work. For an ordinary change: Fix what `check` found and commit. If you judge it is not this change's to fix, ask the owner."""
 mergeable_found = """Fix what `mergeable_found` found and commit."""
 
 # `all` for a dialogue, `last_and_latest` where the cell works from what changed, `latest` for the rest. The cell's own
@@ -88,3 +94,5 @@ mergeable_found = "latest"
 code = "latest"
 title = "latest"
 evidence = "latest"
+main = "latest"
+work_result = "latest"

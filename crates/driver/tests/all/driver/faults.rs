@@ -38,6 +38,7 @@ fn has() -> Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "handed_in",
@@ -58,7 +59,17 @@ fn has() -> Has {
         cell_texts: driver::cell_texts(),
         turning_texts: driver::turning_texts(),
         values: driver::values(),
-        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "deliver",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     }
@@ -257,7 +268,9 @@ fn a_block_that_does_not_offer_the_value_the_engine_writes_is_refused() {
 fn a_flow_with_no_words_beside_it_for_the_owner_is_not_run() {
     let dir = copied();
     fs::remove_file(dir.path().join("agents/waits.toml")).unwrap();
-    let faults = driver::faults(&engineer(dir.path()));
+    let source = flow::read(&dir.path().join("deliver")).expect("the delivery flow is read");
+    let compiled = flow::compile(&source, &has()).expect("a flow without the no-change ending can compile");
+    let faults = driver::faults(&compiled);
     // Every reason the engine says to the owner, and every reason it pauses a work with, would be empty.
     assert_eq!(faults.len(), 1, "{faults:?}");
     assert!(faults[0].contains("../agents/waits.toml"), "{}", faults[0]);

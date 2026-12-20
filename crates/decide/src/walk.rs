@@ -170,6 +170,8 @@ pub enum End {
     /// A cell that ends the work, the merge, the conclusion of a study or the delivery of an item, has a run that
     /// finished.
     Merged,
+    /// The work's ending act recorded completion without a merge.
+    Completed,
     /// Its item was cancelled.
     Cancelled,
     /// Its item was ended as merged by a pull request outside the engine.
@@ -255,7 +257,7 @@ pub enum Waited {
 pub enum Maker {
     /// The owner, as people write the block.
     Owner,
-    /// This source outside the work, such as the items the work depends on as they merge.
+    /// This source outside the work, such as the items the work depends on as they end.
     Outside { source: String },
     /// The cell, by what its next run writes.
     Cell { cell: CellId },
@@ -275,13 +277,20 @@ pub fn decide(flow: &Flow, records: &Records) -> Decision {
 /// a-work-is-ended-only-when-no-round-of-it-is-under-way and a-landed-merge-ends-the-work-as-merged). With no cell that
 /// ends it, a work ends only by its cancel or its merge outside the engine.
 pub fn ended(ending: &[CellId], records: &Records) -> Option<End> {
-    records.with_index(|index, _, _| ended_in(ending, &RunsRead::new(records, index)))
+    ended_with(ending, &[], records)
+}
+
+pub fn ended_with(ending: &[CellId], completing: &[CellId], records: &Records) -> Option<End> {
+    records.with_index(|index, _, _| ended_in(ending, completing, &RunsRead::new(records, index)))
 }
 
 /// How the work ended ([`ended`]), read through where its runs are, as the records stand or as they stood before a
 /// place.
-pub(crate) fn ended_in(ending: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
-    if ending.iter().any(|cell| ix.ended_here(cell)) {
+pub(crate) fn ended_in(ending: &[CellId], completing: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
+    if ending
+        .iter()
+        .any(|cell| !completing.contains(cell) && ix.ended_here(cell))
+    {
         return Some(End::Merged);
     }
     if ix.open().next().is_some() {
@@ -296,6 +305,12 @@ pub(crate) fn ended_in(ending: &[CellId], ix: &RunsRead<'_>) -> Option<End> {
     ix.merge_landed()
         .map(|_| End::Merged)
         .or_else(|| stopped_as(ix.cancelled(), ix.merged_outside().map(|outside| outside.at)))
+        .or_else(|| {
+            completing
+                .iter()
+                .any(|cell| ix.ended_here(cell))
+                .then_some(End::Completed)
+        })
 }
 
 /// How a work on these records that a person stopped from outside, and a round of which is still under way, ends once
@@ -338,6 +353,7 @@ pub fn ended_at_before(end: End, records: &Records, before: Option<Seq>) -> Opti
     let read = read_then(records, before, |ix| match end {
         End::Cancelled => ix.cancelled(),
         End::MergedOutside => ix.merged_outside().map(|outside| outside.at),
+        End::Completed => ix.last_read(&records.finished, |f| f.at).map(|f| f.at),
         End::Merged => {
             let finish = ix.last_read(&records.finished, |f| f.at).map(|f| f.at);
             match ix.merge_landed() {
@@ -364,6 +380,7 @@ fn ended_at_whole(end: End, records: &Records) -> Option<Seq> {
     match end {
         End::Cancelled => cancelled_of(records),
         End::MergedOutside => merged_outside_of(records).map(|outside| outside.at),
+        End::Completed => records.finished.iter().map(|f| f.at).max(),
         End::Merged => {
             let finish = records.finished.iter().map(|f| f.at).max();
             match merge_landed_of(records) {
@@ -445,7 +462,7 @@ pub fn decide_and_count(flow: &Flow, records: &Records, room: Room) -> (Decision
 pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
     let (flow, ix) = (walk.flow, walk.ix());
     let cells = flow.cells();
-    if let Some(end) = ended_in(flow.ending(), ix) {
+    if let Some(end) = ended_in(flow.ending(), flow.completing(), ix) {
         return Decision::Ended(end);
     }
     if let Some(stopped) = ix.stopped()
@@ -527,6 +544,14 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
                 cell: run.started.cell.clone(),
                 run: run.started.run,
                 because: Abandoning::NoLongerApplies,
+            };
+        }
+        if let Some(block) = walk.superseded_completion(&run) {
+            let cell = run.started.cell.clone();
+            return Decision::Abandon {
+                cell: cell.clone(),
+                run: run.started.run,
+                because: Abandoning::Stopped { cell, block },
             };
         }
     }
@@ -1198,6 +1223,34 @@ pub fn new_to(flow: &Flow, records: &Records, cell: &CellId) -> Vec<BlockId> {
                 Cause::NoRecord | Cause::Results { .. } => None,
             })
             .collect()
+    })
+}
+
+/// What makes a completion's final check obsolete.
+pub enum CompletionInvalidated {
+    /// This watched block has a newer meaning than the one the run used.
+    Input(BlockId),
+    /// The cell no longer applies or one of its preconditions no longer holds.
+    Conditions,
+}
+
+/// Check whether a completion's declared inputs still authorize finishing its run.
+pub fn check_completion_finish(flow: &Flow, records: &Records, run: RunId) -> Result<(), CompletionInvalidated> {
+    records.with_index(|index, _, _| {
+        let walk = Walk::new(flow, Indexed::new(records, index));
+        let Some(run) = walk.ix().run(run) else {
+            return Err(CompletionInvalidated::Conditions);
+        };
+        if let Some(block) = walk.superseded_completion(&run) {
+            return Err(CompletionInvalidated::Input(block));
+        }
+        if !flow
+            .place(&run.started.cell)
+            .is_some_and(|i| walk.applies(i) && walk.unmet(i).0.is_empty())
+        {
+            return Err(CompletionInvalidated::Conditions);
+        }
+        Ok(())
     })
 }
 
@@ -2677,6 +2730,17 @@ impl<'a> Walk<'a> {
             })?;
             Some((cells[j].id.clone(), block))
         })
+    }
+
+    fn superseded_completion(&self, run: &RunView<'a>) -> Option<BlockId> {
+        if !self.flow.completing().contains(&run.started.cell) || run.at_rest() && run.finished.is_some() {
+            return None;
+        }
+        let cell = &self.flow.cells()[self.flow.place(&run.started.cell)?];
+        cell.runs_on
+            .iter()
+            .find(|block| self.latest_meaning(block) > self.ix().told(run, block))
+            .cloned()
     }
 
     /// The cell before the run's that the owner turned to and that is to run, with the block by which the owner turned

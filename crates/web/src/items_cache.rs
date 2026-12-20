@@ -260,7 +260,11 @@ impl ItemsCache {
                 let live_bar = kept.on.installed()
                     && !matches!(
                         base.work.now,
-                        Now::Merged { .. } | Now::Cancelled { .. } | Now::Fault { .. } | Now::Broken { .. }
+                        Now::Merged { .. }
+                            | Now::Cancelled { .. }
+                            | Now::Completed { .. }
+                            | Now::Fault { .. }
+                            | Now::Broken { .. }
                     )
                     && (!kept.work.records.rounds.is_empty()
                         || driver.tally(number).is_some_and(|tally| tally.first_let_on().is_some())

@@ -36,7 +36,7 @@ impl W {
             finds_nothing: true,
             room: Room::FREE,
         };
-        w.on(wrote("dependencies", Outsider::Outside, Some("merged")));
+        w.on(wrote("dependencies", Outsider::Outside, Some("ready")));
         w.on(wrote("main", Outsider::Outside, None));
         w.on(wrote("start", Outsider::Outside, None));
         // Written while the start's round is under way, the background runs the reading of the tree after it.
@@ -227,7 +227,11 @@ impl W {
     /// The work from its start to the round that asks about the plan's choices: the research hands in a plan with no
     /// deeper look, and both reviews of the plan find nothing to change.
     pub(super) fn passed_plan() -> W {
-        let mut w = W::started();
+        W::passed_plan_on(engineer())
+    }
+
+    fn passed_plan_on(flow: Compiled) -> W {
+        let mut w = W::started_on(flow);
         w.hands_in("S1", &[("place", None)], Vec::new());
         w.hands_in("R0", &[("tree_entries", None)], Vec::new());
         w.hands_in(
@@ -250,7 +254,11 @@ impl W {
     /// The work from its start to the implementation's round: its reviews passed the plan ([`W::passed_plan`]), and
     /// none of its choices is the owner's.
     pub(super) fn planned() -> W {
-        let mut w = W::passed_plan();
+        W::planned_on(engineer())
+    }
+
+    pub(super) fn planned_on(flow: Compiled) -> W {
+        let mut w = W::passed_plan_on(flow);
         w.hands_in("Q1", &[], Vec::new());
         assert_eq!(w.round().1, "I1");
         w
@@ -649,7 +657,7 @@ fn a_work_that_has_not_begun_waits_for_its_start_and_then_its_background_and_not
         finds_nothing: true,
         room: Room::FREE,
     };
-    w.on(wrote("dependencies", Outsider::Outside, Some("merged")));
+    w.on(wrote("dependencies", Outsider::Outside, Some("ready")));
     w.on(wrote("main", Outsider::Outside, None));
     assert_waits_for_first(&w, "S1", "start");
     w.on(wrote("start", Outsider::Outside, None));
@@ -770,9 +778,9 @@ fn to_the_merge(w: &mut W) -> Vec<(String, Vec<BlockId>)> {
         ("T1", &[("review_ok", Some("yes"))]),
         ("T2", &[("test_ok", Some("yes")), ("needs_testing", Some("no"))]),
         ("T3", &[("design_ok", Some("yes"))]),
-        ("M1", &[("checked", Some("yes"))]),
-        ("M2", &[]),
-        ("M3", &[("merged", None)]),
+        ("M3", &[("checked", Some("yes"))]),
+        ("M4", &[]),
+        ("M5", &[("merged", None)]),
     ];
     let mut rounds = Vec::new();
     for (cell, blocks) in steps {
@@ -1036,7 +1044,7 @@ fn a_code_review_s_point_runs_the_implementation_before_the_test_review_which_th
         Vec::new(),
     );
     w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
-    assert_eq!(w.round().1, "M1");
+    assert_eq!(w.round().1, "M3");
 }
 
 // The better-way cell runs once a work: the engine writes that it handed in as its first run that dealt with something

@@ -333,6 +333,8 @@ export function stateKeyOf(s: Pick<Summary, 'now' | 'cells' | 'waits'>): StateOf
       return 'broken';
     case 'merged':
       return 'merged';
+    case 'completed':
+      return 'completed';
     case 'cancelled':
       return 'cancelled';
   }

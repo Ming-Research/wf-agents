@@ -1,0 +1,3 @@
+what = "How this submission fulfills the plan: `no_change` offers a conclusion with evidence and no repository change, and `merge` offers a change to merge."
+values = ["merge", "no_change"]
+default = "merge"

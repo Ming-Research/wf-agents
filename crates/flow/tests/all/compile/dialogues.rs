@@ -19,6 +19,7 @@ fn dir() -> PathBuf {
 pub(super) fn has() -> Has {
     Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -35,7 +36,16 @@ pub(super) fn has() -> Has {
             "tree",
             "conversation",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     }
@@ -174,8 +184,10 @@ fn table(compiled: &Compiled) -> String {
 #[test]
 fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_the_implementation_makes_testing_too() {
     let plan = r#"["plan_owner", "plan_agent", "acceptance"]"#;
-    let change = r#"["code", "title", "evidence", "head"]"#;
-    let judged_change = r#"["code", "title", "evidence", "tests", "head"]"#;
+    // The implementation writes every block of the `change` group but `tests` and `completion_submission`; each review
+    // judges the whole group.
+    let change = r#"["code", "title", "evidence", "head", "work_result"]"#;
+    let judged_change = r#"["code", "title", "evidence", "tests", "head", "work_result", "completion_submission"]"#;
     let makes_plan = format!(
         r#"[("better_found", {plan}), ("plan_doubts", {plan}), ("plan_review", {plan}), ("tree_review", {plan})]"#
     );

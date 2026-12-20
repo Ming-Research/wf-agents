@@ -497,6 +497,7 @@ describe('the filter of the list of works by state', () => {
       ['0', 'true', 'Out of scope: 0 works, shown. Press to hide them'],
       ['0', 'false', 'Not started: 0 works, hidden. Press to show them'],
       ['1', 'false', 'Merged: 1 work, hidden. Press to show it'],
+      ['0', 'false', 'Completed without changes: 0 works, hidden. Press to show them'],
       ['1', 'false', 'Cancelled: 1 work, hidden. Press to show it'],
     ].map(([count, pressed, says]) => [says.split(':')[0], count, pressed === 'true' ? 'Shown' : 'Hidden', pressed, says, says]));
     // Each button's sign is the dot of its state, in the tone the state lines of its works take: On hold's in the
@@ -504,7 +505,8 @@ describe('the filter of the list of works by state', () => {
     const dots = [...page.querySelectorAll('.state-choices button .now')].map((d) => d.className);
     expect(dots).toEqual([
       'now now-owner', 'now now-failed', 'now now-running', 'now now-quiet', 'now now-quiet',
-      'now now-quiet', 'now now-onHold', 'now now-quiet', 'now now-quiet', 'now now-done', 'now now-quiet',
+      'now now-quiet', 'now now-onHold', 'now now-quiet', 'now now-quiet', 'now now-done', 'now now-done',
+      'now now-quiet',
     ]);
   });
 
@@ -512,17 +514,19 @@ describe('the filter of the list of works by state', () => {
     const page = draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource());
     await click(pressing(page, 'Merged'));
     expect(listed(page)).toEqual([42, 50, 43, 44, 45, 46, 49, 41, 47]);
-    expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('notStarted,cancelled');
+    expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('notStarted,completed,cancelled');
     await click(pressing(page, 'Running'));
     expect(listed(page)).toEqual([50, 43, 44, 45, 46, 49, 41, 47]);
     expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 2 hidden by state, 5 things wait for the owner');
-    expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('running,notStarted,cancelled');
+    expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('running,notStarted,completed,cancelled');
     // Drawn anew, as after a reload, the list hides what the owner last chose.
     expect(listed(draw(<WorksTable items={ofOneProject(fixtureItems())} />, fixtureSource()))).toEqual([
       50, 43, 44, 45, 46, 49, 41, 47,
     ]);
     // Every state shown, it says nothing of hidden works.
-    for (const state of ['Not started', 'Cancelled', 'Running']) await click(pressing(page, state));
+    for (const state of ['Not started', 'Completed without changes', 'Cancelled', 'Running']) {
+      await click(pressing(page, state));
+    }
     expect(listed(page)).toHaveLength(10);
     expect(page.querySelector('.view-facts')?.textContent).toBe('10 works, 5 things wait for the owner');
     expect(localStorage.getItem(CHOICE_KEYS.worksHidden)).toBe('');

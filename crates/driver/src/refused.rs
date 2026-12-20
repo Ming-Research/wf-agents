@@ -133,6 +133,7 @@ pub fn clause(waits: &Waits, refused: &Refused) -> String {
         Refused::NoSuchLine(line) => fill(&w.no_such_line, &[("line", line)]),
         Refused::NotToRelease => w.not_to_release.clone(),
         Refused::NotPaused => w.not_paused.clone(),
+        Refused::HasEnded(End::Completed) => w.has_ended_completed.clone(),
         Refused::HasEnded(End::Cancelled) => w.has_ended_cancelled.clone(),
         Refused::HasEnded(End::Merged | End::MergedOutside) => w.has_ended_merged.clone(),
         Refused::NoSuchQuestion(question) => fill(&w.no_such_question, &[("question", question)]),

@@ -21,7 +21,7 @@ const said = (arrows: ChartEdge[]) =>
 describe('the trunks of the arrows a write runs', () => {
   it('draws the arrows out of a cell that carry one name as one trunk, what else runs a cell at its branch', () => {
     expect(said(shownArrows(chart, 'D1', false))).toEqual([
-      'D1 plan > P2 +tree_review; Q2; I1 +plan_doubts',
+      'D1 plan > P2 +tree_review; Q2; I1 +plan_doubts; I3; M1; M2',
       'D1 acceptance > T4',
     ]);
   });
@@ -34,6 +34,7 @@ describe('the trunks of the arrows a write runs', () => {
       'Q2 acceptance > T4',
       'I1 testing > T4',
       'T2 needs_testing > T4',
+      'T4 testing_ok > M1; M2',
     ]);
   });
 
@@ -45,16 +46,27 @@ describe('the trunks of the arrows a write runs', () => {
         .sort(),
     );
     expect(said(shownArrows(chart, null, true))).toEqual([
-      'R1 plan > D2 +better_found; P2 +tree_review; Q1; Q2; I1 +plan_doubts',
+      'R1 plan > D2 +better_found; P2 +tree_review; Q1; Q2; I1 +plan_doubts; I3; M1; M2',
       'R1 acceptance > T4',
-      'D1 plan > P2 +tree_review; Q2; I1 +plan_doubts',
+      'D1 plan > P2 +tree_review; Q2; I1 +plan_doubts; I3; M1; M2',
       'D1 acceptance > T4',
+      'P1 plan_ok > M1; M2',
+      'P2 tree_ok > M1; M2',
+      'Q1 plan > I3; M1; M2',
       'Q1 acceptance > T4',
+      'Q2 plan > I3; M1; M2',
       'Q2 acceptance > T4',
+      'I1 work_result > I3 +evidence; M1 +evidence; M2 +evidence; M3',
       'I1 change > T1 +review; T2 +test_review; T3 +design_review',
       'I1 testing > T4',
+      'I3 change > T2; T3',
+      'I3 completion_submission > M1; M2',
+      'T1 review_ok > M1; M2',
+      'T2 test_ok > M1; M2',
       'T2 needs_testing > T4',
-      'M1 checked > M3',
+      'T3 design_ok > M1; M2',
+      'T4 testing_ok > M1; M2',
+      'M3 checked > M5',
     ]);
   });
 });

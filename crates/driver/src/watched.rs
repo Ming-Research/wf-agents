@@ -110,7 +110,8 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 ///   words of the reason they gave, after the sentence, where they gave one; `between`, between two items or names.
 /// - `not_found`: what stands in place of a part of an entry the records do not give, the entry being written all the
 ///   same.
-pub const HAPPENED_WORDS: [&str; 34] = [
+pub const HAPPENED_WORDS: [&str; 35] = [
+    "completed",
     "main_red",
     "red_failed",
     "red_over_limit",
@@ -1950,6 +1951,7 @@ impl Driver {
         let records = &held.work.records;
         let at = decide::ended_at(end, records);
         match end {
+            End::Completed => fill(words("completed"), &[("item", &named)]),
             End::Merged => {
                 // The cell whose finished run ended the work: the latest that finished.
                 let finished = (records.finished.iter()).max_by_key(|finished| finished.at);

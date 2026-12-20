@@ -91,7 +91,7 @@ fn takes(flow: &Compiled, cell: &CellId, owner: bool) -> bool {
 pub fn receiving(flow: &Compiled, work: &Work) -> Result<(), NoOne> {
     let records = &work.records;
     let ending = flow.flow.ending();
-    if decide::ended(ending, records).is_some() {
+    if decide::ended_with(ending, flow.flow.completing(), records).is_some() {
         return Err(NoOne::Ended);
     }
     if work.merge_may_have_landed() {

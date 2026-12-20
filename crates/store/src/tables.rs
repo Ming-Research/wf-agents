@@ -491,7 +491,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT at, run, guarded FROM abandoned WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, guarded, why FROM abandoned WHERE work = ?1 ORDER BY at",
             End::at("abandoned"),
         ),
         &values,
@@ -500,6 +500,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 at: Seq(row.get(0)?),
                 run: RunId(row.get(1)?),
                 guarded: row.get(2)?,
+                why: row.get(3)?,
             })
         },
     )?);
@@ -2086,8 +2087,8 @@ pub(crate) fn save(
     for a in abandoned {
         execute(
             db,
-            "INSERT INTO abandoned (work, at, run, guarded) VALUES (?1, ?2, ?3, ?4)",
-            params![w, a.at.0, a.run.0, a.guarded],
+            "INSERT INTO abandoned (work, at, run, guarded, why) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, a.at.0, a.run.0, a.guarded, a.why],
         )?;
     }
     for d in put_in {

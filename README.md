@@ -105,7 +105,7 @@ wf-agents runs coding agents through a defined flow.
   plan with `wf-agents changes --since <mark>`, `candidates`, `search <text>`, `graph <item>` (up to what it depends on
   and down to what depends on it; `--up` or `--down` for one), `tags` and `text <item> [<block>]`, `pulls` (the pull
   requests open on each project's host, each with the work that keeps it) and `list`, which opens with how many items
-  of each project are in each state, leaves out what merged or was cancelled unless given `--all`, gives the items of
+  of each project are in each state, leaves out what ended unless given `--all`, gives the items of
   one project with `--project`, and gives of each line's free text only its first line, cut, and says where more is
   (`wf-agents show` of the work, which gives up to 2,000 characters of each text and the whole with `--whole`); they
   change items with

@@ -218,7 +218,7 @@ function Level({ level, none }: { level: string | null | undefined; none: string
 
 /// The states the list hides until the owner shows them: the works that merged, were cancelled or have not started,
 /// which the owner seldom looks back at and which would otherwise fill most of the list.
-const HIDDEN_FIRST: ListedState[] = ['notStarted', 'merged', 'cancelled'];
+const HIDDEN_FIRST: ListedState[] = ['notStarted', 'merged', 'completed', 'cancelled'];
 
 /// How many works are in each state the list tells apart.
 function countStates(works: ListedWork[]): Record<ListedState, number> {

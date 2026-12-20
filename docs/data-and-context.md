@@ -16,7 +16,7 @@ the owner's pauses, when a work is at its end.
 
 2. A new version comes from outside or from a cell. From outside: whoever made the item writes its background; the
    owner answers, speaks or rules; the owner lets the work on, first or after the item was reopened (`start`); the
-   items the work depends on merge or are cancelled (`dependencies`); the branch the works merge into moves (`main`);
+   items the work depends on end or are reopened (`dependencies`); the branch the works merge into moves (`main`);
    the works checked and merged together with it, in order, change (`lot`);
    the design tree of the project changes (`tree`); a cell's specification changes (design document
    `changed-flow-walks-the-records`). Each of these says that something happened outside the work, and runs a cell
@@ -63,7 +63,7 @@ the owner's pauses, when a work is at its end.
    the engine starts the run, so that the later ones stay new and run the cell again. A round that fails or is given up
    before its end consumes nothing. Data become old in no other way: a datum new to a cell that the flow does not let
    run yet, its precondition not holding, stays new, and the cell runs once the precondition holds. A precondition that
-   only a source outside the work can make hold, such as the items the work depends on having merged, of a cell a run of
+   only a source outside the work can make hold, such as the items the work depends on having ended, of a cell a run of
    which has finished, holds back the run the walk comes to after it, and the work waits at that cell for it as it does
    for the others; before such a run has finished, it holds the work at its own cell. Where, besides, none of the cells
    that write what a precondition needs has ever run, the work has not begun: it waits, not at the precondition's cell,
@@ -72,7 +72,7 @@ the owner's pauses, when a work is at its end.
    rule on. A line's messages is none of those: a message asks a line to answer, not to do its work, and reaches a line only
    once it has joined the work. So a work that has started and
    comes to depend on an item finishes the round it has under way and waits where it stands, going on from there once
-   the items have merged or were cancelled. A return that deals with nothing, asks for no call and writes nothing that
+   the items have ended. A return that deals with nothing, asks for no call and writes nothing that
    gives its block a meaning (9) is taken as it is: what ran the round stays new, the cell is entered again for it, and
    the cell that leaves it as many times in a row as its limit of leaves allows, with nothing new to it, waits for the
    owner (6). One that writes such a
@@ -349,6 +349,11 @@ new session lacks it.
     pass while it stands unanswered (33). Where it is asked is the flow's, and never follows who made what it asks
     about (principle a-cell-knows-only-its-data).
 
+    A question about completing without changes belongs to the merge hold its check was given and to that check's
+    route. The engine leaves a late question out of the standing questions if its hold or route no longer applies.
+    It withdraws an unanswered question when its hold changes or the work returns to the ordinary merge route.
+    The shared question definition supplies the words saved with the withdrawal, even if the route has been removed.
+
     The engine also asks the question a test of an answer names. Such a test, the condition of a cell, holds where the
     owner answered that question, asked after the latest version of each block the test reads, with the option the
     test looks for. The test gives the question's words, what it asks and its options; the engine asks it in them, in
@@ -456,6 +461,11 @@ new session lacks it.
     needs its own evidence, including why an expected failure occurred. Missing or inconclusive evidence needs a run.
     The check before the merge still checks the commit to land.
 
+    A submission explicitly choosing to complete without changes adds its recorded main and evidence to the reviews'
+    watched change. The engine compares versions and commits. The reviewers judge whether the evidence supports the
+    conclusion on that main. Each verdict must cover that submission, including when the reviewer has resolved a
+    point in dialogue or the owner has ruled on it. A new submission needs fresh judgment.
+
 39. Where the two sides do not agree, the owner may rule. On a judge's dialogue the owner writes the verdict in the
     judge's place: the dialogue's points written before it are new to no cell from then on (9), and the verdict stands
     until something the judge watches is new to it; the judge then judges again, and raises nothing the owner ruled
@@ -469,8 +479,11 @@ new session lacks it.
     main moves, is such an act: what it finds, `mergeable_found`, is a datum the maker watches, written only where the
     look found something, and the maker answers it by what runs the look again, a new head. The look at whether the
     commit the check passed lands is such an act too, between the check and the merge: what it finds, `not_landed`, is
-    a datum the check watches, and the check answers it by running again. The merge, the last cell, cannot send the
-    work back itself, since a work ends when its last cell has a run that finished.
+    a datum the check watches, and the check answers it by running again. A work ends when a cell whose act declares
+    an ending finishes. The act's file says `ends_work = true` for the usual ending or `ends_work = "completed"` for
+    completion without changes. The ending cell can be earlier in the walk than other cells. The engineer flow ends
+    at either completion without changes or the merge. The look at whether a commit lands precedes the merge so it
+    can send the work back to the check before the work ends.
 
 ## The next word
 
@@ -504,7 +517,8 @@ new session lacks it.
 ## The engineer flow, laid out by this design
 
 45. The engineer flow, cell by cell, in the order of the walk. "Plan" is the group of `plan_owner`, `plan_agent` and
-    `acceptance`; "change" the group of `code`, `title`, `evidence`, `tests` and `head`.
+    `acceptance`; "change" the group of `code`, `title`, `evidence`, `tests`, `head`, `work_result` and
+    `completion_submission`. Ordinary works have nothing in the last two blocks.
     A dialogue is named by the datum its two sides write. Every agent's cell reads every cell's questions (33); each
     cell that may ask also watches its own questions, or another cell of its line does, and each cell that receives
     watches its line's `{line}_agent_messages`, and its `{line}_owner_messages` where the line may ask the owner, and
@@ -514,7 +528,7 @@ new session lacks it.
 
     | Cell | Runs where | Watches | Reads | Writes |
     |---|---|---|---|---|
-    | S1 Start | the items it depends on merged or were cancelled; once it has run, they hold back what runs after it | `start` | | `place` |
+    | S1 Start | the items it depends on have ended; once it has run, open dependencies hold back what runs after it | `start` | | `place` |
     | R0 Understand the problem and the design tree | | `background` | `tree`, `tree_entries` | `tree_entries` every time |
     | R1 Initial research | no deep research | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts` | `tree`, `tree_entries`, plan, `found`, `deep_needed` | `deep_needed`. With yes, it hands over `found` and replies to new points in its plan dialogues. With no, it writes the plan and replies in its dialogues, updates `tree_entries` where the plan reaches further, and asks about what it cannot go on without. |
     | R2 Is there a better way | no deep research, and R2 has not handed in | plan, `better_found` | `background`, `tree`, `tree_entries` | a better way in `better_found`, where it finds one |
@@ -524,20 +538,34 @@ new session lacks it.
     | P2 Design tree review | | plan, `tree_review` | `background`, `tree`, `tree_entries` | `tree_ok` every time; points in `tree_review` where it fails |
     | Q1 The owner's choices | no deep research; `plan_ok` and `tree_ok` are yes | plan | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
     | Q2 The owner's choices | deep research; `plan_ok` and `tree_ok` are yes | plan, Q1's questions | `background`, `better_found`, `plan_review`, `tree_review`, `plan_doubts`, `tree`, `tree_entries` | questions about the plan's choices; the plan and `tree_entries`, where the owner takes an option other than its own |
-    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries`, `test_times`, `code`, `title`, `evidence` | `code`, `title`, `evidence`, `head` by its commits; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
+    | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries`, `test_times`, `code`, `title`, `evidence`, `main`, `work_result` | `code`, `title`, `evidence`, `head` by its commits; `work_result` for an evidence-only submission or a return to merging; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
     | I2 Look at whether the work merges | | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or the tree of the merge has files of the design tree that are not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges |
+    | I3 Prepare the no-change submission | `work_result` is no change | result, plan, evidence, head and main | | the evidence round's main and the versions that identify the submission, or a finding asking I1 for fresh evidence |
     | T1 Code review | | change, `review` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
     | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `expected_files`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
     | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
     | D3 Handle outstanding messages | the deep research line holds messages it accepted and none of its other cells applies | `deep_researcher_owner_messages`, `deep_researcher_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
     | T5 Handle outstanding messages | the tester line holds messages it accepted and none of its other cells applies | `tester_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
-    | M1 Check before the merge | no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot` | `code` | `checked`, `check` |
-    | M2 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
-    | M3 Merge | `checked` is yes | `checked` | `title` | `merged` |
+    | M1 Verify the no-change submission | no-change submission, reviews passed and questions answered | submission, review verdicts, Git data and completion authorization | | the verified commits and versions, or a finding |
+    | M2 Complete without changes | the no-change check passed and the submission is still authorized | the verification and its inputs | | `completed` and the final `completion_proof` |
+    | M3 Check before the merge | merge path, no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot` | `code` | `checked`, `check` |
+    | M4 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
+    | M5 Merge | `checked` is yes | `checked` | `title` | `merged` |
 
-    The flow of a deliverable item has one cell, V1 Deliver, which runs where the items it depends on have merged or
-    were cancelled, watches `dependencies` and writes `delivered`.
+    The no-change check takes no merge turn. The completing act reads Git again, including the host's main, and the
+    engine accepts its result only while its recorded inputs and permission still stand. A changed raw tip with the
+    same normalized head gets a fresh branch check against that main. The engine saves that final proof with the
+    conclusion and reads it at the version written by the recorded ending's declared output when releasing the work,
+    even if the flow has changed. Permission for a held conclusion is specific to the hold the question names.
+    A merge requires its own permission. A plan whose meaning changes needs a new authorized submission. Files Git
+    ignores in the worktree and its initialized submodules count as pending work, as do files in an uninitialized
+    submodule directory. Files set aside during catch-up are still pending after a restart. A Git operation or
+    index flags that would conceal worktree changes prevent completion and release. Git must report each checked
+    directory as the root of the worktree it inspects.
+
+    The flow of a deliverable item has one cell, V1 Deliver, which runs where the items it depends on have ended,
+    watches `dependencies` and writes `delivered`.
 
     The flow of a study has four cells: S1 Start and R0 as the engineer's, R1 Study, which watches `background`, its
     questions and its line's messages, reads `tree`, `tree_entries` and `conclusion` and must write `conclusion`, and C1 Conclude, an

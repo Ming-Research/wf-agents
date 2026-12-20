@@ -92,7 +92,7 @@ pub fn root_waits(homes: u64) -> String {
     };
     format!(
         "#1 (project script) \"Home\" at level 1, W1 on home, after {after}: waits at V1 for the items it depends on to \
-         merge: {waits}"
+         end: {waits}"
     )
 }
 
@@ -102,11 +102,11 @@ pub fn home_waits(item: u64) -> String {
     let home = item - 1;
     format!(
         "#{home} (project script) \"Home\" at level 1, W{home} on deliver, after #{item}: waits at V1 for the items it \
-         depends on to merge: #{item}"
+         depends on to end: #{item}"
     )
 }
 
-/// What `list` says of the home of this item, which is the item before it, once the item has merged or been cancelled:
+/// What `list` says of the home of this item, which is the item before it, once the item has ended:
 /// nothing holds the home but that no open item reaches it. No line break ends it.
 pub fn home_left(item: u64) -> String {
     let home = item - 1;

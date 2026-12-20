@@ -34,7 +34,7 @@ export const unreadTotal = (summaries: Pick<Summary, 'unreadMessages'>[]): numbe
 export const aheadOf = (s: Pick<Summary, 'now' | 'ahead'>): number =>
   // default: `ahead` is absent from an engine that does not give it yet, as the wire says, and the work then holds no
   // question ahead.
-  s.now.kind === 'merged' || s.now.kind === 'cancelled' ? 0 : (s.ahead ?? 0);
+  s.now.kind === 'merged' || s.now.kind === 'completed' || s.now.kind === 'cancelled' ? 0 : (s.ahead ?? 0);
 
 /// How many questions the owner may answer ahead, over every work.
 export const aheadCount = (summaries: Pick<Summary, 'now' | 'ahead'>[]): number =>

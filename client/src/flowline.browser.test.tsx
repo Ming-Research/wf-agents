@@ -75,4 +75,33 @@ describe('the flow view', () => {
     await expect.poll(() => frame.scrollLeft).toBe(120);
     expect(title.getBoundingClientRect().left - frame.getBoundingClientRect().left).toBeCloseTo(before, 0);
   });
+
+  it('marks both cells that end the work and draws neither path beyond its ending', async () => {
+    const engine = { kind: 'engine' as const, line: null, task: null };
+    const flow = flowOf([
+      cell('choose', { outputs: ['result'] }),
+      cell('complete', {
+        ...engine,
+        act: 'complete_unchanged',
+        endsWork: true,
+        when: [{ on: 'block', block: 'result', value: 'complete' }],
+      }),
+      cell('merge', {
+        ...engine,
+        act: 'merge',
+        endsWork: true,
+        when: [{ on: 'block', block: 'result', value: 'merge' }],
+      }),
+    ], { result: { values: ['complete', 'merge'] } });
+    draw(1200, 'flowchart', flow);
+
+    await expect.poll(() =>
+      [...host.querySelectorAll('[data-node] .graph-badge')]
+        .filter((badge) => badge.textContent === 'Ends work')
+        .map((badge) => badge.closest('[data-node]')?.getAttribute('data-node')),
+    ).toEqual(['c:complete', 'c:merge']);
+    expect(host.querySelector('[data-edge="m:f:complete>c:complete"]')).not.toBeNull();
+    expect(host.querySelector('[data-edge="m:f:complete>c:merge"]')).not.toBeNull();
+    expect(host.querySelector('[data-edge^="m:c:complete>"], [data-edge^="m:c:merge>"]')).toBeNull();
+  });
 });

@@ -2973,6 +2973,9 @@ impl Service {
                 let release = Release {
                     work,
                     end: *end,
+                    completion_proof: (*end == decide::End::Completed)
+                        .then(|| kept.completion_proof())
+                        .flatten(),
                     flow,
                     item: kept.item.clone(),
                     kept: Arc::new(kept.work.clone()),
@@ -5012,6 +5015,7 @@ mod tests {
                 at: Seq(at - 3),
                 run,
                 guarded: false,
+                why: None,
             });
         }
         work.records.push_cancels(Seq(at - 2));
@@ -5121,6 +5125,7 @@ mod tests {
                 at: Seq(at + 4),
                 run,
                 guarded: false,
+                why: None,
             });
             at += 8;
         }

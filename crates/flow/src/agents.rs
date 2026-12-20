@@ -288,6 +288,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "now_fault",
             "now_broken",
             "now_merged",
+            "now_completed",
             "now_merged_outside",
             "now_cancelled",
             "why",
@@ -405,6 +406,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "tree_line",
             "tree_still",
             "tree_ended",
+            "tree_completed",
             "tree_progress",
             "tree_past",
             "tree_pointer",
@@ -444,6 +446,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "layer_line",
             "layer_ended",
             "layer_merged",
+            "layer_completed",
             "layer_cancelled",
             "red",
             "slots",
@@ -641,6 +644,12 @@ pub struct AbandonedWords {
     /// The run guard stopped its round twice, with no round coming back between, in a work whose flow never ends
     /// ([`decide::Abandoning::Guarded`]).
     pub guarded: String,
+    #[serde(default)]
+    pub completion_input_changed: String,
+    #[serde(default)]
+    pub completion_conditions_changed: String,
+    #[serde(default)]
+    pub completion_merge_pending: String,
 }
 
 /// Where what a work refused came from: `{what}` of [`PausedWords::refused`]. The places each says are named in
@@ -685,6 +694,8 @@ pub struct RefusedWhy {
     pub not_paused: String,
     pub has_ended_cancelled: String,
     pub has_ended_merged: String,
+    #[serde(default)]
+    pub has_ended_completed: String,
     pub no_such_question: String,
     pub not_the_latest: String,
     pub not_the_latest_withdrawn: String,
@@ -2677,6 +2688,7 @@ pub struct Return {
 pub struct Asks {
     pub protected: AskProtected,
     pub hold: AskHold,
+    pub completion_hold: Option<AskCompletionHold>,
 }
 
 /// The question the engine asks where the check before the merge finds that the work's item holds before its merge
@@ -2693,6 +2705,17 @@ pub struct AskHold {
     /// answer, as the hold is the owner's own stop before a merge.
     #[serde(default)]
     pub owner_only: bool,
+}
+
+/// The question that authorizes completion under a merge hold, and what it says when that permission is obsolete.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct AskCompletionHold {
+    pub name: String,
+    pub ask: String,
+    pub options: Vec<AskOption>,
+    pub completes: u64,
+    pub owner_only: bool,
+    pub withdrawn: String,
 }
 
 /// The question the engine asks where a work's own change touches a path the project protects ([`Protected`]), of the
@@ -4041,6 +4064,7 @@ pub struct Acts {
     pub deliver: Deliver,
     pub conclude: Conclude,
     pub complete: Complete,
+    pub completion: Option<Completion>,
     pub adopt: Adopt,
     pub place: Place,
     pub tree: Tree,
@@ -4123,6 +4147,22 @@ pub struct Complete {
     #[serde(default)]
     pub ends_work: bool,
     pub text: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Completion {
+    pub ends_work: String,
+    pub submission_stale: String,
+    pub reviews_stale: String,
+    pub pending_merge: String,
+    pub branch_changed: String,
+    pub other_branch: String,
+    pub workspace_changed: String,
+    pub pending_operation: String,
+    pub aside: String,
+    pub proof_changed: String,
+    pub finished: String,
+    pub hidden_tracked: String,
 }
 
 /// `agents/acts/adopt.toml`: what the act writes, the version it adopts and the owner's answer it follows.
@@ -4919,6 +4959,20 @@ fn asks_file(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<A
         let what = format!("[hold] and [protected] both name the question `{}`", hold.name);
         return Err(format!("{}: {what}", path.display()));
     }
+    if let Some(completion) = &asks.completion_hold {
+        if completion.name == hold.name || completion.name == protected.name {
+            return Err(format!(
+                "{}: [completion_hold] must name a question of its own",
+                path.display()
+            ));
+        }
+        if !completion.owner_only || !(1..=completion.options.len() as u64).contains(&completion.completes) {
+            return Err(format!(
+                "{}: [completion_hold] must be owner-only and name an option that lets the work complete",
+                path.display()
+            ));
+        }
+    }
     Ok(asks)
 }
 
@@ -5002,6 +5056,7 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
         return Err(format!("{}: {}", tree_file.display(), faults.join("; ")));
     }
     let at = from.root.join(AGENTS_DIR).join(ACTS_DIR);
+    let completion = at.join("complete_unchanged.toml");
     Ok(Acts {
         start: from.file(&at.join("start.toml"), unknown)?,
         check: from.file(&at.join("check.toml"), unknown)?,
@@ -5010,6 +5065,11 @@ fn acts_files(from: &Reading, unknown: &mut Vec<String>) -> Result<Acts, String>
         deliver: from.file(&at.join("deliver.toml"), unknown)?,
         conclude: from.file(&at.join("conclude.toml"), unknown)?,
         complete: from.file(&at.join("complete.toml"), unknown)?,
+        completion: from
+            .held
+            .contains_key(&from.held_name(&completion)?)
+            .then(|| from.file(&completion, unknown))
+            .transpose()?,
         adopt: from.file(&at.join("adopt.toml"), unknown)?,
         place: from.file(&at.join("place.toml"), unknown)?,
         tree,

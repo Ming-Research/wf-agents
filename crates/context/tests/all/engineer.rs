@@ -21,7 +21,7 @@ const ENTRIES: &str = "principle lean-agent-input";
 fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_holds_with_its_version() {
     let beside = support::words();
     let mut sim = support::sim_of(engineer(), beside);
-    sim.wrote("dependencies", "", Some("merged"), Outsider::Outside);
+    sim.wrote("dependencies", "", Some("ready"), Outsider::Outside);
     sim.writes("background", "Greet the user by name.");
     // The start, the reading, the plan with no deep research, the plan thought through again, both reviews of the plan
     // finding nothing to change, and none of its choices being the owner's, each as the engine hands it out, until the
@@ -80,7 +80,7 @@ fn the_implementation_entered_first_after_the_plan_names_each_datum_its_session_
 fn the_first_message_of_an_agent_s_cell_names_no_guide() {
     let beside = support::words();
     let mut sim = support::sim_of(engineer(), beside);
-    sim.wrote("dependencies", "", Some("merged"), Outsider::Outside);
+    sim.wrote("dependencies", "", Some("ready"), Outsider::Outside);
     sim.writes("background", "Greet the user by name.");
     let start = sim.round().expect("the start is given");
     sim.hands_in(&start, &[("place", "the branch and its worktree", None)]);
@@ -139,7 +139,7 @@ fn carried_on(flow: Compiled, id: &str, deep: bool, tree: Option<&str>) -> (Sim,
         false => vec![],
     };
     let mut sim = support::sim_of(flow, beside);
-    sim.wrote("dependencies", "", Some("merged"), Outsider::Outside);
+    sim.wrote("dependencies", "", Some("ready"), Outsider::Outside);
     // The engine writes `start` as the owner lets the work on, and the first cell runs for it: a work whose later cells
     // ran with that cell never run is none a flow can reach, and waits at that cell for the start.
     sim.wrote("start", "The owner started the work.", None, Outsider::Outside);

@@ -616,14 +616,20 @@ fn a_test_of_an_answer_names_a_question_no_other_test_and_not_the_engine_s_quest
 
 // The file of the engine's own questions says which of them the owner alone answers (`owner_only`), and the compiled
 // flow holds the names, so that the engine's code names no question: the repository's file names the hold before a
-// merge, and the same file without the key names none. Fails where the names are not compiled in, or a question the
+// merge and the hold before completion. An older file with neither mark names none. Fails where the names are not compiled in, or a question the
 // file does not mark is named.
 #[test]
 fn the_questions_the_engine_asks_that_the_owner_alone_answers_are_compiled_into_the_flow() {
     let asks = include_str!("../../../../../flow/agents/asks.toml");
     let compiled = compiled_all(&set(followed(FOLLOWED), &flow::asks_file(), asks));
-    assert_eq!(compiled.owner_only_questions, ["hold_before_merge"]);
-    let without = asks.replace("owner_only = true\n", "");
+    assert_eq!(
+        compiled.owner_only_questions,
+        ["hold_before_merge", "hold_before_completion"]
+    );
+    let (older, _) = asks
+        .split_once("[completion_hold]")
+        .expect("the completion hold is defined");
+    let without = older.replace("owner_only = true\n", "");
     assert_ne!(asks, without, "the repository's file marks a question");
     let compiled = compiled_all(&set(followed(FOLLOWED), &flow::asks_file(), &without));
     assert_eq!(compiled.owner_only_questions, Vec::<String>::new());

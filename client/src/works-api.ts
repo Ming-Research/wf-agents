@@ -86,6 +86,7 @@ export type StateOf =
   | 'stuck'
   | 'broken'
   | 'merged'
+  | 'completed'
   | 'cancelled';
 
 /// The limit a run reached.
@@ -243,7 +244,7 @@ export type Waited =
   /// them, or the holder alone.
   | { kind: 'turn'; holder: number; lot: number[]; since: number }
   /// The items the work's item depends on that are still open, by their numbers: a precondition only they make hold,
-  /// as they merge. A cancelled item it depends on is waited for no more.
+  /// as they end.
   | { kind: 'items'; items: number[] }
   /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one.
   | { kind: 'new'; block: string; by: Maker[] }
@@ -263,6 +264,7 @@ export type Now =
   /// It has ended: a cell that ends it, the merge, finished, at this time; none where its records hold no finish, as of
   /// a work that ended before the engine kept its versions and kept no run.
   | { kind: 'merged'; time: number | null }
+  | { kind: 'completed'; time: number | null }
   /// It has ended: its item was cancelled, at this time; none where its records hold no cancel.
   | { kind: 'cancelled'; time: number | null }
   /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as a

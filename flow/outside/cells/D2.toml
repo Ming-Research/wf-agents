@@ -1,6 +1,6 @@
 title = "Done"
 kind = "engine"
 act = "complete"
-requires = { dependencies = "merged", outside_step = "done" }
+requires = { dependencies = "ready", outside_step = "done" }
 watches = ["dependencies", "outside_step"]
 outputs = ["step_done"]

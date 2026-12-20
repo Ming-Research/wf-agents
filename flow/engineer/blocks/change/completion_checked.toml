@@ -1,0 +1,2 @@
+what = "Whether the no-change submission passed the branch and workspace checks."
+values = ["yes", "no"]

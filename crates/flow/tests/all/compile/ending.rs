@@ -36,9 +36,33 @@ fn a_cell_ends_the_work_only_where_the_file_of_its_act_says_the_act_ends_one() {
     assert_eq!(ending(&compiled(&no)), Vec::<&str>::new());
     let wrong = set(valid(), &flow::act_file("merge"), "ends_work = \"yes\"\n");
     let what = FaultKind::Unreadable {
-        message: "`ends_work` is true or false, and is \"yes\"".to_string(),
+        message: "`ends_work` takes true, false, or \"completed\", and is \"yes\"".to_string(),
     };
     assert_eq!(faults(&wrong), [at(&flow::act_file("merge"), "ends_work", what)]);
+}
+
+#[test]
+fn only_a_flow_that_completes_without_a_merge_needs_the_discard_explanations() {
+    let file = flow::waits_file();
+    let mut ordinary = valid();
+    ordinary.files.remove(&file);
+    assert_eq!(ending(&compiled(&ordinary)), ["merge"]);
+
+    let completing = set(ordinary, &flow::act_file("merge"), "ends_work = \"completed\"\n");
+    let missing = faults(&completing);
+    assert_eq!(missing.len(), 3);
+    assert!(missing.iter().all(|fault| fault.file == file));
+    let words = include_str!("../../../../../flow/agents/waits.toml");
+    let mut blank = words
+        .lines()
+        .filter(|line| !line.starts_with("completion_input_changed ="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    blank += "\ncompletion_input_changed = \"   \"\n";
+    let faults = faults(&set(completing, &file, &blank));
+    assert_eq!(faults.len(), 1);
+    assert_eq!(faults[0].file, file);
+    assert_eq!(faults[0].field, "abandoned.completion_input_changed");
 }
 
 /// A flow of the repository, compiled against what the engine has for it.
@@ -48,16 +72,12 @@ fn repository(name: &str, has: Has) -> flow::Compiled {
     flow::compile(&source, &has).unwrap_or_else(|faults| panic!("{name} does not compile: {faults:?}"))
 }
 
-// The engineer's work ends at its merge, the study's at its conclusion and a deliverable item's at its delivery, each
-// the last cell of its flow, as the acts' files say: the same cells that ended them while every work ended at its last
-// cell. None of the three stands at a root. Fails where any of them would end at another cell, or at none.
-#[test]
-fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_before() {
-    let tools = names(&["fork", "query", "run_tests", "version", "conversation"]);
-    let engineer = repository(
+fn engineer() -> flow::Compiled {
+    repository(
         "engineer",
         Has {
             sources: names(&[
+                "completion_hold",
                 "answer",
                 "asked",
                 "dependencies",
@@ -74,15 +94,46 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
                 "tree",
                 "conversation",
             ]),
-            acts: names(&["start", "check", "mergeable", "landable", "merge"]),
-            tools: tools.clone(),
+            acts: names(&[
+                "start",
+                "check",
+                "mergeable",
+                "landable",
+                "merge",
+                "prepare_completion",
+                "check_completion",
+                "complete_unchanged",
+            ]),
+            tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
             ..Default::default()
         },
+    )
+}
+
+#[test]
+fn the_engineer_flow_can_end_an_accepted_work_without_merging() {
+    let engineer = engineer();
+    assert!(
+        engineer
+            .cells
+            .iter()
+            .any(|cell| { engineer.flow.ending().contains(&cell.id) && cell.act.as_deref() != Some("merge") }),
+        "an accepted work with nothing to merge needs an ending of its own, as in #1529"
     );
+}
+
+// The engineer's work ends at its merge, the study's at its conclusion and a deliverable item's at its delivery, each
+// the last cell of its flow, as the acts' files say: the same cells that ended them while every work ended at its last
+// cell. None of the three stands at a root. Fails where any of them would end at another cell, or at none.
+#[test]
+fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_before() {
+    let tools = names(&["fork", "query", "run_tests", "version", "conversation"]);
+    let engineer = engineer();
     let study = repository(
         "study",
         Has {
             sources: names(&[
+                "completion_hold",
                 "answer",
                 "asked",
                 "dependencies",
@@ -97,16 +148,19 @@ fn the_flows_of_the_repository_end_at_their_merge_conclusion_and_delivery_as_bef
             ..Default::default()
         },
     );
+    assert_eq!(ending(&study), ["C1"]);
     let deliver = repository(
         "deliver",
         Has {
-            sources: names(&["dependencies", "running"]),
+            sources: names(&["completion_hold", "dependencies", "running"]),
             acts: names(&["deliver"]),
             ..Default::default()
         },
     );
-    for (flow, end) in [(&engineer, "M3"), (&study, "C1"), (&deliver, "V1")] {
-        assert_eq!(ending(flow), [end], "{}", flow.name);
+    assert_eq!(ending(&deliver), ["V1"]);
+    assert_eq!(ending(&engineer), ["M2", "M5"]);
+    assert_eq!(engineer.flow.completing(), [CellId::from("M2")]);
+    for (flow, end) in [(&engineer, "M5"), (&study, "C1"), (&deliver, "V1")] {
         let last = flow.flow.cells().last().expect("a cell");
         assert_eq!(last.id.as_str(), end, "{} ends at its last cell", flow.name);
         assert!(!flow.root, "{} stands at no root", flow.name);
@@ -122,7 +176,7 @@ fn an_outside_items_work_ends_at_the_cell_that_waits_for_the_owner_or_at_the_one
     let outside = repository(
         "outside",
         Has {
-            sources: names(&["dependencies", "overseer", "running"]),
+            sources: names(&["completion_hold", "dependencies", "overseer", "running"]),
             acts: names(&["complete"]),
             ..Default::default()
         },
@@ -147,6 +201,7 @@ pub(super) fn architect() -> flow::Compiled {
         "architect",
         Has {
             sources: names(&[
+                "completion_hold",
                 "answer",
                 "answering",
                 "architects",

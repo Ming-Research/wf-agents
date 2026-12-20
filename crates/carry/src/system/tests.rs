@@ -47,6 +47,7 @@ fn compiled(source: &flow::Source) -> Compiled {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>();
     let has = Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -64,7 +65,17 @@ fn compiled(source: &flow::Source) -> Compiled {
             "conversation",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "deliver",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };

@@ -89,6 +89,7 @@ read_too_far = "the message says the talk was read up to message {after}, and th
 not_paused = "the work is not paused, so letting it on changes nothing"
 has_ended_cancelled = "the work is cancelled, so letting it on changes nothing: reopen it to run it again"
 has_ended_merged = "the work has merged, so what is asked of it changes nothing: no pause holds it back, and no cell reads a block written to it"
+has_ended_completed = "the work completed without changes and takes no further change"
 run_lacks = "the work's records of run {run} lack {lack}, so the run cannot be carried on"
 not_cancelled = "the work's item is not cancelled: there is no cancel to reopen"
 already_stopped = "the work is stopped already, by a cancel or by a merge outside the engine, or has ended"

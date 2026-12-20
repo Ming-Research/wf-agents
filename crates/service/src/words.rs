@@ -381,6 +381,7 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
         Unchangeable::Ended(End::Merged) => {
             format!("{item} has merged: an item that has ended takes no change, and is what it ended as")
         }
+        Unchangeable::Ended(End::Completed) => format!("{item} completed without changes and takes no change"),
         Unchangeable::Ended(End::Cancelled) => format!(
             "{item} is cancelled: an item that has ended takes no change, and is what it ended as; reopen it first"
         ),

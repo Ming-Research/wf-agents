@@ -350,7 +350,7 @@ fn defined_flows() -> Vec<String> {
 }
 
 /// What `GET path` on the engine's port answers: the JSON of its body.
-fn get_json(port: u16, path: &str) -> serde_json::Value {
+pub(super) fn get_json(port: u16, path: &str) -> serde_json::Value {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("the engine is reached");
     write!(stream, "GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n").expect("the request is sent");
     let mut answer = String::new();

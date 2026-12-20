@@ -1,0 +1,2 @@
+what = "The item's latest merge hold change, which the no-change check takes into account."
+from = "completion_hold"

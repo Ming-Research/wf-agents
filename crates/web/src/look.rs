@@ -876,6 +876,7 @@ impl Said<'_> {
                 ),
                 None => self.text("now_merged", &[("at", &self.moment_of(*time))]),
             },
+            Now::Completed { time } => self.text("now_completed", &[("at", &self.moment_of(*time))]),
             Now::Cancelled { time } => {
                 let cancel = work.records.cancels.last();
                 let why = cancel.and_then(|at| work.why_cancelled.get(at)).map(String::as_str);

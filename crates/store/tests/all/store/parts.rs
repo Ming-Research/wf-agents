@@ -126,6 +126,7 @@ fn every_list() -> Work {
         run: abandoned,
         at: place,
         guarded: false,
+        why: Some("The completion result was discarded because main changed during the final check.".to_string()),
     });
     let place = at(&w);
     w.records.push_let_go(decide::LetGo {

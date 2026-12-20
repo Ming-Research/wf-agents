@@ -849,10 +849,10 @@ A step no work of the engine can do, such as a setting of GitHub, is an item on 
 added under the items that wait for it, which starts by the order as any item does; the engine starts no agent on
 it. Its two cells end the work, and its blocks are `outside_step`, written by the overseer with `wf-agents write`
 (`done` with what was done, or `owner` with why it could not and what the owner is to do) and `owner_done`, written by the
-owner on the page. D2 ends the work once the items it depends on have merged and `outside_step` is `done`. D1 applies
+owner on the page. D2 ends the work once the items it depends on have ended and `outside_step` is `done`. D1 applies
 only where `outside_step` is `owner`, and waits for `owner_done`, which the owner's count reads as any block the owner
 writes. `wf-agents wait` gives the overseer a line for each work that waits for `outside_step`, whatever else it waits
-for: with the items it still waits for and where each stands, and with none once they have merged, which is when the
+for: with the items it still waits for and where each stands, and with none once they have ended, which is when the
 step is the overseer's to do. A step whose item is on hold, by its own hold or by the holds of every item that depends
 on it, has no line until the hold is lifted: the hold says the step is not to be done yet. The engine takes a person's
 write of a block whose source is the overseer, and the architect's `act` refuses it (`OutOfReach::NotYours`, its words

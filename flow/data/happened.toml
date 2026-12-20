@@ -37,6 +37,7 @@ nightly_failed = "The nightly workflow {workflow} failed on main, in the run {ru
 nightly_not_run = "The nightly workflow {workflow} has not run on main as it usually does: {why}"
 nightly_unreadable = "GitHub refused to give the runs of the nightly workflow {workflow}: {why}"
 ended = "{item} ended: its cell {cell} finished."
+completed = "{item} completed without changes. Its reviewed conclusion and evidence are in the work's records."
 merged_outside = "{item} was ended as merged outside the engine, by pull request {pull}, by {who}."
 cancelled = "{item} was cancelled by {who}."
 held = "The engine paused {item}: {why}"

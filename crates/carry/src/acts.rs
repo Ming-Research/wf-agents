@@ -43,6 +43,7 @@ use work::{Handed, Question, Said, Spent, Work};
 
 mod adopt;
 mod answering;
+mod completion;
 #[cfg(test)]
 #[path = "acts/tests/ends.rs"]
 mod ends;
@@ -68,7 +69,7 @@ use crate::protected;
 use crate::settings::Project;
 use service::Swap;
 
-use flow::agents::{AskHold, AskProtected, Piece, fill};
+use flow::agents::{AskCompletionHold, AskHold, AskProtected, Piece, fill};
 
 /// The acts' words, and those of the check, as `flow::agents` reads them.
 pub use flow::agents::{Acts as Words, Check as CheckWords, CheckValues, Deliver};
@@ -174,6 +175,7 @@ pub struct Protecting {
     pub paths: Vec<String>,
     pub words: Option<AskProtected>,
     pub hold: Option<AskHold>,
+    pub completion_hold: Option<AskCompletionHold>,
     pub tree: String,
     /// What says whether the engine can use the declaration a work's change leaves; none where the acts were not told.
     pub judging: Option<crate::refresh::Judging>,
@@ -587,6 +589,14 @@ impl<H: Host> Inner<H> {
         // The round is told once the host has answered a request of the act.
         let host = Answering::new(self.host.clone(), teller.clone());
         match act {
+            "prepare_completion" | "check_completion" | "complete_unchanged" => {
+                let words = words.completion.as_ref().ok_or("the completion words are missing")?;
+                match act {
+                    "prepare_completion" => completion::prepare(round, project, &outputs, words),
+                    "check_completion" => self.check_completion(round, &place, &outputs, words, teller).await,
+                    _ => self.complete_unchanged(round, &place, &outputs, words, teller).await,
+                }
+            }
             "start" => {
                 let started = start(project, &host, &branch, &self.repository).await?;
                 looking().tell(&started.place, teller, false).await?;
@@ -846,6 +856,10 @@ impl<H: Host> Inner<H> {
             continues: None,
         };
         let _held = self.repository.lock().await;
+        if release.end == End::Completed {
+            git::configuration(&self.project, &place).await?;
+            self.check_completion_release(release, &place).await?;
+        }
         self.host.end(&branch, release.end == End::Merged).await?;
         git::remove(&self.project, &place).await
     }
@@ -1668,7 +1682,7 @@ pub fn faults(flow: &Compiled, values: &CheckValues) -> Vec<String> {
             .collect();
         let at = format!("the flow {}, cell {} (act {act})", flow.name, cell.id);
         match act {
-            "check" => match choices.as_slice() {
+            "check" | "check_completion" => match choices.as_slice() {
                 [(block, values)] if !(values.iter().any(|v| v == passed) && values.iter().any(|v| v == failed)) => {
                     faults.push(format!("{at}: its choice {block} must offer {passed} and {failed}"));
                 }
@@ -2519,6 +2533,7 @@ pub(crate) mod tests {
             paths: paths.iter().map(|p| p.to_string()).collect(),
             words: Some(asks.protected),
             hold: Some(asks.hold),
+            completion_hold: asks.completion_hold,
             tree: "design/".to_string(),
             judging: None,
         }

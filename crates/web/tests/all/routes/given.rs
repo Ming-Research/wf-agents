@@ -92,6 +92,7 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     flow::Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -109,7 +110,17 @@ pub(crate) fn the_engine_s(_: &flow::Source) -> flow::Has {
             "conversation",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge", "deliver"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "deliver",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         system: names(&["guide", "constitution", "tree_rules", "how_you_work_here"]),
         ..Default::default()
@@ -143,6 +154,14 @@ fn strings(list: &serde_json::Value) -> Vec<String> {
 async fn the_page_served_alone_reads_what_an_agent_is_sent_from_beside_the_flow_it_shows() {
     let given = get_json(&the_engineer_s_flow(), "/api/v1/flows/engineer/given").await;
     assert_eq!(given["state"], json!("compiled"), "{given}");
+    for (cell, act) in [("I3", "prepare_completion"), ("M1", "check_completion")] {
+        assert_eq!(
+            given["acts"][cell]["source"],
+            json!(format!("flow/agents/acts/{act}.toml"))
+        );
+        assert_eq!(given["acts"][cell]["words"][0][0], json!("text"));
+    }
+    assert!(given["cells"]["I1"].as_array().is_some_and(|parts| !parts.is_empty()));
 }
 
 /// The repository's flows and what is beside them, copied into a directory of the test's own.

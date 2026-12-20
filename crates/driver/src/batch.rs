@@ -1162,7 +1162,14 @@ fn block_now(driver: &Driver, planned: Option<&BTreeMap<ItemNumber, Planned>>, h
         return driver.wanted(held);
     };
     let waited = waited_in_plan(planned, &held.item);
-    crate::block_waiting(&held.flow, &waited, &held.work)
+    let completed: Vec<_> = held
+        .item
+        .depends_on
+        .iter()
+        .copied()
+        .filter(|on| planned.get(on).is_some_and(|dep| dep.ended == Some(End::Completed)))
+        .collect();
+    crate::block_waiting_for(&held.flow, &waited, &completed, &held.work)
 }
 
 /// The item's open dependencies in item number order, as the batch so far leaves them.

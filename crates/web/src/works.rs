@@ -903,18 +903,29 @@ pub const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Now {
     /// Its records cannot be those of a work, and nothing is decided on them; in words.
-    Fault { words: String },
+    Fault {
+        words: String,
+    },
     /// The engine could not work out what the work does now, and says why in the words of what it could not read; the
     /// engine goes on with the work, and the rest of the summary is as worked out.
-    Broken { words: String },
+    Broken {
+        words: String,
+    },
     /// It has ended: a cell that ends it, the merge, has a record; or its item was ended as merged by a pull request
     /// outside the engine, which is said by a step of the history ([`Step::MergedOutside`]). At this time, the merge's
     /// finish or the end outside ([`decide::ended_at`]); none where its records hold no such entry, as of a work that
     /// ended before the engine kept its versions and kept no run.
-    Merged { time: Option<u64> },
+    Merged {
+        time: Option<u64>,
+    },
+    Completed {
+        time: Option<u64>,
+    },
     /// It has ended: its item was cancelled, at this time, the cancel's that stands; none where its records hold no
     /// cancel.
-    Cancelled { time: Option<u64> },
+    Cancelled {
+        time: Option<u64>,
+    },
     /// A round of this run of this cell is under way, since this time; where it is an engine cell's act that runs as
     /// a CI run, the run's link, as the act says as it goes, and the runner its run, or the jobs of it, wait for where
     /// they wait for one.
@@ -956,11 +967,19 @@ pub enum Now {
     },
     /// Its item is outside the running scope, and what it would do next is begin a round at this cell, which waits
     /// until the owner opens an item that reaches it. `ran` is whether a round of it has begun.
-    OutOfScope { at: String, ran: bool },
+    OutOfScope {
+        at: String,
+        ran: bool,
+    },
     /// It waits at this cell, for each of these.
-    Waits { at: String, on: Vec<Waited> },
+    Waits {
+        at: String,
+        on: Vec<Waited>,
+    },
     /// It is about to do something at this cell. A work is never left so between two things that happen to it.
-    Next { cell: String },
+    Next {
+        cell: String,
+    },
     /// It can go on by itself no further at this cell, and nothing pauses it: each key of the cell's `requires` that
     /// does not hold, none where it stands at its last cell for want of anything new to run it; and each cell that
     /// writes what it waits for, none of which runs, with why; and all that in a sentence, in the words beside the
@@ -1137,8 +1156,8 @@ pub enum Waited {
     /// lots: `lot` is the works that hold the turn together, in the order their commits are made, the holder among them,
     /// or the holder alone.
     Turn { holder: u64, lot: Vec<u64>, since: u64 },
-    /// The items the work's item depends on that have neither merged nor been cancelled, by their numbers: a
-    /// precondition only they make hold, as each merges or is cancelled.
+    /// The items the work's item depends on that have not ended, by their numbers: a
+    /// precondition only they make hold, as each ends.
     Items { items: Vec<u64> },
     /// A new version of this block, which runs the work's last cell, nothing new running it: each who can write one,
     /// by the flow's declaration of the block.
@@ -3597,6 +3616,7 @@ pub enum State {
     Broken,
     Merged,
     Cancelled,
+    Completed,
 }
 
 impl State {
@@ -3618,6 +3638,7 @@ impl State {
             State::Broken => 11,
             State::Merged => 12,
             State::Cancelled => 13,
+            State::Completed => 14,
         }
     }
 
@@ -3675,6 +3696,7 @@ impl State {
             Now::Broken { .. } => State::Broken,
             Now::Merged { .. } => State::Merged,
             Now::Cancelled { .. } => State::Cancelled,
+            Now::Completed { .. } => State::Completed,
         }
     }
 }
@@ -4441,7 +4463,11 @@ impl Now {
             | Now::OutOfScope { at, .. }
             | Now::Waits { at, .. }
             | Now::Stalled { at, .. } => Some(at.as_str()),
-            Now::Fault { .. } | Now::Broken { .. } | Now::Merged { .. } | Now::Cancelled { .. } => None,
+            Now::Fault { .. }
+            | Now::Broken { .. }
+            | Now::Merged { .. }
+            | Now::Cancelled { .. }
+            | Now::Completed { .. } => None,
         }
     }
 
@@ -4592,6 +4618,7 @@ impl Now {
                 match end {
                     End::Merged | End::MergedOutside => Now::Merged { time },
                     End::Cancelled => Now::Cancelled { time },
+                    End::Completed => Now::Completed { time },
                 }
             }
             Decision::Busy { cell, run } => {
@@ -7189,7 +7216,10 @@ fn run_of(kept: Kept<'_>, started: &decide::Started, of: OfRun<'_>) -> Result<Ru
         (None, Some(abandoned)) => Some(RunEnd::Abandoned {
             at: abandoned.at.0,
             time: time(work, abandoned.at)?,
-            why: (abandoned.guarded).then(|| kept.flow.waits.abandoned.guarded.clone()),
+            why: abandoned
+                .why
+                .clone()
+                .or_else(|| (abandoned.guarded).then(|| kept.flow.waits.abandoned.guarded.clone())),
         }),
         (None, None) => None,
     };
@@ -7556,22 +7586,28 @@ pub(crate) mod tests {
     }
 
     // A run the walk abandoned for the run guard says why on its page, in the words of the flow, and the work's spend over
-    // the last 24 hours counts it with its last round and its cell; a run abandoned for another reason says nothing more
-    // and is not counted. Fails where the page or the summary loses why a run was abandoned, or says it of another run.
+    // the last 24 hours counts it with its last round and its cell. A discarded act result shows its saved explanation
+    // without counting toward the guard. Other abandoned runs say nothing more.
     #[test]
     fn a_run_abandoned_for_the_guard_says_why_and_is_counted_over_the_last_24_hours() {
         let (flow, grown) = grown(2);
-        let abandoned = |guarded: bool| {
+        let abandoned = |guarded: bool, why: Option<&str>| {
             let mut work = grown.clone();
             let run = work.records.started.last().expect("a run").run;
             let at = work.tick();
-            work.records.push_abandoned(decide::Abandoned { run, at, guarded });
+            work.records.push_abandoned(decide::Abandoned {
+                run,
+                at,
+                guarded,
+                why: why.map(str::to_string),
+            });
             (run, work)
         };
         let why = flow.waits.abandoned.guarded.clone();
         assert!(!why.is_empty(), "the flow's words say why");
-        for guarded in [true, false] {
-            let (run, work) = abandoned(guarded);
+        let saved = "An earlier flow recorded that main changed.";
+        for (guarded, recorded) in [(true, None), (false, None), (false, Some(saved))] {
+            let (run, work) = abandoned(guarded, recorded);
             let stored = Stored::new(&flow.name);
             let on = driver::On::installed_flow(&flow);
             let kept = stored.kept(&flow, &on, &work);
@@ -7581,7 +7617,7 @@ pub(crate) mod tests {
             let Some(RunEnd::Abandoned { time, why: said, .. }) = &shown.end else {
                 panic!("the run is abandoned: {:?}", shown.end);
             };
-            assert_eq!(said.as_deref(), guarded.then_some(why.as_str()));
+            assert_eq!(said.as_deref(), recorded.or(guarded.then_some(why.as_str())));
             let now = Time(time + 60_000);
             let lately = Lately::of(&tally.lately(now, Time(0), None), kept, &tally);
             let counted = guarded.then(|| GuardedLately {

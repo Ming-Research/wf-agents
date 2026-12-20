@@ -32,6 +32,7 @@ fn engineer() -> Compiled {
     let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     let has = flow::Has {
         sources: names(&[
+            "completion_hold",
             "answer",
             "asked",
             "dependencies",
@@ -49,7 +50,16 @@ fn engineer() -> Compiled {
             "conversation",
             "words",
         ]),
-        acts: names(&["start", "check", "mergeable", "landable", "merge"]),
+        acts: names(&[
+            "start",
+            "check",
+            "mergeable",
+            "landable",
+            "merge",
+            "prepare_completion",
+            "check_completion",
+            "complete_unchanged",
+        ]),
         tools: names(&["fork", "query", "run_tests", "version", "conversation"]),
         ..Default::default()
     };
@@ -410,7 +420,7 @@ fn an_unscripted_trial_whose_review_must_write_its_opinions_reaches_the_merge() 
         matters: true,
         value: value.map(str::to_string),
     };
-    // The plan waits for the items its item depends on, and runs once they have merged.
+    // The plan waits for the items its item depends on, and runs once they have ended.
     take(&mut work, wrote("request", Outsider::Person, None));
     let mut effects = take(&mut work, wrote("dependencies", Outsider::Outside, Some("merged")));
     for _ in 0..20 {

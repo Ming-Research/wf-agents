@@ -21,7 +21,7 @@ use super::single::{W, wrote};
 /// What each judge the work's head runs dealt with last of it, as the check holds the head to them, by the judge.
 fn seen(w: &W) -> Vec<(String, Option<String>)> {
     let head = BlockId::from("head");
-    let judges = decide::judges(&w.flow.flow, &w.work.records, &CellId::from("M1"), &head);
+    let judges = decide::judges(&w.flow.flow, &w.work.records, &CellId::from("M3"), &head);
     (judges.into_iter())
         .map(|judge| {
             let said = judge
@@ -39,18 +39,19 @@ fn all_saw(head: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// What a return that deals with the check and leaves new nothing that runs it is sent back for: the check runs again on
-/// the work's head, main, the questions' standing, the look at whether its commit lands and the list of its lot.
+/// What the check before the merge runs on, and so what a return that deals with `check` of a work that merges must
+/// leave new: the work's head, main, the questions' standing, the look at whether its commit lands, the list of its lot
+/// and the work's result. The cells of a completion without changes also write `check`, but the work does not reach
+/// them.
+fn check_runs_on() -> Vec<&'static str> {
+    vec!["head", "main", "asked", "not_landed", "lot", "work_result"]
+}
+
+/// What a return that deals with the check and leaves new nothing that runs it is sent back for ([`check_runs_on`]).
 fn unanswered_check() -> Unmet {
     Unmet::Unanswered {
         block: "check".into(),
-        runs: vec![
-            "head".into(),
-            "main".into(),
-            "asked".into(),
-            "not_landed".into(),
-            "lot".into(),
-        ],
+        runs: check_runs_on().into_iter().map(BlockId::from).collect(),
     }
 }
 
@@ -75,16 +76,16 @@ fn reviewed_at_c1() -> W {
 #[test]
 fn a_fix_run_by_a_red_check_reaches_the_review_and_the_check_through_the_head() {
     let mut w = reviewed_at_c1();
-    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
     w.commits("I1", &[], &[("head", "c2")]);
     assert_eq!(w.round().1, "T1", "the reviews run before the check");
     assert_eq!(seen(&w), all_saw("c1"));
     w.reviews_pass();
     assert_eq!(seen(&w), all_saw("c2"));
-    assert_eq!(w.round().1, "M1", "the check runs on the head the reviews saw");
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!(w.round().1, "M3", "the check runs on the head the reviews saw");
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -93,7 +94,7 @@ fn a_fix_run_by_a_red_check_reaches_the_review_and_the_check_through_the_head() 
 #[test]
 fn a_return_that_answers_the_check_with_nothing_new_is_sent_back() {
     let mut w = reviewed_at_c1();
-    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
     let (run, cell) = w.round();
     assert_eq!(cell, "I1");
     assert_eq!(w.told(run, "I1"), ["check"]);
@@ -103,6 +104,31 @@ fn a_return_that_answers_the_check_with_nothing_new_is_sent_back() {
     assert_eq!(w.round().1, "T1", "the fix runs the review");
 }
 
+// The evidence runs only the cells of a completion without changes, which a work that merges never reaches: a return
+// that deals with the check and hands in the evidence alone leaves nothing to run the check again, and is sent back.
+#[test]
+fn a_return_that_answers_the_check_of_a_merge_with_the_evidence_alone_is_sent_back() {
+    let mut w = reviewed_at_c1();
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1");
+    let effects = w.returns("I1", &["check"], &[("evidence", None)]);
+    assert_eq!(sent_back(&effects, run), Some(vec![unanswered_check()]));
+}
+
+// Handing in that the work completes without changes answers the check of a merge: the result runs the preparing of the
+// completion, and is a block the check before the merge runs on as well.
+#[test]
+fn a_return_that_answers_the_check_of_a_merge_by_choosing_the_completion_is_taken() {
+    let mut w = reviewed_at_c1();
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
+    let (run, cell) = w.round();
+    assert_eq!(cell, "I1");
+    let effects = w.returns("I1", &["check"], &[("work_result", Some("no_change"))]);
+    assert_eq!(sent_back(&effects, run), None);
+    assert_eq!(w.round().1, "I3", "the completion is prepared");
+}
+
 // While another cell waits for the results of calls, the carrier reads none of the branch, and what the return commits is
 // seen and not read: it answers the check, which runs again once the waiting cell's run hands the branch in, and the
 // work's head is written by that run and not by this one (W397: the same return was sent back as nothing committed three
@@ -110,7 +136,7 @@ fn a_return_that_answers_the_check_with_nothing_new_is_sent_back() {
 #[test]
 fn a_commit_seen_and_not_read_answers_the_check_and_leaves_the_head_to_the_run_that_hands_it_in() {
     let mut w = reviewed_at_c1();
-    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
     let (run, cell) = w.round();
     assert_eq!(cell, "I1");
     let heads = |w: &W| {
@@ -144,7 +170,7 @@ fn a_commit_seen_and_not_read_answers_the_check_and_leaves_the_head_to_the_run_t
 #[test]
 fn the_look_at_a_held_branch_is_for_what_the_act_reads_where_the_return_deals_with_its_finding() {
     let mut w = reviewed_at_c1();
-    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
     let (run, cell) = w.round();
     assert_eq!(cell, "I1");
     let named = |names: &[&str]| -> Vec<BlockId> {
@@ -153,7 +179,7 @@ fn the_look_at_a_held_branch_is_for_what_the_act_reads_where_the_return_deals_wi
     };
     assert_eq!(
         named(&["check"]),
-        ["head", "main", "asked", "not_landed", "lot"].map(BlockId::from)
+        check_runs_on().into_iter().map(BlockId::from).collect::<Vec<_>>()
     );
     assert_eq!(named(&["check", "check"]), named(&["check"]), "each block once");
     assert_eq!(named(&["review"]), Vec::<BlockId>::new());
@@ -161,7 +187,7 @@ fn the_look_at_a_held_branch_is_for_what_the_act_reads_where_the_return_deals_wi
 }
 
 /// What the engine sent a return of the run back for, as these effects say, where it sent one back.
-fn sent_back(effects: &[Effect], run: decide::RunId) -> Option<Vec<Unmet>> {
+pub(super) fn sent_back(effects: &[Effect], run: decide::RunId) -> Option<Vec<Unmet>> {
     (effects.iter()).find_map(|e| match e {
         Effect::Round {
             run: r,
@@ -186,7 +212,7 @@ fn a_return_that_answers_the_check_with_nothing_new_is_sent_back_though_a_questi
     );
     w.reviews_pass();
     answers(&mut w, "naming", 1);
-    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
     let (run, cell) = w.round();
     assert_eq!(cell, "I1");
     assert_eq!(w.told(run, "I1"), ["check"]);
@@ -200,15 +226,15 @@ fn a_return_that_answers_the_check_with_nothing_new_is_sent_back_though_a_questi
 /// waits for the owner to let the work on.
 fn checked_under_a_pause() -> W {
     let mut w = reviewed_at_c1();
-    assert_eq!(w.round().1, "M1");
+    assert_eq!(w.round().1, "M3");
     w.on(Event::Paused {
         by: Pauser::Engine,
         why: None,
         waits_for: Vec::new(),
         batch: None,
     });
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    assert_eq!(w.decision(), Decision::Paused { cell: "M2".into() });
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    assert_eq!(w.decision(), Decision::Paused { cell: "M4".into() });
     w
 }
 
@@ -233,10 +259,10 @@ fn the_owners_no_on_any_verdict_after_the_check_passed_holds_the_merge_until_the
             "{verdict}: {:?}",
             w.decision()
         );
-        assert_eq!(runs(&w, "M3"), 0, "{verdict}: the merge began over the owner's no");
+        assert_eq!(runs(&w, "M5"), 0, "{verdict}: the merge began over the owner's no");
         w.on(wrote(verdict, Outsider::Person, Some("yes")));
-        w.hands_in("M2", &[], Vec::new());
-        w.hands_in("M3", &[("merged", None)], Vec::new());
+        w.hands_in("M4", &[], Vec::new());
+        w.hands_in("M5", &[("merged", None)], Vec::new());
         assert_eq!(w.decision(), Decision::Ended(End::Merged), "{verdict}");
     }
 }
@@ -254,7 +280,7 @@ fn what_is_new_after_the_check_passed_runs_before_the_merge_and_a_review_s_no_th
     w.hands_in("R1", &[("deep_needed", Some("no")), ("plan_agent", None)], Vec::new());
     w.hands_in("P1", &[("plan_ok", Some("no")), ("plan_review", None)], Vec::new());
     assert_eq!(w.round().1, "R1", "the review's point goes to the research");
-    assert_eq!(runs(&w, "M3"), 0, "the merge began over the review's no");
+    assert_eq!(runs(&w, "M5"), 0, "the merge began over the review's no");
 }
 
 // The merge reads the work's head as it begins: a head moved since the check passed, by a commit no round made, fails the
@@ -262,10 +288,10 @@ fn what_is_new_after_the_check_passed_runs_before_the_merge_and_a_review_s_no_th
 #[test]
 fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_reviews_and_the_check_see_it_first() {
     let mut w = reviewed_at_c1();
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
     let (merge, cell) = w.round();
-    assert_eq!(cell, "M3");
+    assert_eq!(cell, "M5");
     w.on(Event::Wrote {
         block: "head".into(),
         by: Outsider::Outside,
@@ -285,7 +311,7 @@ fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_review
     assert_eq!(w.round().1, "T1", "the reviews run on the moved head before the merge");
     w.reviews_pass();
     assert_eq!(seen(&w), all_saw("c2"));
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
     let wait = (pending(&w.flow, &w.work).into_iter())
         .find_map(|effect| match effect {
             Effect::Halt {
@@ -301,8 +327,8 @@ fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_review
         result: "waited".to_string(),
     });
     let (again, cell) = w.round();
-    assert_eq!((again, cell.as_str()), (merge, "M3"), "the merge's run is taken again");
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!((again, cell.as_str()), (merge, "M5"), "the merge's run is taken again");
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -334,12 +360,12 @@ fn the_owners_yes_over_a_review_s_no_lets_the_work_merge_and_the_point_ruled_on_
     w.on(Event::Resumed);
     assert_eq!(
         w.round().1,
-        "M1",
+        "M3",
         "the point the owner ruled on went back to the implementation"
     );
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
     assert_eq!(runs(&w, "I1"), 1);
 }
@@ -389,12 +415,12 @@ fn the_testing_the_test_review_asks_for_runs_and_its_no_holds_nothing_once_the_t
     assert!(!decide::applies(&w.flow.flow, &w.work.records, &CellId::from("T4")));
     assert_eq!(
         w.round().1,
-        "M1",
+        "M3",
         "the no of the testing, which no longer applies, held the check"
     );
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
     assert_eq!(runs(&w, "T4"), 1);
 }
@@ -433,7 +459,7 @@ fn the_implementation_woken_by_the_testing_s_no_is_sent_back_until_it_answers_in
     w.hands_in("T3", &[("design_ok", Some("yes"))], Vec::new());
     assert_eq!(w.round().1, "T4", "the answer runs the testing again");
     w.hands_in("T4", &[("testing_ok", Some("yes"))], Vec::new());
-    assert_eq!(w.round().1, "M1", "the testing's yes lets the check run");
+    assert_eq!(w.round().1, "M3", "the testing's yes lets the check run");
     assert_eq!(runs(&w, "T4"), 2);
 }
 
@@ -464,10 +490,10 @@ fn the_owners_yes_over_the_testing_s_no_runs_neither_the_implementation_nor_the_
     w.hands_in("T4", &[("testing", None), ("testing_ok", Some("no"))], Vec::new());
     w.on(wrote("testing_ok", Outsider::Person, Some("yes")));
     w.on(Event::Resumed);
-    assert_eq!(w.round().1, "M1", "the points the owner ruled on went to no one");
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!(w.round().1, "M3", "the points the owner ruled on went to no one");
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
     assert_eq!(runs(&w, "I1"), 1);
     assert_eq!(runs(&w, "T4"), 1);
@@ -479,7 +505,7 @@ fn the_owners_yes_over_the_testing_s_no_runs_neither_the_implementation_nor_the_
 fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_the_check_again() {
     let mut w = reviewed_at_c1();
     let (run, cell) = w.round();
-    assert_eq!(cell, "M1");
+    assert_eq!(cell, "M3");
     w.on(Event::WroteForRound {
         run,
         block: "head".into(),
@@ -517,10 +543,10 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
         result: "waited".to_string(),
     });
     let (again, cell) = w.round();
-    assert_eq!((again, cell.as_str()), (run, "M1"), "the check's run is taken again");
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!((again, cell.as_str()), (run, "M3"), "the check's run is taken again");
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -608,7 +634,7 @@ fn an_early_protected_question_answered_as_it_recommends_stops_nothing_and_taken
             assert!(told.is_none(), "the option it recommends tells no round: {effects:?}");
             assert_eq!(w.round(), (review, "T1".to_string()), "the review goes on");
             w.reviews_pass();
-            assert_eq!(w.round().1, "M1", "the check follows the reviews");
+            assert_eq!(w.round().1, "M3", "the check follows the reviews");
             assert_eq!(
                 (runs(&w, "I1"), runs(&w, "T1")),
                 (implementing, 1),
@@ -644,7 +670,7 @@ fn the_check_waits_for_the_answer_to_an_early_protected_question() {
     let Decision::Wait { at, on } = w.decision() else {
         panic!("the work does not wait: {:?}", w.decision());
     };
-    assert_eq!(at.as_str(), "M1");
+    assert_eq!(at.as_str(), "M3");
     let unanswered = decide::Condition::Is {
         block: "asked".into(),
         value: "answered".into(),
@@ -661,7 +687,7 @@ fn the_check_waits_for_the_answer_to_an_early_protected_question() {
         option: words.merges,
         why: None,
     });
-    assert_eq!(w.round().1, "M1", "the answer runs the check");
+    assert_eq!(w.round().1, "M3", "the answer runs the check");
     assert_eq!(runs(&w, "I1"), implementing, "the implementation does not run again");
 }
 
@@ -713,7 +739,7 @@ fn the_check_waits_for_the_reviews_yes_whatever_main_does() {
         // Main moves, as the watch writes it: the check does not run.
         assert_eq!(w.on(wrote("main", Outsider::Outside, None)), vec![]);
         assert!(
-            !(w.work.records.started.iter()).any(|s| s.cell.as_str() == "M1"),
+            !(w.work.records.started.iter()).any(|s| s.cell.as_str() == "M3"),
             "the check ran before the review said yes"
         );
     }
@@ -725,7 +751,7 @@ fn the_owners_answer_alone_to_the_checks_question_leads_to_the_merge() {
     // The check finds a change to a protected file the owner has not let merge, and asks the owner, in the questions of
     // the implementation, which the flow names for what the engine asks: the work waits there for the answer, the
     // implementation entered for nothing else meanwhile.
-    w.hands_in("M1", &[("checked", Some("no")), ("check", None)], vec![protected(true)]);
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], vec![protected(true)]);
     let Decision::Wait { at, on } = w.decision() else {
         panic!("the work does not wait for the answer: {:?}", w.decision());
     };
@@ -745,9 +771,9 @@ fn the_owners_answer_alone_to_the_checks_question_leads_to_the_merge() {
     });
     w.hands_in("I1", &[], Vec::new());
     // The answer runs the check again by itself, which passes now, and the merge follows.
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -784,7 +810,7 @@ fn hold_question() -> (String, Question) {
 fn a_hold_before_the_merge_waits_for_the_owner_and_the_answer_alone_leads_to_the_merge() {
     let (name, question) = hold_question();
     let mut w = W::reviewed();
-    w.hands_in("M1", &[], vec![question]);
+    w.hands_in("M3", &[], vec![question]);
     let Decision::Wait { at, on } = w.decision() else {
         panic!("the work does not wait for the answer: {:?}", w.decision());
     };
@@ -794,7 +820,7 @@ fn a_hold_before_the_merge_waits_for_the_owner_and_the_answer_alone_leads_to_the
         "{on:?}"
     );
     assert_eq!(
-        runs(&w, "M1"),
+        runs(&w, "M3"),
         1,
         "the check does not run again while the question waits"
     );
@@ -815,10 +841,10 @@ fn a_hold_before_the_merge_waits_for_the_owner_and_the_answer_alone_leads_to_the
         implementing + 1,
         "one round of it, for the answer alone"
     );
-    assert_eq!(w.round().1, "M1", "the answer runs the check");
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!(w.round().1, "M3", "the answer runs the check");
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -831,14 +857,14 @@ fn a_hold_before_the_merge_waits_for_the_owner_and_the_answer_alone_leads_to_the
 fn main_moving_while_the_hold_before_the_merge_waits_does_not_run_the_check_before_the_answer() {
     let (name, question) = hold_question();
     let mut w = W::reviewed();
-    w.hands_in("M1", &[], vec![question]);
+    w.hands_in("M3", &[], vec![question]);
     w.on(wrote("main", Outsider::Outside, None));
     w.looks();
     let Decision::Wait { at, .. } = w.decision() else {
         panic!("the work does not wait for the answer: {:?}", w.decision());
     };
     assert_eq!(at.as_str(), "I1");
-    assert_eq!(runs(&w, "M1"), 1, "the check ran while the hold waited");
+    assert_eq!(runs(&w, "M3"), 1, "the check ran while the hold waited");
     let version = version(&w, &name);
     w.on(Event::Answer {
         question: name,
@@ -848,10 +874,10 @@ fn main_moving_while_the_hold_before_the_merge_waits_does_not_run_the_check_befo
     });
     w.hands_in("I1", &[], Vec::new());
     w.looks();
-    assert_eq!(w.round().1, "M1", "the answer runs the check");
-    w.hands_in("M1", &[("checked", Some("yes"))], Vec::new());
-    w.hands_in("M2", &[], Vec::new());
-    w.hands_in("M3", &[("merged", None)], Vec::new());
+    assert_eq!(w.round().1, "M3", "the answer runs the check");
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
@@ -862,12 +888,12 @@ fn main_moving_while_the_hold_before_the_merge_waits_does_not_run_the_check_befo
 fn cancelling_a_work_that_waits_at_the_hold_before_its_merge_ends_it_with_nothing_merged() {
     let (_, question) = hold_question();
     let mut w = W::reviewed();
-    w.hands_in("M1", &[], vec![question]);
+    w.hands_in("M3", &[], vec![question]);
     w.on(Event::Cancelled { why: None });
     assert_eq!(w.decision(), Decision::Ended(End::Cancelled));
-    assert_eq!(runs(&w, "M1"), 1);
-    assert_eq!(runs(&w, "M2"), 0, "the merge request was made for a cancelled work");
-    assert_eq!(runs(&w, "M3"), 0, "a cancelled work merged");
+    assert_eq!(runs(&w, "M3"), 1);
+    assert_eq!(runs(&w, "M4"), 0, "the merge request was made for a cancelled work");
+    assert_eq!(runs(&w, "M5"), 0, "a cancelled work merged");
 }
 
 /// The work from its start to a check held for main: what fails also fails on main, so the work waits for main with the
@@ -875,7 +901,7 @@ fn cancelling_a_work_that_waits_at_the_hold_before_its_merge_ends_it_with_nothin
 fn held_for_main() -> W {
     let mut w = W::reviewed();
     let (run, cell) = w.round();
-    assert_eq!(cell, "M1");
+    assert_eq!(cell, "M3");
     let held = engine::Handed {
         block: "checked".into(),
         content: "It did not pass, and what fails also fails on main.".to_string(),
@@ -899,7 +925,7 @@ fn held_for_main() -> W {
     assert_eq!(
         w.decision(),
         Decision::Wait {
-            at: "M2".into(),
+            at: "M4".into(),
             on: vec![outside]
         }
     );
@@ -915,7 +941,7 @@ fn a_check_held_for_main_has_the_work_wait_for_main_until_main_moves() {
     w.on(wrote("main", Outsider::Outside, None));
     assert_eq!(w.round().1, "I2", "the look at whether the work merges comes first");
     w.hands_in("I2", &[], Vec::new());
-    assert_eq!(w.round().1, "M1");
+    assert_eq!(w.round().1, "M3");
 }
 
 // A work that waits for the check, here held for main, learns that main moved into a conflict with it before the check
@@ -932,7 +958,7 @@ fn main_moving_into_a_conflict_sends_a_work_waiting_for_main_back_to_the_impleme
     assert_eq!(cell, "I1", "the conflict goes to the implementation, not to the check");
     assert_eq!(w.told(run, "I1"), ["mergeable_found"]);
     assert_eq!(
-        runs(&w, "M1"),
+        runs(&w, "M3"),
         1,
         "the check does not run on a branch that does not merge"
     );
@@ -962,7 +988,7 @@ fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_a
     w.hands_in("I1", &[("code", None), ("title", None), ("evidence", None)], Vec::new());
     w.reviews_pass();
     let waits_for_the_turn = Decision::Wait {
-        at: "M1".into(),
+        at: "M3".into(),
         on: vec![Waited::Turn(theirs)],
     };
     assert_eq!(
@@ -970,7 +996,7 @@ fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_a
         waits_for_the_turn,
         "the check waits for the turn it does not have"
     );
-    assert_eq!(runs(&w, "M1"), 0);
+    assert_eq!(runs(&w, "M3"), 0);
     w.finds_nothing = false;
     w.on(wrote("main", Outsider::Outside, None));
     assert_eq!(
@@ -991,7 +1017,7 @@ fn main_moving_into_a_conflict_is_looked_at_while_the_check_waits_for_the_turn_a
         waits_for_the_turn,
         "the work still waits for the turn, which it never had"
     );
-    assert_eq!(runs(&w, "M1"), 0, "the check has not begun");
+    assert_eq!(runs(&w, "M3"), 0, "the check has not begun");
 }
 
 // The look is for the implementation's change: it runs once the plan passed its reviews, not before, whatever main does.

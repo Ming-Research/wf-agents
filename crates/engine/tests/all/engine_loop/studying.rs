@@ -48,7 +48,7 @@ fn studying() -> (W, RunId) {
     };
     w.on(wrote("background", Outsider::Person, true, None));
     w.on(wrote("start", Outsider::Outside, true, None));
-    let effects = w.on(wrote("dependencies", Outsider::Outside, true, Some("merged")));
+    let effects = w.on(wrote("dependencies", Outsider::Outside, true, Some("ready")));
     let (start, cell, ..) = round(&effects);
     assert_eq!(cell, "S1");
     let effects = w.returns(start, hands_in(&[("place", None)]));

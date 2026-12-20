@@ -9,10 +9,11 @@
 //!
 //! What happens to one work reaches another only as a write of a block of the other. The driver is itself what writes
 //! one such block: the block of a flow whose source is [`DEPENDENCIES`] says whether the work still waits for the
-//! items its item depends on: it waits for each until it has merged or was cancelled, a dependency on a cancelled item
-//! holding as one on a merged item does. The driver writes it as the item is added, whenever one of those items merges,
-//! is cancelled or is reopened, and, on opening, wherever the block and what it stands for have come apart; it writes
-//! no block of a work that has ended. A work whose flow has no such block waits for no item.
+//! items its item depends on: it waits for each until its work has ended, whether merged, completed without changes or
+//! cancelled, a dependency on a cancelled item holding as one on a merged item does. The driver writes it as the item
+//! is added, whenever one of those items ends or is reopened, and, on opening, wherever the block and what it stands
+//! for have come apart; it writes no block of a work that has ended. A work whose flow has no such block waits for no
+//! item.
 //!
 //! Whoever plans the work changes items after they were added, several at once all or none, each change saying why:
 //! an item's title, level, tags and what it depends on, until its work ends; its cancel; and the reopening of a
@@ -213,15 +214,17 @@ pub use sessions::{Policy, SESSION, SESSION_WORDS, Warm};
 pub use store::Detour;
 pub use usage::{LOOK_AFTER_MS, Limited, ProgramRead, Said, Usage, Usages, Window};
 
-/// The source of the blocks the driver writes: whether the items the work's item depends on have merged or were
-/// cancelled. Such a block is a choice of [`WAITING`] and [`MERGED`].
+/// The source of the blocks the driver writes: whether the items the work's item depends on have ended. Such a
+/// block is a choice of [`WAITING`] and [`READY`], or, in a flow written before a work could complete without changes,
+/// of [`WAITING`] and [`MERGED`].
 pub const DEPENDENCIES: &str = "dependencies";
-/// The value of a [`DEPENDENCIES`] block while an item the work's item depends on has neither merged nor been
-/// cancelled.
+/// The value of a [`DEPENDENCIES`] block while an item the work's item depends on has not ended.
 pub const WAITING: &str = "waiting";
-/// The value of a [`DEPENDENCIES`] block once every item the work's item depends on has merged or was cancelled, or it
-/// depends on none.
+/// The value of a [`DEPENDENCIES`] block, in a flow written before a work could complete without changes, once every
+/// item the work's item depends on has ended, or it depends on none.
 pub const MERGED: &str = "merged";
+/// The dependency block's affirmative value when every dependency has ended.
+pub const READY: &str = "ready";
 
 /// The source of the block the driver writes of whether the work's item runs: [`RUNNING_NOW`] while it is in the
 /// running scope and not on hold, [`ON_HOLD`] while it is on hold, [`OUT`] while it is outside the scope
@@ -286,7 +289,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
     let sources: [(&str, Vec<String>); 18] = [
-        (DEPENDENCIES, keys(&[MERGED, WAITING, BETWEEN])),
+        (DEPENDENCIES, keys(&[WAITING, BETWEEN])),
         (RUNNING, keys(&[RUNNING_NOW, ON_HOLD, OUT])),
         (START, keys(&[TEXT])),
         (MAIN, keys(&[TEXT])),
@@ -418,6 +421,10 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
             &waits.refused_why.has_ended_cancelled,
         ),
         ("refused_why.has_ended_merged", &waits.refused_why.has_ended_merged),
+        (
+            "refused_why.has_ended_completed",
+            &waits.refused_why.has_ended_completed,
+        ),
         ("refused_why.no_such_question", &waits.refused_why.no_such_question),
         ("refused_why.not_the_latest", &waits.refused_why.not_the_latest),
         (
@@ -1528,6 +1535,16 @@ impl<'a> Kept<'a> {
         versions::WasOn::of(self.work, self.on.outline(), self.passed)
     }
 
+    /// The saved proof of the finish that completed this work, as its historical flow names it.
+    pub fn completion_proof(&self) -> Option<(BlockId, Seq)> {
+        let records = &self.work.records;
+        let end = decide::ended_at(End::Completed, records)?;
+        let finish = records.finished.last().filter(|finish| finish.at == end)?;
+        let started = records.started_of(finish.run)?;
+        let proof = self.was_on().completion_proof(&started.cell, finish.at)?;
+        (finish.writes.iter().any(|write| write.block == proof)).then_some((proof, finish.at))
+    }
+
     /// What the work does next as its version reads it: what the flow installed decides, for a work on it; how it ended,
     /// for one that ended on another version or on none kept.
     pub fn decision(&self) -> Decision {
@@ -1604,7 +1621,7 @@ pub enum Fault {
     /// Two of the flows the driver was given have this name.
     FlowTwice(String),
     /// The block of the flow that names [`DEPENDENCIES`] as its source is not what the driver writes: a choice that
-    /// has the values [`WAITING`] and [`MERGED`], which no cell writes.
+    /// has the values [`WAITING`] and [`READY`] or [`MERGED`], which no cell writes.
     NotDependencies { flow: String, block: BlockId },
     /// More than one block of the flow names [`DEPENDENCIES`] as its source: the driver writes one.
     DependenciesTwice { flow: String },
@@ -1810,7 +1827,10 @@ impl Driver {
                 // default: a missing dependencies value list is refused as NotDependencies, and a work with no version
                 // kept has no table to check, so it is skipped.
                 let values = declared.values.as_deref().unwrap_or_default();
-                let both = values.iter().any(|v| v == WAITING) && values.iter().any(|v| v == MERGED);
+                let both = values.iter().any(|v| v == WAITING)
+                    && values
+                        .iter()
+                        .any(|v| (v == READY || v == MERGED) && declared.writes.get(v).is_some());
                 if !both || !declared.writers.cells.is_empty() {
                     return Err(Fault::NotDependencies {
                         flow: flow.name.clone(),
@@ -3773,7 +3793,7 @@ impl Driver {
         if was != Standing::Going || !matches!(held.standing, Standing::Ended(_)) {
             return self.filled_after(now, todos);
         }
-        // The item has merged or was cancelled: that is written to each work whose item depends on it. What happened
+        // The item has ended: that is written to each work whose item depends on it. What happened
         // is kept by now, whatever becomes of what follows from it.
         let mut wanted: BTreeMap<WorkNumber, Event> = (self.works.iter())
             .filter(|(_, held)| held.standing == Standing::Going && held.item.depends_on.contains(&item))
@@ -7573,8 +7593,8 @@ impl Driver {
         self.works.changed.get_mut().clear();
     }
 
-    /// The items the work's item depends on that its work waits for, those whose works have neither merged nor been
-    /// cancelled, in the order the item names them, as the block of [`DEPENDENCIES`] says they are waited for; none
+    /// The items the work's item depends on that its work waits for, those whose works have not
+    /// ended, in the order the item names them, as the block of [`DEPENDENCIES`] says they are waited for; none
     /// where there is no such work.
     pub fn items_waited_for(&self, number: WorkNumber) -> Vec<ItemNumber> {
         let Some(held) = self.works.get(&number) else {
@@ -7583,7 +7603,7 @@ impl Driver {
         self.waited_for(&held.item.depends_on)
     }
 
-    /// Of these items, each whose work has not ended, merged or cancelled: the one reading of what a block of
+    /// Of these items, each whose work has not ended: the one reading of what a block of
     /// [`DEPENDENCIES`] waits for, which writes the block and says which items a work waits for. An item with no work
     /// yet goes on.
     fn waited_for(&self, depends_on: &[ItemNumber]) -> Vec<ItemNumber> {
@@ -8151,10 +8171,20 @@ impl Driver {
     }
 
     /// The write of the flow's [`DEPENDENCIES`] block, for a work whose item depends on these items, that makes it
-    /// say whether they have all merged or were cancelled, and which it waits for, in the words its definition gives
+    /// say whether they have all ended, and which it waits for, in the words its definition gives
     /// (`writes`); none where the flow has no such block, or the block says so already.
     fn block(&self, flow: &Compiled, depends_on: &[ItemNumber], work: &Work) -> Option<Event> {
-        block_waiting(flow, &self.waited_for(depends_on), work)
+        let completed: Vec<_> = depends_on
+            .iter()
+            .copied()
+            .filter(|item| {
+                self.of_item
+                    .get(item)
+                    .and_then(|number| self.works.get(number))
+                    .is_some_and(|held| held.standing == Standing::Ended(End::Completed))
+            })
+            .collect();
+        block_waiting_for(flow, &self.waited_for(depends_on), &completed, work)
     }
 }
 
@@ -8174,21 +8204,59 @@ fn goes_on_begun(held: &Held) -> bool {
         && !running::waits_for_items(&held.flow, &held.work)
 }
 
+fn completion_hold_input(flow: &Compiled, work: &Work, item: &Item) -> Option<Event> {
+    let (block, _) = flow
+        .blocks
+        .iter()
+        .find(|(_, declared)| declared.writers.outside.as_deref() == Some(flow::COMPLETION_HOLD))?;
+    let change = item
+        .changes()
+        .iter()
+        .rposition(|change| matches!(change.what, ItemChange::HoldsBeforeMerge(_)))?;
+    let content = change.to_string();
+    let latest = decide::latest_version(&work.records, block, None);
+    if latest
+        .and_then(|at| work.contents.get(&(block.clone(), at)))
+        .is_some_and(|said| **said == content)
+    {
+        return None;
+    }
+    Some(Event::Wrote {
+        block: block.clone(),
+        by: Outsider::Outside,
+        content,
+        matters: true,
+        value: None,
+    })
+}
+
 /// The write of the flow's [`DEPENDENCIES`] block, for a work that waits for these items, that makes it say whether it
 /// waits for any and for which ([`Driver::block`]), in the words its definition gives; none where the flow has no such
 /// block, or the block says so already.
-fn block_waiting(flow: &Compiled, waited: &[ItemNumber], work: &Work) -> Option<Event> {
+fn block_waiting_for(flow: &Compiled, waited: &[ItemNumber], completed: &[ItemNumber], work: &Work) -> Option<Event> {
     let (block, declared) = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(DEPENDENCIES))?;
     let says = |name: &str| declared.writes.must(name);
     let waited: Vec<String> = waited.iter().map(|on| on.to_string()).collect();
-    let (value, content) = if waited.is_empty() {
-        (MERGED, says(MERGED).to_string())
+    let (value, mut content) = if waited.is_empty() {
+        let ready = if declared.writes.get(READY).is_some() {
+            READY
+        } else {
+            MERGED
+        };
+        (ready, says(ready).to_string())
     } else {
         (
             WAITING,
             fill(says(WAITING), &[("items", &waited.join(says(engine::BETWEEN)))]),
         )
     };
+    if !completed.is_empty()
+        && let Some(words) = declared.writes.get("completed")
+    {
+        let items: Vec<_> = completed.iter().map(ToString::to_string).collect();
+        content.push('\n');
+        content.push_str(&fill(words, &[("items", &items.join(says(engine::BETWEEN)))]));
+    }
     let current = decide::latest_version(&work.records, block, None)
         .and_then(|at| decide::version_view(&work.records, block, at));
     let says = current.as_ref().map(|version| {
@@ -8753,7 +8821,18 @@ fn step_following(
         ));
         events
     };
-    let effects = match handle_then(&held.flow, &mut held.work, taken, event, room, gate, &mut then) {
+    let inputs = completion_hold_input(&held.flow, &held.work, item)
+        .into_iter()
+        .collect();
+    let effects = match engine::handle_with_inputs(
+        &held.flow,
+        &mut held.work,
+        taken,
+        (inputs, event),
+        room,
+        gate,
+        &mut then,
+    ) {
         Ok(effects) => effects,
         // The deciding code goes round without end on the work's records: what was done to the work for this is let
         // go, the work is held at fault as the store keeps it, nothing more is decided of it, and the rest go on.
@@ -10602,6 +10681,7 @@ mod tests {
             run: decide::RunId(1003),
             at,
             guarded: false,
+            why: None,
         });
         saved(&mut held, "the third run was abandoned");
         assert!(

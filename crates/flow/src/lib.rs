@@ -33,9 +33,9 @@ pub mod strict;
 pub mod system;
 
 pub use compile::{
-    ANSWER, Block, CONVERSATION, CardEntry, CardSection, CellSpec, Compiled, EveryAgent, Fault, FaultKind, GatherWait,
-    Given, HANDED_IN, Has, Limits, Line, QuestionWords, Readers, Reminder, Shape, TREE, Taken, WORDS, Watched, Writers,
-    compile,
+    ANSWER, Block, COMPLETION_HOLD, CONVERSATION, CardEntry, CardSection, CellSpec, Compiled, EveryAgent, Fault,
+    FaultKind, GatherWait, Given, HANDED_IN, Has, Limits, Line, QuestionWords, Readers, Reminder, Shape, TREE, Taken,
+    WORDS, Watched, Writers, compile,
 };
 pub use decide::{Test, TestKind};
 pub use outline::{Outline, Renumbering, reading};

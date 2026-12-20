@@ -23,7 +23,7 @@
 use crate::flow::{CellId, Flow};
 use crate::index::{Indexed, RunsRead};
 use crate::records::{Records, Seq};
-use crate::walk::{Decision, Waited, Walk, decide, decide_before, decide_on, ended, ended_in, read_then};
+use crate::walk::{Decision, Waited, Walk, decide, decide_before, decide_on, ended_in, ended_with, read_then};
 
 /// What the engine leaves room for, as the scheduler gives it to the walk of one work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,7 +210,7 @@ pub(crate) fn stays_before(flow: &Flow, records: &Records, before: Option<Seq>, 
 /// that went on in order and hold no fault: what holds and what wants have in common, and what only a hold reads.
 fn stays_on(flow: &Flow, walk: &Walk<'_>, stay: Stay) -> bool {
     let ix = walk.ix();
-    if ix.stopped().is_some() || ended_in(flow.ending(), ix).is_some() {
+    if ix.stopped().is_some() || ended_in(flow.ending(), flow.completing(), ix).is_some() {
         return false;
     }
     match ix.latest_round() {
@@ -258,7 +258,7 @@ fn stays_on(flow: &Flow, walk: &Walk<'_>, stay: Stay) -> bool {
 /// Whether the work's walk stands where a hold of the turn or a wait for it goes on ([`stays_before`]), on these records
 /// whole, which may not have gone on in order.
 fn stays_whole(flow: &Flow, records: &Records, stay: Stay) -> bool {
-    if records.stopped().is_some() || ended(flow.ending(), records).is_some() {
+    if records.stopped().is_some() || ended_with(flow.ending(), flow.completing(), records).is_some() {
         return false;
     }
     let latest = records.rounds.iter().max_by_key(|round| round.at);

@@ -18,6 +18,8 @@ pub enum Standing {
     Open,
     /// Its work merged, by the engine or outside it.
     Merged,
+    /// Its work completed without a merge.
+    Completed,
     /// Its item was cancelled.
     Cancelled,
 }
@@ -49,6 +51,7 @@ pub struct Node {
     pub children: Vec<Node>,
     /// The items it is the main dependent of that merged, and are not drawn, as nothing not ended stands under them.
     pub merged: Vec<u64>,
+    pub completed: Vec<u64>,
     /// The same, of those that were cancelled.
     pub cancelled: Vec<u64>,
 }
@@ -71,6 +74,7 @@ pub fn listed(driver: &Driver) -> Vec<Listed> {
             main_dependent: driver.main_dependent(kept.item.number).map(|main| main.0),
             standing: match kept.decision() {
                 Decision::Ended(End::Merged | End::MergedOutside) => Standing::Merged,
+                Decision::Ended(End::Completed) => Standing::Completed,
                 Decision::Ended(End::Cancelled) => Standing::Cancelled,
                 _ => Standing::Open,
             },
@@ -154,7 +158,7 @@ impl<'a> Trees<'a> {
         // default: an item no item stands under has none.
         let mut under = self.under.get(&item).cloned().unwrap_or_default();
         under.sort_unstable();
-        let (mut children, mut merged, mut cancelled) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut children, mut merged, mut completed, mut cancelled) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for child in under {
             if making.contains(&child) {
                 continue;
@@ -165,6 +169,7 @@ impl<'a> Trees<'a> {
             }
             match self.by.get(&child).map(|listed| listed.standing) {
                 Some(Standing::Merged) => merged.push(child),
+                Some(Standing::Completed) => completed.push(child),
                 Some(Standing::Cancelled) => cancelled.push(child),
                 Some(Standing::Open) | None => {}
             }
@@ -179,6 +184,7 @@ impl<'a> Trees<'a> {
                     pointer: true,
                     children: Vec::new(),
                     merged: Vec::new(),
+                    completed: Vec::new(),
                     cancelled: Vec::new(),
                 });
             }
@@ -195,6 +201,7 @@ impl<'a> Trees<'a> {
             pointer: false,
             children,
             merged,
+            completed,
             cancelled,
         }
     }

@@ -5,7 +5,7 @@
 use decide::Maker;
 use driver::attention::Heed;
 use driver::owner::{Ends, Waiting};
-use driver::{DEPENDENCIES, MERGED};
+use driver::{DEPENDENCIES, READY};
 use engine::Refused;
 use store::ItemChange;
 
@@ -82,7 +82,7 @@ fn a_step_ends_once_its_dependencies_have_merged_and_the_overseer_wrote_that_it_
     assert!(on.contains(&Waited::Precondition {
         on: decide::Condition::Is {
             block: DEPENDENCIES.into(),
-            value: MERGED.to_string()
+            value: READY.to_string()
         },
         by: vec![dependencies()],
     }));
@@ -107,7 +107,7 @@ fn a_step_ends_once_its_dependencies_have_merged_and_the_overseer_wrote_that_it_
         vec![Waited::Precondition {
             on: decide::Condition::Is {
                 block: DEPENDENCIES.into(),
-                value: MERGED.to_string()
+                value: READY.to_string()
             },
             by: vec![dependencies()],
         }]
@@ -310,7 +310,7 @@ fn a_person_writes_the_overseers_block_but_not_after_the_work_merged_nor_with_an
         "{why:?}"
     );
     let why = h.refused(|d, now| {
-        d.happened(now, w, wrote("dependencies", Outsider::Person, Some("merged")))
+        d.happened(now, w, wrote("dependencies", Outsider::Person, Some(READY)))
             .map(|_| ())
     });
     assert!(

@@ -64,6 +64,8 @@ pub struct Flow {
     /// The cells a finished run of which ends the work ([`Cell::ends`]), in the order of the walk; none where no cell
     /// ends it, and the work then never ends by a run.
     ending: Vec<CellId>,
+    /// The ending cells that record completion without a merge.
+    completing: Vec<CellId>,
     /// Each line input has one set of receivers. Only the selected one takes a prefix.
     receivers: BTreeMap<BlockId, Vec<CellId>>,
     /// These cells can finish a delivery but never open a line for new sends.
@@ -235,6 +237,7 @@ impl Flow {
             receivers: BTreeMap::new(),
             messages_only: Vec::new(),
             ending,
+            completing: Vec::new(),
         };
         for cell in &flow.cells {
             for name in cell.tests() {
@@ -372,6 +375,15 @@ impl Flow {
     /// ends it.
     pub fn ending(&self) -> &[CellId] {
         &self.ending
+    }
+
+    pub fn with_completing(mut self, cells: impl IntoIterator<Item = CellId>) -> Self {
+        self.completing = cells.into_iter().filter(|cell| self.ending.contains(cell)).collect();
+        self
+    }
+
+    pub fn completing(&self) -> &[CellId] {
+        &self.completing
     }
 
     /// Whether a work on the flow never ends by a run: no cell of it ends the work, as none of a project's architect's

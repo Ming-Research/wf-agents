@@ -120,6 +120,7 @@ fn now_clause(now: &Now, item: u64, fit: Fit, naming: Naming) -> String {
         ),
         Now::Broken { words } => format!("its state cannot be worked out: {}", fit.text(words)),
         Now::Merged { .. } => "merged".to_string(),
+        Now::Completed { .. } => "completed without changes".to_string(),
         Now::Cancelled { .. } => "cancelled".to_string(),
         Now::Round {
             cell,
@@ -348,7 +349,7 @@ fn waited(waited: &Waited, fit: Fit) -> String {
         Waited::Outside { source, cell, why } => {
             format!("the outside ({source}), before {cell} runs again: {}", fit.text(why))
         }
-        Waited::Items { items } => format!("the items it depends on to merge: {}", numbers(items)),
+        Waited::Items { items } => format!("the items it depends on to end: {}", numbers(items)),
         Waited::New { block, by } => {
             let by: Vec<String> = by.iter().map(maker).collect();
             format!("{}: a new version of {block}", by.join(" or "))
@@ -600,6 +601,14 @@ mod tests {
     use super::*;
     use crate::talk::fixtures::long_text;
 
+    #[test]
+    fn the_command_line_names_completion_without_changes() {
+        assert_eq!(
+            now(&Now::Completed { time: None }, 3, Fit::Whole),
+            "completed without changes",
+        );
+    }
+
     // The person's pause is said with who made it and its reason, and the engine's keeps its words. Fails where a
     // person's pause is said without who made it.
     #[test]
@@ -666,7 +675,7 @@ mod tests {
         assert_eq!(
             now(&held(true, 1, vec![Waited::Items { items: vec![5] }]), 3, fit),
             "on hold with #1 at plan, held by the owner since 1970-01-01 00:00 UTC: After the release.; and waits for \
-             the items it depends on to merge: #5"
+             the items it depends on to end: #5"
         );
         assert_eq!(
             now(&Now::OutOfScope { at: at(), ran: true }, 3, fit),
@@ -927,12 +936,9 @@ mod tests {
     }
 
     #[test]
-    fn a_work_waiting_for_items_is_said_to_wait_for_them_to_merge() {
+    fn a_work_waiting_for_items_is_said_to_wait_for_them_to_end() {
         let items = Waited::Items { items: vec![5, 7] };
-        assert_eq!(
-            waited(&items, Fit::Whole),
-            "the items it depends on to merge: #5 and #7"
-        );
+        assert_eq!(waited(&items, Fit::Whole), "the items it depends on to end: #5 and #7");
     }
 
     // The engine's wait before a round is tried again is said with the time it is until and how many times in a row, and,

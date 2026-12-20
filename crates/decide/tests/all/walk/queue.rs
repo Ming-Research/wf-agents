@@ -98,6 +98,7 @@ fn a_run_abandoned_after_being_told_of_the_earliest_entries_consumes_none_and_th
         run,
         at,
         guarded: false,
+        why: None,
     });
     assert_eq!(told(&w), Some(written[7]));
     let Decision::Run { because, .. } = w.decide() else {

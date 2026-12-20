@@ -24,7 +24,7 @@
 //! - the latest time the items of each project stopped depending on each item, as the driver keeps it, is what a pass
 //!   over every change of every item gives;
 //! - the dependencies block of every work that has not ended says whether the items its item depends on have all
-//!   merged or were cancelled, and its text names those still waited for; the block of a work that has ended was not
+//!   ended, and its text names those still waited for; the block of a work that has ended was not
 //!   written after it ended; no work began a run while its block said it waited, where its flow holds it for them, nor
 //!   merged while an item it depends on had not ended; and a work never let on has started no run;
 //! - no call begins a round that takes a slot of a project and leaves more such rounds of the project's works under way
@@ -44,8 +44,8 @@ use std::sync::{Arc, Mutex};
 
 use decide::{BlockId, Cause, Decision, End, HaltId, Holder, Maker, Outsider, Pauser, RunId, Seq, Waited};
 use driver::{
-    Asked, Check, Children, Crowded, DEPENDENCIES, Driver, Failed, Fault, FirstWrite, Found, MERGED, NewItem, Todo,
-    WAITING,
+    Asked, Check, Children, Crowded, DEPENDENCIES, Driver, Failed, Fault, FirstWrite, Found, MERGED, NewItem, READY,
+    Todo, WAITING,
 };
 use engine::{Ask, Back, Came, Effect, Event, Given, Halt, Handed, Moment, Spent, Time, Took, Work};
 use flow::{Compiled, Has, Kind, Source, compile};
@@ -153,8 +153,7 @@ pub const RUNNING_BLOCK: (&str, &str) = (
      out = \"The item is outside the running scope.\" }\n",
 );
 
-/// The named test the first cell of a flow waits on: that every item the work's item depends on has merged or was
-/// cancelled.
+/// The named test the first cell of a flow waits on: that every item the work's item depends on has ended.
 pub const READY_TEST: (&str, &str) = (
     "tests/ready.toml",
     "says = \"Every item this one depends on has merged\"\nkind = \"all\"\nreads = [\"deps\"]\nis = \"merged\"\n",
@@ -2679,7 +2678,7 @@ impl H {
                 );
             }
             if let Some(value) = dependencies_value(kept.flow, kept.work) {
-                // A cancelled item is waited for no more than a merged one.
+                // Any recorded end releases the dependency.
                 let waited: BTreeSet<String> = (kept.item.depends_on.iter())
                     .filter_map(|on| match ends.get(on) {
                         Some(Some(_)) => None,
@@ -2688,7 +2687,16 @@ impl H {
                     .collect();
                 // The driver writes no block of a work that has ended: what it says is what it said then.
                 if !matches!(shown, Decision::Ended(_)) && !self.faulty.contains(&number) {
-                    let says = if waited.is_empty() { MERGED } else { WAITING };
+                    let block = dependencies_block(kept.flow).expect("the flow has the block");
+                    let declares_ready = kept.flow.blocks[block]
+                        .values
+                        .as_ref()
+                        .is_some_and(|v| v.iter().any(|v| v == READY));
+                    let says = match (waited.is_empty(), declares_ready) {
+                        (false, _) => WAITING,
+                        (true, true) => READY,
+                        (true, false) => MERGED,
+                    };
                     assert_eq!(
                         value, says,
                         "the dependencies block of work {} does not agree",
@@ -2696,7 +2704,7 @@ impl H {
                     );
                     let text = dependencies_text(kept.flow, kept.work).unwrap_or_default();
                     assert_eq!(
-                        named(&text),
+                        named(text.lines().next().unwrap_or_default()),
                         waited,
                         "the dependencies block of work {} does not say which items it waits for: {text}",
                         number.0
@@ -2720,20 +2728,19 @@ impl H {
                     let said = (versions.get(block).into_iter().flatten())
                         .rfind(|v| v.at < started.at)
                         .and_then(|v| v.value.as_deref());
-                    assert_eq!(
-                        said,
-                        Some(MERGED),
-                        "work {} began run {} before its dependencies merged or were cancelled",
+                    assert!(
+                        matches!(said, Some(MERGED | READY)),
+                        "work {} began run {} before its dependencies ended",
                         number.0,
                         started.run.0
                     );
                 }
                 // Nor does one merge while an item it depends on has not ended: no reopen comes under it once it has
                 // begun.
-                if shown == Decision::Ended(End::Merged) {
+                if matches!(shown, Decision::Ended(End::Merged | End::Completed)) {
                     assert!(
                         waited.is_empty(),
-                        "work {} merged while it depends on {waited:?}, which have not ended",
+                        "work {} finished while it depends on {waited:?}, which have not ended",
                         number.0
                     );
                 }

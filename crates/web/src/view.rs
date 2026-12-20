@@ -236,6 +236,9 @@ pub struct Cell {
     pub task_file: Option<String>,
     /// The act of the engine's own that carries out an engine's cell; an agent's cell has none.
     pub act: Option<String>,
+    /// A finished run of this cell ends the work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ends_work: bool,
     /// The reasoning effort an agent's cell's rounds run at; an engine's cell has none.
     pub effort: Option<String>,
     /// The work's branch takes the latest main in as each run of the cell starts.
@@ -1167,6 +1170,7 @@ impl Flow {
                 task: spec.task.clone(),
                 task_file: spec.task_file.clone(),
                 act: spec.act.clone(),
+                ends_work: cell.ends,
                 effort: spec.effort.map(|effort| effort.name().to_string()),
                 takes_main: spec.takes_main,
                 takes_turn: spec.takes_turn,
@@ -1649,6 +1653,8 @@ mod tests {
             words: None,
             questions: None,
             ends: None,
+            completes: false,
+            completion_proof: None,
         }
     }
 
