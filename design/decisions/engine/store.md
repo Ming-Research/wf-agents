@@ -38,3 +38,7 @@ A run rests at a halt until it has its result, whether of a tool, a limit or the
 ### decision each-verdict-on-a-lot-is-kept-a-row-per-work
 The engine keeps a row of `lot_checks` for each work of each verdict on a lot: the works in order, the work's commit, the commit judged, how it came out, the red work and the steps.
 - rejected: an agent proposed no table, reading lots from the datum `lot` and the other tables; the owner rejected it, because the share of red lots and the steps of a search would be read by parsing text and working back from commits, and the page would have nothing sure of which work went red.
+
+### decision a-step-keeps-the-job-that-reported-it-and-the-jobs-result-is-read-from-the-readings-jobs
+A step keeps the name of the job that reported it, and that job's result is read from its reading's jobs; only a reading of main, which has none, keeps the result on the step.
+- rejected: an agent proposed keeping the job's result on every step, for a fast reading as for a nightly one; the architect rejected it for the owner, because a fast reading's job result would be kept twice, once on its jobs and once on each step.

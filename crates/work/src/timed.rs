@@ -221,6 +221,43 @@ pub struct Step {
     pub machine: Option<String>,
     /// The seconds the step took, in milliseconds.
     pub millis: u64,
+    /// The name of the job that reported the step, as the path of its file gives it; none for a step kept before this was.
+    #[serde(default)]
+    pub job: Option<String>,
+    /// Whether that job passed, as its own conclusion, kept only for a step of a reading that has no jobs of its own, as a
+    /// reading of main from a nightly run; the job result of a step of a run with jobs is on those jobs
+    /// ([`Reading::job_result`]), where it is kept once, and is none here. Some(true): the job is known to have passed;
+    /// Some(false): it is known to have failed; none: no pass or failure of it is known, as for a job that was cancelled or
+    /// skipped, one the run has none of that name, and a step kept before this was.
+    #[serde(default)]
+    pub job_passed: Option<bool>,
+    /// What the project says of how the step ended, in a file of statuses beside its file of seconds; none where it says
+    /// nothing, and the job's result then stands for it.
+    #[serde(default)]
+    pub status: Option<Status>,
+}
+
+/// How a project says a step ended: the step ran to its end and exited with 0, or it stopped or exited otherwise. A step
+/// that stopped may have a time that is the time it took to stop, which says nothing of what the step takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    Ok,
+    Failed,
+}
+
+impl Status {
+    /// The word the project's file and the store keep it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Ok => "ok",
+            Status::Failed => "failed",
+        }
+    }
+
+    /// The status a word names; none for any other.
+    pub fn named(word: &str) -> Option<Status> {
+        [Status::Ok, Status::Failed].into_iter().find(|s| s.as_str() == word)
+    }
 }
 
 /// What a run of the project's CI was read for, as the reading's asking names it ([`Reading::asking`]): a call, by its
@@ -351,6 +388,20 @@ impl Reading {
                 && later.machine == first.machine
         });
         self
+    }
+
+    /// Whether the job that reported a step passed, as its own conclusion: where the reading has jobs, the job of the step's
+    /// name, none where it has none of that name; a step kept before its job was named has the job result of the reading
+    /// only where every one of its jobs passed, as it is not known which of them reported it; where the reading has no jobs,
+    /// as a reading of main, what the step itself says. None where no pass or failure of the job is known.
+    pub fn job_result(&self, step: &Step) -> Option<bool> {
+        if self.jobs.is_empty() {
+            return step.job_passed;
+        }
+        match &step.job {
+            Some(name) => self.jobs.iter().find(|job| &job.name == name)?.passed,
+            None => self.jobs.iter().all(|job| job.passed == Some(true)).then_some(true),
+        }
     }
 
     /// Whether this is the same run as that other: the same asking of the same source on the same commit, of the same

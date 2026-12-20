@@ -92,6 +92,11 @@ A project's tests meet one contract: JUnit results, one name each, fast and full
 - replaced: A declaration that names one runner for each workflow (`runner`) was on main; the owner changed it, because the engine picks among machines, so each workflow names those it may run on in order (`runners`) and takes the one picked as an input.
 - rejected: an agent proposed also reading the old `runner` key as a list of one while projects change; the owner rejected it, because it would be a second way to write the same thing, which someone must remember to remove.
 
+### decision a-steps-ending-is-told-in-a-status-file-beside-its-seconds
+A project may tell whether each step ended well in `<command>.status.csv` beside the seconds file, `ok` or `failed`; a step it tells nothing of counts where its job passed.
+- rejected: an agent proposed that a seconds file's row is by contract a step that ran to its end, the engine not looking at job results; the architect rejected it for the owner, because the engine cannot find a script that breaks it, and Whitefoot's proof script would keep the false observations.
+- rejected: an agent proposed an optional last column in the seconds files; the architect rejected it for the owner, because the engine now running refuses a seconds file with another header width, and the results of every run until the engine changed would be unreadable.
+
 ### decision a-runner-says-the-near-names-of-a-name-it-has-no-test-of
 A runner may write, in the root properties of a results file, the nearest names of the commit's tests to each requested name it holds none of; the engine says them beneath that name's not-run line.
 - rejected: an agent proposed that the engine find the near names in `tests_on_main`; the architect rejected it for the owner, because a work's own new, moved or renamed tests are not on main, so the case that started the item would still lose rounds.

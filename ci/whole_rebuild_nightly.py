@@ -72,6 +72,9 @@ TOOL = Path(__file__).resolve().parent / "whole_rebuild.py"
 JUNIT = "whole-rebuild.xml"
 SECONDS = "whole-rebuild.seconds.csv"
 SECONDS_HEADER = "commit,command,step,unit,seconds"
+# The file beside it that says each row of it ended well, and its header.
+STATUS = "whole-rebuild.status.csv"
+STATUS_HEADER = "commit,command,step,unit,status"
 # The commits taken where no earlier run measured, and the most taken in one night.
 FIRST_NIGHT = 20
 MOST = 100
@@ -269,6 +272,16 @@ def seconds_csv(measured):
     return "\n".join(lines) + "\n"
 
 
+def status_csv(measured):
+    """The text of the status file for `measured`: a row for each row of the seconds file, each `ok`, since a commit that
+    could not be measured has no seconds, and so no row, and every row is of a commit measured to its end."""
+    lines = [STATUS_HEADER]
+    for commit, rows in measured:
+        for step, unit, _ in rows:
+            lines.append(",".join(csv_field(v) for v in (commit, COMMAND, step, unit)) + ",ok")
+    return "\n".join(lines) + "\n"
+
+
 # What XML 1.0 cannot hold (its production `Char`): every control character but tab, line feed and carriage return, the
 # surrogates and the two last code points of the plane. A compiler's colour codes are among them.
 NOT_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
@@ -301,6 +314,7 @@ def write_results(out, cases, measured=None):
     (where / JUNIT).write_text(junit(cases), encoding="utf-8")
     if measured is not None:
         (where / SECONDS).write_text(seconds_csv(measured), encoding="utf-8")
+        (where / STATUS).write_text(status_csv(measured), encoding="utf-8")
 
 
 # ---- prepare --------------------------------------------------------------------------------------------------------

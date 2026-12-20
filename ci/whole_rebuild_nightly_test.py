@@ -350,6 +350,11 @@ class Measure(Fixture):
         # Only the commits measured have seconds.
         self.assertEqual(seconds[0], wn.SECONDS_HEADER)
         self.assertEqual({row.split(",")[0] for row in seconds[1:]}, {self.shas[1], self.shas[6]})
+        # Each row of seconds has its status beside, `ok`: a commit that could not be measured has no row of either.
+        status = (self.out / "whole-rebuild" / "whole-rebuild.status.csv").read_text().splitlines()
+        self.assertEqual(status[0], wn.STATUS_HEADER)
+        self.assertEqual([row.rsplit(",", 1)[0] for row in status[1:]], [row.rsplit(",", 1)[0] for row in seconds[1:]])
+        self.assertEqual({row.rsplit(",", 1)[1] for row in status[1:]}, {"ok"})
 
     def test_the_log_says_what_bringing_the_build_up_to_each_commit_compiled(self):
         measure = self.prepared(["ok 10.5", "fail", "ok 11"])

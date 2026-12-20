@@ -55,7 +55,7 @@ use work::Time;
 use work::timed::{Base, Reading, Source, Step};
 
 use super::api::{Api, Artifact, Check, Latest, Outcome, Past};
-use super::fast::{StepEnd, machine_of, unexplained, work_line};
+use super::fast::{StepEnd, job_passed, machine_of, unexplained, work_line};
 use super::schedule::{first_at_or_after, utc_minute};
 use super::workflow::schedules;
 use super::{GitHub, results};
@@ -1334,6 +1334,9 @@ impl<A: Api> GitHub<A> {
                         unit: row.unit.clone(),
                         machine: machines.get(&row.job).cloned(),
                         millis: row.millis,
+                        job: Some(row.job.clone()),
+                        job_passed: job_passed(&jobs, &row.job),
+                        status: row.status,
                     })
                     .collect();
                 Reading {

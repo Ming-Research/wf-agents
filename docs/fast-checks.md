@@ -447,8 +447,9 @@ the kernel counts in ticks; it is written as nothing, because the engine refuses
 whole, and a step that ran is not left out for it.
 
 The fast `rust-workspace-lint` job reports its steps in `rust-workspace-lint/rust-workspace-lint.seconds.csv`
-in `test-results-rust-workspace-lint`. It includes the steps that ran before the job ended and uses
-`rust-workspace-lint` as its command name so the workspace and change-based lint have separate histories.
+in `test-results-rust-workspace-lint`, and whether each step ended well in `rust-workspace-lint.status.csv` beside it: a
+step that exited with other than 0 or could not run is `failed`. It includes the steps that ran before the job ended and
+uses `rust-workspace-lint` as its command name so the workspace and change-based lint have separate histories.
 
 Each GitHub-hosted job that reports steps uploads `<job>/machine.csv` in the same artifact, beside its timing files
 (decision `a-hosted-job-reports-its-machine-beside-its-step-times`). The file has the header
@@ -480,6 +481,25 @@ commit is not judged, and the groups are those of the newest 200 commits of main
 judgment costs does not grow with the runs kept (`research/fast-step-bases-measured.md`). The engine says it once, in
 an observation for the architect; it holds no work for it, since what a request costs follows what the work changed
 (decision `the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit`).
+
+Only the seconds of a step that ended well are judged, both in the history that draws the line and in the groups it is
+compared with: the seconds of a step that stopped are the time it took to stop, as the 12.2 to 12.4 s of each `proof`
+step of a run whose Lean build failed were. The project may say how a step ended in a file beside its file of seconds,
+`<command>.status.csv`, with the header `command,step,unit,status` (a nightly run's has the commit first, as its file of
+seconds does) and a row for a step: `ok` for a step that ran to its end and exited with 0, `failed` for one that stopped or
+exited otherwise. A row is joined to the row of seconds of the same directory, command, step and unit; a row that says `ok`
+for a step no file of seconds beside it has refuses the file with its line, as a bad file of budgets is refused, and one
+that says `failed` joins nothing, as a step may stop before its time is taken. It is a file of its own, not a column of the
+file of seconds, so that the engine that reads the files of a run before it knew the file reads them as it did. A step the
+project says nothing of counts where its job passed: a run of the workflow has the result of each job with its jobs, and
+a step names its job, and a step kept before it named its job counts where every job of its run passed; a reading of main
+from a nightly run has no jobs, and its step keeps the result of its job. A job that was cancelled, skipped or not kept is
+no pass. The seconds of a step that is not judged are kept in the records. The observation says how many commits of main
+the step stayed past the line at, how many runs of them it judged and which (the newest eight, with the job that reported
+the step and its result), and how many runs it left out and which, and that it is no verdict against a budget. The
+scripts of this repository that report steps, `ci/fast_rust_tests.py`, `ci/fast_page_tests.py`, `ci/fast_lint.py`,
+`ci/whole_rebuild_nightly.py` and the action `rust-workspace-lint`, write their status files; the steps that build are
+`failed` where a program was not built, and a test that failed is no step.
 
 A project may also give its steps a budget: a file ending `.budgets.csv` in the same artifact as the files of seconds, with
 the header `command,step,unit,budget`, a row for each step it budgets, and the seconds the step may take, in the unit the

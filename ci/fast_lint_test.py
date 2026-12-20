@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Tests of `fast_lint.py`: the parts that need no Cargo, rustfmt, node or page. Each case reads the script as a module
-and gives it a small workspace in a temporary git checkout; where a step runs, the tools are made-up programs on the
-PATH that say what they were given and fail where told. Run it with `python3 ci/fast_lint_test.py` from any directory
+"""Tests of `fast_lint.py`: the parts that need no Cargo, rustfmt, node or page, and of the action `rust-workspace-lint`,
+which runs this script's helpers. Each case reads the script as a module and gives it a small workspace in a temporary
+git checkout; where a step runs, the tools are made-up programs on the PATH that say what they were given and fail where
+told. Run it with `python3 ci/fast_lint_test.py` from any directory
 (it needs a python with `tomllib`, from 3.11, and git).
 """
 
@@ -22,6 +23,10 @@ HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("fast_lint", HERE / "fast_lint.py")
 fl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fl)
+LINT_ACTION = HERE.parent / ".github" / "actions" / "rust-workspace-lint" / "lint.py"
+workspace_spec = importlib.util.spec_from_file_location("workspace_lint", LINT_ACTION)
+wl = importlib.util.module_from_spec(workspace_spec)
+workspace_spec.loader.exec_module(wl)
 
 # A workspace of three crates: `low`, `page`, which carries the page, and `bin`, which uses both; with a document, the
 # citations' check and a page whose build is stamped.
@@ -356,6 +361,7 @@ class Running(unittest.TestCase):
             results = Path(tmp) / "made" / "results"
             code, out = lint(root, base, results)
             rows = [line.split(",") for line in (results / "lint.seconds.csv").read_text().splitlines()]
+            statuses = (results / "lint.status.csv").read_text()
         self.assertEqual(code, 0, out)
         self.assertEqual(rows[0], ["command", "step", "unit", "seconds"])
         table = out.split("Where the time went, in single-thread seconds:\n")[1].splitlines()
@@ -363,6 +369,11 @@ class Running(unittest.TestCase):
         self.assertEqual([r[1] for r in rows[1:]], [line.rsplit(None, 1)[0].strip() for line in table[:-1]])
         self.assertTrue(all(r[0] == "lint" and r[2] == "" for r in rows[1:]), rows)
         self.assertAlmostEqual(sum(float(r[3]) for r in rows[1:]), float(table[-1].rsplit(None, 1)[1]), delta=0.01)
+        # Each of those rows has its status beside, in the same order, and every step passed here.
+        with_status = [line.split(",") for line in statuses.splitlines()]
+        self.assertEqual(with_status[0], ["command", "step", "unit", "status"])
+        self.assertEqual([(r[0], r[1], r[2]) for r in with_status[1:]], [(r[0], r[1], r[2]) for r in rows[1:]])
+        self.assertEqual({r[3] for r in with_status[1:]}, {"ok"})
 
     def test_the_option_results_of_the_command_names_the_directory_the_seconds_file_is_written_to(self):
         with checkout() as (root, base), tools(root), tempfile.TemporaryDirectory() as tmp:
@@ -376,7 +387,7 @@ class Running(unittest.TestCase):
             # Only the steps that ran have a row: with a note changed, the citations step, the finding and the report.
             self.assertEqual([line.split(",")[1] for line in lines[1:]],
                              ["finding the change and what it needs", "citations", "the tool's start and report"])
-            self.assertEqual(list(results.iterdir()), [results / "lint.seconds.csv"])
+            self.assertEqual(sorted(results.iterdir()), [results / "lint.seconds.csv", results / "lint.status.csv"])
 
     def test_the_seconds_the_tool_took_beside_its_steps_are_no_negative_row_where_the_steps_took_more_than_the_whole(self):
         # The steps are timed one by one and the whole is timed once, so that the tool's own start and report, the whole
@@ -386,6 +397,25 @@ class Running(unittest.TestCase):
         clock.pieces = [("clippy", 1.2), ("format", 0.3)]
         for line in clock.csv(1.4997).splitlines()[1:]:
             self.assertGreaterEqual(float(line.rsplit(",", 1)[1]), 0.0, line)
+
+    def test_a_step_that_exited_with_other_than_nothing_is_a_step_that_did_not_end_well_in_the_status_file(self):
+        clock = fl.Clock()
+        clock.pieces = [("finding the change and what it needs", 0.1)]
+        for name, stopped in (("format", False), ("clippy", True), ("citations", False)):
+            with clock.piece(name):
+                if stopped:
+                    clock.stopped()
+        self.assertEqual(
+            clock.status_csv().splitlines(),
+            [
+                "command,step,unit,status",
+                "lint,finding the change and what it needs,,ok",
+                "lint,format,,ok",
+                "lint,clippy,,failed",
+                "lint,citations,,ok",
+                "lint,the tool's start and report,,ok",
+            ],
+        )
 
     def test_a_step_with_nothing_to_check_says_why_and_runs_nothing(self):
         with checkout() as (root, base), tools(root) as runs:
@@ -538,6 +568,70 @@ class Scripts(unittest.TestCase):
             self.assertNotIn("node_modules", Path(path).parts)
             ignored = subprocess.run(["git", "-C", str(client), "check-ignore", "-q", "--no-index", path])
             self.assertEqual(ignored.returncode, 0, f"{path} is not ignored by git")
+
+
+class WorkspaceLint(unittest.TestCase):
+    """The action `rust-workspace-lint`: the seconds of its steps and the status file beside them. Its `cargo` is a
+    made-up program that fails where its arguments name a step, and the page build is the made-up one of a checkout
+    whose `ci/fast_lint.py` has the real tool's clock and failure."""
+
+    def written(self, cargo_fails_on=None, page_build_fails=False):
+        """The exit code of the action, and the rows of its seconds file and its status file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            root, bin_, results = tmp / "root", tmp / "bin", tmp / "results"
+            (root / "ci").mkdir(parents=True)
+            bin_.mkdir()
+            (root / "ci" / "fast_lint.py").write_text(
+                f"import runpy\nglobals().update(runpy.run_path({str(HERE / 'fast_lint.py')!r}))\n"
+                "def page_for(root, crates, out):\n"
+                f"    if {page_build_fails!r}:\n        raise Failure('the page cannot be built')\n    return 0\n",
+                encoding="utf-8",
+            )
+            cargo = bin_ / "cargo"
+            cargo.write_text(
+                f"#!{sys.executable}\nimport sys\nsys.exit(1 if {cargo_fails_on!r} in sys.argv else 0)\n",
+                encoding="utf-8",
+            )
+            cargo.chmod(cargo.stat().st_mode | stat.S_IXUSR)
+            before = os.environ["PATH"]
+            os.environ["PATH"] = f"{bin_}{os.pathsep}{before}"
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = wl.lint(root, results)
+            finally:
+                os.environ["PATH"] = before
+            rows = lambda name: [line.split(",") for line in (results / name).read_text().splitlines()]
+            return code, rows("rust-workspace-lint.seconds.csv"), rows("rust-workspace-lint.status.csv")
+
+    def test_every_step_that_ran_has_a_status_row_beside_its_seconds_row_and_all_ended_well_where_the_lint_passed(self):
+        code, seconds, statuses = self.written()
+        self.assertEqual(code, 0)
+        self.assertEqual(seconds[0], ["command", "step", "unit", "seconds"])
+        self.assertEqual([r[1] for r in seconds[1:]], ["format", "page build", "clippy"])
+        self.assertEqual(statuses[0], ["command", "step", "unit", "status"])
+        self.assertEqual(
+            statuses[1:],
+            [["rust-workspace-lint", step, "", "ok"] for step in ("format", "page build", "clippy")],
+        )
+
+    def test_a_step_that_exited_with_other_than_nothing_is_failed_and_the_steps_before_it_are_not(self):
+        code, seconds, statuses = self.written(cargo_fails_on="clippy")
+        self.assertEqual(code, 1)
+        self.assertEqual([r[1] for r in statuses[1:]], [r[1] for r in seconds[1:]])
+        self.assertEqual({r[1]: r[3] for r in statuses[1:]}, {"format": "ok", "page build": "ok", "clippy": "failed"})
+
+    def test_the_steps_after_a_failed_one_did_not_run_and_have_no_row(self):
+        code, seconds, statuses = self.written(cargo_fails_on="fmt")
+        self.assertEqual(code, 1)
+        self.assertEqual([r[1] for r in seconds[1:]], ["format"])
+        self.assertEqual(statuses[1:], [["rust-workspace-lint", "format", "", "failed"]])
+
+    def test_a_page_build_the_tool_could_not_run_did_not_end_well_either(self):
+        code, seconds, statuses = self.written(page_build_fails=True)
+        self.assertEqual(code, 2)
+        self.assertEqual({r[1]: r[3] for r in statuses[1:]}, {"format": "ok", "page build": "failed"})
+        self.assertEqual([r[1] for r in seconds[1:]], ["format", "page build"])
 
 
 if __name__ == "__main__":

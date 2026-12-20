@@ -1556,6 +1556,10 @@ fn reading(
             unit: seconds.unit.clone(),
             machine: seconds.machine.clone(),
             millis: seconds.millis,
+            job: Some(seconds.job.clone()),
+            // default: the result of the job is on the reading's jobs, and is kept once, there.
+            job_passed: None,
+            status: seconds.status,
         })
         .collect();
     Reading {
@@ -1574,6 +1578,22 @@ fn reading(
         run: Some(ran.run.id),
     }
     .normalised()
+}
+
+/// Whether the job of this name passed, as its own conclusion: true where it passed, false where it failed, and none where
+/// it came to neither (cancelled, skipped, not ended), where the run has no job of the name and where it has more than one,
+/// which none of them is the one that reported a step.
+pub(super) fn job_passed(jobs: &[Check], name: &str) -> Option<bool> {
+    let mut named = jobs.iter().filter(|job| job.name == name);
+    let job = named.next()?;
+    if named.next().is_some() {
+        return None;
+    }
+    match job.outcome {
+        Outcome::Passed => Some(true),
+        Outcome::Failed(_) => Some(false),
+        _ => None,
+    }
 }
 
 /// Where the engine placed a run and why, as the work's records keep it.
@@ -6729,6 +6749,7 @@ mod budgets {
             millis,
             budget,
             machine: None,
+            status: None,
         }
     }
 

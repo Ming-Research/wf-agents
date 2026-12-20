@@ -3607,6 +3607,48 @@ async fn the_steps_of_a_request_that_only_lints_are_kept_though_the_run_uploaded
     assert_eq!(read.steps[0].machine.as_deref(), Some("github"));
 }
 
+// A step keeps the name of the job that reported it, no result of that job, which the run's jobs keep once, and the status
+// the project's file of statuses gave it; the result of its job is then found on the run by the job's name. Fails where
+// the job's name or the status is lost, or where the result is kept on the step of a run that has jobs.
+#[tokio::test]
+async fn a_step_keeps_the_job_that_reported_it_and_the_status_the_project_gave_it_and_not_the_jobs_result() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let files = vec![
+        (
+            "lint/lint.seconds.csv".to_string(),
+            b"command,step,unit,seconds\nlint,clippy,,12.5\nlint,format,,1\n".to_vec(),
+        ),
+        (
+            "lint/lint.status.csv".to_string(),
+            b"command,step,unit,status\nlint,clippy,,failed\n".to_vec(),
+        ),
+    ];
+    let lint = Check {
+        labels: vec!["self-hosted".to_string(), "github".to_string()],
+        ..job("lint", Outcome::Passed, 6)
+    };
+    let (_, events) = run_with(&hub, &head, vec![lint], files, &named(&[], &["lint"])).await;
+    let [read] = timed_of(&events)[..] else {
+        panic!("one run was read: {events:?}");
+    };
+    let steps: Vec<_> = (read.steps.iter())
+        .map(|s| (s.step.as_str(), s.job.as_deref(), s.job_passed, s.status))
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("clippy", Some("lint"), None, Some(work::timed::Status::Failed)),
+            ("format", Some("lint"), None, None),
+        ]
+    );
+    assert_eq!(
+        read.job_result(&read.steps[0]),
+        Some(true),
+        "the job passed, by the run's jobs"
+    );
+}
+
 /// A commit of main made by someone else on GitHub, with this message, which the host fetches: gives it. Their clone is
 /// made once and kept for the commits after it.
 async fn main_merges(hub: &Hub, file: &str, message: &str) -> String {

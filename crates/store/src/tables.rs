@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::observations::Observations;
 use work::talk::ItemAnswer;
-use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Step, Test};
+use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Status, Step, Test};
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
     LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark,
@@ -1512,7 +1512,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT r.at, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t \
+            "SELECT r.at, t.command, t.step, t.unit, m.name, t.millis, t.job, t.job_passed, t.status FROM timed_steps t \
              JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine \
              WHERE r.work = ?1 ORDER BY r.at, t.command, t.step, t.unit, m.name",
             End::at("timed"),
@@ -1527,6 +1527,9 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                     unit: row.get(3)?,
                     machine: row.get(4)?,
                     millis: row.get(5)?,
+                    job: row.get(6)?,
+                    job_passed: row.get(7)?,
+                    status: crate::main_readings::status_of(row, 8)?,
                 },
             ))
         },
@@ -2581,9 +2584,19 @@ pub(crate) fn save(
             }
             execute(
                 db,
-                "INSERT INTO timed_steps (reading, command, step, unit, machine, millis) \
-                 VALUES (?1, ?2, ?3, ?4, (SELECT machine FROM machines WHERE name = ?5), ?6)",
-                params![reading, step.command, step.step, step.unit, step.machine, step.millis],
+                "INSERT INTO timed_steps (reading, command, step, unit, machine, millis, job, job_passed, status) \
+                 VALUES (?1, ?2, ?3, ?4, (SELECT machine FROM machines WHERE name = ?5), ?6, ?7, ?8, ?9)",
+                params![
+                    reading,
+                    step.command,
+                    step.step,
+                    step.unit,
+                    step.machine,
+                    step.millis,
+                    step.job,
+                    step.job_passed,
+                    step.status.map(Status::as_str)
+                ],
             )?;
         }
         for job in &r.jobs {

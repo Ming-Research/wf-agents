@@ -172,6 +172,9 @@ fn step(name: &str, unit: &str, millis: u64) -> Step {
         unit: unit.to_string(),
         machine: Some("14900k".to_string()),
         millis,
+        job: Some("whole-rebuild".to_string()),
+        job_passed: Some(true),
+        status: None,
     }
 }
 
@@ -301,8 +304,9 @@ async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ende
 
 // A run that failed after it measured some commits uploaded the rows it had, and they are kept, since a commit measured
 // is measured whatever the run's red says of the ones that were not; a run that failed and uploaded no file of seconds is
-// passed over, since its red says why; the next run is read. Fails where the rows of a failed run are dropped, or where a
-// failed run with no file of seconds is taken for a fault of the reading. Milliseconds.
+// passed over, since its red says why; the next run is read. The steps kept say that their job failed. Fails where the rows
+// of a failed run are dropped, where the steps do not say their job failed, or where a failed run with no file of seconds
+// is taken for a fault of the reading. Milliseconds.
 #[tokio::test]
 async fn the_rows_a_run_that_failed_uploaded_are_kept_and_a_failed_run_with_none_is_passed_over() {
     let hub = Hub::new().with(declaring(&[WORKFLOW]));
@@ -364,6 +368,16 @@ async fn the_rows_a_run_that_failed_uploaded_are_kept_and_a_failed_run_with_none
     assert_eq!((said.run, said.readings.len()), (5, 1));
     assert_eq!(said.readings[0].commit, made[0].0);
     assert_eq!(said.readings[0].base.as_ref().and_then(|base| base.work), Some(3));
+    // A reading of main has no jobs, so each of its steps keeps the job that reported it and the result of that job, which
+    // failed here.
+    let steps = &said.readings[0].steps;
+    assert!(!steps.is_empty());
+    assert!(
+        steps
+            .iter()
+            .all(|step| step.job.as_deref() == Some("whole-rebuild") && step.job_passed == Some(false)),
+        "{steps:?}"
+    );
     assert!(
         watched.steps.try_recv().is_err(),
         "the run that failed with no file of seconds said none"

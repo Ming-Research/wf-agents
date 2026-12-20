@@ -175,13 +175,15 @@ The check sends a work back where its tests that main has took past 1.7 times th
 - rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.
 
 ### decision the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit
-The engine keeps the step seconds of each fast run and nightly commit, and says in an observation `wait` lists a step whose commits' medians pass the lines of the earlier medians and runs.
+The engine keeps step seconds of fast runs and nightly commits and says in an observation `wait` lists a step whose medians pass the earlier lines; a step counts by its status, else its job's result.
 - replaced: A step judged slower by the line of its commits' medians alone was on main; the owner changed it, because it said three steps slower that the runs' own swing explains, as 0.4 s before and after, and 1.1 s to 1.6 s (data: `research/step-line-on-runs-measured.md`).
 - rejected: an agent proposed sending the work back at the check before the merge where its own fast requests are slower than that history; the owner rejected it, because a request's seconds follow what the work changed, such as the lowest crate, so a work would be held for what it must do.
 - rejected: an agent proposed a declared tracked measurement with a table, a rule and observations of its own; the owner rejected it, because the engine already keeps and judges almost the same for fast runs, and the owner wanted no second set.
 - rejected: an agent proposed that the nightly workflow judge its readings against its own past artifacts and fail its run; the owner rejected it, because a rise would be said as a red main until the next night passed, and the history would sit in artifacts GitHub expires, out of the engine's reach.
 - rejected: an agent proposed saying a rise at a commit no work merged only on the page of observations; the owner rejected it, because a rise should be seen whoever merged it.
 - rejected: an agent proposed a standard set by hand, a rise of X in a hundred over N merges, to say a growth through the whole history; the owner rejected it, because the rule that says jumps and a growth after a steady stretch is kept (data: `research/step-line-on-nightly-readings-simulated.md`).
+- replaced: Judging a step by the seconds of every run, whatever its job or step came to, was on main; the architect changed it for the owner, because 4,059 of 7,501 fast readings with steps had a failed job and six observations rested on such readings.
+- rejected: an agent proposed judging a step by its job's result alone; the architect rejected it for the owner, because the compile steps of wf-agents' own failed test runs (about 2,100) and the other commits of a night with one commit that could not be measured are complete and would be lost.
 
 ### decision a-ci-machines-load-is-judged-from-the-engines-own-waits-and-jobs
 The engine judges a CI machine's load from its own waits, jobs and turns on no timer, each from 19 separate hours: a queue by its worst wait, a hold by its stretches, fast requests by their seconds.

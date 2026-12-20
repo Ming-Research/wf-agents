@@ -16,6 +16,9 @@ fn step(name: &str, millis: u64, machine: Option<&str>) -> Step {
         unit: "carry".to_string(),
         machine: machine.map(str::to_string),
         millis,
+        job: None,
+        job_passed: None,
+        status: None,
     }
 }
 
@@ -55,9 +58,21 @@ fn run(project: &str, run: u64, readings: Vec<Reading>) -> MainReadings {
 }
 
 fn two_steps(n: u64) -> Vec<Step> {
+    // A reading of main has no jobs of its own, so that its steps keep the job that reported them and its result, and what
+    // the project said of how each ended.
     vec![
-        step("compile", 4_000 + n, Some("14900k")),
-        step("link", 900 + n, Some("14900k")),
+        Step {
+            job: Some("whole-rebuild".to_string()),
+            job_passed: Some(true),
+            status: Some(work::timed::Status::Ok),
+            ..step("compile", 4_000 + n, Some("14900k"))
+        },
+        Step {
+            job: Some("whole-rebuild".to_string()),
+            job_passed: Some(false),
+            status: Some(work::timed::Status::Failed),
+            ..step("link", 900 + n, Some("14900k"))
+        },
     ]
 }
 
@@ -331,10 +346,12 @@ fn the_runs_kept_of_each_workflow_of_each_project_are_known() {
     );
 }
 
-// Reference: the migration's own words (db/migrations/202612040900-keep-the-seconds-of-steps-measured-at-commits-of-main.sql):
-// a file made before it holds the runs of works only; opened, each run, job, test and step it held is kept, each step
-// named by the run it belongs to, and the file has the tables and the checks a new file has, so that a reading of main
-// is kept in it. Fails where the migration loses a run or moves a step to another run, leaves a key or a column out, or
+// Reference: the migrations' own words (db/migrations/202612040900-keep-the-seconds-of-steps-measured-at-commits-of-main.sql
+// and db/migrations/202612201300-keep-the-job-that-ran-each-step-and-its-status.sql): a file made before the first
+// holds the runs of works only; opened, each run, job, test and step it held is kept, each step named by the run it
+// belongs to, the steps have the columns of their job, job result and status and none of them is filled, and the file
+// has the tables and the checks a new file has, so that a reading of main is kept in it. Fails where a migration loses
+// a run or moves a step to another run, leaves a key or a column out, gives a step a value the file never held, or
 // makes the checks otherwise.
 #[test]
 fn a_file_before_the_readings_of_main_were_kept_is_migrated_keeping_each_run_with_its_jobs_tests_and_steps() {
@@ -357,7 +374,11 @@ fn a_file_before_the_readings_of_main_were_kept_is_migrated_keeping_each_run_wit
                     time: n * 1000,
                     work: None,
                 }),
-                steps: two_steps(n),
+                // As a file before the job and status of steps were kept holds them: with none.
+                steps: vec![
+                    step("compile", 4_000 + n, Some("14900k")),
+                    step("link", 900 + n, Some("14900k")),
+                ],
                 run: None,
                 picked: None,
             }
@@ -389,6 +410,15 @@ fn a_file_before_the_readings_of_main_were_kept_is_migrated_keeping_each_run_wit
     assert_eq!(after["timed_jobs"].len(), before["timed_jobs"].len(), "no job lost");
     assert_eq!(after["timed_tests"].len(), before["timed_tests"].len(), "no test lost");
     assert_eq!(after["timed_steps"].len(), before["timed_steps"].len(), "no step lost");
+    let columns = "SELECT count(*) FROM pragma_table_info('timed_steps') WHERE name IN ('job', 'job_passed', 'status')";
+    assert_eq!(count(&old.path, columns), 3, "the three columns are made");
+    let filled =
+        "SELECT count(*) FROM timed_steps WHERE job IS NOT NULL OR job_passed IS NOT NULL OR status IS NOT NULL";
+    assert_eq!(
+        count(&old.path, filled),
+        0,
+        "no step is given a job, a result or a status"
+    );
     assert_eq!(
         shape(&old.path),
         shape(&new.path),

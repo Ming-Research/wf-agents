@@ -7,11 +7,28 @@
 //! code's own output; the recorded runs are the engine's own, read from its store.
 
 use driver::timed::{self, StepSlower};
-use work::timed::{Base, Reading, Source, Step};
+use work::timed::{Base, Job, Reading, Source, Status, Step};
+
+/// The job `test` of a run, which passed or not as `passed` says.
+fn job(passed: Option<bool>) -> Job {
+    Job {
+        name: "test".to_string(),
+        millis: None,
+        queued_millis: None,
+        passed,
+        named_check: false,
+        machine: None,
+        runner: None,
+        created_at: None,
+        failed_step: None,
+    }
+}
 
 /// A run of `source` that stood on the commit `commit` of main, made at `time`, whose step `compiling` of the unit
-/// `unit` took `millis` on the machine `m`.
+/// `unit` took `millis` on the machine `m`, in the job `test`, which passed. A reading of a nightly run has no jobs of its
+/// own, and its step says its job's result; the run of a workflow has the job, which says it.
 fn run(source: Source, commit: &str, time: u64, unit: &str, millis: u64) -> Reading {
+    let nightly = source == Source::Nightly;
     Reading {
         asking: "call/1".to_string(),
         source,
@@ -31,8 +48,11 @@ fn run(source: Source, commit: &str, time: u64, unit: &str, millis: u64) -> Read
             unit: unit.to_string(),
             machine: Some("m".to_string()),
             millis,
+            job: Some("test".to_string()),
+            job_passed: nightly.then_some(true),
+            status: None,
         }],
-        jobs: Vec::new(),
+        jobs: if nightly { Vec::new() } else { vec![job(Some(true))] },
         tests: Vec::new(),
         run: None,
         picked: None,
@@ -416,7 +436,222 @@ fn a_step_said_slower_gives_its_seconds_to_the_millisecond() {
         before: 359.0,
         after: 424.0,
         line: 413.0,
+        groups: 2,
+        used_runs: 0,
+        used: Vec::new(),
+        left_out_runs: 0,
+        left_out: Vec::new(),
     };
     let (_, text) = timed::say_slower(&words, &slower, None);
     assert_eq!(text, "before 0.359, after 0.424, line 0.413");
+}
+
+/// The step of a run, marked as the job that reported it passed or not, and what the project said of the step: on the
+/// reading's job where it has one, and on the step where it has none, as a reading of main.
+fn marked(mut reading: Reading, job_passed: Option<bool>, status: Option<Status>) -> Reading {
+    match reading.jobs.first_mut() {
+        Some(job) => job.passed = job_passed,
+        None => reading.steps[0].job_passed = job_passed,
+    }
+    reading.steps[0].status = status;
+    reading
+}
+
+/// A run on the commit `n` of main that is run number `run` of GitHub, whose step took `millis` and whose job `job`
+/// passed or not as `job_passed` says.
+fn counted(n: u64, run: u64, millis: u64, job_passed: Option<bool>) -> Reading {
+    let mut reading = marked(
+        self::run(Source::Fast, &format!("c{n:03}"), n, "carry", millis),
+        job_passed,
+        None,
+    );
+    reading.run = Some(run);
+    reading
+}
+
+// What a step took in a run whose job failed is the time it took to stop, not what it takes: two commits whose every run
+// of the step was in a job that failed, at four times the usual, are no rise. Fails where such seconds are judged.
+#[test]
+fn seconds_of_a_step_in_a_job_that_failed_are_no_rise() {
+    let mut readings = series(Source::Fast, 25, 27, 2);
+    for (at, reading) in readings.iter_mut().enumerate() {
+        if at / 2 >= 25 {
+            *reading = marked(reading.clone(), Some(false), None);
+        }
+    }
+    assert_eq!(slower(&readings), Vec::new());
+}
+
+// The recorded runs of O5245: a step that took 3.4 to 3.8 s for 25 commits, then at a commit one run whose job failed in
+// 6.569 s, and at the next one that passed in 4.832 s. The failed run says nothing of the step, so the one run left, of
+// one commit, is not a rise that lasts two. Fails where the failed run is one of the two.
+#[test]
+fn a_failed_run_and_a_passed_run_after_a_commit_are_not_two_commits_slower() {
+    let mut readings: Vec<Reading> = (0..25)
+        .map(|n| counted(n, n, 3_400 + (n % 5) * 100, Some(true)))
+        .collect();
+    readings.push(counted(25, 100, 6_569, Some(false)));
+    readings.push(counted(26, 101, 4_832, Some(true)));
+    assert_eq!(slower(&readings), Vec::new());
+    // The same two runs, both of passed jobs, are a rise: the figures are past the line of a history of 3.4 to 3.8 s.
+    readings[25] = marked(readings[25].clone(), Some(true), None);
+    assert_eq!(slower(&readings).len(), 1, "{:?}", slower(&readings));
+}
+
+// A run whose job failed is no part of the history that draws the line either: a step that took 1 s, with a failed job
+// at 9 s among the runs of three of its commits, then 4 s for two commits, is a rise. Fails where the 9 s lift the line
+// past 4 s.
+#[test]
+fn runs_of_failed_jobs_do_not_lift_the_line_a_rise_is_judged_by() {
+    let mut readings = Vec::new();
+    for n in 0..27u64 {
+        readings.push(counted(
+            n,
+            n * 10,
+            if n < 25 { 1_000 + n % 3 } else { 4_000 },
+            Some(true),
+        ));
+        if [3, 8, 13].contains(&n) {
+            readings.push(counted(n, n * 10 + 1, 9_000, Some(false)));
+        }
+    }
+    let named = slower(&readings);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].base, "c025");
+}
+
+// A step of a job whose result is not known, as one cancelled or skipped, or one the record kept before the result was,
+// is not judged: two commits of it at four times the usual are no rise.
+#[test]
+fn seconds_of_a_step_whose_job_result_is_not_known_are_no_rise() {
+    let mut readings = series(Source::Fast, 25, 27, 2);
+    for (at, reading) in readings.iter_mut().enumerate() {
+        if at / 2 >= 25 {
+            *reading = marked(reading.clone(), None, None);
+        }
+    }
+    assert_eq!(slower(&readings), Vec::new());
+}
+
+// A rise that runs of failed jobs are mixed in with is named, from the commit it began at, with the commits it has been
+// slower at, the runs judged, and the runs left out, each with its job and its result: how many there are, and the newest
+// of them, at most eight, the oldest first. Fails where a failed run is judged, a count is wrong or the words lack them.
+#[test]
+fn a_rise_with_failed_runs_among_its_runs_is_named_with_the_runs_it_stood_on_and_those_left_out() {
+    let mut readings: Vec<Reading> = (0..25).map(|n| counted(n, n * 100, 1_000, Some(true))).collect();
+    for n in 25..30u64 {
+        readings.push(counted(n, n * 100 + 1, 4_000, Some(true)));
+        readings.push(counted(n, n * 100 + 2, 4_000, Some(true)));
+        readings.push(counted(n, n * 100 + 3, 7_000, Some(false)));
+    }
+    let named = slower(&readings);
+    assert_eq!(named.len(), 1, "{named:?}");
+    let one = &named[0];
+    assert_eq!((one.base.as_str(), one.groups), ("c025", 5));
+    assert_eq!((one.used_runs, one.left_out_runs), (10, 5));
+    let said = |runs: &[timed::StepRun]| -> Vec<String> { runs.iter().map(|run| run.run.clone()).collect() };
+    assert_eq!(
+        said(&one.used),
+        ["2601", "2602", "2701", "2702", "2801", "2802", "2901", "2902"]
+    );
+    assert_eq!(said(&one.left_out), ["2503", "2603", "2703", "2803", "2903"]);
+    let words = flow::agents::ObservedWords {
+        slower_title: "slower {step}".to_string(),
+        slower_text: "{groups} commits; {used} judged: {used_runs}; {failed} left out: {failed_runs}".to_string(),
+        slower_text_unowned: String::new(),
+        ..Default::default()
+    };
+    let (_, text) = timed::say_slower(&words, one, Some(store::WorkNumber(1)));
+    assert_eq!(
+        text,
+        "5 commits; 10 judged: 2601 (test: passed), 2602 (test: passed), 2701 (test: passed), 2702 (test: passed), \
+         2801 (test: passed), 2802 (test: passed), 2901 (test: passed), 2902 (test: passed); 5 left out: \
+         2503 (test: failed), 2603 (test: failed), 2703 (test: failed), 2803 (test: failed), 2903 (test: failed)"
+    );
+}
+
+// Where the project says a step ended well, its seconds are judged whatever its job came to: the steps that ran to their
+// end in a test job that failed at a test are the step's own. Two commits of such steps at four times the usual are a
+// rise. Fails where the job that failed leaves them out.
+#[test]
+fn a_step_the_project_says_ended_well_is_judged_though_its_job_failed() {
+    let mut readings = series(Source::Fast, 25, 27, 2);
+    for (at, reading) in readings.iter_mut().enumerate() {
+        if at / 2 >= 25 {
+            *reading = marked(reading.clone(), Some(false), Some(Status::Ok));
+        }
+    }
+    let named = slower(&readings);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].base, "c025");
+}
+
+// Where the project says a step stopped, its seconds are not judged though its job passed: a step that is marked failed
+// in a job that continued past it took the time it took to stop. Fails where the job that passed counts it.
+#[test]
+fn a_step_the_project_says_stopped_is_not_judged_though_its_job_passed() {
+    let mut readings = series(Source::Fast, 25, 27, 2);
+    for (at, reading) in readings.iter_mut().enumerate() {
+        if at / 2 >= 25 {
+            *reading = marked(reading.clone(), Some(true), Some(Status::Failed));
+        }
+    }
+    assert_eq!(slower(&readings), Vec::new());
+}
+
+// A night's run whose job failed because one commit could not be measured has the rows of the others, which the script
+// says ended well: they are readings of main, each a group, and the commit the project says stopped is no group. The rise
+// is named from its first commit, over the five commits that were judged of the six it stood on. Fails where the job that
+// failed leaves the commits out.
+#[test]
+fn the_commits_a_night_measured_are_judged_though_its_job_failed_and_one_that_stopped_is_not() {
+    let mut readings = series(Source::Nightly, 25, 31, 1);
+    for (at, reading) in readings.iter_mut().enumerate().skip(25) {
+        let status = if at == 27 { Status::Failed } else { Status::Ok };
+        *reading = marked(reading.clone(), Some(false), Some(status));
+    }
+    let named = slower(&readings);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!((named[0].base.as_str(), named[0].groups), ("c025", 5));
+    assert_eq!(named[0].left_out_runs, 1);
+}
+
+// A step whose job is not among the jobs of its reading is of a job that ended neither in a pass nor a failure, or was not
+// kept: its seconds are not judged. Two commits of such steps at four times the usual are no rise. Fails where a step is
+// taken as of a job that passed because the reading's jobs passed.
+#[test]
+fn seconds_of_a_step_whose_job_is_not_among_the_jobs_of_its_reading_are_no_rise() {
+    let mut readings = series(Source::Fast, 25, 27, 2);
+    for (at, reading) in readings.iter_mut().enumerate() {
+        if at / 2 >= 25 {
+            reading.steps[0].job = Some("lost".to_string());
+        }
+    }
+    assert_eq!(slower(&readings), Vec::new());
+}
+
+// A step kept before its job was named is of a job that is not known: it is judged only where every job of its reading
+// passed, as any of them may have reported it. Two commits of such steps at four times the usual are a rise where the
+// reading's jobs passed, and none where one failed.
+#[test]
+fn a_step_kept_with_no_job_name_is_judged_only_where_every_job_of_its_reading_passed() {
+    let unnamed = |failing: bool| {
+        let mut readings = series(Source::Fast, 25, 27, 2);
+        for (at, reading) in readings.iter_mut().enumerate() {
+            if at / 2 >= 25 {
+                reading.steps[0].job = None;
+                if failing {
+                    reading.jobs.push(Job {
+                        name: "lint".to_string(),
+                        ..job(Some(false))
+                    });
+                }
+            }
+        }
+        slower(&readings)
+    };
+    let named = unnamed(false);
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert_eq!(named[0].base, "c025");
+    assert_eq!(unnamed(true), Vec::new());
 }

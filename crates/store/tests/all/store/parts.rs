@@ -430,6 +430,9 @@ fn every_list() -> Work {
                 unit: "store".to_string(),
                 machine: Some("m1".to_string()),
                 millis: 30_000,
+                job: None,
+                job_passed: None,
+                status: None,
             }],
             run: None,
             picked: Some(work::timed::Picked {

@@ -1283,6 +1283,12 @@ CREATE INDEX timed_tests_by_test ON timed_tests (test, work, at);
 -- has none, such as the crate a compile built), the machine the command ran on (null where the run did not say) and the
 -- single-thread seconds the step took, in milliseconds. Only steps whose seconds do not depend on which tests a request
 -- names are here, so that the same step and unit of two runs can be compared; a step a run did not take has no row.
+-- `job` is the job that reported the step, NULL for a step kept before this was kept. `job_passed` is kept only for a step
+-- of a reading that has no jobs of its own, a reading of main from a nightly run: 1 where the job is known to have passed,
+-- 0 where it is known to have failed and NULL where no pass or failure of it is known; for the run of a work the result of
+-- the job is in `timed_jobs.passed`, by the job's name, and is kept once, there. `status` is what the project said of how
+-- the step ended, in its file of statuses beside its file of seconds: `ok` for a step that ran to its end, `failed` for one
+-- that stopped or exited otherwise; NULL where it said nothing.
 CREATE TABLE timed_steps (
     reading INTEGER NOT NULL REFERENCES timed (reading),
     command TEXT NOT NULL,
@@ -1290,6 +1296,9 @@ CREATE TABLE timed_steps (
     unit TEXT NOT NULL,
     machine INTEGER REFERENCES machines (machine),
     millis INTEGER NOT NULL,
+    job TEXT,
+    job_passed INTEGER CHECK (job_passed IN (0, 1)),
+    status TEXT CHECK (status IN ('ok', 'failed')),
     PRIMARY KEY (reading, command, step, unit, machine)
 );
 

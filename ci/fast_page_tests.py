@@ -86,6 +86,11 @@ the history of the same step: the header `command,step,unit,seconds`, then a row
 time that does not depend on which tests were named: `finding`, `vitest`, `rest` and `own`, a piece that did not run
 having none. The piece of the test processes is not in it; each test's own time is in the JUnit.
 
+The status file. Beside it the tool writes `DIR/page.status.csv`, with the header `command,step,unit,status` and a row for
+each row of the seconds file, saying whether the step ended well: `ok`, or `failed` where it stopped or exited otherwise.
+`finding` always ended well; the other steps ended well where Vitest ended with 0 and every file loaded. The engine counts
+the seconds of a step the file says ended well even where the job failed, and leaves out those of a step that did not.
+
 Why not Vitest alone: `vitest list` loads every test file to list its tests, which principle 8 rules out, and Vitest
 says its time as wall-clock time.
 
@@ -745,6 +750,9 @@ def account(records: list, vitest: str, own: float, children: float, finding: fl
 # The name of the file in the results directory that holds the seconds of the steps, and its header.
 SECONDS_FILE = "page.seconds.csv"
 SECONDS_HEADER = "command,step,unit,seconds"
+# The name of the file beside it that says whether each step of it ended well, and its header.
+STATUS_FILE = "page.status.csv"
+STATUS_HEADER = "command,step,unit,status"
 # The pieces of the time that are the same kind of work whatever tests a request names. The piece `workers` is left out:
 # loading the files and running the tests depends on which were named, and each test's own time is in the JUnit.
 SECONDS_PIECES = ("finding", "vitest", "rest", "own")
@@ -757,11 +765,23 @@ def seconds_csv(result: dict) -> str:
     time is counted in ticks of the kernel: it is written as nothing, since the engine's reader refuses a file with a
     number under nothing as a whole, and a step that ran is not left out for it."""
     lines = [SECONDS_HEADER]
-    lines += [
-        f"page,{step},,{max(0.0, result['pieces'][step]):.4f}"
-        for step in SECONDS_PIECES
-        if result["pieces"][step] != 0.0
-    ]
+    lines += [f"page,{step},,{max(0.0, result['pieces'][step]):.4f}" for step in steps_written(result)]
+    return "\n".join(lines) + "\n"
+
+
+def steps_written(result: dict) -> list:
+    """The steps of the seconds file, in its order: those whose piece is not none."""
+    return [step for step in SECONDS_PIECES if result["pieces"][step] != 0.0]
+
+
+def status_csv(result: dict, ended: bool) -> str:
+    """The text of the status file: a row for each row of the seconds file, saying whether the step ended well. The finding
+    of the tests ended before Vitest started and always did; the steps that are Vitest's run and what it started ended well
+    where Vitest ended with 0 and every file loaded (`ended`), and did not where it stopped, failed a test or left a file
+    unloaded, since the seconds of a run that stopped are the time it took to stop."""
+    lines = [STATUS_HEADER]
+    for step in steps_written(result):
+        lines.append(f"page,{step},,{'ok' if ended or step == 'finding' else 'failed'}")
     return "\n".join(lines) + "\n"
 
 
@@ -997,6 +1017,10 @@ def answer(root: Path, names: list, results: Path, logs: Path, added: list = (),
         (results / SECONDS_FILE).write_text(seconds_csv(spent), encoding="utf-8")
     except OSError as why:
         raise Failure(f"the seconds of the steps cannot be written to {results / SECONDS_FILE}: {why}")
+    try:
+        (results / STATUS_FILE).write_text(status_csv(spent, not bad), encoding="utf-8")
+    except OSError as why:
+        raise Failure(f"the statuses of the steps cannot be written to {results / STATUS_FILE}: {why}")
     return 1 if bad else 0
 
 

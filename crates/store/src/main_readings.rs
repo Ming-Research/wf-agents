@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, params};
-use work::timed::{Base, Reading, Source, Step};
+use rusqlite::{Connection, Row, params};
+use work::timed::{Base, Reading, Source, Status, Step};
 
 use crate::{Fault, execute};
 
@@ -98,9 +98,19 @@ pub(crate) fn keep(db: &Connection, run: &MainReadings) -> Result<Vec<Reading>, 
             }
             execute(
                 db,
-                "INSERT INTO timed_steps (reading, command, step, unit, machine, millis) \
-                 VALUES (?1, ?2, ?3, ?4, (SELECT machine FROM machines WHERE name = ?5), ?6)",
-                params![number, step.command, step.step, step.unit, step.machine, step.millis],
+                "INSERT INTO timed_steps (reading, command, step, unit, machine, millis, job, job_passed, status) \
+                 VALUES (?1, ?2, ?3, ?4, (SELECT machine FROM machines WHERE name = ?5), ?6, ?7, ?8, ?9)",
+                params![
+                    number,
+                    step.command,
+                    step.step,
+                    step.unit,
+                    step.machine,
+                    step.millis,
+                    step.job,
+                    step.job_passed,
+                    step.status.map(Status::as_str)
+                ],
             )?;
         }
         kept.push(reading.clone());
@@ -108,11 +118,26 @@ pub(crate) fn keep(db: &Connection, run: &MainReadings) -> Result<Vec<Reading>, 
     Ok(kept)
 }
 
+/// The status of a step in the column `at` of a row of `timed_steps`: none where the column is null, and a failure where it
+/// holds a word that is no status, since a step kept so is a record the engine cannot read.
+pub(crate) fn status_of(row: &Row<'_>, at: usize) -> rusqlite::Result<Option<Status>> {
+    let Some(word) = row.get::<_, Option<String>>(at)? else {
+        return Ok(None);
+    };
+    Status::named(&word).map(Some).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            at,
+            rusqlite::types::Type::Text,
+            format!("{word:?} is no status of a step").into(),
+        )
+    })
+}
+
 /// The readings of main of each project's newest `commits` commits, in the order they were kept, each with its project.
 pub(crate) fn newest(db: &Connection, commits: usize) -> Result<Vec<OfProject>, Fault> {
     let mut steps: BTreeMap<i64, Vec<Step>> = BTreeMap::new();
     let mut query = db.prepare(&format!(
-        "SELECT t.reading, t.command, t.step, t.unit, m.name, t.millis FROM timed_steps t
+        "SELECT t.reading, t.command, t.step, t.unit, m.name, t.millis, t.job, t.job_passed, t.status FROM timed_steps t
          JOIN timed r ON r.reading = t.reading LEFT JOIN machines m ON m.machine = t.machine
          WHERE {NEWEST} ORDER BY t.reading, t.command, t.step, t.unit, m.name"
     ))?;
@@ -125,6 +150,9 @@ pub(crate) fn newest(db: &Connection, commits: usize) -> Result<Vec<OfProject>, 
                 unit: row.get(3)?,
                 machine: row.get(4)?,
                 millis: row.get(5)?,
+                job: row.get(6)?,
+                job_passed: row.get(7)?,
+                status: status_of(row, 8)?,
             },
         ))
     })?;

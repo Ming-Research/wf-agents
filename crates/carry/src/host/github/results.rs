@@ -40,6 +40,8 @@
 
 use std::collections::{BTreeMap, btree_map::Entry};
 
+use work::timed::Status;
+
 use super::api::{Artifact, File};
 
 /// How the message of a test's error begins where the fast run stopped it as its budget ran out.
@@ -363,6 +365,16 @@ const SECONDS_HEADER: [&str; 4] = ["command", "step", "unit", "seconds"];
 /// The header of a file of seconds a nightly run reports, whose every row says the commit of main it was measured at.
 const COMMIT_SECONDS_HEADER: [&str; 5] = ["commit", "command", "step", "unit", "seconds"];
 
+/// The end of the name of a file of the artifact that holds how each step a project's command took ended, beside its
+/// file of seconds: a step that ran to its end with exit 0 is `ok`, one that stopped or exited otherwise is `failed`.
+pub const STATUS_FILES: &str = ".status.csv";
+
+/// The header of a file of statuses: what each row says.
+const STATUS_HEADER: [&str; 4] = ["command", "step", "unit", "status"];
+
+/// The header of a file of statuses a nightly run reports, whose every row says the commit of main it was measured at.
+const COMMIT_STATUS_HEADER: [&str; 5] = ["commit", "command", "step", "unit", "status"];
+
 /// The end of the name of a file of the artifact that holds the budget of each step a project's command gives one: the
 /// seconds a step may take, which the engine compares with the seconds the step took.
 pub const BUDGET_FILES: &str = ".budgets.csv";
@@ -388,6 +400,8 @@ pub struct Seconds {
     pub budget: Option<u64>,
     /// The machine, once the fast workflow reader has matched the step to its job.
     pub machine: Option<String>,
+    /// What the project's file of statuses says of how the step ended, where it has a row for the step.
+    pub status: Option<Status>,
 }
 
 /// One row of a file of budgets: the file it is in, the command, the step, the unit, and the budget in milliseconds.
@@ -425,7 +439,8 @@ pub struct ArtifactSteps {
 pub fn seconds(artifacts: &[Artifact]) -> Result<Steps, String> {
     let mut timed = Vec::new();
     for artifact in artifacts {
-        let steps = read_seconds(&artifact.files, false)?;
+        let mut steps = read_seconds(&artifact.files, false)?;
+        join_statuses(&mut steps, read_statuses(&artifact.files, false)?)?;
         if !steps.is_empty() {
             timed.push(ArtifactSteps {
                 name: artifact.name.clone(),
@@ -514,7 +529,123 @@ fn read_machine(bytes: &[u8]) -> Result<String, String> {
 /// `commit,command,step,unit,seconds`: a row for each step of each commit of main measured, the commit named on the
 /// row. Fails as [`seconds`] does, and at a row that names no commit.
 pub fn seconds_of_commits(files: &[(String, Vec<u8>)]) -> Result<Vec<Seconds>, String> {
-    read_seconds(files, true)
+    let mut steps = read_seconds(files, true)?;
+    join_statuses(&mut steps, read_statuses(files, true)?)?;
+    Ok(steps)
+}
+
+/// One row of a file of statuses: the file and the line it is on, the directory of the file within its artifact, the
+/// commit it is of for a nightly run, the command, the step and the unit, and how the step ended.
+struct StatusRow {
+    file: String,
+    line: usize,
+    directory: String,
+    commit: Option<String>,
+    command: String,
+    step: String,
+    unit: String,
+    status: Status,
+}
+
+/// The rows of the files of an artifact that hold statuses ([`STATUS_FILES`]), in the order of the files. Fails, saying
+/// the file and the line, at a file with another header, a row of another width, a status that is neither `ok` nor
+/// `failed`, a row with no commit in a nightly run's file, and a step that is given a status twice.
+fn read_statuses(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<StatusRow>, String> {
+    let expected: &[&str] = if of_commits {
+        &COMMIT_STATUS_HEADER
+    } else {
+        &STATUS_HEADER
+    };
+    let mut out: Vec<StatusRow> = Vec::new();
+    for (path, bytes) in files.iter().filter(|(p, _)| p.ends_with(STATUS_FILES)) {
+        let (directory, _) = directory_and_name(path);
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("{path} is not UTF-8: {e}"))?;
+        let mut lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
+        let header = match lines.next() {
+            Some((_, line)) => super::metrics::values(line).map_err(|why| format!("{path}, line 1: {why}"))?,
+            None => return Err(format!("{path} is empty: it has no header line")),
+        };
+        if header != expected {
+            return Err(format!(
+                "{path}: its header is {:?}, not {:?}",
+                header.join(","),
+                expected.join(",")
+            ));
+        }
+        for (at, line) in lines {
+            let number = at + 1;
+            let mut row = super::metrics::values(line).map_err(|why| format!("{path}, line {number}: {why}"))?;
+            if row.len() != expected.len() {
+                return Err(format!(
+                    "{path}, line {number}: {} values, and the header names {} columns",
+                    row.len(),
+                    expected.len()
+                ));
+            }
+            let commit = if of_commits { Some(row.remove(0)) } else { None };
+            if commit.as_deref().is_some_and(|commit| commit.trim().is_empty()) {
+                return Err(format!("{path}, line {number}: the row names no commit"));
+            }
+            let [command, step, unit, word] = <[String; 4]>::try_from(row).map_err(|row| {
+                format!(
+                    "{path}, line {number}: {} values, and the header names 4 columns",
+                    row.len()
+                )
+            })?;
+            let status = Status::named(&word)
+                .ok_or_else(|| format!("{path}, line {number}: the status {word:?} is neither ok nor failed"))?;
+            if let Some(given) = out.iter().find(|row| {
+                row.directory == directory
+                    && row.commit == commit
+                    && row.command == command
+                    && row.step == step
+                    && row.unit == unit
+            }) {
+                return Err(format!(
+                    "{path}, line {number}: the step {step:?} of {command:?} for the unit {unit:?} has a status already, in {}, line {}",
+                    given.file, given.line
+                ));
+            }
+            out.push(StatusRow {
+                file: path.clone(),
+                line: number,
+                directory: directory.to_string(),
+                commit,
+                command,
+                step,
+                unit,
+                status,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Gives each step the status the row of the same directory, commit, command, step and unit says. A row that says `ok`
+/// and matches no step is refused: a step that ended well has seconds, so the file of statuses and the file of seconds
+/// disagree on the name of a step or its unit. A row that says `failed` and matches none is not a fault: a step that
+/// stopped may have stopped before its time was taken, and the job's own result says the run failed; it joins nothing.
+fn join_statuses(steps: &mut [Seconds], statuses: Vec<StatusRow>) -> Result<(), String> {
+    for row in statuses {
+        let mut matched = false;
+        for step in steps.iter_mut().filter(|step| {
+            step.directory == row.directory
+                && step.commit == row.commit
+                && step.command == row.command
+                && step.step == row.step
+                && step.unit == row.unit
+        }) {
+            step.status = Some(row.status);
+            matched = true;
+        }
+        if !matched && row.status == Status::Ok {
+            return Err(format!(
+                "{}, line {}: the step {:?} of {:?} for the unit {:?} is said to have ended well, and no file of seconds beside it has it",
+                row.file, row.line, row.step, row.command, row.unit
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read_seconds(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<Seconds>, String> {
@@ -573,6 +704,7 @@ fn read_seconds(files: &[(String, Vec<u8>)], of_commits: bool) -> Result<Vec<Sec
                 millis,
                 budget: None,
                 machine: None,
+                status: None,
             });
         }
     }
@@ -1503,6 +1635,139 @@ AssertionError: expected 1 to be 2 // Object.is equality
             ]
         );
         assert_eq!(seconds(&[file("test/rust.xml", "<testsuites/>")]), Ok(Steps::default()));
+    }
+
+    // A file that gives each step its status, beside the files of seconds, is no file of seconds, budgets, JUnit or machine,
+    // and gives each step of the same directory, command, step and unit its status; a step it does not name has none. The
+    // seconds and the tests are read as they are read without it.
+    #[test]
+    fn a_status_file_beside_the_files_of_seconds_gives_each_step_of_the_same_directory_command_step_and_unit_its_status()
+     {
+        let plain = vec![
+            csv(
+                "test/rust.seconds.csv",
+                "command,step,unit,seconds\nrust,cargo,,0.4\nrust,compiling,a,3\nrust,linking,,2\n",
+            ),
+            csv("lint/lint.seconds.csv", "command,step,unit,seconds\nrust,cargo,,10\n"),
+            file(
+                "test/rust.xml",
+                r#"<testsuites><testsuite name="u"><testcase name="t" time="0.1"/></testsuite></testsuites>"#,
+            ),
+        ];
+        let mut with = plain.clone();
+        with.push(csv(
+            "test/rust.status.csv",
+            "command,step,unit,status\nrust,cargo,,ok\nrust,compiling,a,failed\nrust,gone,,failed\n",
+        ));
+        let got = |files: &[File]| -> Vec<(String, String, String, Option<Status>)> {
+            (seconds(files).unwrap().artifacts[0].steps.iter())
+                .map(|s| (s.job.clone(), s.step.clone(), s.unit.clone(), s.status))
+                .collect()
+        };
+        assert_eq!(
+            got(&with),
+            [
+                ("test", "cargo", "", Some(Status::Ok)),
+                ("test", "compiling", "a", Some(Status::Failed)),
+                ("test", "linking", "", None),
+                ("lint", "cargo", "", None),
+            ]
+            .map(|(job, step, unit, status)| (job.to_string(), step.to_string(), unit.to_string(), status))
+        );
+        let unjoined: Vec<_> = got(&plain)
+            .into_iter()
+            .map(|(job, step, unit, _)| (job, step, unit))
+            .collect();
+        let joined: Vec<_> = got(&with)
+            .into_iter()
+            .map(|(job, step, unit, _)| (job, step, unit))
+            .collect();
+        assert_eq!(joined, unjoined, "the status file adds no step and takes none away");
+        assert_eq!(read(&with).map(|run| run.cases.len()), Ok(1));
+    }
+
+    // A file of statuses that is not so is refused, with the file and the line: a status that is neither ok nor failed, a
+    // row of another length, a step given a status twice, a header that is not the one, an empty file, and a row that says
+    // `ok` for a step no file of seconds of the same directory has. A row that says `failed` for such a step is no fault:
+    // a step may stop before its time is taken. The files of seconds beside it are not read in part.
+    #[test]
+    fn a_status_file_that_is_not_so_is_refused_with_its_file_and_its_line() {
+        let refused = |text: &str| {
+            seconds(&[
+                csv("test/rust.seconds.csv", "command,step,unit,seconds\nrust,cargo,,1\n"),
+                csv("test/rust.status.csv", text),
+            ])
+            .unwrap_err()
+        };
+        let head = "command,step,unit,status\n";
+        assert_eq!(
+            refused(&format!("{head}rust,cargo,,fine\n")),
+            "test/rust.status.csv, line 2: the status \"fine\" is neither ok nor failed"
+        );
+        assert_eq!(
+            refused(&format!("{head}rust,cargo,ok\n")),
+            "test/rust.status.csv, line 2: 3 values, and the header names 4 columns"
+        );
+        assert_eq!(
+            refused(&format!("{head}rust,cargo,,ok\nrust,cargo,,failed\n")),
+            "test/rust.status.csv, line 3: the step \"cargo\" of \"rust\" for the unit \"\" has a status already, in test/rust.status.csv, line 2"
+        );
+        assert_eq!(
+            refused("step,status\ncargo,ok\n"),
+            "test/rust.status.csv: its header is \"step,status\", not \"command,step,unit,status\""
+        );
+        assert_eq!(refused(""), "test/rust.status.csv is empty: it has no header line");
+        assert_eq!(
+            refused(&format!("{head}rust,gone,,ok\n")),
+            "test/rust.status.csv, line 2: the step \"gone\" of \"rust\" for the unit \"\" is said to have ended well, and no file of seconds beside it has it"
+        );
+        // The same step in the directory of another job is not the step of the file of seconds beside it.
+        let other = seconds(&[
+            csv("test/rust.seconds.csv", "command,step,unit,seconds\nrust,cargo,,1\n"),
+            csv("other/rust.status.csv", &format!("{head}rust,cargo,,ok\n")),
+        ])
+        .unwrap_err();
+        assert!(other.starts_with("other/rust.status.csv, line 2: the step"), "{other}");
+        let stopped = seconds(&[
+            csv("test/rust.seconds.csv", "command,step,unit,seconds\nrust,cargo,,1\n"),
+            csv("test/rust.status.csv", &format!("{head}rust,gone,,failed\n")),
+        ])
+        .unwrap();
+        assert_eq!(stopped.artifacts[0].steps[0].status, None);
+    }
+
+    // A nightly run's file of statuses names the commit on each row, as its file of seconds does, and a status is joined to
+    // the row of the same commit.
+    #[test]
+    fn the_status_file_of_a_nightly_run_gives_each_row_of_a_commit_its_status() {
+        let said = seconds_of_commits(&[
+            csv(
+                "whole-rebuild/whole-rebuild.seconds.csv",
+                "commit,command,step,unit,seconds\nc1,whole-rebuild,total,,10\nc2,whole-rebuild,total,,11\n",
+            ),
+            csv(
+                "whole-rebuild/whole-rebuild.status.csv",
+                "commit,command,step,unit,status\nc1,whole-rebuild,total,,ok\nc2,whole-rebuild,total,,failed\n",
+            ),
+        ])
+        .unwrap();
+        let said: Vec<(&str, Option<Status>)> = said.iter().map(|s| (s.commit.as_deref().unwrap(), s.status)).collect();
+        assert_eq!(said, [("c1", Some(Status::Ok)), ("c2", Some(Status::Failed))]);
+        let wrong_commit = seconds_of_commits(&[
+            csv(
+                "whole-rebuild/whole-rebuild.seconds.csv",
+                "commit,command,step,unit,seconds\nc1,whole-rebuild,total,,10\n",
+            ),
+            csv(
+                "whole-rebuild/whole-rebuild.status.csv",
+                "commit,command,step,unit,status\nc2,whole-rebuild,total,,ok\n",
+            ),
+        ])
+        .unwrap_err();
+        assert!(
+            wrong_commit.starts_with("whole-rebuild/whole-rebuild.status.csv, line 2: the step"),
+            "{wrong_commit}"
+        );
     }
 
     // A file of budgets gives each step of the same command, step and unit its budget, in seconds to the millisecond,

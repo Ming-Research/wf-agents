@@ -38,7 +38,7 @@ use std::sync::Arc;
 use flow::Texts;
 use flow::agents::{ObservedWords, Tool, fill};
 use store::WorkNumber;
-use work::timed::{Reading, Source, each_run_once};
+use work::timed::{Reading, Source, Status, Step, each_run_once};
 use work::{Ask, Halt, Time, Work};
 
 use crate::history::{HISTORY_SAMPLES, Sorted, line, line_of_sorted, median};
@@ -644,6 +644,60 @@ pub struct StepSlower {
     pub after: f64,
     /// The line of the groups before it became slower, in milliseconds.
     pub line: f64,
+    /// How many commits of main, the first one included, the step has been past the line at: each has a run that was
+    /// judged.
+    pub groups: usize,
+    /// How many runs of those commits were judged, and the newest of them, at most [`STEP_RUNS_SAID`], oldest first.
+    pub used_runs: usize,
+    pub used: Vec<StepRun>,
+    /// How many runs of those commits were left out because the step or its job did not end well ([`judged`]), and the
+    /// newest of them, at most [`STEP_RUNS_SAID`], oldest first.
+    pub left_out_runs: usize,
+    pub left_out: Vec<StepRun>,
+}
+
+/// How many runs an observation of a slower step names, of those it judged and of those it left out.
+pub const STEP_RUNS_SAID: usize = 8;
+
+/// A run a step was read from, as the observation of a slower step names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepRun {
+    /// The number GitHub gives the run; for a reading of main from a nightly run, the number of that run.
+    pub run: String,
+    /// The job that reported the step, none where the record was kept before it was.
+    pub job: Option<String>,
+    /// Whether that job passed, none where no pass or failure of it is known.
+    pub job_passed: Option<bool>,
+    /// What the project said of how the step ended, none where it said nothing.
+    pub status: Option<Status>,
+}
+
+/// The run a reading is of, as a step of it names it.
+fn step_run(reading: &Reading, step: &Step) -> StepRun {
+    let run = match (reading.run, reading.asking.strip_prefix("nightly/")) {
+        (Some(run), _) => run.to_string(),
+        (None, Some(run)) => run.to_string(),
+        (None, None) => reading.asking.clone(),
+    };
+    StepRun {
+        run,
+        job: step.job.clone(),
+        job_passed: reading.job_result(step),
+        status: step.status,
+    }
+}
+
+/// Whether the seconds of a step say what the step takes: the step ended well. Where the project says how it ended, that
+/// is what counts, since a job that failed may hold steps that ran to their end, and a job that passed a step the project
+/// knows stopped; where it says nothing, the step counts if its job passed. A step whose job is not known to have passed,
+/// as one that failed, was cancelled or skipped, or one kept before the job was, is not judged: the seconds a step took
+/// before it stopped are no seconds of the step.
+fn judged(reading: &Reading, step: &Step) -> bool {
+    match step.status {
+        Some(Status::Ok) => true,
+        Some(Status::Failed) => false,
+        None => reading.job_result(step) == Some(true),
+    }
 }
 
 /// Every run whose steps are judged, each with the project it is of: the runs of the works, each run once however many
@@ -681,8 +735,12 @@ pub fn steps_slower<'a>(
 ) -> Vec<StepSlower> {
     // The project, machine, command, step and unit of a step.
     type Key<'k> = (Option<&'k str>, &'k str, &'k str, &'k str, &'k str);
-    // What a step took in each run on a commit of main: the commit's work, and the seconds.
-    type Group = (Option<u64>, Vec<f64>);
+    // What a step took in each run of a commit of main that is judged: the commit's work, the seconds, and the runs.
+    struct Group {
+        work: Option<u64>,
+        took: Vec<f64>,
+        used: Vec<StepRun>,
+    }
     // A commit of main: when it was made, and which it is.
     type Commit<'c> = (u64, &'c str);
     // The steps looked at, as those of the reading it is asked of, so that what is not looked at is not grouped.
@@ -719,8 +777,11 @@ pub fn steps_slower<'a>(
         .into_iter()
         .filter_map(|(project, commits)| Some((project, *commits.iter().rev().nth(STEP_HISTORY - 1)?)))
         .collect();
-    // For each step, each commit of main with its time, and what the step took in the runs on it.
+    // For each step, each commit of main with its time, and what the step took in the runs on it that are judged.
     let mut found: BTreeMap<Key, BTreeMap<Commit, Group>> = BTreeMap::new();
+    // For each step, each commit of main with its time, and the runs on it that are left out ([`judged`]): they are no
+    // group of the step, so that a commit with none judged has no value.
+    let mut left: BTreeMap<Key, BTreeMap<Commit, Vec<StepRun>>> = BTreeMap::new();
     for (project, reading) in readings {
         let Some(base) = &reading.base else {
             continue;
@@ -743,15 +804,27 @@ pub fn steps_slower<'a>(
             if wanted.as_ref().is_some_and(|wanted| !wanted.contains(&key)) {
                 continue;
             }
-            let group = found.entry(key).or_default();
-            let (_, took) = group.entry(stood).or_insert((base.work, Vec::new()));
-            took.push(step.millis as f64);
+            if !judged(reading, step) {
+                left.entry(key)
+                    .or_default()
+                    .entry(stood)
+                    .or_default()
+                    .push(step_run(reading, step));
+                continue;
+            }
+            let group = found.entry(key).or_default().entry(stood).or_insert_with(|| Group {
+                work: base.work,
+                took: Vec::new(),
+                used: Vec::new(),
+            });
+            group.took.push(step.millis as f64);
+            group.used.push(step_run(reading, step));
         }
     }
     let mut slower = Vec::new();
     for ((project, machine, command, step, unit), groups) in found {
         let ordered: Vec<(&Commit, &Group)> = groups.iter().collect();
-        let values: Vec<f64> = ordered.iter().filter_map(|(_, (_, took))| median(took)).collect();
+        let values: Vec<f64> = ordered.iter().filter_map(|(_, group)| median(&group.took)).collect();
         if values.len() < HISTORY_SAMPLES + STEP_RUN_OF {
             continue;
         }
@@ -765,7 +838,7 @@ pub fn steps_slower<'a>(
         // alone may stand where single runs of the history went before.
         let runs_of = |groups: &[(&Commit, &Group)]| -> Vec<f64> {
             (groups.iter())
-                .flat_map(|(_, (_, took))| took.iter().copied())
+                .flat_map(|(_, group)| group.took.iter().copied())
                 .collect()
         };
         let mut before = Counted::new(&values);
@@ -807,11 +880,27 @@ pub fn steps_slower<'a>(
             continue;
         };
         let at = run;
-        let ((_, base), (work, _)) = ordered[at];
+        let (commit, group) = ordered[at];
+        let first = *commit;
+        let base = first.1;
+        // The runs of the commits from the one it became slower at: those judged, and those left out for the step or its job.
+        let used: Vec<&StepRun> = (ordered[at..].iter())
+            .flat_map(|(_, group)| group.used.iter())
+            .collect();
+        let left_out: Vec<&StepRun> = (left.get(&(project, machine, command, step, unit)).into_iter())
+            .flat_map(|commits| commits.range(first..))
+            .flat_map(|(_, runs)| runs.iter())
+            .collect();
+        let newest = |runs: &[&StepRun]| -> Vec<StepRun> {
+            runs[runs.len().saturating_sub(STEP_RUNS_SAID)..]
+                .iter()
+                .map(|run| (*run).clone())
+                .collect()
+        };
         slower.push(StepSlower {
             project: project.map(str::to_string),
             base: base.to_string(),
-            work: *work,
+            work: group.work,
             command: command.to_string(),
             step: step.to_string(),
             unit: unit.to_string(),
@@ -821,6 +910,11 @@ pub fn steps_slower<'a>(
             // default: the groups from the start are not empty, as the latest groups are among them.
             after: median(&values[at..]).unwrap_or_default(),
             line,
+            groups: ordered.len() - at,
+            used_runs: used.len(),
+            used: newest(&used),
+            left_out_runs: left_out.len(),
+            left_out: newest(&left_out),
         });
     }
     slower
@@ -898,6 +992,12 @@ pub fn say_slower(words: &ObservedWords, slower: &StepSlower, merged: Option<Wor
     let (before, after, line) = (seconds(slower.before), seconds(slower.after), seconds(slower.line));
     // default: the text for a commit that no work the engine holds merged is the one that does not say a work.
     let work = merged.map(|work| work.to_string()).unwrap_or_default();
+    let (groups, used, failed) = (
+        slower.groups.to_string(),
+        slower.used_runs.to_string(),
+        slower.left_out_runs.to_string(),
+    );
+    let (used_runs, failed_runs) = (said_runs(&slower.used), said_runs(&slower.left_out));
     let slots = [
         ("machine", slower.machine.as_str()),
         ("command", slower.command.as_str()),
@@ -908,12 +1008,44 @@ pub fn say_slower(words: &ObservedWords, slower: &StepSlower, merged: Option<Wor
         ("before", before.as_str()),
         ("after", after.as_str()),
         ("line", line.as_str()),
+        ("groups", groups.as_str()),
+        ("used", used.as_str()),
+        ("used_runs", used_runs.as_str()),
+        ("failed", failed.as_str()),
+        ("failed_runs", failed_runs.as_str()),
     ];
     let text = match merged {
         Some(_) => &words.slower_text,
         None => &words.slower_text_unowned,
     };
     (fill(&words.slower_title, &slots), fill(text, &slots))
+}
+
+/// The runs of a slower step, each as its number, the job that reported the step with whether it passed, and what the
+/// project said of the step, joined by commas; a hyphen for none.
+fn said_runs(runs: &[StepRun]) -> String {
+    if runs.is_empty() {
+        return "-".to_string();
+    }
+    let said: Vec<String> = (runs.iter())
+        .map(|run| {
+            // default: a step kept before its job was named has no job name, and the text says "a job" for it, as which
+            // job reported it is not known.
+            let job = run.job.as_deref().unwrap_or("a job");
+            let passed = match run.job_passed {
+                Some(true) => "passed",
+                Some(false) => "failed",
+                None => "no result",
+            };
+            let step = match run.status {
+                Some(Status::Ok) => ", step ok",
+                Some(Status::Failed) => ", step failed",
+                None => "",
+            };
+            format!("{} ({job}: {passed}{step})", run.run)
+        })
+        .collect();
+    said.join(", ")
 }
 
 /// One test of the work's runs, for the datum.
@@ -2245,6 +2377,9 @@ mod tests {
                     unit: unit.to_string(),
                     machine: Some("m".to_string()),
                     millis: *millis,
+                    job: Some("job".to_string()),
+                    job_passed: Some(true),
+                    status: None,
                 })
                 .collect(),
             jobs: Vec::new(),

@@ -281,7 +281,8 @@ class Requests(unittest.TestCase):
             # The seconds file is written as for every request; this one built and ran nothing, so it holds the two steps
             # every request takes and no compile, link or preparing step.
             self.assertEqual(
-                sorted(p.name for p in results.iterdir()), ["rust-not-found.xml", "rust.seconds.csv", "rust.xml"]
+                sorted(p.name for p in results.iterdir()),
+                ["rust-not-found.xml", "rust.seconds.csv", "rust.status.csv", "rust.xml"],
             )
             self.assertEqual((results / "rust.xml").read_text(), "<testsuites/>\n")
             # The name no program holds is said to the engine with no near name, as the sources hold none close to it.
@@ -427,10 +428,15 @@ class NextestSettings(unittest.TestCase):
                                                   "--cargo-profile", "ci", "--profile", "ci", name]), code)
                 self.assertIn(said, out.getvalue())
                 if writes == "yes":
-                    self.assertEqual(sorted(p.name for p in results.iterdir()), ["rust-1.xml", "rust.seconds.csv"])
+                    self.assertEqual(
+                        sorted(p.name for p in results.iterdir()), ["rust-1.xml", "rust.seconds.csv", "rust.status.csv"]
+                    )
                 else:
                     self.assertIn("Fault: nextest ended with 0", out.getvalue())
-                    self.assertEqual(sorted(p.name for p in results.iterdir()), ["rust-unbuilt.xml", "rust.seconds.csv"])
+                    self.assertEqual(
+                        sorted(p.name for p in results.iterdir()),
+                        ["rust-unbuilt.xml", "rust.seconds.csv", "rust.status.csv"],
+                    )
                     [suite] = ET.parse(results / "rust-unbuilt.xml").getroot().iter("testsuite")
                     self.assertEqual(suite.get("name"), "lower::all")
                     self.assertIn("its JUnit file is not at", suite.find("error").text)
@@ -674,6 +680,37 @@ class Time(unittest.TestCase):
             # Nothing was built or run, so only what the tool itself did has a row.
             self.assertEqual([line.split(",")[1] for line in lines[1:]], ["finding", "own"])
             self.assertTrue((results / "rust.xml").is_file())
+            # The steps it took ended well: the status file has a row for each row of the seconds file, each `ok`.
+            self.assertEqual(
+                (results / "rust.status.csv").read_text().splitlines(),
+                ["command,step,unit,status", "rust,finding,,ok", "rust,own,,ok"],
+            )
+
+    def test_the_status_file_has_a_row_for_each_row_of_the_seconds_file_and_the_steps_that_build_failed_where_a_program_was_not_built(self):
+        records = [
+            {"role": "cargo", "command": "test", "child": 4.0, "wrapper": 0.02, "status": 0},
+            {"role": "compile", "crate": "upper", "test": True, "package": "upper", "manifest_dir": "/w/upper",
+             "child": 3.0, "wrapper": 0.01, "status": 0},
+            {"role": "link", "package": "upper", "crate": "upper", "output": "/w/target/deps/all-0123456789abcdef",
+             "child": 0.8, "wrapper": 0.01, "status": 0},
+        ]
+        result = fr.account(records, own=0.3, children=4.0, finding=0.1, queries=0.0)
+        seconds = [(step, unit) for step, unit, _ in fr.seconds_rows(result)]
+        self.assertTrue({"finding", "cargo", "compiling", "linking", "own"} <= {step for step, _ in seconds}, seconds)
+
+        def statuses(built):
+            lines = fr.status_csv(result, built).splitlines()
+            self.assertEqual(lines[0], "command,step,unit,status")
+            return [tuple(line.split(",")) for line in lines[1:]]
+
+        well = statuses(True)
+        self.assertEqual([row[1:3] for row in well], seconds, "a row for each row of the seconds file, in its order")
+        self.assertEqual({row[3] for row in well}, {"ok"})
+        stopped = {row[1]: row[3] for row in statuses(False)}
+        # What builds did not end well; finding the tests and the tool's own work did.
+        self.assertEqual(
+            stopped, {"finding": "ok", "cargo": "failed", "compiling": "failed", "linking": "failed", "own": "ok"}
+        )
 
     def test_json_names_a_file_that_the_request_writes_whatever_ran(self):
         with tempfile.TemporaryDirectory() as tmp:

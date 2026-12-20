@@ -277,6 +277,9 @@ fn stepped(asking: &str, n: u64, merged: Option<u64>, steps: &[(&str, u64)]) -> 
                 unit: unit.to_string(),
                 machine: Some("m".to_string()),
                 millis: *millis,
+                job: Some("job".to_string()),
+                job_passed: Some(true),
+                status: None,
             })
             .collect(),
         tests: Vec::new(),
@@ -417,6 +420,9 @@ fn nightly(run: u64, from: u64, groups: u64, merged: Option<u64>, steps: &[(&str
                 unit: unit.to_string(),
                 machine: Some("m".to_string()),
                 millis: *millis,
+                job: Some("job".to_string()),
+                job_passed: Some(true),
+                status: None,
             })
             .collect(),
         jobs: Vec::new(),

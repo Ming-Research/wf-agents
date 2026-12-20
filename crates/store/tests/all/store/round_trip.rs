@@ -853,6 +853,9 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
         unit: unit.to_string(),
         machine: machine.map(str::to_string),
         millis,
+        job: None,
+        job_passed: None,
+        status: None,
     };
     let reading = |asking: &str, base: Option<work::timed::Base>, steps| work::Reading {
         asking: asking.to_string(),
@@ -879,8 +882,16 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
             "call/1",
             Some(base(Some(12))),
             vec![
-                step("cargo", "", Some("14900k"), 500),
-                step("compiling", "a, b (tests)", Some("14900k"), 3_250),
+                work::timed::Step {
+                    job: Some("test".to_string()),
+                    status: Some(work::timed::Status::Ok),
+                    ..step("cargo", "", Some("14900k"), 500)
+                },
+                work::timed::Step {
+                    job: Some("test".to_string()),
+                    status: Some(work::timed::Status::Failed),
+                    ..step("compiling", "a, b (tests)", Some("14900k"), 3_250)
+                },
                 step("finding", "", None, 100),
             ],
         ),
@@ -905,6 +916,19 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
             )
         })
         .collect();
+    // The job that reported each step and what the project said of how it ended; a run with jobs keeps no job result on a
+    // step, and a step that says none loads back with none.
+    let said: Vec<_> = (d.work.timed[0].reading.steps.iter())
+        .map(|s| (s.job.as_deref(), s.job_passed, s.status))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (Some("test"), None, Some(work::timed::Status::Ok)),
+            (Some("test"), None, Some(work::timed::Status::Failed)),
+            (None, None, None),
+        ]
+    );
     let on = |work| Some(("89abcde".to_string(), 1_796_040_000_000, work));
     assert_eq!(
         kept,

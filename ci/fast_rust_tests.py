@@ -90,6 +90,13 @@ file linked, by its package and its name without Cargo's hash) and `own`; a step
 unit empty; a step that did not run has no row. The rows of a step add up to the seconds the table gives it. The piece `tests` is not in it: what the tests
 take depends on which were named, and each test's own time is in the JUnit.
 
+The status file. Beside it the tool writes `DIR/rust.status.csv`, with the header `command,step,unit,status` and a row for
+each row of the seconds file, saying whether the step ended well: `ok`, or `failed` where it stopped or exited otherwise.
+The steps that build (`preparing`, `cargo`, `compiling`, `linking`) ended well where every program asked for was built,
+and failed where one was not, since the seconds of a build that stopped are the time it took to stop. A test that failed
+is no failure of a step: the tests are not a step of the file. The engine counts the seconds of a step the file says ended
+well even where the job failed at a test, and leaves out those of a step that did not.
+
 Why not Cargo and nextest alone: nextest finds a test by building and listing every program of the packages it is
 given, which principle 8 rules out, and Cargo's `--timings` gives each unit's wall-clock time, not its processor time,
 and does not part a link from its compile.
@@ -835,6 +842,11 @@ def time_json(result: dict) -> dict:
 # The name of the file in the results directory that holds the seconds of the steps, and its header.
 SECONDS_FILE = "rust.seconds.csv"
 SECONDS_HEADER = "command,step,unit,seconds"
+# The name of the file beside it that says whether each step of it ended well, and its header.
+STATUS_FILE = "rust.status.csv"
+STATUS_HEADER = "command,step,unit,status"
+# The steps that build: they did not end well where a program asked for was not built.
+BUILDING_STEPS = ("preparing", "cargo", "compiling", "linking")
 # The pieces of the time that are the same kind of work whatever tests a request names, in the order the file lists
 # them. The piece `tests` is left out: what the tests take depends on which were named, and each test's own time is in
 # the JUnit file.
@@ -914,6 +926,17 @@ def seconds_csv(result: dict) -> str:
     lines = [SECONDS_HEADER]
     for step, unit, seconds in seconds_rows(result):
         lines.append(",".join(csv_field(value) for value in ("rust", step, unit)) + f",{seconds:.4f}")
+    return "\n".join(lines) + "\n"
+
+
+def status_csv(result: dict, built: bool) -> str:
+    """The text of the status file: a row for each row of the seconds file, `ok` where the step ended well and `failed`
+    where it did not. A step that builds ended well where every program asked for was built (`built`); the steps that
+    only find the tests or are the tool's own work ended well wherever the tool got to write the file."""
+    lines = [STATUS_HEADER]
+    for step, unit, _ in seconds_rows(result):
+        ended = built or step not in BUILDING_STEPS
+        lines.append(",".join(csv_field(value) for value in ("rust", step, unit)) + f",{'ok' if ended else 'failed'}")
     return "\n".join(lines) + "\n"
 
 
@@ -1223,6 +1246,10 @@ def answer(options, root: Path, names: list, results: Path, logs: Path, added: l
         (results / SECONDS_FILE).write_text(seconds_csv(spent), encoding="utf-8")
     except OSError as why:
         raise Failure(f"the seconds of the steps cannot be written to {results / SECONDS_FILE}: {why}")
+    try:
+        (results / STATUS_FILE).write_text(status_csv(spent, not done.unbuilt), encoding="utf-8")
+    except OSError as why:
+        raise Failure(f"the statuses of the steps cannot be written to {results / STATUS_FILE}: {why}")
     if options.json:
         try:
             Path(options.json).write_text(json.dumps(time_json(spent), indent=1) + "\n", encoding="utf-8")

@@ -280,6 +280,19 @@ class Time(unittest.TestCase):
         steps = [line.split(",")[1] for line in fp.seconds_csv(none).splitlines()[1:]]
         self.assertEqual(steps, ["finding", "own"])
 
+    def test_the_status_file_has_a_row_for_each_row_of_the_seconds_file_and_says_the_steps_after_the_finding_stopped_where_vitest_did(self):
+        records = [{"pid": 1, "script": "/r/node_modules/vitest/vitest.mjs", "cpu": 0.6},
+                   {"pid": 2, "script": "/r/node_modules/vitest/dist/workers/forks.js", "cpu": 0.4}]
+        result = fp.account(records, "/r/node_modules/vitest/vitest.mjs", own=0.3, children=1.5, finding=0.2)
+        steps = [line.split(",")[1] for line in fp.seconds_csv(result).splitlines()[1:]]
+        well = [line.split(",") for line in fp.status_csv(result, True).splitlines()]
+        self.assertEqual(well[0], ["command", "step", "unit", "status"])
+        self.assertEqual([(r[0], r[1], r[2], r[3]) for r in well[1:]], [("page", step, "", "ok") for step in steps])
+        # Where Vitest ended with other than 0 or left a file unloaded, the finding of the tests still ended well: it ended
+        # before Vitest started; the steps that are Vitest's run and what it started did not.
+        stopped = {line.split(",")[1]: line.split(",")[3] for line in fp.status_csv(result, False).splitlines()[1:]}
+        self.assertEqual(stopped, {"finding": "ok", "vitest": "failed", "rest": "failed", "own": "failed"})
+
 
     def test_a_piece_measured_a_little_under_nothing_gives_no_negative_row_that_the_engine_would_refuse_the_file_for(self):
         # What the tool started took less, by the processors' own count, than the Node processes say they took: the rest is
@@ -394,6 +407,12 @@ class Request(unittest.TestCase):
             self.assertEqual(rows[0], ["command", "step", "unit", "seconds"])
             self.assertEqual([r[1] for r in rows[1:3]], ["finding", "vitest"])
             self.assertNotIn("workers", [r[1] for r in rows])
+            # Each of those steps has its status beside, in the same order. A file did not load here (the exit code is 1),
+            # so the finding ended well and the steps of Vitest's run did not.
+            statuses = [line.split(",") for line in (results / "page.status.csv").read_text().splitlines()]
+            self.assertEqual(statuses[0], ["command", "step", "unit", "status"])
+            self.assertEqual([r[1] for r in statuses[1:]], [r[1] for r in rows[1:]])
+            self.assertEqual({r[1]: r[3] for r in statuses[1:]}, {r[1]: "ok" if r[1] == "finding" else "failed" for r in rows[1:]})
             # The results of an earlier request are never taken for this one's.
             code, _ = self.run_main(["--root", str(root), "--results", str(results), "a > one"])
             self.assertEqual(code, 2)

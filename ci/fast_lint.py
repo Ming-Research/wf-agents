@@ -86,6 +86,11 @@ The seconds file. With `--results` the tool writes `lint.seconds.csv`, which the
 history of the same step: the header `command,step,unit,seconds`, then a row, with no unit, for each step that ran, and
 the tool's start and report, so that the rows add up to the total the table gives.
 
+The status file. With `--results` the tool also writes `lint.status.csv`, with the header `command,step,unit,status` and a
+row for each row of the seconds file, in its order: `failed` for a step that exited with other than 0, as one that found a
+fault, and `ok` for the others. The engine counts the seconds of a step the file says ended well even where the job
+failed, and leaves out those of a step that did not.
+
 It exits with 0 when every step that ran passed, with 1 when one found a fault, and with 2 when it could not run, saying
 why. It needs Python 3.11 or later (`tomllib`), git, and the tools each step that runs uses.
 """
@@ -638,6 +643,9 @@ def seconds() -> float:
 # The name of the file in the results directory that holds the seconds of the steps, and its header.
 SECONDS_FILE = "lint.seconds.csv"
 SECONDS_HEADER = "command,step,unit,seconds"
+# The name of the file beside it that says whether each step of it ended well, and its header.
+STATUS_FILE = "lint.status.csv"
+STATUS_HEADER = "command,step,unit,status"
 
 
 def csv_field(text: str) -> str:
@@ -650,14 +658,33 @@ class Clock:
 
     def __init__(self):
         self.pieces = []
+        # Which pieces, by their place in `pieces`, did not end well, and the place of the piece being timed.
+        self.failed = set()
+        self.at = 0
 
     @contextlib.contextmanager
     def piece(self, name: str):
         start = seconds()
+        self.at = len(self.pieces)
         try:
             yield
         finally:
             self.pieces.append((name, seconds() - start))
+
+    def stopped(self):
+        """Says the piece being timed did not end well: it exited with other than 0."""
+        self.failed.add(self.at)
+
+    def status_csv(self) -> str:
+        """The text of the status file: the header `command,step,unit,status` and a row for each row of the seconds file, in
+        its order, `failed` for a piece that did not end well and `ok` for the others, the tool's start and report among
+        them."""
+        names = [name for name, _ in self.pieces] + ["the tool's start and report"]
+        lines = [STATUS_HEADER]
+        lines += [
+            f"lint,{csv_field(name)},,{'failed' if at in self.failed else 'ok'}" for at, name in enumerate(names)
+        ]
+        return "\n".join(lines) + "\n"
 
     def csv(self, total: float) -> str:
         """The seconds of each step as the file the engine reads holds them: the header `command,step,unit,seconds`
@@ -791,6 +818,8 @@ def lint(root: Path, base, out, results: Path | None = None) -> int:
                 continue
             with clock.piece(each.name.lower()):
                 ok = run_step(each, root, out)
+                if not ok:
+                    clock.stopped()
                 if each.record:
                     each.record.parent.mkdir(parents=True, exist_ok=True)
                     each.record.write_text(each.inputs if ok else "", encoding="utf-8")
@@ -809,6 +838,10 @@ def lint(root: Path, base, out, results: Path | None = None) -> int:
             (results / SECONDS_FILE).write_text(clock.csv(total), encoding="utf-8")
         except OSError as why:
             raise Failure(f"the seconds of the steps cannot be written to {results / SECONDS_FILE}: {why}")
+        try:
+            (results / STATUS_FILE).write_text(clock.status_csv(), encoding="utf-8")
+        except OSError as why:
+            raise Failure(f"the statuses of the steps cannot be written to {results / STATUS_FILE}: {why}")
     return 0 if passed else 1
 
 
