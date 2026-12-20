@@ -47,7 +47,17 @@ const EXPECTED_CHANGES: &str = "expected_changes";
 
 /// The fields of a question, of either shape, as the engine reads them, the mark `tree` of a form made while questions
 /// had it among them.
-const QUESTION_FIELDS: [&str; 7] = ["name", "waits", "tree", "recommends", "ask", "options", "withdrawn"];
+const QUESTION_FIELDS: [&str; 9] = [
+    "name",
+    "waits",
+    "tree",
+    "recommends",
+    "ask",
+    "options",
+    "withdraw",
+    "why",
+    "withdrawn",
+];
 
 /// A return as the agent writes it: one of the two kinds, or, where it mixes them, both, which the run's check sends
 /// back.
@@ -87,7 +97,9 @@ pub struct Reading {
 #[serde(untagged)]
 enum QuestionIn {
     Asked(AskedIn),
-    Withdrawn(WithdrawnIn),
+    Withdraw(WithdrawIn),
+    // Sessions keep the form they began with. Accept each pair of fields only as a whole.
+    EarlierWithdrawal(WithdrawnIn),
 }
 
 /// A question asked, as the agent writes it. A session begun while questions said whether the option taken goes into the
@@ -109,6 +121,13 @@ struct AskedIn {
 struct WayIn {
     does: String,
     follows: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WithdrawIn {
+    withdraw: String,
+    why: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -482,7 +501,11 @@ fn question(q: QuestionIn) -> Question {
             about: None,
             reasons: BTreeMap::new(),
         },
-        QuestionIn::Withdrawn(q) => Question::Withdrawn {
+        QuestionIn::Withdraw(q) => Question::Withdrawn {
+            name: q.withdraw,
+            why: q.why,
+        },
+        QuestionIn::EarlierWithdrawal(q) => Question::Withdrawn {
             name: q.name,
             why: q.withdrawn,
         },

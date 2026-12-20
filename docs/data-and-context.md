@@ -328,9 +328,9 @@ new session lacks it.
     wrote, and anything while no run of the cell was told the block (a question the engine asked of it ahead of its
     first run, with another cell's round, stands on no input of the cell's) do not enter it. While the cell is skipped
     it does not run to take the answer, so its question holds nothing: it stays, can be answered ahead, and says why its
-    cell does not run; once the cell applies again it holds the work again. A cell asks a question again, or withdraws
-    it, by writing its datum anew. It does not withdraw one the owner has answered at its latest version: a return that
-    does is sent back.
+    cell does not run; once the cell applies again it holds the work again. A cell asks or revises a question under `name`.
+    To withdraw one of its own unanswered questions it gives the name in `withdraw` and the reason in `why`. The engine
+    sends back a withdrawal of a question that does not stand or that the owner has already answered.
 
 33. Every agent's cell reads every cell's questions, so that what was asked and how it was answered is known to all:
     all of them, or, in the architect's flow, whose work never ends, those that stand and those answered since the cell
