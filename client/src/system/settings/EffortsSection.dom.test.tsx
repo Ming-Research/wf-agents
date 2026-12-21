@@ -5,7 +5,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { fixtureSettings } from '../fixtures';
-import { box, button, cleanUp, dock, dockButton, draw, pageOfThisFile, part, save, settingsSource, settle, type } from './harness';
+import { box, button, buttons, cleanUp, dock, dockButton, draw, pageOfThisFile, part, save, settingsSource, settle, type } from './harness';
 
 afterEach(cleanUp);
 
@@ -37,12 +37,12 @@ describe("the Settings view's Reasoning effort section", () => {
     expect(box(page, I1('3')).className).not.toContain('flows-own');
   });
 
-  // Another flow is picked in the switch; a flow with no agent's cell cannot be. Fails where the table does not follow the
-  // pick, or a flow with nothing to set can be picked.
-  it('shows the flow picked, and lets no flow with no agent’s cell be picked', async () => {
+  // Another flow is picked in the switch, which holds no flow with no agent's cell. Fails where the table does not follow the
+  // pick, or a flow with nothing to set is shown.
+  it('shows the flow picked, and leaves out a flow with no agent’s cell', async () => {
     const page = draw(settingsSource().source);
     await settle();
-    expect(button(section(page), 'deliver').disabled).toBe(true);
+    expect(buttons(section(page))).toEqual(['architect', 'engineer']);
     act(() => button(section(page), 'architect').click());
     expect(heads(page)).toEqual(['Level', 'K1']);
     expect(box(page, 'agents.efforts.architect.K1.1')).not.toBeNull();

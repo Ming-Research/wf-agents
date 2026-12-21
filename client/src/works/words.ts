@@ -2563,10 +2563,9 @@ export const SETTINGS_LEVEL_WORDS = {
 /// The words of the Reasoning effort section: the efforts of a flow's cells by level.
 export const SETTINGS_EFFORT_WORDS = {
   level: 'Level',
-  /// The name of the switch of the flows, and why a flow cannot be picked.
+  /// The name of the switch of the flows, and what a flow of it says on pointing.
   flow: 'Flow',
   flowTitle: (flow: string): string => `Show the efforts of the cells of ${flow}`,
-  noAgent: (flow: string): string => `The engine carries out every cell of ${flow} itself, so none runs at an effort`,
   noFlow: 'The engine runs no flow with a cell an agent carries out.',
   /// What stands beside the switch: what a faint effort is, and when a change counts.
   note: "Muted: the flow's own effort. An effort saved holds from each cell's next round.",

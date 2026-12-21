@@ -1,6 +1,7 @@
-// The Reasoning effort section of the Settings view: the effort each agents' cell of a flow runs its rounds at, for each level.
-// One flow is shown at a time, picked in the switch over the table: a row for each level, a column for each cell. A box the
-// file sets nothing for shows the effort the flow's own file sets, muted; its list gives that back, or sets another.
+// The Reasoning effort section of the Settings view: the effort each agents' cell of a flow runs its rounds at, for
+// each level. One flow is shown at a time, picked in the switch over the table, which leaves out a flow with no such
+// cell: a row for each level, a column for each cell. A box the file sets nothing for shows the effort the flow's own
+// file sets, muted; its list gives that back, or sets another.
 
 import { type CSSProperties, useState } from 'react';
 
@@ -23,17 +24,21 @@ export function effortsLabels(page: SettingsPage): Label[] {
   );
 }
 
+/// The flows with an effort to set: those with an agent's cell.
+const settable = (flows: FlowCells[]) => flows.filter((flow) => flow.cells.length > 0);
+
 /// The flow shown first: the one with the most agents' cells, the first of those with as many; none where no flow has any.
 export function firstFlow(flows: FlowCells[]): FlowCells | undefined {
-  return flows
-    .filter((flow) => flow.cells.length > 0)
-    .reduce<FlowCells | undefined>((most, flow) => (most === undefined || flow.cells.length > most.cells.length ? flow : most), undefined);
+  return settable(flows).reduce<FlowCells | undefined>(
+    (most, flow) => (most === undefined || flow.cells.length > most.cells.length ? flow : most),
+    undefined,
+  );
 }
 
 export function EffortsSection({ page, keys, valueOf, set }: SectionProps) {
   const [picked, setPicked] = useState<string | null>(null);
   // default: before the owner picks a flow, or where the one picked is gone, the first one is shown.
-  const flow = page.flows.find((f) => f.name === picked) ?? firstFlow(page.flows);
+  const flow = settable(page.flows).find((f) => f.name === picked) ?? firstFlow(page.flows);
   if (flow === undefined) return <p className="muted small">{words.noFlow}</p>;
   const byKey = new Map(keys.map((c) => [c.key, c]));
   const highest = byKey.get('agents.highest_level');
@@ -45,11 +50,7 @@ export function EffortsSection({ page, keys, valueOf, set }: SectionProps) {
           label={words.flow}
           value={flow.name}
           onChange={setPicked}
-          choices={page.flows.map((f) => ({
-            value: f.name,
-            name: f.name,
-            ...(f.cells.length === 0 ? { disabled: true, title: words.noAgent(f.name) } : { title: words.flowTitle(f.name) }),
-          }))}
+          choices={settable(page.flows).map((f) => ({ value: f.name, name: f.name, title: words.flowTitle(f.name) }))}
         />
         <span className="muted small">{words.note}</span>
       </div>
