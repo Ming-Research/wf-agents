@@ -102,10 +102,9 @@ function EffortBox({ c, cell, level, efforts, value, onChange }: {
   const own = cell.effort ?? words.programs;
   const said = (v: string) => (v === '' ? words.flowsOwn(own) : v);
   const tip = value === c.value ? c.key : SETTINGS_CONTROL_WORDS.inTheFile(said(c.value), c.key);
-  const classes = ['select mono', ...(value === '' ? ['flows-own'] : []), ...(value === c.value ? [] : ['unsaved'])];
   return (
     <select
-      className={classes.join(' ')}
+      className={`select mono${value === '' ? ' flows-own' : ''}${value === c.value ? '' : ' unsaved'}`}
       aria-label={c.key}
       title={words.boxTitle(cell.title, level, said(value), tip)}
       value={value}
