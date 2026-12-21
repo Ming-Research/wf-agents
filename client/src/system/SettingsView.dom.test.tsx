@@ -45,12 +45,13 @@ pageOfThisFile(CUT);
 
 describe('the Settings view', () => {
   // The sections' order and the keys each draws are of the whole page, which this test draws.
-  it('stands in five sections, in order, each with its own keys, the accounts saying that they take effect at once', async () => {
+  it('stands in six sections, in order, each with its own keys, the accounts saying that they take effect at once', async () => {
     const page = draw(settingsSource(undefined, 'whole').source);
     await settle();
     expect(labels(page)).toEqual([
       'Accounts take effect at once; their ceilings are saved with the page',
       'Levels',
+      'Reasoning effort',
       'Running',
       'Projects',
       'Others',

@@ -948,7 +948,7 @@ impl Listed {
 }
 
 /// The reasoning efforts an agent's round may run at, as the command line names them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     Low,
@@ -959,6 +959,9 @@ pub enum Effort {
 }
 
 impl Effort {
+    /// Every effort, the least first.
+    pub const ALL: [Effort; 5] = [Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
+
     /// The effort's name, as it is written and as the command line takes it.
     pub fn name(self) -> &'static str {
         match self {

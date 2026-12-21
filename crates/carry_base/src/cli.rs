@@ -1157,6 +1157,7 @@ mod tests {
             programs: [("claude".to_string(), program)].into(),
             levels: Default::default(),
             highest_level: None,
+            efforts: Default::default(),
             env: Vec::new(),
             subagents: Default::default(),
             work_budget_usd: None,

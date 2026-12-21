@@ -13,6 +13,7 @@ import type {
   AccountsPage,
   AccountUsage,
   Figure,
+  FlowCells,
   Going,
   Load,
   ProjectSettings,
@@ -299,6 +300,43 @@ export function fixtureUnderWay(): Going[] {
   );
 }
 
+/// The flows the engine runs: the works' own, with the most agents' cells, the architect's, and one whose every cell the
+/// engine carries out.
+function fixtureFlows(): FlowCells[] {
+  return [
+    { name: 'architect', cells: [{ id: 'K1', title: 'Keep the items', effort: 'high' }] },
+    { name: 'deliver', cells: [] },
+    {
+      name: 'engineer',
+      cells: [
+        { id: 'R1', title: 'Initial research', effort: 'high' },
+        { id: 'I1', title: 'Implement', effort: 'xhigh' },
+        { id: 'T1', title: 'Code review', effort: 'high' },
+      ],
+    },
+  ];
+}
+
+/// The efforts of the flows' cells at each level: the file sets the engineer's I1 at level 3 and leaves the others out.
+function fixtureEfforts(): SettingsTable[] {
+  return fixtureFlows().flatMap((flow) =>
+    flow.cells.map((cell) => {
+      const set = flow.name === 'engineer' && cell.id === 'I1';
+      return {
+        name: `agents.efforts.${flow.name}.${cell.id}`,
+        leftOut: !set,
+        keys: ['1', '2', '3'].map((level) => ({
+          key: level,
+          written: set && level === '3' ? '"high"' : null,
+          running: null,
+          change: { kind: 'effort' } as const,
+          default: { kind: 'unset' } as const,
+        })),
+      };
+    }),
+  );
+}
+
 /// The settings page as the engine gives it: every key its table of keys lets the page change, each in the table the file
 /// has it in or, where the file leaves it out, in a table left out, with the limits and the default the table gives it.
 /// `claude` keeps a session in its cache 60 minutes; `codex`, which the file gives no table of, keeps none.
@@ -318,6 +356,8 @@ export function fixtureSettings(): SettingsPage {
       { line: 'deep_researcher', above: 1 },
       { line: 'study', above: 1 },
     ],
+    flows: fixtureFlows(),
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     programs: [
       {
         name: 'claude',
@@ -356,6 +396,7 @@ export function fixtureSettings(): SettingsPage {
           left('let_on_allowance_usd', '1.0', { kind: 'dollars' }),
         ],
       },
+      ...fixtureEfforts(),
       { name: 'agents.subagents', leftOut: false, keys: [setting('most', '4', count, { default: standard('3') })] },
       {
         name: 'agents.levels.1',
@@ -451,6 +492,7 @@ export function fixtureSettingsOf(slice: SettingsSlice, page: SettingsPage = fix
   return {
     ...page,
     programs: slice.programs === true ? page.programs : [],
+    flows: slice.sections.includes('efforts') ? page.flows : [],
     projects: page.projects
       .filter((p) => (slice.projects ?? []).includes(p.name))
       .map((p) => ({ ...p, tables: keep(p.tables) })),

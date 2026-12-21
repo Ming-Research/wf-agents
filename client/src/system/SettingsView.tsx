@@ -1,11 +1,11 @@
-// The Settings view: the installation's settings in five sections, each in its own file under settings/: the accounts
+// The Settings view: the installation's settings in six sections, each in its own file under settings/: the accounts
 // the agents run under, which change at once, but for their usage ceilings, which are saved with the page; the levels;
-// how much runs at once; the projects; and the rest, in groups. This file is the frame they stand in: it reads the file
-// and the accounts, holds what the owner typed and did not save (the draft, kept in the browser through a reload, a
-// read of the file anew and a save refused), works out from the draft what changed, and draws the bar at the foot of
-// the page that says what is not saved and saves it, which puts it in force in the engine at once, and, in the line at
-// the top, the Restart of the engine. The sections draw their own keys and give the frame the words the list of changes
-// names them by; the frame knows nothing of what a section holds.
+// the reasoning effort of each cell by level; how much runs at once; the projects; and the rest, in groups. This file is
+// the frame they stand in: it reads the file and the accounts, holds what the owner typed and did not save (the draft,
+// kept in the browser through a reload, a read of the file anew and a save refused), works out from the draft what
+// changed, and draws the bar at the foot of the page that says what is not saved and saves it, which puts it in force in
+// the engine at once, and, in the line at the top, the Restart of the engine. The sections draw their own keys and give
+// the frame the words the list of changes names them by; the frame knows nothing of what a section holds.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -15,6 +15,7 @@ import { readAgainWords, SETTINGS_ACCOUNT_WORDS, SETTINGS_VIEW_WORDS as words } 
 import { type OnRestart, type Saved, type SettingsPage, useSystemSource } from './api';
 import { Accounts } from './settings/AccountsSection';
 import { Dock } from './settings/Dock';
+import { EffortsSection, effortsLabels } from './settings/EffortsSection';
 import { LevelsSection, levelsLabels } from './settings/LevelsSection';
 import {
   type AddedField,
@@ -96,9 +97,10 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   const priced = useMemo(() => page.programs.filter((p) => p.priced).map((p) => p.name), [page.programs]);
   const named = useMemo(() => ({
     levels: page.levels,
+    efforts: page.efforts,
     programs: page.programs,
     configured: new Set(page.programs.filter((p) => page.tables.some((t) => t.name === `agents.programs.${p.name}` && !t.leftOut)).map((p) => p.name)),
-  }), [page.levels, page.programs, page.tables]);
+  }), [page.levels, page.efforts, page.programs, page.tables]);
   // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed. The keys a
   // model typed opens are among the keys while it stays typed.
   const [typed, setTyped] = useState<Draft>(keptDraft);
@@ -144,6 +146,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
   // The names the list of what is not saved gives the keys, in the order the sections stand in.
   const ordered = [
     ...levelsLabels(page, keys, valueOf),
+    ...effortsLabels(page),
     ...runningLabels(keys),
     ...projectsLabels(keys),
     ...othersLabels(page, keys),
@@ -279,6 +282,9 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
           </PanelPart>
           <PanelPart label={words.levels}>
             <LevelsSection {...own} />
+          </PanelPart>
+          <PanelPart label={words.efforts}>
+            <EffortsSection {...own} />
           </PanelPart>
           <PanelPart label={words.running}>
             <RunningSection {...own} />

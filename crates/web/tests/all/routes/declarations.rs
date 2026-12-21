@@ -108,6 +108,7 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
         }),
         programs: Vec::new(),
         raised: Vec::new(),
+        flows: Vec::new(),
         keys: Vec::new(),
         start: Box::new(|_, _| web::settings::StartReading::default()),
         apply: Box::new(|_| Box::pin(async { Ok(()) })),

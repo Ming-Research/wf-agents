@@ -71,6 +71,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
         git: Box::new(|_, _| Err(std::io::Error::other("git is not used here"))),
         programs: Vec::new(),
         raised: Vec::new(),
+        flows: Vec::new(),
         keys: vec![web::settings::KeyFacts {
             path: ["projects", "_", "slots"].map(String::from).to_vec(),
             change: web::settings::Change::Count,
