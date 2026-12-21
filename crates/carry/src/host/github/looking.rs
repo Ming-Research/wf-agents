@@ -1,10 +1,11 @@
 //! What the check of the settings reads of GitHub for a project, before the engine that would read it is installed: the
 //! reads the engine makes, made by the code the engine makes them with, and none that changes anything. The runs of the
 //! workflows it runs by hand, and the jobs of the newest; the latest runs of the nightly workflows, judged as the watch
-//! of them judges them; the open pull requests and those whose head is main; whether a runner of each kind its
-//! workflows run on is online, and how many of its runners are busy; and how many requests the App may still make. A
-//! read that cannot be made is said with GitHub's words, and the others are made all the same.
+//! of them judges them; the open pull requests and those whose head is main; whether the fast and full checks have
+//! runners online, and how many are busy; and how many requests the App may still make. A read that cannot be made
+//! is said with GitHub's words, and the others are made all the same.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use store::NightlyState;
@@ -12,7 +13,7 @@ use work::Time;
 
 use super::GitHub;
 use super::api::{Api, RateLimit, Run, WINDOW};
-use super::fast::{Online, unread_said};
+use super::fast::{HOSTED, Online, unread_said};
 use super::gh::PAGE;
 use super::nightly::Seen;
 
@@ -147,9 +148,17 @@ impl<A: Api> GitHub<A> {
             Ok(pulls) => Looked::found(what, plural(pulls.len(), "pull request", "pull requests")),
             Err(failed) => Looked::unreadable(what, failed.why),
         });
-        for runner in self.declared_machines() {
+        // A machine used only for measurements can be off until a measurement needs it. Still check its
+        // workflow above, and check the machine here if ordinary checks also run on it.
+        let checks: BTreeSet<_> = ci
+            .into_iter()
+            .flat_map(|ci| ci.fast.runners.iter().chain(&ci.full.runners))
+            .map(String::as_str)
+            .filter(|runner| *runner != HOSTED)
+            .collect();
+        for runner in checks {
             let what = format!("whether a runner labelled {runner} is online");
-            let (online, seen) = self.online_seen(&runner).await;
+            let (online, seen) = self.online_seen(runner).await;
             looked.push(match online {
                 // The count is what the engine says of the machine's runners where it judges the machine's load: where a
                 // list was not read, it is of the lists read, so that it says at least that many.

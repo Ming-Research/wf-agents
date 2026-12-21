@@ -50,6 +50,38 @@ fn hub() -> Hub {
     })
 }
 
+// With all checks on GitHub, no runner list is needed, even when a measurement names a machine of its own.
+// Sharing it with the full check makes an offline machine a fault again.
+#[tokio::test]
+async fn only_measurements_can_wait_for_their_machine_until_they_run() {
+    let hub = Hub::new().with(super::fast::measuring);
+    let offline = Runner {
+        online: false,
+        ..online("14900k")
+    };
+    hub.github().lists_runners(Ok(vec![offline.clone()]), None);
+    let looked = hub.host.look(Time(NOW)).await;
+    assert!(looked.iter().all(|read| read.said.is_ok()), "{looked:?}");
+    assert!(looked.iter().any(|read| read.what == "the runs of measure.yml on main"));
+    assert!(!hub.github().calls().contains(&"runners"));
+
+    let hub = hub.with(|config| {
+        config.ci.as_mut().expect("declared").full.runners = vec!["14900k".to_string()];
+    });
+    hub.github().lists_runners(Ok(vec![offline]), None);
+    let looked = hub.host.look(Time(NOW)).await;
+    assert!(
+        looked.iter().any(|read| {
+            read.what == "whether a runner labelled 14900k is online"
+                && read
+                    .said
+                    .as_ref()
+                    .is_err_and(|why| why == "no runner of that label is online")
+        }),
+        "{looked:?}"
+    );
+}
+
 /// A nightly run that passed, an hour before the reads.
 fn passed() -> Past {
     Past {

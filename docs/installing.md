@@ -33,7 +33,9 @@ the one before it held; the first three change nothing:
    and how big the artifact was. The program it unpacked must say, in `--version`, that it was built from that commit.
 3. It runs that new program's `settings check`, which checks every flow the new program carries and that the store holds
    no work of a flow it does not carry: the settings, the flows and each project's declaration, as the engine would read
-   them as it starts, and what the engine reads of GitHub and of the agents' program. The agents'
+   them as it starts, and what the engine reads of GitHub and of the agents' program. It checks that the
+   self-hosted machines for fast and full checks have runners online. It checks each measurement workflow
+   on GitHub but leaves a machine used only for measurements to the measurement that needs it. The agents'
    accounts and the flows of the works are read from the store without changing it; where the store lacks migrations the new program has, which the
    engine applies as it starts, they are read from a copy of the store with those migrations done, made in the check's
    own temporary directory and removed with it. A fault stops the install, with the faults said, before the engine is
