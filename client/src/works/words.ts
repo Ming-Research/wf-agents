@@ -2579,8 +2579,9 @@ export const SETTINGS_EFFORT_WORDS = {
   flowsOwn: (effort: string | undefined): string => (effort === undefined ? "the flow's own" : `${effort} (the flow's own)`),
   /// What stands for the flow's own effort where the flow's file sets none.
   programs: "program's",
-  /// What a box says on pointing at it, before its key.
-  boxTitle: (title: string, level: string, effort: string): string => `${title}, rounds at level ${level}: ${effort}`,
+  /// What a box says on pointing at it: the cell, the level and the effort in force, then its key as the other controls say it.
+  boxTitle: (title: string, level: string, effort: string, tip: string): string =>
+    `${title}, rounds at level ${level}: ${effort}. ${tip}`,
   /// What the list of what is not saved names an effort by.
   label: (flow: string, cell: string, level: string): string => `${flow} ${cell} effort, level ${level}`,
 };

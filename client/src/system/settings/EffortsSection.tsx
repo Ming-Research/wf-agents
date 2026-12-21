@@ -106,7 +106,7 @@ function EffortBox({ c, cell, level, efforts, value, onChange }: {
     <select
       className={classes.join(' ')}
       aria-label={c.key}
-      title={`${words.boxTitle(cell.title, level, said(value))}. ${tip}`}
+      title={words.boxTitle(cell.title, level, said(value), tip)}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >

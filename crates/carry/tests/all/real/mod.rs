@@ -1408,6 +1408,7 @@ impl Real {
                     })
                     .into(),
                 highest_level: None,
+                efforts: Default::default(),
                 env: Vec::new(),
                 subagents: Default::default(),
                 work_budget_usd: budget,
