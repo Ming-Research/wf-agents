@@ -95,7 +95,7 @@
 //! cell's work.
 //!
 //! Each round runs on the model of its item's level, or of a level above it where its cell's line says so, at the
-//! effort its cell sets, under the account it was handed out with (`Settings::ran_on`); a round whose item's level the
+//! effort the settings give the cell at that level or else its cell sets, under the account it was handed out with (`Settings::ran_on`); a round whose item's level the
 //! settings no longer allow fails, saying so. What each try runs on is said to the loop as it begins, and recorded in
 //! the work's records: the account by its name, the one its token is given of, so that what is recorded and what is
 //! given are one.
@@ -987,7 +987,7 @@ impl Inner {
                 let on = self.settings_now().ran_on(
                     using.program.name(),
                     round.item.level.as_deref(),
-                    &round.cell,
+                    (&round.flow.name, &round.cell),
                     &profile,
                     account::named(round.account.as_ref()),
                 )?;
@@ -1718,7 +1718,7 @@ impl Inner {
                 .ran_on(
                     program,
                     round.item.level.as_deref(),
-                    &round.cell,
+                    (&flow.name, &round.cell),
                     &profile,
                     account.as_deref(),
                 )

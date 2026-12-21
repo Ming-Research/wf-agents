@@ -103,8 +103,8 @@ A save puts the file as it then stands in force in the running engine, whichever
 parameters, a project's slots, the backup, a project added or taken out, and a hand edit in the file that the engine did
 not run with yet. The engine takes the settings in one step of its loop, and each part of it takes them where it next
 uses them: a round under way ends with the settings it began with, and the next round runs with the new. A level whose
-model changed begins a new session at its next round. A project added is cared for from then on: its declaration is read
-from its main branch and its main is watched. A project taken out stops being watched. The declaration of a project that
+model changed begins a new session at its next round. A cell whose effort changed goes on in its session. A project
+added is cared for from then on: its declaration is read from its main branch and its main is watched. A project taken out stops being watched. The declaration of a project that
 goes on is judged again by the new settings, from the text the engine holds, with no start of git; settings that leave
 it unusable are not put in force. A project whose repository, main branch or GitHub repository changed is cared for as a
 new one, and the other keys of a project change what its carrier does without making a new one, so that its repository

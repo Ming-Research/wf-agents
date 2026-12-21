@@ -7,6 +7,7 @@ import keysRs from '../../../../crates/carry_base/src/settings/keys.rs?raw';
 import type { SettingsKey, SettingsPage } from '../api';
 import { fixtureSettings } from '../fixtures';
 import { cleanUp, draw, known, pageOfThisFile, settingsSource, settle } from './harness';
+import { effortsLabels, firstFlow } from './EffortsSection';
 import { levelsLabels } from './LevelsSection';
 import { changeables, type Changeable, type Label, machinesOf } from './model';
 import { othersLabels } from './OthersSection';
@@ -71,6 +72,7 @@ function owners(lists: Record<string, Label[]>, key: string): string[] {
 
 const listsOf = (page: SettingsPage, keys: Changeable[]) => ({
   levels: levelsLabels(page, keys, (c) => c.value),
+  efforts: effortsLabels(page),
   running: runningLabels(keys),
   projects: projectsLabels(keys),
   others: othersLabels(page, keys),
@@ -128,7 +130,8 @@ describe("the keys of the engine's table and the sections of the Settings view",
     ]);
   });
 
-  // The page drawn is the whole page, with a second program: every key of every section has its control, and the one control.
+  // The page drawn is the whole page, with a second program: every key of every section has its control, and the one control,
+  // but for the efforts of the flows not shown, which are drawn once their flow is picked (EffortsSection.dom.test.tsx).
   it('draws a control for each key the page changes, once, in the section that names it', async () => {
     const page0 = completePage();
     const page = draw(settingsSource(page0, 'whole').source);
@@ -145,7 +148,12 @@ describe("the keys of the engine's table and the sections of the Settings view",
     // The highest level of items and of rounds is a radio for each level, each named by the column and the level; every
     // other key is one control named by its key.
     const radios: Record<string, string> = { 'items.highest_level': 'Items up to', 'agents.highest_level': 'Rounds up to' };
+    const shownEfforts = `agents.efforts.${firstFlow(page0.flows)!.name}.`;
     for (const c of changeables(page0)) {
+      if (c.key.startsWith('agents.efforts.') && !c.key.startsWith(shownEfforts)) {
+        expect(controls.has(c.key), `${c.key} is of a flow not shown`).toBe(false);
+        continue;
+      }
       const names = c.key in radios ? page0.levels.map((l) => `${radios[c.key]} ${l}`) : [c.key];
       for (const name of names) {
         const drawn = controls.get(name) ?? 0;

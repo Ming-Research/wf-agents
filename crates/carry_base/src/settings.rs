@@ -20,8 +20,8 @@ pub use taking::{Taken, Unfinished, refusal as taken_words, takes_away};
 pub use keys::{Default as KeyDefault, Key, Kind, Listed, keys, page_keys};
 
 use driver::{Budget, Policy, Warm};
-use flow::CellSpec;
 use flow::strict::Unknown;
+use flow::{CellSpec, Effort};
 use program::Registry;
 use serde::{Deserialize, Serialize};
 use service::{Levels, LevelsFault};
@@ -472,6 +472,10 @@ pub struct Agents {
     /// item's level goes no higher. It is no lower than `items.highest_level`, so that a round of an item at its
     /// highest level can run at it; with none, the top level.
     pub highest_level: Option<String>,
+    /// The reasoning effort of an agent's cell at a level where it is not the one the cell's file sets, by the flow's
+    /// name, the cell's id and the level a round runs at. A cell and level it does not name runs at the cell's own.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts: BTreeMap<String, BTreeMap<String, BTreeMap<String, Effort>>>,
     /// The names of the variables of the engine's environment the program is given beside those it is always given
     /// (`PATH`, `USER`, `LANG` and `LC_*`, `TMPDIR`, `TERM`, `SHELL`; its `HOME` is the engine's own, empty). The
     /// carrier's own variables, `HOME` and the ones `gh` takes a login from among them, are refused, and so is a
@@ -533,6 +537,16 @@ impl Agents {
             };
             wrong.extend(settings.wrong(name, program.as_ref(), &self.levels));
         }
+        // Whether the engine has the flow and the cell is checked beside the flows ([`Agents::effort_faults`]).
+        for (flow, cells) in &self.efforts {
+            for (cell, levels) in cells {
+                for level in levels.keys().filter(|level| !self.levels.contains_key(*level)) {
+                    wrong.push(format!(
+                        "agents.efforts.{flow}.{cell}.{level}: there is no level {level:?}"
+                    ));
+                }
+            }
+        }
         // The carrier's own variables are given by the carrier alone, and a credential a program takes above the token
         // by none (decision no-default-credential): of every program the settings name, so that taking another into
         // use changes nothing here.
@@ -574,6 +588,27 @@ impl Agents {
         // engine starts, beside the flows and the declarations it reads (`permissions::faults`,
         // `permissions::heavy_faults`), and the heavy commands again for each declaration it reads after main moves.
         wrong
+    }
+
+    /// What of the efforts names no agent's cell of these flows, each in words with its key: a flow that is none of them,
+    /// and a cell the flow has not or that no agent carries out. Such an effort would be in force nowhere, unsaid.
+    pub fn effort_faults(&self, flows: &[flow::Compiled]) -> Vec<String> {
+        let mut faults = Vec::new();
+        for (name, cells) in &self.efforts {
+            let Some(flow) = flows.iter().find(|flow| &flow.name == name) else {
+                faults.push(format!("agents.efforts.{name}: the engine has no flow named so"));
+                continue;
+            };
+            for id in cells.keys() {
+                let has = |cell: &CellSpec| cell.id.as_str() == id && cell.kind == flow::Kind::Agent;
+                if !flow.cells.iter().any(has) {
+                    faults.push(format!(
+                        "agents.efforts.{name}.{id}: the flow {name} has no agent's cell {id}"
+                    ));
+                }
+            }
+        }
+        faults
     }
 }
 
@@ -1340,7 +1375,8 @@ impl Settings {
 
     /// What a round of this cell, for an item at this level, runs on, under the account it was handed out with: the
     /// agents' program of this name (the program of the account the round runs under, the program in use where it runs
-    /// under none pinned), the level of its item, or above it as far as the cell's line says, with that level's model and the cell's effort,
+    /// under none pinned), the level of its item, or above it as far as the cell's line says, with that level's model and
+    /// the effort these settings give the cell of this flow at that level (`agents.efforts`), or else the cell's own,
     /// the program's directory of settings and sessions, `profile`, the engine's, and the account by its name (a round
     /// under an account of a login directory is run in that one, which the round then records); or why
     /// it cannot run, in words. An item added before items had levels is at the default.
@@ -1348,16 +1384,19 @@ impl Settings {
         &self,
         program: &str,
         item_level: Option<&str>,
-        cell: &CellSpec,
+        (flow, cell): (&str, &CellSpec),
         profile: &Path,
         account: Option<&str>,
     ) -> Result<RanOn, String> {
         let (level, model) = self.model_of(program, item_level, cell)?;
+        let set = (self.agents.efforts.get(flow))
+            .and_then(|cells| cells.get(cell.id.as_str()))
+            .and_then(|levels| levels.get(&level));
         Ok(RanOn {
             program: program.to_string(),
             level,
             model,
-            effort: cell.effort.map(|effort| effort.name().to_string()),
+            effort: set.copied().or(cell.effort).map(|effort| effort.name().to_string()),
             directory: Some(profile.to_string_lossy().into_owned()),
             account: account.map(str::to_string),
         })
@@ -2012,7 +2051,11 @@ mod tests {
     fn a_round_runs_on_the_model_of_its_item_s_level_raised_as_its_line_says_and_at_its_cell_s_effort() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
         let profile = Path::new("/data/profile");
-        let ran = |item: Option<&str>, cell: &CellSpec| settings.ran_on("claude", item, cell, profile, None).unwrap();
+        let ran = |item: Option<&str>, cell: &CellSpec| {
+            settings
+                .ran_on("claude", item, ("sample", cell), profile, None)
+                .unwrap()
+        };
         let at = ran(Some("1"), &cell(0, None));
         assert_eq!(
             (at.level.as_str(), at.model.as_str(), at.effort),
@@ -2027,9 +2070,57 @@ mod tests {
         assert_eq!(ran(Some("3"), &cell(1, None)).model, "claude-fable-5-1");
         assert_eq!(ran(None, &cell(0, None)).level, "2");
         let gone = settings
-            .ran_on("claude", Some("7"), &cell(0, None), profile, None)
+            .ran_on("claude", Some("7"), ("sample", &cell(0, None)), profile, None)
             .expect_err("there is no level 7");
         assert!(gone.contains("7 is no level"), "{gone}");
+    }
+
+    // The settings give a cell of a flow another effort at one level: a round of the cell that runs at that level, its
+    // line's levels above its item's counted, takes it, and every other round keeps the effort its cell's file sets.
+    // Fails where the effort is taken by the item's own level, at another level, by another cell or in another flow.
+    #[test]
+    fn a_round_takes_the_effort_the_settings_give_its_cell_at_the_level_it_runs_at() {
+        let text = format!("{SAMPLE}\n[agents.efforts.sample.D1]\n2 = \"low\"\n");
+        let settings = Settings::read(&text, &programs()).unwrap();
+        let own = Some(flow::Effort::Xhigh);
+        let effort = |flow: &str, item: &str, cell: &CellSpec| {
+            let on = settings.ran_on("claude", Some(item), (flow, cell), Path::new("/data/profile"), None);
+            on.unwrap().effort.expect("an effort")
+        };
+        assert_eq!(effort("sample", "2", &cell(0, own)), "low");
+        assert_eq!(
+            effort("sample", "1", &cell(1, own)),
+            "low",
+            "raised to level 2 by its line"
+        );
+        assert_eq!(
+            effort("sample", "2", &cell(1, own)),
+            "xhigh",
+            "raised to level 3 by its line"
+        );
+        assert_eq!(effort("other", "2", &cell(0, own)), "xhigh");
+        let another = CellSpec {
+            id: "D2".into(),
+            ..cell(0, own)
+        };
+        assert_eq!(effort("sample", "2", &another), "xhigh");
+    }
+
+    // An effort at a level the file does not name, and a word that is no effort, are refused with the settings. Fails where
+    // either is taken, which would be in force nowhere.
+    #[test]
+    fn an_effort_at_no_level_or_of_no_such_name_is_refused() {
+        let refused = |line: &str| {
+            let text = format!("{SAMPLE}\n[agents.efforts.sample.D1]\n{line}\n");
+            Settings::read(&text, &programs()).expect_err("refused")
+        };
+        let level = refused("9 = \"low\"");
+        assert!(
+            level.contains("agents.efforts.sample.D1.9: there is no level \"9\""),
+            "{level}"
+        );
+        let name = refused("2 = \"higher\"");
+        assert!(name.contains("higher") && name.contains("xhigh"), "{name}");
     }
 
     // A round runs on the model of the item's level in the table of the program it runs with, which the account it runs
@@ -2048,7 +2139,7 @@ mod tests {
         let profile = Path::new("/data/profile");
         let on = |program: &str| {
             settings
-                .ran_on(program, Some("1"), &cell(0, None), profile, None)
+                .ran_on(program, Some("1"), ("sample", &cell(0, None)), profile, None)
                 .expect("the level has a model")
         };
         let (in_use, other) = (on("claude"), on("uncached"));
@@ -2075,7 +2166,7 @@ mod tests {
         let ran = |text: &str, item: &str| {
             let settings = Settings::read(text, &programs()).unwrap();
             settings
-                .ran_on("claude", Some(item), &cell(1, None), profile, None)
+                .ran_on("claude", Some(item), ("sample", &cell(1, None)), profile, None)
                 .unwrap()
                 .level
         };
@@ -2111,8 +2202,14 @@ mod tests {
     #[test]
     fn a_round_records_the_engines_directory_it_ran_with_and_the_account_it_was_handed_out_with_apart() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
-        let under =
-            (settings.ran_on("claude", None, &cell(0, None), Path::new("/data/profile"), Some("work"))).unwrap();
+        let under = (settings.ran_on(
+            "claude",
+            None,
+            ("sample", &cell(0, None)),
+            Path::new("/data/profile"),
+            Some("work"),
+        ))
+        .unwrap();
         assert_eq!(
             (under.directory.as_deref(), under.account.as_deref()),
             (Some("/data/profile"), Some("work"))

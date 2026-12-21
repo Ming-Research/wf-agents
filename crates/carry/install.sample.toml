@@ -170,6 +170,12 @@ desc = "Work level 2 cannot do: an item is raised to it only when that is really
 [agents.levels.4]
 desc = "The hardest work"
 
+# The reasoning effort of an agent's cell at a level, where it is not the one the cell's file sets for every level: a table
+# named by the flow and the cell, with the efforts by the level a round runs at (low, medium, high, xhigh or max).
+# A flow or a cell the engine does not have is refused. The Settings view sets them.
+# [agents.efforts.engineer.I1]
+# 3 = "high"
+
 # What is the installation's of each agents' program, a table named by the program. Each number is checked against
 # what its own program takes, so that any program with a table here can be the program of the account in use.
 [agents.programs.claude]

@@ -280,6 +280,7 @@ fn every_key() -> String {
         .collect();
     format!(
         "{}{}\n{}\n\
+         [agents.efforts.engineer.I1]\n3 = \"high\"\n\n\
          [projects.example.github]\nrepository = \"owner/name\"\nremote = \"origin\"\nstart_minutes = 10\ngh = \"gh\"\n\
          runners = [\"github\", \"nuc\"]\n\n\
          [github_app]\napp_id = 1\ninstallation_id = 2\nprivate_key = \"/path/to/app.pem\"\n\n\
@@ -361,7 +362,8 @@ fn the_table_of_the_keys_the_page_may_change_is_the_settings_keys_and_no_others(
 
 // The keys the page lists over names the file does not give yet are those the table says so of: the program of every key
 // of a program's table is listed over the programs the engine registers, and the level of its model and its context
-// over the levels the file names, and no other `_` is. Fails where a key of a program's table is not listed over the
+// over the levels the file names, the effort of a cell over the flows, their agents' cells and the levels, and no other
+// `_` is. Fails where a key of a program's table is not listed over the
 // registered programs, so that a program the file leaves out gets no row for it; where a model's or a context's level is
 // not listed over the levels; where a list has more entries than the path has `_`; or where any other `_` is listed.
 #[test]
@@ -382,6 +384,9 @@ fn the_table_lists_the_programs_and_the_levels_the_page_gives_a_table_over_and_n
             let wanted = match &parts[..*at] {
                 ["agents", "programs"] => Some(Listed::Programs),
                 ["agents", "programs", "_", "models" | "compact_at"] => Some(Listed::Levels),
+                ["agents", "efforts"] => Some(Listed::Flows),
+                ["agents", "efforts", "_"] => Some(Listed::Cells),
+                ["agents", "efforts", "_", "_"] => Some(Listed::Levels),
                 _ => None,
             };
             let listed = key.listed.get(nth).copied().flatten();
@@ -449,7 +454,7 @@ fn a_key_left_out_reads_as_its_default_in_the_table_or_is_refused_where_the_tabl
         );
         let read = serde_json::to_value(reading.settings.expect("it reads")).expect("JSON");
         let got = leaf.iter().try_fold(&read, |at, step| at.get(step));
-        if key.path == "agents.programs._.compact_at._" {
+        if ["agents.programs._.compact_at._", "agents.efforts._._._"].contains(&key.path) {
             assert!(got.is_none() && wanted.is_null(), "{said} left out");
         } else {
             assert_eq!(got, Some(&wanted), "{said} left out");
@@ -472,6 +477,7 @@ fn is_of_kind(
         (Kind::Dollars | Kind::Price, serde_json::Value::Number(n)) => n.as_f64().is_some_and(|n| n >= 0.0),
         (Kind::Level, serde_json::Value::String(text)) => levels.contains(text),
         (Kind::Project, serde_json::Value::String(text)) => projects.contains(text),
+        (Kind::Effort, serde_json::Value::String(text)) => flow::Effort::ALL.iter().any(|effort| effort.name() == text),
         (Kind::Names, serde_json::Value::Array(items)) => items.iter().all(|item| item.as_str().is_some_and(line)),
         _ => false,
     }

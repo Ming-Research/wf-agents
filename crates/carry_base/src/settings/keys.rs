@@ -5,8 +5,9 @@
 //!
 //! A path is the key within its tables, joined by dots; `_` stands for a name the file gives: a project's, an agents'
 //! program's, a level's, a model's. Where a `_` also stands for names the file may not give yet, the key says so
-//! ([`Key::listed`]): an agents' program the engine's binary registers, whose table the file leaves out, and each level
-//! the file names, whose model and context a program's table must give.
+//! ([`Key::listed`]): an agents' program the engine's binary registers, whose table the file leaves out; each level
+//! the file names, whose model and context a program's table must give; and each flow the engine runs with each cell of
+//! it an agent carries out, whose effort the file may set.
 
 use serde_json::{Value, json};
 
@@ -32,6 +33,8 @@ pub enum Kind {
     Project,
     /// A list of texts on one line each.
     Names,
+    /// One of the reasoning efforts an agent's round may run at (`flow::Effort`).
+    Effort,
 }
 
 /// What the engine takes for a key the file leaves out.
@@ -52,6 +55,10 @@ pub enum Listed {
     Programs,
     /// The levels the file names, each of which a program's table gives a model and a context for.
     Levels,
+    /// The flows the engine runs.
+    Flows,
+    /// The cells an agent carries out of the flow the `_` before it stands for.
+    Cells,
 }
 
 /// A key of the settings.
@@ -126,13 +133,16 @@ fn by_default(path: &'static str, kind: Kind, value: Value) -> Key {
 /// has each level the file names that a program's table gives no model or context for ([`Key::listed`]), so that the
 /// page gives them.
 pub fn keys() -> Vec<Key> {
-    use Kind::{Count, Dollars, Level, Name, Names, Price, Project};
+    use Kind::{Count, Dollars, Effort, Level, Name, Names, Price, Project};
     /// A program's key: its program is any the engine's binary registers.
     const PROGRAM: &[Option<Listed>] = &[Some(Listed::Programs)];
     /// A key of a program's table by level: its program as above, its level any the file names.
     const PROGRAM_LEVEL: &[Option<Listed>] = &[Some(Listed::Programs), Some(Listed::Levels)];
     /// A key of a program's table by model: its program as above, its model what the file gives.
     const PROGRAM_MODEL: &[Option<Listed>] = &[Some(Listed::Programs), None];
+    /// The effort of a flow's cell by level: its flow any the engine runs, its cell any an agent carries out of it, its
+    /// level any the file names.
+    const FLOW_CELL_LEVEL: &[Option<Listed>] = &[Some(Listed::Flows), Some(Listed::Cells), Some(Listed::Levels)];
     let mut keys = vec![
         required("owner.language", Name),
         required("engine.project", Project),
@@ -156,6 +166,7 @@ pub fn keys() -> Vec<Key> {
         at_least(required("github_app.installation_id", Count), 1),
         required("github_app.private_key", Name),
         key("agents.highest_level", Level, Default::Unset),
+        listed(key("agents.efforts._._._", Effort, Default::Unset), FLOW_CELL_LEVEL),
         by_default("agents.env", Names, json!([])),
         by_default("agents.subagents.most", Count, json!(most_subagents())),
         key("agents.work_budget_usd", Dollars, Default::Unset),

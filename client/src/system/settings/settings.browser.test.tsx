@@ -1,4 +1,4 @@
-// The Settings view in a real browser (Chromium), where the page's styles apply and the layout is the browser's own: the five
+// The Settings view in a real browser (Chromium), where the page's styles apply and the layout is the browser's own: the six
 // sections in order; the page whole inside the window at each width the owner's windows have, whatever the length of the
 // path, the project's name or the number of projects; the groups of the Others section no narrower than the room a label and
 // its control need; the bar at the foot of the page, which covers none of the page and is drawn apart from it; the marks of
@@ -261,11 +261,12 @@ describe('the Settings view', () => {
     }
   });
 
-  it('has its five sections in order, the accounts saying that they take effect at once', async () => {
+  it('has its six sections in order, the accounts saying that they take effect at once', async () => {
     const page = await drawn(1280);
     expect([...page.querySelectorAll('h3.panel-part-label')].map((h) => h.textContent)).toEqual([
       'Accounts take effect at once; their ceilings are saved with the page',
       'Levels',
+      'Reasoning effort',
       'Running',
       'Projects',
       'Others',
