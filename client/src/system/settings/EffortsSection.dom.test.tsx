@@ -73,13 +73,14 @@ describe("the Settings view's Reasoning effort section", () => {
     ]);
   });
 
-  // The levels above the highest one a round may run at are faint, as in the table of the levels. Fails where a level no
-  // round runs at reads as one that does.
-  it('draws the levels no round runs at faint', async () => {
+  // The number of a level above the highest one a round may run at is faint, as in the table of the levels, and its boxes,
+  // which can be set all the same, are not. Fails where such a level reads as one rounds run at, or its boxes as off.
+  it('draws the number of a level no round runs at faint, and not its boxes', async () => {
     const settings = fixtureSettings();
     settings.tables.find((t) => t.name === 'agents')!.keys.find((k) => k.key === 'highest_level')!.written = '"2"';
     const page = draw(settingsSource(settings).source);
     await settle();
     expect(rows(page).map((r) => r.className)).toEqual(['', '', 'above-rounds']);
+    expect([...rows(page)[2].children].map((c) => c.classList.contains('dimmable'))).toEqual([true, false, false, false]);
   });
 });

@@ -238,9 +238,9 @@ and those of its look.
     the order of the flow, and each box holds the effort a round of the cell runs at when it runs at that level (a
     line that runs above its item counts at the level it runs at). A box the file sets nothing for shows the effort
     the cell's own file sets, muted; one the file sets is in the text's full colour. The list of a box has two
-    groups: the flow's own effort, which leaves the key out of the file, and the efforts to set. A level no round
-    runs at is faint, as in the table of the levels. A change of a flow not shown stands in the list of what is not
-    saved, named by its flow, cell and level.
+    groups: the flow's own effort, which leaves the key out of the file, and the efforts to set. The number of a
+    level no round runs at is faint, as in the table of the levels; its boxes, which can be set all the same, are
+    not. A change of a flow not shown stands in the list of what is not saved, named by its flow, cell and level.
 
 27. The Running section is two blocks (item 23). The first is a table of the projects: the slots of each, a count (item
     21) from 0, since the engine gives the slots no least (with 0, of the project's agents only its architect runs), and

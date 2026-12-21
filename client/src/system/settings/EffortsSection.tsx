@@ -73,7 +73,7 @@ export function EffortsSection({ page, keys, valueOf, set }: SectionProps) {
                   {level}
                 </td>
                 {boxes.map(({ cell, c }) => (
-                  <td key={cell.id} className="dimmable">
+                  <td key={cell.id}>
                     {c !== undefined && (
                       <EffortBox c={c} cell={cell} level={level} efforts={page.efforts} value={valueOf(c)} onChange={(v) => set(c.key, v)} />
                     )}
