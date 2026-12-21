@@ -3285,6 +3285,9 @@ pub struct Engine {
     /// The launch of the engine that answers: none where an engine too old to say answers.
     #[serde(default)]
     pub running: Option<Running>,
+    /// Distinct items an exit would interrupt. Older engines do not say.
+    #[serde(default)]
+    pub items_in_flight: Option<usize>,
     /// The slots of each project, in the order of the projects' names.
     pub slots: Vec<ProjectSlots>,
     /// Which items are open in the running scope, which says which items run: none where an engine too old to say
@@ -6570,6 +6573,7 @@ impl Engine {
                 program: launched.program.clone(),
                 since: launched.at.0,
             }),
+            items_in_flight: Some(driver.items_in_flight()),
             slots: ProjectSlots::of(driver),
             scope: RunningScope::of(driver),
             keep_warm: driver.keeping_warm(),

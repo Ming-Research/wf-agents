@@ -3295,16 +3295,13 @@ export const ITEM_WINDOW_WORDS = {
 /// The words of the engine's part of the bar: how the engine stands, what is open of the items, what its two buttons
 /// and its keep-warm switch do, and the slots.
 export const ENGINE_BAR_WORDS = {
-  slotsTogether: 'Slots held by started works / slots, of every project together.',
+  slotsTogether: 'Items an exit would interrupt / total slots across all projects.',
   slotsEach: (together: string, each: string): string =>
-    `${together} Each project has its own, and its works wait for none of another's: ${each}.`,
+    `${together} Slots held by each project: ${each}.`,
   cannotReach: 'The page cannot reach the engine; it reconnects by itself. What it shows is from before.',
   offline: 'Offline',
-  rounds: (n: number): string => `${n} ${n === 1 ? 'round' : 'rounds'}`,
-  stoppingRounds: (rounds: string): string => `Stopping: ${rounds} finishing`,
-  stopping: 'Stopping',
-  running: (held: number, slots: number): string => `Running: ${held}/${slots}`,
-  runningPart: (held: number, slots: number): string => `Running (part): ${held}/${slots}`,
+  running: (items: number, slots: number): string => `Running: ${items}/${slots}`,
+  runningPart: (items: number, slots: number): string => `Running (part): ${items}/${slots}`,
   partTitle: (open: number[], slots: string): string =>
     `Only part of the items is open: ${open.map((n) => `#${n}`).join(', ')}, with what they depend on. Start opens every project. ${slots}`,
   readingTitle: 'The page is reading how the engine stands.',

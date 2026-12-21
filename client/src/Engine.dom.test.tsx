@@ -24,6 +24,7 @@ afterEach(() => {
 /// An engine with every project open, with these parts of it changed.
 function engineWith(part: Partial<EngineState> = {}): EngineState {
   return {
+    itemsInFlight: 1,
     slots: [{ project: 'wf', slots: 3, taken: 1 }],
     scope: { open: [], whole: true },
     keepWarm: true,
@@ -79,20 +80,18 @@ describe("the bar's engine part", () => {
     expect(said?.getAttribute('title')).toBe(SERVED_WORDS.why);
   });
 
-  // Reference: the design `the-architect-in-the-flow`, "Slots": each project has its own number of slots, and a work
-  // that has begun holds one until it ends or stops running. The bar says the slots held of every project's together
-  // in how the engine stands, and each project's own on pointing at them, so that a project whose slots are all held is
-  // not hidden by another's that are free.
-  it("says the slots held of every project together as it runs, and each project's own on pointing at them", async () => {
+  // The projects' own counts on pointing are still slots held. An item can hold one with nothing in flight.
+  it("counts only items in flight and keeps each project's slots on pointing", async () => {
     const drawnEngine = await drawn(
       engineWith({
+        itemsInFlight: 0,
         slots: [
           { project: 'firn', slots: 1, taken: 1 },
           { project: 'wf', slots: 3, taken: 0 },
         ],
       }),
     );
-    expect(drawnEngine.querySelector('.engine-words')?.textContent).toBe('Running: 1/4');
+    expect(drawnEngine.querySelector('.engine-words')?.textContent).toBe('Running: 0/4');
     expect(drawnEngine.querySelector('.engine-dot-run')).not.toBeNull();
     expect(drawnEngine.querySelector('.engine-state')?.getAttribute('title')).toContain('firn 1/1, wf 0/3');
   });
@@ -101,11 +100,9 @@ describe("the bar's engine part", () => {
   // where the engine's state is said, drawn as a pause the rounds finish under, and offers neither Start nor Stop while
   // it does.
   it('says the engine is stopping while a stop stands, with the rounds it waits for, and offers neither Start nor Stop', async () => {
-    const running = fixtureItems().items.filter((i) => i.work.now.kind === 'round').length;
-    expect(running).toBeGreaterThan(0);
-    const stopping = await drawn(engineWith({ stopping: { since: Date.now(), atOnce: false } }));
+    const stopping = await drawn(engineWith({ itemsInFlight: 2, stopping: { since: Date.now(), atOnce: false } }));
     const words = stopping.querySelector('.engine-words')?.textContent;
-    expect(words).toBe(`Stopping: ${running} ${running === 1 ? 'round' : 'rounds'} finishing`);
+    expect(words).toBe('Stopping: 2/3');
     expect(stopping.querySelector('.engine-dot-pausing')).not.toBeNull();
     expect(stopping.querySelector('.engine-state')?.getAttribute('title')).toContain('can still merge into main');
     const controls = [...stopping.querySelectorAll('button')].map((b) => b.textContent ?? '');
@@ -134,9 +131,9 @@ describe("the bar's engine part", () => {
     expect(none.querySelector('.engine-words')?.textContent).toBe('Stopping: 1/3');
     expect(none.querySelector('.engine-dot-pausing')).not.toBeNull();
 
-    const part = await drawn(engineWith({ scope: { open: [12, 40], whole: false } }));
+    const part = await drawn(engineWith({ scope: { open: [12, 40], whole: false }, itemsInFlight: 4 }));
     expect(buttons(part)).toEqual(['Start', 'Stop']);
-    expect(part.querySelector('.engine-words')?.textContent).toBe('Running (part): 1/3');
+    expect(part.querySelector('.engine-words')?.textContent).toBe('Running (part): 4/3');
     expect(part.querySelector('.engine-state')?.getAttribute('title')).toContain('#12, #40');
 
   });
@@ -155,6 +152,10 @@ describe("the bar's engine part", () => {
     expect(unsaid.querySelector('.engine-words')?.textContent).toBe('Not known which items run');
     expect(unsaid.querySelector('.engine-state')?.getAttribute('title')).toContain('older than this page');
     expect(buttons(unsaid)).toEqual([]);
+    const noCount = engineWith({ scope: { open: [], whole: false } });
+    delete noCount.itemsInFlight;
+    const unknown = await drawn(noCount);
+    expect(unknown.querySelector('.engine-words')?.textContent).toBe('Not known which items run');
   });
 
   // Each button does what its name says to the engine, through the one interface: Stop closes every item, and Start

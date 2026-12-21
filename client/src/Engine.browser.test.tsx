@@ -1,6 +1,6 @@
 // The bar's engine part in a real browser (Chromium), where the page's styles apply, drawn as the engine stands with
 // only part of the items open, as the command line leaves it: it shows both Start and Stop, the dot in the green of
-// what runs, and the slots held, all in one row that fits the window, with the two buttons looking alike (principle
+// what runs, and the items in flight, all in one row that fits the window, with the two buttons looking alike (principle
 // buttons-look-alike). Layout is the browser's own, which happy-dom does not have, so the row and its fit are measured
 // here.
 
@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { Engine } from './Engine';
-import type { Engine as EngineState, Items, Now, Waited } from './works-api';
+import type { Changed, Engine as EngineState, Items } from './works-api';
 import { fixtureItems } from './works/fixtures';
 import { type Source, SourceContext } from './works/source';
 
@@ -38,10 +38,14 @@ function named(property: string, value: string): string {
 
 /// The bar's engine part, in a bar this wide, on an engine that stands so.
 async function drawn(engine: EngineState, width: number) {
+  let notify: ((change: Changed) => void) | undefined;
   const source = {
     loadEngine: async () => engine,
     actOnEngine: async () => null,
-    changes: () => () => undefined,
+    changes: (onChange: (change: Changed) => void) => {
+      notify = onChange;
+      return () => { notify = undefined; };
+    },
   } as unknown as Source;
   host = document.createElement('div');
   host.className = 'bar';
@@ -58,12 +62,17 @@ async function drawn(engine: EngineState, width: number) {
       ),
     );
   update(fixtureItems());
-  await expect.poll(() => host?.querySelectorAll('.engine button').length ?? 0).toBeGreaterThan(0);
-  return { engine: host.querySelector('.engine') as HTMLElement, update };
+  await expect.poll(() => host?.querySelectorAll('.engine button').length ?? 0, { interval: 10 }).toBeGreaterThan(0);
+  const read = (state: EngineState) => {
+    engine = state;
+    notify?.({ works: [1], items: false, copies: false, accounts: false, observations: false });
+  };
+  return { engine: host.querySelector('.engine') as HTMLElement, read };
 }
 
 describe("the bar's engine part", () => {
   const part: EngineState = {
+    itemsInFlight: 1,
     slots: [{ project: 'wf', slots: 3, taken: 1 }],
     scope: { open: [12], whole: false },
     keepWarm: true,
@@ -95,7 +104,7 @@ describe("the bar's engine part", () => {
     }
   });
 
-  it('says on one line that part runs with the slots held, in green', async () => {
+  it('says on one line that part runs with the items in flight, in green', async () => {
     const { engine } = await drawn(part, 1000);
     const words = engine.querySelector('.engine-words') as HTMLElement;
     expect(words.textContent).toBe('Running (part): 1/3');
@@ -105,36 +114,30 @@ describe("the bar's engine part", () => {
     expect(dot.backgroundColor).toBe(named('background-color', 'var(--green)'));
   });
 
-  it('counts each item still finishing after Stop until the last check ends, even with no slots held', async () => {
-    const { engine, update } = await drawn({
+  it('uses one count across a limit, a restart of work and Stop, even as the slots change hands', async () => {
+    const open = {
       ...part,
+      scope: { open: [1, 2], whole: true },
+      slots: [{ project: 'a', slots: 30, taken: 30 }, { project: 'b', slots: 2, taken: 0 }],
+      itemsInFlight: 0,
+    };
+    const { engine, read } = await drawn(open, 1000);
+    const words = () => engine.querySelector('.engine-words')?.textContent;
+    expect(words()).toBe('Running: 0/32');
+    read({ ...open, itemsInFlight: 10 });
+    await expect.poll(words, { interval: 10 }).toBe('Running: 10/32');
+    const closed = {
+      ...open,
       scope: { open: [], whole: false },
-      slots: [{ project: 'wf', slots: 12, taken: 0 }, { project: 'other', slots: 4, taken: 0 }],
-    }, 1000);
-    const sample = fixtureItems().items[0];
-    const show = (...states: Now[]) => {
-      const items = states.map((now, number) => ({ ...sample, number, work: { ...sample.work, now } }));
-      update({ items });
-      return engine.querySelector('.engine-words')?.textContent;
+      slots: open.slots.map((s) => ({ ...s, taken: 0 })),
     };
-    const round: Now = { kind: 'round', cell: 'build', run: 1, round: 1, since: 0 };
-    const check: Now = {
-      kind: 'waits', at: 'build',
-      on: [1, 2].map<Waited>((halt) => ({
-        kind: 'halt', halt, who: null, what: { kind: 'tool', name: 'run_tests', input: '{}' },
-      })),
-    };
-    const merge: Now = { kind: 'waits', at: 'merge', on: [{ kind: 'turn', holder: 1, lot: [1], since: 0 }] };
-    const closed: Now = { kind: 'outOfScope', at: 'build', ran: true };
-    const answer: Now = { kind: 'waits', at: 'plan', on: [{ kind: 'answer', question: 'size' }] };
-    expect(show(...Array<Now>(8).fill(round), check, merge, closed, answer)).toBe('Stopping: 10/16');
+    read({ ...closed, itemsInFlight: 10 });
+    await expect.poll(words, { interval: 10 }).toBe('Stopping: 10/32');
     expect(engine.querySelector('.engine-dot-pausing')).not.toBeNull();
-    const betweenSlices: Now = {
-      kind: 'waits', at: 'build',
-      on: [{ kind: 'halt', halt: 3, who: null, what: { kind: 'tool', name: 'run_tests', input: '{}' }, waitingForResume: true }],
-    };
-    expect(show(check, closed, answer, betweenSlices)).toBe('Stopping: 1/16');
-    expect(show(closed, answer, betweenSlices)).toBe('Stopped: 0/16');
+    read({ ...closed, itemsInFlight: 1 });
+    await expect.poll(words, { interval: 10 }).toBe('Stopping: 1/32');
+    read(closed);
+    await expect.poll(words, { interval: 10 }).toBe('Stopped: 0/32');
     const grey = getComputedStyle(engine.querySelector('.engine-dot') as HTMLElement);
     expect(grey.backgroundColor).toBe(named('background-color', 'var(--muted)'));
   });

@@ -1770,6 +1770,8 @@ export interface NewItem {
 
 /// The engine as a whole: the slots of each project, the running scope, and whether it keeps waiting sessions warm.
 export interface Engine {
+  /// Distinct items whose work an exit would interrupt, absent from an older engine.
+  itemsInFlight?: number | null;
   /// The slots of each project, in the order of the projects' names.
   slots: ProjectSlots[];
   /// Which items are open in the running scope, which says which items run; absent from an engine that does not give it

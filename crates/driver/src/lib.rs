@@ -3919,8 +3919,27 @@ impl Driver {
     /// Whether a round of any work is under way, a round being stopped among them until it has ended, or a keep-warm
     /// ping.
     fn under_way(&self) -> bool {
-        !self.pinging.is_empty()
-            || (self.works.values()).any(|held| held.work.records.rounds.len() > held.work.records.returned.len())
+        !self.pinging.is_empty() || self.works.values().any(Held::round_under_way)
+    }
+
+    /// The items whose work an exit would interrupt. Read this with the scope and slot limits in one snapshot.
+    /// A normal stop can finish the existing merge queue. Calls and cleanup can outlive a round and its slot.
+    pub fn items_in_flight(&self) -> usize {
+        let stopping = self.stopping().is_some();
+        let drain = !self.gate().holds_acts();
+        let mut items = BTreeSet::new();
+        for (number, held) in &self.works {
+            let queued = held.can_drain && drain && (!stopping || self.stop_queue.contains(number));
+            if held.round_under_way() || queued || held.has_call_in_flight(&self.along) {
+                items.insert(held.item.number);
+            }
+        }
+        for (work, _) in &self.pinging {
+            if let Some(held) = self.works.get(work) {
+                items.insert(held.item.number);
+            }
+        }
+        items.len()
     }
 
     /// Whether the sessions of works that wait are kept warm, as the owner last switched it ([`warm`]).
@@ -8706,6 +8725,34 @@ impl Held {
             }
             _ => Vec::new(),
         };
+    }
+
+    /// Includes a round asked to stop until its return is kept.
+    fn round_under_way(&self) -> bool {
+        self.work.records.rounds.len() > self.work.records.returned.len()
+    }
+
+    /// A call waiting to be retried or for the next measurement slice to be allowed has nothing running.
+    /// Forks can be asked of ended works too. Ignore results kept before the first recorded start.
+    fn has_call_in_flight(&self, along: &BTreeMap<(WorkNumber, Under), Along>) -> bool {
+        let work = &self.work;
+        if work.fork_began.first().is_some_and(|first| {
+            work.fork_began.len() > work.forked.len() - work.forked.partition_point(|end| end.at < first.at)
+        }) {
+            return true;
+        }
+        if let Standing::Ended(end) = self.standing {
+            return engine::letting_go_after(Some(end), work);
+        }
+        let records = &work.records;
+        records.open_halts().into_iter().any(|call| {
+            matches!(work.halts.get(&call.halt), Some(Halt::Asked(Ask::Tool { .. })))
+                && !records.is_held(call.halt)
+                && !matches!(
+                    along.get(&(self.head.number, Under::Call(call.halt))),
+                    Some(Along::WaitingForResume)
+                )
+        })
     }
 
     /// Whether what the work holds outside is being let go ([`engine::letting_go`]).

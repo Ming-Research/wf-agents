@@ -1135,6 +1135,8 @@ impl Service {
     /// Takes one thing: gives it to the driver, hands out what is to be done, and tells whoever listens what changed.
     fn take_it(&mut self, message: Message) -> Result<(), Fault> {
         let before = self.sizes();
+        // A keep-warm ping begins without a work record. The bar counts its item until the ping ends.
+        let pinging = self.pinging.len();
         let mut items = false;
         let mut accounts = false;
         // Whether the rounds the service answered changed, which the usage limits that stand are worked out from.
@@ -2080,7 +2082,13 @@ impl Service {
         }
         self.set_wake();
         self.note_looped(&before)?;
-        self.tell(&before, items, accounts, answered, engine);
+        self.tell(
+            &before,
+            items,
+            accounts,
+            answered,
+            engine || pinging != self.pinging.len(),
+        );
         Ok(())
     }
 

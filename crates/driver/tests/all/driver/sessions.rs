@@ -4170,11 +4170,24 @@ fn a_stop_holds_neither_a_call_nor_a_ping() {
         "the waiting session is pinged under the stop"
     );
     assert!(!s.driver.may_end(), "a ping is under way");
+    assert_eq!(
+        s.driver.items_in_flight(),
+        1,
+        "the ping and tool belong to the same item"
+    );
+    let call = s.kept().records.halted.last().expect("the build's call").halt;
+    s.clock = at;
+    s.on(Event::Done {
+        halt: call,
+        result: "the request".to_string(),
+    });
+    assert_eq!(s.driver.items_in_flight(), 1, "the ping alone is still running");
     s.clock = at + 5_000;
     s.driver
         .happened(Time(s.clock), s.work, pinged(Spent::NOTHING, None))
         .unwrap();
     assert!(s.driver.may_end(), "nothing is under way once the ping has ended");
+    assert_eq!(s.driver.items_in_flight(), 0);
 }
 
 // Settings put in force that give the model the line's session already runs on leave the session: no new session is

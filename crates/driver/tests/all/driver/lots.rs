@@ -896,6 +896,7 @@ fn a_work_waiting_after_a_failed_check_can_still_be_cancelled_while_its_peer_che
 fn drain_two_lots(stop: bool) {
     let (mut h, added, _) = due(3, 2);
     let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    assert_eq!(h.d().items_in_flight(), 3, "the next lot will still run after Stop");
     assert_eq!(begun(&checked(&mut h, a, "yes", None)), [(a, "land")]);
     if stop {
         let now = h.now();
@@ -904,13 +905,25 @@ fn drain_two_lots(stop: bool) {
         h.close_all();
     }
     assert_eq!(begun(&checked(&mut h, b, "yes", None)), [(b, "land")]);
-    assert_eq!(begun(&h.hands_in(a, &[("merged", None)])), []);
-    assert_eq!(begun(&h.hands_in(b, &[("merged", None)])), [(c, "check")]);
+    assert_eq!(h.d().items_in_flight(), 3);
+    let done = h.hands_in(a, &[("merged", None)]);
+    assert_eq!(begun(&h.released(done)), []);
+    assert_eq!(h.d().items_in_flight(), 2);
+    let done = h.hands_in(b, &[("merged", None)]);
+    assert_eq!(begun(&h.released(done)), [(c, "check")]);
+    assert_eq!(h.d().items_in_flight(), 1);
     assert!(!h.d().may_end());
     assert_eq!(begun(&checked(&mut h, c, "yes", None)), [(c, "land")]);
     assert!(!h.d().may_end());
-    assert_eq!(begun(&h.hands_in(c, &[("merged", None)])), []);
+    let done = h.hands_in(c, &[("merged", None)]);
+    assert_eq!(
+        h.d().items_in_flight(),
+        1,
+        "the last work still has to release its checkout"
+    );
+    assert_eq!(begun(&h.released(done)), []);
     assert_eq!(h.d().may_end(), stop);
+    assert_eq!(h.d().items_in_flight(), 0);
     assert_eq!(h.d().works_going_on(), 0);
     for work in [a, b, c] {
         assert_eq!(check_runs(&h, work).len(), 1);

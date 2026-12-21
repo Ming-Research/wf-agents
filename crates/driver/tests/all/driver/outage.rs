@@ -846,8 +846,11 @@ fn taking_the_account_already_in_use_changes_nothing() {
 fn after_a_usage_limit_the_account_taken_is_checked_and_found_well_every_round_begins() {
     let (mut h, a, b) = two_under_accounts();
     let resets = Time(h.clock + 3_600_000);
+    assert_eq!(h.d().items_in_flight(), 2);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    assert_eq!(h.d().items_in_flight(), 1, "the other round is still running");
     fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    assert_eq!(h.d().items_in_flight(), 0, "neither slot means a round is running");
     let todos = h.take_account("second");
     assert_eq!(
         agents_rounds(&todos),
@@ -859,6 +862,7 @@ fn after_a_usage_limit_the_account_taken_is_checked_and_found_well_every_round_b
     let todos = h.tick(now, Some(Found::Well));
     let mut given = agents_rounds(&todos);
     given.sort();
+    assert_eq!(h.d().items_in_flight(), 2, "both rounds resumed");
     assert_eq!(
         given,
         vec![(a, "write".to_string(), 2), (b, "write".to_string(), 2)],

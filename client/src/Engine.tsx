@@ -1,7 +1,6 @@
-// The engine's part of the bar, at its right: how the engine stands, in a dot and a few words. Running says the slots
-// its started works hold of every project's slots together, each project's said on pointing at them, and "(part)"
-// where only some items are open. After Stop the bar counts items still finishing against the same total until none
-// remain. Start opens every project and Stop closes every item. The two switches keep waiting sessions warm
+// The engine's part of the bar shows the items an exit would interrupt over every project's slots together.
+// Pointing still gives each project's slot use. The count means the same thing before and after Stop.
+// Start opens every project and Stop closes every item. The two switches keep waiting sessions warm
 // and let architects answer questions put to the owner. With the mocks shown (`mock-data.ts`), engine-mock.ts
 // supplies the state of the engine.
 
@@ -13,7 +12,7 @@ import { Button, Switch } from './parts';
 import type { Engine as EngineState, EngineAct, Items, RunningScope } from './works-api';
 import { useStreamLost } from './changes';
 import { useStillOld } from './served';
-import { ARCHITECT_ANSWERS_WORDS, ENGINE_BAR_WORDS, READ_WORDS, SERVED_WORDS, engineToolCall } from './works/words';
+import { ARCHITECT_ANSWERS_WORDS, ENGINE_BAR_WORDS, READ_WORDS, SERVED_WORDS } from './works/words';
 import { useEngine, useItems, useSource } from './works/source';
 
 /// The sum of these numbers.
@@ -45,7 +44,7 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const [mock, change] = useMockEngine();
   const mocks = mocksShown();
   const source = useSource();
-  const { value: real, read: readEngine } = useEngine();
+  const { value: real, failed: engineFailed, read: readEngine } = useEngine();
   const [sending, setSending] = useState(false);
   // Why the engine refused the act the owner sent last, or why it could not be sent; none once another is sent.
   const [refused, setRefused] = useState<string | null>(null);
@@ -55,10 +54,9 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
   const old = useStillOld()
     ? <span className="failed small" title={SERVED_WORDS.why}>{SERVED_WORDS.old}</span>
     : null;
-  // Which items are open; with the mocks, every project or none. None is known of an engine not read yet, or of one too
-  // old to say, which the bar says it does not know rather than passing it for stopped or running (principle
-  // nothing-passes-for-normal), and offers neither Start nor Stop.
-  // default: as above, an engine not read yet or too old to say gives no scope.
+  // Scope and count come from the same read. Never treat an older engine's missing count as zero.
+  const count = mocks ? items?.items.filter((i) => i.work.now.kind === 'round').length : real?.itemsInFlight;
+  // default: an unread engine or one too old to give the scope leaves the scope unknown.
   const scope = mocks ? (mock.stopped ? NOTHING_OPEN : EVERY_PROJECT) : (real?.scope ?? null);
   const open = scope !== null && (scope.whole || scope.open.length > 0);
   const warm = mocks ? mock.keepWarm : real !== null && real.keepWarm;
@@ -97,54 +95,42 @@ export function Engine({ items, failed }: { items: Items | null; failed: string 
     }
     send({ kind });
   };
-  if (items === null || lost) {
+  const offline = lost || (!mocks && engineFailed !== null);
+  if (items === null || offline) {
     return (
       <div className="engine">
         <span
           className="engine-state"
           title={ENGINE_BAR_WORDS.cannotReach}
         >
-          <span className={failed === null && !lost ? 'engine-dot engine-dot-paused' : 'engine-dot engine-dot-off'} />
-          <span className="engine-words">{failed === null && !lost ? READ_WORDS.reading : ENGINE_BAR_WORDS.offline}</span>
+          <span className={failed === null && !offline ? 'engine-dot engine-dot-paused' : 'engine-dot engine-dot-off'} />
+          <span className="engine-words">{failed === null && !offline ? READ_WORDS.reading : ENGINE_BAR_WORDS.offline}</span>
         </span>
         {old}
       </div>
     );
   }
-  const running = items.items.filter((i) => i.work.now.kind === 'round').length;
-  // A stop holds every work until the engine ends: it is drawn as a pause that rounds finish under, and the bar offers
-  // neither Start nor Stop while it stands.
   const stopping = !mocks && real?.stopping != null;
-  // The slots held of every project's together; with the mocks, the rounds under way of the made-up slots.
-  const held = mocks || real === null ? running : sum(real.slots.map((s) => s.taken));
   const slots = mocks || real === null ? mock.slots : sum(real.slots.map((s) => s.slots));
-  // A work can give up its slot while a tool still runs or it waits to merge. Count it once across all its calls.
-  const finishing = open ? 0 : items.items.filter(({ work: { now } }) => {
-    if (now.kind === 'round' || now.kind === 'next') return true;
-    if (now.kind !== 'waits' && now.kind !== 'onHold') return false;
-    return now.on.some((w) => w.kind === 'turn' || (engineToolCall(w) && !w.waitingForResume));
-  }).length;
-  const [dot, words, title] = stopping
-    ? [
-        'pausing',
-        running > 0 ? ENGINE_BAR_WORDS.stoppingRounds(ENGINE_BAR_WORDS.rounds(running)) : ENGINE_BAR_WORDS.stopping,
-        ENGINE_BAR_WORDS.stoppingTitle,
-      ]
-    : scope === null
-      ? real === null
-        ? ['paused', READ_WORDS.reading, ENGINE_BAR_WORDS.readingTitle]
-        : ['off', ENGINE_BAR_WORDS.scopeUnknown, ENGINE_BAR_WORDS.scopeUnknownTitle]
-      : !open
-        ? finishing > 0
-          ? ['pausing', ENGINE_BAR_WORDS.finishing(finishing, slots), ENGINE_BAR_WORDS.stoppedTitle]
-          : ['paused', ENGINE_BAR_WORDS.stopped(slots), ENGINE_BAR_WORDS.stoppedTitle]
-        : scope.whole
-          ? ['run', ENGINE_BAR_WORDS.running(held, slots), slotsTitle(mocks ? null : real)]
-          : [
-              'run',
-              ENGINE_BAR_WORDS.runningPart(held, slots),
-              ENGINE_BAR_WORDS.partTitle(scope.open, slotsTitle(mocks ? null : real)),
-            ];
+  const [dot, words, title] = scope === null || count == null
+    ? real === null
+      ? ['paused', READ_WORDS.reading, ENGINE_BAR_WORDS.readingTitle]
+      : ['off', ENGINE_BAR_WORDS.scopeUnknown, ENGINE_BAR_WORDS.scopeUnknownTitle]
+    : stopping || !open
+      ? stopping || count > 0
+        ? [
+            'pausing',
+            ENGINE_BAR_WORDS.finishing(count, slots),
+            stopping ? ENGINE_BAR_WORDS.stoppingTitle : ENGINE_BAR_WORDS.stoppedTitle,
+          ]
+        : ['paused', ENGINE_BAR_WORDS.stopped(slots), ENGINE_BAR_WORDS.stoppedTitle]
+      : scope.whole
+        ? ['run', ENGINE_BAR_WORDS.running(count, slots), slotsTitle(mocks ? null : real)]
+        : [
+            'run',
+            ENGINE_BAR_WORDS.runningPart(count, slots),
+            ENGINE_BAR_WORDS.partTitle(scope.open, slotsTitle(mocks ? null : real)),
+          ];
   return (
     <div className="engine">
       <span className="engine-state" title={title}>

@@ -58,6 +58,56 @@ fn asks_a_tool(h: &mut H, work: WorkNumber) -> HaltId {
         .expect("the tool is called")
 }
 
+// Stop can leave several calls of a work in progress after it gives its slot back. Between measurement slices
+// an open call can instead be waiting for Start. Only the former would lose work if the engine exited.
+#[test]
+fn the_last_running_call_counts_once_even_after_close() {
+    use driver::{Along, Under};
+    let mut h = H::with_slots(flows(), 1);
+    let (_, work) = h.add(new_item("tests", &[], "plain"));
+    h.let_on(work);
+    let todos = h.returns(work, Came::asks(vec![tool("ci"), tool("ci")]));
+    let calls: Vec<_> = todos
+        .iter()
+        .filter_map(|todo| match &todo.effect {
+            Effect::Halt { halt, .. } => Some(Under::Call(*halt)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(h.d().items_in_flight(), 1);
+    h.close_all();
+    assert_eq!(slots(&h).taken, 0);
+    assert_eq!(h.d().items_in_flight(), 1);
+    h.dm().along(work, calls[0], Some(Along::WaitingForResume));
+    assert_eq!(h.d().items_in_flight(), 1);
+    h.dm().along(work, calls[1], Some(Along::WaitingForResume));
+    assert_eq!(h.d().items_in_flight(), 0);
+    h.dm().along(work, calls[1], None);
+    assert_eq!(h.d().items_in_flight(), 1);
+}
+
+// A fork can run while the item's own work is stopped. A result from before starts were recorded ends no fork.
+#[test]
+fn an_open_fork_counts_even_with_the_scope_closed() {
+    let mut h = H::with_slots(vec![plain(), asking()], 1);
+    let (_, work) = h.add_let_on(new_item("test", &[], "asking"));
+    let (run, _, round, _) = h.round(work);
+    asks_the_owner(&mut h, work);
+    h.close_all();
+    let end = || Event::Forked {
+        run,
+        round,
+        took: work::Took::NOTHING,
+    };
+    h.on(work, end());
+    assert_eq!(h.d().items_in_flight(), 0);
+    h.on(work, Event::ForkBegan { run, round, n: 2 });
+    assert_eq!(h.d().items_in_flight(), 1);
+    h.on(work, end());
+    assert_eq!(h.d().items_in_flight(), 0);
+}
+
 #[test]
 fn a_work_is_added_paused_and_begins_once_the_owner_lets_it_on() {
     let mut h = H::with_slots(flows(), 2);
@@ -868,6 +918,7 @@ fn a_work_waiting_for_the_owners_answer_keeps_its_slot_and_after_a_hold_takes_on
     let (_, other) = h.add_let_on(new_item("other", &[], "plain"));
     assert_eq!(h.decision(other), waits_for_a_slot());
     assert_eq!(slots(&h), Slots { slots: 1, taken: 1 });
+    assert_eq!(h.d().items_in_flight(), 0, "waiting for an answer or a slot");
     // On hold, it gives its slot back to the work that waits for one.
     let (made, todos) = h.change(asked, ItemChange::Hold(Some("Later.".to_string())));
     assert!(made);

@@ -507,6 +507,7 @@ mod tests {
     fn the_engines_line_says_whether_nothing_everything_or_part_of_the_items_run() {
         let engine = |open: Vec<u64>, whole: bool| Engine {
             running: None,
+            items_in_flight: None,
             slots: vec![ProjectSlots {
                 project: "wf".to_string(),
                 slots: 3,

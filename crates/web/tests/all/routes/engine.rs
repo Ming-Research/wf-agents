@@ -53,6 +53,7 @@ async fn the_engine_says_the_slots_of_each_project_and_the_items_open_in_the_run
         get_json(router, "/api/v1/engine").await,
         json!({
             "running": { "program": "test", "since": START },
+            "itemsInFlight": 0,
             "slots": slots(0),
             "scope": { "open": [], "whole": false },
             "keepWarm": true,
@@ -73,6 +74,7 @@ async fn the_engine_says_the_slots_of_each_project_and_the_items_open_in_the_run
     );
     open(router, Some(2)).await;
     let engine = get_json(router, "/api/v1/engine").await;
+    assert_eq!(engine["itemsInFlight"], 1);
     assert_eq!(
         engine["slots"],
         slots(1),
@@ -97,6 +99,7 @@ async fn the_owner_opens_every_project_and_closes_every_item_and_the_works_stop_
     open(router, None).await;
     let engine = get_json(router, "/api/v1/engine").await;
     assert_eq!(engine["scope"], json!({ "open": [1], "whole": true }), "{engine}");
+    assert_eq!(engine["itemsInFlight"], 1);
     assert_eq!(
         get_json(router, "/api/v1/works/2").await["summary"]["now"]["kind"],
         "round"
@@ -107,11 +110,14 @@ async fn the_owner_opens_every_project_and_closes_every_item_and_the_works_stop_
     );
     let engine = get_json(router, "/api/v1/engine").await;
     assert_eq!(engine["scope"], json!({ "open": [], "whole": false }), "{engine}");
+    assert_eq!(engine["itemsInFlight"], 1, "the last round is still running");
     // The round under way ends, sent back, and the next is held while the item is out of the scope.
     pass(2000).await;
     let now = get_json(router, "/api/v1/works/2").await["summary"]["now"].clone();
     assert_eq!(now, json!({ "kind": "outOfScope", "at": "plan", "ran": true }), "{now}");
-    let taken = &get_json(router, "/api/v1/engine").await["slots"][1]["taken"];
+    let engine = get_json(router, "/api/v1/engine").await;
+    assert_eq!(engine["itemsInFlight"], 0, "the last round ended");
+    let taken = &engine["slots"][1]["taken"];
     assert_eq!(taken, 0, "the work stopped gives back its slot");
     // The cell whose round the close holds back is one whose round is given again, as one whose round failed is; opened
     // again, it is given the round, and runs.
