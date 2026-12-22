@@ -203,7 +203,6 @@ mod tests {
             scope: ScopeWords {
                 cell: "of its cell".to_string(),
                 flow: "of its flow".to_string(),
-                works: "of the other works".to_string(),
                 line: "of its line".to_string(),
             },
             tool: "{tool} {on}".to_string(),

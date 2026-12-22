@@ -103,7 +103,6 @@ impl Outside for ByToken {
                     usage: Some(week(0.3, true)),
                     observations: None,
                     not_read: None,
-                    observed: None,
                 },
                 None => Found::Down {
                     failure: Failure::CannotRun,
@@ -187,7 +186,6 @@ impl Outside for ByToken {
                 usage,
                 observations: None,
                 not_read: None,
-                observed: None,
             }
         })
     }
