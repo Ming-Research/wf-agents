@@ -35,8 +35,8 @@ CREATE TABLE items (
 
 -- An item depends on another as it is added, one added before it, of its own project or another. Only those it was added
 -- depending on are here: what it came to depend on or no longer depends on since is in `item_changes`, and what it
--- depends on now is these rows with each such change made in turn.
-CREATE TABLE depends (
+-- depends on now is in `depends`.
+CREATE TABLE depends_when_added (
     item INTEGER NOT NULL REFERENCES items (number),
     on_item INTEGER NOT NULL REFERENCES items (number),
     PRIMARY KEY (item, on_item),
@@ -80,6 +80,27 @@ CREATE TABLE item_changes (
     by TEXT,
     PRIMARY KEY (item, n)
 );
+
+-- The dependencies that hold now, one row for each: `item` depends on `on_item`, of its own project or another. They
+-- are what each item was added depending on with what it came to depend on since, but those it no longer depends on;
+-- those on an item whose work was merged or cancelled are among them.
+CREATE VIEW depends (
+    item, -- The item that depends.
+    on_item -- The item it depends on.
+) AS
+-- What was said of each pair of items, in turn: the rows as each item was added as change 0, then each change that
+-- made or ended a dependency. SQLite takes `holds` from the row that holds the single `max` of the pair.
+WITH said AS (
+    SELECT item, on_item, 0 AS n, 1 AS holds FROM depends_when_added
+    UNION ALL
+    SELECT item, coalesce(json_extract(change, '$.DependsOn'), json_extract(change, '$.NoLongerDependsOn')), n,
+        json_extract(change, '$.DependsOn') IS NOT NULL
+    FROM item_changes
+    WHERE change LIKE '{"DependsOn":%' OR change LIKE '{"NoLongerDependsOn":%'
+), latest AS (
+    SELECT item, on_item, max(n) AS n, holds FROM said GROUP BY item, on_item
+)
+SELECT item, on_item FROM latest WHERE holds;
 
 -- The work done for an item, on a flow: an item is added together with its one work. Its number is given by the
 -- store, counting from one. `flow` is the flow's name; the versions of it the work ran on are in `on_flow`.
@@ -800,7 +821,8 @@ CREATE TABLE released (
     PRIMARY KEY (work, at)
 );
 
--- The content of a version of a block, the version named by the place of the entry that wrote it.
+-- The content of a version of a block, the version named by the place of the entry that wrote it. The bytes it takes are
+-- `sum(octet_length(content))`, one sum for each block asked about: a `GROUP BY` of the blocks fails.
 CREATE TABLE contents (
     work INTEGER NOT NULL REFERENCES works (number),
     block TEXT NOT NULL,

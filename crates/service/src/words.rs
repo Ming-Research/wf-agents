@@ -416,7 +416,12 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
                 way.join(" depends on ")
             )
         }
-        Unchangeable::NotDependent(on) => format!("{item} does not depend on {on}"),
+        Unchangeable::NotDependent(on) | Unchangeable::MainNotDependent { on, reversed: false } => {
+            format!("{item} does not depend on {on}")
+        }
+        Unchangeable::MainNotDependent { on, reversed: true } => {
+            format!("{item} does not depend on {on}; {on} depends on {item}, so `main` is set on {on}, to {item}")
+        }
         Unchangeable::NotTagged(tag) => format!("{item} does not carry the tag {tag}"),
         Unchangeable::MergedDependants(merged) => format!(
             "{} merged depending on {item}, and a merged item depends on nothing that has not ended",
@@ -623,7 +628,7 @@ mod tests {
         let item = ItemNumber(7);
         let on = ItemNumber(3);
         let n = |numbers: &[u64]| numbers.iter().map(|n| ItemNumber(*n)).collect::<Vec<_>>();
-        let cases: [(Unchangeable, &[&str]); 17] = [
+        let cases: [(Unchangeable, &[&str]); 18] = [
             (Unchangeable::Ended(End::Merged), &["#7 has merged", "takes no change"]),
             (
                 Unchangeable::Ended(End::MergedOutside),
@@ -668,6 +673,10 @@ mod tests {
             ),
             (Unchangeable::NotDependent(on), &["#7 does not depend on #3"]),
             (
+                Unchangeable::MainNotDependent { on, reversed: true },
+                &["#7 does not depend on #3; #3 depends on #7, so `main` is set on #3, to #7"],
+            ),
+            (
                 Unchangeable::NotTagged("big".to_string()),
                 &["#7 does not carry the tag big"],
             ),
@@ -699,7 +708,12 @@ mod tests {
             says(&words, parts);
             all.insert(words);
         }
-        assert_eq!(all.len(), 17, "two reasons are said alike: {all:?}");
+        assert_eq!(all.len(), 18, "two reasons are said alike: {all:?}");
+        // Where neither item depends on the other, the refusal of a main dependency says no more than that.
+        assert_eq!(
+            unchangeable_words(item, &Unchangeable::MainNotDependent { on, reversed: false }),
+            "#7 does not depend on #3"
+        );
     }
 
     #[test]

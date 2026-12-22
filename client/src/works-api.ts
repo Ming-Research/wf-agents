@@ -1448,11 +1448,13 @@ export interface Question {
   waits: boolean;
   /// The latest version withdraws it, for this reason; none while it stands.
   withdrawn: string | null;
-  /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, none.
+  /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, what it last asked,
+  /// none where no version that asked is kept.
   ask: string | null;
   options: { does: string; follows: string }[];
   recommends: number | null;
-  /// The latest answer, with its option counted from one, its place, its time and actor where kept, and its reason.
+  /// The latest answer to the version `ask` is of, with its option counted from one, its place, its time and actor where
+  /// kept, and its reason.
   /// `wrote` is the place of the version the engine wrote with the answer, if the cell has questions of its own.
   answer: { option: number; at: number; time?: number; why: string | null; wrote: number | null; actor?: Actor | null } | null;
   /// The architect's remark on it, which no agent is given: on its latest version, or on an earlier one, where it was

@@ -965,3 +965,35 @@ fn a_go_on_refusal_omits_a_request_act_with_a_refused_change() {
         ]
     );
 }
+
+// The acts' words for a `main` written the wrong way round say on which item it is set, in words that are no command
+// line, as the tool's key is `main`. Fails where the refusal does not say it, or says `main=`.
+#[test]
+fn a_main_written_the_wrong_way_round_is_refused_with_the_item_it_is_set_on() {
+    let acting = acting();
+    let input = request(r##"{"change": "#5", "main": "#7"}"##);
+    let read = read(&acting, &input, ENGINE).expect("the request is read");
+    let batched = Batched {
+        refused: vec![driver::batch::Refusal {
+            at: Some(0),
+            why: BatchRefused::Failed(Failed::NotChanged {
+                asked: 1,
+                refused: vec![driver::NotMade {
+                    at: 0,
+                    item: ItemNumber(5),
+                    why: driver::changes::Refused::Unchangeable(driver::Unchangeable::MainNotDependent {
+                        on: ItemNumber(7),
+                        reversed: true,
+                    }),
+                }],
+            }),
+        }],
+        ..Batched::default()
+    };
+    let said = result(&acting, &read, &batched);
+    assert!(
+        said.contains("#5 does not depend on #7; #7 depends on #5, so `main` is set on #7, to #5"),
+        "{said}"
+    );
+    assert!(!said.contains("main="), "{said}");
+}

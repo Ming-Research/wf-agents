@@ -472,6 +472,7 @@ fn main() -> ExitCode {
             from,
             before,
             before_time,
+            name,
             whole,
             at,
         } => talk::ask(
@@ -482,6 +483,7 @@ fn main() -> ExitCode {
                 from,
                 before,
                 before_time,
+                name,
                 whole,
             },
         ),

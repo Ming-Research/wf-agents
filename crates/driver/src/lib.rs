@@ -2924,18 +2924,16 @@ impl Driver {
     /// nothing. The changes are refused where [`changes::judge`] refuses any, and a level is one whoever asks has
     /// checked against the installation's levels. They are refused too where they would leave an item with more open
     /// children than it has and than the most, and give each they leave so past the warning
-    /// ([`Driver::hold_children`]), and where they would leave a main dependency going round
-    /// ([`Failed::Detour`]), and where they ask for a main dependency that they do not leave ([`Failed::NotMain`]),
-    /// both judged by what all the changes leave. Everything the changes keep is kept in one
-    /// transaction before
-    /// anything follows from it: the changes of the items, as their own records, and each cancel, each end as merged
-    /// outside the engine and each reopen, as the records of the item's work, the work cancelled or merged outside the
-    /// engine ending and abandoning what it had under way, the work reopened being paused by the owner, as a work added
-    /// is. Then each work whose item came to depend on another or no longer
-    /// does, or that was reopened, and each that waits for an item that was cancelled or reopened, has its block of
-    /// [`DEPENDENCIES`] written to say what it now waits for, and is looked at; a level, a title or a tag decides
-    /// nothing now: the work's rounds handed out from now on run on the new level, and where it gives a line another
-    /// model, the line begins a new session as the next thing that happens to the work is taken.
+    /// ([`Driver::hold_children`]), where they would leave a main dependency going round ([`Failed::Detour`]), and where
+    /// they ask for a main dependency that they do not leave ([`Failed::NotMain`]), both judged by what all the changes
+    /// leave. Everything the changes keep is kept in one transaction before anything follows from it: the changes of the
+    /// items, as their own records, and each cancel, each end as merged outside the engine and each reopen, as the
+    /// records of the item's work, the work cancelled or merged outside the engine ending and abandoning what it had
+    /// under way, the work reopened being paused by the owner, as a work added is. Then each work whose item came to
+    /// depend on another or no longer does, or that was reopened, and each that waits for an item that was cancelled or
+    /// reopened, has its block of [`DEPENDENCIES`] written to say what it now waits for, and is looked at; a level, a
+    /// title or a tag decides nothing now: the work's rounds handed out from now on run on the new level, and where it
+    /// gives a line another model, the line begins a new session as the next thing that happens to the work is taken.
     #[allow(clippy::type_complexity)]
     pub fn change(
         &mut self,

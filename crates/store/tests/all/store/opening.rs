@@ -560,11 +560,13 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
             // `observations_read` and `reported_unlike_usages` are each dropped by a migration, which nothing ever wrote a
             // row to; the tables of the three switches kept before `switches` are replaced by `switches`, which a new file
             // holds no row of either. `called` and `calls` are `halted` and `halts` in a new file, which holds the same
-            // rows, and `test_names` is `tests_ever_reported`.
+            // rows, `test_names` is `tests_ever_reported`, and `depends` is `depends_when_added`, the name `depends` being
+            // a view in a new file.
             let now = match table.as_str() {
                 "called" => "halted",
                 "calls" => "halts",
                 "test_names" => "tests_ever_reported",
+                "depends" => "depends_when_added",
                 other => other,
             };
             // The rows of the tables that index the observations are made by the triggers of the old file as the rows
@@ -1839,10 +1841,12 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             assert_eq!(after.get(table), Some(&with_no_roles), "the rows of {table}");
             continue;
         }
-        // What a halt is kept in is `halted` and `halts`, where the file made before had `called` and `calls`.
+        // What a halt is kept in is `halted` and `halts`, where the file made before had `called` and `calls`, and
+        // what an item was added depending on is in `depends_when_added`, where it had `depends`.
         let now = match table.as_str() {
             "called" => "halted",
             "calls" => "halts",
+            "depends" => "depends_when_added",
             other => other,
         };
         assert_eq!(after.get(now), Some(rows), "the rows of {table}");

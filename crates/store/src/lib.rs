@@ -92,9 +92,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use decide::{BlockId, HaltId, Pauser, RunId, Seq};
+use decide::{BlockId, HaltId, RunId, Seq};
 use rusqlite::config::DbConfig;
 use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use work::{Actor, LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
@@ -310,12 +311,19 @@ impl Switch {
     }
 }
 
+/// Who turned a switch: the owner, or the engine itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TurnedBy {
+    Owner,
+    Engine,
+}
+
 /// A pause of everything, which the installation kept before Pause all became a batch of pauses of the works, set or
-/// lifted at this time by this pauser: what the store keeps of it, every one in order. Nothing sets it now.
+/// lifted at this time by this one: what the store keeps of it, every one in order. Nothing sets it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetiredPause {
     pub paused: bool,
-    pub by: Pauser,
+    pub by: TurnedBy,
     pub at: Time,
 }
 
@@ -1180,7 +1188,7 @@ impl Store {
     }
 
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
-    fn latest(&self, switch: Switch) -> Result<Option<(bool, Pauser, Time)>, Fault> {
+    fn latest(&self, switch: Switch) -> Result<Option<(bool, TurnedBy, Time)>, Fault> {
         let latest = cached(
             &self.db,
             "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
@@ -1194,22 +1202,13 @@ impl Store {
             .transpose()
     }
 
-    /// Keeps a switch as turned on or off by this person at this time.
-    fn keep_switch(&mut self, switch: Switch, on: bool, by: Pauser, at: Time) -> Result<(), Fault> {
+    /// Keeps a switch as turned on or off by this one at this time.
+    fn keep_switch(&mut self, switch: Switch, on: bool, by: TurnedBy, at: Time) -> Result<(), Fault> {
         self.write(|db| {
             execute(
                 db,
                 "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
-                // A switch row names the owner, who turns it, as `Owner`: the table's own check allows nothing else.
-                rusqlite::params![
-                    switch.name(),
-                    on,
-                    match by {
-                        Pauser::Person => "Owner",
-                        Pauser::Engine => "Engine",
-                    },
-                    at.0
-                ],
+                rusqlite::params![switch.name(), on, tables::name("switches", &by)?, at.0],
             )?;
             Ok(())
         })
@@ -1617,7 +1616,7 @@ impl Storage for Store {
             execute(
                 db,
                 "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
-                rusqlite::params![RETIRED_PAUSE, tables::name("switches", &Pauser::Engine)?, at.0],
+                rusqlite::params![RETIRED_PAUSE, tables::name("switches", &TurnedBy::Engine)?, at.0],
             )?;
             Ok(())
         })
@@ -1631,7 +1630,7 @@ impl Storage for Store {
     }
 
     fn keep_warm(&mut self, warm: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::KeepWarm, warm, Pauser::Person, at)
+        self.keep_switch(Switch::KeepWarm, warm, TurnedBy::Owner, at)
     }
 
     fn moving_on(&self) -> Result<bool, Fault> {
@@ -1642,7 +1641,7 @@ impl Storage for Store {
     }
 
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::MovingOn, moving, Pauser::Person, at)
+        self.keep_switch(Switch::MovingOn, moving, TurnedBy::Owner, at)
     }
 
     fn architect_answers(&self) -> Result<bool, Fault> {
@@ -1653,7 +1652,7 @@ impl Storage for Store {
     }
 
     fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::ArchitectAnswers, answering, Pauser::Person, at)
+        self.keep_switch(Switch::ArchitectAnswers, answering, TurnedBy::Owner, at)
     }
 
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {

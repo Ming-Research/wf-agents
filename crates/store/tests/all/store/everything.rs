@@ -6,7 +6,7 @@
 
 use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Fault, ItemNumber, OnRestart, RetiredPause, SlotsRecord,
-    StopAct, StopRecord, Switch, WorkHead, migration_names,
+    StopAct, StopRecord, Switch, TurnedBy, WorkHead, migration_names,
 };
 
 use super::opening::{all_migrations, done, done_before, first_schema_in, migrate_before, shape};
@@ -141,20 +141,20 @@ fn the_retired_pause_of_everything_is_given_back_in_order_with_who_and_when_and_
             .expect("a row of the retired pause is kept");
         }
     }
-    let pause = |paused: bool, by: Pauser, at: u64| RetiredPause {
+    let pause = |paused: bool, by: TurnedBy, at: u64| RetiredPause {
         paused,
         by,
         at: Time(START + at),
     };
     let standing = vec![
-        pause(true, Pauser::Person, 0),
-        pause(false, Pauser::Person, 1000),
-        pause(true, Pauser::Engine, 2000),
+        pause(true, TurnedBy::Owner, 0),
+        pause(false, TurnedBy::Owner, 1000),
+        pause(true, TurnedBy::Engine, 2000),
     ];
     assert_eq!(store.retired_pauses(), Ok(standing.clone()));
     store.end_retired_pause(Time(START + 3000)).expect("it is turned off");
     let mut turned_off = standing;
-    turned_off.push(pause(false, Pauser::Engine, 3000));
+    turned_off.push(pause(false, TurnedBy::Engine, 3000));
     assert_eq!(store.retired_pauses(), Ok(turned_off.clone()));
     drop(store);
     assert_eq!(db.open().retired_pauses(), Ok(turned_off));
@@ -206,7 +206,7 @@ fn a_pause_of_everything_kept_before_it_said_who_set_it_is_read_as_the_owners() 
     let store = db.open();
     let pause = |paused: bool, at: u64| RetiredPause {
         paused,
-        by: Pauser::Person,
+        by: TurnedBy::Owner,
         at: Time(START + at),
     };
     assert_eq!(
@@ -1027,7 +1027,7 @@ fn a_file_before_the_switches_were_kept_in_one_table_keeps_the_rows_of_its_three
     // What each switch stood at is what its latest row said before.
     assert_eq!(store.keeping_warm(), Ok(false));
     assert_eq!(store.moving_on(), Ok(false));
-    let pause = |paused: bool, by: Pauser, at: u64| RetiredPause {
+    let pause = |paused: bool, by: TurnedBy, at: u64| RetiredPause {
         paused,
         by,
         at: Time(START + at),
@@ -1035,9 +1035,9 @@ fn a_file_before_the_switches_were_kept_in_one_table_keeps_the_rows_of_its_three
     assert_eq!(
         store.retired_pauses(),
         Ok(vec![
-            pause(true, Pauser::Person, 500),
-            pause(false, Pauser::Person, 3000),
-            pause(true, Pauser::Engine, 5000),
+            pause(true, TurnedBy::Owner, 500),
+            pause(false, TurnedBy::Owner, 3000),
+            pause(true, TurnedBy::Engine, 5000),
         ])
     );
     let tables = table_names(&db.path);

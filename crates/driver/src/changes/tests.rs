@@ -610,9 +610,18 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
     assert_eq!(one(&items, 2, main_on_1(2).1), Ok(false));
     // An item it does not depend on, and one there is not, are refused; an item that ended takes this change and no
     // other, as it only moves where the tree draws the item depended on.
+    let unmade = Unchangeable::MainNotDependent {
+        on: ItemNumber(1),
+        reversed: false,
+    };
+    assert_eq!(one(&items, 5, main_on_1(5).1), unchangeable(unmade.clone()));
+    // 1 does not depend on 4, but 4 depends on 1: the two were written the wrong way round.
     assert_eq!(
-        one(&items, 5, main_on_1(5).1),
-        unchangeable(Unchangeable::NotDependent(ItemNumber(1)))
+        one(&items, 1, Asked::Item(ItemChange::Main(ItemNumber(4)))),
+        unchangeable(Unchangeable::MainNotDependent {
+            on: ItemNumber(4),
+            reversed: true,
+        })
     );
     assert_eq!(
         one(&items, 4, Asked::Item(ItemChange::Main(ItemNumber(9)))),
@@ -625,10 +634,7 @@ fn a_dependency_is_made_the_main_one_and_is_no_change_where_it_is_the_main_one_a
             one(&ended, 4, Asked::Item(ItemChange::Title("again".into()))),
             unchangeable(Unchangeable::Ended(end))
         );
-        assert_eq!(
-            one(&ended, 5, main_on_1(5).1),
-            unchangeable(Unchangeable::NotDependent(ItemNumber(1)))
-        );
+        assert_eq!(one(&ended, 5, main_on_1(5).1), unchangeable(unmade.clone()));
     }
     // Made the main one in turn, each is judged against the one before: the second time is no change.
     assert_eq!(

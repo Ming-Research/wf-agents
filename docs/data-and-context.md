@@ -250,8 +250,9 @@ new session lacks it.
     whole.
 
 21. A cell is given a block it writes only where its file reads or watches it. A cell that brings an output up to
-    date reads it, and is given its latest version, whoever wrote it, where its session lacks it, as it is given the
-    version last worked from of a datum of the second kind; one that makes it anew does not read it. Compiling the flow
+    date reads it, and is given its latest version, whoever wrote it, where its session lacks it, as it is given, of a
+    datum of the second kind, the latest or what changed since the version the cell last worked from; one that makes it
+    anew does not read it. Compiling the flow
     tells its writer of each block an agent cell writes and is not given, but the verdicts it hands in, which are
     judged anew each round (37; decision a-flow-compile-reminds-of-a-block-written-and-not-read), and does not stop
     it.

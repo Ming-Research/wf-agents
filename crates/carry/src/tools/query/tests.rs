@@ -1033,6 +1033,8 @@ fn the_view_of_the_tests_main_has_is_told_to_agents_and_answers_a_query_of_the_r
     );
     assert!(said.contains("### tests_ever_reported: test, unit, name"), "{said}");
     assert!(!said.contains("test_names"), "{said}");
+    assert!(said.contains("### depends: item, on_item"), "{said}");
+    assert!(said.contains("### depends_when_added: item, on_item"), "{said}");
     let described = rows(&ask(
         &querying,
         "SELECT description FROM table_descriptions WHERE name = 'tests_ever_reported'",

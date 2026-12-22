@@ -380,7 +380,7 @@ async fn a_dependency_is_made_the_main_one_and_the_store_moves_the_main_one_once
             &changes("why", json!([{ "kind": "main", "item": 3, "on": 5 }]))
         )
         .await,
-        refused("#3 does not depend on #5.")
+        refused("#3 does not depend on #5; #5 depends on #3, so `main` is set on #5, to #3.")
     );
     let items = get_json(router, "/api/v1/items").await;
     assert_eq!(main_of(&items, 3), json!(7));

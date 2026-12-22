@@ -446,7 +446,7 @@ pub(crate) fn add_item(db: &Connection, new: &First, at: Time) -> Result<ItemNum
     for on in depends_on {
         execute(
             db,
-            "INSERT INTO depends (item, on_item) VALUES (?1, ?2)",
+            "INSERT INTO depends_when_added (item, on_item) VALUES (?1, ?2)",
             params![number.0, on.0],
         )?;
     }
@@ -509,18 +509,19 @@ pub(crate) fn items(db: &Connection) -> Result<Vec<Item>, Fault> {
 /// The items of these numbers alone, each as it stands after its changes and as [`items`] gives it, in the order of
 /// their numbers; every item where none are named. Only the rows of the items named are read.
 pub(crate) fn items_of(db: &Connection, only: Option<&[u64]>) -> Result<Vec<Item>, Fault> {
-    read(db, only, "by")
+    read(db, only, "by", "depends_when_added")
 }
 
 /// Every item as [`items`] gives it, read from a store that is being migrated before the migration that keeps who made
-/// each change: a step of the store that goes with an earlier migration reads the items so, each change with no maker.
+/// each change: a step of the store that goes with an earlier migration reads the items so, each change with no maker,
+/// and the table of what each was added depending on by the name it had then.
 pub(crate) fn items_before_makers_were_kept(db: &Connection) -> Result<Vec<Item>, Fault> {
-    read(db, None, "NULL")
+    read(db, None, "NULL", "depends")
 }
 
 /// The items of these numbers as [`items_of`] gives them, the maker of each change read from this column, or from a
-/// value where the store has no column of it yet.
-fn read(db: &Connection, only: Option<&[u64]>, by: &str) -> Result<Vec<Item>, Fault> {
+/// value where the store has no column of it yet; what each was added depending on is read from the table `added_on`.
+fn read(db: &Connection, only: Option<&[u64]>, by: &str, added_on: &str) -> Result<Vec<Item>, Fault> {
     // The numbers are numbers of items, so writing them into the query quotes nothing.
     let among = |column: &str| match only {
         Some(numbers) => format!(
@@ -565,7 +566,7 @@ fn read(db: &Connection, only: Option<&[u64]>, by: &str) -> Result<Vec<Item>, Fa
     }
     let mut depends: BTreeMap<u64, Vec<ItemNumber>> = BTreeMap::new();
     let mut query = db.prepare(&format!(
-        "SELECT item, on_item FROM depends{} ORDER BY item, on_item",
+        "SELECT item, on_item FROM {added_on}{} ORDER BY item, on_item",
         among("item")
     ))?;
     for row in query.query_map([], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)))? {

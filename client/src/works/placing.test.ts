@@ -449,6 +449,15 @@ describe('the rows of a history', () => {
         did: 'woken by opinions_plan v2 from the owner',
       },
     ]);
+    // A question withdrawn after it was answered keeps the answer, and its write is still named by the question.
+    const withdrawn = placeSteps({
+      steps,
+      outline: OUTLINE,
+      blocks,
+      summary: summary({ kind: 'waits', at: 'implement', on: [{ kind: 'items', items: [4] }] }),
+      questions: [{ ...scope, withdrawn: 'Not needed.' }],
+    });
+    expect(drawn(withdrawn[6]).names).toEqual(['scope (people)']);
     // A run of a cell the outline has no column for keeps its row, in no column.
     const gone = rows[7];
     expect(gone.run).toBeNull();
