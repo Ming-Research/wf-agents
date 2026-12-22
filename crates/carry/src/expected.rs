@@ -241,7 +241,7 @@ mod tests {
     // stands for the change it was given for. The work's records alone say it, with no datum among them. Fails where a
     // reason has to be given again, or is read from anything but the records.
     #[tokio::test]
-    async fn a_reason_stands_while_the_files_change_is_the_same_and_asks_for_calls_hold_none_to_it() {
+    async fn a_reason_stands_while_the_files_change_is_the_same_and_a_return_of_both_kinds_owes_none() {
         let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
         commits(&place.dir, "data/a.txt", "2\n");
         let said = because(&[("data/a.txt", "The plan says 2.")]);

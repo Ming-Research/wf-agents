@@ -322,6 +322,8 @@ async fn the_build_owes_the_reasons_for_what_it_committed_before_asking_even_if_
     real.let_on(work);
     real.until(|real| !real.work(work).records.halted.is_empty()).await;
     let build = real.run_of(work, "build");
+    // A new process of the engine, between the call and its result, reads the same from the records.
+    real.restart();
     let say = Act::Say {
         to: engine::spoken::To::Cell("plan".into()),
         words: "Does the plan still hold?".to_string(),
