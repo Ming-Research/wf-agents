@@ -25,7 +25,6 @@ fn kept(path: &Path) {
         vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
-        driver::ToolWords::default(),
         at(0),
         driver::Launch::new("test", &["claude"]),
     )

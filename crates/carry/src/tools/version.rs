@@ -130,6 +130,11 @@ pub async fn given(
                 (given, Some(content))
             }
             Some(Gave::Said(said)) => (said, None),
+            Some(Gave::Within { .. }) => {
+                return Err(format!(
+                    "the records keep the result of call {call:?} of `version` as a place in a datum, which it never is"
+                ));
+            }
             // A call the engine ended itself, as one withdrawn, or answered as no tool it has, has those words.
             None => (result.to_string(), None),
         };

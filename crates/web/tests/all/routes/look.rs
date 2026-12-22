@@ -100,7 +100,6 @@ pub(super) fn driver_over(store: Store) -> driver::Driver {
         vec![flow, repo_flows::home(), repo_flows::deliver()],
         project_slots(10),
         Some(policy),
-        driver::ToolWords::default(),
         work::Time(START),
         driver::Launch::new("test", &["claude"]),
     )

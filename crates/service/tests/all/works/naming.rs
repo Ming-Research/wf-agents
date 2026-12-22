@@ -212,7 +212,6 @@ fn opened_with(keeper: Compiled) -> Opened {
         tokens: Arc::new(service::KeptTokens::new()),
         account_programs: service::Swap::new(Vec::new()),
         halts: Scripted::halts(),
-        tests_tool: None,
         fork_tool: None,
         conversation_tool: None,
         item_text_tool: None,

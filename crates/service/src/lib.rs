@@ -1175,19 +1175,8 @@ impl Service {
             .map(|flow| (flow.name.clone(), Arc::new(flow.clone())))
             .collect();
         let policy = carriers.agents.policy();
-        let (mut driver, todos) = Driver::open(
-            store,
-            flows,
-            carriers.slots.clone(),
-            policy,
-            driver::ToolWords {
-                tests: carriers.tests_tool.clone(),
-                fork: carriers.fork_tool.clone(),
-            },
-            now,
-            launch,
-        )
-        .map_err(Fault::Driver)?;
+        let (mut driver, todos) =
+            Driver::open(store, flows, carriers.slots.clone(), policy, now, launch).map_err(Fault::Driver)?;
         if let Some(children) = carriers.children {
             driver.hold_children(children);
         }
@@ -6005,7 +5994,6 @@ mod tests {
             vec![stored.installed],
             BTreeMap::new(),
             None,
-            Default::default(),
             Time(10),
             Launch::new("test", &["claude"]),
         )
@@ -6142,7 +6130,6 @@ mod tests {
                 vec![stored.installed],
                 BTreeMap::new(),
                 None,
-                Default::default(),
                 Time(30),
                 Launch::new("test", &["claude", "codex"]),
             )

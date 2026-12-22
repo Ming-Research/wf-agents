@@ -1133,7 +1133,6 @@ fn legacy_roots(dir: &Path, items: usize) -> Store {
         vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
-        driver::ToolWords::default(),
         work::Time(START),
         driver::Launch::new("test", &["claude"]),
     )
@@ -1191,7 +1190,6 @@ fn cross_project_root(dir: &Path) -> Store {
         vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
-        driver::ToolWords::default(),
         work::Time(START),
         driver::Launch::new("test", &["claude"]),
     )

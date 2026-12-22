@@ -291,7 +291,6 @@ impl Carrying {
             tokens: fixed.tokens.clone(),
             account_programs: fixed.account_programs.clone(),
             halts: fixed.beside.halts.clone(),
-            tests_tool: fixed.beside.tools.get(tools::RUN_TESTS).cloned(),
             fork_tool: fixed.beside.tools.get(driver::timed::FORK).cloned(),
             conversation_tool: fixed.beside.tools.get(driver::entries::CONVERSATION).cloned(),
             item_text_tool: fixed.beside.tools.get(service::item_text::NAME).cloned(),

@@ -84,7 +84,6 @@ impl Scripted {
                 usage_by_login: true,
             }]),
             halts: Scripted::halts(),
-            tests_tool: None,
             fork_tool: None,
             conversation_tool: None,
             item_text_tool: None,

@@ -145,7 +145,7 @@ A stored value longer than a value may be is read by `part(table, column, rowid,
 - replaced: Failing every row that held a stored value over 64 KiB, even for `substr`, was on main; the owner changed it, because the 72,291-byte conclusion of an item could not be read at all, so two works asked the owner and the architect copied sections into their backgrounds.
 
 ### decision a-cell-reads-its-datas-versions-by-version
-An agent asks `version` in its return for a version of a datum its cell is given, by the datum's name and number, and is given it as a message gives a datum's latest.
+An agent asks `version` in its return for a version of a datum its cell is given, by the datum's name and number, and is given it as a message gives a datum's latest, not bounded by `given_bytes`.
 - replaced: Reading an earlier version only through `query`, by its place in the records, was on main; the owner changed it, because a review in a new session spent four rounds of queries finding the version it last reviewed and stopped at its limit of calls.
 - rejected: an agent proposed writing each version of the data of a work's cells to a file of the temporary directory before every round, for the agent to read with its own tools; the owner rejected it, because with a tool the records show which version an agent asked for.
 - rejected: an agent proposed giving every version of each datum in every message; the owner rejected it, because the message would grow with every version, most of them never read.
@@ -163,7 +163,7 @@ A session is given the schema's opening and each table's and view's columns; a q
 - rejected: an agent proposed giving `query` only to the lines that use it; the owner rejected it, because it saves only the review and test lines' part (641 of 3,936 calls to the model), those lines lose the tool, and every cell is given the same tools.
 
 ### decision agents-read-what-a-call-was-not-its-text
-Of a tool call an agent reads its tool, the earliest same request in its cell's row of calls or return, and of a query its failure and reads; request and result stay hidden.
+Of a tool call an agent reads its tool, the earliest same request in its cell's row of calls or return, a query's failure and reads; request and result are hidden there, not in a datum of calls.
 - rejected: an agent proposed also opening the requests' text; the architect rejected it for the owner, because every project's agents would read that text, which cannot be taken back and may hold this machine's paths.
 - rejected: an agent proposed opening the requests and their results; the architect rejected it for the owner, because results often hold this machine's paths, as test output and the places of result files.
 
@@ -174,6 +174,12 @@ A result is kept whole only where its tool brings in what the store lacks; a rou
 - rejected: an agent proposed leaving out only results that can be worked out again, within 192 KB, keeping every kept result whole; the owner rejected it, because a kept result then had no bound and what a round does not use next is of no use later.
 - replaced: Keeping a result that was too large only in a file on the engine's machine, and giving its path, was on main; the owner changed it, because an agent on another machine cannot read the engine's file, and he asked that the agent be told the result was too large.
 - rejected: an agent proposed that an agent read the rest of a cut result from the records in parts by queries; the owner rejected it, because the results are hidden from agents and the store reads no value past 64 KB, while a file has no such limit.
+
+### decision a-result-a-datum-gives-is-kept-once-whole-in-its-version
+The result of a `run_tests` or `fork` call that a datum holds is kept once, whole, in the datum's version, and the call's record points at it; a block bounds what a round is given of it.
+- replaced: A cut copy in the datum beside the whole result in the call's record was on main; the architect changed it for the owner, because the same result was stored twice and the reviewer could not read what was cut, such as the table printed at the end.
+- rejected: an agent proposed keeping the whole result where agents cannot read it, with a reference in the datum; the architect rejected it for the owner, because a reviewer could not search it by query, and each reader of the record would build the text, which is more code.
+- rejected: an agent proposed bounding these versions by the general bound of a message alone; the architect rejected it for the owner, because a test review could be given up to 64000 bytes of each of five results, and cost clearly more when results are large.
 
 ### decision a-checks-output-is-kept-whole-and-given-as-a-tests-output-is
 The engine keeps local check output, failed CI step output, the step a cancelled job was in and named push-run log sections whole in the result file, and gives them cut like failed test output.

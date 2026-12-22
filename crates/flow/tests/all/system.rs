@@ -857,25 +857,28 @@ fn a_test_that_said_three_and_a_half_million_bytes_is_given_in_the_bytes_allowed
     assert!(given.len() < 3 * words.output_bytes, "{} bytes", given.len());
 }
 
-// What the check before the merge found of the tests is said in the words of `run_tests`, so the engineer's flow says of
-// its block `check` that it holds test results, and the cell that is given it is given what each test said cut. No
-// other block of the flow says it.
+// What the check before the merge found of the tests, and what each call of `run_tests` gave, are said in the words of
+// `run_tests`, so the engineer's flow says of its blocks `check` and `test_runs` that they hold test results, and the
+// cell that is given one is given what each test said cut. No other block of the flow says it. The two datums of the
+// calls hold each result whole, so each says how much of a version a message gives.
 #[test]
 fn the_engineers_check_block_holds_test_results_and_the_cell_that_fixes_what_it_found_is_given_it() {
     let flow = engineer();
-    assert!(flow.blocks[&"check".into()].holds_test_results);
     let fixes = flow
         .cells
         .iter()
         .find(|c| c.id == "I1".into())
         .expect("I1 is in the flow");
     assert!(fixes.given.iter().any(|g| g.block == "check".into()));
-    let holding: Vec<_> = (flow.blocks.iter()).filter(|(_, b)| b.holds_test_results).collect();
+    let holding: Vec<_> = (flow.blocks.iter())
+        .filter(|(_, b)| b.holds_test_results)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(holding, ["check", "test_runs"]);
+    let given = |block: &str| flow.blocks[&block.into()].given_bytes.map(|bytes| bytes.get());
     assert_eq!(
-        holding.len(),
-        1,
-        "{:?}",
-        holding.iter().map(|(name, _)| name).collect::<Vec<_>>()
+        (given("test_runs"), given("fork_runs"), given("check")),
+        (Some(20_000), Some(12_000), None)
     );
 }
 

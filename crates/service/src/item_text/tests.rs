@@ -23,7 +23,6 @@ fn open_source(store: Store, flows: Vec<flow::Compiled>) -> Driver {
         flows,
         [("source".to_string(), 1)].into(),
         None,
-        Default::default(),
         NOW,
         Launch::new("test", &["claude"]),
     )

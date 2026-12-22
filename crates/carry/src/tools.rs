@@ -20,6 +20,7 @@ pub(crate) mod lock;
 mod query;
 mod version;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -352,7 +353,8 @@ pub fn given(
             if name == VERSION {
                 return None;
             }
-            let result: &str = work.results.get(call)?;
+            let result = work.result_text(*call)?;
+            let result: &str = &result;
             let tool = tools.get(name);
             let file = file_of(dir, *call).display().to_string();
             let given = match tool.and_then(|t| t.given_bytes) {
@@ -431,10 +433,10 @@ fn is_cut(name: &str, result: &str, tool: Option<&Tool>) -> bool {
 
 /// A result of a tool whose file says what a test said, with what each test said cut as those words say, which a
 /// message gives in place of the whole the records hold; any other as it is.
-fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> std::borrow::Cow<'a, str> {
+fn shortened<'a>(result: &'a str, tool: Option<&Tool>) -> Cow<'a, str> {
     match tool {
         Some(tool) => tool.shortened(result),
-        None => std::borrow::Cow::Borrowed(result),
+        None => Cow::Borrowed(result),
     }
 }
 
@@ -445,16 +447,16 @@ pub fn wholes<'a>(
     tools: &BTreeMap<String, Tool>,
     dir: &Path,
     calls: impl IntoIterator<Item = HaltId>,
-) -> Vec<(PathBuf, &'a str)> {
+) -> Vec<(PathBuf, Cow<'a, str>)> {
     (calls.into_iter())
         .filter_map(|call| {
             let (call, asked) = work.halts.get_key_value(&call)?;
             let work::Halt::Asked(work::Ask::Tool { name, .. }) = asked else {
                 return None;
             };
-            let result: &str = (name != VERSION).then(|| work.results.get(call)).flatten()?;
+            let result = (name != VERSION).then(|| work.result_text(*call)).flatten()?;
             let tool = tools.get(name);
-            (filed(work, *call, tool) || is_cut(name, result, tool)).then(|| (file_of(dir, *call), result))
+            (filed(work, *call, tool) || is_cut(name, &result, tool)).then(|| (file_of(dir, *call), result))
         })
         .collect()
 }
@@ -482,13 +484,13 @@ pub async fn keep_fork_results(
         .filter_map(|result| {
             let tool = tools.get(&result.tool);
             (result.tool != VERSION && (filed_result(result.brought, tool) || is_cut(&result.tool, &result.text, tool)))
-                .then(|| (file_of(dir, result.call), result.text.as_ref()))
+                .then(|| (file_of(dir, result.call), Cow::Borrowed(result.text.as_ref())))
         })
         .collect();
     write_wholes(dir, wholes).await
 }
 
-async fn write_wholes(dir: &Path, wholes: Vec<(PathBuf, &str)>) -> Result<(), String> {
+async fn write_wholes(dir: &Path, wholes: Vec<(PathBuf, Cow<'_, str>)>) -> Result<(), String> {
     if wholes.is_empty() {
         return Ok(());
     }
@@ -496,7 +498,7 @@ async fn write_wholes(dir: &Path, wholes: Vec<(PathBuf, &str)>) -> Result<(), St
         .await
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     for (file, result) in wholes {
-        tokio::fs::write(&file, result)
+        tokio::fs::write(&file, result.as_bytes())
             .await
             .map_err(|e| format!("{}: {e}", file.display()))?;
     }
@@ -999,7 +1001,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             wholes(&work, &tools, &dir, work.halts.keys().copied()),
-            [(file.clone(), small.as_str())]
+            [(file.clone(), Cow::Borrowed(small.as_str()))]
         );
         // Ten such tests still bring the result past its bound: it is cut there, saying the whole it is the part of.
         let many = (0..10)
@@ -1214,6 +1216,39 @@ pub(crate) mod tests {
         assert_eq!(cut["cut"]["file"], dir.join("2.txt").display().to_string());
         // Nothing of it is in the data directory the works' worktrees are in.
         assert!(!file.starts_with(&repo.data) && !file.starts_with(&repo.place(WORK).dir));
+    }
+
+    // A result the records keep as a place in a datum's version is read from there: the message gives it, and its file
+    // holds it, as they do the same result kept as text. Fails where a round or a file gets the place, or other bytes
+    // of the version.
+    #[tokio::test]
+    async fn a_result_a_datum_holds_is_given_and_filed_as_one_kept_as_text() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = files_dir(temp.path(), TAG, WORK);
+        let whole = format!("head\n{}\nthe last line\n", "a line of the result\n".repeat(10));
+        let plain = work_with(&whole, "{}");
+        let mut pointed = work_with(&whole, "{}");
+        let block = decide::BlockId::from("test_runs");
+        let at = decide::Seq(3);
+        let content = format!("Call 1. It gave:\n{whole}");
+        pointed.contents.insert((block.clone(), at), content.as_str().into());
+        let from = content.len() - whole.len();
+        let gave = work::Gave::Within {
+            block,
+            at,
+            from,
+            len: whole.len(),
+        };
+        pointed.results.remove(&HaltId(1));
+        pointed.results.insert(HaltId(1), gave.kept().into());
+        let tools = bounded();
+        let calls = || [HaltId(1)];
+        assert_eq!(
+            given(&pointed, &tools, &results_words(), &dir, calls()),
+            given(&plain, &tools, &results_words(), &dir, calls())
+        );
+        keep_wholes(&pointed, &tools, &dir, calls()).await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("1.txt")).unwrap(), whole);
     }
 
     // A result's file is written for the round it is given to alone: the files of the calls a round is given are

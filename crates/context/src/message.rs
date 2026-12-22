@@ -1391,6 +1391,10 @@ impl Build<'_> {
     /// after its fence, as the message's own words, what was left out.
     fn filled_by(&self, pieces: Vec<Piece>, block: &BlockId, datum: &Datum, version: &Version) -> Vec<Piece> {
         let bound = &self.words.given.bound;
+        // default: a block whose file says no bound of its own is given by the bound of every block.
+        let own = (self.flow.blocks.get(block)).and_then(|declared| declared.given_bytes);
+        // default: a block that names no bound of its own is bounded by the message's alone.
+        let most = own.map_or(bound.content_bytes, |own| bound.content_bytes.min(own.get()));
         let number = version.number.to_string();
         // A text in its fence, and beneath it, where something was left out, the line that says so in these words: of
         // what the records hold of it, `held` with the bytes in what is given of it where each cut put what it added to
@@ -1399,7 +1403,7 @@ impl Build<'_> {
         {
             "" => String::new(),
             said => {
-                let at = flow::system::within_cut(said, bound.content_bytes, &bound.inside);
+                let at = flow::system::within_cut(said, most, &bound.inside);
                 let fence = text::fenced(&at.text);
                 let (size, shown) = match held {
                     // What is kept of the text at its two ends, less the bytes the cuts of each test added to it.

@@ -12302,7 +12302,6 @@ pub(crate) mod tests {
             vec![flow, repo_flows::home()],
             [("small".to_string(), 2)].into(),
             None,
-            driver::ToolWords::default(),
             Time(1000),
             driver::Launch::new("test", &["claude"]),
         )

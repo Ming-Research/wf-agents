@@ -874,7 +874,6 @@ fn opened(dir: &tempfile::TempDir, now: Time) -> Driver {
         vec![keeper(), plain(), told_main()],
         [("one".to_string(), 3)].into(),
         None,
-        crate::ToolWords::default(),
         now,
         crate::Launch::new("test", &["claude"]),
     )
@@ -1488,7 +1487,6 @@ fn the_rounds_past_their_lines_are_judged_of_the_works_of_the_flow_watched_alone
         vec![keeper(), plain()],
         [("one".to_string(), 3)].into(),
         Some(policy),
-        crate::ToolWords::default(),
         now,
         crate::Launch::new("test", &["claude"]),
     )

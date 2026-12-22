@@ -444,6 +444,8 @@ pub struct BlockDef {
     /// Of a block a source outside the work writes, each version of it names an item, in the place `{item}` of the text
     /// the source writes it in: a round given a version new to its cell is given the item whole after it.
     pub names_item: bool,
+    /// The most bytes of one version of the block a message gives, where its file says (`given_bytes`).
+    pub given_bytes: Option<NonZeroUsize>,
     /// The most lines a version of the block holds, where its file says (`most_lines`): a return that writes it in
     /// more is sent back. Only a text, no choice and no block of a shape of its own, takes one.
     pub most_lines: Option<NonZeroUsize>,
@@ -540,6 +542,11 @@ pub struct BlockFile {
     /// as the round is handed out. A block that leaves it out is given as it is.
     #[serde(default)]
     pub names_item: bool,
+    /// The most bytes of one version of the block a message gives, its beginning and its end where it is longer, in
+    /// place of the bound of every block (`[bound] content_bytes`) where this is the smaller. A version is kept whole,
+    /// and the tool `version` gives it as it gives any. A block that leaves it out is given by the bound of every block.
+    #[serde(default)]
+    pub given_bytes: Option<NonZeroUsize>,
     /// The most lines a version of the block holds, counted after the whitespace at its end is cut, blank lines among
     /// them: a return that writes it in more is sent back, saying how many lines over, so that a text read again and
     /// again, as the architect's notes are at every round, does not grow with the work (principle
@@ -670,6 +677,7 @@ impl From<BlockFile> for BlockDef {
             interrupts: block.interrupts,
             put_in: block.put_in,
             names_item: block.names_item,
+            given_bytes: block.given_bytes,
             most_lines: block.most_lines,
             stops_acts: block.stops_acts,
             holds_rounds: block.holds_rounds,

@@ -1419,31 +1419,6 @@
                 "piece": "slot"
               }
             ]
-          ],
-          [
-            "cut",
-            [
-              {
-                "piece": "text",
-                "text": "(The result is cut here: "
-              },
-              {
-                "name": "given",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " of its "
-              },
-              {
-                "name": "size",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " bytes are given.)"
-              }
-            ]
           ]
         ],
         "writtenBy": {
@@ -3418,31 +3393,6 @@
               {
                 "name": "result",
                 "piece": "slot"
-              }
-            ]
-          ],
-          [
-            "cut",
-            [
-              {
-                "piece": "text",
-                "text": "(The result is cut here: "
-              },
-              {
-                "name": "given",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " of its "
-              },
-              {
-                "name": "size",
-                "piece": "slot"
-              },
-              {
-                "piece": "text",
-                "text": " bytes are given.)"
               }
             ]
           ]

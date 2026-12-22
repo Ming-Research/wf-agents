@@ -15,7 +15,6 @@ fn open_with(db: &Db, flows: Vec<flow::Compiled>) -> Opened {
         flows,
         slots_of(SLOTS),
         None,
-        driver::ToolWords::default(),
         Time(START),
         driver::Launch::new("test", &["claude"]),
     )
@@ -654,7 +653,6 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             support::with_homes(flows()),
             slots_of(SLOTS),
             None,
-            driver::ToolWords::default(),
             Time(h.clock),
             driver::Launch::new("test", &["claude"]),
         );
@@ -665,7 +663,6 @@ fn a_store_that_fails_as_the_driver_opens_is_the_fault_and_opening_again_gives_w
             support::with_homes(flows()),
             slots_of(SLOTS),
             None,
-            driver::ToolWords::default(),
             Time(h.clock),
             driver::Launch::new("test", &["claude"]),
         )

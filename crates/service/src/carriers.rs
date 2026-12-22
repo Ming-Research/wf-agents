@@ -277,7 +277,7 @@ impl ForkResultFile {
                 Some(Self {
                     call,
                     tool: name.clone(),
-                    text: work.results.get(&call)?.clone(),
+                    text: work.result_text(call)?.into(),
                     brought: work.brought.contains_key(&call),
                 })
             })
@@ -1436,10 +1436,6 @@ pub struct Carriers {
     /// The result a halt has where the engine ends it itself, in the words beside the flows: the loop gives it to a
     /// run at its limit and to the engine's wait, and the tools give it to a tool's call they stop.
     pub halts: flow::agents::Halts,
-    /// The tool `run_tests` as the words beside the flows say it, which say how a result of it is given a round: what
-    /// each test said cut, and the result cut at its bound. The datum of the calls of that tool gives a result as a
-    /// round is given it too. With none, a result is given whole.
-    pub tests_tool: Option<flow::agents::Tool>,
     /// The tool `fork` as the words beside the flows say it: the texts of its results. With none, a call of it is given
     /// to the tools like any other.
     pub fork_tool: Option<flow::agents::Tool>,
@@ -2297,7 +2293,6 @@ mod tests {
             tokens: Arc::new(KeptTokens::new()),
             account_programs: crate::Swap::new(Vec::new()),
             halts: crate::Scripted::halts(),
-            tests_tool: None,
             fork_tool: None,
             conversation_tool: None,
             item_text_tool: None,

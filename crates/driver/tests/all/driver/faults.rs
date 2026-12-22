@@ -148,18 +148,6 @@ fn a_call_report_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file
     );
 }
 
-// A result of the calls of `run_tests` that is cut is told so in words the datum's file gives: where it gives none, the
-// flow is refused, whichever of its words is the one lacking.
-#[test]
-fn a_cut_result_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them() {
-    let dir = copied();
-    without(dir.path(), "data/test_runs.toml", "cut = ");
-    let lacking = lacking(dir.path());
-    assert_eq!(lacking.len(), 1, "{lacking:?}");
-    assert!(lacking[0].0.ends_with("data/test_runs.toml"), "{lacking:?}");
-    assert_eq!(lacking[0].2, ["cut".to_string()]);
-}
-
 #[test]
 fn a_start_the_flow_gives_no_words_for_is_refused_with_a_fault_on_the_file_that_holds_them() {
     let dir = copied();

@@ -1,7 +1,8 @@
 //! The datum of the calls of `run_tests`: the engine writes a version of it for each call as the call ends, with what
-//! the call asked for and the result it was given, and writes a call once however often the engine starts again.
+//! the call asked for and the whole result it gave, and keeps that result once, the call's own record pointing into the
+//! version.
 
-use decide::BlockId;
+use decide::{BlockId, HaltId};
 use engine::Ask;
 use flow::{Compiled, Has, Source, compile};
 
@@ -11,8 +12,7 @@ use super::*;
 fn runs() -> Compiled {
     runs_from(
         driver::timed::TEST_RUNS,
-        "call = \"Call {n}, asked as {request}. It gave:\\n{result}\"\n\
-         cut = \"(cut: {given} of {size})\"\n",
+        "call = \"Call {n}, asked as {request}. It gave:\\n{result}\"\n",
     )
 }
 
@@ -91,7 +91,7 @@ pub(super) fn versions(h: &H, work: WorkNumber) -> Vec<String> {
 }
 
 /// The run of the work asks for this tool with this input, and the call has this result.
-pub(super) fn calls(h: &mut H, work: WorkNumber, tool: &str, input: &str, result: &str) {
+pub(super) fn calls(h: &mut H, work: WorkNumber, tool: &str, input: &str, result: &str) -> HaltId {
     let ask = Ask::Tool {
         name: tool.to_string(),
         input: input.to_string(),
@@ -114,6 +114,20 @@ pub(super) fn calls(h: &mut H, work: WorkNumber, tool: &str, input: &str, result
             result: result.to_string(),
         },
     );
+    call
+}
+
+/// The call's result is read whole, byte for byte, and the work holds it once: its record of the result is not the text
+/// itself, which a version of the datum holds.
+pub(super) fn kept_once(h: &H, work: WorkNumber, call: HaltId, result: &str) {
+    let kept = h.d().work(work).expect("the work").work;
+    assert_eq!(kept.result_text(call).as_deref(), Some(result), "read whole");
+    let held = &kept.results[&call];
+    assert!(
+        !held.contains(result) && held.len() < 200,
+        "the record of the result points into the version: {} bytes",
+        held.len()
+    );
 }
 
 // A call of the tool that runs the tests is written as it ends, whole and as it was asked, and each call after it is
@@ -134,13 +148,8 @@ fn each_call_of_the_tests_is_a_version_with_what_it_asked_for_and_gave_and_no_ot
         r#"{"tests":["a"]}"#,
         "a passed.\n\n",
     );
-    let first = r#"Call 1, asked as {"tests":["a"]}. It gave:
-a passed."#;
-    assert_eq!(
-        versions(&h, work),
-        [first],
-        "the result's end of whitespace is left off"
-    );
+    let first = "Call 1, asked as {\"tests\":[\"a\"]}. It gave:\na passed.\n\n";
+    assert_eq!(versions(&h, work), [first], "the result is whole, as it came");
     calls(&mut h, work, "query", r#"{"sql":"select 1"}"#, "1");
     calls(&mut h, work, driver::timed::FORK, "{}", "found:\nTwo.");
     assert_eq!(
@@ -159,12 +168,12 @@ a passed."#;
 }
 
 // The engine starting again writes no version a call already has: the next call is the next version, and not the
-// calls before it again.
+// calls before it again, and each result is read as it came.
 #[test]
 fn a_call_is_written_once_however_often_the_engine_starts_again() {
     let mut h = H::with(vec![runs()]);
     let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
-    calls(&mut h, work, driver::timed::RUN_TESTS, "{}", "one");
+    let one = calls(&mut h, work, driver::timed::RUN_TESTS, "{}", "one");
     h.restart();
     calls(&mut h, work, driver::timed::RUN_TESTS, "{}", "two");
     h.restart();
@@ -177,116 +186,81 @@ fn a_call_is_written_once_however_often_the_engine_starts_again() {
             "Call 3, asked as {}. It gave:\nthree",
         ]
     );
+    kept_once(&h, work, one, "one");
 }
 
-/// The tool `run_tests` as the repository's file says it.
-fn run_tests_tool() -> flow::agents::Tool {
-    let file = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../flow/agents/tools/run_tests.toml"
-    ));
-    toml::from_str(file).expect("the file of run_tests reads")
-}
-
-// A result longer than the tool's bound is a version cut as the engineer's round is given it: at the bound, at a whole
-// character, with the datum's own words and no file; one no longer than the bound is whole, with its trailing blanks left off.
+// A result longer than any bound a round is given is whole in its version, its end included, and is kept once: what
+// stands before it, a request that reads like the place of the result among it, moves no part of it.
 #[test]
-fn a_result_over_the_tools_bound_is_cut_in_the_version_with_the_datums_words() {
+fn a_long_result_is_kept_once_whole_in_its_version() {
     let mut h = H::with(vec![runs()]);
-    let mut tool = run_tests_tool();
-    tool.given = Some(flow::agents::ResultGiven {
-        bound: 20,
-        cut: "(cut here, the rest is in {file})".to_string(),
-        cut_each: "(some tests are cut above; the whole is in {file})".to_string(),
-    });
-    h.tests_tool = Some(tool);
-    h.restart();
     let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
-    let long = format!("{}é{}", "a".repeat(19), "b".repeat(30));
-    calls(&mut h, work, driver::timed::RUN_TESTS, "{}", &long);
-    calls(
-        &mut h,
-        work,
-        driver::timed::RUN_TESTS,
-        "{}",
-        &format!("{}\n\n", "c".repeat(10)),
-    );
+    let long = format!("{}é the last line\n", "state\n".repeat(20_000));
+    let request = r#"{"tests":["{result}"]}"#;
+    let call = calls(&mut h, work, driver::timed::RUN_TESTS, request, &long);
     assert_eq!(
         versions(&h, work),
-        [
-            format!("Call 1, asked as {{}}. It gave:\n{}\n\n(cut: 19 of 51)", "a".repeat(19)),
-            format!("Call 2, asked as {{}}. It gave:\n{}", "c".repeat(10)),
-        ],
-        "the first result is cut before the character the bound falls in, the second is whole with its trailing blanks left off"
+        [format!("Call 1, asked as {request}. It gave:\n{long}")]
     );
-    let kept = h.d().work(work).expect("the work").work;
-    assert!(
-        kept.results.values().any(|r| **r == *long),
-        "the whole result is kept in the work's records"
-    );
-}
-
-/// A test that failed, as a result of `run_tests` says it, saying `said`, in the words of the repository's file.
-fn failed_saying(tool: &flow::agents::Tool, name: &str, said: &str) -> String {
-    let words = tool.result.as_ref().expect("run_tests says a result");
-    let line = flow::agents::fill(&words.test, &[("name", name), ("became", &words.failed), ("time", "")]);
-    format!(
-        "{line}\n{}",
-        flow::agents::fill(&words.output, &[("said", &flow::system::fenced(said))])
-    )
-}
-
-// The version is the result as the engineer's round is given it: what each test that failed said is cut to the bytes
-// the tool's words allow before the result is cut at its bound, so that a test that said a great deal does not take the
-// room of the tests after it, and the version names the bytes the record holds where the result is still longer; the
-// records keep the result whole.
-#[test]
-fn what_each_test_said_is_cut_in_the_version_as_in_a_round_and_the_records_keep_the_result_whole() {
-    let tool = run_tests_tool();
-    let words = tool.result.clone().expect("run_tests says a result");
-    let mut h = H::with(vec![runs()]);
-    h.tests_tool = Some(tool.clone());
+    kept_once(&h, work, call, &long);
     h.restart();
+    kept_once(&h, work, call, &long);
+}
+
+// The words of the repository's own files hold the call's number, its request and its result in their places, for both
+// data of calls, and what stands in a result is not filled again. The engine leaves a place it does not know as it is
+// written, so a place misspelled in a file fails here and not in a running engine.
+#[test]
+fn with_the_repositorys_files_each_call_is_written_in_the_datums_words() {
+    let file = |name: &str| {
+        let path = format!("{}/../../flow/data/{name}.toml", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).expect("the datum's file")
+    };
+    let data = [
+        (driver::timed::TEST_RUNS, driver::timed::RUN_TESTS),
+        (driver::timed::FORK_RUNS, driver::timed::FORK),
+    ];
+    for (datum, tool) in data {
+        let text = file(datum);
+        let (_, writes) = text.split_once("[writes]\n").expect("the datum's file has its writes");
+        let mut h = H::with(vec![runs_from(datum, writes)]);
+        let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
+        let request = r#"{"a":1}"#;
+        let result = "the {n}th of {request}\n";
+        calls(&mut h, work, tool, request, result);
+        let of = match tool == driver::timed::FORK {
+            true => "`fork`",
+            false => "`run_tests`",
+        };
+        assert_eq!(
+            versions(&h, work),
+            [format!("Call 1 of {of}, asked as {request}. It gave:\n{result}")]
+        );
+    }
+}
+
+// A result that comes after its work has ended writes no version, and the call's record holds the text.
+#[test]
+fn a_result_that_comes_after_the_work_ended_is_kept_in_the_calls_record_and_writes_no_version() {
+    let mut h = H::with(vec![runs()]);
     let (_, work) = h.add_let_on(new_item("Greet", &[], "runs"));
-    // Some 26,000 bytes: more than a test's words may take (`output_bytes`), and ten of them cut so more than the bound
-    // of a result.
-    let long = (0..2_000).map(|n| format!("state {n:06}\n")).collect::<String>();
-    let long = long.trim_end();
-    let one = [
-        failed_saying(&tool, "tests::a", "a panicked"),
-        failed_saying(&tool, "tests::b", long),
-        failed_saying(&tool, "tests::c", "c panicked"),
-    ]
-    .join("\n");
-    let many = (0..10)
-        .map(|n| failed_saying(&tool, &format!("tests::t{n}"), long))
-        .collect::<Vec<_>>()
-        .join("\n");
-    calls(&mut h, work, driver::timed::RUN_TESTS, "{}", &one);
-    calls(&mut h, work, driver::timed::RUN_TESTS, "{}", &many);
-    let shown = versions(&h, work);
-    assert_eq!(shown.len(), 2);
-    assert_eq!(
-        shown[0],
-        format!("Call 1, asked as {{}}. It gave:\n{}", words.given(&one)),
-        "each test's words cut, and the result under its bound, so no cut at the bound"
+    let ask = Ask::Tool {
+        name: driver::timed::RUN_TESTS.to_string(),
+        input: "{}".to_string(),
+    };
+    h.returns(work, Came::asks(vec![ask]));
+    let call = (h.d().work(work).expect("the work").work.records.halted.last())
+        .expect("the call")
+        .halt;
+    h.on(work, Event::Cancelled { why: None });
+    h.on(
+        work,
+        Event::Done {
+            halt: call,
+            result: "Withdrawn.".to_string(),
+        },
     );
-    assert!(
-        shown[0].contains("a panicked")
-            && shown[0].contains("c panicked")
-            && shown[0].contains("bytes of what it said are left out]")
-            && shown[0].len() < 3 * words.output_bytes + 400,
-        "{} bytes",
-        shown[0].len()
-    );
-    assert!(
-        shown[1].ends_with(&format!("(cut: 20000 of {})", many.len())),
-        "a result still longer than the bound is cut there, and says the bytes the record holds: {}",
-        &shown[1][shown[1].len() - 60..]
-    );
+    assert_eq!(versions(&h, work), Vec::<String>::new());
     let kept = h.d().work(work).expect("the work").work;
-    assert!(
-        kept.results.values().any(|r| **r == *one) && kept.results.values().any(|r| **r == *many),
-        "the whole results are kept in the work's records"
-    );
+    assert_eq!(&*kept.results[&call], "Withdrawn.");
 }

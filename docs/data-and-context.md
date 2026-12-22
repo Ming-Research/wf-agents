@@ -227,7 +227,11 @@ new session lacks it.
     what each test said cut as well, to the bytes the words of the tool `run_tests` allow, so that one test does not
     take the room of the others, and is told, as any version cut, that `version` gives the whole; a result of that tool
     is given the same way, with the file that holds the whole result. This also covers log sections from workflows
-    the tool names in `workflows` and the push starts. The records hold every version and the full output.
+    the tool names in `workflows` and the push starts. A block's file may set a smaller bound for its own versions
+    (`given_bytes`). The records hold every version and the full output. A call of `run_tests` or `fork` whose result a
+    datum holds (`test_runs`, `fork_runs`) keeps it there once, whole, in the datum's version: the call's record points
+    at those bytes, and everything that reads the result reads them there. A work that has ended takes no version, so
+    there the call's record keeps the result.
 
     The results of tools a round is given are bounded together too (`agents/message/results.toml`): counted from the
     latest, each is given whole as long as the whole given so far is within `bytes`, and the latest always is; the

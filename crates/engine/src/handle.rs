@@ -472,6 +472,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             // A work whose round is still being stopped is taken as one that has ended: what holds back nothing of it
             // is not added, as is so of one that has.
             let end = |work: &Work| end_of(flow, work).or_else(|| decide::stopping(&work.records));
+            let event = kept_in_datum(flow, work, now, event, effects)?;
             take_kept(&end, &flow.waits.paused.let_go, work, event)?;
         }
         Event::Held { halt, obstacle, retry } => hold_call(flow, work, now, (halt, obstacle, retry), effects)?,
@@ -2391,6 +2392,67 @@ fn began(work: &Work, run: RunId) -> usize {
 /// How many rounds of the run ended, as the index kept of the records finds them.
 fn rounds_ended(work: &Work, run: RunId) -> usize {
     work.records.rounds_of(run).1
+}
+
+/// The event that gives a call its result, with the result kept in the datum that gives it, where one does: of the first
+/// result of a call of `run_tests` or `fork` of a work that has not ended, on a flow with a block its source writes
+/// (`test_runs`, `fork_runs`), a version of that block is written first, in the definition's `call` words, holding the
+/// result whole, and the call's result is where in that version it stands ([`work::Gave::Within`]), so that the text is
+/// kept once. Written in the same step as the result, no stop of the engine comes between them. Any other event, and
+/// any other result, is as it came.
+fn kept_in_datum(
+    flow: &Compiled,
+    work: &mut Work,
+    now: Time,
+    mut event: Event,
+    effects: &mut Vec<Effect>,
+) -> Result<Event, Refused> {
+    let (halt, result) = match &mut event {
+        Event::Done { halt, result }
+        | Event::Brought { halt, result }
+        | Event::Verified { halt, result, .. }
+        | Event::Queried { halt, result, .. } => (*halt, result),
+        _ => return Ok(event),
+    };
+    let Some(Halt::Asked(Ask::Tool { name, input })) = work.halts.get(&halt) else {
+        return Ok(event);
+    };
+    let source = match name.as_str() {
+        work::RUN_TESTS => work::TEST_RUNS,
+        work::FORK => work::FORK_RUNS,
+        _ => return Ok(event),
+    };
+    let ours = (flow.blocks.iter()).find(|(_, block)| block.writers.outside.as_deref() == Some(source));
+    let Some((block, declared)) = ours else {
+        return Ok(event);
+    };
+    if work.records.halted_of(halt).is_none() || done(work, halt).is_some() || end_of(flow, work).is_some() {
+        return Ok(event);
+    }
+    let block = block.clone();
+    let words = declared.writes.must("call");
+    // default: words that name no place for the result are followed by it, so that the version still holds it whole.
+    let (before, after) = words.split_once("{result}").unwrap_or((words, ""));
+    let number = (decide::version_count(&work.records, &block) + 1).to_string();
+    let slots = [("n", number.as_str()), ("request", input.as_str())];
+    // Each side of the result is filled by itself, so that nothing the request says moves the result.
+    let mut content = flow::agents::fill(before, &slots);
+    let (from, len) = (content.len(), result.len());
+    content.push_str(result);
+    content.push_str(&flow::agents::fill(after, &slots));
+    let wrote = Event::Wrote {
+        block: block.clone(),
+        by: Outsider::Outside,
+        content,
+        matters: true,
+        value: None,
+    };
+    take(flow, work, now, wrote, effects)?;
+    let at = (work.records.written.last())
+        .map(|written| written.at)
+        .expect("the version was written");
+    *result = work::Gave::Within { block, at, from, len }.kept();
+    Ok(event)
 }
 
 /// When the call had its result, if it has one, as the index kept of the records finds it.

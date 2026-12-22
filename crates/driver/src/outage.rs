@@ -2807,7 +2807,6 @@ mod tests {
                 Vec::new(),
                 BTreeMap::new(),
                 None,
-                Default::default(),
                 Time(0),
                 crate::Launch::new("test", &["claude"]),
             )

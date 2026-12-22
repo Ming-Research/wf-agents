@@ -250,7 +250,6 @@ fn reopened(s: &mut S, policy: Policy) -> Vec<Todo> {
         support::with_homes(vec![s.flow.clone()]),
         slots_of(SLOTS),
         Some(policy),
-        driver::ToolWords::default(),
         now,
         driver::Launch::new("test", &["claude", "codex"]),
     )
@@ -353,7 +352,6 @@ impl S {
             support::with_homes(vec![flow.clone()]),
             slots_of(SLOTS),
             Some(policy),
-            driver::ToolWords::default(),
             Time(START),
             driver::Launch::new("test", &["claude", "codex"]),
         )
@@ -2459,7 +2457,6 @@ fn opened_again(s: &mut S, policy: Policy) {
         support::with_homes(vec![s.flow.clone()]),
         slots_of(SLOTS),
         Some(policy),
-        driver::ToolWords::default(),
         Time(s.clock),
         driver::Launch::new("test", &["claude", "codex"]),
     )

@@ -1499,7 +1499,6 @@ fn open_with_architect(
         vec![trial.clone(), architect_flow(&path, old, slice)],
         project_slots(10),
         None,
-        driver::ToolWords::default(),
         Time(now),
         driver::Launch::new("test", &["claude"]),
     )

@@ -233,7 +233,6 @@ async fn started_on_a_work_going_on_the_engine_closes_the_scope_and_the_work_wai
             vec![flow, repo_flows::home(), repo_flows::deliver()],
             crate::routes::project_slots(2),
             None,
-            driver::ToolWords::default(),
             work::Time(START),
             driver::Launch::new("test", &["claude"]),
         )

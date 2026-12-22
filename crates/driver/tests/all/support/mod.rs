@@ -1131,18 +1131,16 @@ pub fn open_on_slots(
     slots: BTreeMap<String, usize>,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
-    open_with_policy(db, plan, flows, slots, None, driver::ToolWords::default(), now)
+    open_with_policy(db, plan, flows, slots, None, now)
 }
 
-/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions and the words of the tools `run_tests`
-/// and `fork`, by which a result of them is given.
+/// Opens a driver as [`open_on_slots`] does, with this policy of the lines' sessions.
 pub fn open_with_policy(
     db: &Db,
     plan: Plan,
     flows: Vec<Compiled>,
     slots: BTreeMap<String, usize>,
     policy: Option<driver::Policy>,
-    tools: driver::ToolWords,
     now: Time,
 ) -> (Opened, Arc<Mutex<Calls>>) {
     if let Some(program) = policy.as_ref().and_then(|policy| policy.program.clone()) {
@@ -1158,7 +1156,6 @@ pub fn open_with_policy(
             flows,
             slots,
             policy,
-            tools,
             now,
             driver::Launch::new("test", &["claude", "codex"]),
         ),
@@ -1317,12 +1314,6 @@ pub struct H {
     pub slot_holders: std::cell::RefCell<Option<BTreeMap<Option<String>, BTreeSet<WorkNumber>>>>,
     /// What makes the policy of the lines' sessions the driver is opened with, each time; none for no policy.
     pub policy: Option<fn() -> driver::Policy>,
-    /// The tool `run_tests` the driver is opened with, by which a result of it is given, each time; none for a result
-    /// whole.
-    pub tests_tool: Option<flow::agents::Tool>,
-    /// The tool `fork` the driver is told of after it is opened, each time, by which a result of it is given in the
-    /// datum of its calls; none for a result whole.
-    pub fork_tool: Option<flow::agents::Tool>,
     /// The main dependencies that go round, by the item depended on and its main dependent, as the last check found
     /// them: no call of the driver adds one ([`going_round`]).
     pub going_round: std::cell::RefCell<BTreeSet<(ItemNumber, ItemNumber)>>,
@@ -1461,28 +1452,19 @@ impl H {
         slots: BTreeMap<String, usize>,
         policy: Option<fn() -> driver::Policy>,
     ) -> Self {
-        Self::with_db_and_tools(db, flows, slots, policy, driver::ToolWords::default())
+        Self::with_db_and_policy(db, flows, slots, policy)
     }
 
-    fn with_db_and_tools(
+    fn with_db_and_policy(
         db: Db,
         mut flows: Vec<Compiled>,
         slots: BTreeMap<String, usize>,
         policy: Option<fn() -> driver::Policy>,
-        tools: driver::ToolWords,
     ) -> Self {
         // The flow of the item every other stands under, where a test brings none.
         flows = with_homes(flows);
         let made = policy.map(|make| make());
-        let (opened, calls) = open_with_policy(
-            &db,
-            Plan::Never,
-            flows.clone(),
-            slots.clone(),
-            made,
-            tools.clone(),
-            Time(START),
-        );
+        let (opened, calls) = open_with_policy(&db, Plan::Never, flows.clone(), slots.clone(), made, Time(START));
         let (driver, todos) = opened.expect("the driver opens");
         assert_eq!(todos, vec![], "the driver has something to do on an empty store");
         let reader = db.open();
@@ -1507,8 +1489,6 @@ impl H {
             slots,
             slot_holders: std::cell::RefCell::new(Some(BTreeMap::new())),
             policy,
-            tests_tool: tools.tests,
-            fork_tool: tools.fork,
             going_round: std::cell::RefCell::new(BTreeSet::new()),
             held_before: std::cell::RefCell::new(None),
             verified: std::cell::RefCell::new(BTreeMap::new()),
@@ -1946,10 +1926,6 @@ impl H {
             self.flows.clone(),
             self.slots.clone(),
             policy,
-            driver::ToolWords {
-                tests: self.tests_tool.clone(),
-                fork: self.fork_tool.clone(),
-            },
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens on the flows installed");
@@ -1974,10 +1950,6 @@ impl H {
             self.flows.clone(),
             self.slots.clone(),
             policy,
-            driver::ToolWords {
-                tests: self.tests_tool.clone(),
-                fork: self.fork_tool.clone(),
-            },
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens again");
@@ -2010,10 +1982,6 @@ impl H {
             self.flows.clone(),
             self.slots.clone(),
             policy,
-            driver::ToolWords {
-                tests: self.tests_tool.clone(),
-                fork: self.fork_tool.clone(),
-            },
             Time(self.clock),
         );
         let (driver, todos) = opened.expect("the driver opens again");

@@ -558,6 +558,9 @@ pub struct Block {
     /// (`names_item`): a round given a version new to its cell is given after it the item whole, as the item stands
     /// when the round is handed out ([`Block::item_named`]).
     pub names_item: bool,
+    /// The most bytes of one version of it a message gives, as its file says (`given_bytes`): none where it says
+    /// nothing, and the bound of every block holds.
+    pub given_bytes: Option<NonZeroUsize>,
     /// The most lines a version of it holds, as its file says (`most_lines`): a return that writes it in more is sent
     /// back. None where its file says nothing; only a text has one.
     pub most_lines: Option<NonZeroUsize>,
@@ -3737,6 +3740,7 @@ impl<'a> Definition<'a> {
                     names_tree_entries: declared.names_tree_entries,
                     holds_test_results: declared.holds_test_results,
                     names_item: declared.names_item,
+                    given_bytes: declared.given_bytes,
                     most_lines: declared.most_lines,
                     page: declared.page.clone(),
                     writers: Writers {

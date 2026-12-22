@@ -1,9 +1,11 @@
-//! What a call of the tool `version` is held as: the version of a datum it gave, by the datum and the place of the
-//! entry that wrote it, never its content, which the work keeps already (principle `stored-content-is-kept-small`); or
-//! what the tool said in place of one. Its tool's file says its results are not kept, so the records keep none of it,
-//! and the work holds it in memory for the rounds given it (module [`crate::made_again`]). Whoever reads what a call
-//! came to reads it through [`Work::result_text`], so that nothing reads what is held in place of a version's content
-//! as if it were the result.
+//! A result of a call that points into a version of a datum, so that the text is kept once, in that version (principle
+//! `stored-content-is-kept-small`). Of the tool `version` it is the version the call gave, by the datum and the place of
+//! the entry that wrote it, or what the tool said in place of one; its tool's file says its results are not kept, so the
+//! records keep none of it, and the work holds it in memory for the rounds given it (module [`crate::made_again`]). Of
+//! a call of `run_tests` or `fork` that a datum gives, it is where in the datum's version the result stands, and the
+//! records keep that; such a result that is no [`Gave`] is the text itself, as of a flow with no such datum. Whoever
+//! reads what a call came to reads it through [`Work::result_text`], so that nothing reads what is held in place of a
+//! text as if it were the result.
 
 use std::borrow::Cow;
 
@@ -15,7 +17,16 @@ use crate::{Ask, Halt, Work};
 /// The name of the tool that gives a version of a datum the asking cell is given.
 pub const VERSION: &str = "version";
 
-/// What a call of the tool `version` gave.
+/// The tool that runs the project's tests and checks, and the source of the datum that gives each call of it with what
+/// it asked for and what it gave.
+pub const RUN_TESTS: &str = "run_tests";
+pub const TEST_RUNS: &str = "test_runs";
+
+/// The tool that asks a fork of a round, and the source of the datum that gives each call of it.
+pub const FORK: &str = "fork";
+pub const FORK_RUNS: &str = "fork_runs";
+
+/// What the result of a call points at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Gave {
@@ -23,6 +34,13 @@ pub enum Gave {
     Version { block: BlockId, at: Seq },
     /// What the tool said in place of a version, as where the request names a datum the cell is not given.
     Said(String),
+    /// The `len` bytes from `from` of the version of this block written at this place.
+    Within {
+        block: BlockId,
+        at: Seq,
+        from: usize,
+        len: usize,
+    },
 }
 
 impl Gave {
@@ -40,17 +58,25 @@ impl Gave {
 
 impl Work {
     /// What a call came to, as a reader is given it: of the tool `version`, the content of the version it gave, as the
-    /// work keeps it, or what it said in place of one; of any other, its result as kept. None where the call has no
-    /// result, where the work does not hold its result, as of a tool whose results are not kept once the work was read
-    /// from the store again (module [`crate::made_again`]), or where the version it gave is one the work keeps no
-    /// content of.
+    /// work keeps it, or what it said in place of one; of a call of `run_tests` or `fork` whose result a datum holds,
+    /// that part of the datum's version, byte for byte as the call gave it; of any other, its result as kept. None
+    /// where the call has no result, where the work does not hold its result, as of a tool whose results are not kept
+    /// once the work was read from the store again (module [`crate::made_again`]), or where what it points at is not
+    /// among the contents the work keeps.
     pub fn result_text(&self, call: HaltId) -> Option<Cow<'_, str>> {
         let result: &str = self.results.get(&call)?;
-        let of_version = matches!(self.halts.get(&call), Some(Halt::Asked(Ask::Tool { name, .. })) if name == VERSION);
-        match of_version.then(|| Gave::read(result)).flatten() {
-            Some(Gave::Version { block, at }) => (self.contents.get(&(block, at))).map(|c| Cow::Borrowed(&c[..])),
-            Some(Gave::Said(said)) => Some(Cow::Owned(said)),
-            None => Some(Cow::Borrowed(result)),
+        let tool = match self.halts.get(&call) {
+            Some(Halt::Asked(Ask::Tool { name, .. })) => name.as_str(),
+            _ => return Some(Cow::Borrowed(result)),
+        };
+        let content = |block: BlockId, at: Seq| self.contents.get(&(block, at)).map(|c| &c[..]);
+        match (tool, Gave::read(result)) {
+            (VERSION, Some(Gave::Version { block, at })) => content(block, at).map(Cow::Borrowed),
+            (VERSION, Some(Gave::Said(said))) => Some(Cow::Owned(said)),
+            (RUN_TESTS | FORK, Some(Gave::Within { block, at, from, len })) => {
+                content(block, at)?.get(from..from.checked_add(len)?).map(Cow::Borrowed)
+            }
+            _ => Some(Cow::Borrowed(result)),
         }
     }
 }
@@ -103,5 +129,38 @@ mod tests {
         };
         assert_eq!(work(VERSION, &missing.kept()).result_text(HaltId(1)), None);
         assert_eq!(work(VERSION, &kept).result_text(HaltId(2)), None);
+    }
+
+    // A result of `run_tests` or `fork` that points into a version is read as those bytes of it, and one that does not is
+    // read as it is kept; a range the version does not hold is no result. Fails where a reader is given the pointer, or
+    // bytes of the version that are not the result's.
+    #[test]
+    fn a_result_that_points_into_a_version_is_read_as_those_bytes_of_it() {
+        let within = |from, len| {
+            let block = BlockId::from("plan");
+            Gave::Within {
+                block,
+                at: Seq(4),
+                from,
+                len,
+            }
+            .kept()
+        };
+        for tool in [RUN_TESTS, FORK] {
+            assert_eq!(
+                work(tool, &within(4, 4)).result_text(HaltId(1)).as_deref(),
+                Some("plan")
+            );
+            assert_eq!(work(tool, &within(4, 40)).result_text(HaltId(1)), None);
+            assert_eq!(
+                work(tool, "a passed.").result_text(HaltId(1)).as_deref(),
+                Some("a passed.")
+            );
+        }
+        let kept = within(4, 4);
+        assert_eq!(
+            work("query", &kept).result_text(HaltId(1)).as_deref(),
+            Some(kept.as_str())
+        );
     }
 }

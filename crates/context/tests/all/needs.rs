@@ -196,3 +196,59 @@ fn a_round_given_two_compared_data_needs_what_changed_in_each() {
         "what changed is told of both"
     );
 }
+
+// A block whose file says the most bytes of a version a message gives (`given_bytes`) is given each version longer than
+// that as its beginning and its end, within those bytes and the words around them, with how many bytes are left out; a
+// shorter one is given whole. Fails where the end of a long version is not given, where the message holds more of it
+// than the block's file allows, or where nothing says that some is left out.
+#[test]
+fn a_version_longer_than_its_block_allows_is_given_as_its_beginning_and_its_end() {
+    let files = test_support::texts(&[
+        ("lines/one.toml", ""),
+        (
+            "blocks/check.toml",
+            "from = \"ci\"\nrecords_entries = true\ngiven_bytes = 2000\n",
+        ),
+    ]);
+    let look = "title = \"Look\"\nkind = \"agent\"\nline = \"one\"\ntask = \"Look.\"\n\
+                watches = [\"check\"]\noutputs = []\n\n[kinds]\ncheck = { latest_entries = 2 }\n";
+    let source = flow::Source {
+        flow: "name = \"bounded\"\norder = [\"look\"]\n\n[limits]\nruns = 9\nreturns = 9\ncalls = 9\nleaves = 9\n"
+            .to_string(),
+        cells: [("look".to_string(), look.to_string())].into(),
+        files,
+    };
+    let has = flow::Has {
+        sources: ["ci".to_string()].into(),
+        ..flow::Has::default()
+    };
+    let flow = flow::compile(&source, &has).expect("the flow compiles");
+    let mut sim = support::sim_of(flow, support::words());
+    let content = format!("the first line\n{}the last line", "a line between them\n".repeat(500));
+    sim.take(Event::Wrote {
+        block: BlockId::from("check"),
+        by: Outsider::Outside,
+        content: content.clone(),
+        matters: true,
+        value: None,
+    });
+    let round = sim.round().expect("the round is given");
+    let text = sim.enter(&round, false).text;
+    assert!(
+        text.contains("the first line") && text.contains("the last line"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("of the {} bytes of `check`", content.len())),
+        "{text}"
+    );
+    assert!(text.len() < 2000 + 1500, "{} bytes", text.len());
+    // The block's bound is on what a round is given alone: the tool `version` gives the version whole.
+    let at = (sim.work.records.written.iter())
+        .find(|written| written.block == BlockId::from("check"))
+        .expect("the version")
+        .at;
+    let asked = context::given_version(&sim.flow, &sim.words, &sim.work, &BlockId::from("check"), at)
+        .expect("the version is given");
+    assert!(asked.contains(&content), "{} bytes", asked.len());
+}

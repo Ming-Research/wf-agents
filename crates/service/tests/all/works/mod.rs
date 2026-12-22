@@ -1051,7 +1051,6 @@ fn open(
         tokens: Arc::new(service::KeptTokens::new()),
         account_programs: service::Swap::new(Vec::new()),
         halts: halts.clone(),
-        tests_tool: None,
         fork_tool: forks.tool.clone(),
         conversation_tool: forks.acting.as_ref().map(|_| {
             toml::from_str(include_str!("../../../../../flow/agents/tools/conversation.toml"))

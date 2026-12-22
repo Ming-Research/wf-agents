@@ -6381,9 +6381,28 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         ] {
             kept.given.insert((fork.run, round), work::Given::Results(calls));
         }
+        // The first is a call of `run_tests` whose result a datum holds, the records keeping its place there.
+        let held = format!("Call 1. It gave:\n{}", long_query_result());
+        let gave = work::Gave::Within {
+            block: "test_runs".into(),
+            at: Seq(1),
+            from: held.len() - long_query_result().len(),
+            len: long_query_result().len(),
+        };
+        kept.contents.insert(("test_runs".into(), Seq(1)), held.into());
         for call in [first, repeated, failed, target, other] {
-            kept.halts.insert(call, query_asked());
-            kept.results.insert(call, long_query_result().into());
+            let (asked, result) = match call == first {
+                true => (
+                    work::Halt::Asked(work::Ask::Tool {
+                        name: tools::RUN_TESTS.to_string(),
+                        input: "{}".to_string(),
+                    }),
+                    gave.kept(),
+                ),
+                false => (query_asked(), long_query_result()),
+            };
+            kept.halts.insert(call, asked);
+            kept.results.insert(call, result.into());
         }
         fork.round = 3;
         fork = fork_with_records(&agents, &fork, &with_reports(kept));
@@ -8359,7 +8378,6 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             vec![flow],
             [("example".to_string(), 1)].into(),
             None,
-            Default::default(),
             now,
             driver::Launch::new("test", &["claude"]),
         )

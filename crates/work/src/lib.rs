@@ -36,7 +36,7 @@ pub mod timed;
 pub use began_on::BeganOn;
 pub use filled::{Fill, FillFault, Filled};
 pub use flows::{OnFlow, Read, Version, version_of};
-pub use gave::{Gave, VERSION};
+pub use gave::{FORK, FORK_RUNS, Gave, RUN_TESTS, TEST_RUNS, VERSION};
 pub use keyed::Keyed;
 pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
@@ -88,7 +88,8 @@ pub struct Work {
     /// from the store again: the records keep no text of those, which is held here only from the call's answer on, for
     /// the rounds given it (module [`made_again`]); in the order the halts had their results ([`Keyed`]). Rows a store
     /// kept before it kept that order come back in the order of their keys within each save that kept them. Each text
-    /// is held once, and a copy of the work shares it.
+    /// is held once, and a copy of the work shares it; of a result a datum gives, it is where in the datum's version
+    /// the text stands (module [`gave`]), so it is read through [`Work::result_text`].
     pub results: Keyed<HaltId, Arc<str>>,
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).

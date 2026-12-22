@@ -191,7 +191,7 @@ use decide::{
 };
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
-use flow::agents::{Tool, fill};
+use flow::agents::fill;
 pub use outage::{
     Candidate, Check, Checked, Found, LatestLimit, Limit, Move, Outage, OutsideFailure, OutsideSpan, Service, Until,
 };
@@ -824,12 +824,6 @@ pub struct Driver {
     fault: Option<Fault>,
     /// When a line begins a new session; with none, only what others record of sessions is followed.
     policy: Option<Policy>,
-    /// The tool `run_tests` as the words beside the flows say it, by which a result of it is given a round, and by
-    /// which the datum `test_runs` gives each call's too; with none, a result is given whole.
-    tests_tool: Option<Tool>,
-    /// The tool `fork` as the words beside the flows say it, by which a result of it is given a round, and by which the
-    /// datum `fork_runs` gives each call's too; with none, a result is given whole.
-    fork_tool: Option<Tool>,
     /// The checks of the outside taken while the agents' rounds wait for it, by the account each was taken under, none
     /// where none was in use, with when the wait they were taken in began ([`Outage::began`]): a check speaks only of
     /// its own account, and checks of a wait that ended are of no other. A check under an account that is not the one
@@ -1857,21 +1851,9 @@ impl Failed {
     }
 }
 
-/// The active tool settings the driver needs: the words for test and fork results, and whether `act` offers withdrawal.
-/// Without a tool's words, its result is given whole.
-#[derive(Clone, Default)]
-pub struct ToolWords {
-    /// The tool `run_tests`.
-    pub tests: Option<Tool>,
-    /// The tool `fork`.
-    pub fork: Option<Tool>,
-}
-
 impl Driver {
     /// Opens the driver on a store, with the flows the works run on, the slots of each project, the policy of when a line
-    /// begins a new session and the words of the tools `run_tests` and `fork`, by which a result of them is given, and
-    /// gives everything that is to
-    /// be done: what was to be done before and is not known as done, and what follows from looking at every work now,
+    /// begins a new session, and gives everything that is to be done: what was to be done before and is not known as done, and what follows from looking at every work now,
     /// the free slots given in the engine's order.
     ///
     /// The running scope the engine stopped with stays only where that stop chose that the works go on: else the driver
@@ -1889,7 +1871,6 @@ impl Driver {
         flows: Vec<Compiled>,
         slots: BTreeMap<String, usize>,
         policy: Option<Policy>,
-        tools: ToolWords,
         now: Time,
         launch: Launch,
     ) -> Result<(Driver, Vec<Todo>), Fault> {
@@ -2074,8 +2055,6 @@ impl Driver {
             every: RefCell::default(),
             fault: None,
             policy,
-            tests_tool: tools.tests,
-            fork_tool: tools.fork,
             checked: BTreeMap::new(),
             move_checked: BTreeMap::new(),
             move_origin: None,
@@ -3313,16 +3292,6 @@ impl Driver {
         })
     }
 
-    /// Whether the halt of the work is a call of the tool that asks a fork of a round.
-    fn asks_fork(&self, work: WorkNumber, call: decide::HaltId) -> bool {
-        self.works.get(&work).is_some_and(|held| {
-            matches!(
-                held.work.halts.get(&call),
-                Some(Halt::Asked(Ask::Tool { name, .. })) if name == timed::FORK
-            )
-        })
-    }
-
     /// The merged checks of the project, brought up to the works as they stand: a work that merged since the last ask
     /// adds its own check alone, and no other work's records are read. They are made again from the records of every
     /// merged work of the project only where one of those kept changed or is merged no more, as a reopened work, or the
@@ -3516,44 +3485,6 @@ impl Driver {
         self.step_one(now, number, (from, event), false, todos)
     }
 
-    /// Writes the work's datum of the calls of a tool, the source `source` (`timed::TEST_RUNS` of `run_tests`,
-    /// `timed::FORK_RUNS` of `fork`): a version for each call of the tool that ended and has none yet, in the order the
-    /// calls ended, where the flow has one. The versions the datum already has are the first calls, so that a call is
-    /// written once however often the engine starts again.
-    fn write_runs(
-        &mut self,
-        now: Time,
-        number: WorkNumber,
-        (source, tool, words): (&str, &str, Option<&Tool>),
-        todos: &mut Vec<Todo>,
-    ) -> Result<(), Fault> {
-        let Some(held) = self.works.get(&number).filter(|held| held.standing == Standing::Going) else {
-            return Ok(());
-        };
-        let ours = (held.flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == Some(source));
-        let Some((block, declared)) = ours else {
-            return Ok(());
-        };
-        let block = block.clone();
-        let had = decide::version_count(&held.work.records, &block);
-        let missing: Vec<String> = timed::runs(&held.work, tool, &declared.writes, words)
-            .into_iter()
-            .skip(had)
-            .collect();
-        for content in missing {
-            let from = Source::OutsideWrite { block: block.clone() };
-            let event = Event::Wrote {
-                block: block.clone(),
-                by: Outsider::Outside,
-                content,
-                matters: true,
-                value: None,
-            };
-            self.step_one(now, number, (from, event), false, todos)?;
-        }
-        Ok(())
-    }
-
     /// Keeps what the time of each work that ended on the installed version went to, and each stretch it held or wanted
     /// the turn of its project, where it has kept none since it last ended, at the time the caller's clock gives (decision
     /// `a-work-keeps-what-its-time-went-to`): as the work ends, while that version, which alone can read what it waited
@@ -3736,10 +3667,9 @@ impl Driver {
         if let Event::Pinged { line, .. } = &event {
             self.pinging.remove(&(work, line.clone()));
         }
-        // A call of the tool that runs the project's tests ended: what the work's runs said of the tests' times, and
-        // what the call asked for and gave, are told to the cells that read them, once the call's own record is kept.
+        // A call of the tool that runs the project's tests ended: what the work's runs said of the tests' times is told
+        // to the cells that read them, once the call's own record is kept.
         let tested = matches!(&event, Event::Done { halt: call, .. } if self.runs_tests(work, *call));
-        let forked = matches!(&event, Event::Done { halt: call, .. } if self.asks_fork(work, *call));
         let gate = match begins_a_wait {
             Some(held) => self.gate_of(work).and(held),
             None => self.gate_of(work),
@@ -3851,18 +3781,6 @@ impl Driver {
         }
         if tested && let Err(fault) = self.write_test_times(now, work, &mut todos) {
             return Err(self.stop(fault, true));
-        }
-        if tested {
-            let tests = (timed::TEST_RUNS, timed::RUN_TESTS, self.tests_tool.clone());
-            if let Err(fault) = self.write_runs(now, work, (tests.0, tests.1, tests.2.as_ref()), &mut todos) {
-                return Err(self.stop(fault, true));
-            }
-        }
-        if forked {
-            let tool = self.fork_tool.clone();
-            if let Err(fault) = self.write_runs(now, work, (timed::FORK_RUNS, timed::FORK, tool.as_ref()), &mut todos) {
-                return Err(self.stop(fault, true));
-            }
         }
         // The round's own work is paused by its failure; every other that runs a round on the model is paused with it.
         if let Some((on, why)) = no_model {
@@ -9735,7 +9653,6 @@ mod tests {
             vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 1)].into(),
             None,
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -9931,7 +9848,6 @@ mod tests {
             vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -9998,7 +9914,6 @@ mod tests {
             vec![small(true), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -10204,7 +10119,6 @@ mod tests {
             vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             None,
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -10289,7 +10203,6 @@ mod tests {
             vec![waiting(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             None,
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -10411,7 +10324,6 @@ mod tests {
             vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -10460,7 +10372,6 @@ mod tests {
             vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -10581,7 +10492,6 @@ mod tests {
             vec![endless()],
             [("small".to_string(), 1), ("other".to_string(), 1)].into(),
             Some(policy),
-            ToolWords::default(),
             *now,
             Launch::new("test", &["claude"]),
         )
@@ -11028,7 +10938,6 @@ mod tests {
             vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 1)].into(),
             None,
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )
@@ -11396,7 +11305,6 @@ mod tests {
             vec![flow(), repo_flows::home(), repo_flows::deliver()],
             [("small".to_string(), 10)].into(),
             Some(policy),
-            ToolWords::default(),
             now,
             Launch::new("test", &["claude"]),
         )

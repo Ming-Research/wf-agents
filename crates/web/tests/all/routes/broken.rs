@@ -440,7 +440,6 @@ fn kept_on(path: &Path, flow: flow::Compiled, questions: Vec<engine::Question>) 
         vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
-        driver::ToolWords::default(),
         at(0),
         driver::Launch::new("test", &["claude"]),
     )
@@ -637,7 +636,6 @@ async fn an_ended_work_keeps_its_ending_and_outline_when_startup_cannot_read_its
             vec![flow, repo_flows::home(), repo_flows::deliver()],
             crate::routes::project_slots(2),
             None,
-            driver::ToolWords::default(),
             Time(START),
             driver::Launch::new("test", &["claude"]),
         )
@@ -831,7 +829,6 @@ fn look_says_why_the_driver_stopped_a_work_with_an_untimed_round() {
         vec![flow, repo_flows::home(), repo_flows::deliver()],
         crate::routes::project_slots(2),
         None,
-        driver::ToolWords::default(),
         Time(START),
         driver::Launch::new("test", &["claude"]),
     )

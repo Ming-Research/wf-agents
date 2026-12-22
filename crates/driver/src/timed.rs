@@ -22,10 +22,6 @@
 //!   among the project's tests; the merged checks only tell which tests are new, and the check before the merge judges
 //!   the tests a merged check has, by machine.
 //! - Which tests are new to the project: those no merged check has, by unit and name ([`History::names`]).
-//! - What each call of `run_tests` asked for and gave, for the work's test review: the datum `test_runs`, one version to
-//!   a call ([`runs`]). The engine reads nothing of a result.
-//! - What each call of `fork` asked for and gave, for the same review: the datum `fork_runs`, one version to a call
-//!   ([`runs`]), whole.
 //! - What each test takes in a fast run: the median of its times in the project's earlier fast runs, by which a request
 //!   of `run_tests` known to take longer than the budget of the fast workflow is refused before it runs
 //!   ([`fast_medians`]). It is no health check: the budget is a bound, and a test no fast run timed is never refused.
@@ -36,33 +32,25 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use flow::Texts;
-use flow::agents::{ObservedWords, Tool, fill};
+use flow::agents::{ObservedWords, fill};
 use store::WorkNumber;
 use work::timed::{MachineName, NamedTest, Reading, Source, Status, Step, each_run_once};
-use work::{Ask, Halt, Time, Work};
+use work::{Time, Work};
 
 use crate::history::{HISTORY_SAMPLES, Sorted, line, line_of_sorted, median};
 
-/// The tool whose calls the work's times are told after.
-pub const RUN_TESTS: &str = "run_tests";
+/// The tools and the sources of the datums of their calls: the engine writes a version of one for each call as its
+/// result is taken (`engine::handle`), in the words these name.
+pub use work::{FORK, FORK_RUNS, RUN_TESTS, TEST_RUNS};
 
 /// The source of the datum that says what the work's runs took.
 pub const TEST_TIMES: &str = "test_times";
 
-/// The source of the datum that gives each call of `run_tests` of the work, with what it asked for and what it gave.
-pub const TEST_RUNS: &str = "test_runs";
-
 /// The words the datum `test_runs`' definition gives in its `writes`, each a text the engine fills.
-pub const RUNS_WORDS: [&str; 2] = ["call", "cut"];
-
-/// The tool whose calls the datum of the forks gives the work's test review.
-pub const FORK: &str = "fork";
-
-/// The source of the datum that gives each call of `fork` of the work, with what it asked for and what it gave.
-pub const FORK_RUNS: &str = "fork_runs";
+pub const RUNS_WORDS: [&str; 1] = ["call"];
 
 /// The words the datum `fork_runs`' definition gives in its `writes`, each a text the engine fills.
-pub const FORK_RUNS_WORDS: [&str; 2] = ["call", "cut"];
+pub const FORK_RUNS_WORDS: [&str; 1] = ["call"];
 
 /// The words the datum's definition gives in its `writes`, each a text the engine fills.
 pub const WORDS: [&str; 10] = [
@@ -1354,49 +1342,6 @@ pub fn render(facts: &Facts, texts: &Texts) -> String {
     }
 }
 
-/// The versions of a datum of the calls of a tool (`test_runs` of `run_tests`, `fork_runs` of `fork`) as the work's
-/// records now say them: one for each call of the tool named that has a result, in the order the results were recorded,
-/// in the words of the datum's definition (`texts`), each filled with the call's number among them, what it asked for
-/// as the agent wrote it, and its result as a round of the engineer is given it: with what each test said cut where
-/// the tool's words (`result`) say, its end of whitespace left off, and cut where the tool's `given` says, with the
-/// datum's own `cut` words, which name no file, and the bytes the record holds as its size. With no tool the result is
-/// given whole, its end of whitespace left off. Nothing of the result is read here.
-pub fn runs(work: &Work, called: &str, texts: &Texts, tool: Option<&Tool>) -> Vec<String> {
-    let says = |name: &str| texts.must(name);
-    let asked = work
-        .records
-        .done
-        .iter()
-        .filter_map(|done| match work.halts.get(&done.halt) {
-            Some(Halt::Asked(Ask::Tool { name, input })) if name == called => Some((done.halt, input)),
-            _ => None,
-        });
-    asked
-        .enumerate()
-        .map(|(i, (call, input))| {
-            // default: the engine writes a call's `done` and its result in one step (`Event::Done`), and a result may
-            // be empty, which is a result; the missing words of the report are refused by `texts.must`.
-            let result = work.results.get(&call).map(|r| &**r).unwrap_or_default();
-            let result = match tool {
-                None => result.trim_end().to_string(),
-                Some(tool) => {
-                    let shown = tool.shortened(result);
-                    match &tool.given {
-                        Some(given) => given.cut_with(&shown, |kept, _| {
-                            fill(says("cut"), &[("given", kept), ("size", &result.len().to_string())])
-                        }),
-                        None => shown.trim_end().to_string(),
-                    }
-                }
-            };
-            fill(
-                says("call"),
-                &[("n", &(i + 1).to_string()), ("request", input), ("result", &result)],
-            )
-        })
-        .collect()
-}
-
 /// The slots a listed test fills its line with.
 fn test_slots(t: &Listed) -> Vec<(&'static str, String)> {
     vec![
@@ -2322,91 +2267,6 @@ mod tests {
         full.reading.run = Some(7);
         work.timed.push(full);
         assert_eq!(facts(&work, &[], 19), Facts::NoneRead);
-    }
-
-    // The calls of `run_tests` are written in the order their results were recorded, not the order they were asked in,
-    // each result as the tool's bound gives it (cut at a whole character, with the datum's own words, and whole where
-    // there is no bound) and with no place in it filled again; a call of another tool, and a call with no result yet,
-    // are none of them.
-    #[test]
-    fn the_calls_of_the_tests_are_given_in_the_order_they_ended_cut_at_the_bound_and_no_other_call_is() {
-        use decide::{Done, HaltId};
-        let tool = |name: &str, input: &str| {
-            Halt::Asked(Ask::Tool {
-                name: name.to_string(),
-                input: input.to_string(),
-            })
-        };
-        let mut work = Work::default();
-        work.halts.insert(HaltId(4), tool(RUN_TESTS, "first asked"));
-        work.halts.insert(HaltId(5), tool(RUN_TESTS, "second asked"));
-        work.halts.insert(HaltId(6), tool("query", "other"));
-        work.halts.insert(HaltId(7), tool(RUN_TESTS, "not ended"));
-        // Nine bytes, then characters of two bytes each: the bound of sixteen bytes falls inside the fourth of them.
-        let long = format!("{}{}", "x".repeat(9), "é".repeat(5));
-        for (n, (call, result)) in [(5, "ended first {n}\n"), (6, "q"), (4, long.as_str())]
-            .into_iter()
-            .enumerate()
-        {
-            work.records.push_done(Done {
-                halt: HaltId(call),
-                at: Seq(n as u64 + 1),
-            });
-            work.results.insert(HaltId(call), result.into());
-        }
-        let texts = Texts(vec![
-            ("call".to_string(), "#{n} {request}: {result}".to_string()),
-            ("cut".to_string(), "(cut: {given} of {size})".to_string()),
-        ]);
-        let mut run_tests: Tool = toml::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../flow/agents/tools/run_tests.toml"
-        )))
-        .expect("the file of run_tests reads");
-        run_tests.given = Some(flow::agents::ResultGiven {
-            bound: 16,
-            cut: "(cut: {given} of {size}, in {file})".to_string(),
-            cut_each: "(cut above, in {file})".to_string(),
-        });
-        assert_eq!(
-            runs(&work, RUN_TESTS, &texts, Some(&run_tests)),
-            [
-                "#1 second asked: ended first {n}".to_string(),
-                "#2 first asked: xxxxxxxxxééé\n\n(cut: 15 of 19)".to_string(),
-            ],
-            "a result longer than the bound is cut before the character the bound falls in, with no file named, and a \
-             shorter one is whole"
-        );
-        assert_eq!(
-            runs(&work, RUN_TESTS, &texts, None),
-            [
-                "#1 second asked: ended first {n}".to_string(),
-                format!("#2 first asked: {long}"),
-            ],
-            "with no bound a result is given whole"
-        );
-        // The calls of `fork` are the datum of their own: a call of another tool is none of them, and a result is given
-        // whole.
-        work.halts.insert(HaltId(8), tool(FORK, "a fork asked"));
-        work.halts.insert(HaltId(9), tool(RUN_TESTS, "tests asked after it"));
-        for (n, (call, result)) in [(9, "tests said"), (8, "the fork said\n")].into_iter().enumerate() {
-            work.records.push_done(Done {
-                halt: HaltId(call),
-                at: Seq(n as u64 + 10),
-            });
-            work.results.insert(HaltId(call), result.into());
-        }
-        assert_eq!(
-            runs(&work, FORK, &texts, None),
-            ["#1 a fork asked: the fork said".to_string()],
-            "only the call of `fork` is in the datum of the forks, and it is numbered among those alone"
-        );
-        assert!(
-            runs(&work, RUN_TESTS, &texts, None)
-                .iter()
-                .all(|text| !text.contains("fork")),
-            "no call of `fork` is in the datum of the tests"
-        );
     }
 
     // What a test takes in a fast run is the median of its times in the fast runs alone, the full runs' left out; a
