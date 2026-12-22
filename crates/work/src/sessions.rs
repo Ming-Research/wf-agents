@@ -397,6 +397,15 @@ mod tests {
         );
     }
 
+    // A round of which nothing is known is marked as such and not as one that took tokens: it says nothing of whether its
+    // message reached its session.
+    #[test]
+    fn a_round_of_which_nothing_is_known_did_not_write_into_its_session() {
+        let mut w = Work::default();
+        w.spent.insert((RunId(1), 1), Spent::not_known());
+        assert!(!wrote_into(&w, RunId(1), 1));
+    }
+
     #[test]
     fn a_round_goes_on_in_a_session_another_run_found_lost_and_began_again_under_its_id() {
         // Run 1 moves to session 1 at its round 2; while it waits, run 2 of the line finds session 1 lost as its first

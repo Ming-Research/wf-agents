@@ -954,6 +954,10 @@ pub struct Took {
     /// known, and it is never taken as having cost nothing more.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unpriced: bool,
+    /// Whether some count of its tokens is not known: each count of tokens here is then at least what it took, and
+    /// none of them teaches a price. It says nothing of the cost, which the program may have told ([`unpriced`](Took::unpriced)).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncounted: bool,
     /// The tokens sent that were not read from the cache: those sent fresh and those written to it.
     pub uncached_tokens: u64,
     /// Of `uncached_tokens`, those written to the cache. None where what the call took was kept before the
@@ -971,6 +975,7 @@ impl Took {
     pub const NOTHING: Took = Took {
         usd_micros: 0,
         unpriced: false,
+        uncounted: false,
         uncached_tokens: 0,
         cache_written_tokens: None,
         cached_tokens: 0,
@@ -982,6 +987,7 @@ impl Took {
     pub const fn not_known() -> Took {
         Took {
             unpriced: true,
+            uncounted: true,
             ..Took::NOTHING
         }
     }
@@ -1393,6 +1399,7 @@ mod tests {
         Took {
             usd_micros,
             unpriced: false,
+            uncounted: false,
             uncached_tokens: 1,
             cache_written_tokens: Some(1),
             cached_tokens: 2,
@@ -1585,6 +1592,7 @@ mod tests {
             took: Took {
                 usd_micros: 1,
                 unpriced: false,
+                uncounted: false,
                 uncached_tokens: 1,
                 cache_written_tokens: Some(1),
                 cached_tokens: 1,

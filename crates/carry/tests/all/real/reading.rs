@@ -43,7 +43,7 @@ fn broken_attempt(refused: &str) -> Vec<String> {
 /// The result of a call the command line gave up on the return of, saying this.
 fn gave_up(said: &str) -> String {
     json!({ "type": "result", "subtype": "error_max_structured_output_retries", "is_error": true, "result": null,
-        "errors": [said], "total_cost_usd": 0.4, "usage": { "input_tokens": 10, "output_tokens": 300 } })
+        "errors": [said], "total_cost_usd": 0.4, "usage": { "input_tokens": 10, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 300 } })
     .to_string()
 }
 

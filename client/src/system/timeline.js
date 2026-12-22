@@ -809,6 +809,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       input: 0,
       output: 0,
       unpriced: 0,
+      uncounted: 0,
       by: new Map(),
     }));
     const pick = (t) => (t >= from && t < until ? totals[Math.floor((t - origin) / size)] : null);
@@ -824,7 +825,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         b.lines += diff.added + diff.removed;
       }
     }
-    for (const [t, w, c, input, , , unknown, output] of funding) {
+    for (const [t, w, c, input, , , unknown, output, uncounted] of funding) {
       const b = pick(t);
       if (!b) continue;
       b.cost += c;
@@ -832,6 +833,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       b.output += output;
       b.tokens += input + output;
       b.unpriced += unknown;
+      b.uncounted += uncounted;
       // default: Each work starts at zero in a new interval.
       if (c > 0 || unknown) b.by.set(w, (b.by.get(w) || 0) + c);
     }
@@ -1160,7 +1162,11 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     if (b.missing === b.merged) return labels.lineGap;
     return diffText(b) + ' · ' + b.missing + labels.unknownDiffs;
   }
-  const tokenText = (input, output) => short(input) + labels.tokenInput + ' / ' + short(output) + labels.tokenOutput;
+  // A token count that adds some not all known is at least so many.
+  const atLeast = (partial) => (partial ? '≥' : '');
+  const tokenText = (input, output, partial) =>
+    atLeast(partial) + short(input) + labels.tokenInput + ' / ' + atLeast(partial) + short(output) + labels.tokenOutput;
+  const tokenTotal = (b) => atLeast(b.uncounted) + short(b.tokens);
   const runningText = (v) => (v > 0 && v < 0.05 ? '<0.1' : v.toFixed(1));
   const costText = (b, digits) => (b.unpriced ? '≥' : '') + dollars(b.cost, digits);
   function activityChart() {
@@ -1171,7 +1177,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       { name: labels.mergedPRs, key: 'merged', buckets: bins, show: (b) => String(b.merged) },
       { name: labels.hourlyLines, key: 'lines', buckets: hours, show: changedIn },
       { name: labels.cost, key: 'cost', buckets: bins, show: (b, compact) => costText(b, compact ? 0 : 2) },
-      { name: labels.hourlyTokens, key: 'tokens', buckets: hours, show: (b) => short(b.tokens) },
+      { name: labels.hourlyTokens, key: 'tokens', buckets: hours, show: tokenTotal },
       { name: labels.avgRunning, key: 'running', buckets: averages, show: (b) => runningText(b.running) },
     ];
     const sy = compact ? 42 : 35,
@@ -1241,7 +1247,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         changedIn(past, true) +
         labels.lines +
         ' · ' +
-        short(past.tokens) +
+        tokenTotal(past) +
         labels.tokensUsed;
       s += '<g><title>' + esc(title) + '</title>' + rect(a + i * w, top, w, h - top, 'transparent') + '</g>';
     });
@@ -1277,7 +1283,14 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       word(costText(b), 'num') +
       (step === H ? '' : word(interval(hour.from, hour.until), 'num')) +
       word(changeDetail(hour), 'num') +
-      word(count(hour.tokens) + labels.tokensUsed + ' · ' + tokenText(hour.input, hour.output), 'num') +
+      word(
+        atLeast(hour.uncounted) +
+          count(hour.tokens) +
+          labels.tokensUsed +
+          ' · ' +
+          tokenText(hour.input, hour.output, hour.uncounted),
+        'num',
+      ) +
       word(interval(p.from, p.until), 'num') +
       word(runningText(p.running) + labels.runningAverage);
     if (b.by.size) {
@@ -1640,7 +1653,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         table(
           labels.costDetails,
           labels.tokensUsed.trim(),
-          count(m[10]) + labels.tokenInput + ' / ' + count(m[11]) + labels.tokenOutput,
+          atLeast(m[18]) + count(m[10]) + labels.tokenInput + ' / ' + atLeast(m[18]) + count(m[11]) + labels.tokenOutput,
         ) +
         word((known ? '' : '≥') + dollars(charged) + labels.inView);
     }
@@ -1705,15 +1718,19 @@ export function mountTimeline(host, db, request, openDetails, changes) {
 
   // A work has one row, even when many others charge at the same time.
   const amount = (n, exact = false) => (usage === 0 ? dollars(n, exact ? 2 : 0) : usage === 1 ? short(n) : String(n));
+  // Where no column of the measure shown has a figure: none is priced, or its tokens are not known.
+  const noPeak = () => (usage === 0 ? labels.unpriced : labels.unknown);
   function rankChart() {
     const svg = $('ranks').querySelector('svg'),
       groups = new Map(),
       key = usage + 2;
     const mergedIDs = new Set(allWork.filter((r) => r[0] >= start && r[0] < finish).map((r) => r[1]));
     const missing = missingCost && usage === 0;
+    // What of a row is not all known in the measure shown: its cost, or its input tokens.
+    const partialOf = (e) => (usage === 0 ? e[6] : usage === 1 ? e[8] : 0);
     const caption = sliceName(step),
       number = slices;
-    const ledgerColumns = Array.from({ length: number }, () => ({ n: 0, total: 0, unpriced: 0 }));
+    const ledgerColumns = Array.from({ length: number }, () => ({ n: 0, total: 0, partial: 0 }));
     rankScale = null;
     for (const e of view) {
       const id = e[1];
@@ -1722,7 +1739,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           id,
           total: 0,
           rounds: 0,
-          unpriced: 0,
+          partial: 0,
           slots: new Map(),
           high: 0,
           peak: -1,
@@ -1730,11 +1747,11 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         });
       const g = groups.get(id);
       g.rounds += e[5];
-      g.unpriced += e[6];
+      g.partial += partialOf(e);
       const value = e[key],
         idx = binAt(e[0]),
-        unpriced = usage === 0 && e[6] > 0;
-      if (!value && !unpriced) continue;
+        partial = partialOf(e) > 0;
+      if (!value && !partial) continue;
       if (!g.slots.has(idx)) {
         g.slots.set(idx, { total: 0, n: 0, missing: 0 });
         ledgerColumns[idx].n++;
@@ -1742,9 +1759,9 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       const bucket = g.slots.get(idx);
       bucket.total += value;
       bucket.n++;
-      bucket.missing += Number(unpriced);
+      bucket.missing += Number(partial);
       ledgerColumns[idx].total += value;
-      ledgerColumns[idx].unpriced += Number(unpriced);
+      ledgerColumns[idx].partial += Number(partial);
       g.total += value;
       if (bucket.total > g.high) {
         g.high = bucket.total;
@@ -1752,7 +1769,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       }
     }
     ranked = Array.from(groups.values())
-      .filter((o) => o.total > 0 || (!usage && o.unpriced))
+      .filter((o) => o.total > 0 || o.partial)
       .sort((a, b) => b.total - a.total);
     const total = sum(ranked.map((g) => g.total)),
       other = ranked.filter((g) => !g.merged),
@@ -1765,7 +1782,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     const topN = Math.min(5, ranked.length);
     const share = total ? Math.round((sum(ranked.slice(0, topN).map((g) => g.total)) / total) * 100) : 0;
     $('cost-note').textContent =
-      (missing ? '≥' : '') +
+      atLeast(view.some((e) => partialOf(e) > 0)) +
       amount(total, usage === 0) +
       labels.recorded +
       ranked.length +
@@ -1823,7 +1840,15 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       text(0, 12, labels.work2) +
       text(over, 12, labels.total, 'end') +
       text(l, 12, label) +
-      text(r, 12, maxColumn ? (narrow ? '' : labels.peak) + showValue(maxColumn) : labels.unpriced, 'end', 'axis');
+      text(
+        r,
+        12,
+        maxColumn
+          ? (narrow ? '' : labels.peak) + atLeast(chunk.some((g) => g.partial)) + showValue(maxColumn)
+          : noPeak(),
+        'end',
+        'axis',
+      );
     for (let i = 1; i < 12; i++) {
       if (i % 2 && r - l < 580) continue;
       const x = l + ((r - l) * i) / 12;
@@ -1842,7 +1867,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
         text(0, y - 6, 'W' + g.id, 'start', 'wref') +
         '</a>';
       if (!compact && g.total > 0) out += rect(55, y - 13, Math.max(1, ((over - 130) * g.total) / max), 7, blue, 0.65);
-      out += text(over, y - 6, (!usage && g.unpriced ? '≥' : '') + showValue(g.total), 'end', 'val');
+      out += text(over, y - 6, atLeast(g.partial) + showValue(g.total), 'end', 'val');
       out += line(l, y + 0.5, r, y + 0.5, grid, 1, 0.82);
       for (const [index, b] of g.slots) {
         const x = l + binCenter(index) * dx,
@@ -1879,7 +1904,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     let info =
       work(g.id) +
       word(projectOf(g.id)) +
-      word((!usage && g.unpriced ? '≥' : '') + showValue(g.total) + labels.total2, 'num');
+      word(atLeast(g.partial) + showValue(g.total) + labels.total2, 'num');
     let cursor = '';
     if (t != null) {
       const i = binAt(t),
@@ -1902,14 +1927,16 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           ? col.n +
               (col.n === 1 ? labels.work3 : labels.works) +
               labels.inThisInterval +
-              (col.unpriced ? '≥' : '') +
+              atLeast(col.partial) +
               showValue(col.total)
           : labels.noUsageInThisInterval,
         'small-hide',
       );
     } else {
       const peak =
-        g.peak < 0 ? labels.unpriced : labels.peak + caption + ' · ' + showValue(g.high) + labels.at + label(g.peak);
+        g.peak < 0
+          ? noPeak()
+          : labels.peak + caption + ' · ' + atLeast(g.partial) + showValue(g.high) + labels.at + label(g.peak);
       info +=
         word(g.rounds + labels.rounds2) + word(g.merged ? labels.mergedInPeriod : labels.noMergeInPeriod) + word(peak);
     }
@@ -2890,8 +2917,10 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     agentPlotState = null;
   function summarizeAgent(xs) {
     if (!xs.length) return { xs, values: [null, null, null] };
-    const hit = sum(xs.map((r) => r[3])),
-      total = hit + sum(xs.map((r) => r[4])),
+    // A round whose tokens are not all counted gives no share read from the cache.
+    const counted = xs.filter((r) => r[9]);
+    const hit = sum(counted.map((r) => r[3])),
+      total = hit + sum(counted.map((r) => r[4])),
       growth = xs.filter((r) => r[5] != null);
     const known = xs.filter((r) => r[8]);
     const changes = known.length ? known.filter((r) => r[7]).length : null;
@@ -2944,7 +2973,7 @@ export function mountTimeline(host, db, request, openDetails, changes) {
       .join('');
     const el = $('usage-trends'),
       svg = el.querySelector('svg');
-    const incomplete = data.some((r) => r[5] == null || !r[8]);
+    const incomplete = data.some((r) => r[5] == null || !r[8] || !r[9]);
     $('agents-note').textContent = (incomplete ? labels.partialRecords : '') + labels.sessionChangesPerRounds;
     if (!available.length) {
       el.onpointermove = el.onpointerleave = el.onclick = el.onkeydown = null;
@@ -3107,8 +3136,9 @@ export function mountTimeline(host, db, request, openDetails, changes) {
     const root = $('changes'),
       agentBin = pinned;
     const { sets, show } = agentPlotState;
+    const uncached = (r) => r[4];
     const measures = [
-      [labels.uncachedInput, (r) => r[4], short],
+      [labels.uncachedInput, uncached, short],
       [labels.contextAdded, (r) => r[5], short],
       [labels.sessionChanges, (r) => (!r[8] ? null : Number(!!r[7])), String],
       [labels.compactions, (r) => r[6], String],
@@ -3132,7 +3162,9 @@ export function mountTimeline(host, db, request, openDetails, changes) {
           if (n) values.set(r[1], (values.get(r[1]) || 0) + n);
         }
         const ranked = [...values].sort((a, b) => b[1] - a[1]).slice(0, 5);
-        return { title, ranked, format, missing };
+        // The input of a round whose tokens are not all counted is at least so much.
+        const partial = new Set(get === uncached ? rows.filter((r) => !r[9]).map((r) => r[1]) : []);
+        return { title, ranked, format, missing, partial };
       });
       return { p, rows, causes, groups };
     });
@@ -3156,20 +3188,20 @@ export function mountTimeline(host, db, request, openDetails, changes) {
             word(rows.length + (rows.length === 1 ? labels.round : labels.rounds2), 'quiet');
           if (!rows.length) return '<div>' + header + '</div>';
           const bars = groups
-            .map(({ title, ranked, missing, format }, j) => {
+            .map(({ title, ranked, missing, format, partial }, j) => {
               const note = missing ? (missing === rows.length ? labels.unavailable : labels.partialRecords2) : '';
               const head = '<h3>' + title + (note ? ' · ' + note : '') + '</h3>';
               const items = ranked
                 .map(
                   ([id, v]) =>
                     labels.markDivClassMeterlineTitle +
-                    esc(title + ' · ' + v.toLocaleString('en-US')) +
+                    esc(title + ' · ' + atLeast(partial.has(id)) + v.toLocaleString('en-US')) +
                     '">' +
                     work(id) +
                     labels.markIStyleWidth2 +
                     (100 * v) / maxima[j] +
                     '%"></i></span>' +
-                    word(format(v), 'num') +
+                    word(atLeast(partial.has(id)) + format(v), 'num') +
                     '</div>',
                 )
                 .join('');

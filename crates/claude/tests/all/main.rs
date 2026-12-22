@@ -5,4 +5,5 @@
 #[macro_use]
 extern crate test_support;
 
+mod reading;
 mod rehearsal;

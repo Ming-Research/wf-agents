@@ -396,7 +396,7 @@ fn refused_stream() -> String {
     let gave_up = json!({ "type": "result", "subtype": "error_max_structured_output_retries", "is_error": true,
         "result": null, "errors": [GAVE_UP], "total_cost_usd": 0.4,
         "model_usage_since_last_result": { "m": { "costUSD": 0.4 } },
-        "usage": { "input_tokens": 1000, "output_tokens": 300 } });
+        "usage": { "input_tokens": 1000, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 300 } });
     lines.push(gave_up.to_string());
     lines.push(json!({ "type": "system", "subtype": "task_summary", "detail": null }).to_string());
     lines.join("\n") + "\n"

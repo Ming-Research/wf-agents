@@ -16,7 +16,7 @@
 //! second in the `errors` of a result with `is_error` set instead, which is the one line it prints, and exits with 1.
 
 use flow::agents::{ProgramWords, fill};
-use program::{Begin, Begun, Call, Fields, Line, NoReturn, NoReturnKind, Reported, Said, Tokens, Usage};
+use program::{Begin, Begun, Call, Fields, Line, NoReturn, NoReturnKind, Prompt, Reported, Said, Tokens, Usage};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -41,27 +41,67 @@ pub fn refuses(begin: Begin, said: &str) -> bool {
     }
 }
 
-/// The tokens of one call to the model, as its `usage` gives them: what was written to the cache is split into what is
-/// kept an hour and what five minutes, all of it five minutes where the call does not split it.
-pub fn tokens(usage: &Value) -> Tokens {
-    // default: a count the usage does not give reads as 0, and every caller sets `unreadable` from `counted(usage)`, so the
-    // cost is priced as not known.
-    let n = |v: &Value| v.as_u64().unwrap_or(0);
-    let written = n(&usage["cache_creation_input_tokens"]);
-    let written_long = n(&usage["cache_creation"]["ephemeral_1h_input_tokens"]).min(written);
-    Tokens {
-        input: n(&usage["input_tokens"]),
-        written_short: written - written_long,
-        written_long,
-        read: n(&usage["cache_read_input_tokens"]),
-        output: n(&usage["output_tokens"]),
-    }
+/// Each count of a `usage`, none where the usage does not give it validly: a count is a whole number of at least
+/// none. The two counts of the cache may also be null, which the service's protocol allows and reads as none, and so
+/// may the split of what was written, which every message's end leaves out.
+#[derive(Clone, Copy, Debug)]
+struct Counts {
+    input: Option<u64>,
+    written: Option<u64>,
+    /// Of `written`, what is kept an hour.
+    written_long: Option<u64>,
+    read: Option<u64>,
+    output: Option<u64>,
 }
 
-/// Whether a `usage` says the tokens sent and the tokens that came back, as every call and every result the command
-/// line gives does; one that does not says nothing of what was taken, and is not read as nothing taken.
-fn counted(usage: &Value) -> bool {
-    usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64()
+impl Counts {
+    fn of(usage: &Value) -> Counts {
+        let cache = |key: &str| match usage.get(key) {
+            Some(Value::Null) => Some(0),
+            given => given.and_then(Value::as_u64),
+        };
+        let written_long = match usage.get("cache_creation") {
+            None | Some(Value::Null) => Some(0),
+            Some(split) => split["ephemeral_1h_input_tokens"].as_u64(),
+        };
+        Counts {
+            input: usage["input_tokens"].as_u64(),
+            written: cache("cache_creation_input_tokens"),
+            written_long,
+            read: cache("cache_read_input_tokens"),
+            output: usage["output_tokens"].as_u64(),
+        }
+    }
+
+    /// The prompt, where each of its counts and the split of what was written are known.
+    fn prompt(&self) -> Option<Prompt> {
+        self.written_long?;
+        Some(Prompt {
+            fresh: self.input?,
+            read: self.read?,
+            written: self.written?,
+        })
+    }
+
+    /// Whether the prompt and what came back are all known.
+    fn whole(&self) -> bool {
+        self.prompt().is_some() && self.output.is_some()
+    }
+
+    /// The tokens, a count that is not known being none of them here: every caller says so beside them.
+    fn tokens(&self) -> Tokens {
+        // default: a count that is not known adds no tokens; `whole` and `prompt` say it is not known.
+        let n = |count: Option<u64>| count.unwrap_or(0);
+        let written = n(self.written);
+        let written_long = n(self.written_long).min(written);
+        Tokens {
+            input: n(self.input),
+            written_short: written - written_long,
+            written_long,
+            read: n(self.read),
+            output: n(self.output),
+        }
+    }
 }
 
 /// The command line's result, as much of it as is read.
@@ -78,9 +118,6 @@ struct Result {
     /// has no text of it.
     #[serde(default)]
     errors: Vec<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    usage: TypedUsage,
     structured_output: Option<Value>,
 }
 
@@ -95,35 +132,6 @@ impl Result {
     }
 }
 
-/// A result's `usage`, as a result that can be read must give it.
-#[derive(Debug, Default, Deserialize)]
-#[allow(dead_code)]
-struct TypedUsage {
-    #[serde(default)]
-    input_tokens: u64,
-    #[serde(default)]
-    cache_creation_input_tokens: u64,
-    #[serde(default)]
-    cache_read_input_tokens: u64,
-    #[serde(default)]
-    output_tokens: u64,
-    /// Each call the round made to the model, in order.
-    #[serde(default)]
-    iterations: Vec<Iteration>,
-}
-
-/// A call to the model, as much of it as is read: what its prompt was made of.
-#[derive(Debug, Default, Deserialize)]
-#[allow(dead_code)]
-struct Iteration {
-    #[serde(default)]
-    input_tokens: u64,
-    #[serde(default)]
-    cache_creation_input_tokens: u64,
-    #[serde(default)]
-    cache_read_input_tokens: u64,
-}
-
 /// What the reader keeps of a call to the model beside what it tells of it ([`Call`]): its message's id, by which the
 /// stream's lines name it, and whether the call's `message_delta` gave its tokens in the end, which a line before or
 /// after it does not change.
@@ -133,35 +141,62 @@ struct Called {
     ended: bool,
 }
 
-/// What a result the program printed reports, as the reader tells it ([`program::Reader::results`]).
-fn reported(result: &Value) -> Reported {
+/// What a result the program printed reports, as the reader tells it ([`program::Reader::results`]), of the calls of
+/// the message it answered, `ended` saying of each whether its end gave what came back, and `torn` whether a line of
+/// the stream could not be read.
+///
+/// A count the result's usage does not give validly is the sum of that count over those calls. The result is counted
+/// only where the calls make each such count known: every count it does give is what its calls add up to, which a
+/// result that leaves a call out does not, every call is counted, no line was lost, and, for what came back, every
+/// call ended.
+fn reported(result: &Value, calls: &[Call], ended: bool, torn: bool) -> Reported {
     let micros = |usd: f64| (usd.max(0.0) * 1_000_000.0).round() as u64;
     let usage = &result["usage"];
-    // default: a count the result's usage does not give reads as 0, and `uncounted` says the round's cost is not known.
-    let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
+    let given = Counts::of(usage);
+    let mut sum = program::Usage::default();
+    for call in calls {
+        let tokens = call.tokens;
+        sum.input += tokens.input;
+        sum.written += tokens.written_short + tokens.written_long;
+        sum.read += tokens.read;
+        sum.output += tokens.output;
+    }
+    let counts = [
+        (given.input, sum.input),
+        (given.written, sum.written),
+        (given.read, sum.read),
+        (given.output, sum.output),
+    ];
+    let known = given.whole()
+        || (!torn
+            && !calls.is_empty()
+            && calls.iter().all(|call| !call.unreadable)
+            && counts.iter().any(|(given, _)| given.is_some())
+            && counts
+                .iter()
+                .all(|(given, sum)| given.is_none_or(|given| given == *sum))
+            && (given.output.is_some() || ended));
     let context = (usage["iterations"].as_array())
         .and_then(|calls| calls.last())
-        .map(|call| {
-            // default: a count the result's usage does not give reads as 0, and `uncounted` says the round's cost is
-            // not known.
-            let n = |key: &str| call[key].as_u64().unwrap_or(0);
-            n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens")
-        });
+        .and_then(|call| Counts::of(call).prompt())
+        .map(|prompt| prompt.fresh + prompt.read + prompt.written);
+    // default: a count neither the result nor its calls give adds none, and `uncounted` says so.
+    let or_sum = |given: Option<u64>, sum: u64| given.unwrap_or(sum);
     Reported {
         since: since_last(result),
         total: result["total_cost_usd"].as_f64().map(micros),
         usage: Usage {
-            input: tokens("input_tokens"),
-            written: tokens("cache_creation_input_tokens"),
-            read: tokens("cache_read_input_tokens"),
-            output: tokens("output_tokens"),
+            input: or_sum(given.input, sum.input),
+            written: or_sum(given.written, sum.written),
+            read: or_sum(given.read, sum.read),
+            output: or_sum(given.output, sum.output),
             thinking: usage["output_tokens_details"]["thinking_tokens"].as_u64(),
             // default: a result with no `num_turns` reads as 0 turns, which only the page shows.
             turns: result["num_turns"].as_u64().unwrap_or(0),
             context,
         },
         unreadable: Result::deserialize(result).err().map(|e| e.to_string()),
-        uncounted: !counted(usage),
+        uncounted: !known,
     }
 }
 
@@ -406,17 +441,10 @@ impl Read {
                 let own = starts && v["parent_tool_use_id"].is_null();
                 if own {
                     let usage = &v["event"]["message"]["usage"];
-                    // default: a count the live message does not give shows as 0 in the feed of what the agent did,
-                    // which nothing else reads; the cost is priced from the result.
-                    let tokens = |key: &str| usage[key].as_u64().unwrap_or(0);
-                    said.push(Said::Own {
-                        fresh: tokens("input_tokens"),
-                        read: tokens("cache_read_input_tokens"),
-                        written: tokens("cache_creation_input_tokens"),
-                    });
+                    said.push(Said::Own(Counts::of(usage).prompt()));
                 }
                 match v["event"]["type"].as_str() {
-                    Some("message_start") => self.started(&v["event"]["message"]),
+                    Some("message_start") => self.started(&v["event"]["message"], !v["parent_tool_use_id"].is_null()),
                     Some("message_delta") => self.ended(&v),
                     _ => {}
                 }
@@ -434,7 +462,15 @@ impl Read {
                 if self.result.is_some() {
                     self.reported.pop();
                 }
-                self.reported.push(reported(&v));
+                let span = self.reported.len();
+                let of_span = self
+                    .calls
+                    .iter()
+                    .zip(&self.called)
+                    .filter(|(call, _)| call.span == span);
+                let ended = of_span.clone().all(|(_, called)| called.ended);
+                let calls: Vec<Call> = of_span.map(|(call, _)| call.clone()).collect();
+                self.reported.push(reported(&v, &calls, ended, self.unreadable > 0));
                 self.result = Some(v);
             }
             Some("user") if v["parent_tool_use_id"].is_null() => self.refusals.extend(refusals(&v)),
@@ -490,7 +526,9 @@ impl Read {
         // the stream has no line for its end (its program's own record of the subagent's calls has the final count, as
         // 544, 637 and 546 where the stream said 17, 6 and 16), so what it cost is a count of at least these.
         let by_a_subagent = !v["parent_tool_use_id"].is_null();
-        let (unreadable, tokens) = (!counted(usage) || by_a_subagent, tokens(usage));
+        let counts = Counts::of(usage);
+        let (unreadable, tokens) = (!counts.whole() || by_a_subagent, counts.tokens());
+        let prompt_unknown = counts.prompt().is_none();
         match self.place(id) {
             // The end of a call has its final tokens, which nothing after it changes; the model it does not say.
             Some(n) if self.called[n].ended => {
@@ -500,14 +538,16 @@ impl Read {
             Some(n) => {
                 (self.calls[n].model, self.calls[n].tokens) = (model, tokens);
                 self.calls[n].unreadable = unreadable;
+                self.calls[n].prompt_unknown = prompt_unknown;
+                self.calls[n].subagent = by_a_subagent;
                 self.touch(n);
             }
-            None => self.call(id, model, tokens, false, unreadable),
+            None => self.call(id, model, counts, false, by_a_subagent, unreadable),
         }
     }
 
     /// Takes a call whose message begins: its prompt, which its own end does not repeat apart from its tokens.
-    fn started(&mut self, message: &Value) {
+    fn started(&mut self, message: &Value, by_a_subagent: bool) {
         let Some(id) = message["id"].as_str() else {
             return;
         };
@@ -518,8 +558,8 @@ impl Read {
             self.touch(n);
             return;
         }
-        let usage = &message["usage"];
-        self.call(id, model, tokens(usage), false, !counted(usage));
+        let counts = Counts::of(&message["usage"]);
+        self.call(id, model, counts, false, by_a_subagent, !counts.whole());
     }
 
     /// The model of a call: the one it has, or, where its end came before any line that names it, the one a later line
@@ -543,7 +583,11 @@ impl Read {
                 (self.calls[n].tokens.output, self.called[n].ended) = (output, true);
                 self.touch(n);
             }
-            None => self.call(id, String::new(), tokens(usage), true, !counted(usage)),
+            None => {
+                let by_a_subagent = !line["parent_tool_use_id"].is_null();
+                let counts = Counts::of(usage);
+                self.call(id, String::new(), counts, true, by_a_subagent, !counts.whole());
+            }
         }
     }
 
@@ -553,13 +597,15 @@ impl Read {
         self.called.iter().rposition(|call| call.id == id)
     }
 
-    fn call(&mut self, id: &str, model: String, tokens: Tokens, ended: bool, unreadable: bool) {
+    fn call(&mut self, id: &str, model: String, counts: Counts, ended: bool, subagent: bool, unreadable: bool) {
         let span = self.earlier.len() + usize::from(self.result.is_some());
         self.calls.push(Call {
             model,
-            tokens,
+            tokens: counts.tokens(),
             span,
             unreadable,
+            prompt_unknown: counts.prompt().is_none(),
+            subagent,
         });
         self.called.push(Called {
             id: id.to_string(),
@@ -944,23 +990,64 @@ mod tests {
     // the call it belongs to are said not to be counted, which the carrier prices as not known.
     #[test]
     fn a_usage_that_gives_no_count_of_tokens_is_said_not_to_be_counted() {
-        let whole = json!({ "type": "result", "usage": { "input_tokens": 3, "output_tokens": 4 } });
-        assert!(!reported(&whole).uncounted);
-        let no_output = json!({ "type": "result", "usage": { "input_tokens": 3 } });
-        assert!(reported(&no_output).uncounted);
+        let uncounted = |result: &Value| reported(result, &[], true, false).uncounted;
+        let whole = json!({ "type": "result", "usage": { "input_tokens": 3, "output_tokens": 4,
+            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 } });
+        assert!(!uncounted(&whole));
+        let no_output = json!({ "type": "result", "usage": { "input_tokens": 3,
+            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 } });
+        assert!(uncounted(&no_output));
         let no_usage = json!({ "type": "result" });
-        assert!(reported(&no_usage).uncounted);
+        assert!(uncounted(&no_usage));
         let mut read = Read::default();
         let call = |usage: Value| json!({ "type": "assistant", "message": { "id": "m1", "model": "claude-x", "usage": usage } });
         read.line(call(json!({ "input_tokens": 5 })).to_string().as_bytes());
         assert!(read.calls()[0].unreadable);
         let mut read = Read::default();
         read.line(
-            call(json!({ "input_tokens": 5, "output_tokens": 1 }))
-                .to_string()
-                .as_bytes(),
+            call(json!({ "input_tokens": 5, "output_tokens": 1,
+                "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 }))
+            .to_string()
+            .as_bytes(),
         );
         assert!(!read.calls()[0].unreadable);
+    }
+
+    // A cache count is read as the service's protocol gives it, a count or a null for none. One that is missing or is
+    // anything else is not read as nothing read or written: the call and the result are said not to be counted.
+    #[test]
+    fn a_cache_count_that_is_missing_or_no_count_leaves_the_usage_not_counted() {
+        let cases = [
+            (Some(json!(0)), true),
+            (Some(Value::Null), true),
+            (None, false),
+            (Some(json!("0")), false),
+            (Some(json!(-1)), false),
+            (Some(json!(1.5)), false),
+        ];
+        let mut wrong = Vec::new();
+        for key in ["cache_read_input_tokens", "cache_creation_input_tokens"] {
+            for (value, counted) in &cases {
+                let mut usage = json!({ "input_tokens": 5, "output_tokens": 1,
+                    "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 });
+                match value {
+                    Some(value) => usage[key] = value.clone(),
+                    None => drop(usage.as_object_mut().expect("an object").remove(key)),
+                }
+                let mut read = Read::default();
+                let call = json!({ "type": "assistant",
+                    "message": { "id": "m1", "model": "claude-x", "usage": usage } });
+                read.line(call.to_string().as_bytes());
+                let result = json!({ "type": "result", "usage": usage });
+                if read.calls()[0].unreadable == *counted {
+                    wrong.push(format!("call, {key} = {value:?}"));
+                }
+                if reported(&result, &[], true, false).uncounted == *counted {
+                    wrong.push(format!("result, {key} = {value:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     // A call a subagent made is told by its messages alone, whose count of the tokens written is the few it began with
@@ -971,7 +1058,8 @@ mod tests {
     fn a_call_a_subagent_made_is_said_not_to_be_counted_whole_and_the_sessions_own_is_counted() {
         let call = |parent: Value| {
             json!({ "type": "assistant", "parent_tool_use_id": parent,
-                "message": { "id": "m1", "model": "claude-x", "usage": { "input_tokens": 2, "output_tokens": 17 } } })
+                "message": { "id": "m1", "model": "claude-x", "usage": { "input_tokens": 2, "output_tokens": 17,
+                    "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 } } })
         };
         let mut read = Read::default();
         read.line(call(Value::Null).to_string().as_bytes());

@@ -229,6 +229,15 @@ export function tokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+/// A count of tokens, or words that hold one, as the page says it of what was taken: `at least 14k` where some of the
+/// counts it adds up are not all known.
+export function atLeast(spent: Pick<Spent, 'uncounted'>, said: string): string {
+  return spent.uncounted ? `at least ${said}` : said;
+}
+
+/// What the page says where a share or a figure cannot be worked out from what is known.
+export const NOT_KNOWN = 'not known';
+
 /// What a line of a measure was worked out from, in words: `12 rounds of its cell give`.
 export function lineWords(line: Line): string {
   const of: Record<Scope, string> = {
@@ -307,12 +316,13 @@ export function spentKeys(spent: Spent): Key[] {
   return [
     [DOLLARS, dollars(spent.usdMicros)],
     ...(spent.unpriced ? [['unpriced', count(spent.unpriced)] as Key] : []),
-    ['input_tokens', count(spent.inputTokens)],
-    ['cache_written_tokens', count(spent.cacheWrittenTokens)],
-    ...(spent.unsplitTokens > 0 ? [[UNSPLIT, count(spent.unsplitTokens)] as Key] : []),
-    ['cached_tokens', count(spent.cachedTokens)],
-    ['output_tokens', count(spent.outputTokens)],
-    [cachedShareKey(spent), share(spent.cachedTokens, sentTokens(spent))],
+    ...(spent.uncounted ? [['uncounted', count(spent.uncounted)] as Key] : []),
+    ['input_tokens', atLeast(spent, count(spent.inputTokens))],
+    ['cache_written_tokens', atLeast(spent, count(spent.cacheWrittenTokens))],
+    ...(spent.unsplitTokens > 0 ? [[UNSPLIT, atLeast(spent, count(spent.unsplitTokens))] as Key] : []),
+    ['cached_tokens', atLeast(spent, count(spent.cachedTokens))],
+    ['output_tokens', atLeast(spent, count(spent.outputTokens))],
+    [cachedShareKey(spent), spent.uncounted ? NOT_KNOWN : share(spent.cachedTokens, sentTokens(spent))],
   ];
 }
 
@@ -327,12 +337,17 @@ export function allTokens(spent: Spent): number {
   return sentTokens(spent) + spent.outputTokens;
 }
 
+/// Every token a round took, short, as the page says it: `14k`, or `at least 14k`.
+export function totalTokens(spent: Spent): string {
+  return atLeast(spent, tokens(allTokens(spent)));
+}
+
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /// What was taken, in one line: `$0.42 · 14k tokens`, or `$0.42 and more not known · 14k tokens` where some of the
 /// cost is not known; how long it took is said where it began.
 export function spentWords(spent: Spent): string {
-  return [costWords(spent), `${tokens(allTokens(spent))} tokens`].join(' · ');
+  return [costWords(spent), `${totalTokens(spent)} tokens`].join(' · ');
 }
 
 /// What was spent, in dollars, `$0.42`, or `$0.42 and more not known` where some of the cost is not known.
@@ -344,12 +359,13 @@ export function costWords(spent: Pick<Spent, 'usdMicros' | 'unpriced'>): string 
 /// records do not tell some of those sent and not read from the cache fresh from written, `4k in or written to the
 /// cache, not told apart` after the written ones.
 export function tokensWords(spent: Spent): string {
+  const said = (n: number) => atLeast(spent, tokens(n));
   return [
-    `${tokens(spent.inputTokens)} in`,
-    `${tokens(spent.cacheWrittenTokens)} written to the cache`,
-    ...(spent.unsplitTokens > 0 ? [`${tokens(spent.unsplitTokens)} in or written to the cache, not told apart`] : []),
-    `${tokens(spent.cachedTokens)} from the cache`,
-    `${tokens(spent.outputTokens)} out`,
+    `${said(spent.inputTokens)} in`,
+    `${said(spent.cacheWrittenTokens)} written to the cache`,
+    ...(spent.unsplitTokens > 0 ? [`${said(spent.unsplitTokens)} in or written to the cache, not told apart`] : []),
+    `${said(spent.cachedTokens)} from the cache`,
+    `${said(spent.outputTokens)} out`,
   ].join(', ');
 }
 
@@ -3874,9 +3890,9 @@ export const SYSTEM_TIMELINE = {
   <p>Agent time counts the time an agent program ran before merge, from the recorded start of each try to its reported measurements. It includes work inside the program. Separate engine tool calls, CI and waits between tries add no time. Concurrent agents on a work count once. Missing timing records leave a gap.</p>
   <p>Bar height on the top strip counts merged PRs for the chosen projects. Blue marks the selection. Point at a bar to see its time range and count. Drag across the strip to select an interval, move its middle or resize either edge. Arrows step by one window. Latest keeps the duration. Drag the plots to move their data. Scroll sideways anywhere on the strip or plots to scroll the same data. Shift with the wheel also pans. Pinch or use Ctrl with the wheel to zoom around the pointer. On the top strip the wheel alone zooms. The minimum window is five minutes.</p>
   <p>Compactions per work counts each merged work once at the time it merged. Counts include every recorded compaction through merge, including session maintenance. The mean includes works with zero. Mixed means the work ran both agents before merging. The agent comparisons exclude that group. Select a point to inspect its work.</p>
-  <p>Agent efficiency counts completed agent rounds by end time and by the program that ran them. Cache hit is cached input divided by all input tokens. Added per round uses the measured context growth of rounds with records. Compactions occur in the same session. A change counts the first round that uses a reopened session on that line. Several resets before one round count once. The chart shows changes per 100 completed rounds with a known line. Show works gives totals for the selected interval, including work that has yet to merge. Each set of bars shares its scale across agents. A gap means no observations. Missing line records are excluded from both the count and its denominator.</p>
+  <p>Agent efficiency counts completed agent rounds by end time and by the program that ran them. Cache hit is cached input divided by all input tokens. A round whose tokens were not all counted is left out of it, and Show works marks an uncached input that holds such a round with ≥, as at least that much. Added per round uses the measured context growth of rounds with records. Compactions occur in the same session. A change counts the first round that uses a reopened session on that line. Several resets before one round count once. The chart shows changes per 100 completed rounds with a known line. Show works gives totals for the selected interval, including work that has yet to merge. Each set of bars shares its scale across agents. A gap means no observations. Missing line records are excluded from both the count and its denominator.</p>
   <p>Merged work uses the time the engine confirmed a merge, including the merge records kept by earlier versions. Queue time is the sum of recorded waits for that work. Fast CI shows the mean of timed runs with the range from shortest to longest. Full CI uses the last recorded check, from the first job creation to the last completion across its workflows. Lines connect adjacent works unless a value is missing. The cost and token figures cover the whole work through the last reading, including charges recorded after the merge. Each measure has its own scale. Long durations use a square-root scale. Point at a measure to read its scale, or select it to keep the scale visible. The dots sit at each merge time.</p>
-  <p>Usage by work includes charges for rounds, session maintenance and forks at the time they were recorded. The left bars compare totals on one linear scale across the entire list. Each vertical bar on the right counts only that interval. Heights use a shared square-root scale for the visible rows, so even small charges show. An orange mark indicates an unpriced record. Empty intervals have no bar. Values in dollars are cost estimates. A lower bound excludes unpriced records. All time charts share the selected window.</p>
+  <p>Usage by work includes charges for rounds, session maintenance and forks at the time they were recorded. The left bars compare totals on one linear scale across the entire list. Each vertical bar on the right counts only that interval. Heights use a shared square-root scale for the visible rows, so even small charges show. An orange mark indicates a record that is not all known: under Cost one with no price, under Uncached input one whose tokens were not all counted. Empty intervals have no bar. Values in dollars are cost estimates. A lower bound leaves out what those records lack. All time charts share the selected window.</p>
   <p>The time charts share one cursor. It snaps to the start of each average interval. Totals stay the same until the next totals interval. The work, CI and compaction charts share another, snapped to a merge. The solid lines keep their values as you scroll. Point to preview a position with a dashed line. Click to select it or drag the solid line. Drag elsewhere to pan. Intervals start on the clock. The first and last intervals count only the part inside the window. Use Usage by work to see charges for each work under Activity. Point at a series name to highlight it or select it to keep its scale visible. Select a point to move the work cursor.</p>
 </div></details>
 </main>`,

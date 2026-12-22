@@ -610,5 +610,5 @@ fn through_round(attempted: Part<'_, Attempted>, began: Seq) -> usize {
 }
 
 fn priced_report(took: &Took) -> bool {
-    took.usd_micros != 0 && !took.unpriced && took.cache_written_tokens.is_some()
+    took.usd_micros != 0 && !took.unpriced && !took.uncounted && took.cache_written_tokens.is_some()
 }

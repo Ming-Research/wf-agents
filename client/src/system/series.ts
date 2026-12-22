@@ -31,6 +31,7 @@ interface WorkSeries {
     rounds: number,
     unpriced: number,
     output: number,
+    uncounted: number,
   ][];
   agents: [
     end: number,
@@ -41,6 +42,7 @@ interface WorkSeries {
     compactions: number,
     change: string | null,
     known: boolean,
+    counted: boolean,
   ][];
   issues: [
     time: number,
@@ -69,7 +71,7 @@ export type ChartReader = (from?: number, before?: number) => Promise<ChartPage>
 const day = 86_400_000;
 type Amount = number | null;
 type Incident = [number, number, number, number, number, string, Amount, string, Amount];
-type Agent = [number, number, string, number, number, Amount, number, string | null, boolean];
+type Agent = [number, number, string, number, number, Amount, number, string | null, boolean, boolean];
 type Wait = [number, number, string, number];
 
 // The server cuts intervals at page edges. Join adjoining pieces of the same wait once.
@@ -151,6 +153,8 @@ export function seriesFor(pages: ChartPage[]) {
         m.elapsed,
         m.delivery,
         m.agent,
+        // default: the engine omits the uncounted count when every token is counted.
+        s.uncounted ?? 0,
       ]);
       const kind = m.programs.length > 1 ? 2 : m.programs[0] === 'codex' ? 0 : m.programs[0] === 'claude' ? 1 : 3;
       mergedPrograms[w] = [kind, m.compactions];

@@ -205,7 +205,8 @@ fn what_a_try_measured_and_a_keep_warm_ping_load_back_as_they_were() {
         d.on(Event::Measured { run, attempt, measures });
     }
     for (session, failed) in [(0, None), (1, Some("the network".to_string()))] {
-        let spent = d.spent();
+        let mut spent = d.spent();
+        spent.took.uncounted = session == 1;
         d.on(Event::Pinged {
             line: "other".to_string(),
             session,
@@ -213,8 +214,20 @@ fn what_a_try_measured_and_a_keep_warm_ping_load_back_as_they_were() {
             failed,
         });
     }
-    d.end(hands_in(&[("text", None)]));
+    // The round ends with tokens not all known, its cost told.
+    let mut spent = d.spent();
+    spent.took.uncounted = true;
+    d.on(Event::Returned {
+        run,
+        came: hands_in(&[("text", None)]),
+        spent,
+    });
     let w = &d.work;
+    assert_eq!(w.spent.values().map(|s| s.took.uncounted).collect::<Vec<_>>(), [true]);
+    assert_eq!(
+        w.pinged.iter().map(|p| p.spent.took.uncounted).collect::<Vec<_>>(),
+        [false, true]
+    );
     let tries: Vec<(usize, Option<u64>)> = (w.measured.iter())
         .map(|m| (m.attempt, m.measures.thinking_tokens))
         .collect();

@@ -404,7 +404,10 @@ fn every_list() -> Work {
         of: 1,
         run,
         round: 1,
-        took: Took::NOTHING,
+        took: Took {
+            uncounted: true,
+            ..Took::NOTHING
+        },
     });
     let place = at(&w);
     w.began_on.push(work::BeganOn {

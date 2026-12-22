@@ -227,6 +227,24 @@ describe('the System view', () => {
     expect(bars().textContent).toContain('Paused1h 0m');
   });
 
+  it('says the share read from the cache as not known, and the tokens as at least so many, where some are not counted', async () => {
+    const s = sources();
+    s.system.loadSystem = async (weeks) => {
+      const span = fixtureSystem(weeks);
+      return { ...span, spent: { ...span.spent, uncounted: 1 } };
+    };
+    const { container } = draw(<SystemView period="week" />, s);
+    await settle();
+    const results = () => container.querySelector('.system-results')!.textContent;
+    expect(results()).toContain('Input from cachenot knownat least ');
+    act(() => {
+      [...container.querySelectorAll('button')].find((button) => button.textContent === 'Spent')!.click();
+    });
+    const tiles = texts(part(container, 'Spent'), '.tile .tile-value');
+    expect(tiles[3]).toMatch(/^at least /);
+    expect(tiles[4]).toMatch(/^not known/);
+  });
+
   it('shows no copies of the database where the engine keeps none, as one that runs a script does', async () => {
     const s = sources();
     s.works.loadCopies = async () => ({ ...fixtureCopies(), state: { kind: 'notKept' } });

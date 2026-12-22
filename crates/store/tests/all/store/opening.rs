@@ -1907,13 +1907,15 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
     );
     assert!(!before["spent"].is_empty(), "the work has rounds that took something");
     // The file has no table of forks yet, which a later version makes empty. A later version also added, after the cost,
-    // whether some of it is not known: none of it, as every cost was priced then.
+    // whether some of it is not known: none of it, as every cost was priced then. A later one added, after every other
+    // column, whether some count of the tokens is not known: none, as what was kept before is read.
     for (table, unpriced, written) in [("spent", 4, 6), ("pinged", 5, 7), ("forked", 5, 7)] {
         let mut told_apart: Vec<Vec<String>> = (before.get(table).into_iter().flatten())
             .map(|row| {
                 let mut row = row.clone();
                 row.insert(unpriced, "Integer(0)".to_string());
                 row.insert(written, "Null".to_string());
+                row.push("Integer(0)".to_string());
                 row
             })
             .collect();

@@ -167,6 +167,12 @@ describe('what a sum of spends says of the cost that is not known', () => {
     expect(sum.unpriced).toBe(3);
     expect(summed([{ spent: spent(10) }, { spent: spent(5) }]).unpriced).toBeUndefined();
   });
+
+  it('counts the rounds whose tokens are not all counted, and says none where no round does', () => {
+    const sum = summed([{ spent: { ...spent(10), uncounted: 1 } }, { spent: { ...spent(5), uncounted: 2 } }]);
+    expect(sum.uncounted).toBe(3);
+    expect(summed([{ spent: spent(10) }]).uncounted).toBeUndefined();
+  });
 });
 
 describe('the settings the page changes', () => {

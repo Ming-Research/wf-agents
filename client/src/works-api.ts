@@ -348,6 +348,9 @@ export interface Spent {
   /// How many of the rounds, pings and forks it counts cost more than `usdMicros` says, by an amount not known: calls
   /// the program reported no cost of, of a model no earlier report prices. Left out by an engine before it.
   unpriced?: number;
+  /// How many of them have some count of their tokens not known: where any does, each count of tokens here is at least
+  /// what was taken. Left out where none does.
+  uncounted?: number;
   /// Sent fresh, neither read from the cache nor written to it.
   inputTokens: number;
   /// Written to the cache.

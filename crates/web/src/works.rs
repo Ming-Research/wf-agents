@@ -1261,6 +1261,10 @@ pub struct Spent {
     /// does, what was spent is more than `usd_micros`, by how much is not known. Left out where none does.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unpriced: usize,
+    /// How many of them have some count of their tokens not known: where any does, each count of tokens here is at
+    /// least what was taken. Left out where none does.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uncounted: usize,
     /// The tokens sent fresh, neither read from the cache nor written to it.
     pub input_tokens: u64,
     /// The tokens written to the cache.
@@ -5013,6 +5017,7 @@ impl Spent {
         Spent {
             usd_micros: took.usd_micros,
             unpriced: took.unpriced,
+            uncounted: took.uncounted,
             input_tokens: took.fresh_tokens,
             cache_written_tokens: took.cache_written_tokens,
             unsplit_tokens: took.unsplit_tokens,
@@ -5027,6 +5032,7 @@ impl Spent {
         Spent {
             usd_micros: self.usd_micros + other.usd_micros,
             unpriced: self.unpriced + other.unpriced,
+            uncounted: self.uncounted + other.uncounted,
             input_tokens: self.input_tokens + other.input_tokens,
             cache_written_tokens: self.cache_written_tokens + other.cache_written_tokens,
             unsplit_tokens: self.unsplit_tokens + other.unsplit_tokens,
@@ -11462,6 +11468,7 @@ pub(crate) mod tests {
             took: work::Took {
                 usd_micros: 300_000,
                 unpriced: false,
+                uncounted: false,
                 uncached_tokens: 120,
                 cache_written_tokens: Some(100),
                 cached_tokens: 18_100,
@@ -11472,6 +11479,7 @@ pub(crate) mod tests {
             |usd_micros, (input_tokens, cache_written_tokens, unsplit_tokens), cached_tokens, output_tokens| Spent {
                 usd_micros,
                 unpriced: 0,
+                uncounted: 0,
                 input_tokens,
                 cache_written_tokens,
                 unsplit_tokens,

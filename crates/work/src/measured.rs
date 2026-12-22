@@ -43,9 +43,11 @@ pub struct Measures {
     /// How many calls to the model the session's own agent made.
     pub model_calls: u32,
     /// What its first call read from the prompt cache, in tokens: a session gone on in within the cache's lifetime
-    /// reads there what it held, and shows in this alone whether the cache held it. None where it made no call.
+    /// reads there what it held, and shows in this alone whether the cache held it. None where it made no call, or the
+    /// first did not tell its prompt.
     pub first_read: Option<u64>,
-    /// The whole prompt of its first call, in tokens, read from the cache or not; none where it made no call.
+    /// The whole prompt of its first call, in tokens, read from the cache or not; none where it made no call, or the
+    /// first did not tell its prompt.
     pub first_context: Option<u64>,
     /// The tokens its context grew by from its first call to its last, each rise from one call's prompt to the next
     /// counted, so that a compaction takes none back.

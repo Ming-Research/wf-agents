@@ -368,6 +368,8 @@ impl Driver {
                 usd_micros: 7 * n,
                 // Some rounds have calls whose cost is not known.
                 unpriced: n.is_multiple_of(5),
+                // As the tokens written to the cache below, kept by no file made before this version.
+                uncounted: false,
                 uncached_tokens: 11 * n,
                 // Told by no round of a file made before this version: the work is read back from such files as written.
                 cache_written_tokens: None,

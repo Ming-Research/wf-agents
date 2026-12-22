@@ -28,7 +28,8 @@ struct Printed {
 /// Of the tokens the command line printed, what the records do not keep apart.
 #[derive(Deserialize)]
 struct PrintedUsage {
-    cache_creation_input_tokens: Option<u64>,
+    /// As printed, so that a count the program wrote wrong does not fail the reading of the whole page.
+    cache_creation_input_tokens: Option<Value>,
 }
 
 /// What a line at the end of the stream is: the result, a `system` line of the command line's own, a line that is no
@@ -71,10 +72,7 @@ pub fn shown(printed: &[u8]) -> Result<Shown, String> {
         ),
         (
             "cache_creation_input_tokens",
-            printed
-                .usage
-                .and_then(|usage| usage.cache_creation_input_tokens)
-                .map(Value::from),
+            printed.usage.and_then(|usage| usage.cache_creation_input_tokens),
         ),
     ];
     Ok(Shown::Returned {
@@ -172,5 +170,17 @@ mod tests {
             panic!("a result is shown");
         };
         assert_eq!(printed, vec![("num_turns".to_string(), Value::from(1))]);
+        // A count the program wrote as no number is shown as it was written, and the rest of the result with it.
+        let wrong = br#"{"type":"result","is_error":false,"num_turns":1,"usage":{"cache_creation_input_tokens":"9"}}"#;
+        let Ok(Shown::Returned { printed, .. }) = shown(wrong) else {
+            panic!("a result is shown");
+        };
+        assert_eq!(
+            printed,
+            vec![
+                ("num_turns".to_string(), Value::from(1)),
+                ("cache_creation_input_tokens".to_string(), Value::from("9")),
+            ]
+        );
     }
 }

@@ -69,7 +69,11 @@ mod tests {
     impl Tokens {
         /// The tokens a call's `usage` gives, as Claude's stream reads them.
         fn of(usage: &Value) -> Tokens {
-            Tokens::from(claude::read::tokens(usage))
+            let line = serde_json::json!({ "type": "assistant", "parent_tool_use_id": null,
+                "message": { "id": "m", "model": "m", "usage": usage } });
+            let mut reader = claude::Claude.reader();
+            reader.line(line.to_string().as_bytes());
+            Tokens::from(reader.calls()[0].tokens)
         }
     }
 

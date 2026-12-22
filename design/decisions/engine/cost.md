@@ -32,6 +32,10 @@ The driver works out what each round of a work adds to the history of the lines,
 A work is paused for its spending only where it is over its budget or a cost of it is not known; what the flow's other works spent or took pauses none.
 - replaced: Pausing a work whose spend or time went past the line of its flow's other works was on main; the owner changed it, because it paused 13 works, most about 1% past, and each was let go on, while the budget stands (data: `research/work-line-and-unlike-usage-measured.md`).
 
+### decision tokens-not-counted-are-marked-apart-from-a-cost-not-known
+A round whose tokens are not all known is marked apart from a cost not known: the mark pauses nothing and teaches no price, and its tokens are shown as at least so many.
+- rejected: an agent proposed keeping the one mark; the architect rejected it for the owner, because it would pause a work and ask over a cost that is known, and one mark would mean two things.
+
 ### decision a-work-that-never-ends-is-held-to-no-budget
 A work whose flow never ends waits for none of its spend or time; its root card shows its last 24 hours' spend in place of its age, in the warning colour past its own days' line, from day 20 on.
 - replaced: Holding every work to the installation's budget, and to its spend and time since a let-on past the flow's other works' lines, was on main; the owner changed it, because an item over its budget stops alone, while the architect stopped stops the whole project.

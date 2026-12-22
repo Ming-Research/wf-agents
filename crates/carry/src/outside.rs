@@ -705,16 +705,16 @@ mod tests {
 
     const ANSWERED: &str = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
 {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.04,"resetsAt":1795399200,"status":"allowed"}}}}
-{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-haiku-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":12,"output_tokens":2}}}
-{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0.0001,"usage":{"input_tokens":12,"output_tokens":2}}"#;
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-haiku-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":2}}}
+{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0.0001,"usage":{"input_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":2}}"#;
 
     const OVERLOADED: &str = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
 {"type":"assistant","parent_tool_use_id":null,"error":"overloaded","api_error_status":529,"message":{"content":[{"type":"text","text":"API Error: 529 Overloaded"}]}}
-{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded","api_error_status":529,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}"#;
+{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded","api_error_status":529,"total_cost_usd":0,"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}"#;
 
     const LIMITED: &str = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
 {"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1793394000,"rateLimitType":"seven_day"}}
-{"type":"result","subtype":"success","is_error":true,"result":"You've hit your weekly limit","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}"#;
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your weekly limit","total_cost_usd":0,"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}"#;
 
     /// The week's window as [`ANSWERED`] names it.
     fn week() -> Window {
@@ -929,7 +929,7 @@ mod tests {
         assert!(!why.contains("sk-ant"), "{why}");
         // A limit met with no event, the result's words saying its reset: the account is at its limit.
         let words = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
-{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit · resets 9pm (UTC)","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}"#;
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit · resets 9pm (UTC)","total_cost_usd":0,"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}"#;
         let dir = tempfile::tempdir().unwrap();
         let heard = check(dir.path(), &answering(words), true)
             .check(Some(token_account("work")))
@@ -964,7 +964,7 @@ mod tests {
     #[tokio::test]
     async fn a_limit_whose_reset_is_a_time_of_day_has_no_reset_where_the_clock_cannot_be_read_and_the_words_say_so() {
         let words = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
-{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit · resets 9pm (UTC)","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}"#;
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit · resets 9pm (UTC)","total_cost_usd":0,"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}"#;
         let dir = tempfile::tempdir().unwrap();
         let mut check = check(dir.path(), &answering(words), true);
         check.clock = Arc::new(Broken);

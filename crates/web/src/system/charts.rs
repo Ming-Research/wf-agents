@@ -39,11 +39,22 @@ struct Page {
 }
 
 // Repeated rows use fixed columns. The browser names them in the chart reader.
-// A charge is time, millionths of a dollar, fresh input, compactions, rounds, unpriced calls, output tokens.
-type Charge = (u64, u64, u64, u32, usize, usize, u64);
+// A charge is time, millionths of a dollar, fresh input, compactions, rounds, unpriced calls, output tokens, calls
+// whose tokens are not all known.
+type Charge = (u64, u64, u64, u32, usize, usize, u64, usize);
 // A round is end, program, cache reads, fresh input, added context, compactions,
-// reason for a new session and whether the line is known.
-type Round = (u64, String, u64, u64, Option<u64>, u32, Option<&'static str>, bool);
+// reason for a new session, whether the line is known and whether the round's tokens are all counted.
+type Round = (
+    u64,
+    String,
+    u64,
+    u64,
+    Option<u64>,
+    u32,
+    Option<&'static str>,
+    bool,
+    bool,
+);
 // A failed or returned round is time, run, round, cell, cost, failure and send-back reasons.
 type Issue = (u64, u64, usize, String, Option<u64>, Option<Failure>, Vec<String>);
 // A check is the reading time, whether full, and the failed steps and workflow run, if any.
@@ -224,6 +235,7 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
                 0,
                 spent.unpriced,
                 spent.output_tokens,
+                spent.uncounted,
             ))
         }
     }
@@ -283,8 +295,16 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
         let key = (RunId(run.run), r.number);
         // default: an engine round did not use a program session.
         let k = work.spent.get(&key).map_or(0, |s| s.compactions);
-        data.charges
-            .push((at, s.usd_micros, fresh(&s), k, 1, s.unpriced, s.output_tokens));
+        data.charges.push((
+            at,
+            s.usd_micros,
+            fresh(&s),
+            k,
+            1,
+            s.unpriced,
+            s.output_tokens,
+            s.uncounted,
+        ));
         let Some(tries) = tally.detail().tries.get(&key) else {
             continue;
         };
@@ -315,6 +335,7 @@ fn series(part: &Part, work: &Work, tally: &Tally, from: u64, until: u64) -> Res
             k,
             change,
             tally.line_of_round(key.0, key.1).is_some(),
+            s.uncounted == 0,
         ));
     }
     let merged = match &part.ending {

@@ -7,7 +7,7 @@ import { Switch } from '../parts';
 import type { Period } from '../route';
 import type { Item } from '../works-api';
 import {
-  costWords, dollars, duration, GONE_WRONG_WORDS, NONE_WORD, PRODUCED_WORDS, SHARED_PARTS_WORDS,
+  atLeast, costWords, dollars, duration, GONE_WRONG_WORDS, NONE_WORD, NOT_KNOWN, PRODUCED_WORDS, SHARED_PARTS_WORDS,
   SPAN_WORDS, SYSTEM_CHARTS as words, tokensWords, WAIT_WORDS, WAITED_WORDS,
   waitTitleWords, workName,
 } from '../works/words';
@@ -48,8 +48,9 @@ function Results({ s }: { s: System }) {
           more={s.spent.unpriced ? words.incomplete : words.rounds(s.spent.rounds)} title={costWords(s.spent)} />
       </div>
       <div className="system-pair">
-        <Fact name={words.cache} value={cached === null ? NONE_WORD : percent(cached)}
-          more={words.fresh(s.spent.inputTokens + s.spent.cacheWrittenTokens + s.spent.unsplitTokens)}
+        <Fact name={words.cache}
+          value={s.spent.uncounted ? NOT_KNOWN : cached === null ? NONE_WORD : percent(cached)}
+          more={atLeast(s.spent, words.fresh(s.spent.inputTokens + s.spent.cacheWrittenTokens + s.spent.unsplitTokens))}
           title={tokensWords(s.spent)} />
         {ci !== undefined && (
           <Fact name={words.waitCI} value={ci.stops === 0 ? NONE_WORD : timed(ci.medianMs)}

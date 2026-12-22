@@ -14,7 +14,7 @@
 //! service answered part of it, and Codex counts as billed only a request that completed or one with that usage.
 
 use flow::agents::{ProgramWords, fill};
-use program::{Begin, Begun, Call, Fields, Line, NoReturn, NoReturnKind, Reported, Said, Tokens, Usage};
+use program::{Begin, Begun, Call, Fields, Line, NoReturn, NoReturnKind, Prompt, Reported, Said, Tokens, Usage};
 use serde_json::Value;
 
 use crate::{failure, strict};
@@ -26,7 +26,7 @@ pub const WAITS: usize = 3;
 /// The tokens of one call to the model, as the hook after it was given them.
 pub fn tokens(usage: &Value) -> Tokens {
     // default: a count the usage does not give reads as 0, and the call is said not to be counted where `counted(usage)`
-    // is false, so its cost is priced as not known.
+    // is false, so its cost is priced as not known and its tokens are said not to be all known.
     let n = |key: &str| usage[key].as_u64().unwrap_or(0);
     let (read, written) = (n("cached_input_tokens"), n("cache_write_input_tokens"));
     Tokens {
@@ -38,10 +38,18 @@ pub fn tokens(usage: &Value) -> Tokens {
     }
 }
 
-/// Whether a call's usage says the tokens sent and the tokens that came back, as every one the hook was given in the
-/// trials does; one that does not says nothing of what was taken, and is not read as nothing taken.
+/// Whether a call's usage says the tokens sent, those of them read from the cache and written to it: the counts of
+/// its prompt.
+fn prompt_known(usage: &Value) -> bool {
+    ["input_tokens", "cached_input_tokens", "cache_write_input_tokens"]
+        .iter()
+        .all(|key| usage[*key].is_u64())
+}
+
+/// Whether a call's usage says the counts of its prompt and the tokens that came back, as every one the hook was given
+/// in the trials does; one that does not says nothing of what was taken, and is not read as nothing taken.
 fn counted(usage: &Value) -> bool {
-    usage["input_tokens"].is_u64() && usage["output_tokens"].is_u64()
+    prompt_known(usage) && usage["output_tokens"].is_u64()
 }
 
 /// Whether the hook's line is of a request Codex counts as billed: every one but a request cancelled, or one that failed
@@ -254,17 +262,18 @@ impl Read {
     fn call(&mut self, hook: &Value, said: &mut Vec<Said>) {
         let usage = &hook["token_usage"];
         let (unreadable, tokens) = (!counted(usage), tokens(usage));
+        let prompt = prompt_known(usage).then_some(Prompt {
+            fresh: tokens.input,
+            read: tokens.read,
+            written: tokens.written_short,
+        });
         let own = match (&self.session, hook["thread_id"].as_str()) {
             (Some(session), Some(thread)) => session == thread,
             _ => true,
         };
         if own {
-            self.context = Some(tokens.prompt());
-            said.push(Said::Own {
-                fresh: tokens.input,
-                read: tokens.read,
-                written: tokens.written_short,
-            });
+            self.context = prompt.is_some().then(|| tokens.prompt());
+            said.push(Said::Own(prompt));
         }
         if hook["status"] == "completed" && hook["error"].is_null() {
             self.answered = true;
@@ -275,6 +284,8 @@ impl Read {
             tokens,
             span: self.results.len(),
             unreadable,
+            prompt_unknown: prompt.is_none(),
+            subagent: !own,
         });
     }
 
@@ -384,11 +395,11 @@ mod tests {
         let first = read.line(hooks[0].as_bytes());
         assert_eq!(
             first.said,
-            [Said::Own {
+            [Said::Own(Some(Prompt {
                 fresh: 16602 - 13952,
                 read: 13952,
                 written: 0
-            }]
+            }))]
         );
         assert_eq!(read.calls()[0].tokens.output, 37);
         assert_eq!(read.calls()[0].model, "gpt-6.2-sol");
@@ -414,6 +425,25 @@ mod tests {
         assert_eq!(usage.context, Some(32554), "the session's context, not the subagent's");
     }
 
+    // A call's cache counts are each a count or the call is not counted: one missing or anything else is not read as
+    // nothing read or written.
+    #[test]
+    fn a_call_whose_usage_lacks_a_count_of_the_cache_is_not_counted() {
+        let whole = json!({ "input_tokens": 50, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+            "output_tokens": 5 });
+        assert!(counted(&whole) && prompt_known(&whole));
+        for key in ["cached_input_tokens", "cache_write_input_tokens"] {
+            for value in [None, Some(Value::Null), Some(json!("0")), Some(json!(-1))] {
+                let mut usage = whole.clone();
+                match value {
+                    Some(value) => usage[key] = value,
+                    None => drop(usage.as_object_mut().expect("an object").remove(key)),
+                }
+                assert!(!counted(&usage) && !prompt_known(&usage), "{usage}");
+            }
+        }
+    }
+
     // A call whose usage does not say the tokens sent and the tokens that came back is not counted, nor is a turn that
     // holds such a call or completed with none, which the carrier prices as not known; a line that is no JSON is counted
     // as unreadable. Every call and turn of t9's run with a subagent says what it took, and each of its lines is read.
@@ -436,7 +466,9 @@ mod tests {
         assert!(read.results()[0].uncounted, "a turn with a call not counted");
         read.line(br#"{"type":"turn.completed"}"#);
         assert!(read.results()[1].uncounted, "a turn with no call");
-        read.line(call(json!({ "input_tokens": 5, "output_tokens": 1 })).as_bytes());
+        let whole = json!({ "input_tokens": 5, "output_tokens": 1, "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0 });
+        read.line(call(whole).as_bytes());
         read.line(br#"{"type":"turn.completed"}"#);
         assert!(!read.calls()[1].unreadable && !read.results()[2].uncounted);
         assert_eq!(read.unreadable(), 0);
@@ -507,11 +539,11 @@ mod tests {
         let cut = read.line(ended("failed", Some("response incomplete"), usage).as_bytes());
         assert_eq!(
             cut.said,
-            [Said::Own {
+            [Said::Own(Some(Prompt {
                 fresh: 50,
                 read: 0,
                 written: 0
-            }]
+            }))]
         );
         read.line(br#"{"type":"turn.failed","error":{"message":"response incomplete"}}"#);
         assert!(!read.calls()[0].unreadable && !read.results()[1].uncounted);
@@ -584,7 +616,7 @@ mod tests {
             "the subagent's two calls"
         );
         assert_eq!(read.calls().len(), 5);
-        let own = said.iter().filter(|s| matches!(s, Said::Own { .. })).count();
+        let own = said.iter().filter(|s| matches!(s, Said::Own(_))).count();
         assert_eq!(own, 3);
         let usage = read.results()[0].usage;
         assert_eq!(usage.output, 61 + 21 + 36 + 7 + 15);

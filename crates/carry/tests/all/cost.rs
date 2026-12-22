@@ -437,3 +437,21 @@ fn a_stream_cut_before_its_result_counts_every_call_it_holds_including_the_one_t
     assert_eq!(counted["usage"]["iterations"].as_array().map(Vec::len), Some(1));
     assert!(spent.took.cached_tokens > counted["usage"]["cache_read_input_tokens"].as_u64().expect("a count"));
 }
+
+// Where the program tells no cost, a round's cost is what its calls come to. A result whose counts its calls fall short
+// of, one of them no number, says some call was not read, so what the calls come to is not the whole cost: the cost is
+// said not to be known (decision a-cost-not-reported-is-priced-from-reports-or-not-known). Fails where the estimate
+// passes for the cost.
+#[test]
+fn a_result_that_tells_no_cost_and_counts_more_than_its_calls_leaves_the_cost_not_known() {
+    let call = json!({ "type": "assistant", "parent_tool_use_id": null,
+        "message": { "id": "msg_1", "model": "claude-haiku-5-5", "usage": { "input_tokens": 100,
+            "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1000, "output_tokens": 10 } } });
+    // The result counts ten times the input and five times the cache read of the one call read.
+    let result = json!({ "type": "result", "subtype": "success", "is_error": false,
+        "usage": { "input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 5000,
+            "output_tokens": "10" }, "structured_output": {} });
+    let stream = feed(&[call.to_string(), result.to_string()]);
+    assert!(stream.what_it_took().took.unpriced, "the round");
+    assert!(stream.fork_took().expect("spend").unpriced, "a fork of it");
+}

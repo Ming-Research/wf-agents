@@ -146,6 +146,33 @@ mod tests {
         work
     }
 
+    // Tokens not all known leave the cost as it is told: only a cost not known is said of the work's spend, which the
+    // engine pauses a work for. Fails where the two marks are one.
+    #[test]
+    fn a_round_whose_tokens_are_not_all_known_leaves_the_cost_known() {
+        let mut work = Work::default();
+        work.records.push_rounds(Round {
+            run: RunId(1),
+            at: Seq(9),
+        });
+        let spent_of_it = Spent {
+            took: Took {
+                usd_micros: 600_000,
+                uncounted: true,
+                ..Took::NOTHING
+            },
+            ..Spent::NOTHING
+        };
+        work.spent.insert((RunId(1), 1), spent_of_it);
+        assert_eq!(
+            spent(&work),
+            Cost {
+                usd_micros: 600_000,
+                unpriced: false
+            }
+        );
+    }
+
     /// A budget of a dollar, where each letting-on of a work the engine paused for it allows fifty cents more.
     const BUDGET: Budget = Budget {
         work: 1_000_000,

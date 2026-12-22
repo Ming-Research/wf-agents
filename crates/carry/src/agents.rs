@@ -2318,6 +2318,7 @@ impl Inner {
             Spent {
                 took: Took {
                     unpriced: spent.took.unpriced || unreadable.is_some(),
+                    uncounted: spent.took.uncounted || unreadable.is_some(),
                     ..spent.took
                 },
                 compactions: marks,
@@ -3094,6 +3095,7 @@ impl Inner {
             if unreadable.is_some() {
                 Some(Took {
                     unpriced: true,
+                    uncounted: true,
                     // default: a stream that holds nothing known took nothing known, and `unpriced` says that the
                     // calls file that could not be read may have held more.
                     ..known.unwrap_or(Took::NOTHING)
@@ -3376,6 +3378,7 @@ fn plus(first: Took, second: Took) -> Took {
     Took {
         usd_micros: first.usd_micros + second.usd_micros,
         unpriced: first.unpriced || second.unpriced,
+        uncounted: first.uncounted || second.uncounted,
         uncached_tokens: first.uncached_tokens + second.uncached_tokens,
         cache_written_tokens: match (first.cache_written_tokens, second.cache_written_tokens) {
             (Some(a), Some(b)) => Some(a + b),
@@ -7744,7 +7747,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let dir = tempfile::tempdir().expect("a directory");
         let data = std::path::absolute(dir.path()).expect("absolute");
         let (agents, _repo, fork) = forking(&data);
-        let opening = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":401,"errors":["401 Unauthorized"],"usage":{"input_tokens":0,"output_tokens":0}}"#;
+        let opening = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":401,"errors":["401 Unauthorized"],"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}"#;
         for question_call in [None, Some(SECOND_CALL)] {
             let lines: Vec<_> = [FORK_STREAM[0], opening].into_iter().chain(question_call).collect();
             write_program(&data, &lines);
@@ -7996,6 +7999,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             Some(Took {
                 usd_micros: 400_000,
                 unpriced: false,
+                uncounted: false,
                 uncached_tokens: 120,
                 cache_written_tokens: Some(0),
                 cached_tokens: 18_100,
@@ -8010,6 +8014,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let took = Took {
             usd_micros: 200_000,
             unpriced: true,
+            uncounted: false,
             uncached_tokens: 12,
             cache_written_tokens: Some(5),
             cached_tokens: 8,
@@ -8310,7 +8315,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let limit = [
             r#"{"type":"system","subtype":"init","claude_code_version":"9.9.9"}"#,
             r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795129200,"rateLimitType":"seven_day"}}"#,
-            r#"{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","total_cost_usd":0,"model_usage_since_last_result":{},"usage":{"input_tokens":0,"output_tokens":0}}"#,
+            r#"{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","total_cost_usd":0,"model_usage_since_last_result":{},"usage":{"input_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":0}}"#,
         ];
         let printed =
             |stream: &[&str]| -> String { stream.iter().map(|line| format!("printf '%s\\n' '{line}'\n")).collect() };
@@ -9820,6 +9825,62 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         };
         assert_eq!(agents.inner.to_wait(&round, &costly), None);
         assert_eq!(agents.inner.to_wait(&round, &Spent::not_known()), None);
+    }
+
+    // A round whose tokens are not all known, its cost told and within its budget, waits for nothing: only a cost not
+    // known makes a work wait. Fails where the two marks are one in the judgment.
+    #[test]
+    fn a_round_whose_tokens_are_not_all_known_and_whose_cost_is_waits_for_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (agents, round) = given_round_of(dir.path(), Work::default());
+        let spent = Spent {
+            took: Took {
+                usd_micros: 1,
+                uncounted: true,
+                ..Took::NOTHING
+            },
+            ..Spent::NOTHING
+        };
+        assert_eq!(agents.inner.to_wait(&round, &spent), None);
+    }
+
+    // A ping whose calls file cannot be read says neither what it cost nor what tokens it took are all known, as the
+    // calls it holds are not read. The program stands a directory where the file is. Fails where either mark is left
+    // out. One run of a stand-in program.
+    #[tokio::test]
+    async fn a_ping_whose_calls_file_cannot_be_read_says_neither_its_cost_nor_its_tokens_are_all_known() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = forking(&data);
+        let calls = (kept::base(&data, fork.work, fork.run, fork.round))
+            .with_file_name("ping-engineer-0")
+            .with_extension("calls");
+        let program = format!(
+            "#!/bin/sh\ncat > /dev/null\nmkdir -p '{}'\nprintf '%s\\n' '{}' '{}'\n",
+            calls.display(),
+            FORK_STREAM[0],
+            FORK_STREAM[3]
+        );
+        std::fs::write(data.join("program.sh"), program).expect("the stand-in stands a directory for the calls");
+        let ping = Ping {
+            work: fork.work,
+            flow: Arc::new(engineer().0),
+            line: "engineer".to_string(),
+            session: 0,
+            item: fork.item.clone(),
+            kept: Arc::new(fork_records()),
+            account: Some(service::Account {
+                addition: None,
+                name: "work".to_string(),
+                kind: store::AccountKind::Token,
+                program: "claude".to_string(),
+            }),
+        };
+        let Err((why, spent)) = agents.inner.ping(&ping, &mut Vec::new(), &mut 0).await else {
+            panic!("the ping ends as if its calls were read");
+        };
+        assert!(why.starts_with(&calls.display().to_string()), "{why}");
+        assert_eq!((spent.took.unpriced, spent.took.uncounted), (true, true));
     }
 
     /// A line of a stream: the program's first, which says it took its message in.

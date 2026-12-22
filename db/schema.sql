@@ -1018,7 +1018,8 @@ CREATE TABLE act_batches (
 -- earlier report of their model, `usd_micros` holding nothing of them), its tokens (the tokens sent and not read from
 -- the cache, sent fresh or written to it; of them, those written to it, NULL where what the round took was kept before
 -- the written ones were kept apart; those read from the cache; and those that came back), the context it ended with in
--- tokens (NULL where it is not known), and how often its session was compacted.
+-- tokens (NULL where it is not known), how often its session was compacted, and whether some count of its tokens is not
+-- known (`uncounted` 1: each count here is then at least what it took, and none teaches a price; the cost may be known).
 CREATE TABLE spent (
     work INTEGER NOT NULL,
     run INTEGER NOT NULL,
@@ -1031,6 +1032,7 @@ CREATE TABLE spent (
     output_tokens INTEGER NOT NULL,
     context_tokens INTEGER,
     compactions INTEGER NOT NULL DEFAULT 0,
+    uncounted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, run, round),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -1152,6 +1154,7 @@ CREATE TABLE pinged (
     context_tokens INTEGER,
     compactions INTEGER NOT NULL,
     failed TEXT, -- Hidden from agents.
+    uncounted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at)
 );
 
@@ -1190,6 +1193,7 @@ CREATE TABLE forked (
     -- The work that asked for the fork and pays for it, as its `fork_paid` row says; NULL where this work pays. A row
     -- with a payer is no part of what this work spent.
     payer INTEGER REFERENCES works (number),
+    uncounted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at)
 );
 
@@ -1208,6 +1212,7 @@ CREATE TABLE fork_paid (
     cache_written_tokens INTEGER,
     cached_tokens INTEGER NOT NULL,
     output_tokens INTEGER NOT NULL,
+    uncounted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (work, at)
 );
 

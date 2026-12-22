@@ -41,8 +41,12 @@ function merged(work: number, at: number): ChartPage['works'][number] {
       programs: ['codex'],
       compactions: work - 1,
     },
-    charges: [[at, 1200000, 9, work - 1, 1, 0, 4]],
-    agents: [[at, 'codex', 21, 9, 6, work - 1, null, true]],
+    charges: [[at, 1200000, 9, work - 1, 1, 0, 4, 0]],
+    // The second round's tokens are not all counted: it gives no share read from the cache.
+    agents: [
+      [at, 'codex', 21, 9, 6, work - 1, null, true, true],
+      [at, 'codex', 0, 1000, 6, 0, null, true, false],
+    ],
     issues: [[at, 1, 1, 'E1', 1200000, null, ['missing']]],
     checks: [[at, false, [], null]],
     running: [[at - 4000, at]],
@@ -65,7 +69,7 @@ it('keeps the System time and work guides independent across reports', async () 
   data.works[1].running = [[cursor - 120000, cursor + 300000]];
   data.works[2].running = [[cursor + 60000, cursor + 210000]];
   // An additional charge in the last hour is independent of when a work merged.
-  data.works[0].charges.push([until - 1, 200, 3, 0, 0, 0, 2]);
+  data.works[0].charges.push([until - 1, 200, 3, 0, 0, 0, 2, 1]);
   const base = (await FIXTURES.loadItems()).items[0];
   const items = [
     [19, 3],
@@ -118,6 +122,8 @@ it('keeps the System time and work guides independent across reports', async () 
     expect(at('ci-plot').querySelectorAll('path.curve')).toHaveLength(3);
     expect(chart.querySelectorAll('.chart-guide[data-group="work"]')).toHaveLength(3);
     expect(at('merge-plot').innerHTML).not.toContain('NaN');
+    // The axis of the cache hit starts just below the 70% of the counted rounds.
+    expect(at('usage-trends').textContent).toContain('65%');
     const curves = at('merge-plot').querySelectorAll('path.curve');
     expect(curves).toHaveLength(5);
     for (const curve of curves) expect(curve.getAttribute('d')).toMatch(/^M[^M]*L/);
@@ -173,6 +179,10 @@ it('keeps the System time and work guides independent across reports', async () 
     expect(at('until').getAttribute('datetime')).toBe(new Date(until).toISOString());
     expect(at('from').getAttribute('datetime')).toBe(new Date(from).toISOString());
     expect(at('work-detail').textContent).toContain('W1');
+    // W1 has a charge whose tokens are not all counted: the peak of the input tokens is at least what it says.
+    at('show-ledger').click();
+    at('usage').querySelectorAll('button')[1].click();
+    await expect.poll(() => at('ranks').textContent).toMatch(/Peak ≥\d/);
   } finally {
     root.unmount();
     frame.remove();

@@ -854,6 +854,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         uncached_tokens: 10,
         cached_tokens: 20,
         output_tokens: 3,
+        uncounted: true,
         ..engine::Took::NOTHING
     };
     happened(
@@ -876,6 +877,10 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         "{all}"
     );
     assert_eq!(usd(&all["pinged"]), 0, "a fork is no ping: {all}");
+    // The fork's tokens are not all known, which each sum that holds it says.
+    for spent in [&all["spent"], &all["byWork"][0]["spent"]] {
+        assert_eq!(spent["uncounted"], json!(1), "{all}");
+    }
     assert_eq!(usd(&all["byWork"][0]["spent"]), 8_000, "{all}");
     // The span that begins after the plan ended holds the fork alone: its spend, no round, and its work listed.
     let span = [START + 30 * S];
@@ -904,6 +909,8 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         "{summary}"
     );
     assert_eq!(usd(&summary["pinged"]), 0, "{summary}");
+    assert_eq!(summary["spent"]["uncounted"], json!(1), "{summary}");
+    assert_eq!(summary["forked"]["uncounted"], json!(1), "{summary}");
     // A fork the work asks of another work's round is counted in what it spent, and not in the other's.
     let other = planned(&mut driver, START + 700 * S, 10 * S, 2_000);
     let run = driver.work(other).unwrap().work.records.rounds[0].run;
@@ -917,6 +924,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
             round: 1,
             took: engine::Took {
                 usd_micros: 5_000,
+                uncounted: true,
                 ..engine::Took::NOTHING
             },
         },
@@ -924,6 +932,7 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
     let now = work::Time(START + 900 * S);
     let all = serde_json::to_value(web::system::System::of(&driver, now, &[]).unwrap()).unwrap();
     assert_eq!(usd(&all["spent"]), 15_000, "{all}");
+    assert_eq!(all["spent"]["uncounted"], json!(2), "{all}");
     let by_work: Vec<u64> = (all["byWork"].as_array().unwrap().iter())
         .map(|row| usd(&row["spent"]))
         .collect();
@@ -938,7 +947,96 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
             (spent, forked),
             "{summary}"
         );
+        // The fork it pays for has tokens not all counted, as its own has: the work whose round was forked has none.
+        // The page leaves the count out where there is none.
+        let uncounted = if forked > 0 { json!(2) } else { Value::Null };
+        assert_eq!(summary["spent"]["uncounted"], uncounted, "{summary}");
     }
+}
+
+// What the charts are given of each charge and each agent's round: whether its tokens are all counted. A plan that is,
+// its build that fails with some not known, and a fork with some not known. Fails where the engine's page leaves the
+// mark out of either list. Milliseconds.
+#[tokio::test(start_paused = true)]
+async fn the_charts_are_given_which_tokens_are_not_all_counted() {
+    const S: u64 = 1000;
+    let at = START - 3600 * S;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let flow = flow::compile(
+        &flow::read(&crate::routes::trial_dir().join("flow")).unwrap(),
+        &crate::routes::trial_has(&flow::Source::default()),
+    )
+    .unwrap();
+    let policy = driver::Policy {
+        samples: 2,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        new_session_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some(opus().model)),
+        changed: None,
+        warm: Default::default(),
+    };
+    let store = crate::routes::with_account_in_use(Store::open(&path).unwrap(), "claude");
+    let (mut driver, _) = driver::Driver::open(
+        Box::new(store),
+        vec![flow, repo_flows::home(), repo_flows::deliver()],
+        crate::routes::project_slots(10),
+        Some(policy),
+        work::Time(at),
+        driver::Launch::new("test", &["claude"]),
+    )
+    .unwrap();
+    let work = planned(&mut driver, at, 10 * S, 1_000);
+    let run = driver.work(work).unwrap().work.records.rounds[0].run;
+    let took = engine::Took {
+        usd_micros: 7_000,
+        uncached_tokens: 10,
+        uncounted: true,
+        ..engine::Took::NOTHING
+    };
+    let build = engine::Event::Failed {
+        run: round_of(&driver, work),
+        why: "It failed.".to_string(),
+        failure: decide::run::Failure::Other,
+        resets: None,
+        hindrance: None,
+        outside: Vec::new(),
+        spent: engine::Spent {
+            took,
+            ..engine::Spent::NOTHING
+        },
+        stopped_after_ms: None,
+    };
+    happened(&mut driver, at + 30 * S, work, build);
+    happened(
+        &mut driver,
+        at + 60 * S,
+        work,
+        engine::Event::Forked {
+            payer: None,
+            run,
+            round: 1,
+            took,
+        },
+    );
+    drop(driver);
+    let running = crate::routes::running_on(Box::new(Store::open(&path).unwrap()), dir);
+    let route = format!("/api/v1/system/charts?from={at}&before={}", at + 600 * S);
+    let page = get_json(&running.router, &route).await;
+    let series = &page["works"][0];
+    let column = |list: &str, n: usize| -> Vec<Value> {
+        (series[list].as_array().unwrap().iter())
+            .map(|row| row[n].clone())
+            .collect()
+    };
+    // A charge's fifth column is its rounds, none for a fork, and its eighth the calls not all counted.
+    let mut charges: Vec<(u64, u64)> = (column("charges", 4).iter().zip(column("charges", 7)))
+        .map(|(rounds, uncounted)| (rounds.as_u64().unwrap(), uncounted.as_u64().unwrap()))
+        .collect();
+    charges.sort_unstable();
+    assert_eq!(charges, [(0, 1), (1, 0), (1, 1)], "{page}");
+    assert_eq!(column("agents", 8), [json!(true), json!(false)], "{page}");
 }
 
 // What the System view is given by project: what each work's rounds, keep-warm pings and forks of the span took, added

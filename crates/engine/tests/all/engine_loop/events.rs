@@ -498,6 +498,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     let took = Took {
         usd_micros: 400_000,
         unpriced: true,
+        uncounted: false,
         uncached_tokens: 120,
         cache_written_tokens: Some(100),
         cached_tokens: 18_100,

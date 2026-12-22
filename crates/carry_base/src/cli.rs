@@ -388,7 +388,8 @@ pub struct NoResult {
 pub struct Calls {
     /// How many.
     pub count: u32,
-    /// The first's prompt: what it read from the cache, and its whole, in tokens.
+    /// The first's prompt: what it read from the cache, and its whole, in tokens; none where there is no call or the
+    /// first did not tell its prompt.
     pub first: Option<(u64, u64)>,
     /// The latest's whole prompt.
     pub last: Option<u64>,
@@ -404,12 +405,15 @@ pub struct Calls {
 }
 
 impl Calls {
-    /// Takes a call whose prompt was sent fresh, read from the cache and written to it in these tokens.
-    fn take(&mut self, fresh: u64, read: u64, written: u64) {
+    /// Takes a call, with its prompt where it told it: one that did not is counted and adds nothing else.
+    fn take(&mut self, prompt: Option<program::Prompt>) {
+        self.count += 1;
+        let Some(program::Prompt { fresh, read, written }) = prompt else {
+            return;
+        };
         let whole = fresh + read + written;
         (self.fresh, self.read, self.written) = (self.fresh + fresh, self.read + read, self.written + written);
-        self.count += 1;
-        if self.first.is_none() {
+        if self.count == 1 {
             self.first = Some((read, whole));
         }
         if let Some(last) = self.last {
@@ -606,7 +610,7 @@ impl Stream {
         }
         for said in read.said {
             match said {
-                program::Said::Own { fresh, read, written } => self.own.take(fresh, read, written),
+                program::Said::Own(prompt) => self.own.take(prompt),
                 program::Said::Compacted => self.own.compacted_first |= self.own.count == 0,
                 program::Said::Usage(said) => {
                     let said = usage(said);
@@ -749,6 +753,7 @@ impl Stream {
             Some(took) => Some(Spent {
                 took: Took {
                     unpriced: took.took.unpriced || unreadable,
+                    uncounted: took.took.uncounted || unreadable,
                     ..took.took
                 },
                 ..took
@@ -769,6 +774,7 @@ impl Stream {
         let mut took = Took {
             usd_micros: self.cost().0,
             unpriced: self.unpriced() || unreadable,
+            uncounted: unreadable,
             ..Took::NOTHING
         };
         let mut written = 0;
@@ -781,8 +787,7 @@ impl Stream {
         let mut by_span = calls.chunk_by(|a, b| a.span == b.span).peekable();
         for (span, result) in results.iter().enumerate() {
             let calls = by_span.next_if(|calls| calls[0].span == span);
-            took.unpriced |=
-                result.uncounted || (result.since.is_none() && calls.is_none() && has_tokens(result.usage));
+            took.uncounted |= result.uncounted;
             let mut usage = result.usage;
             if result.uncounted
                 && let Some(calls) = calls
@@ -796,6 +801,7 @@ impl Stream {
             add(usage);
         }
         for calls in by_span {
+            took.uncounted |= calls.iter().any(|call| call.unreadable);
             add(call_usage(calls));
         }
         took.cache_written_tokens = Some(written);
@@ -806,15 +812,23 @@ impl Stream {
     /// says; none where it made none.
     pub fn took(&self) -> Option<Spent> {
         let calls = self.reader.calls();
-        let last = calls.last()?;
+        if calls.is_empty() {
+            return None;
+        }
+        // The session's context is the prompt of the latest call of its own agent, where that call told it.
+        let context = (calls.iter().rev())
+            .find(|call| !call.subagent)
+            .filter(|call| !call.prompt_unknown)
+            .map(|call| cost::Tokens::from(call.tokens).prompt());
         let mut spent = Spent {
             took: Took {
                 usd_micros: self.cost().0,
                 unpriced: self.unpriced(),
+                uncounted: calls.iter().any(|call| call.unreadable),
                 cache_written_tokens: Some(0),
                 ..Took::NOTHING
             },
-            context_tokens: Some(cost::Tokens::from(last.tokens).prompt()),
+            context_tokens: context,
             ..Spent::NOTHING
         };
         for call in calls {
@@ -856,8 +870,10 @@ impl Stream {
         (usd, estimated)
     }
 
-    /// Whether some of what the stream cost is not known: a call the program reported no cost of whose model the
-    /// program's earlier reports do not price ([`Stream::cost`]).
+    /// Whether some of what the stream cost is not known: a call the program reported no cost of whose tokens are not
+    /// all known or whose model the program's earlier reports do not price ([`Stream::cost`]); or a message it reported
+    /// no cost of whose tokens are not all counted, so that the calls read may not be all of them, or which told no
+    /// call and says it took tokens.
     pub fn unpriced(&self) -> bool {
         let priced = self.priced();
         let results = self.reader.results();
@@ -866,6 +882,8 @@ impl Stream {
         (priced.spans.iter().enumerate()).any(|(span, spent)| {
             let told = results.get(span).is_some_and(|result| result.since.is_some());
             !told && spent.unknown > 0
+        }) || (results.iter().enumerate()).any(|(span, result)| {
+            result.since.is_none() && (result.uncounted || (priced.span(span).calls == 0 && has_tokens(result.usage)))
         })
     }
 
@@ -924,14 +942,7 @@ impl Stream {
     pub fn what_it_took(&self) -> Spent {
         match self.last_and_earlier() {
             (Some(last), earlier) if last.unreadable.is_none() => {
-                let spent = spent_of_result(last, earlier, self.cost().0);
-                Spent {
-                    took: Took {
-                        unpriced: self.unpriced() || spent.took.unpriced,
-                        ..spent.took
-                    },
-                    ..spent
-                }
+                spent_of_result(last, earlier, self.cost().0, self.unpriced())
             }
             _ => self.spent(),
         }
@@ -962,14 +973,7 @@ impl Stream {
                 said: fields,
             }));
         }
-        let spent = spent_of_result(last, earlier, self.cost().0);
-        let spent = Spent {
-            took: Took {
-                unpriced: self.unpriced() || spent.took.unpriced,
-                ..spent.took
-            },
-            ..spent
-        };
+        let spent = spent_of_result(last, earlier, self.cost().0, self.unpriced());
         match self.reader.returned(words) {
             Ok(structured) => Ok(Read { structured, spent }),
             Err(no) => Err(Box::new(NoResult {
@@ -1045,13 +1049,14 @@ pub fn whole(program: &Arc<dyn Program>, stream: &[u8]) -> Stream {
 
 /// What a round took as its last result says, with the tokens of the messages answered before it, which its own result
 /// leaves out: the cost counts them, each result giving what it spent since the one before.
-fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64) -> Spent {
+fn spent_of_result(result: &Reported, earlier: &[Reported], usd_micros: u64, unpriced: bool) -> Spent {
     let usage = &result.usage;
     let mut spent = Spent {
         took: Took {
             usd_micros,
-            // A result that does not say the tokens it took leaves what the round took not known, not nothing.
-            unpriced: result.uncounted || earlier.iter().any(|earlier| earlier.uncounted),
+            unpriced,
+            // A result that does not say the tokens it took leaves them not all known, not nothing.
+            uncounted: result.uncounted || earlier.iter().any(|earlier| earlier.uncounted),
             uncached_tokens: usage.input + usage.written,
             cache_written_tokens: Some(usage.written),
             cached_tokens: usage.read,
@@ -1206,13 +1211,170 @@ mod tests {
         let said = format!("{gave_up} — last StructuredOutput error: {last}");
         json!({ "type": "result", "subtype": "error_max_structured_output_retries", "is_error": true, "result": null,
             "errors": [said], "total_cost_usd": 0.4, "model_usage_since_last_result": { "m": { "costUSD": 0.4 } },
-            "usage": { "input_tokens": 10, "output_tokens": 300 } })
+            "usage": { "input_tokens": 10, "output_tokens": 300, "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0 } })
         .to_string()
     }
 
     /// A stream the command line printed for a call that gave up on the return, what named the machine and the account
     /// replaced: twice the model wrote the list of asks as a string, which its schema refuses.
     const GAVE_UP: &str = include_str!("../../carry/tests/fixtures/gave-up.jsonl");
+
+    // A cache count that is no number spoils the count of what was taken, not the return the program took nor the cost
+    // it told: the return is read, the cost is kept and known, and the tokens are said not to be all known. A null, which
+    // the service's protocol allows, is no count of the cache and spoils nothing.
+    #[test]
+    fn a_result_with_a_cache_count_that_is_no_number_keeps_its_return_and_cost_and_says_the_usage_is_not_all_known() {
+        for (read_from_cache, uncounted) in [(json!("0"), true), (Value::Null, false)] {
+            let result = json!({ "type": "result", "subtype": "success", "is_error": false,
+                "model_usage_since_last_result": { "m": { "costUSD": 0.4 } },
+                "usage": { "input_tokens": 10, "output_tokens": 3,
+                    "cache_read_input_tokens": read_from_cache, "cache_creation_input_tokens": 0 },
+                "structured_output": {} });
+            let Ok(read) = read(result.to_string().as_bytes(), &program()) else {
+                panic!("the return is not read");
+            };
+            let took = read.spent.took;
+            assert_eq!(
+                (took.usd_micros, took.unpriced, took.uncounted),
+                (400_000, false, uncounted)
+            );
+        }
+    }
+
+    /// A line of a call of the model, of this id and agent, whose cache read is this.
+    fn called(id: &str, parent: Value, read_from_cache: Value, output: Option<u64>) -> String {
+        let mut usage = json!({ "input_tokens": 100, "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": read_from_cache });
+        if let Some(output) = output {
+            usage["output_tokens"] = json!(output);
+        }
+        json!({ "type": "assistant", "parent_tool_use_id": parent,
+            "message": { "id": id, "model": "claude-opus-5-5", "usage": usage } })
+        .to_string()
+    }
+
+    fn fed(lines: &[String]) -> Stream {
+        let mut stream = Stream {
+            learned: learned("claude-opus-5-5", 4.0, 0.2),
+            ..Stream::default()
+        };
+        for line in lines {
+            stream.line(line.as_bytes());
+        }
+        stream
+    }
+
+    // A round cut off is priced from its calls: a call whose cache count is no number leaves its cost and its tokens not
+    // known and tells no context, where the same call that read nothing is priced, counted and tells one. The context is
+    // that of the session's own agent's last call, not a subagent's.
+    #[test]
+    fn a_cut_off_stream_with_a_cache_count_that_is_no_number_is_not_priced_counted_or_given_a_context() {
+        for (read_from_cache, known) in [(json!(0), true), (json!("0"), false)] {
+            let stream = fed(&[called("msg_1", Value::Null, read_from_cache, Some(10))]);
+            let spent = stream.what_it_took();
+            assert_eq!(
+                (
+                    spent.took.unpriced,
+                    spent.took.uncounted,
+                    spent.context_tokens.is_some()
+                ),
+                (!known, !known, known)
+            );
+        }
+        let stream = fed(&[
+            called("msg_1", Value::Null, json!(1000), Some(10)),
+            called("msg_2", json!("toolu_1"), json!(7), Some(10)),
+        ]);
+        assert_eq!(stream.what_it_took().context_tokens, Some(1100));
+    }
+
+    // The first call's prompt is kept only where it was told: a bad count leaves it unset rather than taking the second
+    // call's, and a call with no count of what came back still tells its prompt.
+    #[test]
+    fn the_first_call_tells_its_prompt_only_where_the_program_gave_it() {
+        let start = |id: &str, read_from_cache: Value| {
+            // The reader takes a line for a partial message by how it begins.
+            let event = json!({ "type": "message_start", "message": { "id": id, "model": "claude-opus-5-5",
+                "usage": { "input_tokens": 100, "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": read_from_cache } } });
+            format!(r#"{{"type":"stream_event","parent_tool_use_id":null,"event":{event}}}"#)
+        };
+        let stream = fed(&[start("msg_1", json!("0")), start("msg_2", json!(50))]);
+        assert_eq!((stream.own.count, stream.own.first), (2, None));
+        let stream = fed(&[start("msg_1", json!(50))]);
+        assert_eq!(stream.own.first, Some((50, 150)));
+    }
+
+    // A result's bad count is taken from its calls where they make it known, and only there: each count the result does
+    // give is what they add up to, and each is counted. A result that leaves a call out, as one given up on does, is not
+    // counted, its told cost kept. One with no cost told and no call tells nothing of its cost.
+    #[test]
+    fn a_results_bad_count_is_its_calls_only_where_they_add_up_to_the_counts_it_gives() {
+        let result = |input: u64, output: u64, told: bool| {
+            let mut result = json!({ "type": "result", "subtype": "success", "is_error": false,
+                "usage": { "input_tokens": input, "output_tokens": output, "cache_read_input_tokens": "1000",
+                    "cache_creation_input_tokens": 0 }, "structured_output": {} });
+            if told {
+                result["model_usage_since_last_result"] = json!({ "m": { "costUSD": 0.4 } });
+            }
+            result.to_string()
+        };
+        let took = |lines: &[String]| fed(lines).what_it_took().took;
+        let call = called("msg_1", Value::Null, json!(1000), Some(10));
+        let known = took(&[call.clone(), result(100, 10, true)]);
+        assert_eq!(
+            (known.unpriced, known.uncounted, known.cached_tokens),
+            (false, false, 1000)
+        );
+        let none_given = json!({ "type": "result", "subtype": "success", "is_error": false,
+            "model_usage_since_last_result": { "m": { "costUSD": 0.4 } },
+            "usage": { "input_tokens": "100", "output_tokens": "10", "cache_read_input_tokens": "1000",
+                "cache_creation_input_tokens": "0" }, "structured_output": {} })
+        .to_string();
+        // The call's end, which gives what came back.
+        let end = r#"{"type":"stream_event","parent_tool_use_id":null,"api_message_id":"msg_1","event":{"type":"message_delta","usage":{"output_tokens":10}}}"#;
+        for left in [
+            vec![call.clone(), result(50, 10, true)],
+            // The calls add up to what the result gives, and one of them, a subagent's, is not counted.
+            vec![
+                call.clone(),
+                called("msg_2", json!("toolu_1"), json!(1), Some(1)),
+                result(200, 11, true),
+            ],
+            // A line that cannot be read may have held a call.
+            vec![call.clone(), "not json".to_string(), result(100, 10, true)],
+            // No count the result gives is there to compare the calls with.
+            vec![call.clone(), end.to_string(), none_given],
+        ] {
+            let took = took(&left);
+            assert!(took.uncounted, "{left:?}");
+            assert_eq!(took.usd_micros, 400_000, "{left:?}");
+        }
+        // A bad count of what came back needs each call to have ended.
+        let no_output = json!({ "type": "result", "subtype": "success", "is_error": false,
+            "model_usage_since_last_result": { "m": { "costUSD": 0.4 } },
+            "usage": { "input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 0 },
+            "structured_output": {} })
+        .to_string();
+        assert!(took(&[call, no_output]).uncounted);
+        assert!(took(&[result(100, 10, false)]).unpriced);
+        // The real stream of a round given up on, whose result counts its first call alone.
+        let lines: Vec<String> = (GAVE_UP.lines())
+            .map(|line| {
+                let mut line: Value = serde_json::from_str(line).expect("JSON");
+                if line["type"] == "result" {
+                    line["usage"]["cache_read_input_tokens"] = json!("27199");
+                }
+                line.to_string()
+            })
+            .collect();
+        let gave_up = fed(&lines).what_it_took().took;
+        assert_eq!(
+            (gave_up.unpriced, gave_up.uncounted, gave_up.usd_micros),
+            (false, true, 2108)
+        );
+    }
 
     #[test]
     fn the_stream_reads_to_its_return_and_what_it_took() {
@@ -1223,6 +1385,7 @@ mod tests {
                 took: Took {
                     usd_micros: 2614,
                     unpriced: false,
+                    uncounted: false,
                     uncached_tokens: 9094,
                     cache_written_tokens: Some(9090),
                     cached_tokens: 63348,
@@ -1496,7 +1659,8 @@ mod tests {
         let init = json!({ "type": "system", "subtype": "init", "session_id": "s" }).to_string();
         let ended = json!({ "type": "result", "subtype": "success", "is_error": false, "result": "My review.",
             "total_cost_usd": 0.4, "model_usage_since_last_result": { "m": { "costUSD": 0.4 } },
-            "usage": { "input_tokens": 10, "output_tokens": 300 } })
+            "usage": { "input_tokens": 10, "output_tokens": 300, "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0 } })
         .to_string();
         let mut lines = vec![init];
         for id in ["so-1", "so-2", "so-3"] {
@@ -1843,6 +2007,7 @@ mod tests {
                 took: Took {
                     usd_micros: 30_000,
                     unpriced: false,
+                    uncounted: false,
                     uncached_tokens: (2 + 100) + (4 + 10),
                     cache_written_tokens: Some(100 + 10),
                     cached_tokens: 50 + 200,
@@ -1954,6 +2119,24 @@ mod tests {
         }
     }
 
+    // A fork's tokens are not all known where a result of its stream says so, or where a call after its last result is
+    // not counted; a stream of whole counts says they are. Fails where a fork drops either mark.
+    #[test]
+    fn a_fork_says_its_tokens_are_not_all_known_where_a_result_or_a_later_call_is_not_counted() {
+        let result = |read_from_cache: Value| {
+            json!({ "type": "result", "subtype": "success", "is_error": false,
+                "model_usage_since_last_result": { "m": { "costUSD": 0.4 } },
+                "usage": { "input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": read_from_cache,
+                    "cache_creation_input_tokens": 0 } })
+            .to_string()
+        };
+        let uncounted = |lines: &[String]| fed(lines).fork_took().expect("spend").uncounted;
+        let later = |read_from_cache| called("msg_2", Value::Null, read_from_cache, Some(10));
+        assert!(!uncounted(&[result(json!(1000)), later(json!(1000))]));
+        assert!(uncounted(&[result(json!("1000"))]));
+        assert!(uncounted(&[result(json!(1000)), later(json!("1000"))]));
+    }
+
     #[test]
     fn a_fork_with_reported_tokens_but_no_price_marks_its_cost_unknown() {
         let opening = r#"{"type":"result","model_usage_since_last_result":{"test-model":{"costUSD":0.03}},"usage":{"input_tokens":4,"output_tokens":2}}"#;
@@ -1970,7 +2153,9 @@ mod tests {
         assert!(took.unpriced, "only the opening has an attributable cost");
 
         let mut stream = Stream::default();
-        stream.line(br#"{"type":"result","usage":{"input_tokens":0,"output_tokens":0}}"#);
+        stream.line(
+            br#"{"type":"result","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}"#,
+        );
         let took = stream.fork_took().expect("zero usage was reported");
         assert_eq!((took.usd_micros, took.unpriced), (0, false));
     }
@@ -2276,19 +2461,26 @@ mod tests {
         assert!(torn.spent().took.unpriced);
     }
 
-    // A result that does not give the tokens sent and returned is a result of a round whose tokens are not known, and
-    // its cost is said so, though it gives a cost. Fails where its tokens are read as zero.
+    // A result that does not give the tokens that came back takes them from its calls, each of which ended: they are
+    // counted, not read as zero. With no call to take them from, the tokens are said not to be all known, and the cost
+    // the result tells stays known. Fails where the count is read as zero, or a told cost is dropped with it.
     #[test]
-    fn a_result_that_gives_no_count_of_tokens_says_the_cost_is_not_known() {
+    fn a_result_that_gives_no_count_of_what_came_back_takes_it_from_its_calls() {
         let mut lines = real_message();
         let at = result_at(&lines);
         let mut result: Value = serde_json::from_str(&lines[at]).expect("JSON");
         result["usage"].as_object_mut().expect("usage").remove("output_tokens");
         lines[at] = result.to_string();
         let got = read(lines.join("\n").as_bytes(), &program()).expect("it reads");
-        assert!(got.spent.took.unpriced);
         let whole = read(real_message().join("\n").as_bytes(), &program()).expect("it reads");
-        assert!(!whole.spent.took.unpriced);
+        assert_eq!(got.spent.took, whole.spent.took);
+        assert!(!got.spent.took.uncounted && !got.spent.took.unpriced);
+        let alone = read(lines[at].as_bytes(), &program()).expect("it reads");
+        let took = alone.spent.took;
+        assert_eq!(
+            (took.uncounted, took.unpriced, took.usd_micros),
+            (true, false, whole.spent.took.usd_micros)
+        );
     }
 
     // A stream cut off before its result prices each call by the tokens its `message_delta` says it wrote: the messages the

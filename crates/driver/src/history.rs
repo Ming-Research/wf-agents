@@ -931,12 +931,15 @@ pub struct Finished {
 }
 
 /// What calls took in all, in the terms the pages give it: the cost, how many of the calls had a cost not all known,
-/// the tokens sent fresh, written to the cache, sent and not told apart, read from the cache, and that came back, and how
+/// how many had tokens not all known, the tokens sent fresh, written to the cache, sent and not told apart, read from the cache, and that came back, and how
 /// many calls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TookInAll {
     pub usd_micros: u64,
     pub unpriced: usize,
+    /// Of the calls, how many had some count of their tokens not known: each count here is then at least what was
+    /// taken.
+    pub uncounted: usize,
     pub fresh_tokens: u64,
     pub cache_written_tokens: u64,
     pub unsplit_tokens: u64,
@@ -965,6 +968,7 @@ impl TookInAll {
         Ok(TookInAll {
             usd_micros: took.usd_micros,
             unpriced: usize::from(took.unpriced),
+            uncounted: usize::from(took.uncounted),
             fresh_tokens,
             cache_written_tokens,
             unsplit_tokens,
@@ -979,6 +983,7 @@ impl TookInAll {
         TookInAll {
             usd_micros: self.usd_micros + other.usd_micros,
             unpriced: self.unpriced + other.unpriced,
+            uncounted: self.uncounted + other.uncounted,
             fresh_tokens: self.fresh_tokens + other.fresh_tokens,
             cache_written_tokens: self.cache_written_tokens + other.cache_written_tokens,
             unsplit_tokens: self.unsplit_tokens + other.unsplit_tokens,
@@ -2086,7 +2091,9 @@ impl Tally {
             let at = contexts.writers.partition_point(|&(was, ..)| was <= ended);
             contexts.writers.insert(at, (ended, began, run, number));
         }
-        if spent.is_some_and(|s| s.took.unpriced || s.took.cached_tokens + s.took.uncached_tokens > 0) {
+        if spent
+            .is_some_and(|s| s.took.unpriced || s.took.uncounted || s.took.cached_tokens + s.took.uncached_tokens > 0)
+        {
             let at = contexts.callers.partition_point(|&(was, ..)| was <= ended);
             contexts.callers.insert(at, (ended, run, number));
         }
@@ -3469,6 +3476,24 @@ pub(crate) mod tests {
         }
         all.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
         all
+    }
+
+    // A call whose tokens are not all known is counted as such in what calls took in all, apart from one whose cost is
+    // not known, and its told cost stays in the work's cost history.
+    #[test]
+    fn tokens_not_all_known_are_counted_apart_from_a_cost_not_known() {
+        let took = Took {
+            usd_micros: 5,
+            uncounted: true,
+            ..Took::NOTHING
+        };
+        let one = TookInAll::of(&took).expect("it says nothing that breaks the split");
+        let two = one.with(one);
+        assert_eq!((two.usd_micros, two.unpriced, two.uncounted), (10, 0, 2));
+        let mut tally = Tally::default();
+        keep_spend(&mut tally.spends, Some(work::Time(DAY_MS)), &took);
+        let lately = tally.lately(work::Time(DAY_MS), work::Time(0), Some(HISTORY_SAMPLES));
+        assert_eq!((lately.usd_micros, lately.unpriced), (5, false));
     }
 
     // What a work spent over the last 24 hours is read from the spends of those hours alone, and judged by the line of
@@ -4996,6 +5021,10 @@ pub(crate) mod tests {
             report(0, 0, 16),
             work::Took {
                 unpriced: true,
+                ..report(64, 0, 16)
+            },
+            work::Took {
+                uncounted: true,
                 ..report(64, 0, 16)
             },
             work::Took {

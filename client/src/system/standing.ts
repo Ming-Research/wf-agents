@@ -191,6 +191,8 @@ export function summed(list: { spent: Spent | null }[]): Spent {
     // What was spent is more than `usdMicros` says, by an amount not known, wherever any of what is summed says so.
     // default: nothing summed yet has no unpriced spend.
     if (spent.unpriced) sum.unpriced = (sum.unpriced ?? 0) + spent.unpriced;
+    // default: nothing summed yet has no tokens not all known.
+    if (spent.uncounted) sum.uncounted = (sum.uncounted ?? 0) + spent.uncounted;
   }
   return sum;
 }

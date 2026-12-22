@@ -333,9 +333,22 @@ pub struct Call {
     /// How many results the stream held when the call began: the call is spent in the span the result of this number
     /// ends, counting from none, and a call after the last result belongs to none.
     pub span: usize,
-    /// Whether the line that gave the call's tokens did not say its input and output tokens: what `tokens` holds is
-    /// then not what the call took, and what the call cost at its model's price is not known.
+    /// Whether the line that gave the call's tokens did not give each of its counts, or a subagent made the call,
+    /// whose lines do not count what came back: what `tokens` holds is then not what the call took, and what the call
+    /// cost at its model's price is not known.
     pub unreadable: bool,
+    /// Whether the counts of the call's prompt were not given: `tokens` then does not say how long the prompt was.
+    pub prompt_unknown: bool,
+    /// Whether a subagent made the call: its prompt is not the context of the session.
+    pub subagent: bool,
+}
+
+/// The prompt of a call to the model, in tokens: what was sent fresh, read from the cache and written to it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Prompt {
+    pub fresh: u64,
+    pub read: u64,
+    pub written: u64,
 }
 
 /// What a result the program printed reports.
@@ -349,8 +362,8 @@ pub struct Reported {
     pub usage: Usage,
     /// Why it cannot be read as a result where it cannot.
     pub unreadable: Option<String>,
-    /// Whether its usage does not say the tokens sent and the tokens that came back: `usage` then holds none of what
-    /// the calls it answered took.
+    /// Whether some count of what the calls it answered took is not known: `usage` then holds at least what they took
+    /// as far as it is known.
     pub uncounted: bool,
 }
 
@@ -424,9 +437,9 @@ pub enum UsageSaid {
 /// What one line of the stream said that the carrier tells as it comes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
-    /// A call of the session's own agent began, whose prompt was sent fresh, read from the cache and written to it in
-    /// these tokens: a subagent's is not the session's, and is not said.
-    Own { fresh: u64, read: u64, written: u64 },
+    /// A call of the session's own agent began, with its prompt where the program gave each of its counts: a
+    /// subagent's is not the session's, and is not said.
+    Own(Option<Prompt>),
     /// The usage of the account the program runs under.
     Usage(UsageSaid),
     /// The program compacted the session of the session's own agent: what the calls after it go on in is a summary,

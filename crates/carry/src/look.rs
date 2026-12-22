@@ -624,8 +624,8 @@ mod tests {
     /// What the agents' program answers to the short request: the week's window as it is told, and a result.
     const ANSWERED: &str = r#"{"type":"system","subtype":"init","claude_code_version":"2.1.323"}
 {"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"seven_day":{"utilization":0.04,"resetsAt":1795399200,"status":"allowed"}}}}
-{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-haiku-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":12,"output_tokens":2}}}
-{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0.0001,"usage":{"input_tokens":12,"output_tokens":2}}"#;
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-haiku-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":2}}}
+{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0.0001,"usage":{"input_tokens":12,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":2}}"#;
 
     /// The settings of the sample whose agents' program is this command, a data directory in `dir` that holds a copy of the
     /// program's settings, and the tokens of an account `work`.

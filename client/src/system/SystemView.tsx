@@ -21,7 +21,6 @@ import { NowLine } from '../works/marks';
 import { useChanges, useEngine, useGoings, useItems, useReading, useSource } from '../works/source';
 import { waitingCount } from '../works/waiting';
 import {
-  allTokens,
   andMoreWords,
   atMostWords,
   CANCELLED_WHY,
@@ -38,6 +37,7 @@ import {
   lineWords,
   moreWords,
   NONE_WORD,
+  NOT_KNOWN,
   NOW_WORDS,
   outageWords,
   OUTSIDE_WORDS,
@@ -56,6 +56,7 @@ import {
   STANDING_WORDS,
   takingMoreWords,
   tokens,
+  totalTokens,
   tokensWords,
   waitCounted,
   waitedCountWords,
@@ -997,9 +998,9 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
         <Tile value={costWords(s.spent)} label={SPENT_WORDS.cost} />
         <Tile value={s.spent.rounds} label={SPENT_WORDS.rounds} />
         <Tile value={duration(s.spent.workingMs)} label={SPENT_WORDS.underWay} title={SPENT_WORDS.underWayTitle} />
-        <Tile value={tokens(allTokens(s.spent))} label={SPENT_WORDS.tokens} more={tokensWords(s.spent)} />
+        <Tile value={totalTokens(s.spent)} label={SPENT_WORDS.tokens} more={tokensWords(s.spent)} />
         <Tile
-          value={share === null ? NONE_WORD : percent(share)}
+          value={s.spent.uncounted ? NOT_KNOWN : share === null ? NONE_WORD : percent(share)}
           label={SPENT_WORDS.cache}
           title={SPENT_WORDS.cacheTitle}
         />
@@ -1097,7 +1098,7 @@ function SpentPart({ s, items }: { s: System; items: Map<number, Item> }) {
                 <td className={m.on.kind === 'model' ? 'mono' : undefined}>{ranOnWords(m.on)}</td>
                 <td className="num">{m.spent.rounds}</td>
                 <td className="num" title={tokensWords(m.spent)}>
-                  {tokens(allTokens(m.spent))}
+                  {totalTokens(m.spent)}
                 </td>
                 <td className="num">{dollars(m.spent.usdMicros)}</td>
                 <td className="num system-comparison">

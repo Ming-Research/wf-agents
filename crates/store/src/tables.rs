@@ -33,7 +33,7 @@ use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
 /// them: every table that keeps what a call took has these, so that a kind of token is added to them in one place.
 macro_rules! took_columns {
     () => {
-        "usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, unpriced"
+        "usd_micros, uncached_tokens, cache_written_tokens, cached_tokens, output_tokens, unpriced, uncounted"
     };
 }
 
@@ -1060,8 +1060,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         |row| {
             let spent = Spent {
                 took: took_at(row, 2)?,
-                context_tokens: row.get(8)?,
-                compactions: row.get(9)?,
+                context_tokens: row.get(9)?,
+                compactions: row.get(10)?,
             };
             Ok(((RunId(row.get(0)?), row.get(1)?), spent))
         },
@@ -1223,10 +1223,10 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 session: row.get(2)?,
                 spent: Spent {
                     took: took_at(row, 3)?,
-                    context_tokens: row.get(9)?,
-                    compactions: row.get(10)?,
+                    context_tokens: row.get(10)?,
+                    compactions: row.get(11)?,
                 },
-                failed: row.get(11)?,
+                failed: row.get(12)?,
             })
         },
     )?
@@ -1316,10 +1316,10 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                     run: RunId(row.get(1)?),
                     round: row.get(2)?,
                     took: took_at(row, 3)?,
-                    payer: row.get(10)?,
+                    payer: row.get(11)?,
                     reading: None,
                 },
-                row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<String>>(10)?,
             ))
         },
     )? {
@@ -2493,7 +2493,7 @@ pub(crate) fn save(
             concat!(
                 "INSERT INTO spent (work, run, round, ",
                 took_columns!(),
-                ", context_tokens, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                ", context_tokens, compactions) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &run.0, &round]
@@ -2592,7 +2592,7 @@ pub(crate) fn save(
                 "INSERT INTO pinged (work, at, line, session, ",
                 took_columns!(),
                 ", context_tokens, compactions, failed) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &p.at.0, &p.line, &p.session]
@@ -2628,7 +2628,7 @@ pub(crate) fn save(
             concat!(
                 "INSERT INTO forked (work, at, run, round, ",
                 took_columns!(),
-                ", reading, payer) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+                ", reading, payer) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &f.at.0, &f.run.0, &f.round]
@@ -2644,7 +2644,7 @@ pub(crate) fn save(
             concat!(
                 "INSERT INTO fork_paid (work, at, forked_work, run, round, ",
                 took_columns!(),
-                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &p.at.0, &p.of, &p.run.0, &p.round]
@@ -3006,7 +3006,7 @@ fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(),
     Ok(())
 }
 
-/// The [`Took`] in the six columns of a row from this one on ([`took_columns`]).
+/// The [`Took`] in the seven columns of a row from this one on ([`took_columns`]).
 fn took_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Took> {
     Ok(Took {
         usd_micros: row.get(first)?,
@@ -3015,11 +3015,12 @@ fn took_at(row: &Row<'_>, first: usize) -> rusqlite::Result<Took> {
         cached_tokens: row.get(first + 3)?,
         output_tokens: row.get(first + 4)?,
         unpriced: row.get(first + 5)?,
+        uncounted: row.get(first + 6)?,
     })
 }
 
-/// What a [`Took`] gives for the six columns of [`took_columns`], in their order.
-fn took_params(took: &Took) -> [&dyn ToSql; 6] {
+/// What a [`Took`] gives for the seven columns of [`took_columns`], in their order.
+fn took_params(took: &Took) -> [&dyn ToSql; 7] {
     [
         &took.usd_micros,
         &took.uncached_tokens,
@@ -3027,6 +3028,7 @@ fn took_params(took: &Took) -> [&dyn ToSql; 6] {
         &took.cached_tokens,
         &took.output_tokens,
         &took.unpriced,
+        &took.uncounted,
     ]
 }
 

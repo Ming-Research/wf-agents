@@ -381,7 +381,7 @@ impl Reports {
         let (Some(written), Some(output)) = (took.cache_written_tokens, shape.output) else {
             return;
         };
-        if took.usd_micros == 0 || took.unpriced {
+        if took.usd_micros == 0 || took.unpriced || took.uncounted {
             return;
         }
         let cost = took.usd_micros as f64;
@@ -677,6 +677,14 @@ pub(crate) mod tests {
             ..spent(p, 3, 60, 400_000, 25)
         };
         assert_eq!(of(&[unpriced, round]), None, "a ping whose cost was not all known");
+        let uncounted = Spent {
+            took: Took {
+                uncounted: true,
+                ..spent(p, 3, 60, 400_000, 25).took
+            },
+            ..spent(p, 3, 60, 400_000, 25)
+        };
+        assert_eq!(of(&[uncounted, round]), None, "a ping whose tokens were not all known");
         let old = Spent {
             took: Took {
                 cache_written_tokens: None,

@@ -16,6 +16,7 @@ fn spent(usd_micros: u64, minutes: u64) -> Spent {
     Spent {
         usd_micros,
         unpriced: 0,
+        uncounted: 0,
         input_tokens: 100,
         cache_written_tokens: 0,
         unsplit_tokens: 0,

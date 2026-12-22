@@ -322,9 +322,10 @@ fn a_fork_that_says_no_count_of_the_tokens_written_to_the_cache_reads_back_as_sa
     let mut d = Driver::new();
     history(&mut d);
     let run = d.work.records.rounds[0].run;
-    let took = |cache_written_tokens| Took {
+    let took = |cache_written_tokens: Option<u64>| Took {
         usd_micros: 7,
         unpriced: true,
+        uncounted: cache_written_tokens.is_some(),
         uncached_tokens: 3,
         cache_written_tokens,
         cached_tokens: 5,
@@ -387,12 +388,24 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         round: 1,
         took: took(250_000),
     });
+    // A fork the work pays for reads back with its mark of tokens not all counted.
+    d.on(Event::ForkPaid {
+        of: number.0,
+        run,
+        round: 1,
+        took: Took {
+            uncounted: true,
+            ..took(100_000)
+        },
+    });
     store
         .save(number, &d.work)
         .expect("the work is saved with a second fork");
     assert_eq!(d.work.forked.len(), 2);
     let loaded = db.open().load(number).expect("the work loads");
     assert_eq!(loaded.forked, d.work.forked);
+    assert_eq!(loaded.paid, d.work.paid);
+    assert!(loaded.paid[0].took.uncounted);
     assert_eq!(
         (loaded.forked[0].took.usd_micros, loaded.forked[1].took.usd_micros),
         (400_000, 250_000)

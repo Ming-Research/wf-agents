@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use decide::{BlockId, RunId};
 use program::{
-    Begin, Begun, Call, CheckStart, Done, Ending, Failure, Fields, Line, Naming, NoReturn, PriceShape, Reader,
+    Begin, Begun, Call, CheckStart, Done, Ending, Failure, Fields, Line, Naming, NoReturn, PriceShape, Prompt, Reader,
     Reported, RoundStart, Said, Shown, Start, Tokens, Usage,
 };
 use serde_json::{Value, json};
@@ -410,17 +410,19 @@ impl Reader for Read {
                 output: count("output"),
                 ..Tokens::default()
             };
-            said.push(Said::Own {
+            said.push(Said::Own(Some(Prompt {
                 fresh: tokens.input,
                 read: tokens.read,
                 written: tokens.written_long,
-            });
+            })));
             calls_from = Some(self.calls.len());
             self.calls.push(Call {
                 model: call["model"].as_str().unwrap_or_default().to_string(),
                 tokens,
                 span: self.results.len(),
                 unreadable: false,
+                prompt_unknown: false,
+                subagent: false,
             });
         }
         let result = value
@@ -921,6 +923,11 @@ async fn a_fork_is_priced_at_the_settings_prices_and_one_its_stream_says_will_no
         unreadable.why
     );
     assert_eq!(cost(&unreadable), Some((0, true)), "what its calls cost is not known");
+    assert_eq!(
+        unreadable.took.map(|took| took.uncounted),
+        Some(true),
+        "nor what tokens they took"
+    );
 }
 
 /// What the program was given at its start of this number, the first being one.

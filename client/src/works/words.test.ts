@@ -48,6 +48,7 @@ import {
   stoppedAt,
   tokens,
   toolFileUnreadable,
+  spentWords,
   tokensWords,
   unreadCount,
   waitCount,
@@ -850,6 +851,30 @@ describe('what was taken, in words', () => {
     expect(tokensWords(unsplit)).toBe(
       '400 in, 20k written to the cache, 6.0k in or written to the cache, not told apart, 14k from the cache, 1.5k out',
     );
+  });
+
+  // A count of tokens that is not all known is at least what it says, and no share is worked out from it; the cost,
+  // where it is known, is said as it is.
+  it('says tokens not all counted as at least so many, apart from a cost not known', () => {
+    const took = {
+      usdMicros: 420_000,
+      unpriced: 0,
+      uncounted: 1,
+      inputTokens: 400,
+      cacheWrittenTokens: 0,
+      unsplitTokens: 0,
+      cachedTokens: 1_100,
+      outputTokens: 500,
+      workingMs: 0,
+      rounds: 1,
+    };
+    expect(spentWords(took)).toBe('$0.42 · at least 2.0k tokens');
+    expect(tokensWords(took)).toBe(
+      'at least 400 in, at least 0 written to the cache, at least 1.1k from the cache, at least 500 out',
+    );
+    const keys = spentKeys(took);
+    expect(keys).toContainEqual(['input_tokens', 'at least 400']);
+    expect(keys.at(-1)?.[1]).toBe('not known');
   });
 });
 
