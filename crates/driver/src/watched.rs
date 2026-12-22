@@ -497,11 +497,11 @@ impl OfWork {
         let records = &held.work.records;
         let end = match held.standing {
             Standing::Ended(end) => Some(end),
-            Standing::Going | Standing::AtFault => None,
+            Standing::Going | Standing::AtFault(_) => None,
         };
         let pause = (decide::pause(records).filter(|pause| pause.batch.is_none())).map(|pause| (pause.by, pause.at));
         let stuck = match held.standing {
-            Standing::AtFault => Some(true),
+            Standing::AtFault(_) => Some(true),
             Standing::Ended(_) => None,
             // Stalled as the planner's lines read it: a stalled work that its own pause holds is its pauser's to let
             // on, and one that waits on the owner is the owner's.
@@ -2193,7 +2193,7 @@ pub(crate) fn current_state(held: &Held, room: decide::Room) -> Option<(bool, Ve
     let decision = match held.standing {
         Standing::Ended(end) => decide::Decision::Ended(end),
         Standing::Going if held.on.installed() => decide::decide_in(&held.flow.flow, records, room),
-        Standing::Going | Standing::AtFault => return None,
+        Standing::Going | Standing::AtFault(_) => return None,
     };
     if matches!(decision, decide::Decision::Fault(_)) {
         return None;

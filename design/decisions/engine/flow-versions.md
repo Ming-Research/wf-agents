@@ -17,7 +17,7 @@ A work that ended stays on its version and is decided, let go of and drawn by it
 - replaced: Reading every work by the flow installed was on main; the owner changed it, because a work that ended was then read by a flow it never ran on, and a cell added after its last would make a merged work go on (principle the-past-as-it-ran).
 
 ### decision a-round-is-read-on-the-line-of-the-version-it-began-on
-A round's line is its cell's on the version the work was on as the round began, read as it begins and kept in the tally, not stored; a round whose cell its version lacks holds its work at fault.
+The tally reads a round's line from its cell in the saved version, and at startup the engine reports a missing cell in an observation, holding unfinished work at fault and keeping recorded endings.
 - rejected: an agent proposed storing the line in each round's record; the owner rejected it, because it stores what the records and the outline give (principle state-from-records), needs a migration, leaves old rounds read as before, and is a second source beside the usage page's reading.
 
 ### decision a-work-keeps-what-its-time-went-to

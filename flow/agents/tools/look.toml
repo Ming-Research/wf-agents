@@ -162,7 +162,7 @@ not_own = "Its talk and the remarks on its questions are not given: it is of ano
 # A work held back by its item's hold or by the running scope says `{cell}` where it stands.
 # A wait says `{cell}` and `{what}`, the things it waits for, each one of the `waited_` texts, joined by `also`.
 now = "Now: {now}."
-now_fault = "its records are not those of a work: {words}"
+now_fault = "it cannot go on: {words}"
 now_broken = "not known, as the engine could not work it out: {words}"
 now_completed = "completed without changes at {at}"
 now_merged = "merged by the engine at {at}"

@@ -547,8 +547,8 @@ mod tests {
         }
         assert_eq!(whose(works(&held.turned, &waiting)), Some(vec![WorkNumber(1)]));
         let kept = held.work.clone();
-        held.hold_at_fault(kept, None);
-        assert_eq!(held.standing, Standing::AtFault);
+        held.hold_at_fault(kept, None, Time(2000), None);
+        assert!(matches!(held.standing, Standing::AtFault(Some(_))));
         assert_eq!(held.turned.now(), None);
         assert_eq!(whose(works(&held.turned, &waiting)), Some(vec![WorkNumber(2)]));
     }

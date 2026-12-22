@@ -161,7 +161,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         level: item.level,
         project: item.project,
         tags: Vec::new(),
-        record: 1 + changes,
+        record: Some(1 + changes),
         dependencies: web::works::Dependencies {
             on: Vec::new(),
             by: Vec::new(),
@@ -194,6 +194,7 @@ pub(super) fn work(runs: u64, sessions: u64, changes: u64, questions: u64, open:
         cells: Vec::new(),
         blocks: Vec::new(),
         steps,
+        history_failed: None,
         earlier: None,
         questions,
         speaking: Vec::new(),

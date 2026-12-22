@@ -630,7 +630,7 @@ fn an_unreadable_work_cannot_confirm_a_recognized_wait() {
     let plain = Arc::new(plain());
     let on = crate::On::installed_flow(&plain);
     let sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
-    let decision = decide::Decision::Fault(decide::RecordFault::WithoutEnd);
+    let decision = decide::Decision::Fault(decide::RecordFault::PlaceTwice(Seq(1)));
     let status = check::status(
         &sample,
         &decision,
@@ -640,6 +640,43 @@ fn an_unreadable_work_cannot_confirm_a_recognized_wait() {
         "#1/pause/1",
     );
     assert!(matches!(status, OwnerWaitStatus::Undetermined(UncheckedWait::NoState)));
+}
+
+#[test]
+fn a_driver_hold_cannot_confirm_a_recognized_wait() {
+    let plain = Arc::new(plain());
+    let on = crate::On::installed_flow(&plain);
+    let mut sample = held(&(plain, on), 1, Vec::new(), Work::default(), None);
+    engine::handle(
+        &sample.flow,
+        &mut sample.work,
+        Time(2).into(),
+        engine::Event::Paused {
+            by: decide::Pauser::Engine,
+            why: Some("The last round failed.".to_string()),
+            waits_for: Vec::new(),
+            batch: None,
+        },
+    )
+    .unwrap();
+    let pause = decide::pause(&sample.work.records).unwrap().at;
+    let status = |sample: &Held| {
+        let decision = decide::decide(&sample.flow.flow, &sample.work.records);
+        check::status(
+            sample,
+            &decision,
+            None,
+            owner::Shared::default(),
+            WaitKey::Paused(pause),
+            &format!("#1/pause/{}", pause.0),
+        )
+    };
+    assert!(matches!(status(&sample), OwnerWaitStatus::Waiting(_)));
+    sample.hold_at_fault(sample.work.clone(), None, Time(3), None);
+    assert!(matches!(
+        status(&sample),
+        OwnerWaitStatus::Undetermined(UncheckedWait::HeldAtFault)
+    ));
 }
 
 #[test]

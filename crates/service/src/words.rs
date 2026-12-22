@@ -504,11 +504,6 @@ pub fn record_fault_words(fault: &RecordFault) -> String {
             "the answer at place {} names no version of its question that asks it, written before it",
             at.0
         ),
-        RecordFault::WithoutEnd => {
-            "what is decided on the work's records leads to deciding again without end, and the \
-                                    engine decides nothing more of it"
-                .to_string()
-        }
         RecordFault::ReopenedNotCancelled(at) => {
             format!("the work was reopened at place {} with no cancel to reopen", at.0)
         }

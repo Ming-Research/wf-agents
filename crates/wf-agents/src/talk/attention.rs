@@ -735,6 +735,25 @@ mod tests {
 
     use crate::talk::fixtures::{item, long_text};
 
+    #[test]
+    fn a_driver_fault_in_wait_says_the_cause_of_the_stop() {
+        let line = Line::Fault {
+            of: web::attention::Of {
+                work: 5,
+                item: 40,
+                title: "Greet".to_string(),
+            },
+            since: 0,
+            now: Now::Fault {
+                words: "the store refused the pause".to_string(),
+            },
+        };
+        assert_eq!(
+            heed(&line, 3_600_000),
+            "Item #40 \"Greet\", work W5: for 1h 00m, it cannot go on: the store refused the pause."
+        );
+    }
+
     // `wait` says what the owner does about the agents' command line once, on the line of the wait every work shares,
     // in the words beside the flows; a work's own line says its reasons alone.
     #[test]

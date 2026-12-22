@@ -19,7 +19,7 @@ use service::Levels;
 use super::{Said, ago, char_start, cut_at};
 use crate::record::{Entry, Found, Record, RecordChange, Walk};
 use crate::works::{
-    Back, Broken, Continues, ItemChanged, QuestionPage, Run, RunEnd, Step, WorkPage, Writer, actor_of, added_by,
+    Back, Broken, Continues, ItemChanged, Now, QuestionPage, Run, RunEnd, Step, WorkPage, Writer, actor_of, added_by,
 };
 
 /// The parts of an item's view, in the order the view gives them.
@@ -99,7 +99,7 @@ pub(super) fn view(
     let parts = parts(driver, levels, said, kept, before);
     match part {
         None => whole(said, item, &parts, room),
-        // A part the work's page could not be worked out for is given as the part of what it does now, which says why.
+        // Where a part could not be read, the current state and the read error are together under `now`.
         Some(Asked { name, from, .. }) => match parts.iter().find(|p| p.name == name) {
             Some(part) => one(said, item, part, from, room),
             // default: the part of what it does now is always made.
@@ -228,15 +228,24 @@ fn given(said: &Said<'_>, item: u64, part: &Part, room: usize) -> Result<String,
 /// now, which says why.
 fn parts(driver: &Driver, levels: &Levels, said: &Said<'_>, kept: Kept<'_>, before: Option<u64>) -> Vec<Part> {
     let head = head(said, kept);
-    let broken = |head: Part, Broken(words): Broken| {
-        let now = said.text("now_broken", &[("words", &words)]);
-        let now = format!("{}\n", said.text("now", &[("now", &now)]));
+    let broken = |head: Part, error: Broken| {
+        let now = Now::after_failed_read(driver, kept, error.clone());
+        let refused = (!matches!(now, Now::Broken { .. })).then(|| said.text("refused", &[("why", &error.0)]));
+        let now = said.doing_now(kept, &now, None, false);
+        let mut now = format!("{}\n", said.text("now", &[("now", &now)]));
+        if let Some(refused) = refused {
+            now.push_str(&refused);
+            now.push('\n');
+        }
         vec![head, Part::whole("now", now, Vec::new())]
     };
     let page = match WorkPage::of_at(driver, levels, kept, said.now, said.at_once(driver)) {
         Ok(page) => page,
         Err(fault) => return broken(head, fault),
     };
+    if let Some(words) = page.history_failed {
+        return broken(head, Broken(words));
+    }
     // The latest of the item's record, the one the page and `wf-agents show` read a page at a time.
     let course = match course(driver, said, kept, &page, before) {
         Ok(course) => course,

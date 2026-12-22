@@ -77,6 +77,36 @@ afterEach(async () => {
   localStorage.clear();
 });
 
+describe("an ended work's unreadable history", () => {
+  it('shows the saved outline and reports the unreadable history', async () => {
+    const page = {
+      ...structuredClone(fixtureWork(41)),
+      flow: null,
+      steps: [],
+      earlier: null,
+      historyFailed: 'the entry at 6 has no time',
+    };
+    page.summary.now = { kind: 'cancelled', time: 1 };
+    page.summary.state = 'cancelled';
+    page.summary.unreadable = true;
+    const cell = page.outline.cells.find((cell) => cell.title !== null);
+    if (cell === undefined || cell.title === null) throw new Error('the fixture has no named cell');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    unmount = () => flushSync(() => root.unmount());
+    root.render(
+      <SourceContext.Provider value={source}>
+        <WorkScreen page={page} onActed={() => undefined} />
+      </SourceContext.Provider>,
+    );
+    const head = () => host.querySelector(`table.history [data-key="cell:${cell.id}"] .head-still`);
+    await expect.poll(() => head()?.getAttribute('title') ?? '').toContain(cell.title);
+    expect(host.textContent).toContain("The page could not read the work's history because the entry at 6 has no time.");
+    expect(host.textContent).not.toContain('Nothing has happened to the work yet');
+  });
+});
+
 describe("a work's time bar", () => {
   it('draws the wait after the last round when its item opens', async () => {
     const page = structuredClone(fixtureWork(41));

@@ -20,16 +20,15 @@
 //! that needs no answer, which stands for no one to do anything about, so the interface tells it once as it comes, from
 //! [`Driver::moves_since`], reading only the moves since the time it has told up to.
 //!
-//! Everything here is read from the records (principle state-from-records), but the observations the engine added,
-//! which are kept in no work's records. How a work stands is what the deciding code decides on its records; since when
-//! it stands so is the first of the moments after which it has stood so without a break, each moment's standing
-//! decided again on the records as they were before the next moment. What of the lines is given when, and what else
+//! A work the driver stopped is at fault from the time it stopped. Other standings and their times come from the
+//! records: a work stands so from the first moment after which it has stood so without a break. The engine's
+//! observations are read beside the works. What of the lines is given when, and what else
 //! needs the planner, is the interface's to say (crate `web`, module `attention`): it gives what a mark has not seen of
 //! what stands, by these times.
 //!
-//! A read works out of each work only what changed since the read before it ([`Stood`]). How a work stands is read from
-//! its records, its flow and the version it is on alone, so it is worked out again only where the driver holds the
-//! work otherwise than it did ([`Driver::revision`]). Records are only added to, so how the work stood at a moment is
+//! A read works out of each work only what changed since the read before it ([`Stood`]). How a work stands is worked
+//! out again only where the driver holds the work otherwise than it did ([`Driver::revision`]). Records are only
+//! added to, so how the work stood at a moment is
 //! decided once, and stays while the work is on one version. Whatever a line says of more than one work is read again
 //! each time: the waits every work shares, a red main, the items a work waits for, and the observations the engine
 //! added.
@@ -91,7 +90,7 @@ pub enum Heed {
         title: Option<String>,
         work: Option<WorkNumber>,
     },
-    /// The work's records cannot be those of a work: nothing is decided on them.
+    /// The work cannot go on because the walk or the driver found a fault.
     Fault { work: WorkNumber },
     /// The work waits on the owner, for what the one definition of that names ([`crate::owner`]).
     ForAPerson { work: WorkNumber },
@@ -130,7 +129,7 @@ pub enum Stuck {
     Stalled,
     /// Its work waits in turn for items none of which is going on.
     ItemsNotGoingOn,
-    /// Its work's records cannot be those of a work.
+    /// The walk found faulty records or the driver stopped its work at fault.
     Fault,
 }
 
@@ -157,7 +156,8 @@ impl Driver {
         for held in self.shown() {
             let (number, kept) = (held.head.number, held.kept());
             if stood.get(&number).is_none_or(|stood| stood.revision != held.revision) {
-                let now = Stood::of(held.revision, &kept, stood.remove(&number));
+                let held_since = held.fault_hold().map(|hold| hold.since);
+                let now = Stood::of(held.revision, &kept, stood.remove(&number), held_since);
                 stood.insert(number, now);
             }
         }
@@ -264,12 +264,15 @@ struct Began {
 impl Stood {
     /// How the work stands as it is held at this revision. `before` is what was kept of it: since when it stood as it
     /// did is taken from there, but not across versions, since every moment of a work is read by the version it is on.
-    fn of(revision: u64, kept: &Kept<'_>, before: Option<Stood>) -> Stood {
+    fn of(revision: u64, kept: &Kept<'_>, before: Option<Stood>, held_since: Option<Time>) -> Stood {
         let version = kept.on.version();
         Stood {
             revision,
             version: version.map(str::to_string),
-            standing: Standing::of(kept, None),
+            standing: match held_since {
+                Some(since) => Standing::HeldAtFault { since },
+                None => Standing::of(kept, None),
+            },
             began: (before.filter(|before| before.version.as_deref() == version)).and_then(|before| before.began),
         }
     }
@@ -317,6 +320,9 @@ thread_local! {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Standing {
     Fault(RecordFault),
+    HeldAtFault {
+        since: Time,
+    },
     Ended(End),
     /// It waits on the owner, for each of these, by their keys.
     Owner {
@@ -559,7 +565,7 @@ impl Reader<'_> {
     /// The work's line with how pressing it is, where it has one: it stands for the planner.
     fn line(&mut self, number: WorkNumber) -> Option<(u8, Line)> {
         let (rank, heed) = match self.standing(number) {
-            Standing::Fault(_) => (1, Heed::Fault { work: number }),
+            Standing::Fault(_) | Standing::HeldAtFault { .. } => (1, Heed::Fault { work: number }),
             Standing::Still => (1, Heed::Stalled { work: number }),
             Standing::Owner { .. } => (2, Heed::ForAPerson { work: number }),
             Standing::Overseer { blocks } => {
@@ -653,6 +659,7 @@ impl Reader<'_> {
     fn stood_from(&mut self, number: WorkNumber) -> Time {
         let kept = self.works[&number];
         let ended = match self.standing(number) {
+            Standing::HeldAtFault { since } => return *since,
             Standing::Ended(end) => owner::ended_at(&kept.work.records, *end).and_then(|at| kept.work.time_of(at)),
             _ => None,
         };
@@ -708,7 +715,7 @@ impl Reader<'_> {
             let why = match self.standing(*on) {
                 // A cancelled item is waited for no more than a merged one.
                 Standing::Ended(_) => continue,
-                Standing::Fault(_) => Stuck::Fault,
+                Standing::Fault(_) | Standing::HeldAtFault { .. } => Stuck::Fault,
                 Standing::Owner { .. } => Stuck::ForAPerson,
                 Standing::Still => Stuck::Stalled,
                 Standing::Paused { .. } => Stuck::Paused,
@@ -915,7 +922,7 @@ mod tests {
         let flow = flow("write");
         let work = Work::default();
         let since = read_added(&flow, &work, Time(7_000), |of| {
-            let mut stood = Stood::of(1, of, None);
+            let mut stood = Stood::of(1, of, None, None);
             let began = stood.began(of);
             assert!(began.is_none(), "a work with no moment has none to begin at");
             stood_since(began, of)
@@ -936,7 +943,7 @@ mod tests {
         writes(&flow, &mut work, "request", Outsider::Person, None);
         let since = |flow: &Compiled, work: &Work, kept: Option<Stood>| {
             read(flow, work, |of| {
-                let mut stood = Stood::of(1, of, kept);
+                let mut stood = Stood::of(1, of, kept, None);
                 let began = stood.began(of).map(|moment| moment.at);
                 (stood, began)
             })
@@ -971,7 +978,7 @@ mod tests {
         let mut began = |work: &Work| {
             read(&flow, work, |of| {
                 DECIDED.with(|decided| decided.set(0));
-                let mut now = Stood::of(1, of, stood.take());
+                let mut now = Stood::of(1, of, stood.take(), None);
                 let began = now.began(of).map(|moment| moment.at);
                 stood = Some(now);
                 (began, DECIDED.with(|decided| decided.get()))

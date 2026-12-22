@@ -485,10 +485,14 @@ fn a_work_whose_records_the_engine_cannot_read_as_it_starts_is_held_at_fault_and
     assert!(driver.fault().is_none());
     // The work whose records cannot be read is held at fault, as there is nothing to decide of it; the work that can be
     // read stands outside the running scope, which the engine closed as it started, and still has what it was to do.
-    assert!(matches!(
-        driver.view(a).expect("the work is there").decision,
-        Decision::Fault(_)
-    ));
+    let hold = driver.fault_hold(a).expect("the driver stopped the work");
+    assert_eq!(
+        hold.cause,
+        Some(driver::FaultCause::Refused(Refused::RunLacks {
+            run: decide::RunId(1),
+            what: "the time of one of its rounds",
+        }))
+    );
     assert!(driver.scope().is_empty());
     assert!(decide::pause(&driver.work(b).expect("the work").work.records).is_none());
     assert!(todos.iter().any(|todo| todo.work == b), "{todos:?}");

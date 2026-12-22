@@ -2970,6 +2970,7 @@ export const HISTORY_WORDS = {
   cells: 'Cells',
   dragNames: "Drag the width of the names' column",
   nothingYet: 'Nothing has happened to the work yet',
+  unreadable: (why: string): string => sentence(`The page could not read the work's history because ${why}`),
   group: 'group',
   sentBack: (times: number): string => `sent back ${times} ${times === 1 ? 'time' : 'times'}`,
   began: (when: string): string => `Began ${when}`,
