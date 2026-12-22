@@ -92,6 +92,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
                 .then(|| "the settings no longer name the project other".to_string()),
             unusable: Vec::new(),
         }),
+        ask_models: Box::new(|_, _| Box::pin(async { Err("no program is asked here".to_string()) })),
         // What the engine does with settings put in force: the slots of each project the text gives go through the loop,
         // and what the page shows as running is what the text reads as.
         apply: {

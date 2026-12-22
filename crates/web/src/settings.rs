@@ -8,6 +8,9 @@
 //! - `POST /api/v1/settings`: the owner's change of keys ([`SettingsChange`]), written into the file and put in force in
 //!   the engine at once, answered with what was changed in words and the projects the engine holds as it goes on with
 //!   what was written ([`Saved`]); or, where it was written and the engine could not take it, saying so and why.
+//! - `POST /api/v1/settings/models`: the owner has one agents' program asked which models it runs ([`ModelsAsked`]),
+//!   answered with what it said ([`ProgramModels`]). The latest list of each program is kept in memory while the
+//!   engine runs, and the page is given it with the file.
 //! - `POST /api/v1/settings/restart`: the owner's restart ([`Restart`]): the engine stops as an install stops it, once
 //!   the rounds under way have ended, for the system to start it again, with the owner's choice for the works going on
 //!   kept with the stop; refused, and the engine not stopped, where the file as it stands would not start or would take
@@ -80,6 +83,14 @@ pub type ReadSettings = Box<dyn Fn(&str) -> Result<JsonValue, String> + Send + S
 /// started: how the engine runs git, which this crate does not hold.
 pub type RunGit = Box<dyn Fn(&Path, &[&str]) -> std::io::Result<std::process::Output> + Send + Sync>;
 
+/// Asks an agents' program, by its name and the command that starts it, which models it runs: when it answered, in
+/// milliseconds since 1970, and the models; or why it did not say.
+pub type AskModels = Box<
+    dyn Fn(String, String) -> Pin<Box<dyn Future<Output = Result<(u64, Vec<program::Model>), String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// What the route is told of the installation's settings.
 pub struct Install {
     /// The settings' file.
@@ -104,6 +115,8 @@ pub struct Install {
     pub start: StartCheck,
     /// Puts the settings of a text in force in the running engine: why not, in words, where it cannot.
     pub apply: Apply,
+    /// Asks an agents' program which models it runs.
+    pub ask_models: AskModels,
 }
 
 /// What the engine would find wrong as it starts on a text as its settings: its own check of them, the flows and the
@@ -232,11 +245,35 @@ pub struct SettingsPage {
     pub programs: Vec<Registered>,
     /// The reasoning efforts a round may run at, the least first.
     pub efforts: Vec<String>,
+    /// What each agents' program asked since the engine started said of the models it runs.
+    pub models: Vec<ProgramModels>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
     /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
     /// runs that it leaves out.
     pub projects: Vec<ProjectSettings>,
+}
+
+/// The owner's asking of an agents' program which models it runs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelsAsked {
+    /// The program, by its name.
+    pub program: String,
+}
+
+/// The models an agents' program said it runs, as it was last asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgramModels {
+    /// The program, by its name.
+    pub program: String,
+    /// The models of its latest answer, in its own order; none where it has not answered.
+    pub models: Vec<program::Model>,
+    /// When it gave them, in milliseconds since 1970; none where it has not answered.
+    pub said_at: Option<u64>,
+    /// Why the latest asking gave no list, where it gave none: `models` are then those of the answer before it.
+    pub failed: Option<String>,
 }
 
 /// A project's settings: what the installation's file holds of it, and what the engine says of its checkout and of its
@@ -621,6 +658,8 @@ struct Installed {
     /// One change at a time, from the file's write to the engine taking the settings it gives, so that the engine runs
     /// with the settings of the file written last.
     saving: Arc<tokio::sync::Mutex<()>>,
+    /// What each agents' program asked since the engine started said of its models, by the program's name.
+    models: Arc<Mutex<BTreeMap<String, ProgramModels>>>,
 }
 
 impl Installed {
@@ -643,6 +682,7 @@ pub fn router(install: Install, handle: service::Handle) -> Router {
         install: Arc::new(install),
         handle: handle.clone(),
         saving: Arc::default(),
+        models: Arc::default(),
     };
     let accounts = Router::new()
         .route("/api/v1/settings/accounts", get(accounts).post(account))
@@ -650,6 +690,7 @@ pub fn router(install: Install, handle: service::Handle) -> Router {
         .with_state(Accounted { handle });
     Router::new()
         .route("/api/v1/settings", get(page).post(save))
+        .route("/api/v1/settings/models", post(models))
         .route("/api/v1/settings/restart", post(restart))
         .with_state(installed)
         .merge(accounts)
@@ -660,6 +701,7 @@ async fn page(State(at): State<Installed>) -> Response {
     let asked = on_a_thread(move || {
         let mut page = shown(&at.install)?;
         checked(&at.install, &mut page.projects);
+        page.models = kept_models(&at.models).values().cloned().collect();
         Ok(page)
     })
     .await;
@@ -667,6 +709,48 @@ async fn page(State(at): State<Installed>) -> Response {
         Ok(page) => Json(page).into_response(),
         Err(Refused(status, why)) => fail(status, why),
     }
+}
+
+/// What the programs asked said of their models, held for one read or one write.
+fn kept_models(
+    models: &Mutex<BTreeMap<String, ProgramModels>>,
+) -> std::sync::MutexGuard<'_, BTreeMap<String, ProgramModels>> {
+    // default: a poisoned lock is recovered, as the map is only ever changed by one insertion.
+    models.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Asks an agents' program which models it runs, by the command the engine runs it with, or by its name where the
+/// engine runs with no table of it, and keeps what it said. Where it said no list, the one before stands, with why.
+async fn models(State(at): State<Installed>, body: Bytes) -> Response {
+    let asked: ModelsAsked = match serde_json::from_slice(&body) {
+        Ok(asked) => asked,
+        Err(e) => return fail(StatusCode::BAD_REQUEST, format!("The request cannot be read: {e}.")),
+    };
+    let program = asked.program;
+    if !at.install.programs.iter().any(|known| known.name == program) {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            format!("The engine knows no agents' program {program}."),
+        );
+    }
+    let command = at.install.running.get()["agents"]["programs"][&program]["command"]
+        .as_str()
+        // default: a program the settings give no table is asked by its own name, which is the command's.
+        .unwrap_or(&program)
+        .to_string();
+    let answered = (at.install.ask_models)(program.clone(), command).await;
+    let mut kept = kept_models(&at.models);
+    let said = kept.entry(program.clone()).or_default();
+    said.program = program;
+    match answered {
+        Ok((when, models)) => {
+            said.models = models;
+            said.said_at = Some(when);
+            said.failed = None;
+        }
+        Err(why) => said.failed = Some(why),
+    }
+    Json(said.clone()).into_response()
 }
 
 /// Writes the owner's change into the file and puts the settings the file then gives in force in the running engine,
@@ -1108,6 +1192,7 @@ fn shown(install: &Install) -> Result<SettingsPage, Refused> {
         raised_lines: install.raised.clone(),
         programs: install.programs.clone(),
         efforts: efforts().map(String::from).to_vec(),
+        models: Vec::new(),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
         projects,
     })

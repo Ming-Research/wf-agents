@@ -4,8 +4,7 @@ import '../../dom-setup';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { type SettingsSlice } from '../fixtures';
-import { OTHER } from './ProgramLevels';
+import { fixtureModels, type SettingsSlice } from '../fixtures';
 import {
   box,
   cleanUp,
@@ -181,7 +180,6 @@ describe('the bar at the foot of the Settings view', () => {
     const page = draw(s.source);
     await settle();
     // A level given a model the file gives no prices of opens its three prices, to be written with it.
-    type(box(page, 'agents.programs.codex.models.1'), OTHER);
     type(box(page, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
     // The bar names a key as the section that draws it does: the Levels section names a price by its model.
     const red = [...dock(page)!.querySelectorAll('.failed')].map((e) => e.textContent);
@@ -257,6 +255,7 @@ describe('the restart of the engine, in the line at the top of the Settings view
 function settingsSourceWithCodex() {
   const page0 = settingsSource().page;
   page0.programs = [known('claude'), known('codex', { priced: true })];
+  page0.models.push(fixtureModels('codex'));
   page0.tables.push({
     name: 'agents.programs.codex.models',
     leftOut: false,

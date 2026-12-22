@@ -68,6 +68,7 @@ mod host;
 mod kept;
 pub mod keychain;
 pub mod look;
+pub mod models;
 pub mod outside;
 mod process;
 pub mod projects;

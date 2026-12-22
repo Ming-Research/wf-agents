@@ -16,3 +16,8 @@ An item's one level says how hard its work is, as its description does, and choo
 ### decision a-project-roots-level-is-an-installation-setting
 The installation's required `items.root_level` is the level of an item on a flow whose items stand at a root: added at it where none is asked, refused at any other level, and changed to none.
 - rejected: an agent proposed that `items.root_level` may be left out, the root then taking the highest level an item may be at; the owner rejected it, because a missing value is refused and never defaulted silently, and where that level is not the one wanted the root would be held to it unseen.
+
+### decision the-programs-say-which-models-they-run
+Settings offers a level the models its agents' program says it runs, asked as the view first opens and on Refresh models, and those the file names; any other is set in the file.
+- replaced: Picking among the models the file names, with a box to type another in, was on main; the owner changed it, because each new model had to be known by its full name, and a name the program does not support is of no use.
+- replaced: A list of Claude's model families in the code, outside which a model's name was refused, was on main; the owner changed it, because a new family should not need an agent to change names written in the code.

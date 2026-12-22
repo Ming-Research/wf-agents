@@ -693,6 +693,14 @@ fn installed(
         keys: key_facts(),
         start,
         apply,
+        ask_models: Box::new(|name, command| {
+            Box::pin(async move {
+                let programs = crate::programs();
+                let program = (programs.get(&name)).ok_or_else(|| format!("the engine has no program {name}"))?;
+                let (at, models) = carry::models::ask(program.as_ref(), &command).await?;
+                Ok((at.0, models))
+            })
+        }),
     }
 }
 

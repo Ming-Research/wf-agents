@@ -4,11 +4,11 @@
 // each level), the programs side by side where the window is wide. What is typed goes to the draft of the frame; a value that is
 // wrong is said under the tables, by its key.
 
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useChanges, useReading } from '../../works/source';
 import { SETTINGS_LEVEL_WORDS as WORDS } from '../../works/words';
-import { useSystemSource } from '../api';
+import { type ProgramModels, useSystemSource } from '../api';
 import { LevelsTable, type Week } from './LevelsTable';
 import { Problems } from './KeyTable';
 import { keyText, type Label, problemsOf, type SectionProps, sectionOf } from './model';
@@ -65,6 +65,40 @@ export function LevelsSection(props: SectionProps) {
   else if (spent.failed !== null) week = { kind: 'failed', why: spent.failed };
   else week = { kind: 'reading' };
 
+  // What each program said of its models as this page had it asked, which is later than what the page was read with; and
+  // the programs being asked now.
+  const [answers, setAnswers] = useState<Record<string, ProgramModels | undefined>>({});
+  const [asking, setAsking] = useState<string[]>([]);
+  const saidOf = (program: string): ProgramModels | null =>
+    // default: a program neither asked from this page nor before it was read has said nothing.
+    answers[program] ?? page.models.find((m) => m.program === program) ?? null;
+  const ask = (program: string) => {
+    const before = saidOf(program);
+    setAsking((now) => [...now, program]);
+    void source
+      .askModels(program)
+      .catch((e: unknown): ProgramModels => ({
+        program,
+        models: before === null ? [] : before.models,
+        saidAt: before === null ? null : before.saidAt,
+        failed: e instanceof Error ? e.message : String(e),
+      }))
+      .then((said) => {
+        setAnswers((all) => ({ ...all, [program]: said }));
+        setAsking((now) => now.filter((p) => p !== program));
+      });
+  };
+  // A program the file has a table of, which nobody asked since the engine started, is asked once as the page opens.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    for (const { name } of page.programs) {
+      const command = keys.find((c) => c.key === `agents.programs.${name}.command`);
+      if (command !== undefined && !command.leftOut && saidOf(name) === null) ask(name);
+    }
+  });
+
   // How each program stands among the accounts: known only once they are read.
   const standingOf = (program: string) => {
     if (accounts.value === null) return null;
@@ -73,7 +107,15 @@ export function LevelsSection(props: SectionProps) {
     return accounts.value.accounts.some((a) => a.program === program) ? ('holds' as const) : ('none' as const);
   };
   const tables = page.programs.map((program) => (
-    <ProgramLevels key={program.name} {...props} program={program} standing={standingOf(program.name)} />
+    <ProgramLevels
+      key={program.name}
+      {...props}
+      program={program}
+      standing={standingOf(program.name)}
+      said={saidOf(program.name)}
+      asking={asking.includes(program.name)}
+      onAsk={() => ask(program.name)}
+    />
   ));
   // The keys the section draws, which what is wrong with is said for.
   const drawn = keys.filter((c) => sectionOf(c.key) === 'levels');

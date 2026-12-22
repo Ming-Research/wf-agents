@@ -170,6 +170,27 @@ impl Effort {
     }
 }
 
+/// A model the program says it runs: the name its command line takes, and the efforts of [`Effort`] it runs at.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Model {
+    pub name: String,
+    pub efforts: Vec<Effort>,
+}
+
+impl Model {
+    /// The model of this name, at those of the efforts named that a level may be set to: a program may name others,
+    /// such as one that hands the work out to agents of its own, which the engine could neither count nor stop.
+    pub fn at<'a>(name: &str, efforts: impl Iterator<Item = &'a str>) -> Model {
+        let named: Vec<&str> = efforts.collect();
+        Model {
+            name: name.to_string(),
+            efforts: (Effort::ALL.into_iter())
+                .filter(|effort| named.contains(&effort.name()))
+                .collect(),
+        }
+    }
+}
+
 /// What a round's start of the program is made of.
 #[derive(Clone, Debug)]
 pub struct RoundStart<'a> {
@@ -625,6 +646,14 @@ pub trait Program: Send + Sync {
         ))
     }
 
+    /// The short start that asks the program which models it runs. It asks no model anything and needs no account.
+    fn models_start(&self) -> Start;
+    /// Whether this line of what [`Program::models_start`] prints is the answer it waits for, at which the program is
+    /// ended.
+    fn models_answered(&self, line: &[u8]) -> bool;
+    /// The models that what [`Program::models_start`] printed names, in the program's own order, each once; or why it
+    /// names none, in a sentence.
+    fn models_read(&self, output: &[u8]) -> Result<Vec<Model>, String>;
     /// Whether the program takes a model by this name.
     fn knows_model(&self, model: &str) -> bool;
     /// The model a name is of, as prices and the prompt cache know it: the program may name one model more than one

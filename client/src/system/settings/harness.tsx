@@ -11,6 +11,7 @@ import type {
   AccountsPage,
   OnRestart,
   ProgramFacts,
+  ProgramModels,
   SettingsChange,
   SettingsPage,
   SystemSource,
@@ -19,6 +20,7 @@ import type {
 import { SystemSourceContext } from '../api';
 import {
   fixtureAccounts,
+  fixtureModels,
   fixtureSettings,
   fixtureSettingsOf,
   type SettingsSlice,
@@ -156,6 +158,9 @@ export interface SettingsSource {
   engine: Engine;
   engineReads: number;
   refuseEngine: string | null;
+  /// The programs asked which models they run, and what each answers.
+  modelsAsked: string[];
+  models: (program: string) => Promise<ProgramModels>;
   spent: WorksSpent | null;
   spentReads: number;
   /// The number of days back each read of what works spent asked for.
@@ -222,6 +227,8 @@ export function settingsSource(page: SettingsPage = fixtureSettings(), cut: Cut 
     accounts: fixtureAccounts(),
     answer: async () => DONE,
     refuse: null,
+    modelsAsked: [],
+    models: async (program) => fixtureModels(program),
     notInForce: null,
     reads: 0,
     restarted: [],
@@ -269,6 +276,10 @@ export function settingsSource(page: SettingsPage = fixtureSettings(), cut: Cut 
           committed: true,
           ...(s.notInForce === null ? {} : { notInForce: s.notInForce }),
         };
+      },
+      askModels: async (program: string) => {
+        s.modelsAsked.push(program);
+        return s.models(program);
       },
       restart: async (works: OnRestart) => {
         s.restarted.push(works);

@@ -689,6 +689,8 @@ export interface SettingsPage {
   programs: ProgramFacts[];
   /// The reasoning efforts a round may run at, the least first.
   efforts: string[];
+  /// What each agents' program asked since the engine started said of the models it runs.
+  models: ProgramModels[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
   /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
@@ -702,6 +704,17 @@ export interface RaisedLine {
   /// How many levels above its item's its rounds run at, as the line's file writes it (`levels_above`). Holding it
   /// down to the highest level rounds may run at is the page's, from the settings it shows.
   above: number;
+}
+
+/// The models an agents' program said it runs, as it was last asked.
+export interface ProgramModels {
+  program: string;
+  /// The models of its latest answer, in its own order, each with the efforts of the page's a round of it may run at.
+  models: { name: string; efforts: string[] }[];
+  /// When it gave them, in milliseconds since 1970; none where it has not answered.
+  saidAt: number | null;
+  /// Why the latest asking gave no list, where it gave none: `models` are then those of the answer before it.
+  failed: string | null;
 }
 
 /// An agents' program the engine knows, with what the page needs of the keys of its table.
@@ -922,6 +935,8 @@ export interface SystemSource {
   loadWorksSpent(days: number): Promise<WorksSpent | null>;
   loadSettings(): Promise<SettingsPage>;
   saveSettings(change: SettingsChange): Promise<Saved>;
+  /// Has the engine ask an agents' program which models it runs.
+  askModels(program: string): Promise<ProgramModels>;
   /// The engine stops after current rounds and queued merges finish, for the system to start it again, with the owner's choice for
   /// the works going on kept with the stop.
   restart(works: OnRestart): Promise<void>;
@@ -944,6 +959,7 @@ export const INTERFACE: SystemSource = {
   loadWorksSpent: (days) => read<WorksSpent | null>(`/api/v1/system/works-spent?days=${days}`),
   loadSettings: () => read<SettingsPage>('/api/v1/settings'),
   saveSettings: (change) => send<Saved>('/api/v1/settings', change),
+  askModels: (program) => send<ProgramModels>('/api/v1/settings/models', { program }),
   restart: (works) => sendOnly('/api/v1/settings/restart', { works }),
   loadAccounts: () => read<AccountsPage>('/api/v1/settings/accounts'),
   account: (asked) => send<AccountDone>('/api/v1/settings/accounts', asked),
@@ -962,6 +978,7 @@ export const FIXTURES: SystemSource = {
     console.info('settings', change);
     return { said: change.set.map((s) => `${s.key} = ${JSON.stringify(s.value)}`).join('; '), committed: false };
   },
+  askModels: async (program) => (await import('./fixtures')).fixtureModels(program),
   restart: async (works) => {
     console.info('settings/restart', works);
   },

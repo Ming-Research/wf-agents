@@ -2,17 +2,17 @@
 // run at, what the engine counts a million tokens of the model at (for a program that reports no cost of its rounds), and
 // the compaction override.
 // The head line says whether the program is the one the rounds run with and whether it reports what a round
-// costs. Each box marks itself where it is not the file's, and a value that is wrong is said under the tables.
-
-import { useState } from 'react';
+// costs, and has the button that asks the program again which models it runs. A model is picked among those the program
+// says and those the file names, and an effort among those its model runs at. Each box marks itself where it is not the file's, and a value that is wrong is said under the tables.
 
 import {
   SETTINGS_CONTROL_WORDS,
   SETTINGS_KEY_WORDS,
   SETTINGS_LEVEL_WORDS as WORDS,
   SETTINGS_PROGRAM_WORDS,
+  fullTime,
 } from '../../works/words';
-import type { ProgramFacts } from '../api';
+import type { ProgramFacts, ProgramModels } from '../api';
 import { ViewTable } from '../parts';
 import { SessionLimit } from './KeyTable';
 import { highestAt } from './levels';
@@ -24,6 +24,11 @@ interface ProgramProps extends SectionProps {
   /// How the program stands among the accounts: it is the one the rounds run with, it has accounts but is not that,
   /// it has none; none while the accounts are not read.
   standing: 'using' | 'holds' | 'none' | null;
+  /// What the program last said of the models it runs; none where it was not asked.
+  said: ProgramModels | null;
+  /// Whether it is being asked now.
+  asking: boolean;
+  onAsk: () => void;
 }
 
 /// The model a key of a program's prices is of, where the key is such a price: the program, the model and which price.
@@ -85,71 +90,29 @@ function modelsOf(program: string, levels: string[], keys: Changeable[], valueOf
   return [...new Set(named.map((m) => m.trim()).filter((m) => m !== ''))];
 }
 
-/// What the model's pick holds for its entry that opens a box to type another model in.
-export const OTHER = '__other__';
-
-/// A pick of a model among those the file names, with an entry that opens a box to type one the file does not name; the
-/// box has a cross that goes back to the pick.
-function ModelPick({ c, value, options, onChange }: {
-  c: Changeable;
-  value: string;
-  options: string[];
-  onChange: (value: string) => void;
-}) {
-  const [typing, setTyping] = useState(false);
-  const unsaved = value === c.value ? '' : ' unsaved';
-  const tip = value === c.value ? c.key : SETTINGS_CONTROL_WORDS.inTheFile(c.value, c.key);
-  if (typing) {
-    return (
-      <span className="model-typing">
-        <input
-          className={`field mono${unsaved}`}
-          aria-label={c.key}
-          title={tip}
-          // default: a box that opens at the owner's pick is the one to type in.
-          autoFocus
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        <button type="button" className="tag-out" aria-label={WORDS.pickModel} title={WORDS.pickModel} onClick={() => setTyping(false)}>
-          <svg className="stroke" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M7 7 L17 17 M17 7 L7 17" />
-          </svg>
-        </button>
-      </span>
-    );
-  }
-  return (
-    <select
-      className={`select mono${unsaved}`}
-      aria-label={c.key}
-      title={tip}
-      value={value}
-      onChange={(e) => (e.target.value === OTHER ? setTyping(true) : onChange(e.target.value))}
-    >
-      {!options.includes(value) && <option value={value}>{value === '' ? WORDS.toGive : value}</option>}
-      {options.map((o) => (
-        <option key={o} value={o}>
-          {o}
-        </option>
-      ))}
-      <option value={OTHER}>{WORDS.otherModel}</option>
-    </select>
-  );
+/// What a change not saved, or the key, says of a pick on pointing at it.
+function pickTip(c: Changeable, value: string): string {
+  if (value === c.value) return c.key;
+  return SETTINGS_CONTROL_WORDS.inTheFile(c.value === '' ? SETTINGS_CONTROL_WORDS.nothing : c.value, c.key);
 }
 
-/// A pick of a level's reasoning effort, beside the model it is for; a level the file gives none is still to give.
-function EffortPick({ c, value, options, onChange }: {
+/// A pick of a level's model or of its reasoning effort: the options, and the value as it stands where it is none of
+/// them; a level the file gives none is still to give.
+function LevelPick({ c, value, options, wrong, onChange }: {
   c: Changeable;
   value: string;
   options: string[];
+  /// What is wrong with the value; none where nothing is.
+  wrong?: string | null;
   onChange: (value: string) => void;
 }) {
   return (
     <select
       className={value === c.value ? 'select mono' : 'select mono unsaved'}
       aria-label={c.key}
-      title={value === c.value ? c.key : SETTINGS_CONTROL_WORDS.inTheFile(c.value === '' ? SETTINGS_CONTROL_WORDS.nothing : c.value, c.key)}
+      // default: a pick that is given nothing wrong says its key, or what the file holds.
+      title={wrong ?? pickTip(c, value)}
+      aria-invalid={typeof wrong === 'string'}
       value={value}
       onChange={(e) => onChange(e.target.value)}
     >
@@ -191,7 +154,7 @@ function PriceBox({ c, value, wrong, onChange }: {
   );
 }
 
-export function ProgramLevels({ page, keys, valueOf, set, named, program, standing }: ProgramProps) {
+export function ProgramLevels({ page, keys, valueOf, set, named, program, standing, said, asking, onAsk }: ProgramProps) {
   const p = program.name;
   const byKey = new Map(keys.map((c) => [c.key, c]));
   const roundsKey = byKey.get('agents.highest_level');
@@ -200,7 +163,13 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
   const noTable = command !== undefined && command.leftOut;
   // default: no highest level for rounds among the keys is the top level, which no level is above.
   const roundsAt = roundsKey === undefined ? page.levels.length - 1 : highestAt(valueOf(roundsKey), page.levels);
-  const models = modelsOf(p, page.levels, keys, valueOf);
+  // default: a program that was not asked, or has not answered, says no models, and the file's are all there is to pick.
+  const reported = said?.models ?? [];
+  const models = [...new Set([...reported.map((m) => m.name), ...modelsOf(p, page.levels, keys, valueOf)])];
+  let askTip: string;
+  if (asking) askTip = WORDS.askingModels(p);
+  else if (said === null || said.saidAt === null) askTip = WORDS.refreshTitle(p);
+  else askTip = WORDS.refreshedTitle(p, fullTime(said.saidAt));
   // The level whose row draws a model's prices: the first that has the model, as the prices are the model's.
   const firstUse = new Map<string, string>();
   for (const level of page.levels) {
@@ -221,6 +190,14 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
           </span>
         )}
         <span className="muted small">{program.priced ? WORDS.reportsNoCost : WORDS.reportsCost}</span>
+        <button type="button" className="button" disabled={asking} title={askTip} onClick={onAsk}>
+          {WORDS.refreshModels}
+        </button>
+        {said !== null && said.failed !== null && (
+          <span className="failed small" role="alert">
+            {WORDS.modelsNotSaid(said.failed)}
+          </span>
+        )}
       </div>
       <ViewTable heads={[WORDS.level, WORDS.model, WORDS.effort, WORDS.prices, WORDS.compactsAt]} shares={[8, 27, 15, 32, 18]} label={`${p} levels`}>
         {page.levels.map((level, at) => {
@@ -229,6 +206,11 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
           const effort = byKey.get(`agents.programs.${p}.efforts.${keyText(level)}`);
           const modelValue = model === undefined ? '' : valueOf(model);
           const prices = pricesOf(p, modelValue, byKey);
+          // The efforts the program says the model runs at; a model it says nothing of may run at any.
+          const runsAt = reported.find((m) => m.name === modelValue.trim());
+          const efforts = runsAt === undefined ? page.efforts : runsAt.efforts;
+          const effortValue = effort === undefined ? '' : valueOf(effort);
+          const effortWrong = effortValue === '' || efforts.includes(effortValue) ? null : WORDS.notAtEffort(modelValue, effortValue);
           // The level whose row has this model's prices; a level with no model has none.
           const first = firstUse.get(modelValue.trim());
           const rowUnsaved = [model, effort, compact, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
@@ -244,12 +226,18 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
               </td>
               <td>
                 {model !== undefined && (
-                  <ModelPick c={model} value={modelValue} options={models} onChange={(v) => set(model.key, v)} />
+                  <LevelPick c={model} value={modelValue} options={models} onChange={(v) => set(model.key, v)} />
                 )}
               </td>
               <td>
                 {effort !== undefined && (
-                  <EffortPick c={effort} value={valueOf(effort)} options={page.efforts} onChange={(v) => set(effort.key, v)} />
+                  <LevelPick
+                    c={effort}
+                    value={effortValue}
+                    options={efforts}
+                    wrong={effortWrong}
+                    onChange={(v) => set(effort.key, v)}
+                  />
                 )}
               </td>
               {program.priced ? (
