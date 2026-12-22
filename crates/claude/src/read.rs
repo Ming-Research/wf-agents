@@ -33,9 +33,6 @@ pub const STRUCTURED_OUTPUT: &str = "StructuredOutput";
 /// What a partial message's line starts with, as the command line writes it.
 pub const PARTIAL: &str = r#"{"type":"stream_event""#;
 
-/// How much of what a tool was used on is kept to say what the agent was doing, in characters.
-const ON: usize = 160;
-
 /// Whether what the command line said means the session cannot be begun, or gone on in, the way `begin` says.
 pub fn refuses(begin: Begin, said: &str) -> bool {
     match begin {
@@ -217,8 +214,6 @@ pub struct Read {
     reported: Vec<Reported>,
     /// Whether the service has answered a call of the main loop with a message that is no error.
     answered: bool,
-    /// The ids of the uses of tools of the session's own agent said so far.
-    tools: Vec<String>,
     /// What the program said of itself in its first line.
     begun: Option<Begun>,
     /// The session the program says it runs in, from the first line that names it.
@@ -443,7 +438,6 @@ impl Read {
                 self.result = Some(v);
             }
             Some("user") if v["parent_tool_use_id"].is_null() => self.refusals.extend(refusals(&v)),
-            Some("assistant") if v["parent_tool_use_id"].is_null() => said.extend(self.used(&v)),
             Some("system") if v["subtype"] == "compact_boundary" && v["parent_tool_use_id"].is_null() => {
                 said.push(Said::Compacted);
             }
@@ -476,29 +470,6 @@ impl Read {
         self.attempts = Attempts::default();
         self.refusals.clear();
         self.fields = Fields::default();
-    }
-
-    /// The uses of tools a whole message of the agent's own holds, each said once by its id.
-    fn used(&mut self, message: &Value) -> Vec<Said> {
-        let content = message["message"]["content"].as_array().into_iter().flatten();
-        let mut said = Vec::new();
-        for used in content.filter(|c| c["type"] == "tool_use") {
-            // default: the live feed of what the agent did is shown and read by nothing else: a tool use with no id or
-            // name is shown without them, and a line nobody can read is counted by the reader (`unreadable`), which
-            // prices the round not known.
-            let id = used["id"].as_str().unwrap_or_default().to_string();
-            if self.tools.contains(&id) {
-                continue;
-            }
-            self.tools.push(id.clone());
-            // default: the live feed of what the agent did is shown and read by nothing else: a tool use with no id or
-            // name is shown without them, and a line nobody can read is counted by the reader (`unreadable`), which
-            // prices the round not known.
-            let name = used["name"].as_str().unwrap_or_default().to_string();
-            let on: String = used["input"].to_string().chars().take(ON).collect();
-            said.push(Said::Tool { id, name, on });
-        }
-        said
     }
 
     /// Takes what a message of the model's says of its call: its tokens, and whether the service answered.

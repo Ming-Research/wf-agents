@@ -1078,9 +1078,6 @@ impl Kept {
             if at.finish.is_some() {
                 return None;
             }
-            if at.abandoned.is_none() {
-                at.for_guard = a.guarded;
-            }
             let earliest = at.abandoned.get_or_insert(a.at);
             *earliest = (*earliest).min(a.at);
             touched.insert(a.run);

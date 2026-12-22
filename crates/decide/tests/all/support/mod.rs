@@ -341,19 +341,13 @@ impl World {
     /// The round of the cell's run that is under way ends, the run neither finishing nor resting at a call: the walk
     /// will say to go on with it.
     pub fn returns(&mut self, cell: &str) {
-        self.returns_ending(cell, decide::Ending::CameBack);
-    }
-
-    /// The round of the cell's run that is under way ends as `ended` says, the run neither finishing nor resting at a
-    /// call.
-    pub fn returns_ending(&mut self, cell: &str, ended: decide::Ending) {
         let run = self.open(cell);
         assert!(self.under_way(run), "no round of {cell} is under way");
         let at = self.tick();
         self.records.push_returned(Returned {
             run,
             at,
-            ended,
+            ended: decide::Ending::CameBack,
             calls_line: None,
         });
     }
@@ -535,11 +529,10 @@ impl World {
             panic!("nothing to abandon: {:?}", self.decide())
         };
         let at = self.tick();
-        let guarded = matches!(because, Abandoning::Guarded);
         self.records.push_abandoned(Abandoned {
             run,
             at,
-            guarded,
+            guarded: false,
             why: None,
         });
         because

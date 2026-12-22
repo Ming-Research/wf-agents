@@ -337,9 +337,6 @@ struct RunAt {
     finish: Option<usize>,
     /// The earliest place it was abandoned at.
     abandoned: Option<Seq>,
-    /// Whether the walk abandoned it because the run guard stopped its round twice in a row, as the first entry that
-    /// abandoned it says ([`crate::Abandoned::guarded`]).
-    for_guard: bool,
     /// The places its rounds began at, in the order of the list.
     rounds: SharedVec<Seq>,
     /// Its returns, in the order of the list.
@@ -642,9 +639,6 @@ impl Runs {
         }
         for a in records.abandoned.tail_from(0) {
             let run = runs.entry(a.run).or_default();
-            if run.abandoned.is_none() {
-                run.for_guard = a.guarded;
-            }
             let earliest = run.abandoned.get_or_insert(a.at);
             *earliest = (*earliest).min(a.at);
         }
@@ -1276,8 +1270,6 @@ pub(crate) struct RunView<'a> {
     /// Its first finish.
     pub(crate) finished: Option<&'a Finished>,
     pub(crate) abandoned: bool,
-    /// Whether it was abandoned because the run guard stopped its round twice in a row.
-    pub(crate) for_guard: bool,
     /// How many of its rounds began, and how many ended.
     pub(crate) began: usize,
     pub(crate) ended: usize,
@@ -1455,7 +1447,6 @@ impl<'a> RunsRead<'a> {
             started,
             finished: supposed.or(finished),
             abandoned: at.abandoned.is_some_and(|a| self.reads(a)),
-            for_guard: at.for_guard && at.abandoned.is_some_and(|a| self.reads(a)),
             began: self.read_of(at.rounds.all(), |r| *r),
             ended: self.read_of(at.returns.all(), |&i| self.records.returned.at(i).at),
         })
@@ -1680,17 +1671,6 @@ impl<'a> RunsRead<'a> {
         let returns = self.run_at(run)?.returns.all();
         let read = returns.take(self.read_of(returns, |&i| self.records.returned.at(i).at));
         read.iter().map(|&i| self.records.returned.at(i)).max_by_key(|r| r.at)
-    }
-
-    /// The run's returns, from the latest back, in the order of the list.
-    pub(crate) fn returns_back(&self, run: RunId) -> impl Iterator<Item = &'a Returned> + '_ {
-        // default: a run no return names has none to read back.
-        let returns = self.run_at(run).map_or(Part::none(), |at| at.returns.all());
-        let read = returns.take(self.read_of(returns, |&i| self.records.returned.at(i).at));
-        read.iter().rev().map(|&i| {
-            self.note();
-            self.records.returned.at(i)
-        })
     }
 }
 
@@ -2408,22 +2388,6 @@ impl<'a> Indexed<'a> {
             .filter(|p| p.counts())
             .last()
             .map(|p| p.at)
-    }
-
-    /// The latest of the work's own lettings on that is read ([`own_letting_on`]): as the index keeps it, one entry,
-    /// where the records are read whole; else read back from the latest pause read.
-    pub(crate) fn latest_letting_on(&self) -> Option<&'a Pause> {
-        if self.before.is_none() {
-            let latest = self.index.own_letting_on.map(|i| self.records.pauses.at(i));
-            self.noted(usize::from(latest.is_some()));
-            return latest;
-        }
-        let read = self.pauses_read();
-        let k = (0..read.len()).rev().find(|&k| {
-            self.note();
-            own_letting_on(self.records, read, k)
-        })?;
-        Some(self.records.pauses.at(read[k]))
     }
 
     /// The pauses and lettings on, from the latest place back.

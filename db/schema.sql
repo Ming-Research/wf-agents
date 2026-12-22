@@ -176,12 +176,11 @@ CREATE TABLE rounds (
 
 -- The round of a run that was under way ended. `calls_allowed` is the line the history of the run's cell gave, as the
 -- round ended, for the most runs in a row of the cell, each dealing with nothing and asking for calls with no request
--- new to the cell's row of calls among them, that are usual,
--- at least one: the cell waits for the owner at the first run past it. `calls_samples` is how many such rows of runs
--- gave it, and `calls_whole_flow` is 1 where they are those of every cell of the flow and 0 where they are the cell's
--- own. All three are null where the history gave no line, and the flow's limit of calls stands. `ended` is how the
--- round ended: `came_back` with a return, `failed`, or `guarded`, stopped by the run guard; the walk reads it to abandon
--- the run of a work that never ends whose round the guard stopped twice in a row of failed rounds.
+-- new to the cell's row of calls among them, that are usual, at least one: the cell waits for the owner at the first
+-- run past it. `calls_samples` is how many such rows of runs gave it, and `calls_whole_flow` is 1 where they are those
+-- of every cell of the flow and 0 where they are the cell's own. All three are null where the history gave no line,
+-- and the flow's limit of calls stands. `ended` is how the round ended: `came_back` with a return, `failed`, or
+-- `guarded`, stopped by the run guard, which only records from before the guard was removed hold.
 CREATE TABLE returned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -266,8 +265,8 @@ CREATE TABLE writes (
 );
 
 -- A run was abandoned. `guarded` is 1 where the walk abandoned it because the run guard stopped its round twice in a
--- row, which the walk reads to count such runs of its cell in a row. `why` holds the recorded explanation of a
--- discarded act result, where the engine gave one.
+-- row, which only records from before the guard was removed hold. `why` holds the recorded explanation of a discarded
+-- act result, where the engine gave one.
 CREATE TABLE abandoned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -1011,11 +1010,12 @@ CREATE TABLE ran (
 -- from the prompt cache and written to it, those its model thought in (NULL where the program did not say) and its
 -- turns; how many calls to the model the session's own agent made (`model_calls`), what its first call read from the
 -- cache and its whole prompt (NULL where it made none), the tokens its context grew by over the calls, the characters
--- of its message, what came before the session's messages in its prompt (`before`, JSON: each part by its name, with
--- its value or digest), and, each 1 or 0, whether its program said it took the message in, whether its context went
--- past the lines of a signal the run guard stops a round on, and whether what its round took was priced from its
--- calls, no result saying it; and, 1 or 0, whether its program compacted the session before the first call
--- (`compacted_first`), 0 for a try kept before this was kept.
+-- of its message (`given`; before the run guard was removed, with those of the return before it in the session), what
+-- came before the session's messages in its prompt (`before`, JSON: each part by its name, with its value or digest),
+-- and, each 1 or 0, whether its program said it took the message in, whether the run guard found its context past its
+-- lines (only before the guard was removed), and whether what its round took was priced from its calls, no result
+-- saying it; and, 1 or 0, whether its program compacted the session before the first call (`compacted_first`), 0 for a
+-- try kept before this was kept.
 CREATE TABLE measured (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,

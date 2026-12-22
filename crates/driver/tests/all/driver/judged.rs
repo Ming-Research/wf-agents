@@ -166,7 +166,7 @@ fn through_merging(h: &mut H, ms: u64) -> WorkNumber {
 
 // The line a round of the engine's act is stopped at, as the driver gives it a round: drawn from how long the merge
 // rounds of the flow's works took that came back, none from fewer than the policy's two, and none for an agent's cell,
-// whose round the run guard judges. The arithmetic of the line is `history::tests`'; this is its wiring. Reference: the
+// whose round no line stops. The arithmetic of the line is `history::tests`'; this is its wiring. Reference: the
 // line of a history, `2 × x − median` with x the largest value left once the top one in twenty is set aside, at least
 // one, worked out by hand: of 4 and 5 seconds it is 2 × 4 − 4.5 = 3.5 seconds. Fails where the wiring of the history to
 // the round's lines is missing, or draws on another cell's rounds or on the writer's time.
@@ -188,7 +188,7 @@ fn the_line_a_round_of_the_merge_is_stopped_at_is_drawn_from_the_merge_rounds_th
     assert_eq!(
         h.d().lines(fresh, write).act_time,
         None,
-        "an agent's round is judged by the run guard, and has no line of an act's"
+        "an agent's round has no line of an act's"
     );
 }
 
@@ -227,7 +227,7 @@ fn the_lines_of_an_engines_round_hold_the_machine_of_the_works_build_and_an_agen
 }
 
 #[test]
-fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_the_run_guard_got_for_it() {
+fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_it_was_given() {
     let mut h = harness();
     // Two writers before it, of forty and sixty seconds: the dearer of the two is set aside, and the line stands at
     // forty seconds less the ten by which the median is past it.
@@ -241,7 +241,7 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
         .iter()
         .find(|c| c.id.as_str() == "write")
         .expect("the writer");
-    let guarded = h.d().lines(work, cell);
+    let given = h.d().lines(work, cell);
     let (run, ..) = h.round(work);
     h.on(
         work,
@@ -258,9 +258,9 @@ fn a_round_under_way_is_judged_by_how_long_it_has_taken_so_far_against_the_line_
     assert!(!time.past());
     assert_eq!(early.cost, None, "what it costs is not known until it ends");
     assert_eq!(
-        guarded.time,
+        given.time,
         Some(time.line),
-        "the line its time is judged by is the one the run guard was given as the round began"
+        "the line its time is judged by is the one the round was given as it began"
     );
     let late = at(40_000).time.expect("its time is judged");
     assert!(late.past(), "forty seconds is past the line of thirty");

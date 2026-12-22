@@ -1,6 +1,5 @@
-# What the engine says as it runs the agents' program, guards what its rounds cost and keeps their sessions' prompt
-# caches: to a session it keeps warm, to a session it forks, and to the owner, of a run of the program that failed, of
-# a round it stopped and of a work it paused.
+# What the engine says as it runs the agents' program and keeps its sessions' prompt caches: to a session it keeps warm,
+# to a session it forks, and to the owner, of a run of the program that failed and of a work it paused.
 
 # Why a run of the agents' program, a round's, a keep-warm ping's or the check of the outside's, failed where it ended
 # with no result to read: `exited` where it exited with the code `{code}`, `signal` where the signal `{signal}` ended
@@ -45,28 +44,6 @@ unregistered = "It ran with the agents' program {program}, which this build of t
 no_account = "No account is in use: choose one on the Settings view."
 offline = "The network does not reach the agents' service."
 request = "Reply with the single word ok."
-
-# Why the run guard stopped a round, as the round's failure says it, in sentences: `stopped` that it stopped the round,
-# or `again` where it stopped the run's round before too, in the new session its line was given; then, after `then`,
-# what it measured, `jump`: its first prompt rose past the session's last by more than the line both in all and for each
-# character of the message it was given. Filled in a run: `{value}` and `{line}` the rise and its line, `{per}` and
-# `{per_line}` the rise for each character and its line; `{from}` how many values gave the lines and of what, in `from`
-# below, `{scope}` one of `[guard.scope]`; `{tools}` the last tools the round used, each as `tool`, `between` between
-# two, and `no_tools` where it used none.
-[guard]
-stopped = "The run guard stopped the round."
-again = "The run guard stopped the round again, in the new session its line was given."
-then = " "
-jump = "Its first prompt was {value} tokens larger than its session's last prompt, past the limit of {line}, and {per} larger for each character of its message, past the limit of {per_line}. The limits come from {from}. Its last tools: {tools}."
-from = "{samples} rounds {scope}"
-tool = "{tool} {on}"
-between = "; "
-no_tools = "none"
-
-[guard.scope]
-cell = "of its cell"
-flow = "of its flow"
-line = "of its line"
 
 # Why the engine paused a work whose spend is over the budget the settings give, `budget`, or some of whose spend, since
 # it started or was last let on after the engine paused it, is not known, `unpriced`; each a sentence, said beside its

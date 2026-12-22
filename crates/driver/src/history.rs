@@ -8,9 +8,9 @@
 //! line drawn on the largest value so far that it judges nothing short of a more extreme one. A round is judged against
 //! the rounds of its own cell where at least [`HISTORY_SAMPLES`] of them tell the quantity, with a median above
 //! nothing, since a history with no scale gives no line; otherwise against every round of the flow, where a median of
-//! nothing is usual and only a history of nothing at all gives no line; and with fewer there too, it is not judged. A
-//! round that went past the lines of a signal that stops a round, stopped or let run, never enters the history: what
-//! nothing explained never becomes the measure of what is usual, which it would raise for good.
+//! nothing is usual and only a history of nothing at all gives no line; and with fewer there too, it is not judged. No
+//! line of an agent's round stops it. Until it was removed, the run guard stopped a round past the lines of its
+//! context: a round it found past them, stopped or let run, never enters the history.
 //!
 //! What a work adds to the history is worked out once for each round, as the round comes back, and kept with the work
 //! for as long as the driver holds it ([`Tally`]): a step of a work reads the entries it added, not the work's whole
@@ -159,8 +159,7 @@ pub(crate) fn judged_sorted<A: Sorted + ?Sized, B: Sorted + ?Sized>(
 }
 
 /// A round of the history: the cell it was of, its line, what its calls came to and what it took, the model it ran
-/// on, how long it took, in milliseconds, and the prompt its session last had before it, in tokens, where the records
-/// tell.
+/// on, and how long it took, in milliseconds, where the records tell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     /// The place where the round ended, in its work's order.
@@ -177,7 +176,6 @@ pub struct Sample {
     /// The model its latest try ran on, by the name of the model its program gives it ([`crate::Policy::model_of`]).
     pub model: Option<String>,
     pub ms: Option<u64>,
-    pub before: Option<u64>,
 }
 
 /// The rounds of a work that are history, read from the whole of its records: those that ended and whose carrier said
@@ -212,7 +210,8 @@ pub(crate) fn samples_read(
         ) else {
             continue;
         };
-        // A round past the lines of a signal that stops a round, stopped or let run, is no measure of what is usual.
+        // A round the run guard found past its lines, stopped or let run, is no measure of what is usual: only records
+        // from before the guard was removed hold one.
         if guarded || measures.crossed || measures.model_calls == 0 {
             continue;
         }
@@ -228,9 +227,6 @@ pub(crate) fn samples_read(
         let model = (work.ran.iter().rev())
             .find(|t| t.run == round.run && t.round == number)
             .map(|t| model_of(&t.on.program, &t.on.model));
-        let before = line
-            .as_deref()
-            .and_then(|line| last_prompt_by(line_of, work, line, round.run, number));
         let Some(ended) = ended else {
             continue;
         };
@@ -243,7 +239,6 @@ pub(crate) fn samples_read(
             spent: *spent,
             model,
             ms,
-            before,
         });
     }
     out
@@ -355,9 +350,9 @@ struct ListsRead {
 }
 
 /// What the rounds of a line's session of one number worked out so far, and its pings read so far, say of the context
-/// the session held: what a later round of the session reads of the context it held before it ([`last_prompt_by`]).
-/// Each list is kept in the order of its places, whatever order the work's lists hold them in, so that a search by
-/// halving finds what came before a place.
+/// the session held: what a later round of the session reads of the context it held before it
+/// ([`Tally::prompt_before`]). Each list is kept in the order of its places, whatever order the work's lists hold them
+/// in, so that a search by halving finds what came before a place.
 #[derive(Clone, Debug, Default)]
 struct SessionContexts {
     /// Where the earliest of its rounds that put its message into the session began ([`work::sessions::wrote_into`]):
@@ -399,19 +394,6 @@ struct Spend {
     unpriced: bool,
 }
 
-/// A run of a work the walk abandoned because the run guard stopped its round twice, with no round coming back between
-/// ([`decide::Abandoned::guarded`]): when, the run, and its last round, the second the guard stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Guarded {
-    /// When it was abandoned, in milliseconds since 1970.
-    pub at: u64,
-    pub run: RunId,
-    pub round: usize,
-}
-
-/// How many of the work's runs [`LATELY_GUARDED`] gives, the latest first: what the root card's mark says of each.
-pub const LATELY_GUARDED: usize = 3;
-
 /// What a work spent over the last 24 hours, against what it usually spends in 24 hours ([`Tally::lately`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lately {
@@ -426,14 +408,9 @@ pub struct Lately {
     pub days: usize,
     /// How many past days a line needs, as the policy says; none where no policy judges it.
     pub least: Option<usize>,
-    /// The next time at which what this says may change with nothing recorded: a spend or a run abandoned for the guard
-    /// leaves the last 24 hours or one of the past days, or one more past day becomes whole. None where nothing of it
-    /// will change so.
+    /// The next time at which what this says may change with nothing recorded: a spend leaves the last 24 hours or one
+    /// of the past days, or one more past day becomes whole. None where nothing of it will change so.
     pub until: Option<work::Time>,
-    /// How many of its runs were abandoned for the guard over the last 24 hours ([`Guarded`]).
-    pub guarded: usize,
-    /// The latest of them, at most [`LATELY_GUARDED`], the latest first.
-    pub latest_guarded: Vec<Guarded>,
 }
 
 impl Lately {
@@ -623,10 +600,6 @@ pub struct Tally {
     /// its cost is not known, in the order of those times: what it spent in a stretch of time is read from here
     /// ([`Tally::lately`]).
     spends: Vec<Spend>,
-    /// Its runs the walk abandoned because the run guard stopped their round twice ([`decide::Abandoned::guarded`]),
-    /// with when, in the order of those times: what the project's root card says of the last 24 hours is read from here
-    /// ([`Tally::lately`]).
-    guarded: Vec<Guarded>,
     /// What its rounds that came back took in all, its keep-warm pings and its forks apart: what the work's summary
     /// gives of what it spent, read here rather than from every round.
     took: InAll,
@@ -1294,12 +1267,7 @@ impl Tally {
         // The next time one more of its past days becomes whole, while fewer than [`PAST_DAYS`] are.
         let whole = ((past.len() as u64 + 2) * DAY_MS).checked_add(since.0);
         let whole = whole.filter(|at| *at > now.0 && past.len() < PAST_DAYS as usize);
-        // The runs abandoned for the guard over the last 24 hours, by halving, and the next time the earliest leaves.
-        let first = self.guarded.partition_point(|g| g.at <= now.0.saturating_sub(DAY_MS));
-        let end = self.guarded.partition_point(|g| g.at <= now.0);
-        let guarded = &self.guarded[first..end];
-        let leaves = guarded.first().map(|g| g.at + DAY_MS);
-        let until = crossing.chain(whole).chain(leaves).min().map(work::Time);
+        let until = crossing.chain(whole).min().map(work::Time);
         Lately {
             usd_micros,
             unpriced,
@@ -1307,8 +1275,6 @@ impl Tally {
             days: past.len(),
             least,
             until,
-            guarded: guarded.len(),
-            latest_guarded: guarded.iter().rev().take(LATELY_GUARDED).copied().collect(),
         }
     }
 
@@ -1549,18 +1515,6 @@ impl Tally {
         }
         for (j, a) in abandoned.iter().enumerate() {
             self.detail.abandoned.entry(a.run).or_insert(m.abandoned.len + j);
-            if let (true, Some(at)) = (a.guarded, work.time_of(a.at)) {
-                // default: a run abandoned with no round begun has none to name, and is named by its round nought.
-                let round = self.began.get(&a.run).map_or(0, Vec::len);
-                keep_guarded(
-                    &mut self.guarded,
-                    Guarded {
-                        at: at.0,
-                        run: a.run,
-                        round,
-                    },
-                );
-            }
         }
         let ends: Vec<(decide::Seq, RunId)> = (finished.iter().map(|f| (f.at, f.run)))
             .chain(abandoned.iter().map(|a| (a.at, a.run)))
@@ -2058,14 +2012,14 @@ impl Tally {
             &work.measured[j].measures
         });
         if let (Some(spent), Some(measures)) = (work.spent.get(&key), measures)
-            // A round past the lines of a signal that stops a round, stopped or let run, is no measure of what is usual.
+            // A round the run guard found past its lines, stopped or let run, is no measure of what is usual: only
+            // records from before the guard was removed hold one.
             && !(guarded || measures.crossed || measures.model_calls == 0)
         {
             let model = (self.tries.get(&key)).map(|&j| {
                 count_read(1);
                 model_of(&work.ran[j].on.program, &work.ran[j].on.model)
             });
-            let before = line.as_deref().and_then(|line| self.prompt_before(line, began));
             self.samples.push(Sample {
                 at: ended,
                 ended: to,
@@ -2075,7 +2029,6 @@ impl Tally {
                 spent: *spent,
                 model,
                 ms,
-                before,
             });
         }
         let Some(line) = line else {
@@ -2276,9 +2229,9 @@ impl Tally {
         u32::try_from(own).unwrap_or(u32::MAX)
     }
 
-    /// The prompt the line's session had last before a round of it that began at this place, as [`last_prompt_by`]
-    /// reads it: none where the round begins its session, no earlier round of it having put its message into it, or
-    /// where nothing before it in the session tells its context.
+    /// The prompt the line's session had last before a round of it that began at this place: none where the round begins
+    /// its session, no earlier round of it having put its message into it, or where nothing before it in the session
+    /// tells its context.
     pub fn prompt_before(&self, line: &str, at: decide::Seq) -> Option<u64> {
         let session = self.number_at(line, at);
         self.went_on(line, session, at)?;
@@ -2294,9 +2247,9 @@ impl Tally {
         Some(contexts)
     }
 
-    /// The context of the line's session of this number as it last told one before the place `at`, in tokens, as
-    /// [`context_before`] reads it: that of the latest of its rounds that began and came back before it, and of its
-    /// pings before it, that tells one; none where none does.
+    /// The context of the line's session of this number as it last told one before the place `at`, in tokens: that
+    /// of the latest of its rounds that began and came back before it, and of its pings before it, that tells one; none
+    /// where none does.
     pub fn context_before(&self, line: &str, session: u32, at: decide::Seq) -> Option<u64> {
         let contexts = self.contexts.get(&(line.to_string(), session))?;
         // The latest round that came back before it began, and began before it: the rounds of a work come back in the
@@ -2450,12 +2403,6 @@ fn unwritten(block: &decide::BlockId, at: decide::Seq) -> String {
     format!("the work has no version of {block} at {}", at.0)
 }
 
-/// Keeps a run abandoned for the guard in the order of the times, after those of its time.
-fn keep_guarded(guarded: &mut Vec<Guarded>, one: Guarded) {
-    let at = guarded.partition_point(|was| was.at <= one.at);
-    guarded.insert(at, one);
-}
-
 /// Keeps what a call cost, at the time it ended, in the order of the times: one whose time the records do not tell
 /// is in no stretch of time.
 fn keep_spend(spends: &mut Vec<Spend>, ended: Option<work::Time>, took: &work::Took) {
@@ -2593,10 +2540,6 @@ pub fn calls_line(history: &[&Streaked], cell: &CellId, least: usize) -> Option<
 /// The lines a round of a cell is judged by, each none where too few rounds tell it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lines {
-    /// The rise of its first call's prompt over the session's last before the round.
-    pub jump: Option<Line>,
-    /// That rise for each character of the message the round was given.
-    pub jump_per_char: Option<Line>,
     /// What it costs, in millionths of a dollar, among rounds on the same model.
     pub cost: Option<Line>,
     /// How long it takes, in milliseconds.
@@ -2650,8 +2593,6 @@ impl Lines {
                 .collect()
         };
         Lines {
-            jump: whole(&|s| s.jump().map(|j| j as f64)),
-            jump_per_char: whole(&Sample::jump_per_char),
             cost: judged(&on_model(&own), &on_model(&every), least, Scope::Cell, Scope::Flow),
             time: whole(&|s| s.ms.map(|ms| ms as f64)),
             test_time: None,
@@ -2709,8 +2650,6 @@ impl OfKind {
 /// values alone. The driver keeps one for each flow, caught up with the tallies of the works on it.
 #[derive(Clone, Debug, Default)]
 pub struct InOrder {
-    jump: OfKind,
-    jump_per_char: OfKind,
     time: OfKind,
     /// What its rounds cost, of the rounds whose whole cost is known, by the model each ran on.
     cost: BTreeMap<String, OfKind>,
@@ -2726,8 +2665,6 @@ impl InOrder {
         count_in_order(samples.len());
         for s in samples {
             let cell = s.cell.as_ref();
-            self.jump.add(cell, s.jump().map(|j| j as f64));
-            self.jump_per_char.add(cell, s.jump_per_char());
             self.time.add(cell, s.ms.map(|ms| ms as f64));
             // A round some of whose cost is not known tells no cost.
             if let Some(model) = s.model.as_ref().filter(|_| !s.spent.took.unpriced) {
@@ -2758,8 +2695,6 @@ impl InOrder {
     /// The lines of a round of the cell on the model, as [`Lines::of`] draws them from the same rounds.
     pub fn lines(&self, cell: &CellId, model: &str, least: usize) -> Lines {
         Lines {
-            jump: self.jump.judged(cell, least),
-            jump_per_char: self.jump_per_char.judged(cell, least),
             cost: (self.cost.get(model)).and_then(|cost| cost.judged(cell, least)),
             time: self.time.judged(cell, least),
             ..Lines::default()
@@ -2974,30 +2909,12 @@ pub fn totals(work: &Work) -> (f64, f64) {
     (spent as f64, ms as f64)
 }
 
-impl Sample {
-    /// How far its first call's prompt rose over the session's last before the round, where the records tell; none for
-    /// a round that began its session.
-    fn jump(&self) -> Option<u64> {
-        Some(self.measures.first_context?.saturating_sub(self.before?))
-    }
-
-    /// The rise for each character of its message.
-    fn jump_per_char(&self) -> Option<f64> {
-        let jump = self.jump()? as f64;
-        (self.measures.given > 0).then_some(jump / self.measures.given as f64)
-    }
-}
-
 /// The prompt the session that the round of this number of the run, on the line, runs in had last before the round,
-/// in tokens: the context of the latest of the session's earlier rounds and keep-warm pings that tells one. None where
-/// the round begins its session, or nothing before it in the session tells its context.
-pub fn last_prompt(flow: &Compiled, work: &Work, line: &str, run: RunId, number: usize) -> Option<u64> {
-    let line_of = |cell: &CellId| (flow.cells.iter()).find(|c| c.id == *cell).and_then(|c| c.line.clone());
-    last_prompt_by(&line_of, work, line, run, number)
-}
-
-/// The prompt the session of the round had last before it ([`last_prompt`]), the line of each run's cell as `line_of`
-/// tells it, of the version the work ran on.
+/// in tokens, the line of each run's cell as `line_of` tells it, of the version the work ran on: the context of the
+/// latest of the session's earlier rounds and keep-warm pings that tells one. None where the round begins its session,
+/// or nothing before it in the session tells its context. Read from the whole of the records: what the tests hold
+/// [`Tally::prompt_before`] to.
+#[cfg(test)]
 pub(crate) fn last_prompt_by(
     line_of: &dyn Fn(&CellId) -> Option<String>,
     work: &Work,
@@ -3018,8 +2935,10 @@ pub(crate) fn last_prompt_by(
 
 /// The context of the line's session of this number as it last told one before this place, in tokens: that of the
 /// latest of its rounds begun and ended before it, and of its keep-warm pings before it, that tells one, the line of
-/// each run's cell as `line_of` tells it. None where none does.
-pub fn context_before(
+/// each run's cell as `line_of` tells it. None where none does. Read from the whole of the records: what the tests hold
+/// [`Tally::context_before`] to.
+#[cfg(test)]
+fn context_before(
     line_of: &dyn Fn(&CellId) -> Option<String>,
     work: &Work,
     line: &str,
@@ -3059,52 +2978,6 @@ pub fn context_before(
         }
     }
     latest.map(|(_, context)| context)
-}
-
-/// What the latest of the earlier rounds of the session that the round of this number of the run, on the line, runs
-/// in came back with, where one came back with anything: the session has held it only since that round, and the round
-/// is given it beside its message. None where the round begins its session.
-pub fn last_return<'a>(flow: &Compiled, work: &'a Work, line: &str, run: RunId, number: usize) -> Option<&'a Back> {
-    let on_line = |r: RunId, _: usize| line_of_run(flow, work, r) == Some(line);
-    let (session, begins) = work::sessions::of_round(work, line, on_line, run, number);
-    if begins {
-        return None;
-    }
-    let at = work::sessions::start(work, run, number);
-    let r = &work.records;
-    let mut latest: Option<(decide::Seq, &Back)> = None;
-    let mut counted: Vec<RunId> = Vec::new();
-    for round in &r.rounds {
-        counted.push(round.run);
-        let k = counted.iter().filter(|x| **x == round.run).count();
-        if !on_line(round.run, k) {
-            continue;
-        }
-        let began = work::sessions::start(work, round.run, k);
-        let ended = (r.returned.iter()).filter(|e| e.run == round.run).nth(k - 1);
-        let (Some(ended), Some(back)) = (ended, work.back.get(&(round.run, k)).map(|back| &**back)) else {
-            continue;
-        };
-        if matches!(back, Back::Failed { .. }) {
-            continue;
-        }
-        if began < at
-            && ended.at < at
-            && work::sessions::number_at(work, line, began) == session
-            && latest.is_none_or(|(was, _)| was < ended.at)
-        {
-            latest = Some((ended.at, back));
-        }
-    }
-    latest.map(|(_, back)| back)
-}
-
-/// The line of the run's cell.
-fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a str> {
-    let started = work.records.started.iter().find(|s| s.run == run)?;
-    (flow.cells.iter())
-        .find(|c| c.id == started.cell)
-        .and_then(|c| c.line.as_deref())
 }
 
 #[cfg(test)]
@@ -3188,7 +3061,7 @@ mod tests {
     }
 
     /// A round of the cell on the model, whose context grew by `added` over `calls` calls, which cost `usd` millionths
-    /// of a dollar and began with a prompt `before` past the session's last.
+    /// of a dollar and took a minute.
     fn sample(cell: &str, model: &str, calls: u32, added: u64, usd: u64) -> Sample {
         Sample {
             at: decide::Seq(1),
@@ -3212,7 +3085,6 @@ mod tests {
             },
             model: Some(model.to_string()),
             ms: Some(60_000),
-            before: Some(1_000),
         }
     }
 
@@ -3484,18 +3356,6 @@ mod tests {
         assert_eq!(line(20, 3), Some(400.0), "3 of 23");
     }
 
-    // A round given no message has no jump for each character, so it gives no value to that line.
-    #[test]
-    fn a_round_given_no_message_gives_no_jump_per_character() {
-        let mut none = sample("plan", "opus", 3, 100, 10);
-        none.measures.given = 0;
-        assert_eq!(none.jump_per_char(), None);
-        let history: Vec<Sample> = (0..19).map(|_| none.clone()).collect();
-        let lines = Lines::of(&history, &CellId::from("plan"), "opus", 19);
-        assert!(lines.jump.is_some(), "the line of the jump stands");
-        assert_eq!(lines.jump_per_char, None);
-    }
-
     #[test]
     fn a_rounds_lines_are_its_cells_and_its_cost_is_judged_among_rounds_on_its_model() {
         let history = vec![
@@ -3511,34 +3371,11 @@ mod tests {
             (3, Scope::Flow),
             "two of its own on the model are too few"
         );
-        let jump = lines.jump.expect("a line of the jump");
-        assert_eq!((jump.value, jump.samples, jump.scope), (100.0, 3, Scope::Cell));
-        assert_eq!(
-            lines.jump_per_char.expect("a line of the jump per character").value,
-            2.0
-        );
+        let time = lines.time.expect("a line of the time");
+        assert_eq!((time.value, time.samples, time.scope), (60_000.0, 3, Scope::Cell));
         // A cell with too few rounds of its own is judged by the flow's.
         let build = Lines::of(&history, &CellId::from("build"), "opus", 3);
-        assert_eq!(build.jump.expect("the flow's line").scope, Scope::Flow);
-    }
-
-    /// The runs abandoned for the guard, as the tally keeps them, read from the whole of the records: each with its time,
-    /// in the order of the times, its last round the count of its rounds begun.
-    fn guarded_read(work: &Work) -> Vec<Guarded> {
-        let mut all: Vec<Guarded> = (work.records.abandoned.iter())
-            .filter(|a| a.guarded)
-            .filter_map(|a| {
-                let at = work.time_of(a.at)?;
-                let round = (work.records.rounds.iter()).filter(|r| r.run == a.run).count();
-                Some(Guarded {
-                    at: at.0,
-                    run: a.run,
-                    round,
-                })
-            })
-            .collect();
-        all.sort_by_key(|g| g.at);
-        all
+        assert_eq!(build.time.expect("the flow's line").scope, Scope::Flow);
     }
 
     /// What each of the work's rounds that came back, keep-warm pings and forks cost, with when it ended, read from the
@@ -3653,44 +3490,6 @@ mod tests {
             Some((2_000_000.0, Scope::Days))
         );
         assert!(rare.past());
-    }
-
-    // The runs abandoned for the guard over the last 24 hours are counted, the latest three given, the latest first, and
-    // the next time it changes with nothing recorded is when the earliest of them leaves the 24 hours: fails where one
-    // from before the 24 hours is counted, or the time it changes at misses one leaving.
-    #[test]
-    fn the_runs_abandoned_for_the_guard_over_the_last_24_hours_are_counted_and_the_latest_three_given() {
-        let now = work::Time(10 * DAY_MS);
-        let mut tally = Tally::default();
-        for (k, at) in [
-            now.0 - DAY_MS - 1,
-            now.0 - DAY_MS + 5,
-            now.0 - 300,
-            now.0 - 200,
-            now.0 - 100,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let one = Guarded {
-                at,
-                run: RunId(k as u64 + 1),
-                round: 2,
-            };
-            keep_guarded(&mut tally.guarded, one);
-        }
-        let lately = tally.lately(now, work::Time(0), None);
-        assert_eq!(lately.guarded, 4, "the one from before the 24 hours is not counted");
-        let runs: Vec<u64> = lately.latest_guarded.iter().map(|g| g.run.0).collect();
-        assert_eq!(runs, [5, 4, 3]);
-        assert_eq!(
-            lately.until,
-            Some(work::Time(now.0 + 5)),
-            "when run 2 leaves the 24 hours"
-        );
-        let later = tally.lately(work::Time(now.0 + 5), work::Time(0), None);
-        assert_eq!(later.guarded, 3);
-        assert_eq!(Tally::default().lately(now, work::Time(0), None).guarded, 0);
     }
 
     /// The line of each cell of the works the tally's tests build: `plan` and `build` run on the line `engineer`,
@@ -3851,16 +3650,11 @@ mod tests {
 
         /// The run is abandoned.
         fn abandon(&mut self, run: u64) {
-            self.abandon_for(run, false);
-        }
-
-        /// The run is abandoned, for the run guard where `guarded` says.
-        fn abandon_for(&mut self, run: u64, guarded: bool) {
             let at = self.next();
             self.work.records.push_abandoned(decide::Abandoned {
                 run: RunId(run),
                 at,
-                guarded,
+                guarded: false,
                 why: None,
             });
         }
@@ -4121,11 +3915,6 @@ mod tests {
         let mut spends = tally.spends.clone();
         spends.sort_by_key(|spend| (spend.ended, spend.usd_micros, spend.unpriced));
         assert_eq!(spends, spends_read(work), "the spends with their times, {what}");
-        assert_eq!(
-            tally.guarded,
-            guarded_read(work),
-            "the runs abandoned for the guard, {what}"
-        );
         // What the calls took in all is held to the page's reading of every run by the web's tests.
         assert_eq!(tally.sent_back(), sent_back_read(work), "the rounds sent back, {what}");
         assert_eq!(
@@ -4233,13 +4022,13 @@ mod tests {
             Box::new(|g: &mut Grown| g.filled_last(8)),
             Box::new(|g: &mut Grown| g.back(8, Some(spent_of(1_000, Some(1_500))), Some(back_of(true)))),
             Box::new(|g: &mut Grown| g.abandon(8)),
-            // A run whose round the guard stopped twice is abandoned for it, after its second round.
+            // A run whose two rounds the run guard stopped, as records from before its removal hold, is abandoned.
             Box::new(|g: &mut Grown| g.start(9, "build")),
             Box::new(|g: &mut Grown| g.round(9, "opus", Some(measures(2, 200, 1_000)))),
             Box::new(move |g: &mut Grown| g.back(9, Some(spent_of(1_000, Some(1_200))), Some(guarded()))),
             Box::new(|g: &mut Grown| g.round(9, "opus", Some(measures(2, 200, 1_100)))),
             Box::new(move |g: &mut Grown| g.back(9, Some(spent_of(1_000, Some(1_300))), Some(guarded()))),
-            Box::new(|g: &mut Grown| g.abandon_for(9, true)),
+            Box::new(|g: &mut Grown| g.abandon(9)),
         ]
     }
 
@@ -4286,11 +4075,6 @@ mod tests {
         assert!(!detail.done.is_empty() && !detail.fills.is_empty() && !detail.sent.is_empty());
         assert!(detail.abandoned.contains_key(&RunId(8)) && !grown.work.records.open_runs().contains(&RunId(8)));
         assert!(!detail.people.is_empty() && detail.outside.len() == 2, "{detail:?}");
-        assert!(
-            tally.samples().iter().filter_map(|s| s.before).count() >= 3,
-            "rounds that went on in their session are told the context before them: {:?}",
-            tally.samples()
-        );
         assert!(
             !crate::cache::misses(&grown.work, &tally, LIFE_MS).is_empty(),
             "a round that missed its session's cache"

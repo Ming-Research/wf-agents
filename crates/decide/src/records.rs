@@ -601,18 +601,17 @@ pub struct Returned {
     pub ended: Ending,
 }
 
-/// How a round ended, as the walk reads it to abandon the run of a work that never ends whose round the run guard
-/// stopped twice in a row of failed rounds ([`crate::Abandoning::Guarded`]): the row the engine's pause reads
-/// (`run::pausing`), read from the records alone.
+/// How a round ended, as the records keep it beside where it came back. The walk read it to abandon a run whose rounds
+/// the run guard stopped; the guard was removed, and nothing decides by it now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ending {
-    /// It came back with a return, which ends a row of failed rounds.
+    /// It came back with a return.
     #[default]
     CameBack,
-    /// It failed, otherwise than by the run guard: it stays in a row of failed rounds.
+    /// It failed, otherwise than by the run guard.
     Failed,
-    /// The run guard stopped it.
+    /// The run guard stopped it: only records from before the guard was removed hold it.
     Guarded,
 }
 
@@ -787,9 +786,8 @@ pub struct Write {
 pub struct Abandoned {
     pub run: RunId,
     pub at: Seq,
-    /// Whether the walk abandoned it because the run guard stopped its round twice in a row
-    /// ([`crate::Abandoning::Guarded`]): what the walk reads to count such runs of its cell in a row. Records kept
-    /// before the engine kept it read every run as abandoned for another reason.
+    /// Whether the walk abandoned it because the run guard stopped its round twice in a row, which the run's page says:
+    /// only records from before the guard was removed say so.
     #[serde(default)]
     pub guarded: bool,
     /// Why an act's result was discarded, in the words of the flow in effect when the run was abandoned.

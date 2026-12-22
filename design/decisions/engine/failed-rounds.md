@@ -22,10 +22,6 @@ While the agents' wait lasts, the engine checks the outside under the account wh
 - rejected: an agent proposed checking only the sign-in, with the program's own command for it; the owner rejected it, because the sign-in is not all that fails: the service may go down, and the network may be lost.
 - rejected: an agent proposed trying a service's error again after half a minute, then twice as long each time, pausing after two tries; the owner rejected it, because an overload should be tried again soon, then less and less often, never more than five minutes apart.
 
-### decision a-never-ending-works-run-the-guard-stops-twice-is-abandoned
-A run whose round the run guard stops twice pauses its work, but in a work whose flow never ends it is abandoned, unconsumed, until two runs of its cell in a row were.
-- replaced: Pausing every work whose round the guard stopped twice was on main; the owner changed it, because it stopped 6 of 19,435 rounds, 4 grown by a large message and 2 just over a line, and a stopped architect stops the project (data: `research/guard-growth-explained-by-message-measured.md`).
-
 ### decision a-failure-of-the-connection-is-told-by-its-shape-and-held
 The engine tells a connection failure by the shape of what git, gh and curl say where the host gave no answer, and holds the act, asking again after a wait, where it is reached; no pause counts it.
 - replaced: Telling a failure of the connection only by a list of its words was on main; the owner changed it, because four failures (too slow, a connection cut early, a handshake that timed out, a reset) paused works for the owner, and each new wording would pause one again.

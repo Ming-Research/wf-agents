@@ -22,9 +22,9 @@
 //! the work as kept as the round began, and the line's next round begins the new one, told what its run was doing where
 //! the run ran in the session before.
 //!
-//! The run guard, an overlong prompt and a provider's safety refusal each give the line a new session as the round
-//! that failed so is recorded: what the round was given stays in the session that holds it, and the round is given
-//! again in the new one once the work goes on.
+//! An overlong prompt and a provider's safety refusal each give the line a new session as the round that failed so is
+//! recorded: what the round was given stays in the session that holds it, and the round is given again in the new one
+//! once the work goes on. So does a round the run guard stopped, which only records from before its removal hold.
 //!
 //! As the driver begins a new session of a line one of whose cells is given a block of [`SESSION`], for any of the
 //! reasons above, it writes the block with why, in the same step: the cell that watches it runs in the new session

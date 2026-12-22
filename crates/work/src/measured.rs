@@ -54,7 +54,8 @@ pub struct Measures {
     /// the cache what no compaction changes alone, whatever the message it was given made the prompt. False for a try
     /// kept before this was kept, and for a program whose stream does not say it compacted.
     pub compacted_first: bool,
-    /// The characters of the message it was given.
+    /// The characters of the message it was given; in records from before the run guard was removed, with those of the
+    /// return before it in the session.
     pub given: u64,
     /// What came before the session's messages in its prompt, which the cache reads only where it is what the call
     /// before had: each part by its name, with its value, or the digest of a long one (`model`, `account`, `system`,
@@ -67,8 +68,8 @@ pub struct Measures {
     /// Whether its program said, as its stream began, that it had taken the message in: it is then in the session,
     /// whatever came of the try.
     pub received: bool,
-    /// Whether its context went past the lines of a signal the run guard stops a round on, stopped or let run: such a
-    /// try is no part of the history later rounds are judged by.
+    /// Whether the run guard found its context past the guard's lines, stopped or let run: such a try is no part of the
+    /// history later rounds are judged by. Only records from before the guard was removed say so.
     pub crossed: bool,
     /// Whether what its round took was worked out from its calls at the models' prices, its program having printed no
     /// result to say it: an estimate.

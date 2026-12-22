@@ -15,7 +15,6 @@
 //! - [`cli`]: the command line of a round, the same for every program: its environment, its session, the files its
 //!   hooks read and write, and its stream, read by the program's reader, made into what came back and what it took.
 //! - `cost`: what a call to the model cost, from its tokens.
-//! - [`guard`]: the run guard, which says whether a round's calls are past what the history of its cell explains.
 //! - [`failure`]: the kind of cause of a round that failed, told apart by the fields the program's stream names the
 //!   service's errors in and by the words of what it reported.
 //! - [`returns`]: what came back, read in the form of return of its flow against the cell it was entered for.
@@ -35,7 +34,6 @@ pub mod cli;
 pub mod comparing;
 mod cost;
 pub mod failure;
-pub mod guard;
 pub mod permissions;
 pub mod programs;
 pub mod returns;

@@ -740,8 +740,8 @@ is given are in the data's table above; the page's are in part 2.
   since the first thing recorded, still reads each part whole; it is read once as the owner picks it and again only as
   the owner picks it again, the view's line saying when, and meanwhile the Now part reads the week under way as changes
   come (decision the-system-views-all-time-is-read-as-the-owner-picks-it).
-- The run guard's history: what each round of the work adds to the history of the lines, and what the work spent in
-  all, is worked out once as the round comes back and kept, not read again from every round at each step (decision
+- The history of the lines: what each round of the work adds to it, and what the work spent in all, is worked out once
+  as the round comes back and kept, not read again from every round at each step (decision
   a-rounds-history-is-worked-out-once-as-it-ends). So is what it tells its line's session: each step reads from it, as
   it reads the work before the walk, whether a line begins a new session, what its session was begun on and last
   held, the round a line tries again, and whether the round that ended missed its session's cache; the page reads the
@@ -944,24 +944,7 @@ over the last 24 hours: the amount alone, in the warning colour where it is past
 over each of its own past days, back four weeks, and plain while fewer than the 19 whole past days a line needs have
 passed: the first warning can come 20 days after the architect was added, its 19 past days and the last 24 hours (decision
 a-work-that-never-ends-is-held-to-no-budget). A line is drawn unless the architect spent nothing on nearly every one of
-those days. The architect has no budget, and waits for none of its spend or its time. Nor does it wait where the run
-guard stops a round of its run twice in a row of failed rounds, whatever failed between, as the guard's pause of any
-work counts them: the run is abandoned, and what it was given is new to its cell again, for a run whose first round
-begins a session of its own. Only the third run of a cell in a row so abandoned, with no run of the cell finished or
-abandoned otherwise and no letting on of the architect's own between, pauses the architect, as the guard pauses any
-work, and once the owner lets it on its round runs past the guard (decision
-a-never-ending-works-run-the-guard-stops-twice-is-abandoned). Opening the running scope after the engine starts again
-is no letting on of its own, and starts no count anew.
-
-The owner is told of a run so abandoned on the root's card, not by a wait: while a run of the architect was abandoned
-for the guard in the last 24 hours, the card draws a mark left of the spend, a triangle in the warning colour, with how
-many such runs. Pointing at it says once why such a run is abandoned, in the words `[abandoned]` of the waits file
-gives, then the time and the cell of each of the latest three, how many more there are, and the round a click opens, by
-its name (`W12 run 340 round 2`): the last round of the latest run, the second the guard stopped. A click selects the
-item and opens that round on the item window's Step, the run read by its number whatever part of the work's history the
-window has read, with the round's name above it as a link that can be selected and copied. The mark is explained in the
-legend. The run's page, beside the run's end, and the tool `look`, in its line of the run, say why the run was
-abandoned.
+those days. The architect has no budget, and waits for none of its spend or its time.
 
 ### The other items' windows
 
@@ -1002,5 +985,3 @@ The architect is built in the owner's session, beside a test installation, and t
    `architect/.claude/` of the checkout is left there and taken away by hand. `wf-agents wait` then gives only what the
    overseer handles. Pull request 695, whose changes of the architect's rules are in the `architect` rule set, is then
    closed.
-6. The mark on the root's card of the runs abandoned for the run guard in the last 24 hours, with the words of the
-   abandonment on the run's page. Built.

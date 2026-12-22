@@ -137,8 +137,9 @@ pub enum Why {
     /// The service's safety check flagged the line's last round: the message refused stays in the session that holds
     /// it, so the round is given again, once the work is let on, in a session that does not.
     Flagged,
-    /// The run guard stopped the line's last round, its context having grown past what its cell's history explains:
-    /// it is tried again in a session that does not give it the same context.
+    /// The run guard stopped the line's last round, its context past what its cell's history explained: it is tried
+    /// again in a session that does not give it the same context. Only a round from before the guard was removed was
+    /// stopped so.
     Guarded,
     /// The line's last round failed for a prompt too long for the model: a session that holds it would be too long
     /// for every round after it, so the round is given again, once the work is let on, in a session that does not.

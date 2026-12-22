@@ -1347,8 +1347,8 @@ mod tests {
         assert!(!said.iter().any(|line| line.contains("too few")), "{said:#?}");
     }
 
-    // A round under way is said with what its calls have come to so far, each against the line the run guard judges it
-    // by and whether it is past it, and one whose carrier has said nothing yet is said as before. Fails where a figure is
+    // A round under way is said with what its calls have come to so far, each against the line of its history and
+    // whether it is past it, and one whose carrier has said nothing yet is said as before. Fails where a figure is
     // left out, joined to another round's, or its line or its being past it is misread. Microseconds.
     #[test]
     fn a_round_under_way_is_said_with_what_its_calls_have_come_to_against_their_lines() {

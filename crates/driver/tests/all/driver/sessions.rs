@@ -2310,8 +2310,10 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
     assert!(why.ends_with(": There's an issue with the selected model."), "{why}");
 }
 
+// A work whose round the run guard stopped, as records from before its removal hold, goes on: the round is tried again
+// in a new session, and however many in a row were stopped so pause nothing. Fails where such a work waits for the owner.
 #[test]
-fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pauses_the_work() {
+fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pauses_nothing() {
     let mut s = S::new();
     s.hands_in(100, true);
     let (build, cell) = s.round();
@@ -2333,87 +2335,11 @@ fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pa
     let (again, _) = s.round();
     assert_eq!(again, build);
     assert_eq!(s.engineer(again, 2), (1, true));
-    assert!(!decide::paused(&s.kept().records));
     guarded(&mut s, build);
-    assert!(
-        decide::paused(&s.kept().records),
-        "stopped again, the work waits for the owner"
-    );
-}
-
-// Of a work whose flow never ends, a run whose round the run guard stopped twice pauses nothing: the run is abandoned,
-// and its cell runs again from what it was given, the new run's first round beginning a session of its own; so twice.
-// The third run of the cell in a row stopped twice pauses the work with the run kept, and once the owner lets it on,
-// its next round is that run's. Fails where such a run pauses the work or is kept, or where the third goes round again.
-#[test]
-fn a_never_ending_works_run_the_guard_stops_twice_is_abandoned_and_the_third_in_a_row_pauses_the_work() {
-    let mut s = S::on_flow(endless(), policy("opus"), None);
-    s.hands_in(100, true);
-    // The round under way, of the build, is stopped by the run guard: its run.
-    let guarded = |s: &mut S| {
-        let (run, cell) = s.round();
-        assert_eq!(cell, "build");
-        s.began();
-        s.on(Event::Failed {
-            run,
-            why: "the run guard stopped the round".to_string(),
-            failure: decide::run::Failure::Guarded,
-            resets: None,
-            hindrance: None,
-            spent: Spent::NOTHING,
-        });
-        run
-    };
-    let paused = |s: &S| decide::paused(&s.kept().records);
-    let abandoned = |s: &S, run: RunId| (s.kept().records.abandoned.iter()).any(|a| a.run == run);
-    for time in 1..=2 {
-        let run = guarded(&mut s);
-        assert_eq!(guarded(&mut s), run, "the round is tried again in the same run");
-        assert!(!paused(&s), "stopped twice, the work goes on");
-        assert!(abandoned(&s, run), "the run is abandoned");
-        let (next, _) = s.round();
-        assert_ne!(next, run, "the cell runs again");
-        assert_eq!(
-            s.engineer(next, 1),
-            (2 * time, true),
-            "the new run's first round begins a session of its own"
-        );
-    }
-    let guarded_sessions = (s.sessions().iter()).filter(|(_, why)| *why == Why::Guarded).count();
-    assert_eq!(guarded_sessions, 4, "a new session after each stop");
-    let third = guarded(&mut s);
-    assert_eq!(guarded(&mut s), third);
-    assert!(paused(&s), "the third run in a row stopped twice waits for the owner");
-    assert!(!abandoned(&s, third), "the run is kept");
-    s.on(Event::Resumed);
-    assert_eq!(s.round().0, third, "let on, the work goes on with the run kept");
-    // Its next round runs past the guard: carry lets the round of a run run past what stopped the round before it where
-    // that round, the run's second, was stopped by the guard and the work was let on since it ended, which is what the
-    // records hold.
-    let kept = s.kept();
-    assert_eq!(
-        kept.records.rounds_of(third),
-        (3, 2),
-        "the run's third round is under way"
-    );
-    assert!(
-        matches!(
-            kept.back.get(&(third, 2)).map(|back| &**back),
-            Some(work::Back::Failed {
-                failure: decide::run::Failure::Guarded,
-                ..
-            })
-        ),
-        "the round before it was stopped by the guard"
-    );
-    let ended = (kept.records.returned.iter())
-        .filter(|r| r.run == third)
-        .nth(1)
-        .expect("its second round ended");
-    assert!(
-        decide::latest_letting_on(&kept.records).is_some_and(|p| p.at > ended.at),
-        "the work was let on since that round ended"
-    );
+    assert!(!decide::paused(&s.kept().records), "stopped again, the work goes on");
+    let (third, _) = s.round();
+    assert_eq!(third, build, "the run is kept");
+    assert_eq!(s.engineer(third, 3), (2, true));
 }
 
 /// How a program that keeps a session an hour in its cache has it pinged: 55 minutes after its last call, at most twice
@@ -4007,26 +3933,6 @@ fn a_round_due_while_its_lines_ping_is_under_way_begins_after_the_ping_and_what_
         round.at > compaction,
         "the round began before the compaction it is filled after"
     );
-}
-
-// A round that goes on in its session is given beside its message the return before it, which the session has held
-// only since; a round that begins its session holds none.
-#[test]
-fn a_round_that_goes_on_in_its_session_has_the_return_before_it_and_one_that_begins_it_none() {
-    let mut s = S::new();
-    let (load, _) = s.round();
-    s.hands_in(100, true);
-    let (build, cell) = s.round();
-    assert_eq!(cell, "build");
-    let held = s.driver.work(s.work).expect("the work");
-    let back = driver::history::last_return(held.flow, held.work, "engineer", build, 1);
-    let handed = match back {
-        Some(work::Back::Returned { handed, .. }) => handed.iter().map(|h| h.content.as_str()).collect::<Vec<_>>(),
-        other => panic!("the load's return: {other:?}"),
-    };
-    assert_eq!(handed, ["the context"]);
-    let first = driver::history::last_return(held.flow, held.work, "engineer", load, 1);
-    assert_eq!(first, None, "the load began the session");
 }
 
 /// What a ping that read the engineer's session from the cache took.

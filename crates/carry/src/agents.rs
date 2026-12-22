@@ -54,18 +54,17 @@
 //! The program's environment ends with the variables the flows give every agent's program (`agents/refused.toml`), so
 //! that each start of it has them, whichever way it is started (decision agents-cannot-push-however-it-is-written).
 //!
-//! A round given again after the process of the engine that gave it ended while a try of it ran goes on from that
-//! try, where its program said it began, reached the service or printed its result: what the try kept of its stream is
-//! read as the end of a try that ended by itself, a return there taken as any, one past the run guard's lines failed
-//! for it, and any other a crash, which fails the round in passing, saying the engine ended before it saw the program
-//! end; what the records do not hold of the try, its measures, its compactions and that the service answered it, is
-//! told once, as any try's is, and nothing is given the session again, taken in from main or read of the branch as the
-//! round begins, what the try committed being the round's. The try is read before anything that can end the round
-//! here, so that a round that now fails before its program runs, as for a level the settings no longer have, takes
-//! what the try took. Only a try whose program said none of these, as one the engine ended before it read its message,
-//! is given again, told the same. A round stopped after that process ended takes what such a try took, as its stream
-//! says (its result's spend where it printed one, else its calls at their prices), and tells what the records do not
-//! hold of it, but takes no return from it.
+//! A round given again after the process of the engine that gave it ended while a try of it ran goes on from that try,
+//! where its program said it began, reached the service or printed its result: what the try kept of its stream is read
+//! as the end of a try that ended by itself, a return there taken as any, and any other end a crash, which fails the
+//! round in passing, saying the engine ended before it saw the program end; what the records do not hold of the try,
+//! its measures, its compactions and that the service answered it, is told once, as any try's is, and nothing is given
+//! the session again, taken in from main or read of the branch as the round begins, what the try committed being the
+//! round's. The try is read before anything that can end the round here, so that a round that now fails before its
+//! program runs, as for a level the settings no longer have, takes what the try took. Only a try whose program said
+//! none of these, as one the engine ended before it read its message, is given again, told the same. A round stopped
+//! after that process ended takes what such a try took, as its stream says (its result's spend where it printed one,
+//! else its calls at their prices), and tells what the records do not hold of it, but takes no return from it.
 //!
 //! As a round of a line that may change the work ends with a return, the engine looks at what the work's branch changes
 //! under the paths the project protects, and asks the owner by itself where it is a change not asked of yet, beside
@@ -136,9 +135,8 @@ use work::{Back, Fill, Measures, RanOn, Spent, Time, Took, Why, Work};
 
 use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
-use crate::cli::{self, Calls, InSession, Words};
+use crate::cli::{self, InSession, Words};
 use crate::commit_lines::{self, Whose};
-use crate::guard::{Crossing, Guard};
 use crate::held::{Failing, Held, Stop};
 use crate::permissions::{self, Permissions, Told as _};
 use crate::process::{self, Ran};
@@ -961,12 +959,7 @@ impl Inner {
         // its stream says what came of it. It is read before anything that can end the round here, so that what the try
         // took is the round's however it ends. Nothing is taken in or read of the branch for it as it begins: what that
         // try committed is the round's, read as it ends.
-        let left = match self.left(round, Some(teller)).await? {
-            Some(Left {
-                guarded: Some(failed), ..
-            }) => return Ok(failed),
-            left => left,
-        };
+        let left = self.left(round, Some(teller)).await?;
         // The project of the work's item, whose repository and declaration the round is run with: the reading of the
         // declaration current as the round begins, which it keeps to its end.
         let frozen = match self.of(&round.item) {
@@ -1099,14 +1092,6 @@ impl Inner {
         let _one = lock.lock().await;
         let InSession { number, mut begin } = cli::in_session(flow, work, line, round.run, round.number);
         let session = session::session(self.installation, round.work, line, number);
-        // What the round is judged by while it runs: the prompt its session last had, and whether the owner let it run
-        // past the guard.
-        let last = driver::history::last_prompt(flow, work, line, round.run, round.number);
-        // default: a round with no earlier return returned no characters.
-        let returned = driver::history::last_return(flow, work, line, round.run, round.number).map_or(0, chars_of);
-        let waived = let_run(work, round.run, round.number, Failure::Guarded);
-        // The guard stopped the run's round before this one, which this one is tried again for.
-        let guarded_before = stopped_before(work, round.run, round.number, Failure::Guarded);
         // The system prompt and the form of return are the session's: made from the worktree and the flow as it begins,
         // and kept, so that every try of every round of it is given those it began with.
         let begun_with = || -> Result<(String, String), String> {
@@ -1252,21 +1237,14 @@ impl Inner {
                             },
                         ),
                     );
-                    // The stream is kept as it comes, so that what the agent is doing can be read while it does it; and
-                    // the run guard judges each call as the stream tells it, stopping the program at a signal past its
-                    // lines.
+                    // The stream is kept as it comes, so that what the agent is doing can be read while it does it.
                     let mut kept = Keeping::to(&stream_at, &using.program, Some(&calls))?;
                     // A call the program reports no cost of is priced at what its earlier reports of the work's calls
                     // on the model tell.
                     kept.stream.learned = self.learned(&round.flow, &round.kept, using.program.as_ref());
-                    // What the engine gave the round in its session: its message, and the return before it, which the
-                    // session has held only since its last call, so that a short message after a long return is no
-                    // jump.
-                    let given = told.chars().count() as u64 + returned;
-                    let mut guard = Guard::new(round.lines.clone(), last, given, waived);
+                    let given = told.chars().count() as u64;
                     let (enough, got_enough) = oneshot::channel();
                     let mut enough = Some(enough);
-                    let mut crossed: Option<Crossing> = None;
                     let mut told_answered = false;
                     let mut asks = UsageAsks::default();
                     // Nothing is told of the calls until the first: a try follows another only where the program
@@ -1313,18 +1291,6 @@ impl Inner {
                                     teller.going(round.number, going);
                                 }
                             }
-                            if crossed.is_none()
-                                && let Some(crossing) = guard.judge(kept.calls())
-                            {
-                                crossed = Some(crossing);
-                                if guard.stops()
-                                    && let Some(enough) = enough.take()
-                                {
-                                    // default: the send fails only where the try already ended, and then no one waits
-                                    // for the `enough`.
-                                    let _ = enough.send(());
-                                }
-                            }
                             // A program its stream says will not end by itself is stopped, its round failed for the
                             // cause the stream says.
                             if kept.stream.stopped().is_some()
@@ -1351,15 +1317,12 @@ impl Inner {
                         teller.usage_due(account);
                     }
                     // Each compaction of the try is recorded while the round is still under
-                    // way, however the try ended; and so is what the calls of a try whose program ran came to. A round
-                    // the guard stopped printed no result: what it took is its calls at their models' prices. So is
-                    // what a try took whose program ended of itself with no result to say it, as one that crashed.
+                    // way, however the try ended; and so is what the calls of a try whose program ran came to. What a
+                    // try took whose program ended with no result to say it, as one that crashed or was stopped, is its
+                    // calls at their models' prices.
                     let compactions = marked(&compacted).await?;
-                    let got_enough = crossed.is_some() && guard.stops();
-                    // So is what a try took that was stopped, and what it took is what its stream says.
-                    let ran_to_its_end = ran.is_ok();
-                    let priced = got_enough || (ran_to_its_end && kept.stream.estimated());
-                    let measures = kept.measures(given, before, crossed.is_some(), priced);
+                    let priced = ran.is_ok() && kept.stream.estimated();
+                    let measures = kept.measures(given, before, priced);
                     tell_try(teller, line, n, compactions, measures);
                     // The session the program said it runs in, by its own id, which a program that names its sessions
                     // is gone on in under at the line's next round.
@@ -1384,11 +1347,6 @@ impl Inner {
                         }
                     };
                     let Ran::Ended { status, stderr, .. } = ran else {
-                        // Stopped by the guard, the round failed for it, having taken what its calls cost.
-                        if let Some(crossing) = crossed.filter(|_| got_enough) {
-                            let words = &of.beside.cost.guard;
-                            return Ok(guarded(&crossing, words, &kept.stream, compactions, guarded_before));
-                        }
                         // Stopped as its stream said it would not end by itself, the round failed for the cause it
                         // said, having taken what its calls cost.
                         if let Some(stopped) = kept.stream.stopped() {
@@ -1685,9 +1643,8 @@ impl Inner {
     /// it as the session reopened, what its calls came to, where the stream kept the start of each, and that the
     /// service answered it. It is read whatever the settings now say of the round's item, its project or its level, and
     /// whether or not its worktree is there: what came before the session's messages that they no longer say is left
-    /// out of its measures, and a try past the run guard's lines with no project to word why is read as any other. A try
-    /// that no program of those registered reads, as one that ran with a program this build does not register, is not
-    /// read: why.
+    /// out of its measures. A try that no program of those registered reads, as one that ran with a program this build
+    /// does not register, is not read: why.
     async fn left(&self, round: &Round, teller: Option<&Teller>) -> Result<Option<Left>, String> {
         let (flow, work) = (&*round.flow, &*round.kept);
         let base = self.kept(round);
@@ -1697,9 +1654,6 @@ impl Inner {
         };
         stream.learned = self.learned(flow, work, stream.program().as_ref());
         let line = (round.cell.line.as_deref()).ok_or_else(|| format!("the cell {} names no line", round.cell.id))?;
-        // default: a work whose project the settings no longer have has no words of its project, and what needs them
-        // says nothing.
-        let of = self.of(&round.item).ok();
         // What the try ran on, as the records say it began on it or else as the try kept it, and the account it ran
         // under; and what its message filled, which the records lack where the process of the engine that began it
         // ended before it recorded it.
@@ -1758,17 +1712,11 @@ impl Inner {
                 before.remove(part);
             }
         }
-        // What the try was given, and how the run guard judges its calls.
+        // What the try was given.
         let told = tokio::fs::read_to_string(kept::at(&base, n).0)
             .await
             .map_err(|e| format!("{}: {e}", kept::at(&base, n).0.display()))?;
-        // default: a round with no earlier return returned no characters.
-        let returned = driver::history::last_return(flow, work, line, round.run, round.number).map_or(0, chars_of);
-        let given = told.chars().count() as u64 + returned;
-        let last = driver::history::last_prompt(flow, work, line, round.run, round.number);
-        let waived = let_run(work, round.run, round.number, Failure::Guarded);
-        let mut guard = Guard::new(round.lines.clone(), last, given, waived);
-        let crossing = guard.judge(&stream.own);
+        let given = told.chars().count() as u64;
         // What the records hold of it already: the compactions told since it began, and its measures.
         let since = ran
             .map(|r| r.at)
@@ -1794,7 +1742,7 @@ impl Inner {
         }
         let priced = stream.estimated();
         let measures = (!measured && starts)
-            .then(|| measures(&stream, given, before, crossing.is_some(), priced))
+            .then(|| measures(&stream, given, before, priced))
             .flatten();
         let filled = (work.filled.iter()).any(|f| f.run == round.run && f.round == round.number && f.attempt == n);
         // The service served the round: a wait every work shares need not wait for its end.
@@ -1819,17 +1767,7 @@ impl Inner {
         }
         // default: older carriers left a copy of the message here. There is nothing to clean up for a newer try.
         let _ = tokio::fs::remove_file(base.with_extension("again.md")).await;
-        // A try past a signal the run guard stops a round on, which printed no result, failed for it, as the engine
-        // that ended would have stopped it.
-        let guarded_before = stopped_before(work, round.run, round.number, Failure::Guarded);
-        let got_enough = crossing.is_some() && guard.stops() && !stream.has_result();
-        let guarded = (crossing.filter(|_| got_enough).zip(of))
-            .map(|(crossing, of)| guarded(&crossing, &of.beside.cost.guard, &stream, compactions, guarded_before));
-        Ok(Some(Left {
-            stream,
-            compactions,
-            guarded,
-        }))
+        Ok(Some(Left { stream, compactions }))
     }
 
     /// What a round stopped with nothing carrying it out took: what its last try took, as what it kept of its stream
@@ -2091,25 +2029,6 @@ impl Inner {
             }
         })
     }
-}
-
-/// How many characters a round came back with, as its return writes them: what it dealt with, handed in, asked for and
-/// said; nothing for a round that failed.
-fn chars_of(back: &Back) -> u64 {
-    let written = match back {
-        Back::Returned {
-            dealt_with,
-            handed,
-            asks,
-            said,
-            ..
-        } => serde_json::to_string(&(dealt_with, handed, asks, said)),
-        Back::HandedIn(handed) => serde_json::to_string(handed),
-        Back::Asked(asks) => serde_json::to_string(asks),
-        Back::Failed { .. } => return 0,
-    };
-    // default: serialising these already-stored records cannot fail, so the 0 is never taken.
-    written.map_or(0, |text| text.chars().count() as u64)
 }
 
 /// What comes before a session's messages in the prompt of a call on this, under this account, with this system
@@ -3511,35 +3430,6 @@ fn stretch(work: &Work) -> decide::Seq {
         .unwrap_or(decide::Seq(0))
 }
 
-/// The rounds of the run before the one of this number that ran to an end of their own, newest first: those that
-/// failed for another cause than `kind`, or were cut off, passed over.
-fn ended_before(work: &Work, run: RunId, number: usize, kind: Failure) -> Option<(usize, &Back)> {
-    (1..number)
-        .rev()
-        .find_map(|k| match work.back.get(&(run, k)).map(|back| &**back) {
-            Some(back @ Back::Failed { failure, .. }) if *failure == kind => Some((k, back)),
-            Some(Back::Failed { .. }) | None => None,
-            Some(back) => Some((k, back)),
-        })
-}
-
-/// Whether the round of the run before this one, passing over those that failed otherwise, failed of this kind.
-fn stopped_before(work: &Work, run: RunId, number: usize, kind: Failure) -> bool {
-    matches!(ended_before(work, run, number, kind), Some((_, Back::Failed { failure, .. })) if *failure == kind)
-}
-
-/// Whether the owner let the round of this number of the run run past what stopped the run's round before it, of this
-/// kind: that round, passing over those that failed for another cause or were cut off, failed of it, and the work was
-/// let on since it ended.
-fn let_run(work: &Work, run: RunId, number: usize, kind: Failure) -> bool {
-    let Some((k, Back::Failed { failure, .. })) = ended_before(work, run, number, kind) else {
-        return false;
-    };
-    let ended = (work.records.returned.iter()).filter(|e| e.run == run).nth(k - 1);
-    let let_on = |at: decide::Seq| decide::latest_letting_on(&work.records).is_some_and(|p| p.at > at);
-    *failure == kind && ended.is_some_and(|ended| let_on(ended.at))
-}
-
 /// When the account's usage limit resets, where the failure is that limit and the program's stream or its report says
 /// when, the time now read by the clock.
 fn resets(
@@ -3812,13 +3702,13 @@ impl Keeping {
     }
 
     /// The calls of the session's own agent the stream has told so far.
-    fn calls(&self) -> &Calls {
+    fn calls(&self) -> &cli::Calls {
         &self.stream.own
     }
 
     /// What the try's calls came to ([`measures`]).
-    fn measures(&self, given: u64, before: BTreeMap<String, String>, crossed: bool, priced: bool) -> Option<Measures> {
-        measures(&self.stream, given, before, crossed, priced)
+    fn measures(&self, given: u64, before: BTreeMap<String, String>, priced: bool) -> Option<Measures> {
+        measures(&self.stream, given, before, priced)
     }
 
     /// Takes a line of the program's output, without its newline, after the lines the hook appended for calls before
@@ -3856,15 +3746,9 @@ impl Keeping {
 }
 
 /// What a try's calls came to, as its stream told them, given a message of this many characters, with what came before
-/// the session's messages and the program's version, tools and agents as its stream told them, whether it went past the
-/// run guard's lines, and whether what it took is priced from its calls; none where its program printed nothing.
-fn measures(
-    stream: &cli::Stream,
-    given: u64,
-    mut before: BTreeMap<String, String>,
-    crossed: bool,
-    priced: bool,
-) -> Option<Measures> {
+/// the session's messages and the program's version, tools and agents as its stream told them, and whether what it took
+/// is priced from its calls; none where its program printed nothing.
+fn measures(stream: &cli::Stream, given: u64, mut before: BTreeMap<String, String>, priced: bool) -> Option<Measures> {
     if stream.is_empty() {
         return None;
     }
@@ -3903,7 +3787,8 @@ fn measures(
         given,
         before,
         received: stream.began(),
-        crossed,
+        // Only the run guard, which stops no round now, found a try past its lines.
+        crossed: false,
         priced,
     })
 }
@@ -3955,8 +3840,6 @@ struct Left {
     stream: cli::Stream,
     /// How many times the program compacted the session during it.
     compactions: u32,
-    /// Where it went past a signal the run guard stops a round on and printed no result, the round's failure for it.
-    guarded: Option<Carried>,
 }
 
 /// The account whose usage the loop is to read by the program's own start now that a call was made under it: the account
@@ -3997,24 +3880,6 @@ fn tell_try(teller: &Teller, line: &str, n: usize, compactions: u32, measures: O
     if let Some(measures) = measures {
         teller.measured(n, measures);
     }
-}
-
-/// Why a try the run guard stopped failed, in the words beside the flows, with the last tools it used, `again` where
-/// the guard stopped the run's round before it too; and what it took: its calls at their models' prices, with its
-/// compactions.
-fn guarded(
-    crossing: &Crossing,
-    words: &flow::agents::GuardWords,
-    stream: &cli::Stream,
-    compactions: u32,
-    again: bool,
-) -> Carried {
-    let why = crossing.words(words, &stream.tools, again);
-    let spent = Spent {
-        compactions,
-        ..stream.spent()
-    };
-    Carried::Failed(why, Failure::Guarded, program::Fields::default(), spent)
 }
 
 /// Why a try whose stream said it would not end by itself failed, in the words beside the flows with what the line
@@ -4464,93 +4329,6 @@ mod tests {
         work.records
             .extend_pauses([pause(10, true, Pauser::Engine), pause(12, false, Pauser::Person)]);
         assert_eq!(stretch(&work), Seq(12));
-    }
-
-    // The same for the run the guard stopped: Start all after a batch does not let its next round run past the guard.
-    #[test]
-    fn a_run_the_guard_stopped_is_not_let_past_it_by_a_letting_on_of_a_pause_written_in_a_batch() {
-        let (run, guard) = (RunId(1), Failure::Guarded);
-        let stopped = failed(
-            &[Some(guard), Some(guard)],
-            vec![batched(50, true, Pauser::Engine), pause(60, false, Pauser::Person)],
-        );
-        assert!(
-            !let_run(&stopped, run, 3, guard),
-            "the guard's stop is not let past by Start all"
-        );
-    }
-
-    /// A work whose one run's rounds ended so, each a round of its own, the work paused and let on as the pauses say.
-    fn failed(backs: &[Option<Failure>], pauses: Vec<Pause>) -> Work {
-        let mut work = Work::default();
-        let run = RunId(1);
-        for (k, back) in backs.iter().enumerate() {
-            let at = 10 * k as u64 + 1;
-            work.records.push_rounds(Began { run, at: Seq(at) });
-            work.records.push_returned(Returned {
-                run,
-                at: Seq(at + 1),
-                ended: decide::Ending::CameBack,
-                calls_line: None,
-            });
-            let back = match back {
-                Some(failure) => Back::Failed {
-                    why: "it failed".to_string(),
-                    failure: *failure,
-                    resets: None,
-                    hindrance: None,
-                },
-                None => Back::HandedIn(Vec::new()),
-            };
-            work.back.insert((run, k + 1), back.into());
-        }
-        // The round the questions are about, under way.
-        work.records.push_rounds(Began { run, at: Seq(1000) });
-        work.records.extend_pauses(pauses);
-        work
-    }
-
-    #[test]
-    fn a_round_after_the_guard_stopped_its_run_and_the_owner_let_the_work_on_runs_past_the_guard() {
-        let (run, guard) = (RunId(1), Failure::Guarded);
-        let let_on = || vec![pause(50, true, Pauser::Engine), pause(60, false, Pauser::Person)];
-        let stopped = failed(&[Some(guard), Some(guard)], Vec::new());
-        assert!(!let_run(&stopped, run, 3, guard), "not let on since");
-        let stopped = failed(&[Some(guard), Some(guard)], let_on());
-        assert!(let_run(&stopped, run, 3, guard));
-        assert!(stopped_before(&stopped, run, 3, guard));
-        assert!(!let_run(&stopped, run, 1, guard), "a first round");
-        // A failure of another cause between, as in passing after the owner's Start, does not undo the release.
-        let between = failed(&[Some(guard), Some(Failure::Passing)], let_on());
-        assert!(let_run(&between, run, 3, guard));
-        // A round that ended of itself since does.
-        let ended = failed(&[Some(guard), None], let_on());
-        assert!(!let_run(&ended, run, 3, guard));
-        let flagged = failed(&[Some(Failure::Flagged)], let_on());
-        assert!(!let_run(&flagged, run, 2, guard), "stopped for another cause");
-    }
-
-    #[test]
-    fn a_return_counts_the_characters_it_was_written_in_and_a_failure_none() {
-        let handed = vec![work::Handed {
-            block: "plan".into(),
-            content: "Greet by name.".to_string(),
-            matters: true,
-            value: None,
-        }];
-        let back = Back::HandedIn(handed.clone());
-        assert_eq!(
-            chars_of(&back),
-            serde_json::to_string(&handed).unwrap().chars().count() as u64
-        );
-        assert!(chars_of(&back) > "Greet by name.".len() as u64);
-        let failed = Back::Failed {
-            why: "the program crashed".to_string(),
-            failure: Failure::Passing,
-            resets: None,
-            hindrance: None,
-        };
-        assert_eq!(chars_of(&failed), 0);
     }
 
     // What a round under way is told is in the words of the message's file: a message to its line is given as the line
@@ -5037,7 +4815,7 @@ mod tests {
             &["config", "merge.x.driver", &program.display().to_string()],
         );
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), Work::default());
         let kept = catch_up::kept_at(dir.path(), round.work, round.run);
         std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
         let took_in = r#"{"name":"main","outcome":{"outcome":"took_in","main":"beef","merge":"c0ffee"}}"#;
@@ -8002,19 +7780,13 @@ mod tests {
     }
 
     /// The carrier of the engineer's flow's rounds, its data in this directory, and R2's first round of run 7 of work
-    /// 3, as its `give` keeps it, the work as kept being this one and the round judged by these lines.
-    fn given_round_of(dir: &Path, kept: Work, lines: driver::history::Lines) -> (Agents, Round) {
-        given_round_where(dir, kept, lines, Ok(()), Arc::new(SystemClock))
+    /// 3, as its `give` keeps it, the work as kept being this one.
+    fn given_round_of(dir: &Path, kept: Work) -> (Agents, Round) {
+        given_round_where(dir, kept, Ok(()), Arc::new(SystemClock))
     }
 
     /// As [`given_round_of`], where the project is held for this reason when it is `Err`, and the clock is this one.
-    fn given_round_where(
-        dir: &Path,
-        kept: Work,
-        lines: driver::history::Lines,
-        project: Result<(), &str>,
-        clock: Arc<dyn Clock>,
-    ) -> (Agents, Round) {
+    fn given_round_where(dir: &Path, kept: Work, project: Result<(), &str>, clock: Arc<dyn Clock>) -> (Agents, Round) {
         let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
         let project_settings = settings.projects["example"].clone();
         let (flow, beside) = engineer();
@@ -8062,7 +7834,7 @@ mod tests {
             given: work::Given::Task,
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             kept: Arc::new(kept),
-            lines,
+            lines: Default::default(),
             known_tests: Default::default(),
             account: Some(service::Account {
                 addition: None,
@@ -8125,7 +7897,7 @@ mod tests {
     #[tokio::test]
     async fn the_words_told_a_round_reach_it_only_where_its_hook_gave_them_before_it_ended() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), Work::default());
         let (_, beside) = engineer();
         let files = words_of(&agents, &round);
         agents.inner.tell(&round, telling_at(10, "Keep it to one table.")).await;
@@ -8164,7 +7936,7 @@ mod tests {
     #[tokio::test]
     async fn words_told_twice_before_the_hook_gives_wait_in_one_file_the_first_first() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), Work::default());
         let (_, beside) = engineer();
         let files = words_of(&agents, &round);
         agents.inner.tell(&round, telling_at(20, "Keep it short.")).await;
@@ -8183,7 +7955,7 @@ mod tests {
     #[tokio::test]
     async fn a_round_that_ends_before_its_hook_gave_words_told_twice_is_given_neither() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), Work::default());
         let files = words_of(&agents, &round);
         agents.inner.tell(&round, telling_at(20, "Keep it short.")).await;
         agents.inner.tell(&round, telling_at(22, "Shorter still.")).await;
@@ -8430,7 +8202,7 @@ mod tests {
     #[test]
     fn the_budget_counts_what_the_work_spent_on_forks() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), Work::default());
         let spent = Spent {
             took: Took {
                 usd_micros: 1_000_000,
@@ -8468,7 +8240,7 @@ mod tests {
     #[test]
     fn the_budget_and_the_warming_of_sessions_are_what_the_settings_last_put_in_force_give() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), Work::default());
         let spent = Spent {
             took: Took {
                 usd_micros: 1_000_000,
@@ -8535,7 +8307,7 @@ mod tests {
             },
         );
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), kept, Default::default());
+        let (agents, round) = given_round_of(dir.path(), kept);
         left_by_an_engine(
             &agents,
             &round,
@@ -8576,7 +8348,7 @@ mod tests {
     #[test]
     fn a_work_whose_flow_never_ends_waits_for_nothing_of_its_spend() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), Work::default());
         let costly = Spent {
             took: Took {
                 usd_micros: 9_000_000,
@@ -8717,20 +8489,6 @@ mod tests {
         (measured, compacted, answered)
     }
 
-    /// Whether each try's measures, as the loop was told them, say its context went past the lines of a signal the run
-    /// guard stops a round on.
-    fn crossed_told(told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<bool> {
-        (std::iter::from_fn(|| told.try_recv().ok()))
-            .filter_map(|message| match message {
-                service::Message::Happened {
-                    event: engine::Event::Measured { measures, .. },
-                    ..
-                } => Some(measures.crossed),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// The round carried out, with its teller's channel.
     async fn carried(
         agents: &Agents,
@@ -8766,13 +8524,13 @@ mod tests {
             attempt: 1,
             measures: Measures::default(),
         });
-        let (agents, round) = given_round_of(dir.path(), kept, Default::default());
+        let (agents, round) = given_round_of(dir.path(), kept);
         left_by_an_engine(&agents, &round, &stream, 2);
         let (_, mut heard) = carried(&agents, &round).await;
         assert_eq!(told(&mut heard), (Vec::new(), 1, true));
 
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &stream, 2);
         let (carried, mut heard) = carried(&agents, &round).await;
         assert_eq!(told(&mut heard), (vec![1], 2, true));
@@ -8826,56 +8584,6 @@ mod tests {
         }
     }
 
-    // A left try whose first prompt jumped past the run guard's lines, over the 100 tokens its session last held, and
-    // which printed no result, fails for the guard, as its engine would have stopped it, so that its line begins a new
-    // session. Well under a second alone; no other test holds the guard of a left try.
-    #[tokio::test]
-    async fn a_left_try_past_the_guard_s_lines_fails_for_the_guard() {
-        let line = |value: f64| driver::history::Line {
-            value,
-            samples: 3,
-            scope: driver::history::Scope::Cell,
-        };
-        let lines = |per_char: f64| driver::history::Lines {
-            jump: Some(line(10.0)),
-            jump_per_char: Some(line(per_char)),
-            ..Default::default()
-        };
-        let work = || {
-            let mut work = left_work();
-            let mut before = work.spent.remove(&(RunId(6), 1)).expect("the round before");
-            before.context_tokens = Some(100);
-            work.spent.insert((RunId(6), 1), before);
-            work
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), work(), lines(1.0));
-        let stream = [INIT.to_string(), start(1_000), called(1), start(5_000), called(2)];
-        left_by_an_engine(&agents, &round, &stream, 0);
-        let (stopped, mut heard) = carried(&agents, &round).await;
-        let Carried::Failed(why, failure, _, _) = stopped else {
-            panic!("the round did not fail");
-        };
-        assert_eq!(failure, Failure::Guarded, "{why}");
-        assert_eq!(
-            crossed_told(&mut heard),
-            [true],
-            "its measures say it went past the lines"
-        );
-        // The same jump, past the line of the whole of it, is not a stop where the message the round was given explains
-        // it: its line for each character is far above what it rose by.
-        let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), work(), lines(1e12));
-        left_by_an_engine(&agents, &round, &stream, 0);
-        let (explained, mut heard) = carried(&agents, &round).await;
-        assert!(
-            !matches!(explained, Carried::Failed(_, Failure::Guarded, _, _)),
-            "a round explained by its message is not stopped"
-        );
-        // Its measures say it did not cross, so that it is history and is not left out of it as a round past the lines.
-        assert_eq!(crossed_told(&mut heard), [false]);
-    }
-
     // A left try whose stream is only a result saying that its session is not found, as version 2.1.327 prints it, was
     // refused, and is none: its round is given again and tries the session the other way. A result that is an error for
     // another reason is a left try. Well under a second alone; no other test holds a left try that was refused.
@@ -8888,12 +8596,12 @@ mod tests {
         };
         let lost = failed("No conversation found with session ID: 00000000-0000-5000-8000-000000000001");
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[lost], 0);
         assert!(agents.inner.left(&round, None).await.expect("it is read").is_none());
 
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[failed("Prompt is too long")], 0);
         assert!(agents.inner.left(&round, None).await.expect("it is read").is_some());
     }
@@ -8905,7 +8613,7 @@ mod tests {
     #[tokio::test]
     async fn a_left_try_no_registered_program_reads_fails_its_round_with_why() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[r#"{"session":"other-1"}"#.to_string()], 0);
         let entered = serde_json::json!({
             "on": { "program": "other", "level": "1", "model": "m", "effort": null, "directory": null, "account": null },
@@ -8925,7 +8633,7 @@ mod tests {
     #[tokio::test]
     async fn a_left_try_whose_session_kept_a_system_prompt_that_cannot_be_read_fails_its_round_with_why() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[INIT.to_string(), called(1)], 0);
         let line = round.cell.line.as_deref().expect("a line");
         let InSession { number, .. } = cli::in_session(&round.flow, &round.kept, line, round.run, round.number);
@@ -8945,7 +8653,7 @@ mod tests {
     #[tokio::test]
     async fn what_a_stopped_rounds_try_took_is_not_known_where_it_cannot_be_read() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[r#"{"session":"other-1"}"#.to_string()], 0);
         let entered = serde_json::json!({
             "on": { "program": "other", "level": "1", "model": "m", "effort": null, "directory": null, "account": null },
@@ -8956,7 +8664,7 @@ mod tests {
         assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, true));
         // A round that left no try took nothing, and that is known.
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         let spent = agents.inner.left_spent(&round, None).await;
         assert_eq!((spent.took.usd_micros, spent.took.unpriced), (0, false));
     }
@@ -8970,7 +8678,6 @@ mod tests {
         let (agents, round) = given_round_where(
             dir.path(),
             Work::default(),
-            Default::default(),
             Err("the project example is held"),
             Arc::new(SystemClock),
         );
@@ -8998,7 +8705,7 @@ mod tests {
     #[tokio::test]
     async fn a_left_stream_that_kept_no_start_of_its_calls_says_no_measures() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[INIT.to_string(), called(1)], 0);
         let (carried, mut heard) = carried(&agents, &round).await;
         assert_eq!(told(&mut heard).0, Vec::<usize>::new());
@@ -9018,7 +8725,7 @@ mod tests {
     #[tokio::test]
     async fn a_round_stopped_after_its_engine_ended_takes_what_its_left_try_took() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[INIT.to_string(), start(1_000), called(1)], 0);
         let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let reply = RoundReply::new(round.work, round.run, to);
@@ -9055,7 +8762,7 @@ mod tests {
     #[tokio::test]
     async fn a_round_given_here_and_stopped_as_its_carrying_ends_tells_nothing_of_its_try_again() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(&agents, &round, &[INIT.to_string(), start(1_000), called(1)], 1);
         let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let key = (round.work, round.run, round.number);
@@ -9197,7 +8904,7 @@ mod tests {
     #[tokio::test]
     async fn a_round_stopped_after_its_engine_ended_takes_what_its_left_try_s_result_says() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         let stream = [INIT.to_string(), start(1_000), called(1), result("0.03")];
         left_by_an_engine(&agents, &round, &stream, 0);
         let (to, mut heard) = tokio::sync::mpsc::unbounded_channel();
@@ -9266,7 +8973,7 @@ mod tests {
             "api_error_status": 429, "api_error": "usage_limit_reached", "terminal_reason": "api_error",
             "total_cost_usd": 0.0, "result": "You've hit your weekly limit · resets 11pm" });
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), Default::default());
+        let (agents, round) = given_round_of(dir.path(), left_work());
         left_by_an_engine(
             &agents,
             &round,

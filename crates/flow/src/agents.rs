@@ -668,8 +668,8 @@ pub struct Waits {
 /// Why the walk abandoned a run, which the page says beside the run's end.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct AbandonedWords {
-    /// The run guard stopped its round twice, with no round coming back between, in a work whose flow never ends
-    /// ([`decide::Abandoning::Guarded`]).
+    /// The run guard stopped its round twice, with no round coming back between, in a work whose flow never ends: only
+    /// records from before the guard was removed hold such a run ([`decide::Abandoned::guarded`]).
     pub guarded: String,
     #[serde(default)]
     pub completion_input_changed: String,
@@ -1115,15 +1115,13 @@ pub struct Halts {
     pub no_such_tool: String,
 }
 
-/// `agents/cost.toml`: what the engine says as it runs the agents' program, guards what its rounds cost and keeps their
-/// sessions' prompt caches.
+/// `agents/cost.toml`: what the engine says as it runs the agents' program and keeps its sessions' prompt caches.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Cost {
     pub program: ProgramWords,
     pub check: CheckWords,
     pub ping: PingWords,
     pub fork: ForkWords,
-    pub guard: GuardWords,
     pub work: WorkWords,
 }
 
@@ -1196,31 +1194,6 @@ pub struct ForkWords {
     pub first: String,
     /// What follows its question: `{block}` the block of its return the answer is written in.
     pub into: String,
-}
-
-/// Where a line the run guard judges by comes from, by the scope of its history.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct ScopeWords {
-    pub cell: String,
-    pub flow: String,
-    pub line: String,
-}
-
-/// Why the run guard stopped a round.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub struct GuardWords {
-    /// That it stopped the round, a sentence before what it measured.
-    pub stopped: String,
-    /// That it stopped the run's round again, in the new session its line was given, in place of `stopped`.
-    pub again: String,
-    /// Between that and what it measured.
-    pub then: String,
-    pub jump: String,
-    pub from: String,
-    pub scope: ScopeWords,
-    pub tool: String,
-    pub between: String,
-    pub no_tools: String,
 }
 
 /// Why the engine paused a work for its spending.

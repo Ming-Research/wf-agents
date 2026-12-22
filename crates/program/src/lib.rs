@@ -8,7 +8,7 @@
 //! what the agents may do, and its stream read into facts: the calls to the model with their tokens, what its results
 //! report, the return or why there is none, the session it says it runs in, and what it says of a failure and of the
 //! account's usage. What the engine makes of those facts is the carrier's, the same for every program: the environment
-//! of every start, what a round cost and whether that is known, the run guard's counts, and the kind of a failure.
+//! of every start, what a round cost and whether that is known, the counts of its calls, and the kind of a failure.
 //!
 //! The programs an installation may run its agents with are those its binary registers ([`Registry`]); the
 //! installation's settings name the one in use.
@@ -364,8 +364,6 @@ pub enum Said {
     /// A call of the session's own agent began, whose prompt was sent fresh, read from the cache and written to it in
     /// these tokens: a subagent's is not the session's, and is not said.
     Own { fresh: u64, read: u64, written: u64 },
-    /// The session's own agent used a tool, said once by the use's id: its name, and what it was used on, cut.
-    Tool { id: String, name: String, on: String },
     /// The usage of the account the program runs under.
     Usage(UsageSaid),
     /// The program compacted the session of the session's own agent: what the calls after it go on in is a summary,
