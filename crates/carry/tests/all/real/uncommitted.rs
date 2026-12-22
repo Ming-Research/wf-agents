@@ -207,6 +207,28 @@ async fn a_reason_given_before_a_send_back_still_counts_for_the_return_that_asks
     assert_eq!(kept.records.halted.len(), 1);
 }
 
+// A reason said with a change not committed yet counts once the change is committed: the send-back says that what was
+// not listed stands. Fails where the reason is asked for again.
+#[tokio::test]
+async fn a_reason_given_with_a_change_not_committed_yet_still_counts_once_it_is_committed() {
+    let fake = Fake {
+        build_holds_back_the_guide: true,
+        ..Fake::default()
+    };
+    let mut real = Real::trial(fake);
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
+        .await;
+    let kept = real.work(work);
+    let build = real.run_of(work, "build");
+    let left = Unmet::Uncommitted {
+        changes: " M AGENTS.md".to_string(),
+    };
+    assert_eq!(kept.given.get(&(build, 2)), Some(&Given::SentBack(vec![left])));
+    assert_eq!(kept.given.get(&(build, 3)), None, "the reason is not asked for again");
+}
+
 /// Enter the plan again and keep the build's result out of the loop until the plan hands in. A reply with
 /// `conversation` takes a second run of the plan, given the result of the call: gives the run that hands in.
 async fn plan_while_waiting(real: &mut Real, work: WorkNumber, act: Act) -> (RunId, Message) {

@@ -171,6 +171,9 @@ pub struct Fake {
     pub build_then_asks: bool,
     /// Whether the build asks for the query of the check once it is told its return was sent back for a missing reason.
     pub build_asks_once_sent_back: bool,
+    /// Whether the build, once, changes the guide, says why, and leaves the change uncommitted; once sent back for that
+    /// it commits it and says nothing of why.
+    pub build_holds_back_the_guide: bool,
     /// Whether the run of the build entered for the result of its call commits a file beside the project's tests,
     /// `results.txt`, in its first round, which commits nothing otherwise.
     pub results_beside_tests: bool,
@@ -304,6 +307,7 @@ impl Default for Fake {
             build_beside_tests: false,
             build_then_asks: false,
             build_asks_once_sent_back: false,
+            build_holds_back_the_guide: false,
             results_beside_tests: false,
             build_leaves_an_edit: false,
             build_leaves_a_file: false,
@@ -942,6 +946,10 @@ takes_back() {{
     if [ "$uncommitted" = yes ]; then
         git checkout -q -- greeting.txt
         rm -f cache.txt
+        if [ '{holds_back}' = yes ]; then
+            git add '{guide}'
+            git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The guide held back'
+        fi
     fi
     if [ "$merging" = yes ]; then
         git merge --abort
@@ -1083,6 +1091,11 @@ case "$first" in
             mkdir -p "$(dirname '{expected_file}')"
             printf 'The new value.\n' > '{expected_file}'
             git add '{expected_file}'
+        fi
+        if [ '{holds_back}' = yes ] && [ ! -f "$log/held_back" ]; then
+            : > "$log/held_back"
+            printf 'A line the build held back.\n' >> '{guide}'
+            protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
         fi
         # Why the build changes each file, said once it is told its return was sent back for saying none.
         if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
@@ -1255,6 +1268,7 @@ fi
         beside_tests = yes(fake.build_beside_tests),
         then_asks = yes(fake.build_then_asks),
         asks_once_sent_back = yes(fake.build_asks_once_sent_back),
+        holds_back = yes(fake.build_holds_back_the_guide),
         results_beside = yes(fake.results_beside_tests),
         leaves_edit = yes(fake.build_leaves_an_edit),
         leaves_file = yes(fake.build_leaves_a_file),
