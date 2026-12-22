@@ -2183,6 +2183,18 @@ impl CallReply {
         let _ = self.to.send(Message::Happened { work: self.work, event });
     }
 
+    /// The call of the tool `query` has this result, which came to this.
+    pub fn queried(self, result: String, outcome: work::QueryOutcome) {
+        let event = Event::Queried {
+            halt: self.call,
+            result,
+            outcome,
+        };
+        // default: where the loop has ended, the process is stopping: the call is handed out again when it starts
+        // again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
     /// The call has this result.
     pub fn done(self, result: String) {
         let event = Event::Done {

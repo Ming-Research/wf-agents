@@ -418,6 +418,8 @@ impl Driver {
         // is inserted once.
         self.work.halts.remove(&call);
         self.work.halts.insert(call, engine::Halt::Asked(question.clone()));
+        // A question is no call of a tool, so nothing is judged of it.
+        self.work.first_asked.remove(&call);
         let round = *(self.work.back.keys())
             .rfind(|(of, _)| *of == run)
             .expect("what came back of the round");

@@ -338,6 +338,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "cut",
             "past_end",
             "moment",
+            "moment_ahead",
             "unknown",
             "makers_none",
             "none",

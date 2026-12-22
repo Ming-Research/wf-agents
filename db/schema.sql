@@ -891,6 +891,26 @@ CREATE TABLE halts (
 -- found as one row (`work::Keyed`).
 CREATE INDEX halts_in_order ON halts (work);
 
+-- Each call of a tool an agent asked for, a row for each halt that is one; the halt itself holds the request, which a
+-- query may not read. The run that asked is in `halted` (join on `work` and `halt`), its cell in `started`.
+CREATE TABLE tool_calls (
+    work INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    tool TEXT, -- The tool asked for, as `query` or `run_tests`; NULL where the name is no tool's name.
+    -- The earliest call of the same tool and request among those compared: this return's, and those of the cell's latest
+    -- runs in a row that each dealt with nothing and asked for calls (a run that dealt with something, or asked for no
+    -- call, ends the row). The call itself (`halt`) where none of them asked it, else the earlier call it repeats. Of
+    -- the calls made before this was kept, only those then recorded as new requests have a value, their own `halt`; the
+    -- others are NULL, not judged, which says neither that they were new nor that they repeated.
+    first_asked INTEGER,
+    PRIMARY KEY (work, halt),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX tool_calls_in_order ON tool_calls (work);
+
 -- The result of a halt. A call of a tool whose file says its results are not kept (`kept = false`), as a query of these
 -- records, has none here: `done` keeps that it was answered and when, and the round given its result holds it in its
 -- message. A result kept before such calls kept none is here as it was.
@@ -912,6 +932,22 @@ CREATE TABLE made_again (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     halt INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- What came of each answer to a `query` call that was taken, the first of a call or one of the call made again, at the
+-- place of the entry that took it (its `done` or `made_again`). No row: not kept, as of a call of another tool, one
+-- withdrawn, and an answer taken before these were kept.
+CREATE TABLE query_outcomes (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    failed INTEGER NOT NULL CHECK (failed IN (0, 1)), -- 1 where the answer is an error in place of rows.
+    -- The tables and views the query named, each with the columns it named of it, as JSON `{"table": ["column", ...]}`
+    -- (read with `json_each`): what the statement names, not the rows it touched, a view by its own name and not by what
+    -- it reads inside. Of a failed query, what was seen before it failed, which may be part or nothing.
+    reads TEXT NOT NULL,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );

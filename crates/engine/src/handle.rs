@@ -107,7 +107,10 @@ pub fn handle_with_inputs(
         _ => None,
     };
     let result_of = match &event {
-        Event::Done { halt, .. } | Event::Brought { halt, .. } | Event::Verified { halt, .. } => Some(*halt),
+        Event::Done { halt, .. }
+        | Event::Brought { halt, .. }
+        | Event::Verified { halt, .. }
+        | Event::Queried { halt, .. } => Some(*halt),
         _ => None,
     };
     // What a round's carrier reports of the round is taken under the application the round was given under; what the
@@ -431,6 +434,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::Done { .. }
         | Event::Brought { .. }
         | Event::Verified { .. }
+        | Event::Queried { .. }
         | Event::Ran { .. }
         | Event::Filled { .. }
         | Event::Measured { .. }
@@ -1096,6 +1100,19 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 work.brought.insert(halt, ());
             }
         }
+        // Taken as the same result would be, and what came of it is kept where the result was taken: an answer to a
+        // call already answered that the engine drops keeps nothing.
+        Event::Queried { halt, result, outcome } => {
+            let (answered, made) = (done(work, halt), work.made_again.len());
+            take_kept(end, let_go, work, Event::Done { halt, result })?;
+            let at = match answered {
+                None => done(work, halt),
+                Some(_) => work.made_again.after(made).last().map(|m| m.at),
+            };
+            if let Some(at) = at {
+                work.query_outcomes.push(work::Queried { at, halt, outcome });
+            }
+        }
         // Taken as the same result would be, and marked as one whose text the work's records keep.
         Event::Brought { halt, result } => {
             take_kept(end, let_go, work, Event::Done { halt, result })?;
@@ -1727,19 +1744,16 @@ fn finish(
     let asked = !asks.is_empty();
     // The row of calls the cell's runs asked in is read before this run's calls are rested at, so that none of them is
     // in it.
-    let row = if asked && dealt_with.is_empty() && !flow.progress_tools.is_empty() {
-        row_of_calls(work, run)
-    } else {
-        Vec::new()
-    };
+    let row = if asked { row_of_calls(work, run) } else { Vec::new() };
     let halts: Vec<HaltId> = asks
         .into_iter()
         .map(|ask| rest_at(work, run, None, Halt::Asked(ask), effects))
         .collect();
+    let anew = judge_requests(work, &row, &halts);
     if asked && dealt_with.is_empty() {
         let evidence = track_calls(flow, &work.records, run)
             .into_iter()
-            .chain(new_requests(flow, work, run, &row, &halts));
+            .chain(new_requests(flow, work, run, &anew));
         for evidence in evidence.collect::<Vec<_>>() {
             let at = work.tick();
             work.records.push_call_progress(CallProgress { at, evidence });
@@ -1782,43 +1796,58 @@ fn finish(
     asked::reconcile_completion(flow, work);
 }
 
-/// What the cell's runs before this one asked in its row of calls, as asks: of each call, its tool and request.
-fn row_of_calls(work: &Work, run: RunId) -> Vec<Ask> {
+/// What the cell's runs before this one asked in its row of calls, as the calls with their asks, the earliest first.
+fn row_of_calls(work: &Work, run: RunId) -> Vec<(HaltId, Ask)> {
     let Some(started) = work.records.started_of(run) else {
         return Vec::new();
     };
-    (decide::asked_in_call_row(&work.records, &started.cell).iter())
+    let mut row: Vec<(HaltId, Ask)> = (decide::asked_in_call_row(&work.records, &started.cell).iter())
         .filter_map(|halt| match work.halts.get(halt)? {
-            Halt::Asked(ask) => Some(ask.clone()),
+            Halt::Asked(ask) => Some((*halt, ask.clone())),
             _ => None,
         })
-        .collect()
+        .collect();
+    // Calls are named in the order they were made, so the earliest of the row is the one of the least name.
+    row.sort_by_key(|(halt, _)| *halt);
+    row
 }
 
-/// The evidence of what the run asked, as its return was taken, that no earlier run of its cell's row of calls asked:
-/// of the tools that say a new request is progress, each request that is not the same as one asked before in the row
-/// or earlier in this return. It is judged here, with the request in hand, and kept as it was judged: the deciding code
-/// reads no request, and a flow of a later day must not judge the past again. A request the tool will refuse counts as
-/// new, since no result exists as the return is taken. None where the run dealt with something, which ends the row, or
-/// where no request is new.
-fn new_requests(flow: &Compiled, work: &Work, run: RunId, row: &[Ask], halts: &[HaltId]) -> Option<CallEvidence> {
-    if flow.progress_tools.is_empty() {
-        return None;
-    }
-    let mut seen: Vec<&Ask> = row.iter().collect();
+/// Judges each call of a tool the run asked, once, as its return is taken: the call that first asked the same request
+/// among the row's and this return's earlier ones, itself where none did, kept in `first_asked`. Gives the calls of new
+/// requests, which the limit of calls and the records of the calls both read.
+fn judge_requests(work: &mut Work, row: &[(HaltId, Ask)], halts: &[HaltId]) -> Vec<HaltId> {
+    let mut seen: Vec<(HaltId, Ask)> = row.to_vec();
     let mut anew = Vec::new();
     for halt in halts {
         // default: a halt that is not of a tool, which no return that asks a person gets so far as to rest at, is not a
-        // request of a tool that says a new one is progress.
-        let Some(Halt::Asked(ask @ Ask::Tool { name, .. })) = work.halts.get(halt) else {
+        // request of a tool, and nothing is judged of it.
+        let Some(Halt::Asked(ask @ Ask::Tool { .. })) = work.halts.get(halt) else {
             continue;
         };
-        if !flow.progress_tools.contains(name) || seen.iter().any(|before| before.same_request(ask)) {
-            continue;
+        let ask = ask.clone();
+        let first = (seen.iter().find(|(_, before)| before.same_request(&ask))).map(|(first, _)| *first);
+        if first.is_none() {
+            anew.push(*halt);
+            seen.push((*halt, ask));
         }
-        seen.push(ask);
-        anew.push(*halt);
+        // default: a request no earlier call asked is first asked by this one.
+        work.first_asked.insert(*halt, first.unwrap_or(*halt));
     }
+    anew
+}
+
+/// The evidence of what the run asked that no earlier run of its cell's row of calls asked: of the calls of new requests
+/// ([`judge_requests`]), those of the tools that say a new request is progress. It is judged as the return is taken, with
+/// the request in hand, and kept as it was judged: the deciding code reads no request, and a flow of a later day must
+/// not judge the past again. A request the tool will refuse counts as new, since no result exists as the return is
+/// taken. None where the run dealt with something, which ends the row, or where no request is new.
+fn new_requests(flow: &Compiled, work: &Work, run: RunId, anew: &[HaltId]) -> Option<CallEvidence> {
+    let anew: Vec<HaltId> = (anew.iter())
+        .filter(|halt| {
+            matches!(work.halts.get(*halt), Some(Halt::Asked(Ask::Tool { name, .. })) if flow.progress_tools.contains(name))
+        })
+        .copied()
+        .collect();
     (!anew.is_empty()).then_some(CallEvidence::NewRequests { run, halts: anew })
 }
 

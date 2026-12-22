@@ -426,6 +426,7 @@ fn a_file_before_the_readings_of_main_were_kept_is_migrated_keeping_each_run_wit
         shape(&new.path),
         "the migrated file has other tables than a new one"
     );
+    let work = super::opening::before_calls_were_judged(work);
     assert_eq!(
         store.load(WorkNumber(1)),
         Ok(work.clone()),

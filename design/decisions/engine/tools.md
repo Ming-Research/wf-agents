@@ -162,6 +162,11 @@ A session is given the schema's opening and each table's and view's columns; a q
 - rejected: an agent proposed keeping the whole description and hiding the installation's tables from agents; the owner rejected it, because those tables could then not be read, and the description would still grow with the schema and change the prompt with each comment.
 - rejected: an agent proposed giving `query` only to the lines that use it; the owner rejected it, because it saves only the review and test lines' part (641 of 3,936 calls to the model), those lines lose the tool, and every cell is given the same tools.
 
+### decision agents-read-what-a-call-was-not-its-text
+Of a tool call an agent reads its tool, the earliest same request in its cell's row of calls or return, and of a query its failure and reads; request and result stay hidden.
+- rejected: an agent proposed also opening the requests' text; the architect rejected it for the owner, because every project's agents would read that text, which cannot be taken back and may hold this machine's paths.
+- rejected: an agent proposed opening the requests and their results; the architect rejected it for the owner, because results often hold this machine's paths, as test output and the places of result files.
+
 ### decision a-tools-result-is-kept-whole-and-given-cut
 A result is kept whole only where its tool brings in what the store lacks; a round's results are given whole within a total from the latest, older ones as a sentence naming a file or to ask again.
 - replaced: Keeping every tool's result whole was on main; the owner changed it, because a result the engine works out from its own records is a second copy of what the store holds, and only what comes from outside is worth keeping.

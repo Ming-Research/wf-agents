@@ -85,7 +85,9 @@ fn on() -> Limits {
 }
 
 fn ask(querying: &Querying, sql: &str) -> String {
-    querying.answer(&json!({ "sql": sql }).to_string(), &Arc::new(Cancel::default()))
+    querying
+        .answer(&json!({ "sql": sql }).to_string(), &Arc::new(Cancel::default()))
+        .text
 }
 
 fn rows(answer: &str) -> Vec<Value> {
@@ -101,6 +103,7 @@ fn open_of(kept: &Kept) -> Open {
         hidden_columns: vec![("things".to_string(), "place".to_string())],
         descriptions: Arc::new(descriptions(SCHEMA, &texts())),
         tables: Arc::new(tables(SCHEMA)),
+        shadow: Arc::default(),
     }
 }
 
@@ -241,7 +244,7 @@ fn a_write_of_every_kind_is_refused_by_the_connection_and_changes_nothing_in_the
         words_before,
         "no refused write changed what a row says"
     );
-    let used = connect(&open, &Arc::new(Cancel::default())).unwrap();
+    let used = connect(&open, &Arc::new(Cancel::default()), &Default::default()).unwrap();
     assert_eq!(described(&used), 1);
     for sql in writes(&kept) {
         assert!(used.execute_batch(&sql).is_err(), "{sql}");
@@ -492,7 +495,7 @@ fn a_part_asked_for_after_the_querys_time_or_stop_is_refused_and_the_query_is_an
         "Stopped after 0 ms."
     );
     let cancel = Arc::new(Cancel::default());
-    let conn = connect(&open_of(&kept), &cancel).unwrap();
+    let conn = connect(&open_of(&kept), &cancel, &Default::default()).unwrap();
     let part =
         |conn: &Connection| conn.query_row("SELECT part('things', 'name', 1, 1, 5)", [], |r| r.get::<_, String>(0));
     assert_eq!(part(&conn).unwrap(), "ab\u{e9}ab");
@@ -649,11 +652,14 @@ fn a_query_told_to_stop_is_stopped_where_it_runs() {
         }
         told.tell();
     });
-    let answer = kept.querying.answer(
-        &json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"})
-            .to_string(),
-        &cancel,
-    );
+    let answer = kept
+        .querying
+        .answer(
+            &json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"})
+                .to_string(),
+            &cancel,
+        )
+        .text;
     stopper.join().unwrap();
     assert!(answer.starts_with("Stopped after "), "{answer}");
     assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
@@ -661,11 +667,14 @@ fn a_query_told_to_stop_is_stopped_where_it_runs() {
     let before = Arc::new(Cancel::default());
     before.tell();
     let began = Instant::now();
-    let answer = kept.querying.answer(
-        &json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"})
-            .to_string(),
-        &before,
-    );
+    let answer = kept
+        .querying
+        .answer(
+            &json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n"})
+                .to_string(),
+            &before,
+        )
+        .text;
     assert!(answer.starts_with("Stopped after "), "{answer}");
     assert!(began.elapsed() < Duration::from_secs(10));
 }
@@ -706,7 +715,7 @@ fn a_result_too_long_to_give_is_kept_whole_and_given_cut_with_its_size_and_the_q
     assert_eq!(rest[0]["id"], first.len() + 1);
     // One short enough is given whole, and what is no rows as it is.
     assert_eq!(Querying::cut(&whole, &input, whole.len(), "/t/1.txt"), whole);
-    let said = kept.querying.unavailable();
+    let said = kept.querying.unavailable().text;
     assert_eq!(Querying::cut(&said, &input, 3, "/t/1.txt"), said);
 }
 
@@ -745,7 +754,7 @@ fn a_first_row_longer_than_what_a_message_gives_is_given_shortened_and_the_rest_
 fn a_request_that_is_not_a_query_is_said_so() {
     let kept = kept(1, on());
     for input in ["{}", "[]", "{\"sql\": 3}", "not json"] {
-        let said = kept.querying.answer(input, &Arc::new(Cancel::default()));
+        let said = kept.querying.answer(input, &Arc::new(Cancel::default())).text;
         assert_eq!(said, "Not read.", "{input}");
     }
 }
@@ -1227,6 +1236,9 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
             assert!(said.starts_with("The query failed: "), "{sql}: {said}");
         }
     }
+    // A table the schema hides whole, whose new requests of calls only the engine reads.
+    let said = ask(&querying, "SELECT evidence FROM call_progress");
+    assert!(said.starts_with("The query failed: "), "{said}");
     // Each table agents may read has its description, none of the columns the schema hides is in it, and the table the
     // schema hides has none.
     let visible = tables(store::SCHEMA).iter().filter(|t| !t.hidden()).count();
@@ -1272,6 +1284,25 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
         [json!({"n": 0})]
     );
     drop(store);
+}
+
+// The records of what calls asked for and of what came of each query are for the agents to read. Fails where a comment
+// of the schema hides one of the tables from them, as words that meet the mark of a hidden table across two of its lines
+// do, so that it is refused or has no description.
+#[test]
+fn a_query_of_the_real_store_reads_the_calls_of_tools_and_what_came_of_each_query() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words.")), dir.path(), store::SCHEMA);
+    for (table, columns) in [
+        ("tool_calls", "work, halt, tool, first_asked"),
+        ("query_outcomes", "work, at, halt, failed, reads"),
+    ] {
+        let said = ask(&querying, &format!("SELECT {columns} FROM {table}"));
+        assert_eq!(rows(&said), Vec::<Value>::new(), "{table}");
+        let sql = format!("SELECT name FROM table_descriptions WHERE name = '{table}'");
+        assert_eq!(rows(&ask(&querying, &sql)), [json!({"name": table})]);
+    }
 }
 
 /// The tool's file in the flow, as the engine reads it.
@@ -1621,7 +1652,7 @@ fn part_refuses_the_columns_of_the_real_store_that_a_plain_query_is_refused_and_
         .unwrap();
     assert!(tables.len() > 20, "{tables:?}");
     // One connection of a query asks about every column: a plain select is refused at its preparation, by the authorizer.
-    let conn = connect(&querying.open, &Arc::new(Cancel::default())).unwrap();
+    let conn = connect(&querying.open, &Arc::new(Cancel::default()), &Default::default()).unwrap();
     let (mut read, mut refused) = (Vec::new(), 0);
     for table in &tables {
         let columns: Vec<String> = db
@@ -1791,12 +1822,14 @@ fn a_query_told_to_stop_while_it_calls_part_is_stopped() {
         told.tell();
     });
     let began = Instant::now();
-    let answer = querying.answer(
-        &json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000000) \
+    let answer = querying
+        .answer(
+            &json!({"sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000000) \
                         SELECT sum(length(part('things', 'name', 1, 5000000 + i, 40000))) AS n FROM n"})
-        .to_string(),
-        &cancel,
-    );
+            .to_string(),
+            &cancel,
+        )
+        .text;
     stopper.join().unwrap();
     assert_eq!(answer, "Stopped after 60000 ms.");
     assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
@@ -1849,4 +1882,267 @@ fn part_refuses_a_name_with_a_nul_in_the_words_of_every_other_refusal() {
         let answer = ask(&kept.querying, sql);
         assert!(answer.contains("is no column that can be read"), "{sql}: {answer}");
     }
+}
+
+// What came of an answer: whether it is the tool's words of an error, and the tables and columns the query named, only
+// names of the schema whatever names the query gives its own, and of a view the view alone. Fails where an error is kept
+// as an answer, a name of the query's or what a view reads inside itself is kept, or a hidden name is.
+#[test]
+fn an_answer_says_whether_it_failed_and_which_tables_and_columns_of_the_schema_it_named() {
+    let schema = format!(
+        "{SCHEMA}\n-- The names.\nCREATE VIEW named (\n    id,\n    name\n) AS\nSELECT id, name FROM things;\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let db = Connection::open(dir.path().join(store::FILE)).unwrap();
+    db.execute_batch(&schema).unwrap();
+    db.execute("INSERT INTO things (name, size) VALUES ('a', 1)", [])
+        .unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), &schema);
+    let came = |sql: &str| {
+        let said = querying.answer(&json!({ "sql": sql }).to_string(), &Arc::new(Cancel::default()));
+        let reads: Value = serde_json::from_str(&said.outcome.reads).unwrap();
+        (said.outcome.failed, reads)
+    };
+    assert_eq!(
+        came("SELECT name FROM things WHERE size > 0"),
+        (false, json!({"things": ["name", "size"]}))
+    );
+    assert_eq!(came("SELECT count(*) FROM things"), (false, json!({"things": []})));
+    assert_eq!(
+        came(r#"WITH "/home/somebody" AS (SELECT name AS "/home/other" FROM things) SELECT * FROM "/home/somebody""#),
+        (false, json!({"things": ["name"]}))
+    );
+    assert_eq!(
+        came("SELECT part('things', 'name', 1, 1, 1)"),
+        (false, json!({"things": ["name"]}))
+    );
+    assert_eq!(
+        came("SELECT id, name FROM named"),
+        (false, json!({"named": ["id", "name"]}))
+    );
+    assert!(came("SELECT nothing FROM things").0, "an unknown column fails");
+    assert!(came("SELECT place FROM things").0, "a hidden column fails");
+    assert!(!came("SELECT place FROM things").1.to_string().contains("place"));
+    assert!(
+        querying.answer("not json", &Arc::new(Cancel::default())).outcome.failed,
+        "a request that is not read fails"
+    );
+}
+
+/// A store of the real schema open to queries, held open as the engine holds its store.
+struct Real {
+    querying: Querying,
+    _store: store::Store,
+    _dir: tempfile::TempDir,
+}
+
+impl Real {
+    fn new() -> Real {
+        let dir = tempfile::tempdir().unwrap();
+        let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+        let querying = Querying::new(on(), Some(&tool("Words.")), dir.path(), store::SCHEMA);
+        Real {
+            querying,
+            _store,
+            _dir: dir,
+        }
+    }
+
+    /// The tables and columns the records keep of an answered query.
+    fn reads(&self, sql: &str) -> Value {
+        let input = json!({ "sql": sql }).to_string();
+        let said = self.querying.answer(&input, &Arc::new(Cancel::default()));
+        assert!(!said.outcome.failed, "{sql}: {}", said.text);
+        serde_json::from_str(&said.outcome.reads).unwrap()
+    }
+}
+
+/// [`Real::reads`] of a store of its own.
+fn real_reads(sql: &str) -> Value {
+    Real::new().reads(sql)
+}
+
+// Reference: the comment of `query_outcomes.reads` in `db/schema.sql`: a view is kept by its own name and not by what it
+// reads inside. Every view of the schema, as its views are written, each with its own tables in a WITH. Fails where a
+// table under a view is kept as read, or the view itself is not.
+#[test]
+fn a_query_of_each_view_of_the_real_store_keeps_the_view_and_not_what_it_reads_inside() {
+    let real = Real::new();
+    let mut wrong = Vec::new();
+    let views: Vec<Table> = tables(store::SCHEMA).into_iter().filter(|t| t.view).collect();
+    assert!(!views.is_empty());
+    for view in views {
+        let mut columns: Vec<String> = view.columns.iter().map(|c| c.name.clone()).collect();
+        columns.sort();
+        for (sql, named) in [
+            (format!("SELECT count(*) FROM {}", view.name), Vec::new()),
+            (format!("SELECT * FROM {}", view.name), columns),
+        ] {
+            let kept = real.reads(&sql);
+            let expected = Value::Object(Map::from_iter([(view.name.clone(), json!(named))]));
+            if kept != expected {
+                wrong.push(format!("{sql}: kept {kept}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// Reference: SQL names in USING the columns of both tables the join compares. Fails where a table or a column named
+// only there is left out, as a table of which nothing else is named would be wholly.
+#[test]
+fn a_join_by_using_keeps_the_tables_and_columns_it_names() {
+    let both = json!(["run", "work"]);
+    assert_eq!(
+        real_reads("SELECT count(*) FROM finished JOIN started USING (work, run)"),
+        json!({"finished": both, "started": both})
+    );
+}
+
+// Reference: the comment of `query_outcomes.reads`: the tables the statement names. A query's own table of a name is
+// that name's there. Fails where the table of the schema it takes the name of is kept as named.
+#[test]
+fn a_query_of_its_own_table_of_a_name_keeps_no_table_of_the_schema() {
+    assert_eq!(
+        real_reads("WITH items AS (SELECT 1) SELECT count(*) FROM items"),
+        json!({})
+    );
+}
+
+// Reference: SQL's join by USING or NATURAL is the equality of the columns it names, and a column the schema hides, or
+// any column of a table it hides whole, is not for a query to read, as `halts.what` is refused in a WHERE. Fails where
+// such a join compares one of them with words the query chose, which tells a query whether a hidden text is those
+// words.
+#[test]
+fn a_join_by_using_or_natural_cannot_compare_a_column_the_schema_hides() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words.")), dir.path(), store::SCHEMA);
+    let mut answered = Vec::new();
+    for sql in [
+        "SELECT count(*) FROM (SELECT 'guess' AS what) JOIN halts USING (what)",
+        "SELECT count(*) FROM (SELECT 'guess' AS what) NATURAL JOIN halts",
+        "SELECT count(*) FROM (SELECT 'guess' AS result) JOIN results USING (result)",
+        "SELECT count(*) FROM (SELECT 'guess' AS evidence) JOIN call_progress USING (evidence)",
+        "SELECT count(*) FROM (SELECT 'guess' AS evidence) NATURAL JOIN call_progress",
+    ] {
+        let said = ask(&querying, sql);
+        if !said.starts_with("The query failed: ") {
+            answered.push((sql, said));
+        }
+    }
+    assert!(answered.is_empty(), "{answered:?}");
+}
+
+// Reference: SQLite's documentation of these two pragmas: each sets a limit of the whole process, and reading it gives
+// the limit in force. A query is not to change the engine's process: SQLite carries such a pragma out as the statement
+// is prepared, so no connection may prepare one that a query wrote. Fails where one does, so that another connection
+// reads the value the query asked for.
+#[test]
+fn a_query_of_a_pragma_that_sets_a_limit_of_the_process_is_refused_and_sets_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words.")), dir.path(), store::SCHEMA);
+    let other = Connection::open_in_memory().unwrap();
+    for pragma in ["soft_heap_limit", "hard_heap_limit"] {
+        let read = || -> i64 {
+            other
+                .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))
+                .unwrap()
+        };
+        let before = read();
+        // A limit far past what the process uses, so that a pragma carried out fails the test and nothing else.
+        let said = ask(&querying, &format!("PRAGMA {pragma}=1099511627776"));
+        assert!(said.starts_with("The query failed: "), "{said}");
+        assert_eq!(read(), before, "{pragma}");
+    }
+}
+
+// Reference: the comment of `query_outcomes.reads`: the tables and columns the statement names, and only of a failed
+// query maybe part of them or none. SQLite answers a statement that names the index it is to use, and one after a lone
+// semicolon. Fails where such an answered query is kept as naming nothing.
+#[test]
+fn an_answered_query_naming_an_index_or_after_a_semicolon_keeps_what_it_names() {
+    let real = Real::new();
+    let mut wrong = Vec::new();
+    for sql in [
+        "SELECT tool FROM tool_calls INDEXED BY tool_calls_in_order WHERE work = 1",
+        ";SELECT tool FROM tool_calls WHERE work = 1",
+        "/* why */ ; EXPLAIN QUERY PLAN SELECT tool FROM tool_calls WHERE work = 1",
+    ] {
+        let kept = real.reads(sql);
+        if kept != json!({"tool_calls": ["tool", "work"]}) {
+            wrong.push(format!("{sql}: kept {kept}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// Reference: the comment of `query_outcomes.reads`: only of a failed query may the names kept be part of what it names.
+// SQLite names a table's own index of its key, which the copy a query's names are learnt on cannot be given. Fails where
+// such a query is answered, so that it is kept as naming less than it does.
+#[test]
+fn a_query_whose_names_cannot_be_learnt_is_refused() {
+    let real = Real::new();
+    let sql = "SELECT tool FROM tool_calls INDEXED BY sqlite_autoindex_tool_calls_1 WHERE work = 1";
+    let said = ask(&real.querying, sql);
+    assert!(said.starts_with("The query failed: "), "{said}");
+}
+
+// Reference: the comment of `query_outcomes.reads`: each table the query named, with the columns it named of it, here
+// none. SQLite counts the rows of a table with an index by the index, and opens no table. Fails where such a query is
+// kept as naming nothing.
+#[test]
+fn a_query_that_only_counts_the_rows_of_a_table_with_an_index_keeps_the_table() {
+    assert_eq!(real_reads("SELECT count(*) FROM tool_calls"), json!({"tool_calls": []}));
+}
+
+// Reference: SQLite itself, on a plain read-only connection to the same store. Since a query is refused where its names
+// cannot be learnt from the copy of the tables, each select of readable names that SQLite answers must still be
+// answered: by each index of the store, with table-valued functions, windows, a recursive table and the like. Fails
+// where the copy lacks something such a query needs.
+#[test]
+fn a_select_sqlite_answers_on_the_store_is_not_refused_for_the_copy_of_the_tables() {
+    let real = Real::new();
+    let plain = Connection::open_with_flags(
+        real._dir.path().join(store::FILE),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let readable = tables(store::SCHEMA);
+    let mut queries: Vec<String> = [
+        "SELECT t.number, j.value FROM items t, json_each(t.title) j",
+        "SELECT key FROM json_tree('{}')",
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3) \
+         SELECT i, row_number() OVER (ORDER BY i) FROM n",
+        "VALUES (1), (2)",
+        "SELECT number FROM main.items i NOT INDEXED WHERE i.rowid IN (SELECT rowid FROM items)",
+        "SELECT number FROM items UNION SELECT number FROM items ORDER BY 1 LIMIT 1 OFFSET 0",
+        "SELECT max(number), count(*) FILTER (WHERE title LIKE 'a%') FROM items",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    let mut listed = plain
+        .prepare("SELECT name, tbl_name FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL")
+        .unwrap();
+    let indexes: Vec<(String, String)> = (listed.query_map([], |row| Ok((row.get(0)?, row.get(1)?))))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for (index, table) in indexes {
+        if readable.iter().any(|t| t.name == table && !t.hidden()) {
+            queries.push(format!("SELECT count(*) FROM {table} INDEXED BY {index}"));
+        }
+    }
+    let mut refused = Vec::new();
+    for sql in &queries {
+        let mut statement = plain.prepare(sql).unwrap_or_else(|why| panic!("{sql}: {why}"));
+        let mut rows = statement.query([]).unwrap();
+        while rows.next().unwrap().is_some() {}
+        let said = ask(&real.querying, sql);
+        if !said.starts_with("{\"rows\":") {
+            refused.push(format!("{sql}: {said}"));
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
 }

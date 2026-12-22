@@ -23,8 +23,8 @@ use work::timed::{
 };
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
-    LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark,
-    SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
+    LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried, QueryOutcome,
+    Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -994,6 +994,39 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             Ok(MadeAgain {
                 at: Seq(row.get(0)?),
                 halt: HaltId(row.get(1)?),
+            })
+        },
+    )?
+    .into();
+
+    for (call, first) in rows(
+        db,
+        query!(
+            part,
+            "SELECT halt, first_asked FROM tool_calls WHERE work = ?1 AND first_asked IS NOT NULL ORDER BY rowid",
+            End::kept("tool_calls", Placed::Call),
+        ),
+        &values,
+        |row| Ok((HaltId(row.get(0)?), HaltId(row.get(1)?))),
+    )? {
+        out.first_asked.insert(call, first);
+    }
+    out.query_outcomes = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, halt, failed, reads FROM query_outcomes WHERE work = ?1 ORDER BY at",
+            End::at("query_outcomes"),
+        ),
+        &values,
+        |row| {
+            Ok(Queried {
+                at: Seq(row.get(0)?),
+                halt: HaltId(row.get(1)?),
+                outcome: QueryOutcome {
+                    failed: row.get(2)?,
+                    reads: row.get(3)?,
+                },
             })
         },
     )?
@@ -2022,6 +2055,7 @@ pub(crate) fn save(
         |(key, _)| Entry::Halt(key.call),
     )?;
     let made_again = after("made_again", &held.made_again, &given.made_again, |m| m.at)?;
+    let query_outcomes = after("query_outcomes", &held.query_outcomes, &given.query_outcomes, |q| q.at)?;
     let spent = after_key("spent", &held.spent, &given.spent, round_entry)?;
     let waited = after_key("waited", &held.waited, &given.waited, round_entry)?;
     let moments = after("moments", &held.moments, &given.moments, |m| m.from)?;
@@ -2374,6 +2408,18 @@ pub(crate) fn save(
             "INSERT INTO halts (work, halt, what) VALUES (?1, ?2, ?3)",
             params![w, call.0, json("halts", what)?],
         )?;
+        if let Halt::Asked(Ask::Tool { name, .. }) = what {
+            execute(
+                db,
+                "INSERT INTO tool_calls (work, halt, tool, first_asked) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    w,
+                    call.0,
+                    tool_name(name),
+                    given.first_asked.get(call).map(|first| first.0)
+                ],
+            )?;
+        }
     }
     for (call, result) in results {
         execute(
@@ -2387,6 +2433,13 @@ pub(crate) fn save(
             db,
             "INSERT INTO made_again (work, at, halt) VALUES (?1, ?2, ?3)",
             params![w, m.at.0, m.halt.0],
+        )?;
+    }
+    for q in query_outcomes {
+        execute(
+            db,
+            "INSERT INTO query_outcomes (work, at, halt, failed, reads) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, q.at.0, q.halt.0, q.outcome.failed, q.outcome.reads],
         )?;
     }
     for ((run, round), s) in spent {
@@ -3018,6 +3071,13 @@ fn contents_after<'a>(
             .map(|((block, _), _)| block.clone());
     }
     Ok(found)
+}
+
+/// The name of a tool as the records of the calls keep it: only what a tool is named, lowercase letters and `_`, at
+/// most 32 of them, so that no words an agent wrote are kept there as a name.
+fn tool_name(name: &str) -> Option<&str> {
+    let named = !name.is_empty() && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    named.then_some(name)
 }
 
 /// The entries of the given map, which keeps the order its keys came in ([`work::Keyed`]), after the key the store kept
