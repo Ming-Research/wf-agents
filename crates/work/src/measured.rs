@@ -75,13 +75,6 @@ pub struct Measures {
     pub priced: bool,
 }
 
-impl Measures {
-    /// How much its context grew for each call after the first; none for fewer than two calls.
-    pub fn rate(&self) -> Option<u64> {
-        (self.model_calls >= 2).then(|| self.added / u64::from(self.model_calls - 1))
-    }
-}
-
 /// A keep-warm ping of a line's session, which only keeps the session's prompt cache from letting it go while the line
 /// waits, at a place of its own in the order of what happened to the work; its time is the time of that place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

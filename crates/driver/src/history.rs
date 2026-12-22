@@ -2606,16 +2606,10 @@ pub fn calls_line(history: &[&Streaked], cell: &CellId, least: usize) -> Option<
 /// The lines a round of a cell is judged by, each none where too few rounds tell it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lines {
-    /// The tokens its context grows by over the round.
-    pub added: Option<Line>,
-    /// The tokens its context grows by for each call after the first.
-    pub rate: Option<Line>,
     /// The rise of its first call's prompt over the session's last before the round.
     pub jump: Option<Line>,
     /// That rise for each character of the message the round was given.
     pub jump_per_char: Option<Line>,
-    /// The tokens its context grows by over the round, for each thousand characters of the message the round was given.
-    pub added_per_thousand_chars: Option<Line>,
     /// What it costs, in millionths of a dollar, among rounds on the same model.
     pub cost: Option<Line>,
     /// How long it takes, in milliseconds.
@@ -2673,11 +2667,8 @@ impl Lines {
                 .collect()
         };
         Lines {
-            added: whole(&|s| Some(s.measures.added as f64)),
-            rate: whole(&|s| s.measures.rate().map(|r| r as f64)),
             jump: whole(&|s| s.jump().map(|j| j as f64)),
             jump_per_char: whole(&Sample::jump_per_char),
-            added_per_thousand_chars: whole(&Sample::added_per_thousand_chars),
             cost: judged(&on_model(&own), &on_model(&every), least, Scope::Cell, Scope::Flow),
             time: whole(&|s| s.ms.map(|ms| ms as f64)),
             work_spent: None,
@@ -2737,11 +2728,8 @@ impl OfKind {
 /// values alone. The driver keeps one for each flow, caught up with the tallies of the works on it.
 #[derive(Clone, Debug, Default)]
 pub struct InOrder {
-    added: OfKind,
-    rate: OfKind,
     jump: OfKind,
     jump_per_char: OfKind,
-    added_per_thousand_chars: OfKind,
     time: OfKind,
     /// What its rounds cost, of the rounds whose whole cost is known, by the model each ran on.
     cost: BTreeMap<String, OfKind>,
@@ -2757,11 +2745,8 @@ impl InOrder {
         count_in_order(samples.len());
         for s in samples {
             let cell = s.cell.as_ref();
-            self.added.add(cell, Some(s.measures.added as f64));
-            self.rate.add(cell, s.measures.rate().map(|r| r as f64));
             self.jump.add(cell, s.jump().map(|j| j as f64));
             self.jump_per_char.add(cell, s.jump_per_char());
-            self.added_per_thousand_chars.add(cell, s.added_per_thousand_chars());
             self.time.add(cell, s.ms.map(|ms| ms as f64));
             // A round some of whose cost is not known tells no cost.
             if let Some(model) = s.model.as_ref().filter(|_| !s.spent.took.unpriced) {
@@ -2792,11 +2777,8 @@ impl InOrder {
     /// The lines of a round of the cell on the model, as [`Lines::of`] draws them from the same rounds.
     pub fn lines(&self, cell: &CellId, model: &str, least: usize) -> Lines {
         Lines {
-            added: self.added.judged(cell, least),
-            rate: self.rate.judged(cell, least),
             jump: self.jump.judged(cell, least),
             jump_per_char: self.jump_per_char.judged(cell, least),
-            added_per_thousand_chars: self.added_per_thousand_chars.judged(cell, least),
             cost: (self.cost.get(model)).and_then(|cost| cost.judged(cell, least)),
             time: self.time.judged(cell, least),
             ..Lines::default()
@@ -3031,12 +3013,6 @@ impl Sample {
     fn jump_per_char(&self) -> Option<f64> {
         let jump = self.jump()? as f64;
         (self.measures.given > 0).then_some(jump / self.measures.given as f64)
-    }
-
-    /// The growth of its context over the round for each thousand characters of its message; none where it was given
-    /// none.
-    fn added_per_thousand_chars(&self) -> Option<f64> {
-        (self.measures.given > 0).then_some(self.measures.added as f64 * 1_000.0 / self.measures.given as f64)
     }
 }
 
@@ -3554,17 +3530,16 @@ mod tests {
         assert_eq!(line(20, 3), Some(400.0), "3 of 23");
     }
 
-    // A round given no message has no growth for each character, so it gives no value to that line.
+    // A round given no message has no jump for each character, so it gives no value to that line.
     #[test]
-    fn a_round_given_no_message_gives_no_growth_per_character() {
+    fn a_round_given_no_message_gives_no_jump_per_character() {
         let mut none = sample("plan", "opus", 3, 100, 10);
         none.measures.given = 0;
-        assert_eq!(none.added_per_thousand_chars(), None);
         assert_eq!(none.jump_per_char(), None);
         let history: Vec<Sample> = (0..19).map(|_| none.clone()).collect();
         let lines = Lines::of(&history, &CellId::from("plan"), "opus", 19);
-        assert!(lines.added.is_some(), "the line of growth stands");
-        assert_eq!(lines.added_per_thousand_chars, None);
+        assert!(lines.jump.is_some(), "the line of the jump stands");
+        assert_eq!(lines.jump_per_char, None);
     }
 
     #[test]
@@ -3576,8 +3551,6 @@ mod tests {
             sample("build", "opus", 9, 9_000, 90),
         ];
         let lines = Lines::of(&history, &CellId::from("plan"), "opus", 3);
-        let added = lines.added.expect("a line of growth");
-        assert_eq!((added.value, added.samples, added.scope), (200.0, 3, Scope::Cell));
         let cost = lines.cost.expect("a line of cost");
         assert_eq!(
             (cost.samples, cost.scope),
@@ -3585,23 +3558,14 @@ mod tests {
             "two of its own on the model are too few"
         );
         let jump = lines.jump.expect("a line of the jump");
-        assert_eq!(jump.value, 100.0);
+        assert_eq!((jump.value, jump.samples, jump.scope), (100.0, 3, Scope::Cell));
         assert_eq!(
             lines.jump_per_char.expect("a line of the jump per character").value,
             2.0
         );
-        // Their growth over 50 characters of message each is 2,000, 4,000 and 6,000 for a thousand characters: the line
-        // stands at 4,000.
-        assert_eq!(
-            lines
-                .added_per_thousand_chars
-                .expect("a line of the growth per thousand characters")
-                .value,
-            4_000.0
-        );
         // A cell with too few rounds of its own is judged by the flow's.
         let build = Lines::of(&history, &CellId::from("build"), "opus", 3);
-        assert_eq!(build.added.expect("the flow's line").scope, Scope::Flow);
+        assert_eq!(build.jump.expect("the flow's line").scope, Scope::Flow);
     }
 
     /// The runs abandoned for the guard, as the tally keeps them, read from the whole of the records: each with its time,

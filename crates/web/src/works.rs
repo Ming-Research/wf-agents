@@ -179,7 +179,7 @@ pub enum Failure {
     Unreadable,
     /// The service's safety check flagged it: the work is paused, and its line begins a new session.
     Flagged,
-    /// The run guard stopped it, its context growing past what its cell's history explains: tried again in a new
+    /// The run guard stopped it, its first prompt larger than its cell's history explains: tried again in a new
     /// session of its line.
     Guarded,
     /// The account's usage limit.
@@ -2198,7 +2198,7 @@ pub enum SessionWhy {
     Architect,
     /// The service's safety check flagged the line's last round.
     Flagged,
-    /// The run guard stopped the line's last round, its context having grown past what its cell's history explains.
+    /// The run guard stopped the line's last round, its first prompt larger than its cell's history explains.
     Guarded,
     /// The line's last round failed for a prompt too long for the model.
     TooLong,

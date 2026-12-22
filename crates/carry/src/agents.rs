@@ -1296,7 +1296,7 @@ impl Inner {
                                 told_answered = true;
                                 teller.answered();
                             }
-                            // What the calls have come to so far, against the lines the guard judges the round by, is
+                            // What the calls have come to so far, against the lines of its history, is
                             // told as it changes: a call's tokens come as it begins and again as it ends, so its cost
                             // grows after the count does. No record holds it, and the owner reads it while the round
                             // runs. A partial message that no call or return depends on changes none of it, and is
@@ -1307,7 +1307,7 @@ impl Inner {
                                 // What the calls cost so far is not known where some are of a model no earlier
                                 // report prices.
                                 let usd = (!kept.stream.unpriced()).then(|| kept.stream.cost().0);
-                                let going = Going::of(&round.lines, calls.count, calls.last, calls.added, given, usd);
+                                let going = Going::of(&round.lines, calls.count, calls.last, usd);
                                 if going != told_going {
                                     told_going = going;
                                     teller.going(round.number, going);
@@ -9028,9 +9028,9 @@ mod tests {
         }
     }
 
-    // A left try past the run guard's lines, which printed no result, fails for the guard, as its engine would have
-    // stopped it, so that its line begins a new session. Well under a second alone; no other test holds the guard of a
-    // left try.
+    // A left try whose first prompt jumped past the run guard's lines, over the 100 tokens its session last held, and
+    // which printed no result, fails for the guard, as its engine would have stopped it, so that its line begins a new
+    // session. Well under a second alone; no other test holds the guard of a left try.
     #[tokio::test]
     async fn a_left_try_past_the_guard_s_lines_fails_for_the_guard() {
         let line = |value: f64| driver::history::Line {
@@ -9038,14 +9038,20 @@ mod tests {
             samples: 3,
             scope: driver::history::Scope::Cell,
         };
-        let lines = |per_thousand_chars: f64| driver::history::Lines {
-            added: Some(line(10.0)),
-            rate: Some(line(5.0)),
-            added_per_thousand_chars: Some(line(per_thousand_chars)),
+        let lines = |per_char: f64| driver::history::Lines {
+            jump: Some(line(10.0)),
+            jump_per_char: Some(line(per_char)),
             ..Default::default()
         };
+        let work = || {
+            let mut work = left_work();
+            let mut before = work.spent.remove(&(RunId(6), 1)).expect("the round before");
+            before.context_tokens = Some(100);
+            work.spent.insert((RunId(6), 1), before);
+            work
+        };
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), lines(1.0));
+        let (agents, round) = given_round_of(dir.path(), work(), lines(1.0));
         let stream = [INIT.to_string(), start(1_000), called(1), start(5_000), called(2)];
         left_by_an_engine(&agents, &round, &stream, 0);
         let (stopped, mut heard) = carried(&agents, &round).await;
@@ -9058,10 +9064,10 @@ mod tests {
             [true],
             "its measures say it went past the lines"
         );
-        // The same growth, past the lines of growth over the round and for each call, is not a stop where the message
-        // the round was given explains it: its line for each thousand characters is far above what it grew by.
+        // The same jump, past the line of the whole of it, is not a stop where the message the round was given explains
+        // it: its line for each character is far above what it rose by.
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), left_work(), lines(1e12));
+        let (agents, round) = given_round_of(dir.path(), work(), lines(1e12));
         left_by_an_engine(&agents, &round, &stream, 0);
         let (explained, mut heard) = carried(&agents, &round).await;
         assert!(

@@ -46,7 +46,6 @@ import {
   queuedTitleWords,
   RAN_ON_WORDS,
   READ_ALL_TIME_AGAIN,
-  runGuardSays,
   SPAN_WORDS,
   SPENT_WORDS,
   SYSTEM_SHARED_WORDS,
@@ -571,15 +570,6 @@ function RunningRow({ item, rests, going }: { item: Item; rests: UnderWay[] | nu
         ) : (
           <span title={NOW_WORDS.contextTitle}>{tokens(going.context)}</span>
         )}
-      </td>
-      <td className="num">
-        <FigureCell figure={going?.added} unit={tokens} says={runGuardSays(NOW_WORDS.says.added)} />
-      </td>
-      <td className="num">
-        <FigureCell figure={going?.perCall} unit={tokens} says={runGuardSays(NOW_WORDS.says.perCall)} />
-      </td>
-      <td className="num">
-        <FigureCell figure={going?.perThousandChars} unit={tokens} says={runGuardSays(NOW_WORDS.says.perThousand)} />
       </td>
       <td className="num">
         <FigureCell figure={going?.cost} unit={dollars} says={NOW_WORDS.says.cost} />

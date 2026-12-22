@@ -1221,7 +1221,6 @@ pub struct GuardWords {
     pub again: String,
     /// Between that and what it measured.
     pub then: String,
-    pub growth: String,
     pub jump: String,
     pub from: String,
     pub scope: ScopeWords,
