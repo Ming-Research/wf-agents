@@ -4,7 +4,6 @@
 title = "Understand the problem and the design tree"
 kind = "agent"
 line = "engineer"
-effort = "high"
 takes_main = true
 task = '''
 Read `background` to know where to look in the design tree. Read the tree as its rules say. Include principles and decisions about the change, its reasons or what must still hold. If unsure whether a principle applies, include it. Read nothing else the `background` names in this run.

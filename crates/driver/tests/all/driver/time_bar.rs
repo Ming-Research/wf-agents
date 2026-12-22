@@ -39,7 +39,7 @@ fn flow() -> Compiled {
         calls = 3
         leaves = 3
     "#;
-    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                  takes_turn = true\nwatches = [\"request\"]\noutputs = [\"text\"]\n\
                  [kinds]\nrequest = \"last_and_latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";

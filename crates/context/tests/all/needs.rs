@@ -62,7 +62,7 @@ fn checked(kind: &str) -> flow::Compiled {
         ),
     ]);
     let look = format!(
-        "title = \"Look\"\nkind = \"agent\"\neffort = \"high\"\nline = \"one\"\ntask = \"Look.\"\n\
+        "title = \"Look\"\nkind = \"agent\"\nline = \"one\"\ntask = \"Look.\"\n\
          watches = [\"check\"]\noutputs = []\n\n[kinds]\ncheck = {kind}\n"
     );
     let source = flow::Source {

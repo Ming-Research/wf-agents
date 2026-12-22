@@ -50,7 +50,6 @@ pub(super) fn keeper() -> Compiled {
     let keep = r#"
         title = "Keep the items"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Keep the items."
         watches = ["happened", "talks", "architects", "main"]

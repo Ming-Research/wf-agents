@@ -5,9 +5,8 @@
 //!
 //! A path is the key within its tables, joined by dots; `_` stands for a name the file gives: a project's, an agents'
 //! program's, a level's, a model's. Where a `_` also stands for names the file may not give yet, the key says so
-//! ([`Key::listed`]): an agents' program the engine's binary registers, whose table the file leaves out; each level
-//! the file names, whose model and context a program's table must give; and each flow the engine runs with each cell of
-//! it an agent carries out, whose effort the file may set.
+//! ([`Key::listed`]): an agents' program the engine's binary registers, whose table the file leaves out, and each level
+//! the file names, whose model and reasoning effort a program's table must give.
 
 use serde_json::{Value, json};
 
@@ -33,7 +32,7 @@ pub enum Kind {
     Project,
     /// A list of texts on one line each.
     Names,
-    /// One of the reasoning efforts an agent's round may run at (`flow::Effort`).
+    /// One of the reasoning efforts a round may run at (`program::Effort`).
     Effort,
 }
 
@@ -53,12 +52,8 @@ pub enum Default {
 pub enum Listed {
     /// The agents' programs the engine's binary registers, each of which the file may leave without a table.
     Programs,
-    /// The levels the file names, each of which a program's table gives a model and a context for.
+    /// The levels the file names, each of which a program's table gives a model and a reasoning effort for.
     Levels,
-    /// The flows the engine runs.
-    Flows,
-    /// The cells an agent carries out of the flow the `_` before it stands for.
-    Cells,
 }
 
 /// A key of the settings.
@@ -130,7 +125,7 @@ fn by_default(path: &'static str, kind: Kind, value: Value) -> Key {
 /// Every key of the settings, each with whether the page changes it. What the file writes beyond them, the levels and
 /// the projects it names and the models whose prices it holds, is the file's own: a table of one is added or taken out in
 /// the file. A registered program whose table the file leaves out has the keys of its table listed all the same, and so
-/// has each level the file names that a program's table gives no model or context for ([`Key::listed`]), so that the
+/// has each level the file names that a program's table gives no model, effort or context for ([`Key::listed`]), so that the
 /// page gives them.
 pub fn keys() -> Vec<Key> {
     use Kind::{Count, Dollars, Effort, Level, Name, Names, Price, Project};
@@ -140,9 +135,6 @@ pub fn keys() -> Vec<Key> {
     const PROGRAM_LEVEL: &[Option<Listed>] = &[Some(Listed::Programs), Some(Listed::Levels)];
     /// A key of a program's table by model: its program as above, its model what the file gives.
     const PROGRAM_MODEL: &[Option<Listed>] = &[Some(Listed::Programs), None];
-    /// The effort of a flow's cell by level: its flow any the engine runs, its cell any an agent carries out of it, its
-    /// level any the file names.
-    const FLOW_CELL_LEVEL: &[Option<Listed>] = &[Some(Listed::Flows), Some(Listed::Cells), Some(Listed::Levels)];
     let mut keys = vec![
         required("owner.language", Name),
         required("engine.project", Project),
@@ -166,7 +158,6 @@ pub fn keys() -> Vec<Key> {
         at_least(required("github_app.installation_id", Count), 1),
         required("github_app.private_key", Name),
         key("agents.highest_level", Level, Default::Unset),
-        listed(key("agents.efforts._._._", Effort, Default::Unset), FLOW_CELL_LEVEL),
         by_default("agents.env", Names, json!([])),
         by_default("agents.subagents.most", Count, json!(most_subagents())),
         key("agents.work_budget_usd", Dollars, Default::Unset),
@@ -175,6 +166,7 @@ pub fn keys() -> Vec<Key> {
         key("agents.levels._.new_session_at", Count, Default::Unset),
         listed(required("agents.programs._.command", Name), PROGRAM),
         listed(required("agents.programs._.models._", Name), PROGRAM_LEVEL),
+        listed(required("agents.programs._.efforts._", Effort), PROGRAM_LEVEL),
         listed(
             key("agents.programs._.compact_at._", Count, Default::Unset),
             PROGRAM_LEVEL,

@@ -55,7 +55,6 @@ fn asking_with_merge_gate(merge_gate: bool) -> flow::Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text."
         watches = ["start", "write_questions", "main_owner_messages"]
@@ -94,7 +93,6 @@ fn asking_with_merge_gate(merge_gate: bool) -> flow::Compiled {
     let check = r#"
         title = "Check"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Check the text."
         watches = ["text"]
@@ -1744,7 +1742,6 @@ fn a_paused_work_waits_for_its_request() -> (H, WorkNumber, WorkNumber, HaltId, 
             "draft",
             r#"title = "Draft"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Draft a plan from the request."
             watches = ["request"]
@@ -1858,7 +1855,6 @@ fn a_gate_that_always_holds_this_version_identifies_the_delivered_write_wait() {
                 "draft",
                 r#"title = "Draft"
                 kind = "agent"
-                effort = "high"
                 line = "main"
                 task = "Draft the plan."
                 watches = ["start", "request"]
@@ -1872,7 +1868,6 @@ fn a_gate_that_always_holds_this_version_identifies_the_delivered_write_wait() {
                 "review",
                 r#"title = "Review"
                 kind = "agent"
-                effort = "high"
                 line = "main"
                 task = "Review the approved plan."
                 watches = ["approval"]
@@ -1919,7 +1914,6 @@ fn an_approval_for_an_earlier_cell_cannot_clear_the_delivered_wait_at_a_later_ce
                 "early",
                 r#"title = "Prepare"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Prepare the work."
             watches = ["request"]
@@ -1933,7 +1927,6 @@ fn an_approval_for_an_earlier_cell_cannot_clear_the_delivered_wait_at_a_later_ce
                 "late",
                 r#"title = "Draft"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Draft the plan."
             watches = ["start", "request"]
@@ -2216,7 +2209,6 @@ fn short_gated(gate: &[(&str, &str)]) -> flow::Compiled {
         kind = "agent"
         line = "main"
         task = "Draft the plan from the request."
-        effort = "high"
         requires = { test = "may_draft" }
         watches = ["start", "request"]
         reads = ["deps"]
@@ -2380,7 +2372,6 @@ fn acting_keeper() -> flow::Compiled {
     let keep = r#"
         title = "Keep"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Keep the project's items."
         watches = ["start", "happened"]

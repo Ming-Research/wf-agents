@@ -1,4 +1,4 @@
-//! A round runs on the model of its item's level, raised where its line says so, at its cell's effort, and what each
+//! A round runs on the model and at the effort of its item's level, raised where its line says so, and what each
 //! try ran on is in the work's records; a round whose item's level the settings no longer allow fails, saying so.
 
 use decide::Pauser;
@@ -39,7 +39,8 @@ pub(super) fn kept_of(real: &Real, work: WorkNumber, run: decide::RunId, round: 
     tries.get(try_ - 1).copied().cloned().expect("it is recorded")
 }
 
-/// What a try at this level on this model ran on, at the trial cells' effort, in the engine's directory of the agents'
+/// What a try at this level on this model ran on, at the effort the tests' settings give each level, in the engine's
+/// directory of the agents'
 /// program, under the account the tests take.
 pub(super) fn on(real: &Real, level: &str, model: &str) -> RanOn {
     RanOn {
@@ -53,7 +54,7 @@ pub(super) fn on(real: &Real, level: &str, model: &str) -> RanOn {
 }
 
 #[tokio::test]
-async fn each_round_runs_on_the_model_of_its_item_s_level_at_its_cell_s_effort_and_keeps_what_it_ran_on() {
+async fn each_round_runs_on_the_model_and_at_the_effort_of_its_item_s_level_and_keeps_what_it_ran_on() {
     let mut real = Real::trial(Fake::default());
     real.level = "2".to_string();
     let work = real.add().await;
@@ -65,7 +66,7 @@ async fn each_round_runs_on_the_model_of_its_item_s_level_at_its_cell_s_effort_a
         assert_eq!(
             ran_with(call),
             ("claude-sonnet-5-5", Some("high")),
-            "level 2, at the cells' effort"
+            "level 2, at its effort"
         );
     }
     assert_eq!(kept(&real, work, "plan", 1, 1), on(&real, "2", "claude-sonnet-5-5"));

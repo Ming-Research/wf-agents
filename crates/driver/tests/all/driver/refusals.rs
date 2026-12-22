@@ -387,7 +387,6 @@ fn what_a_source_outside_the_works_says_that_a_work_refuses_pauses_that_work_and
     let look = r#"
         title = "Look"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Look at main."
         watches = ["main"]

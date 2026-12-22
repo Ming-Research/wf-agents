@@ -162,7 +162,6 @@ fn watcher() -> Compiled {
     let note = r#"
         title = "Note"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Note what the work depends on."
         requires = { test = "ready" }

@@ -2539,7 +2539,7 @@ export const SETTINGS_LEVEL_WORDS = {
   /// owner gives the table here and in the box of its command, and saves them together.
   noTable: 'no table in the file',
   noTableTitle: (program: string): string =>
-    `The file has no table of ${program}: give its command (in Others), the model of each level, and the prices of each model, and save them together`,
+    `The file has no table of ${program}: give its command (in Others), the model and effort of each level, and the prices of each model, and save them together`,
   /// What stands in a box of a table the file leaves out until the owner gives its value.
   toGive: 'to give',
   /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.
@@ -2550,6 +2550,8 @@ export const SETTINGS_LEVEL_WORDS = {
   levelLabel: (level: string): string => `Level ${level} is for`,
   priceLabel: (model: string, price: string): string => `${model} price, ${price}`,
   modelWhat: 'model',
+  effort: 'Effort',
+  effortWhat: 'effort',
   compactsWhat: 'compacts at',
   programLevelLabel: (program: string, level: string, what: string): string => `${program}, level ${level} ${what}`,
   /// What a program's table is named by, and the table of the levels.
@@ -2558,31 +2560,6 @@ export const SETTINGS_LEVEL_WORDS = {
   /// What stands beside the head of the week's column where it could not be read.
   notReadTag: 'not read',
   pickModel: 'Pick from the models the file names',
-};
-
-/// The words of the Reasoning effort section: the efforts of a flow's cells by level.
-export const SETTINGS_EFFORT_WORDS = {
-  level: 'Level',
-  /// The name of the switch of the flows, and what a flow of it says on pointing.
-  flow: 'Flow',
-  flowTitle: (flow: string): string => `Show the efforts of the cells of ${flow}`,
-  noFlow: 'The engine runs no flow with a cell an agent carries out.',
-  /// What stands beside the switch: what a faint effort is, and when a change counts.
-  note: "Muted: the flow's own effort. An effort saved holds from each cell's next round.",
-  /// What the table is named by.
-  table: (flow: string): string => `The efforts of ${flow}`,
-  /// The two groups of a box's list.
-  ownGroup: "The flow's own",
-  setGroup: 'Set for this level',
-  /// What an effort the settings leave out is called in the list of what is not saved.
-  flowsOwn: (effort: string | undefined): string => (effort === undefined ? "the flow's own" : `${effort} (the flow's own)`),
-  /// What stands for the flow's own effort where the flow's file sets none.
-  programs: "program's",
-  /// What a box says on pointing at it: the cell, the level and the effort in force, then its key as the other controls say it.
-  boxTitle: (title: string, level: string, effort: string, tip: string): string =>
-    `${title}, rounds at level ${level}: ${effort}. ${tip}`,
-  /// What the list of what is not saved names an effort by.
-  label: (flow: string, cell: string, level: string): string => `${flow} ${cell} effort, level ${level}`,
 };
 
 /// The words of the accounts on the Settings view that say which agents' program an account is for.
@@ -2811,11 +2788,11 @@ export const SETTINGS_KEY_WORDS = {
   isCount: (key: string): string => `${key} is a whole number`,
   isCountLeast: (key: string, least: number): string => `${key} is a whole number, ${least} at least`,
   isLevel: (key: string, levels: string[]): string => `${key} is one of the levels: ${levels.join(', ')}`,
+  isEffort: (key: string, efforts: string[]): string => `${key} is one of the efforts: ${efforts.join(', ')}`,
   isPrice: (key: string): string => `${key} is a number of dollars a million tokens, none below nothing`,
   isDollars: (key: string): string => `${key} is a number of dollars, none below nothing`,
   isProject: (key: string): string => `${key} is the name of one of the projects`,
   isNames: (key: string): string => `${key} is a list of names, each on one line`,
-  isEffort: (key: string, efforts: string[]): string => `${key} is one of the efforts: ${efforts.join(', ')}`,
   leftOut: KEY_LEFT_OUT,
   /// What a key opened beside a choice, with no value yet, says it still needs, and its box says on pointing.
   stillToGive: 'still to be given',
@@ -2872,7 +2849,6 @@ export const SETTINGS_VIEW_WORDS = {
   accounts: 'Accounts',
   accountsNote: 'take effect at once; their ceilings are saved with the page',
   levels: 'Levels',
-  efforts: 'Reasoning effort',
   running: 'Running',
   projects: 'Projects',
   others: 'Others',

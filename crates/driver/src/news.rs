@@ -1693,7 +1693,6 @@ mod tests {
             r#"
             title = "Write"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Write."
             watches = ["request", "write_words"]
@@ -1706,7 +1705,6 @@ mod tests {
             r#"
             title = "Write"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Write."
             watches = ["request"]

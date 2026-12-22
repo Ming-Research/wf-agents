@@ -2487,7 +2487,7 @@ mod tests {
             calls = 3
             leaves = 3
         "#;
-        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Do it.\"\n\
+        let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Do it.\"\n\
                      watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
         let source = Source {
             flow: text.to_string(),

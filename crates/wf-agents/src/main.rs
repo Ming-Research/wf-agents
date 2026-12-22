@@ -953,8 +953,6 @@ fn words(what: &FaultKind, field: &str) -> String {
         F::EngineHasTask => "an engine's cell has a task, which no agent reads".to_string(),
         F::NoAct => "an engine's cell names no act to carry it out".to_string(),
         F::AgentHasAct { act } => format!("an agent carries the cell out, but the cell names the act \"{act}\""),
-        F::EngineHasEffort => "an engine's cell names a reasoning effort, which no agent runs at".to_string(),
-        F::NoEffort => "an agent's cell names no reasoning effort for its rounds to run at".to_string(),
         F::EngineHasTools => "an engine's cell names tools, which no agent asks for".to_string(),
         F::UnknownAct { act } => format!("the engine has no act named \"{act}\""),
         F::UnknownTool { tool } => format!("the engine has no tool named \"{tool}\""),

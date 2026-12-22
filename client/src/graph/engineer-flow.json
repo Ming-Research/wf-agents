@@ -3982,7 +3982,6 @@
     "cells": [
       {
         "act": "start",
-        "effort": null,
         "given": [],
         "id": "S1",
         "kind": "engine",
@@ -4024,7 +4023,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -4123,7 +4121,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "d1_questions",
@@ -4375,7 +4372,6 @@
       },
       {
         "act": null,
-        "effort": "xhigh",
         "given": [
           {
             "block": "r1_questions",
@@ -4518,7 +4514,6 @@
       },
       {
         "act": null,
-        "effort": "xhigh",
         "given": [
           {
             "block": "q1_questions",
@@ -4754,7 +4749,6 @@
       },
       {
         "act": null,
-        "effort": "xhigh",
         "given": [
           {
             "block": "r1_questions",
@@ -4897,7 +4891,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -5057,7 +5050,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -5206,7 +5198,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -5426,7 +5417,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -5653,7 +5643,6 @@
       },
       {
         "act": null,
-        "effort": "xhigh",
         "given": [
           {
             "block": "r1_questions",
@@ -5967,7 +5956,6 @@
       },
       {
         "act": "mergeable",
-        "effort": null,
         "given": [],
         "id": "I2",
         "kind": "engine",
@@ -6026,7 +6014,6 @@
       },
       {
         "act": "prepare_completion",
-        "effort": null,
         "given": [],
         "id": "I3",
         "kind": "engine",
@@ -6099,7 +6086,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -6295,7 +6281,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -6552,7 +6537,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -6748,7 +6732,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -6948,7 +6931,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -7036,7 +7018,6 @@
       },
       {
         "act": null,
-        "effort": "high",
         "given": [
           {
             "block": "r1_questions",
@@ -7110,7 +7091,6 @@
       },
       {
         "act": "check_completion",
-        "effort": null,
         "given": [],
         "id": "M1",
         "kind": "engine",
@@ -7286,7 +7266,6 @@
       },
       {
         "act": "complete_unchanged",
-        "effort": null,
         "endsWork": true,
         "given": [],
         "id": "M2",
@@ -7474,7 +7453,6 @@
       },
       {
         "act": "check",
-        "effort": null,
         "given": [],
         "id": "M3",
         "kind": "engine",
@@ -7591,7 +7569,6 @@
       },
       {
         "act": "landable",
-        "effort": null,
         "given": [],
         "id": "M4",
         "kind": "engine",
@@ -7646,7 +7623,6 @@
       },
       {
         "act": "merge",
-        "effort": null,
         "endsWork": true,
         "given": [],
         "id": "M5",

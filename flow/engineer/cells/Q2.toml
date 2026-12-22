@@ -2,7 +2,6 @@
 title = "The owner's choices"
 kind = "agent"
 line = "deep_researcher"
-effort = "high"
 task = { file = "tasks/owners_choices.md" }
 when = { deep_needed = "yes" }
 # Asked only on a plan its reviews passed, and the implementation comes after.

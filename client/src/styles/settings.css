@@ -500,30 +500,6 @@ td.unsaved-row,
   text-decoration: line-through;
 }
 
-/* The Reasoning effort section: the switch of the flows over the table of the one shown, which takes a column's room for
-   each of its cells and no more than the page has. */
-.efforts-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-4) var(--space-12);
-  margin-bottom: var(--space-4);
-}
-
-.efforts {
-  max-width: calc(var(--efforts-columns) * var(--effort-column));
-}
-
-/* An effort the settings leave to the flow. The list it opens is the browser's, whose words keep the text's colour. */
-.select.flows-own {
-  color: var(--muted);
-}
-
-.select.flows-own option,
-.select.flows-own optgroup {
-  color: var(--text);
-}
-
 /* The tables of the agents' programs: a model's pick as wide as its column up to a limit, a model typed in the same room,
    the three prices side by side, each box as wide as a price needs. */
 .program-head {

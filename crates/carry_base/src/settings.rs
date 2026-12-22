@@ -20,9 +20,9 @@ pub use taking::{Taken, Unfinished, refusal as taken_words, takes_away};
 pub use keys::{Default as KeyDefault, Key, Kind, Listed, keys, page_keys};
 
 use driver::{Budget, Policy, Warm};
+use flow::CellSpec;
 use flow::strict::Unknown;
-use flow::{CellSpec, Effort};
-use program::Registry;
+use program::{Effort, Registry};
 use serde::{Deserialize, Serialize};
 use service::{Levels, LevelsFault};
 use work::RanOn;
@@ -465,17 +465,13 @@ pub struct Agents {
     /// runs with the program of the account it runs under (decision `the-program-follows-the-account-in-use`), and an
     /// account can be added for a program that has a table here.
     pub programs: BTreeMap<String, Program>,
-    /// The levels of work, by name: an item's level chooses the model its agents' rounds are run with, which each
-    /// program names for itself ([`Program::models`]).
+    /// The levels of work, by name: an item's level chooses the model and the reasoning effort its agents' rounds are run
+    /// with, which each program names for itself ([`Program::models`], [`Program::efforts`]).
     pub levels: BTreeMap<String, Level>,
     /// The highest level one round may run at, by its name among the levels: a round of a line that runs above its
     /// item's level goes no higher. It is no lower than `items.highest_level`, so that a round of an item at its
     /// highest level can run at it; with none, the top level.
     pub highest_level: Option<String>,
-    /// The reasoning effort of an agent's cell at a level where it is not the one the cell's file sets, by the flow's
-    /// name, the cell's id and the level a round runs at. A cell and level it does not name runs at the cell's own.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub efforts: BTreeMap<String, BTreeMap<String, BTreeMap<String, Effort>>>,
     /// The names of the variables of the engine's environment the program is given beside those it is always given
     /// (`PATH`, `USER`, `LANG` and `LC_*`, `TMPDIR`, `TERM`, `SHELL`; its `HOME` is the engine's own, empty). The
     /// carrier's own variables, `HOME` and the ones `gh` takes a login from among them, are refused, and so is a
@@ -537,16 +533,6 @@ impl Agents {
             };
             wrong.extend(settings.wrong(name, program.as_ref(), &self.levels));
         }
-        // Whether the engine has the flow and the cell is checked beside the flows ([`Agents::effort_faults`]).
-        for (flow, cells) in &self.efforts {
-            for (cell, levels) in cells {
-                for level in levels.keys().filter(|level| !self.levels.contains_key(*level)) {
-                    wrong.push(format!(
-                        "agents.efforts.{flow}.{cell}.{level}: there is no level {level:?}"
-                    ));
-                }
-            }
-        }
         // The carrier's own variables are given by the carrier alone, and a credential a program takes above the token
         // by none (decision no-default-credential): of every program the settings name, so that taking another into
         // use changes nothing here.
@@ -589,31 +575,10 @@ impl Agents {
         // `permissions::heavy_faults`), and the heavy commands again for each declaration it reads after main moves.
         wrong
     }
-
-    /// What of the efforts names no agent's cell of these flows, each in words with its key: a flow that is none of them,
-    /// and a cell the flow has not or that no agent carries out. Such an effort would be in force nowhere, unsaid.
-    pub fn effort_faults(&self, flows: &[flow::Compiled]) -> Vec<String> {
-        let mut faults = Vec::new();
-        for (name, cells) in &self.efforts {
-            let Some(flow) = flows.iter().find(|flow| &flow.name == name) else {
-                faults.push(format!("agents.efforts.{name}: the engine has no flow named so"));
-                continue;
-            };
-            for id in cells.keys() {
-                let has = |cell: &CellSpec| cell.id.as_str() == id && cell.kind == flow::Kind::Agent;
-                if !flow.cells.iter().any(has) {
-                    faults.push(format!(
-                        "agents.efforts.{name}.{id}: the flow {name} has no agent's cell {id}"
-                    ));
-                }
-            }
-        }
-        faults
-    }
 }
 
 /// What is the installation's of an agents' program, as a table `[agents.programs.<name>]` names it: the command that
-/// starts it, the model and compaction override of each level, when a session that waits
+/// starts it, the model, reasoning effort and compaction override of each level, when a session that waits
 /// is kept warm, and, for a program that reports no cost, what each model's tokens cost. Each is checked against what
 /// the program itself takes ([`program::Program`]), so that one program's numbers never stand for another's.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -622,6 +587,9 @@ pub struct Program {
     pub command: String,
     /// The model of each level, by the level's name, as the program takes a model's name.
     pub models: BTreeMap<String, String>,
+    /// The reasoning effort of each level, by the level's name: every round at the level runs at it. It is set beside the
+    /// model because an effort of one name is not the same thinking on another model.
+    pub efforts: BTreeMap<String, Effort>,
     /// Overrides for ordinary sessions. A missing level uses the model's own compaction policy.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub compact_at: BTreeMap<String, u64>,
@@ -665,7 +633,7 @@ fn warm_minutes() -> u64 {
 
 impl Program {
     /// What is wrong with the table of the program `name`, `program`, each in words with its key: a command that names
-    /// nothing; a level with no model, a model for no level, or one the program does not take; a context the program
+    /// nothing; a level with no model or no effort, either for no level, or a model the program does not take; a context the program
     /// does not compact at; and a ping no earlier than the program's prompt cache lets a session go.
     fn wrong(&self, name: &str, program: &dyn program::Program, levels: &BTreeMap<String, Level>) -> Vec<String> {
         let key = format!("agents.programs.{name}");
@@ -682,6 +650,12 @@ impl Program {
             } else if !program.knows_model(model) {
                 wrong.push(format!("{key}.models.{level}: {name} takes no model named {model:?}"));
             }
+        }
+        for level in levels.keys().filter(|level| !self.efforts.contains_key(*level)) {
+            wrong.push(format!("{key}.efforts: level {level:?} has no reasoning effort"));
+        }
+        for level in self.efforts.keys().filter(|level| !levels.contains_key(*level)) {
+            wrong.push(format!("{key}.efforts.{level}: there is no level {level:?}"));
         }
         let (least, most) = program.compact_range();
         for (level, settings) in levels {
@@ -831,7 +805,8 @@ const ONE_PROJECT: &str = "{key}: an installation names each of its projects now
 /// What the settings are told where they name `agents.model`, the one model every round once ran on.
 const ONE_MODEL: &str = "agents.model: rounds no longer run on one model: each item has a level, and each agents' \
      program names its model for each level. Take out agents.model; add a table [agents.levels.<name>] with desc for \
-     each level, a model for each level in [agents.programs.<program>.models], and a table [items] with \
+     each level, a model and a reasoning effort for each level in [agents.programs.<program>.models] and \
+     [agents.programs.<program>.efforts], and a table [items] with \
      default_level, the level an item is added at where it is given none, root_level, the level of a project's \
      root item, and, if you like, highest_level. \
      install.sample.toml shows them.";
@@ -1375,8 +1350,7 @@ impl Settings {
 
     /// What a round of this cell, for an item at this level, runs on, under the account it was handed out with: the
     /// agents' program of this name (the program of the account the round runs under, the program in use where it runs
-    /// under none pinned), the level of its item, or above it as far as the cell's line says, with that level's model and
-    /// the effort these settings give the cell of this flow at that level (`agents.efforts`), or else the cell's own,
+    /// under none pinned), the level of its item, or above it as far as the cell's line says, with that level's model and effort,
     /// the program's directory of settings and sessions, `profile`, the engine's, and the account by its name (a round
     /// under an account of a login directory is run in that one, which the round then records); or why
     /// it cannot run, in words. An item added before items had levels is at the default.
@@ -1384,19 +1358,19 @@ impl Settings {
         &self,
         program: &str,
         item_level: Option<&str>,
-        (flow, cell): (&str, &CellSpec),
+        cell: &CellSpec,
         profile: &Path,
         account: Option<&str>,
     ) -> Result<RanOn, String> {
         let (level, model) = self.model_of(program, item_level, cell)?;
-        let set = (self.agents.efforts.get(flow))
-            .and_then(|cells| cells.get(cell.id.as_str()))
-            .and_then(|levels| levels.get(&level));
+        let effort = (self.program_named(program))
+            .and_then(|table| table.efforts.get(&level))
+            .ok_or_else(|| format!("agents.programs.{program}.efforts: level {level:?} has no reasoning effort"))?;
         Ok(RanOn {
             program: program.to_string(),
             level,
             model,
-            effort: set.copied().or(cell.effort).map(|effort| effort.name().to_string()),
+            effort: Some(effort.name().to_string()),
             directory: Some(profile.to_string_lossy().into_owned()),
             account: account.map(str::to_string),
         })
@@ -1770,11 +1744,8 @@ mod tests {
         other.compact_at.clear();
         settings.agents.programs.insert("other".to_string(), other);
         for program in ["claude", "other"] {
-            assert_eq!(
-                settings.new_session_at_of(program, Some("2"), &cell(0, None)),
-                Some(350_000)
-            );
-            assert_eq!(settings.new_session_at_of(program, Some("1"), &cell(0, None)), None);
+            assert_eq!(settings.new_session_at_of(program, Some("2"), &cell(0)), Some(350_000));
+            assert_eq!(settings.new_session_at_of(program, Some("1"), &cell(0)), None);
         }
         for bad in [0, 99_999, 1_000_001] {
             let why = Settings::read(&at(bad), &programs()).expect_err("invalid session limit");
@@ -1846,7 +1817,7 @@ mod tests {
         let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
         let in_use = SAMPLE.to_string();
         let models = "models = { 1 = \"claude-sonnet-5-5\", 2 = \"claude-haiku-5-5\", 3 = \"claude-sonnet-5-5\", \
-                      4 = \"claude-opus-5-5\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
+                      4 = \"claude-opus-5-5\" }\nefforts = { 1 = \"low\", 2 = \"medium\", 3 = \"high\", 4 = \"xhigh\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
         let priced =
             |prices: &str| format!("{in_use}\n[agents.programs.uncached]\ncommand = \"uncached\"\n{models}\n{prices}");
         let haiku = "[agents.programs.uncached.prices.\"claude-haiku-5-5\"]\ninput = 1.0\ncached = 0.1\noutput = 5.0\n";
@@ -2014,8 +1985,8 @@ mod tests {
         assert_eq!(claude(&settings).models["1"], "claude-haiku-5-5");
     }
 
-    /// A cell of the sample flow's kind, on a line that runs this many levels above its item's, at this effort.
-    fn cell(levels_above: u32, effort: Option<flow::Effort>) -> CellSpec {
+    /// A cell of the sample flow's kind, on a line that runs this many levels above its item's.
+    fn cell(levels_above: u32) -> CellSpec {
         CellSpec {
             id: "D1".into(),
             title: "Deep research".to_string(),
@@ -2037,7 +2008,6 @@ mod tests {
             returns: 3,
             calls: 40,
             leaves: 3,
-            effort,
             levels_above,
             takes_main: false,
             takes_turn: false,
@@ -2048,79 +2018,31 @@ mod tests {
     }
 
     #[test]
-    fn a_round_runs_on_the_model_of_its_item_s_level_raised_as_its_line_says_and_at_its_cell_s_effort() {
+    fn a_round_runs_on_the_model_of_its_item_s_level_and_at_its_effort_raised_as_its_line_says() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
         let profile = Path::new("/data/profile");
-        let ran = |item: Option<&str>, cell: &CellSpec| {
-            settings
-                .ran_on("claude", item, ("sample", cell), profile, None)
-                .unwrap()
-        };
-        let at = ran(Some("1"), &cell(0, None));
+        let ran = |item: Option<&str>, cell: &CellSpec| settings.ran_on("claude", item, cell, profile, None).unwrap();
+        let at = ran(Some("1"), &cell(0));
         assert_eq!(
             (at.level.as_str(), at.model.as_str(), at.effort),
-            ("1", "claude-haiku-5-5", None)
+            ("1", "claude-haiku-5-5", Some("xhigh".to_string()))
         );
-        let raised = ran(Some("1"), &cell(1, Some(flow::Effort::Xhigh)));
+        let raised = ran(Some("1"), &cell(1));
         assert_eq!(raised.level, "2");
         assert_eq!(raised.model, "claude-sonnet-5-5");
-        assert_eq!(raised.effort.as_deref(), Some("xhigh"));
+        assert_eq!(
+            raised.effort.as_deref(),
+            Some("medium"),
+            "the effort of the level it runs at"
+        );
         // No line runs above the highest level one round may run at, which the sample leaves above the highest an item
         // may be at, and an item of no level is at the default.
-        assert_eq!(ran(Some("3"), &cell(1, None)).model, "claude-fable-5-1");
-        assert_eq!(ran(None, &cell(0, None)).level, "2");
+        assert_eq!(ran(Some("3"), &cell(1)).model, "claude-fable-5-1");
+        assert_eq!(ran(None, &cell(0)).level, "2");
         let gone = settings
-            .ran_on("claude", Some("7"), ("sample", &cell(0, None)), profile, None)
+            .ran_on("claude", Some("7"), &cell(0), profile, None)
             .expect_err("there is no level 7");
         assert!(gone.contains("7 is no level"), "{gone}");
-    }
-
-    // The settings give a cell of a flow another effort at one level: a round of the cell that runs at that level, its
-    // line's levels above its item's counted, takes it, and every other round keeps the effort its cell's file sets.
-    // Fails where the effort is taken by the item's own level, at another level, by another cell or in another flow.
-    #[test]
-    fn a_round_takes_the_effort_the_settings_give_its_cell_at_the_level_it_runs_at() {
-        let text = format!("{SAMPLE}\n[agents.efforts.sample.D1]\n2 = \"low\"\n");
-        let settings = Settings::read(&text, &programs()).unwrap();
-        let own = Some(flow::Effort::Xhigh);
-        let effort = |flow: &str, item: &str, cell: &CellSpec| {
-            let on = settings.ran_on("claude", Some(item), (flow, cell), Path::new("/data/profile"), None);
-            on.unwrap().effort.expect("an effort")
-        };
-        assert_eq!(effort("sample", "2", &cell(0, own)), "low");
-        assert_eq!(
-            effort("sample", "1", &cell(1, own)),
-            "low",
-            "raised to level 2 by its line"
-        );
-        assert_eq!(
-            effort("sample", "2", &cell(1, own)),
-            "xhigh",
-            "raised to level 3 by its line"
-        );
-        assert_eq!(effort("other", "2", &cell(0, own)), "xhigh");
-        let another = CellSpec {
-            id: "D2".into(),
-            ..cell(0, own)
-        };
-        assert_eq!(effort("sample", "2", &another), "xhigh");
-    }
-
-    // An effort at a level the file does not name, and a word that is no effort, are refused with the settings. Fails where
-    // either is taken, which would be in force nowhere.
-    #[test]
-    fn an_effort_at_no_level_or_of_no_such_name_is_refused() {
-        let refused = |line: &str| {
-            let text = format!("{SAMPLE}\n[agents.efforts.sample.D1]\n{line}\n");
-            Settings::read(&text, &programs()).expect_err("refused")
-        };
-        let level = refused("9 = \"low\"");
-        assert!(
-            level.contains("agents.efforts.sample.D1.9: there is no level \"9\""),
-            "{level}"
-        );
-        let name = refused("2 = \"higher\"");
-        assert!(name.contains("higher") && name.contains("xhigh"), "{name}");
     }
 
     // A round runs on the model of the item's level in the table of the program it runs with, which the account it runs
@@ -2130,7 +2052,7 @@ mod tests {
     fn a_round_runs_on_the_model_and_the_compaction_of_the_program_it_runs_with_and_not_the_one_in_use() {
         let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
         let models = "models = { 1 = \"claude-sonnet-5-5\", 2 = \"claude-haiku-5-5\", 3 = \"claude-sonnet-5-5\", \
-                      4 = \"claude-opus-5-5\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
+                      4 = \"claude-opus-5-5\" }\nefforts = { 1 = \"low\", 2 = \"medium\", 3 = \"high\", 4 = \"xhigh\" }\ncompact_at = { 1 = 5, 2 = 5, 3 = 5, 4 = 5 }";
         let prices = "[agents.programs.uncached.prices.\"claude-haiku-5-5\"]\ninput = 1.0\ncached = 0.1\noutput = 5.0\n\
                       [agents.programs.uncached.prices.\"claude-sonnet-5-5\"]\ninput = 3.0\ncached = 0.3\noutput = 15.0\n\
                       [agents.programs.uncached.prices.\"claude-opus-5-5\"]\ninput = 5.0\ncached = 0.5\noutput = 25.0\n";
@@ -2139,7 +2061,7 @@ mod tests {
         let profile = Path::new("/data/profile");
         let on = |program: &str| {
             settings
-                .ran_on(program, Some("1"), ("sample", &cell(0, None)), profile, None)
+                .ran_on(program, Some("1"), &cell(0), profile, None)
                 .expect("the level has a model")
         };
         let (in_use, other) = (on("claude"), on("uncached"));
@@ -2150,6 +2072,11 @@ mod tests {
         assert_eq!(
             (other.program.as_str(), other.model.as_str()),
             ("uncached", "claude-sonnet-5-5")
+        );
+        assert_eq!(
+            (in_use.effort.as_deref(), other.effort.as_deref()),
+            (Some("xhigh"), Some("low")),
+            "each program's own effort of the level"
         );
         assert_eq!(settings.compact_at("uncached", "1"), Ok(Some(5)));
         assert_ne!(settings.compact_at("claude", "1"), Ok(Some(5)));
@@ -2166,7 +2093,7 @@ mod tests {
         let ran = |text: &str, item: &str| {
             let settings = Settings::read(text, &programs()).unwrap();
             settings
-                .ran_on("claude", Some(item), ("sample", &cell(1, None)), profile, None)
+                .ran_on("claude", Some(item), &cell(1), profile, None)
                 .unwrap()
                 .level
         };
@@ -2202,14 +2129,7 @@ mod tests {
     #[test]
     fn a_round_records_the_engines_directory_it_ran_with_and_the_account_it_was_handed_out_with_apart() {
         let settings = Settings::read(SAMPLE, &programs()).unwrap();
-        let under = (settings.ran_on(
-            "claude",
-            None,
-            ("sample", &cell(0, None)),
-            Path::new("/data/profile"),
-            Some("work"),
-        ))
-        .unwrap();
+        let under = (settings.ran_on("claude", None, &cell(0), Path::new("/data/profile"), Some("work"))).unwrap();
         assert_eq!(
             (under.directory.as_deref(), under.account.as_deref()),
             (Some("/data/profile"), Some("work"))
@@ -3059,8 +2979,9 @@ mod tests {
     // left with no model. Microseconds each.
     #[test]
     fn a_program_the_engine_does_not_know_or_a_level_with_no_model_is_refused() {
-        let table =
-            format!("{SAMPLE}\n[agents.programs.other]\ncommand = \"other\"\nmodels = {{}}\ncompact_at = {{}}\n");
+        let table = format!(
+            "{SAMPLE}\n[agents.programs.other]\ncommand = \"other\"\nmodels = {{}}\nefforts = {{}}\ncompact_at = {{}}\n"
+        );
         let refused = Settings::read(&table, &programs()).expect_err("refused");
         assert_eq!(
             refused,
@@ -3076,6 +2997,29 @@ mod tests {
         );
         let refused = Settings::read(&extra, &programs()).expect_err("refused");
         assert_eq!(refused, "agents.programs.claude.models.5: there is no level \"5\"");
+    }
+
+    // Each program's table gives a reasoning effort for each level and for no other, one of those a command line takes.
+    // Fails where a level may go without one, as its rounds would then run at whatever the program takes by itself,
+    // unsaid; or where one for no level, or a word that is no effort, is taken. Microseconds each.
+    #[test]
+    fn a_level_with_no_effort_an_effort_at_no_level_and_a_word_that_is_none_are_refused() {
+        let table = "[agents.programs.claude.efforts]\n1 = \"xhigh\"\n2 = \"medium\"\n";
+        assert!(SAMPLE.contains(table), "the sample gives the efforts");
+        let with = |lines: &str| {
+            let text = SAMPLE.replace(table, &format!("[agents.programs.claude.efforts]\n{lines}"));
+            Settings::read(&text, &programs()).expect_err("refused")
+        };
+        assert_eq!(
+            with("1 = \"xhigh\"\n"),
+            "agents.programs.claude.efforts: level \"2\" has no reasoning effort"
+        );
+        assert_eq!(
+            with("1 = \"xhigh\"\n2 = \"medium\"\n9 = \"low\"\n"),
+            "agents.programs.claude.efforts.9: there is no level \"9\""
+        );
+        let word = with("1 = \"xhigh\"\n2 = \"highest\"\n");
+        assert!(word.contains("highest"), "{word}");
     }
 
     // A settings file that still names `agents.program` is refused by the words that say the program follows the account
@@ -3104,7 +3048,7 @@ mod tests {
         let both = Registry::new(vec![Arc::new(claude::Claude), Arc::new(Uncached)], "claude").expect("two programs");
         let in_use = SAMPLE.to_string();
         let models = "models = { 1 = \"claude-haiku-5-5\", 2 = \"claude-sonnet-5-5\", 3 = \"claude-opus-5-5\", \
-                      4 = \"claude-fable-5-1\" }";
+                      4 = \"claude-fable-5-1\" }\nefforts = { 1 = \"low\", 2 = \"medium\", 3 = \"high\", 4 = \"xhigh\" }";
         let prices = [
             "claude-haiku-5-5",
             "claude-sonnet-5-5",

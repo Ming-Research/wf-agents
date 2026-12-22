@@ -440,18 +440,6 @@ fn an_outline_kept_before_cells_said_whether_they_end_a_work_reads_its_last_cell
     assert_eq!(read.ending(), Vec::<CellId>::new());
 }
 
-// The two reviews of the plan think at the effort high, the owner having chosen it over xhigh for them, as the
-// reviews of the change do, and so do the cells that ask the owner of the plan's choices; the research and the
-// implementation keep their own.
-#[test]
-fn the_engineer_s_reviews_of_the_plan_and_the_questions_after_them_run_at_the_effort_high() {
-    let compiled = engineer();
-    for id in ["P1", "P2", "Q1", "Q2"] {
-        let cell = compiled.cells.iter().find(|c| c.id.as_str() == id).expect("the cell");
-        assert_eq!(cell.effort, Some(flow::Effort::High), "{id}");
-    }
-}
-
 // The three reviews of the change are cells of one line that only reads, so that they share a session and none of them
 // can change the work; the adversarial testing runs on a line of its own.
 #[test]

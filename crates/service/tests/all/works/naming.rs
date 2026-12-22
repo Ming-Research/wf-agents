@@ -60,7 +60,6 @@ fn keeper_taking(kind: &str) -> Compiled {
         r#"
         title = "Keep the items"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Keep the items."
         watches = ["talks"]

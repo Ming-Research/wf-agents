@@ -1529,8 +1529,8 @@ export interface Try {
   ran: RanOn | null;
 }
 
-/// What a try of an agent's round ran on, as the work's records say it was when the try began: its level, that level's
-/// model, and the reasoning effort its cell sets.
+/// What a try of an agent's round ran on, as the work's records say it was when the try began: its level, and that
+/// level's model and reasoning effort.
 export interface RanOn {
   level: string;
   model: string;

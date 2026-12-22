@@ -1,6 +1,5 @@
 title = "Plan"
 kind = "agent"
-effort = "high"
 line = "reader"
 task = "Read the project at the head of main, and say what to do next."
 watches = ["place", "main"]

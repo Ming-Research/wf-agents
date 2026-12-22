@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use decide::{BlockId, Cell, Condition, TestName};
 use flow::{
-    Block, BlockPage, CellSpec, Effort, FLOW_FILE, FaultKind::*, Given, InputKind, Kind, Limits, Listed, Readers, Test,
+    Block, BlockPage, CellSpec, FLOW_FILE, FaultKind::*, Given, InputKind, Kind, Limits, Listed, Readers, Test,
     TestKind, Texts, Watched, Writers,
 };
 
@@ -91,7 +91,6 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
         returns: 2,
         calls: 40,
         leaves: 3,
-        effort: None,
         levels_above: 0,
         takes_main: false,
         takes_turn: false,
@@ -113,7 +112,6 @@ fn a_valid_flow_compiles_to_what_the_engine_needs_of_its_cells_blocks_tests_and_
     // Each datum an agent cell watches it is given, as its kind says: the version it last worked from and the latest.
     let agent = |id: &str, title: &str, line: &str, task: &str, inputs: &[&str]| CellSpec {
         task: Some(task.to_string()),
-        effort: Some(Effort::High),
         given: (inputs.iter())
             .map(|&b| Given {
                 block: b.into(),

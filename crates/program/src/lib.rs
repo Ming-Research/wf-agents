@@ -142,12 +142,40 @@ impl Hooks<'_> {
     }
 }
 
+/// The reasoning efforts a round may run at, as the programs' command lines name them. One name is not one amount of
+/// thinking on two models, so an effort is set beside the model it is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    /// Every effort, the least first.
+    pub const ALL: [Effort; 5] = [Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
+
+    /// The effort's name, as it is written and as the command line takes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+}
+
 /// What a round's start of the program is made of.
 #[derive(Clone, Debug)]
 pub struct RoundStart<'a> {
     /// The model, as the installation's settings name it for the program.
     pub model: &'a str,
-    /// The reasoning effort, where the cell sets one.
+    /// The reasoning effort, where the try recorded one.
     pub effort: Option<&'a str>,
     /// The line's system prompt, the same for every round of a session.
     pub system: &'a str,

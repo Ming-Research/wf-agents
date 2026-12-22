@@ -3,7 +3,6 @@
 title = "Deep research"
 kind = "agent"
 line = "deep_researcher"
-effort = "xhigh"
 takes_main = true
 task = '''
 Research what `found` left open, and work out how to do what `background` asks. Read the design tree as its rules say,

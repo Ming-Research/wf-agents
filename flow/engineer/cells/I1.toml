@@ -3,7 +3,6 @@
 title = "Implement"
 kind = "agent"
 line = "engineer"
-effort = "xhigh"
 takes_main = true
 task = '''
 Implement `plan_agent`, changing only what this work needs. Read the design tree as its rules say, beyond

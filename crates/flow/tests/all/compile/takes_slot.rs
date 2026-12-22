@@ -22,8 +22,8 @@ fn an_agent_s_cell_takes_a_slot_unless_it_says_it_takes_none_and_an_engine_s_tak
     let source = edit(
         valid(),
         "cells/plan.toml",
-        "effort = \"high\"",
-        "effort = \"high\"\ntakes_slot = false",
+        "outputs = [\"plan\"]",
+        "outputs = [\"plan\"]\ntakes_slot = false",
     );
     assert_eq!(slot_and_agent(&compiled(&source), "plan"), (false, true));
     let source = edit(

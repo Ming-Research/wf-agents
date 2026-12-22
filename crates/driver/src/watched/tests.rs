@@ -425,7 +425,6 @@ fn keeper() -> flow::Compiled {
     let keep = r#"
         title = "Keep the items"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Keep the items."
         watches = ["happened"]
@@ -465,7 +464,7 @@ fn plain() -> flow::Compiled {
         calls = 3
         leaves = 3
     "#;
-    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                  watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
     let source = flow::Source {
@@ -505,7 +504,7 @@ fn told_main() -> flow::Compiled {
         calls = 3
         leaves = 3
     "#;
-    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                  watches = [\"request\", \"main\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n\
                  main = \"latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";

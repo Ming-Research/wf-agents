@@ -4,7 +4,6 @@
 title = "Is there a better way"
 kind = "agent"
 line = "engineer"
-effort = "xhigh"
 task = { file = "tasks/better_way.md" }
 when = { deep_needed = "no", r2_handed_in = "no" }
 watches = ["plan", "better_found"]

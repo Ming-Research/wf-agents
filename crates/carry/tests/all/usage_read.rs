@@ -33,6 +33,7 @@ fn settings(command: &Path) -> carry::Settings {
         command.display()
     ));
     text.push_str("[agents.programs.codex.models]\n1 = \"gpt-6-luna\"\n2 = \"gpt-6.1-terra\"\n3 = \"gpt-6.2-sol\"\n4 = \"gpt-6.2-astra\"\n");
+    text.push_str("[agents.programs.codex.efforts]\n1 = \"low\"\n2 = \"medium\"\n3 = \"high\"\n4 = \"xhigh\"\n");
     for model in ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"] {
         text.push_str(&format!(
             "[agents.programs.codex.prices.\"{model}\"]\ninput = 1.0\ncached = 0.1\noutput = 2.0\n"

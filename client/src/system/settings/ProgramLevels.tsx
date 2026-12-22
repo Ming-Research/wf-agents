@@ -1,5 +1,6 @@
-// One agents' program's table of the Levels section: for each level the model its rounds run on, what the engine counts a
-// million tokens of it at (for a program that reports no cost of its rounds), and the compaction override.
+// One agents' program's table of the Levels section: for each level the model its rounds run on, the reasoning effort they
+// run at, what the engine counts a million tokens of the model at (for a program that reports no cost of its rounds), and
+// the compaction override.
 // The head line says whether the program is the one the rounds run with and whether it reports what a round
 // costs. Each box marks itself where it is not the file's, and a value that is wrong is said under the tables.
 
@@ -42,14 +43,16 @@ function tryJson(text: string): string | undefined {
   }
 }
 
-/// The keys of one program's table the section draws, in the order it draws them: for each level its model, its prices and
-/// its context.
+/// The keys of one program's table the section draws, in the order it draws them: for each level its model, its effort,
+/// its prices and its context.
 export function programKeys(program: string, levels: string[], keys: Changeable[], valueOf: (c: Changeable) => string): Changeable[] {
   const byKey = new Map(keys.map((c) => [c.key, c]));
   const out: Changeable[] = [];
   for (const level of levels) {
     const model = byKey.get(`agents.programs.${program}.models.${keyText(level)}`);
     if (model !== undefined) out.push(model);
+    const effort = byKey.get(`agents.programs.${program}.efforts.${keyText(level)}`);
+    if (effort !== undefined) out.push(effort);
     // The prices are the model's: those of a model that an earlier level has are already among the keys.
     out.push(...pricesOf(program, model === undefined ? '' : valueOf(model), byKey).filter((c) => !out.includes(c)));
     const compact = byKey.get(`agents.programs.${program}.compact_at.${keyText(level)}`);
@@ -135,6 +138,31 @@ function ModelPick({ c, value, options, onChange }: {
   );
 }
 
+/// A pick of a level's reasoning effort, beside the model it is for; a level the file gives none is still to give.
+function EffortPick({ c, value, options, onChange }: {
+  c: Changeable;
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      className={value === c.value ? 'select mono' : 'select mono unsaved'}
+      aria-label={c.key}
+      title={value === c.value ? c.key : SETTINGS_CONTROL_WORDS.inTheFile(c.value === '' ? SETTINGS_CONTROL_WORDS.nothing : c.value, c.key)}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      {!options.includes(value) && <option value={value}>{value === '' ? WORDS.toGive : value}</option>}
+      {options.map((o) => (
+        <option key={o} value={o}>
+          {o}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /// A box of one of a model's prices, as the file writes the number.
 function PriceBox({ c, value, wrong, onChange }: {
   c: Changeable;
@@ -194,15 +222,16 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
         )}
         <span className="muted small">{program.priced ? WORDS.reportsNoCost : WORDS.reportsCost}</span>
       </div>
-      <ViewTable heads={[WORDS.level, WORDS.model, WORDS.prices, WORDS.compactsAt]} shares={[9, 32, 39, 20]} label={`${p} levels`}>
+      <ViewTable heads={[WORDS.level, WORDS.model, WORDS.effort, WORDS.prices, WORDS.compactsAt]} shares={[8, 27, 15, 32, 18]} label={`${p} levels`}>
         {page.levels.map((level, at) => {
           const model = byKey.get(`agents.programs.${p}.models.${keyText(level)}`);
           const compact = byKey.get(`agents.programs.${p}.compact_at.${keyText(level)}`);
+          const effort = byKey.get(`agents.programs.${p}.efforts.${keyText(level)}`);
           const modelValue = model === undefined ? '' : valueOf(model);
           const prices = pricesOf(p, modelValue, byKey);
           // The level whose row has this model's prices; a level with no model has none.
           const first = firstUse.get(modelValue.trim());
-          const rowUnsaved = [model, compact, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
+          const rowUnsaved = [model, effort, compact, ...prices].some((c) => c !== undefined && valueOf(c) !== c.value);
           const above = roundsAt >= 0 && at > roundsAt;
           const wrongOf = (c: Changeable) => (valueOf(c) === c.value ? null : problem(c, valueOf(c), named));
           return (
@@ -216,6 +245,11 @@ export function ProgramLevels({ page, keys, valueOf, set, named, program, standi
               <td>
                 {model !== undefined && (
                   <ModelPick c={model} value={modelValue} options={models} onChange={(v) => set(model.key, v)} />
+                )}
+              </td>
+              <td>
+                {effort !== undefined && (
+                  <EffortPick c={effort} value={valueOf(effort)} options={page.efforts} onChange={(v) => set(effort.key, v)} />
                 )}
               </td>
               {program.priced ? (

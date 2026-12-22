@@ -61,7 +61,7 @@ fn a_block_the_driver_writes_that_is_no_choice_of_waiting_and_merged_is_refused(
             ("blocks/text.toml", ""),
             ("tests/ready.toml", ready.as_str()),
         ];
-        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write the text.\"\n\
+        let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write the text.\"\n\
                      requires = { test = \"ready\" }\nwatches = [\"deps\"]\noutputs = [\"text\"]\nkinds = { deps = \"latest\" }\n";
         let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\n";
         let odd = compiled(flow, &parts, &[("write", write), ("merge", merge)]);
@@ -125,7 +125,6 @@ fn reader(takes_slot: bool) -> H {
                 title = "Read"
                 kind = "agent"
                 line = "main"
-                effort = "high"
                 task = "Read."
                 takes_slot = {takes_slot}
                 watches = ["start"]
@@ -707,7 +706,7 @@ fn with_blocks(blocks: &[(&str, &str)], tests: &[(&str, &str)], requires: &str, 
         format!("requires = {{ test = {requires} }}\n")
     };
     let write = format!(
-        "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write the text.\"\n\
+        "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write the text.\"\n\
          {requires}watches = [\"deps\"]\noutputs = [{outputs}]\n[kinds]\ndeps = \"last_and_latest\"\n"
     );
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\n";

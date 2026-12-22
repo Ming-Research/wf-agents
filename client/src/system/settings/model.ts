@@ -5,7 +5,6 @@
 
 import {
   SETTINGS_ACCOUNT_WORDS,
-  SETTINGS_EFFORT_WORDS,
   SETTINGS_KEY_WORDS as keyWords,
   SETTINGS_LEVEL_WORDS,
   SETTINGS_PROGRAM_WORDS,
@@ -34,17 +33,7 @@ export interface Changeable {
   least?: number;
   /// The key whose value this key's may not pass.
   atMost?: string;
-  /// Of the effort of a flow's cell, the effort the cell's own file sets, in force where the file of the settings leaves it out.
-  flowsOwn?: string;
 }
-
-/// The key of the effort of a flow's cell at a level.
-export const effortKey = (flow: string, cell: string, level: string) =>
-  `agents.efforts.${keyText(flow)}.${keyText(cell)}.${keyText(level)}`;
-
-/// Whether the file may leave a key out by an empty box: what stands in force then is a state of its own.
-const emptied = (c: { change: Shape; default?: Fallback }) =>
-  (c.change.kind === 'count' || c.change.kind === 'effort') && c.default?.kind === 'unset';
 
 /// A value as TOML writes it, as the box shows it: a string without its quotes.
 export function unquoted(text: string): string {
@@ -64,34 +53,29 @@ export const joined = (table: string, key: string) => (table === '' ? key : `${t
 /// The keys the page changes, in the order the file has them: the installation's own, then each project's, with the
 /// project.
 export function changeables(page: SettingsPage): Changeable[] {
-  const efforts = new Map(
-    page.flows.flatMap((f) => f.cells.flatMap((c) => page.levels.map((l) => [effortKey(f.name, c.id, l), c.effort] as const))),
-  );
   const of = (tables: SettingsTable[], project?: string): Changeable[] =>
     tables.flatMap((t) =>
-      t.keys.flatMap((k) => {
-        if (k.change === null) return [];
-        const key = joined(t.name, k.key);
-        const own = efforts.get(key);
-        return [
-          {
-            key,
-            change: k.change,
-            // A cleared optional count or effort must stay empty while the old value is still running.
-            value: k.written === null && emptied({ change: k.change, default: k.default })
-              ? ''
-              // default: other absent keys show the running value, then the declared default, else an empty box.
-              : unquoted(k.written ?? k.running ?? (k.default?.kind === 'value' ? k.default.value : '')),
-            running: k.running,
-            leftOut: k.written === null,
-            ...(k.default === undefined ? {} : { default: k.default }),
-            ...(k.least === undefined ? {} : { least: k.least }),
-            ...(k.atMost === undefined ? {} : { atMost: k.atMost }),
-            ...(project === undefined ? {} : { project }),
-            ...(own == null ? {} : { flowsOwn: own }),
-          },
-        ];
-      }),
+      t.keys.flatMap((k) =>
+        k.change === null
+          ? []
+          : [
+              {
+                key: joined(t.name, k.key),
+                change: k.change,
+                // A cleared optional count must stay empty while the old number is still running.
+                value: k.written === null && k.change.kind === 'count' && k.default?.kind === 'unset'
+                  ? ''
+                  // default: other absent keys show the running value, then the declared default, else an empty box.
+                  : unquoted(k.written ?? k.running ?? (k.default?.kind === 'value' ? k.default.value : '')),
+                running: k.running,
+                leftOut: k.written === null,
+                ...(k.default === undefined ? {} : { default: k.default }),
+                ...(k.least === undefined ? {} : { least: k.least }),
+                ...(k.atMost === undefined ? {} : { atMost: k.atMost }),
+                ...(project === undefined ? {} : { project }),
+              },
+            ],
+      ),
     );
   return [...of(page.tables), ...page.projects.flatMap((p) => of(p.tables, p.name))];
 }
@@ -132,13 +116,15 @@ export function opened(keys: Changeable[], valueOf: (c: Changeable) => string, p
 }
 
 /// What a key may be one of: the levels the file names, and the efforts a round may run at.
-export type Named = { levels: string[]; efforts?: string[]; programs?: SettingsPage['programs']; configured?: Set<string> };
+export type Named = { levels: string[]; efforts: string[]; programs?: SettingsPage['programs']; configured?: Set<string> };
 
 /// The values a key that is one of what the file names may take, picked in a select; none for a key typed in a box.
 export function choicesOf(c: Changeable, named: Named): string[] | null {
   switch (c.change.kind) {
     case 'level':
       return named.levels;
+    case 'effort':
+      return named.efforts;
     default:
       return null;
   }
@@ -165,6 +151,8 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
     }
     case 'level':
       return named.levels.includes(value) ? null : keyWords.isLevel(c.key, named.levels);
+    case 'effort':
+      return named.efforts.includes(value) ? null : keyWords.isEffort(c.key, named.efforts);
     case 'price':
       return /^\d+(\.\d+)?$/.test(value.trim()) ? null : keyWords.isPrice(c.key);
     case 'dollars':
@@ -173,11 +161,6 @@ export function problem(c: Changeable, value: string, named: Named): string | nu
       return value.trim() !== '' && !/[\n\r]/.test(value) ? null : keyWords.isProject(c.key);
     case 'names':
       return namesOf(value) === null ? keyWords.isNames(c.key) : null;
-    case 'effort': {
-      // default: with no efforts given, none is one of them, and the value is refused.
-      const efforts = named.efforts ?? [];
-      return (value === '' && emptied(c)) || efforts.includes(value) ? null : keyWords.isEffort(c.key, efforts);
-    }
   }
 }
 
@@ -202,7 +185,7 @@ export function namesOf(text: string): string[] | null {
 
 /// A key's value as the route is sent it.
 export function sent(c: Changeable, text: string): string | number | string[] | null {
-  if (text === '' && emptied(c)) return null;
+  if (text === '' && c.change.kind === 'count' && c.default?.kind === 'unset') return null;
   if (numeric(c)) return Number(text);
   // default: a text that is no list of names is a problem the page shows and the save refuses, so only a list reaches here.
   if (c.change.kind === 'names') return namesOf(text) ?? [];
@@ -256,21 +239,20 @@ export function stillChanged(draft: Draft, keys: Changeable[]): Draft {
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /// The sections of the page that hold keys, and the one each key is in: the Levels section the highest levels, the
-/// levels and each program's models, contexts and prices; the Reasoning effort section the efforts; the Running section the slots of each project and
+/// levels and each program's models, efforts, contexts and prices; the Running section the slots of each project and
 /// the two amounts of money; the Projects section the rest of what a project's tables hold; every other key is in Others.
-export type SectionId = 'levels' | 'efforts' | 'running' | 'projects' | 'others';
+export type SectionId = 'levels' | 'running' | 'projects' | 'others';
 
 export function sectionOf(key: string): SectionId {
   if (/^projects\..+\.slots$/.test(key) || key === 'agents.work_budget_usd' || key === 'agents.let_on_allowance_usd') {
     return 'running';
   }
   if (key.startsWith('projects.')) return 'projects';
-  if (key.startsWith('agents.efforts.')) return 'efforts';
   if (
     key === 'agents.highest_level' ||
     key === 'items.highest_level' ||
     key.startsWith('agents.levels.') ||
-    /^agents\.programs\.[^.]+\.(models\.|compact_at\.|prices\.)/.test(key)
+    /^agents\.programs\.[^.]+\.(models\.|efforts\.|compact_at\.|prices\.)/.test(key)
   ) {
     return 'levels';
   }
@@ -328,7 +310,6 @@ export function pendings(changed: Changeable[], valueOf: (c: Changeable) => stri
     const display = (text: string) => {
       if (text === '' && c.key.includes('.compact_at.')) return SETTINGS_LEVEL_WORDS.modelDefault;
       if (text === '' && c.key.endsWith('.new_session_at')) return SETTINGS_LEVEL_WORDS.keepSession;
-      if (text === '' && c.change.kind === 'effort') return SETTINGS_EFFORT_WORDS.flowsOwn(c.flowsOwn);
       return shown(text);
     };
     const was = c.leftOut && c.default?.kind === 'value' && c.value !== '' ? `${c.value} (default)` : display(c.value);

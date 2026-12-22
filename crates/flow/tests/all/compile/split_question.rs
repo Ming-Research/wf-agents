@@ -53,8 +53,8 @@ fn only_an_agent_s_cell_that_writes_questions_of_its_own_names_a_question_it_ask
     let no_questions = edit(
         valid(),
         "cells/plan.toml",
-        "effort = \"high\"",
-        &format!("effort = \"high\"\n{SPLIT}"),
+        "outputs = [\"plan\"]",
+        &format!("outputs = [\"plan\"]\n{SPLIT}"),
     );
     assert_eq!(faults(&no_questions), [cannot_ask("cells/plan.toml")]);
 }

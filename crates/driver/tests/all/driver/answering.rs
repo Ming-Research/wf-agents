@@ -36,7 +36,6 @@ fn keeper() -> Compiled {
     let keep = r#"
         title = "Keep the items"
         kind = "agent"
-        effort = "high"
         line = "main"
         takes_slot = false
         task = "Keep the items."

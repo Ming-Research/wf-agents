@@ -108,8 +108,8 @@ and those of its look.
     of every program are listed, each with its program in a column of its own, and each has Use, whichever program it is
     of.
 
-18. The Settings view is six sections, top to bottom: Accounts, Levels, Reasoning effort, Running, Projects and Others,
-    each under a small heading. The accounts' heading says that they take effect at once, since an account is the engine's own state
+18. The Settings view is five sections, top to bottom: Accounts, Levels, Running, Projects and Others, each under a
+    small heading. The accounts' heading says that they take effect at once, since an account is the engine's own state
     and no key of the settings file, and that their usage ceilings are saved with the page. Each section draws its own
     keys, and gives the page the name each of its keys goes by in the list of what is not saved; the page itself holds
     nothing of any section. The view's line writes the path of the settings file and, where the file's directory keeps
@@ -224,23 +224,13 @@ and those of its look.
     engine's own records, and where they cannot be read the head says so and no level says nothing was spent. Each
     program's table, two side by side as in item 23, says whether the program is the one in use or has no account yet,
     whether it reports what a round costs, and for each level its model (picked among the models the file names, or typed
-    after Other), its prices where it reports none, in the numbers the file writes, and the context its session is
-    compacted at, in steps of 50,000 within what the program takes. A program the engine runs that the file has no table
-    of has a table too, tagged "no table in the file", with its command in Others and, for each level, a model and a
-    context that say "to give" until they are given; the keys given are saved together, and the engine takes the table as
-    it starts again. The same holds for a level the file names that a program's table has no model and context of. A
+    after Other), the reasoning effort its rounds run at, its prices where it reports none, in the numbers the file
+    writes, and the context its session is compacted at, in steps of 50,000 within what the program takes. A program the engine runs that the file has no table
+    of has a table too, tagged "no table in the file", with its command in Others and, for each level, a model, an
+    effort and a context that say "to give" until they are given; the keys given are saved together, and the engine takes the table as
+    it starts again. The same holds for a level the file names that a program's table has no model, effort and context of. A
     model's prices belong to the model: a level that has a model an earlier level has says in which row they are. A value
     that is wrong is said under the tables, by its key.
-
-    Reasoning effort is one table, of one flow at a time, since a table for each flow would take most of the page. A
-    switch over the table picks the flow; it starts at the flow with the most agents' cells, and a flow with none,
-    which has nothing to set, is left out. The table has a row for each level and a column for each agent's cell in
-    the order of the flow, and each box holds the effort a round of the cell runs at when it runs at that level (a
-    line that runs above its item counts at the level it runs at). A box the file sets nothing for shows the effort
-    the cell's own file sets, muted; one the file sets is in the text's full colour. The list of a box has two
-    groups: the flow's own effort, which leaves the key out of the file, and the efforts to set. The number of a
-    level no round runs at is faint, as in the table of the levels; its boxes, which can be set all the same, are
-    not. A change of a flow not shown stands in the list of what is not saved, named by its flow, cell and level.
 
 27. The Running section is two blocks (item 23). The first is a table of the projects: the slots of each, a count (item
     21) from 0, since the engine gives the slots no least (with 0, of the project's agents only its architect runs), and

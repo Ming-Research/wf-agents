@@ -32,7 +32,6 @@ leaves = 3
 const WRITE: &str = r#"
 title = "Write"
 kind = "agent"
-effort = "high"
 line = "engineer"
 task = "Write the plan from the request."
 watches = ["request", "write_questions", "engineer_owner_messages"]

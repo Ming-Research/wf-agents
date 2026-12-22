@@ -44,7 +44,6 @@ fn proposing() -> Compiled {
     let draft = r#"
         title = "Draft"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Draft the rules the change asks for."
         watches = ["change", "draft_questions", "main_owner_messages"]

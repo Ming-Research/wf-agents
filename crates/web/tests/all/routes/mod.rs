@@ -97,7 +97,6 @@ pub const FILES: [(&str, &str); 7] = [
 pub const PLAN: &str = r#"
 title = "Plan"
 kind = "agent"
-effort = "high"
 line = "engineer"
 task = "Write the plan from the request."
 watches = ["request", "opinions"]
@@ -111,7 +110,6 @@ opinions = "last_and_latest"
 pub const REVIEW: &str = r#"
 title = "Review"
 kind = "agent"
-effort = "high"
 line = "engineer"
 task = """
 Review the plan.

@@ -2631,7 +2631,7 @@ pub struct TryPage {
 pub struct RanOn {
     pub level: String,
     pub model: String,
-    /// The reasoning effort its cell sets.
+    /// That level's reasoning effort.
     pub effort: Option<String>,
 }
 
@@ -8201,7 +8201,7 @@ pub(crate) mod tests {
             leaves = 3
         "#;
         let write = format!(
-            "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n{own}\
+            "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n{own}\
              watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n"
         );
         let merge =
@@ -8426,7 +8426,7 @@ pub(crate) mod tests {
             ),
             ("blocks/merged.toml", "shown = true\n"),
         ];
-        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+        let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"request\", \"write_questions\", \"write_words\", \"main_owner_messages\"]\n\
                      outputs = [\"text\", \"write_questions\", \"write_words\"]\n[kinds]\n\
                      request = \"last_and_latest\"\nwrite_questions = \"all\"\nwrite_words = \"all\"\n\
@@ -8507,7 +8507,7 @@ pub(crate) mod tests {
         ];
         let asks = |title: &str, block: &str, own: &str| {
             format!(
-                "title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Do it.\"\n\
+                "title = \"{title}\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Do it.\"\n\
                  watches = [\"request\", \"{own}_questions\", \"{own}_words\", \"main_owner_messages\"]\n\
                  outputs = [\"{block}\", \"{own}_questions\", \"{own}_words\"]\n{when}{reads}[kinds]\n\
                  request = \"last_and_latest\"\n{own}_questions = \"all\"\n{own}_words = \"all\"\n\
@@ -10512,7 +10512,7 @@ pub(crate) mod tests {
             // What it writes is read by no cell, as an architect's notes are: shown to the owner.
             ("blocks/text.toml", "shown = true\n"),
         ];
-        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+        let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
         compiled(text, &parts, &[("write", write)])
     }
@@ -10763,7 +10763,7 @@ pub(crate) mod tests {
             ("blocks/main.toml", "from = \"main\"\n"),
             ("blocks/text.toml", "shown = true\n"),
         ];
-        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+        let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"main\"]\noutputs = [\"text\"]\n[kinds]\nmain = \"last_and_latest\"\n";
         compiled(text, &parts, &[("write", write)])
     }
@@ -11780,7 +11780,7 @@ pub(crate) mod tests {
             ("blocks/main.toml", "from = \"main\"\n"),
             ("blocks/text.toml", "shown = true\n"),
         ];
-        let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+        let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"main\"]\noutputs = [\"text\"]\n[kinds]\nmain = \"last_and_latest\"\n\
                      [gathers]\ndata = [\"main\"]\nwait = \"10m\"\nversions = 20\n";
         let flow = compiled(text, &parts, &[("write", write)]);

@@ -3,7 +3,6 @@
 title = "Design tree review"
 kind = "agent"
 line = "plan_reviewer"
-effort = "high"
 task = '''
 You review the plan against the design tree, in a session that did not write it. Read the design tree as its rules
 say, beyond `tree_entries`, for each part of the plan it leaves out, and read the code the plan changes. The plan is

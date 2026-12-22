@@ -1003,7 +1003,7 @@ mod tests {
                 "shown = true\n[page.written]\nwords = \"Wrote its notes\"\n",
             ),
         ];
-        let keep = "title = \"Keep\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Keep.\"\n\
+        let keep = "title = \"Keep\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Keep.\"\n\
                     watches = [\"talks\", \"happened\"]\noutputs = [\"notes\"]\n[kinds]\n\
                     talks = { new_entries = 100 }\nhappened = { new_entries = 100 }\n";
         let mut files = test_support::texts(&parts);

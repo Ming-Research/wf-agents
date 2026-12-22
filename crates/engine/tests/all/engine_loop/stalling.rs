@@ -29,7 +29,6 @@ fn checked() -> Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text the request asks for."
         watches = ["request", "main"]
@@ -42,7 +41,6 @@ fn checked() -> Compiled {
     let check = r#"
         title = "Check"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Check the text."
         watches = ["text"]

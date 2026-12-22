@@ -298,12 +298,6 @@ describe('the words of the page', () => {
     expect(faultWords({ file: 'plan.toml', field: 'act', what: { kind: 'agentHasAct', act: 'merge' } })).toBe(
       'An agent carries the cell out, but the cell names the act "merge".',
     );
-    expect(faultWords({ file: 'check.toml', field: 'effort', what: { kind: 'engineHasEffort' } })).toBe(
-      "An engine's cell names a reasoning effort, which no agent runs at.",
-    );
-    expect(faultWords({ file: 'plan.toml', field: 'effort', what: { kind: 'noEffort' } })).toBe(
-      "An agent's cell names no reasoning effort for its rounds to run at.",
-    );
     expect(faultWords({ file: 'check.toml', field: 'act', what: { kind: 'unknownAct', act: 'deploy' } })).toBe(
       'The engine has no act named "deploy".',
     );

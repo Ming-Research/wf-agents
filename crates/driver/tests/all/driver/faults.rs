@@ -451,7 +451,7 @@ fn a_session_block_that_is_a_choice_is_a_fault_naming_it() {
         ("blocks/merged.toml", "shown = true\n"),
         ("blocks/session.toml", session.as_str()),
     ];
-    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                  watches = [\"session\"]\noutputs = [\"text\"]\n[kinds]\nsession = \"latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
     let source = flow::Source {

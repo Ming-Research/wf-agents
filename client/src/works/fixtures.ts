@@ -116,7 +116,6 @@ export const FLOW: Flow = flowOf(
       line: null,
       task: null,
       act: 'check',
-      effort: null,
       watches: ['code', 'main'],
       outputs: ['ci', 'opinions_implement'],
     }),
@@ -126,7 +125,6 @@ export const FLOW: Flow = flowOf(
       line: null,
       task: null,
       act: 'merge',
-      effort: null,
       requires: tested(test('approved', 'The owner approved the merge', 'all', ['approval'])),
       watches: ['ci', 'content', 'approval'],
     }),
@@ -345,7 +343,7 @@ class History {
       tries:
         line === null
           ? []
-          : [{ attempt: 1, ran: { level: '2', model: 'claude-sonnet-5-5', effort: defined?.effort ?? null }, filled: [fills] }],
+          : [{ attempt: 1, ran: { level: '2', model: 'claude-sonnet-5-5', effort: 'high' }, filled: [fills] }],
       missed: null,
       estimated: false,
       judged: { cost: null, time: null },

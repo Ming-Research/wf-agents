@@ -143,8 +143,6 @@ export interface Cell {
   act: string | null;
   /// A finished run of this cell ends the work.
   endsWork?: boolean;
-  /// The reasoning effort an agent's cell's rounds run at; an engine's cell has none.
-  effort: string | null;
   /// The work's branch takes the latest main in as each run of the cell starts.
   takesMain: boolean;
   /// The cell takes the turn of the work's project: the works of a project check and merge a lot at a time.
@@ -249,8 +247,6 @@ export type What =
   | { kind: 'engineHasTask' }
   | { kind: 'noAct' }
   | { kind: 'agentHasAct'; act: string }
-  | { kind: 'engineHasEffort' }
-  | { kind: 'noEffort' }
   | { kind: 'engineHasTools' }
   | { kind: 'unknownAct'; act: string }
   | { kind: 'unknownTool'; tool: string }

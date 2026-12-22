@@ -39,7 +39,6 @@ fn noted() -> flow::Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text the request asks for."
         watches = ["request", "note"]
@@ -94,7 +93,6 @@ pub(super) fn speaking(by_line: bool) -> flow::Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text the request asks for."
         watches = ["request", "write_words"]

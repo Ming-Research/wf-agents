@@ -125,8 +125,8 @@ fn a_cell_that_takes_the_turn_of_its_project_cannot_gather() {
     let source = edit(
         gathering("data = [\"main\"]\nwait = \"10m\"\nversions = 20\n"),
         "cells/plan.toml",
-        "effort = \"high\"",
-        "effort = \"high\"\ntakes_turn = true",
+        "outputs = [\"plan\"]",
+        "outputs = [\"plan\"]\ntakes_turn = true",
     );
     assert_eq!(
         faults(&source),
