@@ -75,7 +75,7 @@ use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdic
 use crate::programs::Git;
 use decide::Obstacle;
 use service::{Along, Queued};
-use work::timed::{Base, Job, Picked, Reading, Source, Step, Test};
+use work::timed::{Base, Job, MeasuredRow, MeasuredRule, MeasuredSlice, Picked, Reading, Source, Step, Test};
 
 /// How many runs again a call is above the run it follows where the check runs the full workflows again for how long the
 /// tests took. A run again for a job is one above its run, and a run asked for anew after a check the project runs first
@@ -1515,8 +1515,56 @@ fn measure_reading(ran: &Ran<Table>, of: &Of<'_>, slice: u32) -> Reading {
         tests: Vec::new(),
         picked: Some(picked_of(ran)),
         run: Some(ran.run.id),
+        measured_slice: judged_table(ran).map(|table| slice_rows(table, of, slice)),
     }
     .normalised()
+}
+
+/// The file of a slice's run whose rows the measurement is judged by: none where its run did not finish with every job
+/// passed, or its file could not be read, which ends the measurement at it.
+fn judged_table(ran: &Ran<Table>) -> Option<&Table> {
+    match (how_ended(ran), &ran.results) {
+        (RunEnd::Finished, Ok(table)) => Some(table),
+        // default: the rows of a run that did not finish, or of a file not read, are not judged; the result says why.
+        _ => None,
+    }
+}
+
+/// The rows of the slice as the work's records keep them, with what they are judged by for slice 0.
+fn slice_rows(table: &Table, of: &Of<'_>, slice: u32) -> MeasuredSlice {
+    let rows = (table.rows.iter().zip(&table.cells))
+        .map(|(row, cells)| MeasuredRow {
+            side: row.side.clone(),
+            round: row.round,
+            piece: row.piece.clone(),
+            took: row.took.to_bits(),
+            cells: cells.clone(),
+        })
+        .collect();
+    let rule = (slice == 0).then(|| {
+        let rule = of.measuring.rule();
+        let metrics: serde_json::Map<String, serde_json::Value> = (rule.metrics.iter())
+            .map(|metric| {
+                let unit = of.measuring.declared.metrics.get(&metric.name);
+                (
+                    metric.name.clone(),
+                    serde_json::json!({"unit": unit, "resolution": metric.resolution}),
+                )
+            })
+            .collect();
+        MeasuredRule {
+            reference: rule.reference,
+            twin: rule.twin,
+            // default: a limit of more milliseconds than 64 bits hold is no time a declaration gives.
+            too_long_ms: u64::try_from(of.limit.as_millis()).unwrap_or(u64::MAX),
+            metrics: serde_json::Value::Object(metrics).to_string(),
+        }
+    });
+    MeasuredSlice {
+        columns: table.columns.clone(),
+        rows,
+        rule,
+    }
 }
 
 /// What the jobs and the tests of a run came to, as the work's records keep it: each job that ran to a conclusion or
@@ -1587,6 +1635,7 @@ fn reading(
         tests,
         picked: Some(picked_of(ran)),
         run: Some(ran.run.id),
+        measured_slice: None,
     }
     .normalised()
 }
@@ -1798,6 +1847,8 @@ struct Of<'a> {
     base: &'a Base,
     request: Request<'a>,
     deciding: &'a [String],
+    /// The time the measurement's slices may take together.
+    limit: Duration,
 }
 
 /// A slice that ran: what it asked for, what its run came to, and the turn it took on its machine, none where it ran
@@ -2358,6 +2409,7 @@ impl<A: Api> GitHub<A> {
                 base,
                 request,
                 deciding: &deciding,
+                limit,
             };
             let Some(slice) = self.run_slice(&of, &asked, number, left, stop).await? else {
                 return Ok(None);
@@ -2367,12 +2419,7 @@ impl<A: Api> GitHub<A> {
             let seconds: u64 = slice.ran.jobs.iter().filter_map(|job| job.took).sum();
             used += Duration::from_secs(seconds);
             let how = how_ended(&slice.ran);
-            let rows = match (&slice.ran.results, how) {
-                (Ok(table), RunEnd::Finished) => Some(table.rows.clone()),
-                // default: a run that did not finish, or whose file could not be read, gives no rows to judge; the
-                // measurement ends at it, and the result says how its run ended and why its file was not read.
-                _ => None,
-            };
+            let rows = judged_table(&slice.ran).map(|table| table.rows.clone());
             let unread = slice.ran.results.is_err();
             let allowed = slice.allowed;
             ran.push(slice);
@@ -2420,7 +2467,7 @@ impl<A: Api> GitHub<A> {
             words,
             said,
             measuring,
-            request.commit,
+            request,
             &base.commit,
             &ran,
             &ended,
@@ -5890,13 +5937,13 @@ fn comparison_said(
 /// them passed; what it held of its machine and why it stopped; the resolution each deciding metric is judged by, and
 /// who set it; a line for each comparison and each twin's; how many comparisons ended as changed and how many chance
 /// gives; each slice's jobs, with how each ended, and beneath one that failed what its failed step printed;
-/// and last, what each slice measured, its file's lines as the file holds them, so that the bound of a result cuts them
-/// first.
+/// and last, what each slice measured: the count of the rows the engine keeps and where they are read, or, for a slice it
+/// judged nothing of, its file's lines as the file holds them, so that the bound of a result cuts them first.
 fn measured(
     words: &ResultWords,
     said: &MeasurementWords,
     measuring: &Measuring<'_>,
-    commit: &str,
+    request: Request<'_>,
     base: &str,
     ran: &[SliceRan],
     ended: &Ended<'_>,
@@ -5912,7 +5959,7 @@ fn measured(
         &[
             ("name", measuring.name),
             ("workflow", &declared.workflow),
-            ("commit", commit),
+            ("commit", request.commit),
             ("base", base),
             ("slices", &ran.len().to_string()),
             ("rounds", &judged.rounds.to_string()),
@@ -5986,6 +6033,10 @@ fn measured(
     for (number, slice) in ran.iter().enumerate() {
         let slice_number = (number + 1).to_string();
         wrote.push(match &slice.ran.results {
+            Ok(table) if judged_table(&slice.ran).is_some() => fill(
+                &said.kept,
+                &[("slice", &slice_number), ("rows", &table.rows.len().to_string())],
+            ),
             Ok(table) => fill(
                 &said.measured,
                 &[
@@ -5996,6 +6047,17 @@ fn measured(
             ),
             Err(why) => fill(&said.unreadable, &[("slice", &slice_number), ("why", why)]),
         });
+    }
+    if ran.iter().any(|slice| judged_table(&slice.ran).is_some()) {
+        wrote.push(fill(
+            &said.kept_where,
+            &[
+                ("work", &request.work.0.to_string()),
+                ("asking", &request.asking.name()),
+                ("measure", measuring.name),
+                ("again", &measuring.again.to_string()),
+            ],
+        ));
     }
     lines.push(wrote.join("\n"));
     lines.join("\n\n")

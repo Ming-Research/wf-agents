@@ -372,6 +372,7 @@ impl Host for Local {
             picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         });
         let place = git::checking_of(branch.place, &asking.name().replace('/', "-"));
         let dir = {

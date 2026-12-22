@@ -3471,7 +3471,8 @@ fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
 /// What a result of `run_tests` says of a measurement it ran in slices: its slices and rounds, what it held of its
 /// machine and why it stopped, the resolution each deciding metric is judged by, each comparison and each twin's line,
 /// how many comparisons ended as changed against what chance gives, each slice's jobs, as `[result]` says jobs, and
-/// what each slice measured, as the file it uploaded holds it. `{...}` are filled in a run.
+/// what each slice measured, the count of the rows kept or, for a slice not judged, the file it uploaded. `{...}` are
+/// filled in a run.
 #[derive(Clone, Debug, Deserialize)]
 pub struct MeasurementWords {
     /// What opens it: `{name}` the measurement, `{workflow}` its workflow, `{commit}` the commit measured, `{base}` the
@@ -3574,6 +3575,11 @@ pub struct MeasurementWords {
     pub units_join: String,
     /// What a slice wrote: `{slice}`, `{rows}` how many rows its file holds, `{table}` its lines as it holds them.
     pub measured: String,
+    /// A slice whose rows the engine keeps, in place of its table: `{slice}`, `{rows}` how many rows its file holds.
+    pub kept: String,
+    /// Where the kept rows are read, said once after the slices: `{work}`, `{asking}`, `{measure}` and `{again}` what the
+    /// runs of the measurement are kept under.
+    pub kept_where: String,
     /// What a slice measured is not known: `{slice}`, `{why}`.
     pub unreadable: String,
 }

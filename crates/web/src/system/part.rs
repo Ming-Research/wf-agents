@@ -1820,6 +1820,7 @@ mod tests {
                     picked: None,
                     jobs: vec![job],
                     tests: Vec::new(),
+                    measured_slice: None,
                 },
             });
         }
@@ -2143,6 +2144,7 @@ mod tests {
                     failed_step: None,
                 }],
                 tests: Vec::new(),
+                measured_slice: None,
             },
         };
         work.timed = vec![

@@ -77,7 +77,7 @@ fn rows(rounds: std::ops::RangeInclusive<u32>, pieces: &[&str]) -> String {
 }
 
 // A file of a row of every side for each round and piece of the slice is read into rows, its metrics in the order of
-// the declaration's (`p99_ms` before `rps`), a column of its own kept only with the text; a later slice that names its
+// the declaration's (`p99_ms` before `rps`), a column of its own kept with the text and in the row's cells, a number as written where it is one; a later slice that names its
 // pieces is read against them, and a piece with a comma in its name, quoted as CSV quotes one, is a name. Under a
 // millisecond; the one test of a file read whole.
 #[test]
@@ -95,6 +95,20 @@ fn a_file_of_every_side_for_each_round_and_piece_of_the_slice_is_read_into_rows(
             took: 2.5,
             values: vec![0.31, 150000.0],
         }
+    );
+    assert_eq!(table.columns, ["cpus", "rps", "p99_ms"]);
+    assert_eq!(table.cells.len(), table.rows.len());
+    assert_eq!(table.cells[0], "[2,150000,0.31]");
+    let noted = format!("{HEADER}{}", rows(1..=2, &["get"])).replace(",2.5,2,", ",2.5,a \"b,");
+    let noted = read_as(&noted, &first());
+    assert!(
+        noted.is_err(),
+        "a quote inside a value that is not quoted is refused: {noted:?}"
+    );
+    let noted = format!("{HEADER}{}", rows(1..=2, &["get"])).replace(",2.5,2,", ",2.5,02,");
+    assert_eq!(
+        read_as(&noted, &first()).expect("read").cells[0],
+        r#"["02",150000,0.31]"#
     );
     let later = Slice {
         first: 3,

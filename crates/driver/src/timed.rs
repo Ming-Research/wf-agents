@@ -1512,6 +1512,7 @@ mod tests {
                     machine: machine.map(str::to_string),
                 })
                 .collect(),
+            measured_slice: None,
         };
         let first = run(
             "ci.yml",
@@ -1824,6 +1825,7 @@ mod tests {
                         machine: None,
                     })
                     .collect(),
+                measured_slice: None,
             },
         }
     }
@@ -1876,6 +1878,7 @@ mod tests {
                         machine: None,
                     })
                     .collect(),
+                measured_slice: None,
             },
         }
     }
@@ -2567,6 +2570,7 @@ mod tests {
             tests: Vec::new(),
             run: None,
             picked: None,
+            measured_slice: None,
         }
     }
 

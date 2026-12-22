@@ -693,6 +693,7 @@ fn history(d: &mut Driver) {
                 machine: None,
             },
         ],
+        measured_slice: None,
     };
     // The check before the merge asked for another full workflow under the same asking: its run is another reading,
     // kept beside the first.

@@ -848,6 +848,7 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
             over_line: false,
             machine: None,
         }],
+        measured_slice: None,
     };
     h.on(work, Event::Timed { reading });
 }
@@ -1008,6 +1009,7 @@ fn a_test_red_on_main_only_for_its_time_is_said_with_what_it_took_and_the_declar
         picked: None,
         jobs: Vec::new(),
         tests: Vec::new(),
+        measured_slice: None,
     };
     slow.tests.push(work::timed::Test {
         unit: "carry".to_string(),
@@ -1228,6 +1230,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
                 machine: None,
             })
             .collect(),
+        measured_slice: None,
     };
     h.on(work, Event::Timed { reading });
 }
@@ -1320,6 +1323,7 @@ fn read_lint(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
             failed_step: None,
         }],
         tests: Vec::new(),
+        measured_slice: None,
     };
     h.on(work, Event::Timed { reading });
 }

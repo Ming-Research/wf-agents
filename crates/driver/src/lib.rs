@@ -9700,6 +9700,7 @@ mod tests {
                 over_line: false,
                 machine: Some("m".to_string()),
             }],
+            measured_slice: None,
         };
         Event::Timed { reading }
     }

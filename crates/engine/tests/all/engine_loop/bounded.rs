@@ -81,6 +81,7 @@ fn reading(call: HaltId) -> Reading {
         steps: Vec::new(),
         run: None,
         picked: None,
+        measured_slice: None,
     }
 }
 

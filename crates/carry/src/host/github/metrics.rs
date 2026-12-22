@@ -3,7 +3,7 @@
 //! names; `round`, a whole number within the slice asked for; `piece`, a name of letters, digits and `_-.,/:=+`;
 //! `took`, the seconds the row took by the clock, above zero; and each metric the declaration names, a finite number
 //! in every row, above zero where the metric decides for the request. Each round and piece the slice asked for has
-//! exactly one row for every side. Other columns may say more of a row, and are kept with the text.
+//! exactly one row for every side. Other columns may say more of a row, and are kept with the text and in each row's cells.
 //!
 //! A file that is not so is refused, none of it given (principle nothing-passes-for-normal), and the refusal names
 //! every fault found in one pass (principle report-all-at-once), since a file refused costs its author a whole slice.
@@ -30,6 +30,10 @@ pub(super) struct Table {
     pub(super) text: String,
     /// Each row, its metrics' values in the order of the declaration's metrics.
     pub(super) rows: Vec<Row>,
+    /// The columns but `side`, `round`, `piece` and `took`, in the file's order.
+    pub(super) columns: Vec<String>,
+    /// The values of `columns` of each row of `rows`, as a JSON array: a number as the file writes it, else its text.
+    pub(super) cells: Vec<String>,
 }
 
 /// What the slice asked for, which its file is read against: its rounds and pieces, and the metrics that decide for
@@ -139,7 +143,11 @@ pub(super) fn read(files: &[File], measurement: &Measurement, asked: &Asked<'_>)
     let column = |name: &str| at_column[name];
     let last = asked.slice.first + asked.slice.rounds - 1;
     let named: BTreeSet<&str> = asked.slice.pieces.iter().map(String::as_str).collect();
+    let others: Vec<usize> = (0..header.len())
+        .filter(|at| !COLUMNS.contains(&header[*at].as_str()))
+        .collect();
     let mut rows = Vec::new();
+    let mut cells = Vec::new();
     // Whether every line gave a row, one whose side, round and piece are as the contract says, which the checks of the
     // rows together rest on.
     let mut whole = true;
@@ -224,13 +232,16 @@ pub(super) fn read(files: &[File], measurement: &Measurement, asked: &Asked<'_>)
             }
         }
         match (round, took) {
-            (Some(round), Ok(took)) if values.len() == metrics.len() => rows.push(Row {
-                side: side.to_string(),
-                round,
-                piece: piece.to_string(),
-                took,
-                values,
-            }),
+            (Some(round), Ok(took)) if values.len() == metrics.len() => {
+                cells.push(cells_of(others.iter().map(|at| row[*at].as_str())));
+                rows.push(Row {
+                    side: side.to_string(),
+                    round,
+                    piece: piece.to_string(),
+                    took,
+                    values,
+                });
+            }
             // default: a row whose round, time or a value is no number is not kept, and the rows are not checked
             // together; each was named a fault above, and the file is refused with it.
             _ => whole = false,
@@ -245,7 +256,21 @@ pub(super) fn read(files: &[File], measurement: &Measurement, asked: &Asked<'_>)
     Ok(Table {
         text: text.to_string(),
         rows,
+        columns: others.iter().map(|at| header[*at].clone()).collect(),
+        cells,
     })
+}
+
+/// These values of a row as a JSON array: each a number as written where it is one, else its text.
+fn cells_of<'a>(values: impl Iterator<Item = &'a str>) -> String {
+    let cells: Vec<String> = values
+        .map(|value| match value.trim().parse::<serde_json::Number>() {
+            Ok(_) => value.trim().to_string(),
+            // default: a value that is no number is kept as its text.
+            Err(_) => serde_json::Value::String(value.to_string()).to_string(),
+        })
+        .collect();
+    format!("[{}]", cells.join(","))
 }
 
 /// The faults of the rows together, each a line's row whose side, round and piece are as the contract says: a side

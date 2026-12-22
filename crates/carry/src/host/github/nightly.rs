@@ -1357,6 +1357,7 @@ impl<A: Api> GitHub<A> {
                     steps,
                     run: None,
                     picked: None,
+                    measured_slice: None,
                 }
                 .normalised()
             })

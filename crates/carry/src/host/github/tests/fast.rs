@@ -1927,8 +1927,9 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
              The jobs of slice 1, rounds 1 to 6 (https://github.example/actions/runs/1000):\n\
              - bench: passed in 60 s https://github.example/checks/bench\n\n\
              What the slices wrote to bench.csv, whose metrics are `p99_ms` in ms, `rps` in requests/s:\n\
-             Slice 1, 18 rows:\n```\n{}\n```",
-            first_slice().trim_end()
+             Slice 1, 18 rows, kept in `measurement_rows`.\n\
+             Read kept rows with `query`: `timed` where work = {}, asking = 'call/1', measure = 'compare', again = 0.",
+            WORK.0
         )
     );
     assert_eq!(
@@ -2540,7 +2541,11 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
         said.contains(&format!("\n  What it said:\n```\n{CLIPPY_STEP}\n```")),
         "{said}"
     );
-    assert!(said.contains("Slice 1, 18 rows:"), "{said}");
+    let table = format!("Slice 1, 18 rows:\n```\n{}\n```", first_slice().trim_end());
+    assert!(
+        said.contains(&table),
+        "a slice not judged is said with its rows: {said}"
+    );
     assert!(
         !said.contains("The comparisons"),
         "a failed slice judges nothing: {said}"
@@ -2639,7 +2644,12 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
             .expect("read")
             .contains("every job of every slice passed")
     );
-    assert!(whitefoot_said.unwrap().expect("read").contains("Slice 1, 18 rows:"));
+    assert!(
+        whitefoot_said
+            .unwrap()
+            .expect("read")
+            .contains("Slice 1, 18 rows, kept")
+    );
     assert_eq!(whitefoot.dispatched().len(), 1);
     while let Ok(message) = came.try_recv() {
         if let service::Message::Along { along, .. } = message {

@@ -441,6 +441,7 @@ fn every_list() -> Work {
                 machine: "m1".to_string(),
                 why: "first".to_string(),
             }),
+            measured_slice: None,
         },
     });
     let place = at(&w);

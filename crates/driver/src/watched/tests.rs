@@ -1078,6 +1078,7 @@ fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
                 machine: None,
             })
             .collect(),
+        measured_slice: None,
     }
 }
 

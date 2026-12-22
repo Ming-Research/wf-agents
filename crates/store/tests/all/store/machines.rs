@@ -38,6 +38,7 @@ fn run() -> Reading {
             test("c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
             test("d", None),
         ],
+        measured_slice: None,
     }
     .normalised()
 }

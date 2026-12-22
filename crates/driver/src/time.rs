@@ -3290,6 +3290,7 @@ mod tests {
                 picked: None,
                 jobs: Vec::new(),
                 tests: Vec::new(),
+                measured_slice: None,
             },
         };
         // A run was read for call 2 and for the first round of run 2; none for call 4.
