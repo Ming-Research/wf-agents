@@ -108,6 +108,9 @@ pub struct Fake {
     pub plan_changes_expected: bool,
     /// The plan gives another reason for its change of the guide when the owner speaks to it, and commits nothing.
     pub plan_corrects_guide: bool,
+    /// The plan, once, commits a change of the guide with its reply to the owner, saying why only in a round told its
+    /// return was sent back for it.
+    pub plan_rewrites_guide: bool,
     /// How many seconds the plan's first call sleeps before it answers.
     pub plan_sleeps: u32,
     /// How many seconds the plan's first call sleeps once it has said, as its stream begins, that it took its message
@@ -285,6 +288,7 @@ impl Default for Fake {
             plan_asks: false,
             plan_changes_expected: false,
             plan_corrects_guide: false,
+            plan_rewrites_guide: false,
             plan_sleeps: 0,
             plan_sleeps_once_begun: 0,
             plan_holds_once_returned: false,
@@ -1033,6 +1037,10 @@ case "$first" in
                     printf 'The new value.\n' > '{expected_file}'
                     git add '{expected_file}' && git commit -q -m 'Change the expected greeting' || exit 1
                     said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+                elif [ '{plan_rewrites_guide}' = yes ] && [ ! -f "$log/plan_rewrote" ]; then
+                    : > "$log/plan_rewrote"
+                    printf 'A line the plan added.\n' >> '{guide}'
+                    git add '{guide}' && git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The plan changes the guide' || exit 1
                 elif [ '{plan_corrects_guide}' = yes ]; then
                     protected='"protected_changes":{{"{guide}":"The corrected reason."}},'
                 fi
@@ -1046,6 +1054,9 @@ case "$first" in
                     out="$out"',"plan_questions":[{{"name":"which_name","waits":false,"recommends":2,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
                 fi ;;
         esac
+        if [ '{plan_rewrites_guide}' = yes ] && [ "$protects" = yes ]; then
+            protected='"protected_changes":{{"{guide}":"The plan needs the line."}},'
+        fi
         if [ '{names_entries}' = yes ] && [ "$no_entry" = yes ]; then
             out="$out"',"entries":"{entry}"'
         elif [ '{names_entries}' = yes ]; then
@@ -1257,6 +1268,7 @@ fi
         refuses = yes(fake.refuses_first),
         edits_guide = yes(fake.plan_edits_guide),
         plan_corrects_guide = yes(fake.plan_corrects_guide),
+        plan_rewrites_guide = yes(fake.plan_rewrites_guide),
         guide = PROJECT_FILES[0].0,
         design = yes(fake.design),
         changes_guide = yes(fake.build_changes_guide),

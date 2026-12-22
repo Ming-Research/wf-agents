@@ -120,19 +120,6 @@ async fn a_build_that_leaves_a_merge_not_committed_is_sent_back_until_it_finishe
 // what the asking build left is put right before its call runs. Fails where the return is taken with the change left, or
 // the call runs before it is put right.
 #[tokio::test]
-async fn a_build_that_asks_for_a_call_with_a_tracked_file_changed_is_sent_back_before_its_call_runs() {
-    sent_back_before_its_call(
-        Fake {
-            build_then_asks: true,
-            build_leaves_an_edit: true,
-            ..Fake::default()
-        },
-        " M greeting.txt",
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn a_build_that_asks_for_a_call_with_a_file_git_does_not_track_is_sent_back_before_its_call_runs() {
     sent_back_before_its_call(
         Fake {
@@ -231,7 +218,7 @@ async fn a_reason_given_with_a_change_not_committed_yet_still_counts_once_it_is_
 
 /// Enter the plan again and keep the build's result out of the loop until the plan hands in. A reply with
 /// `conversation` takes a second run of the plan, given the result of the call: gives the run that hands in.
-async fn plan_while_waiting(real: &mut Real, work: WorkNumber, act: Act) -> (RunId, Message) {
+pub(crate) async fn plan_while_waiting(real: &mut Real, work: WorkNumber, act: Act) -> (RunId, Message) {
     let original_plan = real.run_of(work, "plan");
     let halt = real
         .work(work)
@@ -310,6 +297,11 @@ async fn the_plan_can_reply_to_the_owner_while_the_build_waits_for_a_tool_with_a
         "the build put its change right before it asked"
     );
     assert!(git_in(&dir, &["status", "--porcelain"]).is_empty());
+    assert_eq!(
+        real.work(work).records.halted.len(),
+        1,
+        "one call ran, after the send-back"
+    );
 
     let say = Act::Say {
         to: engine::spoken::To::Cell("plan".into()),
@@ -327,6 +319,66 @@ async fn the_plan_can_reply_to_the_owner_while_the_build_waits_for_a_tool_with_a
     real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
         .await;
     assert!(ended(&real.decision(work)));
+    let kept = real.work(work);
+    let results = real.run_of(work, "build");
+    assert_ne!(results, waiting);
+    assert!(
+        matches!(kept.given.get(&(results, 1)), Some(Given::Results(_))),
+        "{:?}",
+        kept.given.get(&(results, 1))
+    );
+    assert_eq!(
+        kept.given.get(&(results, 2)),
+        None,
+        "the return that handed in left nothing"
+    );
+}
+
+// The build said why it changed the guide before its call. The plan changes the same file again while the build waits,
+// so that change is the plan's to explain: its return is sent back until it does. Fails where the build's reason covers
+// the plan's change, or the build is asked for it.
+#[tokio::test]
+async fn a_file_the_plan_changes_again_while_the_build_waits_is_explained_by_the_plan() {
+    let fake = Fake {
+        build_then_asks: true,
+        build_changes_guide: true,
+        plan_rewrites_guide: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanWords, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    let build = real.run_of(work, "build");
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Does the plan still hold?".to_string(),
+    };
+    real.act(work, say);
+    let unexplained = Given::SentBack(vec![Unmet::Unexplained {
+        path: "AGENTS.md".to_string(),
+    }]);
+    let sent_back = |real: &Real| {
+        (real.work(work).given.iter())
+            .find(|((run, _), given)| *run != build && **given == unexplained)
+            .map(|(&(run, round), _)| (run, round))
+    };
+    real.until(|real| sent_back(real).is_some() || real.failures > 0 || real.holds > 0)
+        .await;
+    let (plan, round) = sent_back(&real).expect("the plan is sent back for its own change");
+    let explained = |real: &Real| match real.work(work).back.get(&(plan, round)).map(|b| &**b) {
+        Some(Back::Returned { protected_reasons, .. }) => {
+            (protected_reasons.get("AGENTS.md")).and_then(|reason| reason.why.clone())
+        }
+        _ => None,
+    };
+    real.until(|real| explained(real).is_some() || real.failures > 0 || real.holds > 0)
+        .await;
+    assert_eq!(explained(&real).as_deref(), Some("The plan needs the line."));
+    let kept = real.work(work);
+    let plans = (kept.records.started.iter()).any(|s| s.run == plan && s.cell.as_str() == "plan");
+    assert!(plans, "the run sent back is the plan's");
+    assert_eq!(kept.given.get(&(plan, round + 1)), None, "its reason was enough");
 }
 
 // The build gives its reasons before its call runs, so no other cell that runs while it waits is asked for them, and the

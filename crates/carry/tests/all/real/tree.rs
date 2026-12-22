@@ -5,9 +5,11 @@
 
 use decide::run::Unmet;
 use decide::{RunId, Writer};
+use service::Act;
 use store::WorkNumber;
 use work::Given;
 
+use crate::real::uncommitted::plan_while_waiting;
 use crate::real::{FORMED_FILE, Fake, GREETING_ENTRY, GREETING_FILE, NO_SUCH_ENTRY, On, Real, ended, git_in};
 
 /// Each version of the tree block of the work, as its content, the commit and the id of the tree, with whether a run
@@ -90,8 +92,9 @@ async fn a_change_that_leaves_the_design_tree_out_of_its_forms_is_sent_back_unti
 }
 
 // The run entered for the results goes on in the same worktree, and another cell may run in it while the call is out:
-// the tree the build committed as it asked is held to its forms in that return, before the call runs. Well under a
-// second alone, on the fake agent; it catches a look at the tree left out of a return that asks for calls.
+// the tree the build committed as it asked is held to its forms in that return, before the call runs, and the plan that
+// replies meanwhile is not held for it. About a second alone, on the fake agent; it catches a look at the tree left out
+// of a return that asks for calls.
 #[tokio::test]
 async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_sent_back_before_its_call_runs() {
     let fake = Fake {
@@ -99,10 +102,28 @@ async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_sent_bac
         build_then_asks: true,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
+    let mut real = Real::open(On::PlanWords, fake, None, "true");
     let work = real.add().await;
     real.let_on(work);
-    real.until(|real| ended(&real.decision(work))).await;
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    assert_eq!(
+        real.work(work).records.halted.len(),
+        1,
+        "one call ran, after the send-back"
+    );
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Does the plan still hold?".to_string(),
+    };
+    let (reply, result) = plan_while_waiting(&mut real, work, say).await;
+    assert_eq!(
+        real.work(work).given.get(&(reply, 2)),
+        None,
+        "the reply was taken at once"
+    );
+    real.take(result);
+    real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
+        .await;
     let kept = real.work(work);
     let runs: Vec<RunId> = (kept.records.started.iter())
         .filter(|started| started.cell.as_str() == "build")
@@ -127,7 +148,6 @@ async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_sent_bac
         None,
         "the return that handed in was not held"
     );
-    assert_eq!(kept.records.halted.len(), 1, "one call ran, after the send-back");
 }
 
 // A line that only reads changes nothing of the work, and a commit of the tree it leaves is the outside's: its return

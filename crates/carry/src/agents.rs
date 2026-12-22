@@ -5311,8 +5311,7 @@ mod tests {
         };
         let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
         let nothing = BTreeMap::new();
-        let found = async |cell: &flow::CellSpec, kept: &Work| {
-            let mut came = Came::default();
+        let found = async |cell: &flow::CellSpec, kept: &Work, mut came: Came| {
             let ends = (&tests_only::Counted::default(), None);
             let frozen = of.frozen();
             let looked = looks_at_the_end(
@@ -5326,15 +5325,19 @@ mod tests {
             looked.await.expect("the round's end looks");
             (came.engine, came.found)
         };
-        let (asked, _) = found(&cell(true), &Work::default()).await;
+        let (asked, _) = found(&cell(true), &Work::default(), Came::default()).await;
         let take_back = 2;
         assert_ne!(take_back, of.beside.asks.protected.merges);
         let kept = crate::protected::tests::asked_with(asked[0].clone(), Some(take_back));
         let refused = Unmet::Refused {
             path: "AGENTS.md".to_string(),
         };
-        assert_eq!(found(&cell(true), &kept).await, (Vec::new(), vec![refused]));
-        assert_eq!(found(&cell(false), &kept).await, (Vec::new(), Vec::new()));
+        let hands_in = found(&cell(true), &kept, Came::default()).await;
+        assert_eq!(hands_in, (Vec::new(), vec![refused]));
+        let asks = found(&cell(true), &kept, Came::asks(asking())).await;
+        assert_eq!(asks, (Vec::new(), Vec::new()), "a return that asks for calls");
+        let other = found(&cell(false), &kept, Came::default()).await;
+        assert_eq!(other, (Vec::new(), Vec::new()));
     }
 
     // A round's end of a line that may change the work names each commit of the branch that main does not hold and that
