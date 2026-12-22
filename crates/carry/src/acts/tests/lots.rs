@@ -86,7 +86,7 @@ async fn checked(
         host,
         &branch,
         repository,
-        (asking, AT, stop, &|_| {}),
+        (asking, AT, stop, &|_| false),
         checks,
         &mut gate,
         in_lot.as_ref(),

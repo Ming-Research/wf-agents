@@ -858,6 +858,67 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
     assert_eq!(w.decision(), Decision::Ended(End::Merged));
 }
 
+// A check whose round meets a main the records do not have, in conflict, fails in passing: the look at whether the work
+// merges finds it, the implementation mends it and the check's run is taken again. The check's count of its own sends
+// back holds what failed before and after, and not the conflict.
+#[test]
+fn a_conflict_the_check_leaves_to_the_look_adds_nothing_to_the_checks_count_of_sends_back() {
+    let mut w = reviewed_at_c1();
+    let fails = |w: &mut W, head: &str| {
+        w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
+        assert_eq!(w.round().1, "I1", "{:?}", w.decision());
+        w.commits("I1", &[], &[("head", head)]);
+        w.reviews_pass();
+    };
+    fails(&mut w, "c2");
+    let (run, cell) = w.round();
+    assert_eq!(cell, "M3");
+    w.on(Event::WroteForRound {
+        run,
+        block: "main".into(),
+        content: "The main branch main is at m2.".to_string(),
+    });
+    w.on(Event::Failed {
+        run,
+        why: "The branch does not merge into main without a conflict.".to_string(),
+        failure: Failure::Passing,
+        resets: None,
+        hindrance: None,
+        spent: Spent::NOTHING,
+        stopped_after_ms: None,
+    });
+    w.hands_in("I2", &[("mergeable_found", None)], Vec::new());
+    assert_eq!(w.round().1, "I1", "{:?}", w.decision());
+    w.commits("I1", &[], &[("head", "c3")]);
+    w.reviews_pass();
+    let wait = (pending(&w.flow, &w.work).into_iter())
+        .find_map(|effect| match effect {
+            Effect::Halt {
+                halt: call,
+                what: Halt::Wait { .. },
+                ..
+            } => Some(call),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the check does not wait: {:?}", w.decision()));
+    w.on(Event::Done {
+        halt: wait,
+        result: "waited".to_string(),
+    });
+    assert_eq!(w.round(), (run, "M3".to_string()), "the check's run is taken again");
+    fails(&mut w, "c4");
+    w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
+    assert!(
+        matches!(
+            w.decision(),
+            Decision::Wait { at, on } if at.as_str() == "I1"
+                && on.iter().any(|w| matches!(w, decide::Waited::Limit { runs: 3, by } if by.as_str() == "M3"))
+        ),
+        "the third failure of the check stops the work: {:?}",
+        w.decision()
+    );
+}
+
 /// The words of the question the engine asks of a change to a file the project protects, as `flow/agents/asks.toml`
 /// has them.
 fn protected_words() -> AskProtected {

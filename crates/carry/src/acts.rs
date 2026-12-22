@@ -711,12 +711,18 @@ impl<H: Host> Inner<H> {
                     )));
                 };
                 // The round reads main at the head the check is made against, which it is told of, so that main's
-                // block at that head runs the check no more.
+                // block at that head runs the check no more. Whether the records the round was given already say it is
+                // what a conflict with it is judged by.
                 let main_at = main_at(&round.flow, &project.main);
                 let reads = |head: &str| {
-                    if let Some((block, said)) = main_at(head) {
-                        teller.outside_wrote_for_round(block, said);
-                    }
+                    let Some((block, said)) = main_at(head) else {
+                        return false;
+                    };
+                    let latest = decide::latest_version(&round.kept.records, &block, None);
+                    let kept = latest.and_then(|at| round.kept.contents.get(&(block.clone(), at)));
+                    let new = kept.is_none_or(|kept| **kept != *said);
+                    teller.outside_wrote_for_round(block, said);
+                    new
                 };
                 // A work listed in a lot of more than one takes its step in it; one alone is checked by itself.
                 let listed = lot::list_of(&round.flow, &round.kept);
@@ -1232,8 +1238,9 @@ fn placed_in(placed: &git::OnMain, main: &str, words: &flow::agents::Place) -> S
     fill(&words.text, &slots)
 }
 
-/// What the check tells the head of main it is checked against, as it reads it.
-pub(crate) type ReadsMain<'a> = &'a (dyn Fn(&str) + Sync);
+/// What the check tells the head of main it is checked against, as it reads it: whether the records the round was given
+/// say another head, or none.
+pub(crate) type ReadsMain<'a> = &'a (dyn Fn(&str) -> bool + Sync);
 
 /// What the check tells what it reads of the work's branch, as the outside's word for its round.
 pub(crate) type Wrote<'a> = &'a (dyn Fn(BlockId, String) + Sync);
@@ -1258,6 +1265,17 @@ pub(crate) struct Gate<'a> {
     pub(crate) tree: &'a flow::agents::Tree,
 }
 
+/// Reads the work's branch for the check's round and tells the round each datum of it as it now stands, a new version
+/// where none says it: the round consumes the head it judged, so that a version written since its run began runs the
+/// check no more. Gives what the read found new.
+async fn tell_branch(gate: &mut Gate<'_>, place: &git::Place) -> Result<Vec<(BlockId, String)>, String> {
+    let new = gate.branch.read(place).await?;
+    for (block, content) in gate.branch.latest() {
+        (gate.wrote)(block, content);
+    }
+    Ok(new)
+}
+
 /// The work's head, where the check holds it to what the judges dealt with and one of them dealt last with another
 /// head, or with none: the head of a work whose flow has a head, as the gate's last read of the branch left it.
 fn unreviewed<'g>(gate: &'g Gate<'_>) -> Option<&'g str> {
@@ -1273,7 +1291,11 @@ fn unreviewed<'g>(gate: &'g Gate<'_>) -> Option<&'g str> {
 /// outside the work's branch: neither the branch nor its worktree is changed, and what the worktree holds besides the
 /// commits is no part of what is judged. First, holding the repository: the work's head, read of the branch for the
 /// round, merges into the head of main the host gives with no conflict ([`merged_tree`], worked out without changing
-/// anything); it is the one each judge that takes it dealt with last ([`Gate`]), which fails the round in passing
+/// anything). A conflict where main's head or the work's is one the records the round was given do not say is no verdict
+/// on the work: both are told to the round, which fails in passing with the conflict, so that the look at whether the
+/// work merges ([`mergeable`]) sends it on, counted apart from the check's own failures; where the records say both, the
+/// look has had that pair and the conflict stands, so the check fails with it, and counts. Then the work's head is the
+/// one each judge that takes it dealt with last ([`Gate`]), which fails the round in passing
 /// otherwise, so that the judge runs first on the new head and the check is taken again after it; the merge changes
 /// something against main, there being nothing to merge otherwise; and, where the work's change changes the design tree,
 /// the tree the merge makes holds the tree's files in their forms ([`tree_faults`]), so that a fault only main and the
@@ -1324,7 +1346,7 @@ pub(crate) async fn check(
             },
             None => host.main().await?,
         };
-        reads(&main);
+        let main_new = reads(&main);
         // The configuration is refused again after the host's read, a fetch on GitHub: what follows works out a merge,
         // which runs the merge drivers the configuration names, and another work's agent may have written it while the
         // host was read.
@@ -1346,14 +1368,15 @@ pub(crate) async fn check(
         };
         let tree = match merged_tree(project, &main, &head, words).await? {
             Ok(tree) => tree,
-            Err(conflict) => return Ok(Some(found(conflict))),
+            Err(conflict) => {
+                let new = tell_branch(gate, place).await?;
+                if main_new || gate.branch.head_in(&new).is_some() {
+                    return Err(Failed::passing(conflict));
+                }
+                return Ok(Some(found(conflict)));
+            }
         };
-        // Each datum of the branch is told to the round as it now stands, a new version where none says it: the round
-        // consumes the head it judged, so that a version written since its run began runs the check no more.
-        gate.branch.read(place).await?;
-        for (block, content) in gate.branch.latest() {
-            (gate.wrote)(block, content);
-        }
+        tell_branch(gate, place).await?;
         if let Some(head) = unreviewed(gate) {
             return Err(Failed::passing(fill(&words.found.unreviewed, &[("head", head)])));
         }
@@ -2491,7 +2514,7 @@ pub(crate) mod tests {
             host,
             &branch(&place),
             &Mutex::new(()),
-            (ROUND, AT, stop, &|_| {}),
+            (ROUND, AT, stop, &|_| false),
             &words().check,
             &mut gate,
             None,
@@ -2534,7 +2557,7 @@ pub(crate) mod tests {
             host,
             &branch,
             &lock,
-            (ROUND, AT, &mut stop, &|_| {}),
+            (ROUND, AT, &mut stop, &|_| false),
             &words.check,
             &mut gate,
             None,
@@ -2683,7 +2706,7 @@ pub(crate) mod tests {
             host,
             &branch(&place),
             &repository,
-            (ROUND, AT, &mut stop, &|_| {}),
+            (ROUND, AT, &mut stop, &|_| false),
             &words().check,
             &mut gate,
             None,

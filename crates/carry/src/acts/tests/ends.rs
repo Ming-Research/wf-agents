@@ -2194,3 +2194,83 @@ async fn a_head_an_act_reads_next_comes_with_the_reasons_of_its_files() {
     let listed = ("expected_files".to_string(), LISTED_EXPECTED.to_string());
     assert_eq!(written, [listed, ("head".to_string(), head)]);
 }
+
+/// A started work in conflict with main, checked by the act where the records say main's head only if `main_kept`, and
+/// the work's head only if `head_kept`: the round is told both and asks for no verdict, and this is what the check came
+/// to.
+async fn met_a_conflict(main_kept: bool, head_kept: bool) -> Result<Done, Failed> {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let place = repo.place(WORK);
+    let before = run(&repo.project.repo, &["rev-parse", &place.reference()]);
+    let old = run(&repo.project.repo, &["rev-parse", "main"]);
+    let main = commit(&repo.project.repo, "farewell.txt", "Goodbye.\n");
+    let head = commit(&place.dir, "weather.txt", "Sunny.\n");
+    let flow = acts_flow_with_head();
+    let said = |at: &str| {
+        super::main_at(&flow, &repo.project.main)(at)
+            .expect("the flow has main")
+            .1
+    };
+    let mut round = round_of(acts_flow_with_head(), "check", if head_kept { &head } else { &before });
+    let mut kept = (*round.kept).clone();
+    write_outside(&mut kept, "main", &said(if main_kept { &main } else { &old }));
+    // The round's beginning, which the commit the check makes is dated by.
+    let at = kept.tick();
+    kept.records.push_rounds(decide::Round { run: RunId(5), at });
+    kept.moments.push(work::Moment {
+        from: at,
+        at: Time(1_765_000_000_000),
+        launch: None,
+        applied: None,
+    });
+    round.kept = Arc::new(kept);
+    let acts = acts(&repo, Fake::new(&main));
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(5), to).teller();
+    let done = acts.inner.act(&round, &teller, &mut Stop::never()).await;
+    assert_eq!(acts.inner.host.asked(), [Asked::Main], "no verdict is asked for");
+    let mut wrote = Vec::new();
+    while let Ok(message) = told.try_recv() {
+        if let service::Message::Happened {
+            event: engine::Event::WroteForRound { block, content, .. },
+            ..
+        } = message
+        {
+            wrote.push((block.to_string(), content));
+        }
+    }
+    assert!(wrote.contains(&("main".to_string(), said(&main))), "{wrote:?}");
+    assert!(wrote.contains(&("head".to_string(), head.clone())), "{wrote:?}");
+    done
+}
+
+/// The check failed in passing with the conflict's words.
+fn left_to_the_look(done: Result<Done, Failed>) {
+    let failed = done.err().expect("the check fails in passing");
+    assert_eq!(failed.kind, Some(decide::run::Failure::Passing), "{failed:?}");
+    assert!(failed.why.contains("farewell.txt"), "{failed:?}");
+}
+
+// A conflict on a head of main or of the work that the records do not say is no verdict on the work: the check tells both
+// to its round and fails in passing, so that the look at whether the work merges sends it on, counted apart from the
+// check's own failures.
+#[tokio::test]
+async fn a_conflict_on_a_head_of_the_work_the_records_do_not_say_is_left_to_the_look() {
+    left_to_the_look(met_a_conflict(true, false).await);
+}
+
+#[tokio::test]
+async fn a_conflict_on_a_head_of_main_the_records_do_not_say_is_left_to_the_look() {
+    left_to_the_look(met_a_conflict(false, true).await);
+}
+
+// A conflict on the head of main and the head the records both say is one the look has had: the check fails with it, and
+// it counts, so that a conflict that is not mended does not go round unseen.
+#[tokio::test]
+async fn a_conflict_on_heads_the_records_both_say_fails_the_check() {
+    let Ok(Done::HandsIn(came)) = met_a_conflict(true, true).await else {
+        panic!("the check does not hand in");
+    };
+    assert!(came.writes.iter().any(|w| w.content.contains("farewell.txt")));
+}
