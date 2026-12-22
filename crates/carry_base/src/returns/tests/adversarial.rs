@@ -102,6 +102,84 @@ fn a_wrapped_string_form_with_trailing_brackets_is_read() {
     assert_eq!(read(&json!({"return": text})), planned("Greet."));
 }
 
+/// The text of an object without its last closing brace.
+fn unclosed(object: &Value) -> String {
+    let text = object.to_string();
+    text.strip_suffix('}').expect("the text of an object").to_string()
+}
+
+// The model at times writes an object of the form as a string and leaves out its last closing brace. Fails where a place
+// of the form that takes an object as a string does not take it so.
+#[test]
+fn an_object_written_as_a_string_without_its_last_brace_is_read() {
+    let outcome = &form()["outcome"];
+    for r in [
+        json!({"outcome": unclosed(outcome)}),
+        json!({"outcome": format!("{}\n", unclosed(outcome))}),
+        json!({"outcome": {"dealt_with": ["request"], "outputs": unclosed(&outcome["outputs"])}}),
+        json!(unclosed(&form())),
+        json!({"return": unclosed(&form())}),
+    ] {
+        assert_eq!(read(&r), planned("Greet."), "{r}");
+    }
+    let tools = json!({"query": [{"sql": "select 1"}]});
+    assert_eq!(
+        read(&json!({"tools": unclosed(&tools)})),
+        read(&json!({"tools": tools}))
+    );
+}
+
+// Fails where more than the one missing brace is made up, or where a slip of another kind is mended.
+#[test]
+fn an_object_string_that_lacks_more_than_its_last_brace_fails() {
+    for text in [
+        // Nothing in it.
+        "{",
+        " { ",
+        // A bracket inside it open too: a brace, and a square one.
+        r#"{"dealt_with": ["request"], "outputs": {"plan": "Greet.""#,
+        r#"{"outputs": {}, "dealt_with": ["request""#,
+        // Cut off within a string, after a comma, after a name and after its colon.
+        r#"{"dealt_with": ["request"], "outputs": {"plan": "Gre"#,
+        r#"{"dealt_with": ["request"],"#,
+        r#"{"dealt_with": ["request"], "outputs""#,
+        r#"{"dealt_with": ["request"], "outputs":"#,
+        // Closed too early, with more fields after it, with and without a last brace.
+        r#"{"dealt_with": ["request"], "outputs": {}}, "observations": ["x"]}"#,
+        r#"{"dealt_with": ["request"], "outputs": {}}, "observations": ["x"]"#,
+        // A line break as it is within a string, with and without a last brace.
+        "{\"dealt_with\": [\"request\"], \"outputs\": {\"plan\": \"Greet.\nTwice.\"}}",
+        "{\"dealt_with\": [\"request\"], \"outputs\": {\"plan\": \"Greet.\nTwice.\"}",
+        // A list, which a brace does not close.
+        r#"["request""#,
+    ] {
+        assert!(read(&json!({"outcome": text})).is_err(), "{text} is taken");
+    }
+}
+
+// The object read is held to the form as any other. Fails where an unknown field, a field of another type, or a kind
+// within a kind is taken because a brace was added.
+#[test]
+fn an_object_string_without_its_last_brace_is_held_to_the_form() {
+    for outcome in [
+        json!({"dealt_with": ["request"], "bogus": 1}),
+        json!({"dealt_with": [1]}),
+        json!({"dealt_with": ["request"], "outputs": ["plan"]}),
+        form(),
+    ] {
+        let r = json!({"outcome": unclosed(&outcome)});
+        assert!(read(&r).is_err(), "{r} is taken");
+    }
+}
+
+#[test]
+fn a_content_that_looks_like_json_without_its_last_brace_is_kept_whole() {
+    let content = unclosed(&form());
+    let r = json!({"outcome": {"dealt_with": ["request"], "outputs": {"plan": content}}});
+    assert_eq!(read(&r), planned(&content));
+    assert_eq!(read(&json!({"outcome": unclosed(&r["outcome"])})), planned(&content));
+}
+
 #[test]
 fn a_return_of_both_kinds_is_read_whole_for_the_run_s_check_to_send_back() {
     let mut r = form();

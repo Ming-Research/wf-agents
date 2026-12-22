@@ -138,16 +138,30 @@ struct WithdrawnIn {
 }
 
 /// The object a text holds when nothing but whitespace and closing brackets follows it: the model at times writes a
-/// form with a closing bracket too many. None for any other text, which may be content.
+/// form with a closing bracket too many, or leaves out its last one ([`closed`]). None for any other text, which may be
+/// content.
 fn object_of(text: &str) -> Option<Value> {
     let text = text.trim();
     let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-    // default: a text that is no object gives none and is left as written, to fail as it is read.
-    let object = values.next()?.ok().filter(Value::is_object)?;
+    let object = match values.next()? {
+        Ok(object @ Value::Object(_)) => object,
+        Err(e) if e.is_eof() => return closed(text),
+        // default: a text that is no object gives none and is left as written, to fail as it is read.
+        _ => return None,
+    };
     let rest = &text[values.byte_offset()..];
     rest.chars()
         .all(|c| c.is_whitespace() || c == '}' || c == ']')
         .then_some(object)
+}
+
+/// The object a text holds that lacks only the closing brace of the object itself: with that one brace added, the whole
+/// text is an object of at least one field. A text that ends within a string, after a comma or with a bracket inside it
+/// open is still none with one brace more.
+fn closed(text: &str) -> Option<Value> {
+    // default: a text one brace does not make an object gives none and is left as written, to fail as it is read.
+    let object = serde_json::from_str::<Map<String, Value>>(&format!("{text}}}")).ok()?;
+    (!object.is_empty()).then_some(Value::Object(object))
 }
 
 /// The array a list of the form comes as: a string holding one is parsed, a list left out or null is empty.
@@ -204,7 +218,8 @@ fn questions_blocks<'f>(flow: &'f Compiled, cell: &CellSpec) -> Vec<&'f str> {
 /// out or null; a list left out, null or written as a string, the questions among the blocks included; and, in a
 /// question, the null fields of the other shape; and a block the cell writes (`outputs`) written beside `outputs` in
 /// the kind that does the work, which is moved into `outputs` unless `outputs` holds one of that name, or `outputs`
-/// is not an object. The questions are those of the blocks of `questions`. A content is never changed and a field the
+/// is not an object. An object written as a string may lack its last closing brace, or have closing brackets too many
+/// ([`object_of`]). The questions are those of the blocks of `questions`. A content is never changed and a field the
 /// form requires of an item never made up, so what this does not reach fails as it is read. The record of the round
 /// keeps the return as the command line printed it (`kept`), before this.
 fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value {
