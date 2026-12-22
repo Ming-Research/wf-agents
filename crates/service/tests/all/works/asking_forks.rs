@@ -498,6 +498,7 @@ async fn saved_isolated_fork(same_project: bool) -> (Trial, work::fork_tree::Rea
         form_digest: "form".into(),
         starts: vec![work::fork_tree::Start {
             number: 1,
+            version: None,
             opening: "opening".into(),
             question: "question".into(),
             replies: Vec::new(),

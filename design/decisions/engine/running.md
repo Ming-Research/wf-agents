@@ -70,7 +70,7 @@ The engine sends a signal to a process group it runs, and looks whether a group 
 - replaced: A test reading the sources to hold that git is started from one place, which gives it its settings, was on main; the owner changed it, because the entry gives every start of git its settings however the code names it, and the test knew only the literal word git.
 
 ### decision the-programs-directory-is-the-engines
-The agents' program keeps its settings and sessions in the engine's `profile/`, and deletes none; an account of a login runs in its own directory in `logins/`, which links its sessions to `profile/`.
+The agents' program keeps settings and sessions in `profile/`, deleting none; a login's directory in `logins/` links its sessions there; a rehearsal uses a temporary one, removed.
 - replaced: A directory for the program named by the installation's `agents.config_dir`, under the data directory's `agents/`, was on main; the owner changed it, because he did not want to keep that `agents` directory.
 - replaced: The program's own cleanup, deleting a session after thirty days, was on main; the owner changed it, because it deleted the agents' transcripts, which he wanted kept.
 

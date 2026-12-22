@@ -503,6 +503,8 @@ pub enum ForkPreparation {
     TreeProjectMismatch,
     TreeVersionUnavailable,
     TreeReadUnavailable,
+    /// The rehearsal of an isolated read refused it.
+    RehearsalRefused(RehearsalRefusal),
     SessionIdUnavailable,
     /// A later attempt was recorded for the session, and the program can fork only at its end.
     EarlierRoundUnsupported {
@@ -520,6 +522,27 @@ pub enum ForkPreparation {
     SpawnFailed,
     /// A file the engine keeps for the fork could not be written before its program started.
     OwnFilesUnwritable(ForkIo),
+}
+
+/// What a rehearsal of an isolated read found that keeps the fork from starting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RehearsalRefusal {
+    /// The recorded session could not be found, read or cut.
+    Session,
+    /// The rehearsal could not be set up or run.
+    Setup,
+    /// The program's reports or receipts failed the checks of the exchange.
+    Exchange,
+    /// The program ended before it had answered each message.
+    Ended,
+    /// A request held a file the program must not read.
+    Attached,
+    /// A request held a message after the one the fork begins at.
+    AfterCut,
+    /// A request offered another tool than the return, or could not be read.
+    Tools,
+    /// A request did not hold the session's history.
+    History,
 }
 
 /// A file the engine keeps for a fork.

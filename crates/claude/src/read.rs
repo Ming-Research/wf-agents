@@ -734,17 +734,17 @@ pub(crate) fn fork_exchange(line: &[u8]) -> Option<program::ForkExchange> {
     }
     match value["type"].as_str()? {
         "system" if value["subtype"] == "init" => {
-            // The recorded CLI trial establishes the receipt protocol for this version.
-            if value["claude_code_version"] != "2.1.334" {
+            // The rehearsal of the fork holds each version to what it sends; the real fork is held to the same one.
+            let Some(version) = value["claude_code_version"].as_str().filter(|v| !v.is_empty()) else {
                 return Some(ForkExchange::Unsafe(ForkIsolation::Version));
-            }
+            };
             if !matches!(value["tools"].as_array().map(Vec::as_slice), Some([only]) if only == STRUCTURED_OUTPUT) {
                 return Some(ForkExchange::Unsafe(ForkIsolation::Tools));
             }
             if !value["mcp_servers"].as_array().is_some_and(Vec::is_empty) {
                 return Some(ForkExchange::Unsafe(ForkIsolation::Connectors));
             }
-            Some(ForkExchange::Ready)
+            Some(ForkExchange::Ready(version.to_owned()))
         }
         "user" => {
             let message = &value["message"];
@@ -848,7 +848,7 @@ mod tests {
     const STREAM: &str = include_str!("../../carry/tests/fixtures/stream.jsonl");
 
     #[test]
-    fn an_isolated_fork_requires_a_supported_cli_with_only_the_structured_return() {
+    fn an_isolated_fork_takes_any_version_with_only_the_structured_return() {
         use program::{
             ForkExchange::{Ready, Unsafe},
             ForkIsolation,
@@ -858,7 +858,10 @@ mod tests {
             "tools": [STRUCTURED_OUTPUT], "mcp_servers": []
         });
         let exchange = |value: &Value| fork_exchange(value.to_string().as_bytes());
-        assert_eq!(exchange(&init), Some(Ready));
+        assert_eq!(exchange(&init), Some(Ready("2.1.334".into())));
+        init["claude_code_version"] = json!("9.9.9");
+        assert_eq!(exchange(&init), Some(Ready("9.9.9".into())));
+        init["claude_code_version"] = json!("2.1.334");
         init["tools"] = json!([STRUCTURED_OUTPUT, "Read"]);
         assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Tools)));
         init["tools"] = json!([]);
@@ -867,9 +870,9 @@ mod tests {
         init["mcp_servers"] = json!([{"name": "external"}]);
         assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Connectors)));
         init["mcp_servers"] = json!([]);
-        init["claude_code_version"] = json!("2.1.333");
+        init["claude_code_version"] = json!("");
         assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Version)));
-        init["claude_code_version"] = json!("2.1.335");
+        init.as_object_mut().expect("an object").remove("claude_code_version");
         assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Version)));
         assert_eq!(
             exchange(&json!({

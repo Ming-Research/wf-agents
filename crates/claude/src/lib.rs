@@ -17,13 +17,17 @@ extern crate test_support;
 
 use std::path::Path;
 
-use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceShape, Reader, RoundStart, Shown, Start};
+use program::{
+    Begin, CheckStart, CutSession, Done, Ending, Failure, Fields, Naming, PriceShape, Reader, Rehearsal, RoundStart,
+    SentRequest, Shown, StandInAnswer, Start,
+};
 
 pub mod account;
 pub mod failure;
 pub mod models;
 pub mod permissions;
 pub mod read;
+pub mod rehearsal;
 pub mod shown;
 pub mod start;
 
@@ -133,8 +137,13 @@ impl program::Program for Claude {
         })
     }
 
+    // Mentions of files attach their text; tool search lists a placeholder tool beside the return to keep tools
+    // deferred (`research/fork-design-reads.md`). An isolated fork has neither.
     fn isolated_environment(&self) -> Vec<(String, String)> {
-        vec![("CLAUDE_CODE_DISABLE_FILE_MENTIONS".into(), "1".into())]
+        vec![
+            ("CLAUDE_CODE_DISABLE_FILE_MENTIONS".into(), "1".into()),
+            ("ENABLE_TOOL_SEARCH".into(), "false".into()),
+        ]
     }
 
     fn fork_message(&self, text: &str) -> Option<Vec<u8>> {
@@ -143,6 +152,34 @@ impl program::Program for Claude {
 
     fn fork_exchange(&self, line: &[u8]) -> Option<program::ForkExchange> {
         read::fork_exchange(line)
+    }
+
+    fn rehearsal(&self, root: &Path, url: &str) -> Option<Rehearsal> {
+        Some(rehearsal::of(root, url))
+    }
+
+    fn kept_from_rehearsal(&self, variable: &str) -> bool {
+        rehearsal::kept_from(variable)
+    }
+
+    fn session_file(&self, directory: &Path, session: &str) -> Result<std::path::PathBuf, String> {
+        rehearsal::session_file(directory, session)
+    }
+
+    fn cut_session(&self, session: &[u8], message: &str, after: &str) -> Result<CutSession, String> {
+        rehearsal::cut(session, message, after)
+    }
+
+    fn stand_in(&self, path: &str) -> StandInAnswer {
+        rehearsal::stand_in(path)
+    }
+
+    fn rehearsed_tools(&self) -> &'static [&'static str] {
+        &[read::STRUCTURED_OUTPUT]
+    }
+
+    fn sent_request(&self, body: &[u8]) -> Option<SentRequest> {
+        rehearsal::sent(body)
     }
 
     fn ping(&self, round: &RoundStart) -> Start {

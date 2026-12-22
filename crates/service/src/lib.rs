@@ -92,8 +92,8 @@ pub use carriers::{
     ForkProblem, ForkProgress, ForkRecovery, ForkResultFile, ForkTeller, ForkTreeTrial, Forked, Heard, HostBranch,
     HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasurementStatus, MeasurementWatch, Network, OfWork, OpenPull,
     Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid,
-    RecoveryCall, RecoveryRead, RecoveryReply, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying,
-    Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal, Release, ReleaseReply, Returned, Round, RoundReply,
+    Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::record_fault_words;

@@ -39,7 +39,7 @@ The Settings view lists every account taken in the last seven days, by the owner
 - replaced: Listing only the moves the engine made, the latest five, with the reset the check last said, was on main; the owner changed it, because the list did not match what happened: an account the owner took back was missing, and a reset that had already passed was shown as the one waited for.
 
 ### decision no-default-credential
-The agents' program runs under no credential except the owner's accounts: with none in use, a round fails as a command line that cannot run, and nothing falls back to another sign-in.
+The agents' program signs in only with the owner's accounts, save a made-up token in a rehearsal; with no account in use, a round fails as one that cannot run, with no fallback.
 - replaced: Running on the sign-in of the program's own directory when no account was added was on main; the owner changed it, because he wanted no default.
 
 ### decision an-accounts-usage-is-read-where-the-program-can-say-it

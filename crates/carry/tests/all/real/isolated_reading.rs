@@ -1,7 +1,8 @@
 //! The isolated reading trial through the carriers, against a program that prints what Claude Code's command line 2.1.334
 //! printed in a recorded run of it (https://github.com/Ming-Research/wf-agents/actions/runs/51052677554). For each
 //! message of its input it prints its start report, a status, the message back, the model call, the return and its tool
-//! result, and the result. The start report comes with every message, not once a process.
+//! result, and the result. The start report comes with every message, not once a process. Given a stand-in's address,
+//! it is the engine's rehearsal of the fork (`rehearsed.sh`).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -24,6 +25,9 @@ fn script(later_tools: &str, returns: &[&str], pieces: usize) -> String {
     let mut script = String::from(
         r#"#!/bin/sh
 set -eu
+if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+    exec sh "${0%/*}/rehearsed.sh" faithful 2.1.334
+fi
 turn() {
     IFS= read -r frame
     printf '{"type":"system","subtype":"init","claude_code_version":"2.1.334","mcp_servers":[],"tools":%s}\n' "$1"
@@ -77,6 +81,7 @@ async fn prepared() -> (Real, service::Carriers, service::Fork) {
         git_in(&real.repo, &["rev-parse", "HEAD:design"]).trim()
     );
     name_the_messages(&real.data);
+    record_the_session(&real);
     let ran = (real.work(work).ran.iter())
         .rfind(|ran| ran.run == run)
         .expect("the round ran")
@@ -115,11 +120,34 @@ async fn prepared() -> (Real, service::Carriers, service::Fork) {
     (real, carriers, fork)
 }
 
+/// The session file of the round, which the fake keeps none of: the round's words and the message the fork begins at.
+fn record_the_session(real: &Real) {
+    let args = &real.calls()[0].args;
+    let at = args
+        .iter()
+        .position(|arg| arg == "--session-id" || arg == "--resume")
+        .expect("the round's session");
+    let dir = real.data.join("profile/projects/a-project");
+    std::fs::create_dir_all(&dir).expect("the directory of sessions");
+    let record = |uuid: &str, role: &str, text: &str| {
+        serde_json::json!({ "type": role, "uuid": uuid, "timestamp": "2026-01-01T00:00:00Z",
+            "message": { "role": role, "content": [{ "type": "text", "text": text }] } })
+    };
+    let lines = [
+        record("first-message", "user", "The words of the round."),
+        record("old-message", "assistant", "What the round said at the cut."),
+    ];
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(dir.join(format!("{}.jsonl", args[at + 1])), text).expect("the session is written");
+}
+
 /// Puts the script in the place of the program the carriers run.
 fn printing(real: &Real, script: &str) {
     let program = real.data.parent().expect("the loop's directory").join("fake-claude");
     std::fs::write(&program, script).expect("the program is written");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("the program can be run");
+    std::fs::write(program.with_file_name("rehearsed.sh"), include_str!("rehearsed.sh"))
+        .expect("the rehearsal is written");
 }
 
 fn stopped(failed: &service::ForkFailed) -> Option<work::fork_tree::Stop> {
@@ -158,13 +186,89 @@ async fn an_isolated_trial_takes_and_checks_the_start_report_of_every_turn() {
     assert!(reply.written && reply.acknowledged && reply.model_called);
 }
 
+/// Every file under `dir` with its bytes.
+fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).expect("the directory is read") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            let bytes = std::fs::read(&path).expect("the file is read");
+            found.insert(path, bytes);
+        }
+    }
+    found
+}
+
+/// The directories the rehearsal gave the program, as it noted them beside itself, are gone.
+fn rehearsal_is_gone(real: &Real) {
+    let noted = real.data.parent().expect("the loop's directory").join("rehearsed.dirs");
+    let dirs = std::fs::read_to_string(noted).expect("the rehearsal noted its directories");
+    assert!(
+        !dirs.is_empty() && dirs.lines().all(|dir| !Path::new(dir).exists()),
+        "{dirs}"
+    );
+}
+
+/// Gives the trial up while the program of its rehearsal waits, answering nothing.
+async fn given_up_in_a_rehearsal(real: &Real, carriers: &service::Carriers, mut fork: service::Fork) {
+    printing(
+        real,
+        r#"#!/bin/sh
+if [ -n "${ANTHROPIC_BASE_URL:-}" ]; then
+    printf '%s\n' "$CLAUDE_CONFIG_DIR" > "${0%/*}/rehearsed.dirs"
+    : > "${0%/*}/waiting"
+    exec cat > /dev/null
+fi
+case " $* " in *" --resume-session-at "*) : > "${0%/*}/forked" ;; esac
+"#,
+    );
+    let beside = real.data.parent().expect("the loop's directory").to_path_buf();
+    let (give_up, given_up) = tokio::sync::watch::channel(false);
+    fork.cut = given_up;
+    let trial = carriers.agents.fork(fork);
+    tokio::pin!(trial);
+    let waiting = async {
+        while !beside.join("waiting").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    };
+    let failed = tokio::select! {
+        ended = &mut trial => ended,
+        () = waiting => {
+            give_up.send(true).expect("the trial listens");
+            trial.await
+        }
+    };
+    let failed = failed.expect_err("the trial is given up");
+    assert_eq!(
+        failed.diagnostic.attempt,
+        service::ForkAttempt::NotStarted(service::ForkPreparation::GivenUp),
+        "{}",
+        failed.why
+    );
+    assert_eq!(failed.took, None);
+    assert!(!beside.join("forked").exists(), "the fork's program started");
+    rehearsal_is_gone(real);
+}
+
 // The command line is asked for partial messages, so it prints a line for each piece of a return, many at once where
 // the pieces arrive together. Fails where the program is stopped for printing faster than its lines are taken. The
-// pieces come with the opening, which no later start report precedes.
+// pieces come with the opening, which no later start report precedes. The answered trial also leaves the program's
+// directory, `profile/`, as it was, its sessions among it, and takes the rehearsal's own directories away: fails where
+// the rehearsal writes into `profile/` or leaves its copy behind.
+//
+// First, on the same round: a rehearsal has no time limit of its own, so giving the trial up is what ends one whose
+// program never answers. The fork's program, told by the message it would begin at, never starts, nothing is spent and
+// the rehearsal's directories are taken away. Fails where the rehearsal does not heed the trial being given up, which
+// leaves this test waiting.
 #[tokio::test]
 async fn an_isolated_trial_takes_a_return_that_arrives_in_many_pieces_at_once() {
     let (real, carriers, fork) = prepared().await;
+    given_up_in_a_rehearsal(&real, &carriers, fork.clone()).await;
     printing(&real, &script(ONLY_RETURN, &[OPENED, ANSWERS], 1000));
+    let before = files(&real.data.join("profile"));
     let answered = carriers
         .agents
         .fork(fork)
@@ -174,4 +278,9 @@ async fn an_isolated_trial_takes_a_return_that_arrives_in_many_pieces_at_once() 
         answered.diagnostic.reading.expect("reading evidence").starts[0].ended,
         End::Answered
     );
+    assert!(
+        files(&real.data.join("profile")) == before,
+        "the program's directory changed"
+    );
+    rehearsal_is_gone(&real);
 }

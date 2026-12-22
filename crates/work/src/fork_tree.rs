@@ -30,6 +30,10 @@ pub struct Reading {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Start {
     pub number: usize,
+    /// The version the program reported in the rehearsal of this start, which the start is held to; none where the
+    /// record names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub opening: String,
     pub question: String,
     pub replies: Vec<Reply>,

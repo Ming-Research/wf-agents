@@ -37,7 +37,8 @@ service = { path = "../service" }
 sha2.workspace = true
 store = { path = "../store" }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
+# `net`: the stand-in for the model's service that a rehearsal of an isolated fork is run against.
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 toml.workspace = true
 uuid.workspace = true
 work = { path = "../work" }

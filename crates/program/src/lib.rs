@@ -242,7 +242,8 @@ pub struct Start {
 /// Information an isolated fork's program reports separately from its ordinary usage stream.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ForkExchange {
-    Ready,
+    /// The program reported how it starts, under this version of itself.
+    Ready(String),
     Unsafe(ForkIsolation),
     Receipt(String),
     ModelCall,
@@ -255,6 +256,50 @@ pub enum ForkIsolation {
     Tools,
     Connectors,
     Protocol,
+}
+
+/// What a rehearsal of an isolated fork is made of: the program run first against a local stand-in for the model's
+/// service, on a copy of the session, to see what it would send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rehearsal {
+    /// The variables that point the program at the stand-in and at the rehearsal's own directory of settings, with a
+    /// made-up credential.
+    pub environment: Vec<(String, String)>,
+    /// The program's directory of settings and sessions, empty but for what the rehearsal puts in it.
+    pub directory: PathBuf,
+    /// The directory the program starts in.
+    pub work: PathBuf,
+    /// Files no request may hold: the carrier writes in each a marker of its own.
+    pub plants: Vec<PathBuf>,
+    /// The message after the opening, which asks for planted files the way the program would attach them.
+    pub message: String,
+}
+
+/// A recorded session cut where a fork begins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutSession {
+    /// The session up to the message the fork begins at, byte for byte, then one message of the carrier's own.
+    pub session: Vec<u8>,
+    /// Text of the history at the cut, which a request of the resumed session holds.
+    pub history: String,
+}
+
+/// What a stand-in for the model's service answers a request with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandInAnswer {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+    /// Whether the request is a call of the model, whose content the carrier judges.
+    pub model_call: bool,
+}
+
+/// What a call of the model sent, as the carrier judges it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentRequest {
+    pub tools: Vec<String>,
+    /// Every text of each message, in order.
+    pub messages: Vec<String>,
 }
 
 /// The tokens of one call to the model, as its program reports them.
@@ -581,6 +626,47 @@ pub trait Program: Send + Sync {
     }
 
     fn fork_exchange(&self, _line: &[u8]) -> Option<ForkExchange> {
+        None
+    }
+
+    /// A rehearsal of an isolated fork under `root`, against the stand-in at `url`. Unsupported by default.
+    fn rehearsal(&self, _root: &Path, _url: &str) -> Option<Rehearsal> {
+        None
+    }
+
+    /// Whether a variable of the environment a round is given is kept from a rehearsal: a credential, or a way past the
+    /// stand-in.
+    fn kept_from_rehearsal(&self, _variable: &str) -> bool {
+        false
+    }
+
+    /// The file of this session in the program's directory `directory`, as a path under it.
+    fn session_file(&self, _directory: &Path, _session: &str) -> Result<PathBuf, String> {
+        Err("The program's sessions cannot be read.".into())
+    }
+
+    /// The session file's text cut at the message `message`, then holding a message of the text `after`.
+    fn cut_session(&self, _session: &[u8], _message: &str, _after: &str) -> Result<CutSession, String> {
+        Err("The program's sessions cannot be cut.".into())
+    }
+
+    /// The stand-in's answer to a request of this path.
+    fn stand_in(&self, _path: &str) -> StandInAnswer {
+        StandInAnswer {
+            status: 404,
+            content_type: "application/json",
+            body: b"{}".to_vec(),
+            model_call: false,
+        }
+    }
+
+    /// The tools a call of an isolated fork offers the model: the program's own for its return.
+    fn rehearsed_tools(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// What a call of the model sent; none where the request cannot be read.
+    fn sent_request(&self, _body: &[u8]) -> Option<SentRequest> {
         None
     }
 

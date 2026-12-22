@@ -299,6 +299,7 @@ dependencies = [
  "tempfile",
  "test_support",
  "third-party",
+ "uuid",
 ]
 
 [[package]]

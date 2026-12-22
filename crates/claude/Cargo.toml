@@ -14,6 +14,8 @@ flow = { path = "../flow" }
 program = { path = "../program" }
 serde.workspace = true
 serde_json.workspace = true
+# The ids and markers a rehearsal of an isolated fork is given.
+uuid.workspace = true
 
 [dev-dependencies]
 # What is written beside the repository's flows, read once for a process.

@@ -54,6 +54,12 @@ A same-project fork may ask the engine for ranges of original design files and l
 - rejected: an agent proposed permitting an isolated trial across projects; the architect rejected it for the owner, because the recorded project gives the needed file access boundary.
 - rejected: an agent proposed keeping reading details for recovery alone; the architect rejected it for the owner, because an engineer must be able to verify the reads after a withdrawal or restart.
 
+### decision isolated-forks-are-rehearsed-against-a-stand-in
+Before each start of an isolated read, the installed program is run on a copy of the recorded session against a local stand-in, and the fork starts only where no request held what it must not.
+- rejected: an agent proposed forwarding every request of the fork through the engine and judging each; the architect rejected it for the owner, because the engine would stand in the path of every read's model calls and hold the account's token there.
+- rejected: an agent proposed only dropping the pinned version; the architect rejected it for the owner, because the exchange's checks cannot see what the program adds to a request, which the version alone guarded against.
+- replaced: Accepting one fixed CLI version was on main; the architect changed it for the owner, because every upgrade of the CLI stopped isolated reading, and naming the new version would only last until the next.
+
 ### decision tests-run-where-the-host-checks
 `run_tests` runs named tests and says other failures, on the commit named, else the branch's last: on GitHub by the fast workflow on a branch of its own; locally by the check command on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.

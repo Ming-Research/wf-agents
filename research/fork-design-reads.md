@@ -129,3 +129,79 @@ neither the engine's reader nor an account. An installed trial still needs the
 actual requests, replies, return and spend from W722. Compare its request history
 with the files at the recorded tree and its return with the entries accepted there.
 Report any omissions. No particular file count makes a trial successful.
+
+## Whether another CLI version keeps the isolation
+
+When this was asked, the engine refused every CLI but 2.1.334. The question for #1758 was: on the installed version
+(2.1.355) and the latest one, does the engine's isolated fork still complete, and can what the engine checks in the
+stream tell that nothing but the sent texts was added to the model's request? [fork-design-reads.py](fork-design-reads.py) runs the fork's arguments
+against a local stand-in, with traps that must not reach a request: a file only mentioned by `@path`, a file read by
+the source session and changed since, and memory files. Reject "the stream checks are enough" if a control that does
+add a file (mentions left on) passes every check the engine makes. The script also kills the program at its first
+report and counts the requests that reach the stand-in: reject "a refusal there costs nothing" if any does.
+
+Results. The workflow that ran the script is at commits `108feec8a20f369a43db671da0ec8ea6e97df2db` and
+`b3429e3cba960600239376103ee888de01d21a1c`; the script takes the program's path and the name of the credential
+variable, given a made-up value.
+
+- [First run](https://github.com/Ming-Research/wf-agents/actions/runs/51159992371): Linux, an API key, CLI 2.1.334,
+  2.1.355 and 2.1.356. [Second run](https://github.com/Ming-Research/wf-agents/actions/runs/51160373841): CLI 2.1.355
+  on Linux and macOS, with an API key and with a subscription token's variable.
+- With the engine's arguments, every run finished the exchange: the four echoes equalled the sent texts, the only tool
+  advertised was `StructuredOutput`, no planted marker was in a request and the source session was unchanged. 2.1.355
+  and 2.1.356 add reminders of their own to requests (the environment, the date, tokens left, and a note that names
+  an `@`-mentioned file without its content).
+- Control, file mentions left on: the two mentioned files' contents were in the requests, while the echoes, the tool
+  list and the sequence of stream events compared (2.1.355, first run) were as without them. So the engine's stream
+  checks cannot see such an addition: "the stream checks are enough" is rejected.
+- Only the mention traps have a control that shows they can fire. The changed file, the memory files and the
+  `AGENTS.md` files appeared in no run, the control included, so their absence shows little.
+- Killed by the script as soon as its first report was read, the program sent the stand-in no request in 70 of 70
+  starts. The engine stops a program less directly than the script, which was not measured.
+- Not covered: a real account and the service's own switches, a real recorded session, the engine's hooks in
+  `--settings` and the other variables the engine sets beyond the two in the script.
+
+## Rehearsing on the recorded session
+
+Can the installed CLI resume, against the stand-in, a session an older CLI recorded, from a copy of its one file alone
+in a new directory of settings? Reject it if the copied run cannot finish, lacks the history up to the cut, holds
+anything after the cut or a planted marker, or changes the recorded file.
+
+[Third run](https://github.com/Ming-Research/wf-agents/actions/runs/51161261216), of the workflow at commit
+`255e4a027c27be2779831badeb20254fb5002a2a`: a synthetic session recorded by 2.1.334 and resumed by 2.1.355, on Linux
+and macOS with a made-up subscription token. The copied session met every criterion on both, as did the resume in the
+original directory. The control with mentions on still put the mentioned files' contents in the requests. A real
+recorded session, which is larger and may have been compacted, was not tried.
+
+## The cut and a proxy in the rehearsal
+
+Does a copy that ends at the cut, followed by one marker message, show whether the program honours the cut? Reject it
+if the marker is in a request with the cut given, or absent without it. And does a proxy setting take the program's
+requests for 127.0.0.1 away from the stand-in?
+
+[Run](https://github.com/Ming-Research/wf-agents/actions/runs/51162267439), of the workflow at commit
+`994d9c6173bdd35539c62b0253bede544bf724d0`, on Linux and macOS, 2.1.355 resuming a session of 2.1.334. With
+`--resume-session-at` the marker was in no request; without it, it was. With `HTTP_PROXY` and `HTTPS_PROXY` naming a
+port nothing listens at, no request reached the stand-in; with `NO_PROXY=127.0.0.1` added the run finished. A copy
+whose recorded lines had been rewritten with a space after each separator was not found by the program
+("No conversation found", [run](https://github.com/Ming-Research/wf-agents/actions/runs/51162049462)), so the copy
+keeps the recorded lines byte for byte.
+
+## What the engine's rehearsal uses
+
+The engine rehearses each isolated read on the recorded session, not on one a trial makes: the fork it is about to
+start resumes that file, cut at that message, perhaps under a newer version than recorded it. A synthetic session
+would show neither. The price is that the engine reads the program's session file, whose format the program does not
+document; it refuses a file of another shape before anything is spent. `research/fork-design-reads.py` is what the
+runs above ran, and stays with them.
+
+## The built engine code with the real CLI
+
+Does the engine's rehearsal pass with the installed CLI? A temporary test ran the built code on macOS with 2.1.355: the
+CLI recorded a session with a tool use against a stand-in, and the engine rehearsed and forked it. The
+[first run](https://github.com/Ming-Research/wf-agents/actions/runs/51167164475) was refused: the request listed
+`DeferredToolPlaceholder` beside `StructuredOutput`, though the program's own start report listed the return alone.
+[By model](https://github.com/Ming-Research/wf-agents/actions/runs/51168001650): with `claude-sonnet-5-5` and
+`claude-opus-5-5`, not `claude-sonnet-4-6`, requests list that entry, a reserved placeholder for deferred tool
+loading; with `ENABLE_TOOL_SEARCH=false` none does. The engine sets that variable for an isolated fork, so the return
+stays the one tool the check allows. The research runs above used `claude-sonnet-4-6`, so they could not show it.

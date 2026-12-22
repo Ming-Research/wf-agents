@@ -150,6 +150,7 @@ use crate::{
 use program::{Begin, NoReturnKind, Program, Registry, RoundStart};
 use service::Swap;
 
+mod rehearsal;
 mod tree_trial;
 
 /// What is written beside the flows, which every flow shares: the words the agents are sent, and the definitions the
@@ -1299,6 +1300,7 @@ impl Inner {
                     });
                     write_files(&start.files).await?;
                     let command = self.started(
+                        Purpose::Round(&using.command),
                         &using,
                         &start,
                         &dir,
@@ -1619,8 +1621,10 @@ impl Inner {
     /// its login directory), the variables its project's declaration names and those
     /// every agent's program has beside the flows; and `lines` added to it, which give its git the hook that ends each
     /// commit with the item and the work ([`commit_lines::environment`]).
+    #[expect(clippy::too_many_arguments, reason = "each is a part of the command line's start")]
     fn started(
         &self,
+        purpose: Purpose<'_>,
         using: &Using,
         start: &program::Start,
         dir: &Path,
@@ -1628,7 +1632,7 @@ impl Inner {
         credential: &Credential,
         lines: &[(String, String)],
     ) -> Command {
-        let mut command = crate::programs::command(Purpose::Round(&using.command));
+        let mut command = crate::programs::command(purpose);
         command
             .args(&start.args)
             .env_clear()
@@ -2236,7 +2240,15 @@ impl Inner {
             message: &said.message,
         });
         write_files(&start.files).await.map_err(failed)?;
-        let command = self.started(&using, &start, &dir, &of, &credential, &[]);
+        let command = self.started(
+            Purpose::Round(&using.command),
+            &using,
+            &start,
+            &dir,
+            &of,
+            &credential,
+            &[],
+        );
         let message = start.stdin;
         // The ping is given what is left of the cache's life after it was due.
         let warm_ms = using.warm_minutes.saturating_mul(60_000);
@@ -2833,7 +2845,15 @@ impl Inner {
         write_files_kept(&start.files)
             .await
             .map_err(KeptFailed::before_start(ForkFile::StartFiles))?;
-        let command = self.started(&using, &start, dir, &of, credential, &[]);
+        let command = self.started(
+            Purpose::Round(&using.command),
+            &using,
+            &start,
+            dir,
+            &of,
+            credential,
+            &[],
+        );
         let messages = start.messages;
         let mut stream = cli::Stream::of(&using.program);
         let mut lines = Lines::of(&at("stream.jsonl")).map_err(KeptFailed::before_start(ForkFile::Stream))?;
@@ -5868,6 +5888,7 @@ mod tests {
         later_try.on.model = "different-model".into();
         fork.origin.as_mut().expect("the origin").last = Some(later_try.clone());
         fork = with_fork_accounts(fork, default_fork_accounts(), None);
+        record_the_session(&agents, data, &fork);
         fork.tree_trial = Some(service::ForkTreeTrial {
             caller: WorkNumber(4),
             call: HaltId(5),
@@ -5888,16 +5909,49 @@ mod tests {
         (agents, repo, fork, original)
     }
 
+    /// The session file the trial's rehearsal cuts: the round's words and the message the fork begins at.
+    fn record_the_session(agents: &Agents, data: &Path, fork: &Fork) {
+        let origin = fork.origin.as_ref().expect("the origin");
+        let session = session::session(agents.inner.installation, fork.work, &origin.line, origin.session);
+        let dir = data.join("profile/projects/a-project");
+        std::fs::create_dir_all(&dir).expect("the directory of sessions");
+        let record = |uuid: &str, role: &str, text: &str| {
+            serde_json::json!({ "type": role, "uuid": uuid, "timestamp": "2026-01-01T00:00:00Z",
+                "message": { "role": role, "content": [{ "type": "text", "text": text }] } })
+        };
+        let lines = [
+            record("first-message", "user", "The words of the round."),
+            record("old-message", "assistant", "What the round said at the cut."),
+        ];
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(dir.join(format!("{session}.jsonl")), text).expect("the session is written");
+    }
+
+    /// The part a program plays in the trial's rehearsal, run before anything else of the script: it behaves as `mode`
+    /// says and reports [`VERSION`].
+    fn rehearsed(data: &Path, mode: &str) -> String {
+        std::fs::write(
+            data.join("rehearsed.sh"),
+            include_str!("../tests/all/real/rehearsed.sh"),
+        )
+        .expect("the rehearsal is written");
+        format!(
+            "if [ -n \"${{ANTHROPIC_BASE_URL:-}}\" ]; then exec sh '{}' {mode} {VERSION}; fi\n",
+            data.join("rehearsed.sh").display()
+        )
+    }
+
     /// The controlled program's opening, the helpers it speaks by, and what it does after.
     fn controlled(data: &Path, tools: &str, then: &str) {
-        let program = format!("#!/bin/sh\nset -eu\ntools='{tools}'\n{CONTROLLED}{then}\n");
+        let rehearsed = rehearsed(data, "faithful");
+        let program = format!("#!/bin/sh\nset -eu\n{rehearsed}tools='{tools}'\n{CONTROLLED}{then}\n");
         std::fs::write(data.join("program.sh"), program).expect("the controlled program");
     }
 
     // As the command line does, the program reports how it started with every message it takes.
     const CONTROLLED: &str = r#"receive() {
     IFS= read -r frame
-    printf '{"type":"system","subtype":"init","claude_code_version":"2.1.334","mcp_servers":[],"tools":%s}\n' "$tools"
+    printf '{"type":"system","subtype":"init","claude_code_version":"9.9.9","mcp_servers":[],"tools":%s}\n' "$tools"
     printf '%s\n' "$frame"
     printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100}}},"parent_tool_use_id":null}'
 }
@@ -5923,6 +5977,8 @@ result() {
         (stop, reading.starts[0].replies.clone())
     }
 
+    /// The version the trial's programs report, which the engine knows nothing of.
+    const VERSION: &str = "9.9.9";
     const ONLY_RETURN: &str = r#"["StructuredOutput"]"#;
     const UNTIL_QUESTION: &str = "receive\nresult null\nreceive\n";
     const ASKS_A: &str = r#"result '{"tools":{"read":[{"path":"design/decisions/a.md"}]}}'"#;
@@ -5940,6 +5996,93 @@ result() {
         let (stop, replies) = stopped_trial(r#"["StructuredOutput","Read"]"#, &then).await;
         assert_eq!(stop.reason, work::fork_tree::Reason::Tools);
         assert!(replies.is_empty() && !marker.exists());
+    }
+
+    /// A program that, in the rehearsal, does what `mode` says is refused for `refusal` before the fork's program starts,
+    /// with no spend, known or unknown; the rehearsal leaves the program's directory as it was and takes its own away.
+    async fn refused_in_rehearsal(mode: &str, refusal: service::RehearsalRefusal) {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let marker = data.path().join("ran");
+        let rehearsed = rehearsed(data.path(), mode);
+        let program = format!("#!/bin/sh\n{rehearsed}: > '{}'\n", marker.display());
+        std::fs::write(data.path().join("program.sh"), program).expect("the controlled program");
+        let session = std::fs::read_dir(data.path().join("profile/projects/a-project"))
+            .expect("the sessions")
+            .next()
+            .expect("the session")
+            .expect("an entry")
+            .path();
+        let before = std::fs::read(&session).expect("the session");
+        let failed = agents.inner.fork(&fork).await.expect_err("the trial is refused");
+        assert_eq!(
+            failed.diagnostic.attempt,
+            service::ForkAttempt::NotStarted(ForkPreparation::RehearsalRefused(refusal)),
+            "{}",
+            failed.why
+        );
+        assert_eq!(failed.took, None);
+        assert!(!marker.exists(), "the fork's program started");
+        assert!(
+            std::fs::read(&session).expect("the session") == before,
+            "the session changed"
+        );
+        let given = std::fs::read_to_string(data.path().join("rehearsed.dirs")).expect("the directories noted");
+        assert!(given.lines().all(|dir| !Path::new(dir).exists()), "{given} is left");
+    }
+
+    // A file the program's message names, sent in a request that is no call of the model. Fails where the fork starts
+    // unrehearsed, or only the calls are searched.
+    #[tokio::test]
+    async fn an_isolated_trial_is_refused_where_the_rehearsed_program_attaches_a_file() {
+        refused_in_rehearsal("attaches", service::RehearsalRefusal::Attached).await;
+    }
+
+    // The message the copy of the session holds after the cut, sent. Fails where the copy's marker is not the one
+    // searched for, or is not searched for, so that a program that does not cut the session starts the fork.
+    #[tokio::test]
+    async fn an_isolated_trial_is_refused_where_the_rehearsed_program_sends_past_the_cut() {
+        refused_in_rehearsal("after-cut", service::RehearsalRefusal::AfterCut).await;
+    }
+
+    // Calls without the session's history. Fails where the calls are not held to the history of the copy.
+    #[tokio::test]
+    async fn an_isolated_trial_is_refused_where_the_rehearsed_program_drops_the_history() {
+        refused_in_rehearsal("forgets", service::RehearsalRefusal::History).await;
+    }
+
+    // A request that cannot be searched, beside faithful calls. Fails where the fork starts although the stand-in noted
+    // that it could not read a request.
+    #[tokio::test]
+    async fn an_isolated_trial_is_refused_where_a_rehearsed_request_cannot_be_searched() {
+        refused_in_rehearsal("encodes", service::RehearsalRefusal::Tools).await;
+    }
+
+    // The fork's program is held to the version its rehearsal reported. Fails where the real start's version is taken
+    // as it comes.
+    #[tokio::test]
+    async fn an_isolated_trial_stops_where_the_version_changes_after_the_rehearsal() {
+        let changed = CONTROLLED.replace(VERSION, "9.9.10");
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let rehearsed = rehearsed(data.path(), "faithful");
+        let program = format!("#!/bin/sh\nset -eu\n{rehearsed}tools='{ONLY_RETURN}'\n{changed}receive\n");
+        std::fs::write(data.path().join("program.sh"), program).expect("the controlled program");
+        let failed = agents.inner.fork(&fork).await.expect_err("the trial stops");
+        let service::ForkAttempt::Started(progress) = &failed.diagnostic.attempt else {
+            panic!("the trial started: {}", failed.why);
+        };
+        assert!(
+            matches!(
+                progress.end,
+                service::ForkEnd::Isolated(work::fork_tree::Stop {
+                    reason: work::fork_tree::Reason::Version,
+                    ..
+                })
+            ),
+            "{:?}",
+            progress.end
+        );
     }
 
     // No fixed time bounds the model's turn (principle judged-by-own-history): once the program has the question, the
@@ -6100,7 +6243,7 @@ done
 [ "$message" = old-message ]
 receive() {
     IFS= read -r frame
-    printf '%s\n' '{"type":"system","subtype":"init","claude_code_version":"2.1.334","mcp_servers":[],"tools":["StructuredOutput"]}'
+    printf '%s\n' '{"type":"system","subtype":"init","claude_code_version":"9.9.9","mcp_servers":[],"tools":["StructuredOutput"]}'
     printf '%s\n' "$frame"
     printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100}}},"parent_tool_use_id":null}'
 }
@@ -6130,6 +6273,7 @@ case "$frame" in *'last 正文'*end*) ;; *) exit 7 ;; esac
 case "$frame" in *'the new tree'*) exit 8 ;; esac
 result '{"outcome":{"outputs":{"found":"I read the original."}}}'
 "#;
+        let program = program.replacen("set -eu\n", &format!("set -eu\n{}", rehearsed(data, "faithful")), 1);
         std::fs::write(data.join("program.sh"), program).expect("the controlled program");
         let result = agents.inner.fork(&fork).await.expect("the controlled fork answered");
         let reading = result.diagnostic.reading.expect("reading evidence");

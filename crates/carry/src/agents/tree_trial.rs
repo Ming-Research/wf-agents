@@ -171,6 +171,30 @@ impl Inner {
             .texts
             .get("tree_directory")
             .ok_or_else(|| unavailable("The trial's directory instructions are unavailable."))?;
+        let form = isolated_form(&made.form, &tool.texts["tree_read_form"]).map_err(unavailable)?;
+        let form_text = form.to_string();
+        let opening = &of.beside.cost.fork.first;
+        // What the installed program sends is seen before it is run for the fork: without it no start is made.
+        let version = self
+            .rehearse(
+                &using,
+                rehearsal::Planned {
+                    made,
+                    source,
+                    form: &form_text,
+                    opening,
+                    credential,
+                    of: &of,
+                    cut: &fork.cut,
+                },
+            )
+            .await
+            .map_err(|refused| {
+                if *fork.cut.borrow() {
+                    return withdrawn();
+                }
+                ForkFailed::before_start(refused.why, ForkPreparation::RehearsalRefused(refused.refusal))
+            })?;
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
         let n = *source.number.get_or_init(|| {
             (1..)
@@ -186,35 +210,8 @@ impl Inner {
             .prefix("fork-tree-")
             .tempdir_in(&self.temp)
             .map_err(|_| unavailable("A private working directory could not be created."))?;
-        let through = |name| profile.path().join(name);
-        let (compacted, waiting, given, calls) = (
-            through("compacted"),
-            through("waiting"),
-            through("given"),
-            through("calls"),
-        );
-        let hook_words = Words { waiting, given };
-        let hooks = cli::hooks(&compacted, &hook_words, &calls, "");
-        let permissions = Permissions::of(true, &[], profile.path(), profile.path(), &[]);
-        let form = isolated_form(&made.form, &tool.texts["tree_read_form"]).map_err(unavailable)?;
-        let form_text = form.to_string();
-        let round = RoundStart {
-            model: &made.on.model,
-            effort: made.on.effort.as_deref(),
-            system: &made.system,
-            form: &form_text,
-            permissions: &permissions,
-            hooks: &hooks,
-            dir: profile.path(),
-            compact_at: using.program.deferred_compaction(),
-            session: made.id.as_deref(),
-            begin: Begin::Resume,
-            message: "",
-        };
-        let opening = &of.beside.cost.fork.first;
-        let start = using
-            .program
-            .isolated_fork(&round, &source.message, opening)
+        let start = self
+            .isolated_start(&using, made, source, &form_text, opening, profile.path())
             .ok_or_else(|| unavailable("The program does not support isolated design-tree reading."))?;
         let question = format!(
             "{}\n\n{}\n{}\n\n{}",
@@ -243,6 +240,7 @@ impl Inner {
                 form_digest: digest(&form_text),
                 starts: vec![Start {
                     number: start_number,
+                    version: Some(version),
                     opening: digest(opening),
                     question: digest(&question),
                     replies: Vec::new(),
@@ -283,7 +281,15 @@ impl Inner {
         if *fork.cut.borrow() {
             return Err(withdrawn().into());
         }
-        let mut command = self.started(&using, &start, profile.path(), &of, credential, &[]);
+        let mut command = self.started(
+            Purpose::Round(&using.command),
+            &using,
+            &start,
+            profile.path(),
+            &of,
+            credential,
+            &[],
+        );
         command.envs(using.program.isolated_environment());
         let mut stream = cli::Stream::of(&using.program);
         let mut kept_lines = Lines::of(&stream_path).map_err(KeptFailed::before_start(ForkFile::Stream))?;
@@ -451,12 +457,49 @@ impl Inner {
         }
     }
 
+    /// The start of an isolated fork run in `dir`, which the fork and its rehearsal are made of alike.
+    pub(super) fn isolated_start(
+        &self,
+        using: &Using,
+        made: &SessionLine,
+        source: &Source,
+        form: &str,
+        opening: &str,
+        dir: &Path,
+    ) -> Option<program::Start> {
+        let through = |name| dir.join(name);
+        let (compacted, waiting, given, calls) = (
+            through("compacted"),
+            through("waiting"),
+            through("given"),
+            through("calls"),
+        );
+        let hook_words = Words { waiting, given };
+        let hooks = cli::hooks(&compacted, &hook_words, &calls, "");
+        let permissions = Permissions::of(true, &[], dir, dir, &[]);
+        let round = RoundStart {
+            model: &made.on.model,
+            effort: made.on.effort.as_deref(),
+            system: &made.system,
+            form,
+            permissions: &permissions,
+            hooks: &hooks,
+            dir,
+            compact_at: using.program.deferred_compaction(),
+            session: made.id.as_deref(),
+            begin: Begin::Resume,
+            message: "",
+        };
+        using.program.isolated_fork(&round, &source.message, opening)
+    }
+
     pub(super) async fn recover_tree_trial(&self, left: &ForkLeft) -> Option<service::ForkRecovery> {
         let mut recovered = left.reading.as_deref()?.clone();
         let base = kept::base(&self.data, left.work, left.run, left.round);
         let [first] = recovered.starts.as_slice() else {
             recovered.starts = vec![Start {
                 number: 1,
+                version: None,
                 opening: String::new(),
                 question: String::new(),
                 replies: Vec::new(),
@@ -687,6 +730,7 @@ fn replay(
     form: &Value,
 ) -> Result<Option<String>, TrialStop> {
     let mut ready = false;
+    let version = start.version.clone();
     let (mut turn, mut receipt, mut called) = (0usize, false, false);
     let mut final_answer = None;
     let expected_turns = 2 + start.replies.len();
@@ -701,7 +745,7 @@ fn replay(
             return Err(EVIDENCE_LOST);
         }
         match event {
-            ForkExchange::Ready => ready = true,
+            ForkExchange::Ready(said) if version.as_ref().is_none_or(|wanted| *wanted == said) => ready = true,
             ForkExchange::Receipt(text) if turn < expected_turns && !receipt => {
                 let expected = match turn {
                     0 => &start.opening,
@@ -781,7 +825,7 @@ fn isolated_form(original: &str, reads: &str) -> Result<Value, &'static str> {
     Ok(form)
 }
 
-async fn frame(sender: &mpsc::Sender<process::Frame>, bytes: Vec<u8>) -> Result<(), String> {
+pub(super) async fn frame(sender: &mpsc::Sender<process::Frame>, bytes: Vec<u8>) -> Result<(), String> {
     let (written, acknowledgement) = oneshot::channel();
     sender
         .send(process::Frame { bytes, written })
@@ -833,7 +877,12 @@ async fn converse(
             while let Some(line) = lines.recv().await {
                 match program.fork_exchange(&line) {
                     // The program reports how it starts with every message; each report is checked as it is read.
-                    Some(ForkExchange::Ready) => ready = true,
+                    Some(ForkExchange::Ready(said)) => {
+                        if journal.start().version.as_ref().is_some_and(|wanted| *wanted != said) {
+                            return Err(stop(Reason::Version));
+                        }
+                        ready = true;
+                    }
                     Some(ForkExchange::Unsafe(why)) => {
                         return Err(stop(match why {
                             ForkIsolation::Version => Reason::Version,
@@ -1268,6 +1317,7 @@ mod tests {
         .unwrap();
         reading.starts.push(Start {
             number: 1,
+            version: None,
             opening: digest("opening"),
             question: digest("question"),
             replies: vec![reply; REPLIES],
@@ -1293,6 +1343,7 @@ mod tests {
         let read = json!({"tools":{"read":[{"path":"design/policy.md"}]}});
         let mut kept = Start {
             number: 1,
+            version: None,
             opening: digest("opening"),
             question: digest("question"),
             replies: vec![Reply {
@@ -1379,6 +1430,14 @@ mod tests {
             (rejected.ended, rejected.stop, rejected.answer_digest),
             (End::Refused, Some(ANSWER_LIMIT), None)
         );
+        // A saved exchange is held to the version the start's rehearsal reported.
+        let mut other = kept.clone();
+        other.version = Some("2.1.335".into());
+        let replayed = run(body, true, &mut other);
+        assert!(replayed.is_err(), "{replayed:?}");
+        recover_answer(&mut other, replayed);
+        assert_eq!((other.ended, other.answer_digest), (End::Indeterminate, None));
+        kept.version = Some("2.1.334".into());
         assert_eq!(run(body, true, &mut kept), Ok(Some(answer.to_string())));
         assert!(
             !kept.replies[0].written,

@@ -10,7 +10,10 @@ use serde::Deserialize;
 use decide::run::Failure;
 use store::WorkNumber;
 
-use crate::{ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkPreparation, ForkProblem, Forked};
+use crate::{
+    ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkPreparation, ForkProblem, Forked,
+    RehearsalRefusal,
+};
 
 /// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that
 /// ended where no round is named), the block of the session's return the answer is written in, and the question.
@@ -382,6 +385,16 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
         ForkPreparation::TreeProjectMismatch => "tree_project_mismatch",
         ForkPreparation::TreeVersionUnavailable => "tree_version_unavailable",
         ForkPreparation::TreeReadUnavailable => "tree_read_unavailable",
+        ForkPreparation::RehearsalRefused(refusal) => match refusal {
+            RehearsalRefusal::Session => "rehearsal_session",
+            RehearsalRefusal::Setup => "rehearsal_setup",
+            RehearsalRefusal::Exchange => "rehearsal_exchange",
+            RehearsalRefusal::Ended => "rehearsal_ended",
+            RehearsalRefusal::Attached => "rehearsal_attached",
+            RehearsalRefusal::AfterCut => "rehearsal_after_cut",
+            RehearsalRefusal::Tools => "rehearsal_tools",
+            RehearsalRefusal::History => "rehearsal_history",
+        },
         ForkPreparation::SessionIdUnavailable => "session_id_unavailable",
         ForkPreparation::EarlierRoundUnsupported { program, run, round } => {
             return said(
@@ -534,6 +547,38 @@ mod tests {
             (ForkPreparation::Unknown, "The specific cause is unknown."),
             (ForkPreparation::EngineStopping, "The engine is stopping."),
             (ForkPreparation::EngineEnded, "The engine has ended."),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::Session),
+                "The engine's rehearsal could not read or cut the recorded session.",
+            ),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::Setup),
+                "The engine could not run its rehearsal.",
+            ),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::Exchange),
+                "In the engine's rehearsal the program's reports or receipts did not pass the checks of the exchange.",
+            ),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::Ended),
+                "The program ended before it answered each message of the engine's rehearsal.",
+            ),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::Attached),
+                "In the engine's rehearsal the program sent a file it must not read.",
+            ),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::AfterCut),
+                "In the engine's rehearsal the program sent a message after the one the fork begins at.",
+            ),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::Tools),
+                "In the engine's rehearsal the program offered the model a tool besides the return, or sent a request the engine could not read.",
+            ),
+            (
+                ForkPreparation::RehearsalRefused(RehearsalRefusal::History),
+                "In the engine's rehearsal the program did not send the session's history.",
+            ),
             (
                 ForkPreparation::BeginningNotRecorded,
                 "The engine could not record the fork's beginning.",

@@ -481,6 +481,16 @@ of each part.
     queryable reading record holds the approved paths and these facts. An acknowledgement proves receipt by the
     program. Whether the agent used or understood the text is judged separately from its final answer.
 
+    Before each start of such a fork the engine rehearses it: the installed program is run as the fork will be, on a
+    copy of the recorded session cut where the fork begins, against a stand-in for the model's service on the machine,
+    with a made-up token. The fork starts only where every call of the model held the session's history and only the
+    return tool, no request of any kind held a file planted for it or the message put after the cut, and every request
+    could be searched; it is held to the version the rehearsal reported. The rehearsal sees only the ways it sets traps
+    for: files named with `@` and a session not cut where the fork begins were each shown to fire by a control; it does not see what else the engine's own program directory or a
+    real account's service switches add. It reads the program's session file, whose format the program does not
+    document, so a release that changes only that format stops isolated reading until the code follows
+    (`research/fork-design-reads.md`).
+
     Before merge, check the exchange with known Git objects and controlled program responses, including an interruption
     between a saved answer and its delivery. After installation, repeat the original trial from W722 run 2 round 1
     in the same project with the revised task and without a supplied file list or text. Compare the agent's choices,

@@ -60,6 +60,7 @@ fn name(purpose: Purpose<'_>) -> &'static str {
         Purpose::AppToken(_) => "app token",
         Purpose::AppSigning => "app signing",
         Purpose::Round(_) => "round",
+        Purpose::Rehearsal(_) => "rehearsal",
         Purpose::OutsideCheck(_) => "outside check",
         Purpose::OutsideUsage(_) => "outside usage",
         Purpose::Models(_) => "models",

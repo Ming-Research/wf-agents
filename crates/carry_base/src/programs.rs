@@ -76,6 +76,12 @@ pub enum Purpose<'a> {
     /// The agents' program the installation names, for a round of an agent: a round is a run of its print mode
     /// (decision agents-run-by-their-programs-print-mode), which is a program of its own and lasts minutes.
     Round(&'a str),
+    /// The agents' program the installation names, run against a stand-in for the model's service on this machine,
+    /// asking no model, before each start of an isolated read of a session
+    /// (decision isolated-forks-are-rehearsed-against-a-stand-in): what the installed program sends for this session
+    /// cut at this message is told only by running it, and no cheaper way shows what a request holds. It runs before
+    /// each start, not once a version, as the session and the cut differ and the program can change between starts.
+    Rehearsal(&'a str),
     /// The agents' program the installation names, for the check of the outside the rounds need: one short request
     /// to the agents' service under the account in use, which only the program makes as a round makes it, with the
     /// account's credential. It is made while the rounds wait for the outside, and as an account is looked at or
@@ -265,6 +271,7 @@ impl<'a> Purpose<'a> {
             Purpose::GitHub(name)
             | Purpose::AppToken(name)
             | Purpose::Round(name)
+            | Purpose::Rehearsal(name)
             | Purpose::OutsideCheck(name)
             | Purpose::OutsideUsage(name)
             | Purpose::Models(name)

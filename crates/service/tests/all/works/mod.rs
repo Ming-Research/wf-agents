@@ -1293,6 +1293,7 @@ async fn isolated(fork: service::Fork, forks: Forks) -> Result<service::Forked, 
         form_digest: "form".into(),
         starts: vec![Start {
             number: 1,
+            version: None,
             opening: "opening".into(),
             question: "question".into(),
             replies: Vec::new(),
