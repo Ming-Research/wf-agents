@@ -142,7 +142,7 @@ async fn completion_release_preserves_an_ignored_draft() {
     let repo = Repo::new("true");
     let main = commit(&repo.project.repo, ".gitignore", "notes.local\n");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, &main, &main).await.unwrap();
+    git::start(&repo.project, &place, &main, &main, ()).await.unwrap();
 
     let draft = place.dir.join("notes.local");
     std::fs::write(&draft, "Notes that have not been handed in.\n").unwrap();
@@ -226,7 +226,7 @@ async fn completion_submodule() -> (Repo, git::Place, String) {
     let (repo, _, _) = Repo::with_a_submodule("true");
     let main = run(&repo.project.repo, &["rev-parse", "HEAD"]);
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, &main, &main).await.unwrap();
+    git::start(&repo.project, &place, &main, &main, ()).await.unwrap();
 
     // Install the fixture's checkout at the gitlink and give it a gitfile, as an initialized submodule has.
     let lib = place.dir.join("lib");
@@ -1353,7 +1353,7 @@ async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read
         repo: repo.project.repo.clone(),
         key: "merge.x.driver",
         program,
-        judging: true,
+        at: super::tests::NamesAt::Judging,
     };
     let acts = Acts::new(
         Arc::new(host),
@@ -1672,4 +1672,50 @@ async fn the_checks_round_is_not_stopped_at_the_line_of_its_cells_history() {
             _ => {}
         }
     }
+}
+
+// A work cancelled and reopened has its branch, with a commit of its own, and no worktree. Its start writes that
+// branch's files without the repository, as a new work's does, and asks the host to take up its pull request without
+// taking the repository again: what waits behind it is given the repository before the files are written, and the start
+// ends while that still holds it. Fails where the files of a branch there already are written holding the repository,
+// and, by not ending, where the start takes the repository again after letting it go.
+#[tokio::test]
+async fn a_start_of_a_reopened_work_writes_and_reopens_without_the_repository() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("the work starts");
+    let own = commit(&place.dir, "farewell.txt", "Bye.\n");
+    git::remove(&repo.project, &place)
+        .await
+        .expect("the worktree is taken away");
+    let (host, lock, stop) = (Fake::new(&main), Mutex::new(()), Stop::never());
+    let branched = Branch {
+        work: WORK,
+        item: ItemNumber(36),
+        title: "Greet the user",
+        about: "",
+        place: &place,
+        continues: None,
+    };
+    let starting = start(&repo.project, &host, &branched, &lock, &stop);
+    let other = async {
+        let held = lock.lock().await;
+        (held, run(&repo.project.repo, &["worktree", "list", "--porcelain"]))
+    };
+    let both = async { tokio::join!(starting, other) };
+    let (started, (_held, listed)) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("the start ends while another holds the repository");
+    assert!(started.expect("the work starts").kept);
+    assert!(listed.contains("locked initializing"), "{listed}");
+    assert!(host.asked().contains(&Asked::Reopen(place.branch.clone())));
+    assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), own);
+    assert!(
+        place.dir.join("farewell.txt").is_file(),
+        "the branch's file is not written"
+    );
+    assert_eq!(run(&place.dir, &["status", "--porcelain"]), "");
 }

@@ -359,7 +359,7 @@ mod tests {
 
     async fn made(repo: &Repo) -> Place {
         let place = repo.place(WORK);
-        git::start(&repo.project, &place, "main", "main").await.unwrap();
+        git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
         place
     }
 
@@ -1020,7 +1020,9 @@ mod tests {
         let before = head(&place);
         let other = WorkNumber(2);
         let other_place = repo.place(other);
-        git::start(&repo.project, &other_place, "main", "main").await.unwrap();
+        git::start(&repo.project, &other_place, "main", "main", ())
+            .await
+            .unwrap();
         let other_before = head(&other_place);
         let marker = repo.data.join("second-ran");
         let (ran, go) = (repo.data.join("ran"), repo.data.join("go"));

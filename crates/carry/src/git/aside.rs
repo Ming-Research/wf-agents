@@ -377,7 +377,9 @@ mod tests {
     /// A repository and a started work whose branch holds one commit of its own.
     async fn begun() -> (Repo, PathBuf) {
         let repo = Repo::new("true");
-        let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+        let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+            .await
+            .unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         (repo, started.place.dir)
     }
@@ -466,7 +468,9 @@ mod tests {
     async fn an_ignored_file_is_not_set_aside() {
         let repo = Repo::new("true");
         commit(&repo.project.repo, ".gitignore", "weather.txt\n");
-        let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+        let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+            .await
+            .unwrap();
         let dir = started.place.dir;
         commit(&dir, "farewell.txt", "Bye.\n");
         std::fs::write(repo.project.repo.join("weather.txt"), "Sunny.\n").unwrap();

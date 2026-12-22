@@ -641,7 +641,7 @@ mod tests {
         let lock = crate::tools::Locking::of(&declaration, &beside, &settings);
         assert_eq!(lock.named, ["WF_LOCK_TEST_KEPT"]);
         let repo = Repo::new("true");
-        crate::git::start(&repo.project, &repo.place(work), "main", "main")
+        crate::git::start(&repo.project, &repo.place(work), "main", "main", ())
             .await
             .unwrap();
         let protecting = service::Swap::new(crate::acts::Protecting::default());

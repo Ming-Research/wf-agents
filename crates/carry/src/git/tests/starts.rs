@@ -145,7 +145,7 @@ fn branch(place: &Place) -> Branch<'_> {
 /// The work started in the repository, with a commit of its own on its branch, and main moved on with a commit of its
 /// own: main's head.
 async fn begun(repo: &Repo) -> String {
-    git::start(&repo.project, &repo.place(WORK), "main", "main")
+    git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect("the work starts");
     commit(&repo.place(WORK).dir, "farewell.txt", "Bye.\n");
@@ -169,7 +169,9 @@ async fn the_start_of_a_new_work() {
     )
     .await;
     started.expect("the work starts");
-    made(&starts, &[("git read", 4), ("git change", 2)]);
+    // The writing of the files and the unlocking after it are the engine's own starts, so that they run without the
+    // repository: git's add starts the writing itself, so the unlocking is the one program more.
+    made(&starts, &[("git read", 4), ("git change", 4)]);
 }
 
 #[tokio::test]
@@ -226,7 +228,8 @@ async fn the_place_of_a_new_work_that_follows_main() {
     )
     .await;
     placed.expect("the directory is made");
-    made(&starts, &[("git read", 3), ("git change", 2)]);
+    // The writing and the unlocking are started as a work's start starts them.
+    made(&starts, &[("git read", 3), ("git change", 4)]);
 }
 
 /// The `place` of a work that follows main given again after a stop, its directory made: the configuration, read in
@@ -413,7 +416,7 @@ async fn the_look_at_whether_a_branch_merges() {
 async fn the_merge_on_the_local_host() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main")
+    git::start(&repo.project, &place, "main", "main", ())
         .await
         .expect("the work starts");
     commit(&place.dir, "farewell.txt", "Bye.\n");
@@ -471,7 +474,7 @@ async fn the_follow_of_a_fetched_main_a_directory_holds() {
 async fn the_landing_of_a_lot_on_the_local_host() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main")
+    git::start(&repo.project, &place, "main", "main", ())
         .await
         .expect("the work starts");
     let head = commit(&place.dir, "farewell.txt", "Bye.\n");
@@ -493,7 +496,7 @@ async fn the_landing_of_a_lot_on_the_local_host() {
 async fn unchecked_merge_after(before: impl FnOnce(&Path)) -> Vec<Made> {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main")
+    git::start(&repo.project, &place, "main", "main", ())
         .await
         .expect("the work starts");
     commit(&place.dir, "farewell.txt", "Bye.\n");
@@ -628,7 +631,7 @@ async fn main_taken_in_as_a_run_starts() {
 #[tokio::test]
 async fn main_found_held_as_a_run_starts() {
     let repo = Repo::new("true");
-    git::start(&repo.project, &repo.place(WORK), "main", "main")
+    git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect("the work starts");
     let place = repo.place(WORK);

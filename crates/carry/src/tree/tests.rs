@@ -30,7 +30,7 @@ fn remove(dir: &Path, path: &str) -> String {
 /// A started work.
 async fn started() -> (Repo, Place) {
     let repo = Repo::new("true");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     (repo, started.place)
@@ -378,7 +378,7 @@ async fn the_forms_are_held_only_where_the_works_change_changes_the_tree() {
         "design/decisions/faulty.md",
         "# Faulty\n\nWhat it covers.\n\n### decision keep-it\nIt holds.\n",
     );
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let place = started.place;

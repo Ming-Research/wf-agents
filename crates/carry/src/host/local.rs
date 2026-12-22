@@ -534,7 +534,7 @@ mod tests {
     #[tokio::test]
     async fn the_check_command_a_later_declaration_gives_is_the_one_run_from_then_on() {
         let repo = Repo::new("echo the first command ran");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
@@ -555,7 +555,7 @@ mod tests {
     #[tokio::test]
     async fn a_file_left_uncommitted_is_named_and_is_not_in_the_run() {
         let repo = Repo::new("ls");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
@@ -575,7 +575,7 @@ mod tests {
     #[tokio::test]
     async fn a_change_to_a_tracked_file_that_is_not_committed_refuses_the_call_and_runs_nothing() {
         let repo = Repo::new("echo the command ran");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
@@ -606,7 +606,7 @@ mod tests {
             "touch {m}/in.$$; i=0; while set -- {m}/in.*; [ $# -lt 2 ] && [ $i -lt 10000 ]; do sleep 0.001; i=$((i+1)); done; \
              ls; [ $# -ge 2 ]"
         ));
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let first = commit(&started.place.dir, "first.txt", "One.\n");
@@ -649,7 +649,7 @@ mod tests {
             "touch {m}/ran; i=0; while [ ! -e {m}/go ] && [ $i -lt 10000 ]; do sleep 0.001; i=$((i+1)); done; ls",
             m = m.display()
         ));
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
@@ -719,7 +719,7 @@ mod tests {
     /// own, against main's head.
     async fn verdict_of(host: &Local, repo: &Repo) -> Result<Option<Verdict>, Failed> {
         let place = repo.place(WORK);
-        let started = git::start(&repo.project, &place, "main", "main").await.unwrap();
+        let started = git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
         commit(&started.place.dir, "first.txt", "One.\n");
         let head = crate::git::tests::run(&repo.project.repo, &["rev-parse", &place.reference()]);
         let main = crate::git::tests::run(&repo.project.repo, &["rev-parse", "main"]);

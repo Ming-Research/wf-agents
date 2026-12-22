@@ -4856,7 +4856,7 @@ mod tests {
     async fn a_first_round_of_a_line_of_tests_begins_on_the_branch_as_it_stands_and_waits_for_the_work_to_keep_it() {
         use crate::git::tests::{commit, starts};
         let repo = crate::git::tests::Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
         let on_the_branch = head::now(&place, "main").await.expect("the head is read");
@@ -4926,7 +4926,7 @@ mod tests {
     async fn a_round_of_a_run_that_began_before_heads_were_kept_begins_on_the_branch_as_it_stands() {
         use crate::git::tests::commit;
         let repo = crate::git::tests::Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
         let on_the_branch = head::now(&place, "main").await.expect("the head is read");
@@ -5107,7 +5107,7 @@ mod tests {
     async fn a_rounds_end_asks_the_owner_of_a_change_to_the_declaration_the_running_engine_cannot_use_with_why() {
         use crate::git::tests::{Repo, commit};
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         let (of, flow) = of_repo(&repo);
         let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
@@ -5176,7 +5176,7 @@ mod tests {
         let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
         let empty = ["commit", "-q", "--allow-empty", "-m"];
         run(&repo.project.repo, &[&as_other[..], &empty[..], &["Main's"]].concat());
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "mine.txt", "Mine.\n");
         run(&place.dir, &[&as_other[..], &empty[..], &["Another's"]].concat());
@@ -5246,7 +5246,7 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
             commit(&repo.project.repo, VALUES, "1\n");
             let work = repo.place(WorkNumber(1));
-            let started = git::start(&repo.project, &work, "main", "main").await.unwrap();
+            let started = git::start(&repo.project, &work, "main", "main", ()).await.unwrap();
             let place = started.place;
             let branch = place.reference();
             let args = ["merge-base", "main", branch.as_str()];

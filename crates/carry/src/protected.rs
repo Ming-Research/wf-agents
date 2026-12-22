@@ -400,7 +400,7 @@ pub(crate) mod tests {
     /// A started work, its place.
     async fn started() -> (Repo, Place) {
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         (repo, started.place)
@@ -532,7 +532,7 @@ pub(crate) mod tests {
     async fn started_on(file: &str, text: &str) -> (Repo, Place) {
         let repo = Repo::new("true");
         commits(&repo.project.repo, file, text);
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         (repo, started.place)

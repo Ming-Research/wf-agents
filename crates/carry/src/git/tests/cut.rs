@@ -1,11 +1,14 @@
 //! A worktree whose `git worktree add` was cut, as a stop of the engine or the limit of an act cuts it: git is killed
 //! while it checks the files out, and leaves the worktree locked as one it is adding, with part of the files and an
 //! empty index; or it is killed after it has named the worktree and before its directory is made. The engine makes
-//! such a worktree again, and never takes it for one that is made.
+//! such a worktree again, and never takes it for one that is made. A start names its worktree locked the same way and
+//! writes the files itself, so one cut there leaves the same.
 
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use store::WorkNumber;
 
 use super::{Repo, WORK, commit, run};
 use crate::git::{Place, check_out, checking, place_on_main, remove, start, unfinished, worktree_add};
@@ -24,11 +27,33 @@ fn filtered() -> Repo {
 /// A `git worktree add` of the repository with these arguments, killed with what it started once its first file is
 /// being checked out: the state a stop of the engine or the limit of an act leaves.
 fn cut_add(repo: &Repo, args: &[&str]) {
+    cut(repo, &repo.project.repo, &["worktree", "add"], args);
+}
+
+/// The worktree of the work as a start stopped while it writes the files leaves it: named with no file and locked, and
+/// the `git reset` that writes them killed once its first file is being written.
+fn cut_writing(repo: &Repo, named: &[&str], dir: &Path) {
+    let mut add = vec![
+        "worktree",
+        "add",
+        "-q",
+        "--no-checkout",
+        "--lock",
+        "--reason",
+        "initializing",
+    ];
+    add.extend_from_slice(named);
+    run(&repo.project.repo, &add);
+    cut(repo, dir, &["reset"], &["--hard"]);
+}
+
+/// Git run in `dir` with the filter [`HOLD`], and killed with what it started once its first file is being written.
+fn cut(repo: &Repo, dir: &Path, command_of: &[&str], args: &[&str]) {
     let marker = repo.data.join("cut-add-began");
     let mut command = std::process::Command::new("git");
     command
         .arg("-C")
-        .arg(&repo.project.repo)
+        .arg(dir)
         .args([
             "-c",
             &format!(
@@ -37,9 +62,8 @@ fn cut_add(repo: &Repo, args: &[&str]) {
             ),
             "-c",
             "filter.cut.required=true",
-            "worktree",
-            "add",
         ])
+        .args(command_of)
         .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -115,7 +139,9 @@ async fn a_start_makes_the_worktree_again_where_its_checkout_was_cut() {
     let place = place_of(&repo);
     cut_add(&repo, &["-b", &place.branch, &place.dir.display().to_string(), "main"]);
     assert_cut(&repo);
-    let started = start(&repo.project, &place, "main", "main").await.expect("it starts");
+    let started = start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("it starts");
     assert!(started.kept, "the branch the cut add made was there already");
     assert_whole(&repo, &place.dir);
 }
@@ -131,7 +157,9 @@ async fn a_start_makes_the_worktree_again_where_git_names_it_and_its_directory_i
     );
     assert_cut(&repo);
     assert!(!place.dir.exists());
-    let started = start(&repo.project, &place, "main", "main").await.expect("it starts");
+    let started = start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("it starts");
     assert!(started.kept);
     assert_whole(&repo, &place.dir);
 }
@@ -143,7 +171,9 @@ async fn the_place_of_a_work_that_follows_main_is_made_again_where_its_checkout_
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     cut_add(&repo, &["--detach", &place.dir.display().to_string(), "main"]);
     assert_cut(&repo);
-    let placed = place_on_main(&repo.project, &place, &main).await.expect("it is placed");
+    let placed = place_on_main(&repo.project, &place, &main, ())
+        .await
+        .expect("it is placed");
     assert_eq!(placed.at, main);
     assert_whole(&repo, &place.dir);
     assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), main);
@@ -160,8 +190,139 @@ async fn the_place_of_a_work_that_follows_main_is_made_again_where_git_names_it_
         &place.dir,
     );
     assert_cut(&repo);
-    let placed = place_on_main(&repo.project, &place, &main).await.expect("it is placed");
+    let placed = place_on_main(&repo.project, &place, &main, ())
+        .await
+        .expect("it is placed");
     assert_eq!(placed.at, main);
+    assert_whole(&repo, &place.dir);
+}
+
+#[tokio::test]
+async fn a_start_makes_the_worktree_again_where_the_writing_of_its_files_was_cut() {
+    let repo = filtered();
+    let place = place_of(&repo);
+    let dir = place.dir.display().to_string();
+    cut_writing(&repo, &["-b", &place.branch, &dir, "main"], &place.dir);
+    assert_cut(&repo);
+    let started = start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("it starts");
+    assert!(started.kept);
+    assert_whole(&repo, &place.dir);
+}
+
+#[tokio::test]
+async fn a_start_makes_the_worktree_again_where_none_of_its_files_were_written() {
+    let repo = Repo::new("true");
+    let place = place_of(&repo);
+    let dir = place.dir.display().to_string();
+    let named = ["worktree", "add", "--no-checkout", "--lock", "--reason", "initializing"];
+    let made = ["-b", place.branch.as_str(), dir.as_str(), "main"];
+    run(&repo.project.repo, &[&named[..], &made[..]].concat());
+    assert_cut(&repo);
+    start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("it starts");
+    assert_whole(&repo, &place.dir);
+}
+
+#[tokio::test]
+async fn the_place_of_a_work_that_follows_main_is_made_again_where_the_writing_of_its_files_was_cut() {
+    let repo = filtered();
+    let place = place_of(&repo);
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    cut_writing(
+        &repo,
+        &["--detach", &place.dir.display().to_string(), "main"],
+        &place.dir,
+    );
+    assert_cut(&repo);
+    place_on_main(&repo.project, &place, &main, ())
+        .await
+        .expect("it is placed");
+    assert_whole(&repo, &place.dir);
+}
+
+/// What another work does with the repository as soon as a start lets go of it: it takes another worktree away and
+/// prunes. Run as the hold is dropped, so it runs after git names the worktree and before a file of it is written.
+struct RemovesAnother<'a> {
+    repo: &'a Path,
+    other: &'a Path,
+    started: &'a Path,
+}
+
+impl Drop for RemovesAnother<'_> {
+    fn drop(&mut self) {
+        assert!(
+            !self.started.join("greeting.txt").exists(),
+            "a file was written already"
+        );
+        run(
+            self.repo,
+            &["worktree", "remove", "--force", &self.other.display().to_string()],
+        );
+        run(self.repo, &["worktree", "prune"]);
+    }
+}
+
+#[tokio::test]
+async fn a_start_writes_its_files_though_another_worktree_is_removed_and_pruned_meanwhile() {
+    let repo = Repo::new("true");
+    let (place, other) = (place_of(&repo), repo.place(WorkNumber(2)));
+    start(&repo.project, &other, "main", "main", ())
+        .await
+        .expect("the other starts");
+    let held = RemovesAnother {
+        repo: &repo.project.repo,
+        other: &other.dir,
+        started: &place.dir,
+    };
+    start(&repo.project, &place, "main", "main", held)
+        .await
+        .expect("it starts");
+    assert!(
+        !other.dir.exists(),
+        "the other worktree was removed while the files were not written"
+    );
+    assert_whole(&repo, &place.dir);
+}
+
+/// Leaves an index lock in the worktree git has just named, as the hold of the repository is dropped, so that the
+/// writing of its files fails.
+struct LocksTheIndex<'a> {
+    repo: &'a Path,
+    dir: &'a Path,
+}
+
+impl Drop for LocksTheIndex<'_> {
+    fn drop(&mut self) {
+        let name = self.dir.file_name().expect("a name");
+        let admin = self.repo.join(".git/worktrees").join(name);
+        std::fs::write(admin.join("index.lock"), "").expect("the index is locked");
+    }
+}
+
+// A writing of the files that fails leaves the worktree locked as one not all written, so that it is made again and
+// never taken for a made one. Fails where the engine takes the lock away before the files are written, or though they
+// were not.
+#[tokio::test]
+async fn a_start_whose_writing_of_the_files_fails_leaves_the_worktree_to_be_made_again() {
+    let repo = Repo::new("true");
+    let place = place_of(&repo);
+    let held = LocksTheIndex {
+        repo: &repo.project.repo,
+        dir: &place.dir,
+    };
+    let failed = start(&repo.project, &place, "main", "main", held)
+        .await
+        .expect_err("the files cannot be written");
+    assert!(failed.contains("index.lock"), "{failed}");
+    assert!(!place.dir.join("greeting.txt").exists(), "no file was written");
+    let lines = listing(&repo);
+    assert!(lines.contains("locked initializing"), "{lines}");
+    start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("it starts");
     assert_whole(&repo, &place.dir);
 }
 
@@ -216,9 +377,11 @@ async fn a_checkout_of_a_commit_is_made_again_where_git_names_it_and_its_directo
 async fn a_finished_worktree_with_a_change_in_it_is_left_as_it_is_by_a_start_again() {
     let repo = filtered();
     let place = place_of(&repo);
-    start(&repo.project, &place, "main", "main").await.expect("it starts");
+    start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("it starts");
     std::fs::write(place.dir.join("greeting.txt"), "Edited.\n").expect("the file is changed");
-    let again = start(&repo.project, &place, "main", "main")
+    let again = start(&repo.project, &place, "main", "main", ())
         .await
         .expect("it starts again");
     assert!(again.kept);
@@ -238,7 +401,9 @@ async fn only_a_worktree_whose_add_did_not_end_is_unfinished() {
         !unfinished(git_dir, &place.dir).await.unwrap(),
         "git names no worktree there"
     );
-    start(&repo.project, &place, "main", "main").await.expect("it starts");
+    start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("it starts");
     assert!(!unfinished(git_dir, &place.dir).await.unwrap(), "it is finished");
     let dir = place.dir.display().to_string();
     // A lock a person put on it, with a reason or none, is not git's own.

@@ -158,7 +158,7 @@ mod tests {
         for (file, text) in files {
             commits(&repo.project.repo, file, text);
         }
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         (repo, started.place)
