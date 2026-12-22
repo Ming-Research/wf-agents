@@ -804,8 +804,13 @@ The checkouts are not isolated. Every return of a line that may change the work,
 sent back until the worktree holds nothing uncommitted but ignored files, every change that needs a reason has one and,
 except for a line of tests, the design tree is in its forms (decision a-writing-return-leaves-nothing-for-the-next-cell).
 The cell that made the change is still there to put it right, so the next cell finds a clean directory without a second
-checkout, a takeover task or its recovery. The four tests above that reproduced the faults are in
-`crates/carry/tests/all/real/uncommitted.rs` with the outcome of this rule.
+checkout, a takeover task or its recovery. Four tests in `crates/carry/tests/all/real/uncommitted.rs` reproduced
+the faults before the change, and now expect the outcome of this rule:
+
+- `the_plan_can_reply_to_the_owner_while_the_build_waits_for_a_tool_with_a_tracked_edit`
+- `the_build_owes_the_reasons_for_what_it_committed_before_asking_even_if_the_plan_replies_first`
+- `the_plan_commits_its_answer_without_the_edit_the_build_left_when_it_asked_for_a_tool`
+- `a_merge_with_no_changed_files_stays_with_the_build_while_the_plan_replies`
 
 Two gaps remain, and this rule does not cover them:
 
