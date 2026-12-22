@@ -1273,7 +1273,7 @@ fn program(command: &Path) -> carry::settings::Program {
     sample.efforts = sample
         .models
         .keys()
-        .map(|level| (level.clone(), program::Effort::High))
+        .map(|level| (level.clone(), ::program::Effort::High))
         .collect();
     sample.compact_at.retain(|level, _| sample.models.contains_key(level));
     sample
