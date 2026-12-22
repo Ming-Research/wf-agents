@@ -2032,8 +2032,8 @@ impl Tally {
         if !matches!(back, None | Some(Back::Failed { .. }))
             && let (Some(cell), Some(ms)) = (&cell, ms)
         {
-            // The time it waited for the other works of its lot, which its limit did not judge, is no time of its own.
-            // default: a round that waited for no other work of a lot has no time kept of a wait.
+            // The time it waited for its lot or the repository, which its limit did not judge, is no time of its own.
+            // default: a round that waited for neither has no time kept of a wait.
             let waited = work.waited.get(&key).copied().unwrap_or(0);
             self.act_rounds.push(ActRound {
                 cell: now(cell),
@@ -2510,7 +2510,7 @@ pub struct ActRound {
 }
 
 /// The rounds of a work that came back, each with how long it took as the work's moments tell, less the time it waited
-/// for the other works of its lot, which its limit did not judge either, and its cell as `now` reads it on the flow
+/// for its lot or the repository, which its limit did not judge either, and its cell as `now` reads it on the flow
 /// installed, read from the whole of its records. A round that failed or was dropped with its run, as one stopped at
 /// the line, is no measure of what is usual. The driver reads them from its [`Tally`] of the work; this reading of the
 /// whole is what the tests hold the tally to.
@@ -2551,7 +2551,7 @@ pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellI
         let (Some(from), Some(to)) = (work.time_of(round.at), work.time_of(*ended)) else {
             continue;
         };
-        // default: a round that waited for no other work of a lot has no time kept of a wait.
+        // default: a round that waited for neither has no time kept of a wait.
         let waited = work.waited.get(&(round.run, number)).copied().unwrap_or(0);
         out.push(ActRound {
             cell: now(cell),

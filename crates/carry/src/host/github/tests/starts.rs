@@ -38,7 +38,13 @@ async fn the_start_of_a_new_work_on_github() {
     let place = hub.place();
     let (started, starts) = counted(
         &hub.repo,
-        crate::acts::start(&hub.repo.project, &hub.host, &branch(&place), &Mutex::new(())),
+        crate::acts::start(
+            &hub.repo.project,
+            &hub.host,
+            &branch(&place),
+            &Mutex::new(()),
+            &crate::held::Stop::never(),
+        ),
     )
     .await;
     started.expect("the work starts");

@@ -85,9 +85,15 @@ async fn started(repo: &Repo) {
         place: &place,
         continues: None,
     };
-    let started = start(&repo.project, &Fake::new(&main), &branch, &Mutex::new(()))
-        .await
-        .expect("the work starts");
+    let started = start(
+        &repo.project,
+        &Fake::new(&main),
+        &branch,
+        &Mutex::new(()),
+        &Stop::never(),
+    )
+    .await
+    .expect("the work starts");
     commit(&started.place.dir, "farewell.txt", "Bye.\n");
 }
 
@@ -306,9 +312,15 @@ async fn another(repo: &Repo) -> git::Place {
         place: &other,
         continues: None,
     };
-    start(&repo.project, &Fake::new(&main), &branch, &Mutex::new(()))
-        .await
-        .expect("it starts");
+    start(
+        &repo.project,
+        &Fake::new(&main),
+        &branch,
+        &Mutex::new(()),
+        &Stop::never(),
+    )
+    .await
+    .expect("it starts");
     std::fs::write(other.dir.join("draft.txt"), "Not yet.\n").unwrap();
     other
 }
@@ -1443,14 +1455,13 @@ fn after_failures(mut round: Round, failures: usize) -> Round {
 // third of the time. The line is 25 milliseconds, so that three lines are well under the 0.2 seconds one test may take
 // beside the repository on disk and the fake host.
 #[tokio::test]
-async fn the_third_try_of_a_round_held_by_the_repository_is_stopped_at_three_lines() {
+async fn the_third_try_of_a_round_whose_act_does_not_end_is_stopped_at_three_lines() {
     let repo = Repo::new("true");
     started(&repo).await;
     let place = repo.place(WORK);
     let checked = run(&repo.project.repo, &["rev-parse", &place.reference()]);
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
-    let acts = acts(&repo, Fake::new(&main));
-    let _held = acts.inner.repository.lock().await;
+    let acts = acts(&repo, Fake::new(&main).stuck());
     let mut round = after_failures(merging_checked(&checked), 2);
     round.lines.act_time = Some(25.0);
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
@@ -1473,20 +1484,18 @@ async fn the_third_try_of_a_round_held_by_the_repository_is_stopped_at_three_lin
     assert!(why.contains("try number 3"), "{why}");
 }
 
-// A round of an act that waits for no CI run, held by the project's repository past the line of what the rounds of its
-// cell took before, is stopped and fails in passing, saying so, and the host is asked to merge nothing. Fails where the
-// round has no limit, and waits for the repository for ever. Well under a second alone: a repository on disk and the
-// fake host; the line is a tenth of a second.
+// A round of an act that waits for no CI run, whose own step runs past the line of what the rounds of its cell took
+// before, is stopped and fails in passing, saying so, and lets go of the project's repository, so that the wait of the
+// others for it ends. Fails where the round has no limit, and holds the repository for ever. Well under a second alone: a
+// repository on disk and a fake host whose merge does not end; the line is a tenth of a second.
 #[tokio::test]
-async fn a_merge_round_held_past_the_line_of_its_cells_history_is_stopped_and_fails_in_passing() {
+async fn a_merge_round_past_the_line_of_its_cells_history_is_stopped_fails_in_passing_and_lets_go_of_the_repository() {
     let repo = Repo::new("true");
     started(&repo).await;
     let place = repo.place(WORK);
     let checked = run(&repo.project.repo, &["rev-parse", &place.reference()]);
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
-    let acts = acts(&repo, Fake::new(&main));
-    // Another act of the project holds its repository.
-    let _held = acts.inner.repository.lock().await;
+    let acts = acts(&repo, Fake::new(&main).stuck());
     let mut round = merging_checked(&checked);
     round.lines.act_time = Some(100.0);
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
@@ -1502,26 +1511,21 @@ async fn a_merge_round_held_past_the_line_of_its_cells_history_is_stopped_and_fa
     };
     assert_eq!(failure, decide::run::Failure::Passing);
     assert!(why.contains("the merge did not end within 1 seconds"), "{why}");
-    assert!(
-        !(acts.inner.host.asked().iter()).any(|a| matches!(a, Asked::Merge(_))),
-        "the host is asked to merge nothing"
-    );
+    assert!(acts.inner.repository.try_lock().is_ok(), "the repository is let go");
 }
 
-// The same limit stops the round of another act that waits for no CI run: `mergeable`, held by the repository past the
-// line, fails in passing saying so. Fails where the limit is put in the arm of the merge alone.
+// The same limit stops the round of another act that waits for no CI run: `start`, whose read of main's head does not end,
+// fails in passing saying so. Fails where the limit is put in the arm of the merge alone.
 #[tokio::test]
-async fn a_round_of_the_act_that_looks_at_the_merge_is_stopped_at_the_line_of_its_cells_history_too() {
+async fn a_round_of_the_act_that_starts_a_work_is_stopped_at_the_line_of_its_cells_history_too() {
     let repo = Repo::new("true");
     started(&repo).await;
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
-    let acts = acts(&repo, Fake::new(&main));
-    let _held = acts.inner.repository.lock().await;
-    let mut round = merging("abc");
-    round.cell.act = Some("mergeable".to_string());
+    let acts = acts(&repo, Fake::new(&main).stuck());
+    let mut round = starting(item("Greet the user"));
     round.lines.act_time = Some(100.0);
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
-    acts.give(round, RoundReply::new(WORK, RunId(5), to));
+    acts.give(round, RoundReply::new(WORK, RunId(1), to));
     let why = loop {
         if let service::Message::Happened {
             event: engine::Event::Failed { why, .. },
@@ -1531,7 +1535,52 @@ async fn a_round_of_the_act_that_looks_at_the_merge_is_stopped_at_the_line_of_it
             break why;
         }
     };
-    assert!(why.contains("the mergeable did not end within 1 seconds"), "{why}");
+    assert!(why.contains("the start did not end within 1 seconds"), "{why}");
+}
+
+// Rounds of the acts that work in the project's repository, held behind another act that works there far past the line of
+// their cells, are not stopped: each goes on once the repository is free, and the time it waited is kept with its end, so
+// that the history of its cell takes the round's time without it. Fails where a round's wait for the repository counts as
+// its own time, which stopped the looks of the works that waited one behind another as main moved. The clock is stopped
+// while they wait; the acts then run git in a repository on disk, well under a second in all.
+#[tokio::test]
+async fn rounds_that_wait_for_the_repository_past_their_line_are_not_stopped() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let checked = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let acts = acts(&repo, Fake::new(&main));
+    let mut looks = merging("abc");
+    looks.cell.act = Some("mergeable".to_string());
+    let lands = checked_before(round_of(acts_flow_with_look(), "landable", &checked), &checked);
+    let rounds = [looks.clone(), looks, lands, starting(item("Greet the user"))];
+    let of = rounds.len();
+    let held = acts.inner.repository.lock().await;
+    tokio::time::pause();
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    for (mut round, run) in rounds.into_iter().zip(11..) {
+        round.run = RunId(run);
+        round.lines.act_time = Some(60_000.0);
+        acts.give(round, RoundReply::new(WORK, RunId(run), to.clone()));
+    }
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    // The acts run git from here on, which a stopped clock would time out.
+    tokio::time::resume();
+    drop(held);
+    let mut waited = Vec::new();
+    while waited.len() < of {
+        if let service::Message::Happened { event, .. } = told.recv().await.expect("each round ends") {
+            match event {
+                engine::Event::Returned { came, .. } => waited.push(came.waited),
+                engine::Event::Failed { why, .. } => panic!("a round that waited was stopped: {why}"),
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        waited.iter().all(|ms| ms.is_some_and(|ms| ms >= 600_000)),
+        "each round's wait is kept with its end: {waited:?}"
+    );
 }
 
 /// What the round of the look at whether the commit lands hands in, after the work's check passed `checked`: the blocks

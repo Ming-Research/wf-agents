@@ -950,7 +950,14 @@ async fn two_ready(hub: &Hub) -> ([Place; 2], [String; 2], [Ready; 2]) {
     hub.committed().await;
     let c1 = hub.landing().await;
     let second = hub.repo.place(SECOND);
-    let started = crate::acts::start(&hub.repo.project, &hub.host, &second_branch(&second), &Mutex::new(())).await;
+    let started = crate::acts::start(
+        &hub.repo.project,
+        &hub.host,
+        &second_branch(&second),
+        &Mutex::new(()),
+        &crate::held::Stop::never(),
+    )
+    .await;
     started.expect("the second work starts");
     let head = commit(&second.dir, "two.txt", "Two.\n");
     let landing = hub.landing_said(&second_branch(&second), &mut Stop::never()).await;
