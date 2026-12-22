@@ -721,32 +721,6 @@ fn compiled(on: On) -> Compiled {
         *review = review.replace(watches, r#"watches = ["code", "head", "expected_files", "go"]"#);
         review.push_str("go = \"latest\"\n");
     }
-    if let On::PlanProtected = on {
-        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/protected_reasons.toml");
-        let block = std::fs::read_to_string(data).expect("the file of a datum is read");
-        source.files.insert("blocks/protected_reasons.toml".to_string(), block);
-        let review = source.cells.get_mut("review").expect("the trial flow has a review");
-        let watches = r#"watches = ["code", "head", "expected_files"]"#;
-        assert!(review.contains(watches));
-        *review = review.replace(
-            watches,
-            r#"watches = ["code", "head", "expected_files", "protected_reasons"]"#,
-        );
-        review.push_str("protected_reasons = \"latest\"\n");
-    }
-    if let On::PlanExpectedSkipping = on {
-        source.files.insert(
-            "blocks/go.toml".to_string(),
-            "values = [\"yes\", \"no\"]\ndefault = \"yes\"\nfrom = \"owner\"\nshown = true\n".to_string(),
-        );
-        let build = source.cells.get_mut("build").expect("the trial flow has a build");
-        *build = format!("when = {{ go = \"yes\" }}\n{build}");
-        let review = source.cells.get_mut("review").expect("the trial flow has a review");
-        let watches = r#"watches = ["code", "head", "expected_files"]"#;
-        assert!(review.contains(watches));
-        *review = review.replace(watches, r#"watches = ["code", "head", "expected_files", "go"]"#);
-        review.push_str("go = \"latest\"\n");
-    }
     // A build of the trial flows may ask the owner: its own questions, which the engine's source of answers writes, are
     // among its outputs and run it, and so do the owner's messages to its line, `engineer`, as they run every cell that
     // may ask; each in the words the repository's flows write them in, and of the kind every agent cell of the engineer's
