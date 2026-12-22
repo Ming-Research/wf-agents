@@ -131,7 +131,7 @@ use store::WorkNumber;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 use uuid::Uuid;
-use work::{Back, Fill, Measures, RanOn, Spent, Time, Took, Why, Work};
+use work::{Fill, Measures, RanOn, Spent, Time, Took, Why, Work};
 
 use crate::account::Credential;
 use crate::catch_up::{self, CaughtUp};
@@ -8168,7 +8168,7 @@ mod tests {
             let mut stream = cli::Stream::of(&claude);
             stream.line(init.to_string().as_bytes());
             stream.line(CALL.as_bytes());
-            measures(&stream, 10, BTreeMap::new(), false, false)
+            measures(&stream, 10, BTreeMap::new(), false)
                 .expect("the stream holds a call")
                 .before
         };

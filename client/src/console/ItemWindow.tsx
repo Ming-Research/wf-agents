@@ -867,11 +867,11 @@ function ItemView({
   };
   // The run the owner opened from what the work did, by its number, which Step reads by itself and shows until the page
   // or the owner chooses another row, no round of it named.
-  const [runAsked, setRunAsked] = useState<number | null>(null);
+  const [runAsked, setRunAsked] = useState<number>();
   // The round the work's page names by its address, which Step shows open and lit where no run is asked for.
   const namedByPage = useContext(ChosenRound);
-  const roundShown = runAsked === null ? namedByPage : null;
-  useEffect(() => setRunAsked(null), [row]);
+  const roundShown = runAsked === undefined ? namedByPage : null;
+  useEffect(() => setRunAsked(undefined), [row]);
   // The passage quoted and the box it is held for. It is kept with the item until it is replaced, taken off or its
   // send is accepted (`writeQuote`), so that it is there when the item is drawn again. The effect below reads and
   // numbers a kept quote before the page is painted. The page holds one quote per item and tells each window when it
@@ -1929,7 +1929,7 @@ function ItemView({
               <WorkNotRead page={page} />
             ) : (
               <ChosenRound.Provider value={roundShown}>
-                <StepTab page={read} row={stepRow} run={runAsked ?? undefined} reader={reader} shown={open} />
+                <StepTab page={read} row={stepRow} run={runAsked} reader={reader} shown={open} />
               </ChosenRound.Provider>
             )
           ) : tab === 'usage' ? (
