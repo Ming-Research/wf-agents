@@ -676,7 +676,7 @@ fn compiled(on: On) -> Compiled {
     }
     // The plan is on a line of its own, as the research of the repository's flow is, so that a message to it is its own
     // and not the next round's of the build, which shares a line with no other cell of these tests.
-    if let On::PlanWords | On::PlanExpected = on {
+    if let On::PlanWords | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
         let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
         let line = "line = \"engineer\"";
         assert!(plan.contains(line), "the plan is on the engineer's line");
