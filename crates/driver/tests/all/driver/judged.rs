@@ -295,10 +295,7 @@ fn a_cell_whose_level_has_no_model_is_given_no_line_where_one_with_a_model_is_gi
     let with = lines_by(policy);
     assert!(with.time.is_some(), "{with:?}");
     let without = lines_by(no_model);
-    assert!(
-        without.time.is_none() && without.work_spent.is_none() && without.work_time.is_none(),
-        "{without:?}"
-    );
+    assert!(without.time.is_none(), "{without:?}");
 }
 
 /// The call of a tool by a work let on, which has `result` as its result `ms` after it was made, or none.

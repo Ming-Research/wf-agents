@@ -2356,8 +2356,6 @@ pub enum Scope {
     Flow,
     /// The calls of the tool.
     Tool,
-    /// The flow's other works.
-    Works,
     /// The rounds of the line.
     Line,
     /// The work's own past days.
@@ -2370,7 +2368,6 @@ impl Scope {
             driver::history::Scope::Cell => Scope::Cell,
             driver::history::Scope::Flow => Scope::Flow,
             driver::history::Scope::Tool => Scope::Tool,
-            driver::history::Scope::Works => Scope::Works,
             driver::history::Scope::Line => Scope::Line,
             driver::history::Scope::Days => Scope::Days,
         }

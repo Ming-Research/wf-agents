@@ -453,7 +453,6 @@ mod tests {
             found: Found::Well,
             usage: Some(Said::Windows(vec![week, warned])),
             not_read: None,
-            observed: None,
         };
         let said = heard_said(well, "the account work", NOW);
         assert_eq!(said.faults, Vec::<String>::new());
@@ -475,7 +474,6 @@ mod tests {
             },
             usage: None,
             not_read: None,
-            observed: None,
         };
         let said = heard_said(down, "no account", NOW);
         assert_eq!(said.found, Vec::<String>::new());
@@ -494,7 +492,6 @@ mod tests {
                 resets: Some(Time(NOW.0 + 60_000)),
             }),
             not_read: None,
-            observed: None,
         };
         let said = heard_said(limited, "the account work", NOW);
         assert_eq!(said.found, Vec::<String>::new());
@@ -510,7 +507,6 @@ mod tests {
             found: Found::Well,
             usage: None,
             not_read: Some("the app-server gave no answer".to_string()),
-            observed: None,
         };
         let said = heard_said(unread, "the account plan", NOW);
         assert_eq!(

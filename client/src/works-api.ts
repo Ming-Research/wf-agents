@@ -1125,7 +1125,7 @@ export interface Line {
 
 /// What gave a line: the rounds of the cell, every agent's round of the flow, the calls of the tool, the flow's other
 /// works, the rounds of the line, the work's own past days.
-export type Scope = 'cell' | 'flow' | 'tool' | 'works' | 'line' | 'days';
+export type Scope = 'cell' | 'flow' | 'tool' | 'line' | 'days';
 
 /// How a round missed its session's prompt cache: it went on in its session within the cache's lifetime, and its first
 /// call read less than half of what the session held from the cache. `differs` names what comes before the session's

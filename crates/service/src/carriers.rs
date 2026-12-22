@@ -1125,10 +1125,6 @@ pub struct Heard {
     /// Why the program's own read of the account's usage could not be made or read, where the check made it and it
     /// failed.
     pub not_read: Option<String>,
-    /// The title and the text of an observation of the engine that the check says of itself, where what it heard
-    /// contradicts itself: the service refused the short request at the account's usage limit, and the usage the
-    /// program read names no window the service refuses.
-    pub observed: Option<(String, String)>,
 }
 
 impl From<Found> for Heard {
@@ -1139,7 +1135,6 @@ impl From<Found> for Heard {
             usage: None,
             observations: None,
             not_read: None,
-            observed: None,
         }
     }
 }

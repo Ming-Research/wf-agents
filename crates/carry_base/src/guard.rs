@@ -88,7 +88,6 @@ impl Crossing {
         let scope = match self.line.scope {
             Scope::Cell => &words.scope.cell,
             Scope::Flow => &words.scope.flow,
-            Scope::Works => &words.scope.works,
             Scope::Line => &words.scope.line,
             // The guard judges an agent's round, whose lines come from rounds, never from the calls of a tool or from a
             // work's days.
@@ -204,7 +203,6 @@ mod tests {
             scope: ScopeWords {
                 cell: "of its cell".to_string(),
                 flow: "of its flow".to_string(),
-                works: "of the other works".to_string(),
                 line: "of its line".to_string(),
             },
             tool: "{tool} {on}".to_string(),
