@@ -631,6 +631,7 @@ mod tests {
             picked: None,
             jobs,
             tests: Vec::new(),
+            measured_slice: None,
         }
     }
 

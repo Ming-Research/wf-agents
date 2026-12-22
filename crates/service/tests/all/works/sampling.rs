@@ -269,6 +269,7 @@ fn run_read(asking: &str, source: work::Source) -> Event {
             picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         },
     }
 }

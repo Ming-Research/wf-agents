@@ -30,6 +30,7 @@ fn large(asking: &str, bytes: usize) -> Reading {
             over_line: false,
             machine: None,
         }],
+        measured_slice: None,
     }
 }
 

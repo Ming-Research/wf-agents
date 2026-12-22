@@ -161,6 +161,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
                 over_line: false,
                 machine: None,
             }],
+            measured_slice: None,
         }]
     );
 }

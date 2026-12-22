@@ -112,6 +112,7 @@ pub(super) fn reading(asking: &str) -> Reading {
             over_line: false,
             machine: None,
         }],
+        measured_slice: None,
     }
 }
 
@@ -254,6 +255,7 @@ fn a_host_that_gives_no_time_is_said_so_and_a_call_that_read_none_says_none_read
         picked: None,
         jobs: Vec::new(),
         tests: Vec::new(),
+        measured_slice: None,
     };
     h.on(work, Event::Timed { reading: none });
     runs_tests(&mut h, work);
@@ -428,6 +430,7 @@ fn nightly(run: u64, from: u64, groups: u64, merged: Option<u64>, steps: &[(&str
         tests: Vec::new(),
         run: None,
         picked: None,
+        measured_slice: None,
     };
     store::MainReadings {
         project: PROJECT.to_string(),

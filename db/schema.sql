@@ -1304,6 +1304,50 @@ CREATE TABLE timed_tests (
 );
 CREATE INDEX timed_tests_by_test ON timed_tests (test, work, at);
 
+-- Each list of column names a measurement's file has had besides `side`, `round`, `piece` and `took`, kept once for every
+-- slice that has it: `names` is a JSON array, in the file's order.
+CREATE TABLE measurement_columns (
+    list INTEGER PRIMARY KEY,
+    names TEXT NOT NULL UNIQUE
+);
+
+-- Each slice of a measurement whose rows the engine took to judge it (its run finished with every job passed and its file
+-- was read), with the run of `timed` it is (`work` and `at`, which say the call, the measurement, the slice, the commit and
+-- the run). `columns` is the list of its file's columns (`measurement_columns`). The slice 0 of a measurement says what it
+-- is judged by, the others NULL: the `reference` and `twin` sides, the time its slices may take together (`too_long_ms`)
+-- and `metrics`, a JSON object of each metric's `unit` and the `resolution` in force, null where it only reports. A slice
+-- has the rule of the slice 0 of the same work, asking, measure and again.
+CREATE TABLE measurement_slices (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    columns INTEGER NOT NULL REFERENCES measurement_columns (list),
+    reference TEXT,
+    twin TEXT,
+    too_long_ms INTEGER,
+    metrics TEXT,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, at) REFERENCES timed (work, at)
+);
+
+-- Each row of the file of a slice of `measurement_slices`, in its order (`line`, from 0): one side's run of one piece in
+-- one round, how many seconds it took by the clock (`took`), and `cells`, the values of the slice's columns as a JSON
+-- array. The value of the column `wall` of each row of a work's runs is
+-- `json_extract(r.cells, '$[' || c.key || ']')` in `timed t JOIN measurement_slices s USING (work, at) JOIN
+-- measurement_columns n ON n.list = s.columns JOIN measurement_rows r USING (work, at), json_each(n.names) c WHERE
+-- t.work = ? AND c.value = 'wall'`.
+CREATE TABLE measurement_rows (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    line INTEGER NOT NULL,
+    side TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    piece TEXT NOT NULL,
+    took REAL NOT NULL,
+    cells TEXT NOT NULL,
+    PRIMARY KEY (work, at, line),
+    FOREIGN KEY (work, at) REFERENCES measurement_slices (work, at)
+);
+
 -- Each step of a run kept in `timed` that its commands reported the seconds of: the run (`reading`), the command (`rust`,
 -- `page`, `lint` or, for a nightly run, `whole-rebuild`), the step, the unit the step worked on (empty for a step that
 -- has none, such as the crate a compile built), the machine the command ran on (null where the run did not say) and the

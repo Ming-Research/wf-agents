@@ -201,6 +201,7 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
                 test("tools::tests::a", true, Some(120)),
                 test("tools::tests::b", false, Some(2500))
             ],
+            measured_slice: None,
         }]
     );
 }

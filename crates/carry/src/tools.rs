@@ -1901,6 +1901,7 @@ pub(crate) mod tests {
                 picked: None,
                 jobs: Vec::new(),
                 tests: Vec::new(),
+                measured_slice: None,
             }]
         );
     }

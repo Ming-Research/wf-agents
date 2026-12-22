@@ -17,7 +17,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::observations::Observations;
 use work::talk::ItemAnswer;
-use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Status, Step, Test};
+use work::timed::{
+    Base, Job, MeasuredRow, MeasuredRule, MeasuredSlice, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Status,
+    Step, Test,
+};
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
     LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark,
@@ -1548,6 +1551,64 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )? {
         steps.entry(at).or_default().push(step);
     }
+    let mut slices: BTreeMap<Seq, MeasuredSlice> = BTreeMap::new();
+    for (at, slice) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, names, reference, twin, too_long_ms, metrics FROM measurement_slices \
+             CROSS JOIN measurement_columns ON list = columns WHERE work = ?1 ORDER BY at",
+            End::at("timed"),
+        ),
+        &values,
+        |row| {
+            let rule = match row.get::<_, Option<String>>(2)? {
+                Some(reference) => Some(MeasuredRule {
+                    reference,
+                    twin: row.get(3)?,
+                    too_long_ms: row.get(4)?,
+                    metrics: row.get(5)?,
+                }),
+                None => None,
+            };
+            Ok((Seq(row.get(0)?), (row.get::<_, String>(1)?, rule)))
+        },
+    )? {
+        let (names, rule) = slice;
+        let columns = serde_json::from_str(&names).map_err(|error| Fault::Value {
+            table: "measurement_columns",
+            message: format!("{names:?} is no list of names: {error}"),
+        })?;
+        let rows = Vec::new();
+        slices.insert(at, MeasuredSlice { columns, rows, rule });
+    }
+    for (at, measured_row) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, side, round, piece, took, cells FROM measurement_rows WHERE work = ?1 ORDER BY at, line",
+            End::at("timed"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                MeasuredRow {
+                    side: row.get(1)?,
+                    round: row.get(2)?,
+                    piece: row.get(3)?,
+                    took: row.get::<_, f64>(4)?.to_bits(),
+                    cells: row.get(5)?,
+                },
+            ))
+        },
+    )? {
+        let slice = slices.get_mut(&at).ok_or_else(|| Fault::Value {
+            table: "measurement_rows",
+            message: format!("a row at place {} has no slice", at.0),
+        })?;
+        slice.rows.push(measured_row);
+    }
     for (at, asking, source, commit, workflow, again, base, base_work, measure, picked, slice, run) in runs {
         let source = Source::named(&source).ok_or_else(|| Fault::Value {
             table: "timed",
@@ -1576,6 +1637,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 tests: tests.remove(&at).unwrap_or_default(),
                 picked: picked.map(|(machine, why)| Picked { machine, why }),
                 run,
+                // default: a timed entry with no row of `measurement_slices` took no rows.
+                measured_slice: slices.remove(&at),
             },
         });
     }
@@ -2618,6 +2681,9 @@ pub(crate) fn save(
                 ],
             )?;
         }
+        if let Some(slice) = &r.measured_slice {
+            keep_measured_slice(db, w, t.at.0, slice)?;
+        }
         for job in &r.jobs {
             execute(
                 db,
@@ -2725,6 +2791,53 @@ pub(crate) fn save(
         )?;
     }
     Ok(cancelled_or_reopened)
+}
+
+/// Keeps what a slice of a measurement measured: its list of column names, once however many slices have it, the slice
+/// beside its run at `at`, and then each row in the file's order.
+fn keep_measured_slice(db: &Connection, work: u64, at: u64, slice: &MeasuredSlice) -> Result<(), Fault> {
+    let names = serde_json::to_string(&slice.columns).map_err(|e| Fault::Value {
+        table: "measurement_columns",
+        message: e.to_string(),
+    })?;
+    execute(
+        db,
+        "INSERT OR IGNORE INTO measurement_columns (names) VALUES (?1)",
+        params![names],
+    )?;
+    let rule = slice.rule.as_ref();
+    execute(
+        db,
+        "INSERT INTO measurement_slices (work, at, columns, reference, twin, too_long_ms, metrics) \
+         VALUES (?1, ?2, (SELECT list FROM measurement_columns WHERE names = ?3), ?4, ?5, ?6, ?7)",
+        params![
+            work,
+            at,
+            names,
+            rule.map(|r| &r.reference),
+            rule.map(|r| &r.twin),
+            rule.map(|r| r.too_long_ms),
+            rule.map(|r| &r.metrics)
+        ],
+    )?;
+    for (line, row) in slice.rows.iter().enumerate() {
+        execute(
+            db,
+            "INSERT INTO measurement_rows (work, at, line, side, round, piece, took, cells) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                work,
+                at,
+                line as u64,
+                row.side,
+                row.round,
+                row.piece,
+                f64::from_bits(row.took),
+                row.cells
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 /// Keeps the tests of one reading of a run. Their numbers are found first, the names not there yet added, and the rows

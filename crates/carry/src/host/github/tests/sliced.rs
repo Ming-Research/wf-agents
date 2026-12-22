@@ -706,9 +706,40 @@ async fn a_piece_that_goes_on_after_the_first_slice_is_measured_alone_in_the_nex
         ),
         "{said}"
     );
-    assert!(said.contains("Slice 1, 36 rows:"), "{said}");
-    assert!(said.contains("Slice 2, 18 rows:"), "{said}");
+    assert!(said.contains("Slice 1, 36 rows, kept in `measurement_rows`."), "{said}");
+    assert!(said.contains("Slice 2, 18 rows, kept in `measurement_rows`."), "{said}");
+    assert!(!said.contains("side,round,piece"), "a kept table is left out: {said}");
+    assert!(
+        said.contains(&format!("asking = '{}', measure = 'compare', again = 0.", call.name())),
+        "{said}"
+    );
     let (readings, turns) = readings_and_turns(&mut heard);
+    let kept: Vec<&work::timed::MeasuredSlice> = (readings.iter())
+        .map(|reading| reading.measured_slice.as_ref().expect("its rows"))
+        .collect();
+    assert_eq!(kept[0].columns, ["rps", "p99_ms"]);
+    assert_eq!((kept[0].rows.len(), kept[1].rows.len()), (36, 18));
+    let first = &kept[0].rows[0];
+    assert_eq!(
+        (
+            first.side.as_str(),
+            first.round,
+            first.piece.as_str(),
+            f64::from_bits(first.took),
+            first.cells.as_str()
+        ),
+        ("base", 1, "set", 0.1, "[150000,0.31]")
+    );
+    let rule = kept[0].rule.as_ref().expect("slice 0 says the rule");
+    assert_eq!(
+        (rule.reference.as_str(), rule.twin.as_str(), rule.too_long_ms),
+        ("base", "twin", 3_600_000)
+    );
+    assert_eq!(
+        rule.metrics,
+        r#"{"p99_ms":{"resolution":null,"unit":"ms"},"rps":{"resolution":0.02,"unit":"requests/s"}}"#
+    );
+    assert_eq!(kept[1].rule, None);
     let slices: Vec<(&str, u32)> = (readings.iter())
         .map(|reading| (reading.measure.as_str(), reading.slice))
         .collect();
@@ -865,7 +896,15 @@ async fn a_slice_whose_job_failed_ends_the_measurement_as_the_slices_before_it_l
         &head,
         vec![check("bench", Outcome::Failed("failure".to_string()))],
     );
-    let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("run");
+    let call = hub.call();
+    let (mut stop, mut heard) = hosted(call, &[]);
+    let said = hub.asked_as(&measured(&["compare"]), call, &mut stop).await;
+    let (readings, _) = readings_and_turns(&mut heard);
+    let kept: Vec<bool> = readings
+        .iter()
+        .map(|reading| reading.measured_slice.is_some())
+        .collect();
+    assert_eq!(kept, [true, false], "a slice whose job failed keeps no row");
     assert_eq!(hub.dispatched().len(), 2);
     assert!(said.contains("not every job passed, as the jobs below say"), "{said}");
     assert!(
@@ -978,7 +1017,7 @@ async fn a_measurement_that_waits_for_the_machine_takes_it_between_two_slices_of
         "{firn_said}"
     );
     let whitefoot_said = whitefoot_said.unwrap().expect("read");
-    assert!(whitefoot_said.contains("Slice 1, 18 rows:"), "{whitefoot_said}");
+    assert!(whitefoot_said.contains("Slice 1, 18 rows, kept"), "{whitefoot_said}");
     assert_eq!(slice_inputs_asked(&whitefoot, "deadline_ms"), ["1700000061235"]);
 }
 
