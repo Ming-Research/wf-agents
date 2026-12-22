@@ -16,7 +16,9 @@
 //! whole is held by the work as it is answered here, which keeps none of it in the records, as the tool's file says
 //! (`kept = false`), and kept in the file the cut names ([`super::keep_wholes`]).
 
-use std::collections::BTreeMap;
+mod named;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -45,6 +47,54 @@ pub const PART: &str = "part";
 /// may read: one row for each, by its `name`, with its `description`. It is a temporary table, so that it is not in the
 /// store, and what the connection allows (a select of what is not hidden) lets a query read it and nothing write it.
 pub const DESCRIPTIONS: &str = "table_descriptions";
+
+/// The answer to a `query`: the text the agent is given and what came of it, which the records keep.
+#[derive(Debug)]
+pub struct Answered {
+    pub text: String,
+    pub outcome: work::QueryOutcome,
+}
+
+impl Answered {
+    fn failed(text: String, reads: String) -> Answered {
+        Answered {
+            text,
+            outcome: work::QueryOutcome { failed: true, reads },
+        }
+    }
+}
+
+/// The tables and columns a query named, as its connection was asked to read them.
+#[derive(Debug, Default)]
+struct Reads(BTreeMap<String, BTreeSet<String>>);
+
+impl Reads {
+    /// Notes a read of the column of the table, kept only where the schema has a table of the name that agents may read,
+    /// spelled as the schema spells it, so that no name a query made up is kept. A column of none names the table alone.
+    fn note(&mut self, tables: &[Table], table: &str, column: &str) {
+        let Some(table) = tables
+            .iter()
+            .find(|t| !t.hidden() && t.name.eq_ignore_ascii_case(table))
+        else {
+            return;
+        };
+        let columns = self.0.entry(table.name.clone()).or_default();
+        if let Some(column) = table
+            .columns
+            .iter()
+            .find(|c| !c.hidden() && c.name.eq_ignore_ascii_case(column))
+        {
+            columns.insert(column.name.clone());
+        }
+    }
+
+    fn json(&self) -> String {
+        let map: Map<String, Value> = (self.0.iter())
+            .map(|(table, columns)| (table.clone(), Value::from_iter(columns.iter().cloned())))
+            .collect();
+        Value::Object(map).to_string()
+    }
+}
 
 /// A table of the store, or a view of it, as `db/schema.sql` says it. A view is written with the list of its columns
 /// (`CREATE VIEW name (` and a column to a line, then `) AS` and its select), and is described to agents as a table is.
@@ -306,6 +356,8 @@ struct Open {
     descriptions: Arc<Vec<(String, String)>>,
     /// Every table of the schema with its columns, of which [`PART`] reads only those not hidden.
     tables: Arc<Vec<Table>>,
+    /// The copy of the tables with no rows that a statement is prepared on to learn what it reads ([`named`]).
+    shadow: Arc<Mutex<Option<named::Shadow>>>,
 }
 
 /// The tool `query` on this installation: its file in the flow, and the store, which is always open to it.
@@ -347,6 +399,7 @@ impl Querying {
                 hidden_columns,
                 descriptions,
                 tables: Arc::new(all),
+                shadow: Arc::default(),
             },
         }
     }
@@ -369,31 +422,42 @@ impl Querying {
     }
 
     /// What is said where the query could not be run at all, which the library's own text is never.
-    pub fn unavailable(&self) -> String {
-        self.text("unavailable", &[])
+    pub fn unavailable(&self) -> Answered {
+        Answered::failed(self.text("unavailable", &[]), "{}".to_string())
     }
 
     /// The answer to a request, as `{"sql": "..."}`. It blocks while the query runs, within its time limit, or until
     /// `cancel` is told.
-    pub fn answer(&self, input: &str, cancel: &Arc<Cancel>) -> String {
+    pub fn answer(&self, input: &str, cancel: &Arc<Cancel>) -> Answered {
         let open = &self.open;
+        let unreadable = || Answered::failed(self.text("unreadable", &[]), "{}".to_string());
         let sql = match serde_json::from_str::<Value>(input) {
             Ok(Value::Object(request)) => match request.get("sql") {
                 Some(Value::String(sql)) => sql.clone(),
-                _ => return self.text("unreadable", &[]),
+                _ => return unreadable(),
             },
             // default: a request that is not an object with a text `sql` is answered with the "unreadable" words to the
             // agent.
-            _ => return self.text("unreadable", &[]),
+            _ => return unreadable(),
         };
-        match run(open, &sql, cancel) {
-            Ok(result) => result.to_string(),
+        let reads = Arc::new(Mutex::new(Reads::default()));
+        let answer = run(open, &sql, cancel, &reads);
+        // default: a poisoned lock holds what was noted before, which is kept as it is.
+        let reads = reads.lock().unwrap_or_else(PoisonError::into_inner).json();
+        let error = match answer {
+            Ok(result) => {
+                return Answered {
+                    text: result.to_string(),
+                    outcome: work::QueryOutcome { failed: false, reads },
+                };
+            }
             Err(Failed::Timeout) => self.text("timeout", &[("ms", &open.limits.timeout.as_millis().to_string())]),
-            Err(Failed::Store) => self.unavailable(),
+            Err(Failed::Store) => self.text("unavailable", &[]),
             Err(Failed::Row) => self.text("row_too_long", &[("bytes", &open.limits.max_bytes.to_string())]),
             Err(Failed::TooBig) => self.text("too_big", &[("bytes", &open.limits.max_value_bytes.to_string())]),
             Err(Failed::Sql(why)) => self.text("error", &[("why", &why)]),
-        }
+        };
+        Answered::failed(error, reads)
     }
 
     /// What a message gives of a result: the result, or where it is longer than the tool's file says a message gives,
@@ -581,7 +645,7 @@ fn keep_descriptions(conn: &Connection, descriptions: &[(String, String)]) -> ru
 
 /// The connection of a query: [`open_read_only`], and an authorizer that allows only a select, the reading of what is
 /// not hidden from agents, and functions; and the time and the stop the query is held to.
-fn connect(open: &Open, cancel: &Arc<Cancel>) -> rusqlite::Result<Connection> {
+fn connect(open: &Open, cancel: &Arc<Cancel>, reads: &Arc<Mutex<Reads>>) -> rusqlite::Result<Connection> {
     let mut conn = open_read_only(open)?;
     let (hidden, hidden_columns) = (open.hidden.clone(), open.hidden_columns.clone());
     conn.authorizer(Some(move |ctx: AuthContext<'_>| match ctx.action {
@@ -607,7 +671,7 @@ fn connect(open: &Open, cancel: &Arc<Cancel>) -> rusqlite::Result<Connection> {
     let (deadline, told) = (Instant::now() + open.limits.timeout, cancel.clone());
     conn.progress_handler(1000, Some(move || Instant::now() > deadline || told.told()))?;
     cancel.on(conn.get_interrupt_handle());
-    register_part(&conn, open, deadline, cancel)?;
+    register_part(&conn, open, deadline, cancel, reads)?;
     Ok(conn)
 }
 
@@ -621,8 +685,14 @@ fn connect(open: &Open, cancel: &Arc<Cancel>) -> rusqlite::Result<Connection> {
 /// runs every 1000 is never called in it. It is held to the query's time at its edges instead: a call made after the
 /// query's time or after the query was told to stop is refused, and the query is then answered as stopped, and the
 /// connection waits for a lock no longer than the time that is left.
-fn register_part(conn: &Connection, open: &Open, deadline: Instant, cancel: &Arc<Cancel>) -> rusqlite::Result<()> {
-    let (open, cancel) = (open.clone(), cancel.clone());
+fn register_part(
+    conn: &Connection,
+    open: &Open,
+    deadline: Instant,
+    cancel: &Arc<Cancel>,
+    reads: &Arc<Mutex<Reads>>,
+) -> rusqlite::Result<()> {
+    let (open, cancel, noted) = (open.clone(), cancel.clone(), reads.clone());
     let wide: Mutex<Option<Connection>> = Mutex::new(None);
     conn.create_scalar_function(PART, 5, FunctionFlags::SQLITE_UTF8, move |ctx| {
         let (table, column): (String, String) = (ctx.get(0)?, ctx.get(1)?);
@@ -631,6 +701,8 @@ fn register_part(conn: &Connection, open: &Open, deadline: Instant, cancel: &Arc
             cancel.part_stopped.store(true, Ordering::SeqCst);
             return Err(rusqlite::Error::UserFunctionError("The query was stopped.".into()));
         }
+        // default: a poisoned lock holds what was noted before, which is added to as it is.
+        (noted.lock().unwrap_or_else(PoisonError::into_inner)).note(&open.tables, &table, &column);
         // default: a poisoned lock holds the connection, or none, and either is used as it is.
         let mut kept = wide.lock().unwrap_or_else(PoisonError::into_inner);
         let opened = match kept.take() {
@@ -707,17 +779,27 @@ fn failed(error: rusqlite::Error) -> Failed {
 
 /// Runs the query and gives its rows within the bounds. Where a call of [`PART`] was refused, the query failed with its
 /// error, whatever code SQLite gives it: it is the query's own time that ran out, or the stop it was told.
-fn run(open: &Open, sql: &str, cancel: &Arc<Cancel>) -> Result<Value, Failed> {
-    match rows_of(open, sql, cancel) {
+fn run(open: &Open, sql: &str, cancel: &Arc<Cancel>, reads: &Arc<Mutex<Reads>>) -> Result<Value, Failed> {
+    match rows_of(open, sql, cancel, reads) {
         Err(_) if cancel.part_stopped() => Err(Failed::Timeout),
         other => other,
     }
 }
 
-fn rows_of(open: &Open, sql: &str, cancel: &Arc<Cancel>) -> Result<Value, Failed> {
+fn rows_of(open: &Open, sql: &str, cancel: &Arc<Cancel>, reads: &Arc<Mutex<Reads>>) -> Result<Value, Failed> {
     // Whatever goes wrong in opening the connection is not the query's.
-    let conn = connect(open, cancel).map_err(|_| Failed::Store)?;
+    let conn = connect(open, cancel, reads).map_err(|_| Failed::Store)?;
+    // Learnt before the statement is prepared, so that what a refused query names is kept too.
+    let read = named::read(open, sql, reads);
     let mut statement = conn.prepare(sql).map_err(failed)?;
+    match read {
+        Ok(None) => {}
+        // A column a join compares, which the authorizer was not asked of.
+        Ok(Some(hidden)) => return Err(Failed::Sql(format!("access to {hidden} is prohibited"))),
+        // What it reads cannot be told, so it is not answered: a hidden column it compares would not be refused, and it
+        // would be kept as naming less than it does.
+        Err(why) => return Err(failed(why)),
+    }
     let names = columns(&statement);
     let mut found = statement.query([]).map_err(failed)?;
     let mut rows: Vec<Value> = Vec::new();

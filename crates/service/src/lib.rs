@@ -313,7 +313,7 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
     match message {
         Message::Happened { work, event } | Message::HappenedAndKept { work, event, .. } => {
             let second = match event {
-                Event::Done { halt, .. } | Event::Brought { halt, .. } => {
+                Event::Done { halt, .. } | Event::Brought { halt, .. } | Event::Queried { halt, .. } => {
                     match driver.work(*work).and_then(|kept| kept.work.halts.get(halt)) {
                         Some(Halt::Asked(Ask::Tool { name, .. })) => name,
                         Some(Halt::Asked(Ask::Person { .. })) => "person",
@@ -397,6 +397,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::Done { .. } => "Done",
         Event::Verified { .. } => "Verified",
         Event::Brought { .. } => "Brought",
+        Event::Queried { .. } => "Queried",
         Event::Held { .. } => "Held",
         Event::Said { .. } => "Said",
         Event::SaidToRound { .. } => "SaidToRound",

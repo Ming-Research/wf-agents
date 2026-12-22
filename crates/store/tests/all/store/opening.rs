@@ -436,10 +436,19 @@ pub(crate) fn before_jobs_said_how_long_they_queued(work: &mut Work) {
     }
 }
 
+/// A work as a file migrated from before its calls were judged holds it: the migration judges only the new requests the
+/// limit of calls kept, of which these works have none.
+pub(crate) fn before_calls_were_judged(mut work: Work) -> Work {
+    work.first_asked.clear();
+    work
+}
+
 /// A work as a file migrated from before what the owner follows was kept holds it: such a file kept no follow or clear, whatever
 /// the history the work was made from has, and the migration follows a work only for a reply the owner had not read,
-/// which the flows of these works declare no cell's words block for.
-pub(crate) fn before_follows_were_kept(mut work: Work) -> Work {
+/// which the flows of these works declare no cell's words block for. Nor did it keep a judgement of its calls
+/// ([`before_calls_were_judged`]).
+pub(crate) fn before_follows_were_kept(work: Work) -> Work {
+    let mut work = before_calls_were_judged(work);
     work.records.change_in_place(|r| {
         r.follows.clear();
         r.clears.clear();
@@ -871,8 +880,9 @@ fn a_file_before_pause_all_was_a_pause_of_each_work_is_migrated_keeping_each_pau
  {
     let mut d = Driver::new();
     history_before_reaches(&mut d);
-    let work = d.work;
+    let mut work = d.work;
     let (old, new) = kept_in("202611292000", &work);
+    work = before_calls_were_judged(work);
     let before = dump(&old.path);
     assert!(!before["pauses"].is_empty(), "the work was paused");
     assert!(
@@ -958,7 +968,11 @@ fn a_file_before_the_conclusion_of_a_job_was_kept_is_migrated_keeping_its_tests_
         (loaded.timed.iter().flat_map(|t| &t.reading.jobs)).all(|job| job.passed.is_none() && !job.named_check),
         "a job kept before reads as one with no conclusion that is no named check"
     );
-    assert_eq!(loaded, work, "the rest is read as it was kept");
+    assert_eq!(
+        loaded,
+        before_calls_were_judged(work),
+        "the rest is read as it was kept"
+    );
 }
 
 // A file made before the runs of one commit were told apart is migrated: each run it kept reads as the first run of its
@@ -1025,7 +1039,11 @@ fn a_file_before_the_runs_again_of_a_commit_were_told_apart_is_migrated_and_read
         "each test is kept, as one the check judged none of"
     );
     let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
-    assert_eq!(loaded, work, "the work is read as it was kept");
+    assert_eq!(
+        loaded,
+        before_calls_were_judged(work),
+        "the work is read as it was kept"
+    );
     // A run again of the same commit, and a test judged over the line, written afterwards.
     let with_tests = loaded.timed.iter().find(|t| !t.reading.tests.is_empty());
     let first = with_tests.expect("a run with tests").reading.clone();

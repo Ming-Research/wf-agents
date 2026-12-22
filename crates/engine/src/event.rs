@@ -135,6 +135,13 @@ pub enum Event {
     /// host does: it is taken as [`Event::Done`] is, and its text is kept with the work's records whatever the file of
     /// its tool says of keeping its results (`Work::brought`).
     Brought { halt: HaltId, result: String },
+    /// The halt, a call of the tool `query`, has its result: it is taken as [`Event::Done`] is, and what came of the
+    /// answer is kept beside it ([`work::Queried`]).
+    Queried {
+        halt: HaltId,
+        result: String,
+        outcome: work::QueryOutcome,
+    },
     /// The host could not carry the call out for now, for this reason, and says when it may be asked for again where it
     /// knows: the call has no result yet, and the engine holds it until a wait of its own has (crate `decide`, `Held`).
     Held {

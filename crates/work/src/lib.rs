@@ -26,6 +26,7 @@ pub mod lots;
 pub mod made_again;
 pub mod measured;
 pub mod observations;
+pub mod queried;
 pub mod remark;
 pub mod sessions;
 pub mod talk;
@@ -41,6 +42,7 @@ pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
 pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
+pub use queried::{Queried, QueryOutcome};
 pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
@@ -91,6 +93,12 @@ pub struct Work {
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
     pub made_again: List<MadeAgain>,
+    /// What came of each answer to a `query` call that was taken, in order (module [`queried`]).
+    pub query_outcomes: List<Queried>,
+    /// Of each call of a tool judged as its return was taken, the call that first asked the same request among the
+    /// calls of its cell's row and of its return: itself where the request is new. A call taken before this was judged
+    /// has none, unless the records of new requests named it as new.
+    pub first_asked: Keyed<HaltId, HaltId>,
     /// The calls whose results brought in what the records hold nowhere else, as a read of the project's host does: the
     /// records keep their text, whatever the files of their tools say of keeping results. Held in memory from the
     /// answer on, until the text is kept; a work read from the store again holds the text itself, and none of these.
@@ -300,7 +308,8 @@ macro_rules! own_lists {
             $w.talked,
             $w.item_answers,
             $w.remarks,
-            $w.made_again
+            $w.made_again,
+            $w.query_outcomes
         )
     };
 }
@@ -346,6 +355,8 @@ impl Work {
             halts,
             results,
             made_again,
+            query_outcomes,
+            first_asked,
             brought,
             spent,
             waited,
@@ -388,6 +399,8 @@ impl Work {
             halts: halts.clone(),
             results: results.clone(),
             made_again: made_again.clone(),
+            query_outcomes: query_outcomes.clone(),
+            first_asked: first_asked.clone(),
             brought: brought.clone(),
             spent: spent.clone(),
             waited: waited.clone(),
@@ -449,6 +462,7 @@ impl Work {
         self.moments.hold_from(covering);
         hold(&mut self.filled, place, |e| e.at);
         hold(&mut self.made_again, place, |e| e.at);
+        hold(&mut self.query_outcomes, place, |e| e.at);
         hold(&mut self.sessions, place, |e| e.at);
         hold(&mut self.ran, place, |e| e.at);
         hold(&mut self.measured, place, |e| e.at);
@@ -486,6 +500,7 @@ impl Work {
             && self.moments.held_from() == 0
             && self.filled.held_from() == 0
             && self.made_again.held_from() == 0
+            && self.query_outcomes.held_from() == 0
             && self.sessions.held_from() == 0
             && self.ran.held_from() == 0
             && self.measured.held_from() == 0

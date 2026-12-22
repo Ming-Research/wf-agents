@@ -228,6 +228,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
+            // What came of the answer to a `query`, which the records keep beside it.
+            let mut outcome = None;
             let answered = if call.name == QUERY {
                 // The query runs in a thread of its own, within its time limit; withdrawn, it is interrupted.
                 let asked = inner.clone();
@@ -236,9 +238,13 @@ impl<H: Host> ToolsTrait for Tools<H> {
                 let told = cancel.clone();
                 let mut running = tokio::task::spawn_blocking(move || asked.query.answer(&input, &told));
                 tokio::select! {
-                    // default: a query thread that fails to join is answered with the tool's own "unavailable" words,
-                    // which the agent reads.
-                    said = &mut running => Answer::Result(said.unwrap_or_else(|_| inner.query.unavailable())),
+                    said = &mut running => {
+                        // default: a query thread that fails to join is answered with the tool's own "unavailable" words,
+                        // which the agent reads and the records keep as failed.
+                        let said = said.unwrap_or_else(|_| inner.query.unavailable());
+                        outcome = Some(said.outcome);
+                        Answer::Result(said.text)
+                    }
                     () = stop.told() => {
                         cancel.tell();
                         Answer::Withdrawn
@@ -297,7 +303,10 @@ impl<H: Host> ToolsTrait for Tools<H> {
                 }
             };
             if let Some(reply) = inner.held.take(key) {
-                reply.done(result);
+                match outcome {
+                    Some(outcome) => reply.queried(result, outcome),
+                    None => reply.done(result),
+                }
             }
         });
     }
@@ -1642,6 +1651,58 @@ pub(crate) mod tests {
         said.recv().await.expect("the call is answered");
         assert_eq!(tools.inner.host.titles(), ["Work W1"]);
         assert_eq!(tools.inner.host.askings(), [Asking::Call(HaltId(2))]);
+    }
+
+    // The records keep what came of each `query`, which only the call of the tool knows: its answer is handed to the loop
+    // with it. Fails where a call of `query` hands back its words alone, or says a failed query answered, or keeps no
+    // table it read. A store on disk and two queries, well under a second.
+    #[tokio::test]
+    async fn a_call_of_query_hands_back_whether_it_failed_and_what_it_read_with_its_answer() {
+        let repo = Repo::new("true");
+        let _store = store::Store::open(repo.data.join(store::FILE)).unwrap();
+        let words = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/query.toml"
+        ));
+        let tool: Tool = toml::from_str(words).expect("the file of query reads");
+        let tools = Tools::new(
+            Fake::new("unused"),
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Arc::new(Mutex::new(())),
+            Querying::new(Limits::FIXED, Some(&tool), &repo.data, store::SCHEMA),
+            said(),
+        );
+        // Each query is a call of its own: a call already answered is not carried out again.
+        for (id, sql, failed, reads) in [
+            (HaltId(2), "SELECT number FROM items", false, r#"{"items":["number"]}"#),
+            (HaltId(3), "SELECT FROM", true, "{}"),
+        ] {
+            let mut call = run_tests_call();
+            call.call = id;
+            call.name = QUERY.to_string();
+            call.input = serde_json::json!({ "sql": sql }).to_string();
+            let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+            tools.call(call, CallReply::new(WORK, id, to));
+            let message = said.recv().await.expect("the call is answered");
+            let service::Message::Happened {
+                event: engine::Event::Queried { halt, outcome, .. },
+                ..
+            } = message
+            else {
+                panic!("{sql}: the call did not hand back an answer to a query");
+            };
+            assert_eq!(halt, id);
+            assert_eq!(
+                outcome,
+                work::QueryOutcome {
+                    failed,
+                    reads: reads.to_string()
+                },
+                "{sql}"
+            );
+        }
     }
 
     // The tests and the named checks the call says are red on main, the machine of the work's build it says, and the turns
