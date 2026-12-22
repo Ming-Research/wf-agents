@@ -2764,6 +2764,7 @@ mod tests {
                 "",
             )
             .replace("1 = \"claude-haiku-5-5\"\n", "")
+            .replace("1 = \"xhigh\"\n", "")
             .replace("1 = 500000\n", "");
         assert!(
             carry::Settings::read(&without_level, &crate::programs()).is_ok(),

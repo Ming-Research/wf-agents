@@ -439,10 +439,10 @@ describe("the Settings view's Levels section: a table for each agents' program",
     await settle();
     const [claude, codex] = programs(page);
     for (const row of programRows(claude)) {
-      expect(cells(row)).toHaveLength(4);
-      expect(cells(row)[2].textContent).toBe('—');
-      expect(cells(row)[2].hasAttribute('rowspan')).toBe(false);
-      expect(cells(row)[2].title).toBe('claude reports what each round costs, so no prices are set');
+      expect(cells(row)).toHaveLength(5);
+      expect(cells(row)[3].textContent).toBe('—');
+      expect(cells(row)[3].hasAttribute('rowspan')).toBe(false);
+      expect(cells(row)[3].title).toBe('claude reports what each round costs, so no prices are set');
     }
     const boxes = (n: number) => [...cells(programRows(codex)[n])[3].querySelectorAll('input')].map((i) => i.value);
     expect(boxes(0)).toEqual(['0.10', '0.01', '0.50']);
