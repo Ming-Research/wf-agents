@@ -26,6 +26,7 @@ pub fn raise() -> Result<(), String> {
 /// What the limit is raised to, or nothing where it is high enough or cannot be higher. No number is no limit.
 fn raised(has: &Rlimit) -> Option<u64> {
     let current = has.current?;
+    // default: with no most the system lets it have, it gets all it asks for.
     let to = has.maximum.map_or(WANTED, |most| most.min(WANTED));
     (to > current).then_some(to)
 }
