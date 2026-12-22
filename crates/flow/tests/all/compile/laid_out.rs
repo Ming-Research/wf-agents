@@ -254,12 +254,6 @@ fn each_fault_is_in_the_file_of_the_thing_it_is_about_flow_toml_first_then_the_c
         "watches = [\"plan\", \"ghost\"]",
     );
     let source = edit(source, FLOW_FILE, "calls = 40", "calls = 0");
-    let source = edit(
-        source,
-        "blocks/judging/opinions.toml",
-        "from = \"owner\"",
-        "from = \"owner\"\nnote = true\nvalues = [\"a\"]",
-    );
     let source = set(
         source,
         "cells/extra.toml",
@@ -270,13 +264,6 @@ fn each_fault_is_in_the_file_of_the_thing_it_is_about_flow_toml_first_then_the_c
         [
             at(FLOW_FILE, "limits.calls", LimitOutOfRange { value: 0 }),
             at("cells/judge.toml", "watches[1]", NoSuchBlock { block: "ghost".into() }),
-            at(
-                "blocks/judging/opinions.toml",
-                "note",
-                NoteIsAChoice {
-                    block: "opinions".into()
-                }
-            ),
             at("cells/extra.toml", "", NotInOrder { cell: "extra".into() }),
             at(
                 "tests/may_merge.toml",

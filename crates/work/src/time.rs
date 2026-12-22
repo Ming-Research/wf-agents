@@ -87,7 +87,7 @@ pub enum Stand {
     Holds,
     /// The work wants the turn and does not hold it. Its own pause does not end the stretch, for the work keeps its
     /// place and the time it has wanted it, and it is the stretch where the pause holds it that is `passed_over`: the
-    /// turn is not given to it then, though the walk may still make it wait for it (a note written to its cell).
+    /// turn is not given to it then, though the walk may still make it wait for it (the owner's words written to its cell).
     Wants {
         /// Since when the work has wanted the turn without a break, its own pause not breaking it.
         since: Time,

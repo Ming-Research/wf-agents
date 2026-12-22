@@ -981,6 +981,43 @@ impl Observations {
         Ok(Some(number))
     }
 
+    /// Each machine, workflow, job and step of which a fault said was handled, with when the latest of them was, in
+    /// milliseconds since 1970.
+    pub(crate) fn handled_machine_faults(db: &Connection) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {
+        let mut query = db.prepare(
+            "SELECT r.machine, r.workflow, r.job, r.step, r.observation, o.added_at FROM reported_machine_faults r
+             JOIN observations o ON o.number = r.observation ORDER BY r.machine, r.workflow, r.job, r.step",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok((
+                MachineFaultKey {
+                    machine: row.get(0)?,
+                    workflow: row.get(1)?,
+                    job: row.get(2)?,
+                    step: row.get(3)?,
+                },
+                row.get::<_, u64>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?;
+        let mut latest: BTreeMap<MachineFaultKey, i64> = BTreeMap::new();
+        for row in rows {
+            let (key, observation, added) = row?;
+            if !is_handled(db, observation)? {
+                continue;
+            }
+            // default: a handled observation was taken in or deleted by a change that has its time; the time it was
+            // added stands where it has none.
+            let at = handled_at(db, observation)?.unwrap_or(added);
+            let kept = latest.entry(key).or_insert(at);
+            *kept = (*kept).max(at);
+        }
+        Ok((latest.into_iter())
+            // default: a time before 1970 is none of the times the engine keeps; 0 leaves every failure counted.
+            .map(|(key, at)| (key, u64::try_from(at).unwrap_or(0)))
+            .collect())
+    }
+
     /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
     /// that observation's number.
     pub(crate) fn unhandled_machine_faults(db: &Connection) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {

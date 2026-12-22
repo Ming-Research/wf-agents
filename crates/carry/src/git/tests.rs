@@ -1922,3 +1922,20 @@ fn a_line_of_cat_file_that_is_not_an_id_a_type_and_a_size_is_refused_and_a_missi
         assert!(refused.contains(why), "{said:?}: {refused}");
     }
 }
+
+// A fork of an ended work runs in a checkout on no branch at the place of the work's worktree. A start of that work,
+// reopened while the fork runs or after a fork that left the checkout behind, takes the work on there. Under a second:
+// a repository on disk; no other test starts a work over such a checkout.
+#[tokio::test]
+async fn a_start_takes_up_the_checkout_a_fork_of_the_ended_work_stands_in() {
+    let repo = Repo::new("true");
+    let place = repo.place(WORK);
+    start(&repo.project, &place, "main", "main", ()).await.unwrap();
+    remove(&repo.project, &place).await.unwrap();
+    let dir = place.dir.to_string_lossy().to_string();
+    worktree_add(&repo.project.repo, &["--detach", &dir, &place.reference()])
+        .await
+        .unwrap();
+    start(&repo.project, &place, "main", "main", ()).await.unwrap();
+    assert_eq!(run(&place.dir, &["symbolic-ref", "HEAD"]), place.reference());
+}

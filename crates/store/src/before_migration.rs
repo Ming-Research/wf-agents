@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 use crate::Fault;
 
@@ -70,13 +70,13 @@ pub(crate) fn copy(db: &Connection, done: usize) -> Result<(), Fault> {
     let dir = dir(&database);
     std::fs::create_dir_all(&dir).map_err(|e| failed(&dir, &e))?;
     let mut tries = 0;
-    loop {
+    let to = loop {
         // default: with no copy kept yet the next number is 1; a database with no file takes no copy, as said in its
         // doc.
         let next = copies(&dir)?.last().and_then(|last| number(last)).map_or(1, |n| n + 1);
         let to = dir.join(format!("{BEFORE_MIGRATION}{next:06}-done{done}.sqlite"));
         let Err(refused) = db.execute("VACUUM INTO ?1", [to.to_string_lossy()]) else {
-            break;
+            break to;
         };
         // Another process that opens the same database may have migrated it meanwhile, and then no copy is needed; or
         // it took this name for its own copy, which SQLite does not write over, and the name after it is tried.
@@ -87,6 +87,15 @@ pub(crate) fn copy(db: &Connection, done: usize) -> Result<(), Fault> {
         if tries == TRIES || !to.exists() {
             return Err(refused.into());
         }
+    };
+    // Another process may have migrated the database between the count and the copy: the copy then holds what the name
+    // does not say, and is not one of before the migrations, so it is taken away and takes no place among those kept.
+    let kept = Connection::open_with_flags(&to, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let holds = crate::migrate::done_count(&kept)?;
+    drop(kept);
+    if holds != Some(done) {
+        std::fs::remove_file(&to).map_err(|e| failed(&to, &e))?;
+        return Ok(());
     }
     let all = copies(&dir)?;
     for old in &all[..all.len().saturating_sub(KEEP)] {

@@ -124,11 +124,11 @@ fn a_pause_written_in_a_batch_is_read_back_with_its_batch_and_one_by_hand_with_n
 }
 
 // The pause of everything an installation kept before the batches is read from the rows of the switch it was kept in,
-// every setting and lifting in order with who and when; the store turns it off once, by the engine, and keeps no other.
+// every setting and lifting in order with who and when.
 #[test]
-fn the_retired_pause_of_everything_is_given_back_in_order_with_who_and_when_and_is_turned_off_by_the_engine() {
+fn the_retired_pause_of_everything_is_given_back_in_order_with_who_and_when() {
     let db = Db::new();
-    let mut store = db.open();
+    let store = db.open();
     assert_eq!(store.retired_pauses(), Ok(Vec::new()), "none in a new store");
     let kept = [(true, "Owner", 0), (false, "Owner", 1000), (true, "Engine", 2000)];
     {
@@ -152,12 +152,8 @@ fn the_retired_pause_of_everything_is_given_back_in_order_with_who_and_when_and_
         pause(true, TurnedBy::Engine, 2000),
     ];
     assert_eq!(store.retired_pauses(), Ok(standing.clone()));
-    store.end_retired_pause(Time(START + 3000)).expect("it is turned off");
-    let mut turned_off = standing;
-    turned_off.push(pause(false, TurnedBy::Engine, 3000));
-    assert_eq!(store.retired_pauses(), Ok(turned_off.clone()));
     drop(store);
-    assert_eq!(db.open().retired_pauses(), Ok(turned_off));
+    assert_eq!(db.open().retired_pauses(), Ok(standing));
 }
 
 #[test]

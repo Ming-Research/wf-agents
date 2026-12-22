@@ -52,7 +52,7 @@ use engine::{
 };
 use flow::{Compiled, Has, Source, compile};
 
-/// A writer that reads a request, the outside's main and the opinions on what it wrote, which people write as a note
+/// A writer that reads a request, the outside's main and the opinions on what it wrote, which people write
 /// besides; a judge that writes opinions for it and a verdict, a choice; and a merge, the engine's own cell, that waits
 /// for the owner's word: a choice, `go`, that people write and a named test reads. Returns may be sent back twice, a
 /// run may make three calls, and a cell may go round three times.
@@ -85,7 +85,7 @@ fn judged_source() -> Source {
         ("blocks/request.toml", "from = \"owner\"\n"),
         ("blocks/main.toml", "from = \"main\"\n"),
         ("blocks/go.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
-        ("blocks/opinions.toml", "from = \"owner\"\nnote = true\n"),
+        ("blocks/opinions.toml", "from = \"owner\"\n"),
         ("blocks/text.toml", ""),
         ("blocks/verdict.toml", "values = [\"yes\", \"no\"]\nfrom = \"owner\"\n"),
         ("blocks/merged.toml", "shown = true\n"),

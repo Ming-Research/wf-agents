@@ -761,19 +761,8 @@ impl Work {
     /// of its run, or a call of a tool was made and has no result. Either may change what the work's branch and
     /// worktree hold at any moment.
     pub fn under_way(&self) -> bool {
-        let r = &self.records;
-        let mut open: BTreeMap<RunId, i64> = BTreeMap::new();
-        for round in &r.rounds {
-            *open.entry(round.run).or_default() += 1;
-        }
-        for returned in &r.returned {
-            *open.entry(returned.run).or_default() -= 1;
-        }
         let tool = |call: &HaltId| matches!(self.halts.get(call), Some(Halt::Asked(Ask::Tool { .. })));
-        open.values().any(|rounds| *rounds > 0)
-            || (r.halted.iter())
-                .filter(|c| tool(&c.halt))
-                .any(|c| !r.done.iter().any(|d| d.halt == c.halt))
+        self.records.any_round_unended() || (self.records.open_halts().iter()).any(|c| tool(&c.halt))
     }
 }
 

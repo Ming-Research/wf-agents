@@ -246,7 +246,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
         Event::Remarked { .. } => return Err(Refused::NoRemark(NoRemark::Ended)),
         // What a round of a run abandoned came to is dropped, as [`take`] drops it; what it took is kept.
         Event::Returned { run, spent, .. } | Event::Failed { run, spent, .. } => {
-            if began(work, run) == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             if open(work, run) {
@@ -310,8 +310,8 @@ pub fn pending_after(end: Option<End>, work: &Work) -> Vec<Effect> {
         let Some(started) = r.started_of(run) else {
             continue;
         };
-        let (number, ended) = r.rounds_of(run);
-        let under_way = number > ended;
+        let (number, _) = r.rounds_of(run);
+        let under_way = r.run_unended(run);
         if r.run_open(run)
             && under_way
             && let Some(given) = work.given.get(&(run, number))
@@ -533,7 +533,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             }
         }
         Event::WroteForRound { run, block, content } => {
-            if began(work, run) == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             // What the block says already is not written again: the round is told of the version that says it.
@@ -640,7 +640,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             );
         }
         Event::Returned { run, came, spent } => {
-            if began(work, run) == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             // What the carrier read of the branch is of the blocks a source outside the work writes, none a choice.
@@ -712,13 +712,13 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             stopped_after_ms,
             spent,
         } => {
-            if began(work, run) == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             // The round has ended, failed, and what it took is kept. Of a run that goes on, the failure is kept as
             // what came of the round, and where its kind calls for it the work is paused with its reason in the same
             // moment, so that the round is not given again before the owner has seen it, and nothing begins but what
-            // answers a note. Of a run that was abandoned it is dropped, as what came back is.
+            // answers the owner. Of a run that was abandoned it is dropped, as what came back is.
             let kept = open(work, run);
             let at = work.tick();
             work.records.push_returned(Returned {
@@ -1137,7 +1137,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         }
         Event::Ran { run, attempt, on } => {
             let number = began(work, run);
-            if number == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             let at = work.tick();
@@ -1151,7 +1151,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         }
         Event::Filled { run, attempt, fills } => {
             let number = began(work, run);
-            if number == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             let at = work.tick();
@@ -1165,7 +1165,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         }
         Event::Measured { run, attempt, measures } => {
             let number = began(work, run);
-            if number == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             let at = work.tick();
@@ -1181,7 +1181,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             match &of {
                 Left::Try { run, round, .. } | Left::Act { run, round } => {
                     let number = began(work, *run);
-                    if number == rounds_ended(work, *run) || number != *round {
+                    if !work.records.run_unended(*run) || number != *round {
                         return Err(Refused::NoRoundUnderWay(*run));
                     }
                 }
@@ -1209,7 +1209,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
         }
         Event::SaidSession { run, attempt, id } => {
             let number = began(work, run);
-            if number == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             let at = work.tick();
@@ -1226,7 +1226,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             if round == 0 || round != began(work, run) {
                 return Err(Refused::NoSuchRound { run, round });
             }
-            if round == rounds_ended(work, run) {
+            if !work.records.run_unended(run) {
                 return Err(Refused::NoRoundUnderWay(run));
             }
             // Said again for the same round, it is kept once: what was kept for it was kept since the round began.
@@ -1511,7 +1511,7 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
             }
             Decision::Abandon { run, .. } => {
                 // What the run had under way is stopped, and what it rested at is withdrawn.
-                if began(work, run) > rounds_ended(work, run) {
+                if work.records.run_unended(run) {
                     effects.push(Effect::Stop { run });
                 }
                 effects.extend(open_halts(work, run).into_iter().map(|halt| Effect::Withdraw { halt }));

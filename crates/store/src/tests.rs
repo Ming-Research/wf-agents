@@ -719,3 +719,25 @@ fn what_came_of_each_batch_reads_back_by_its_call_whether_made_and_its_adds_in_o
         );
     }
 }
+
+// The copy taken before a migration is named for the migrations done to what it holds. A second process that read the
+// count before another migrated the database keeps no copy under the old count, which would push a true old copy out of
+// those kept. No other test migrates a database between the read of the count and the copy.
+#[test]
+fn a_copy_taken_after_another_process_migrated_is_not_named_for_the_count_read_before() {
+    let directory = tempfile::tempdir().expect("a directory for the database");
+    let path = directory.path().join("store.sqlite");
+    let known = crate::migrate::known();
+    let first = Connection::open(&path).expect("the first process opens");
+    // Waiting for the disk after each statement of the schema would be most of the test's time.
+    first.execute_batch("PRAGMA synchronous = OFF").expect("set");
+    crate::migrate::bring(&first, &known, None).expect("the database");
+    let done = crate::migrate::done_count(&first)
+        .expect("the record is read")
+        .expect("migrations were done");
+    // The count the first process read before the second did the last migration.
+    crate::before_migration::copy(&first, done - 1).expect("the first process goes on");
+    let dir = crate::before_migration::dir(&path);
+    let copies = crate::before_migration::copies(&dir).expect("the copies are listed");
+    assert_eq!(copies, Vec::<std::path::PathBuf>::new());
+}

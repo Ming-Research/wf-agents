@@ -1,5 +1,5 @@
 //! The flow as the deciding code reads it: the cells in their order, the blocks that run each and those it writes, the
-//! named tests their conditions and preconditions are, and which blocks are notes or the owner turning to a cell.
+//! named tests their conditions and preconditions are, and which blocks are the owner turning to a cell.
 //!
 //! Only what decides the next step is here. What a cell is given, what it hands in and how it is run belong to the
 //! parts of the engine that act.
@@ -77,8 +77,6 @@ pub struct Flow {
 pub struct Outsiders {
     /// People write it.
     pub people: bool,
-    /// What people write in it is a note: their words to the cells that read it, which a paused work still answers.
-    pub note: bool,
     /// The source outside the work that writes it, where one does.
     pub outside: Option<String>,
     /// What that source writes of it changes only as the owner acts, as the standing of the questions changes only as the
@@ -92,7 +90,7 @@ pub struct Outsiders {
     /// A new version of it is put into a round under way of a cell it runs, where the round holds every version before
     /// it (design document `data-and-context`, 45).
     pub put_in: bool,
-    /// It is the owner's words to a cell, which a work held back answers as it answers a note, while it holds an answer
+    /// It is the owner's words to a cell, which a work held back answers, while it holds an answer
     /// back until it runs again (decision a-held-back-work-holds-an-answer-and-answers-messages).
     pub words: bool,
     /// It is a dialogue its source adds to: a cell's words or its questions. A version of it, a cell's as much as its
@@ -103,8 +101,8 @@ pub struct Outsiders {
     /// as a check and a merge are for the works the list of a lot names.
     pub stops_acts: bool,
     /// While its latest value is not the value it counts as before anyone writes it (its default), the work begins no
-    /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but for a
-    /// note a person made or the owner's words to a cell that has run: as the item's hold and the running scope hold
+    /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but for the
+    /// owner's words to a cell that has run: as the item's hold and the running scope hold
     /// a work back ([`Decision::Stopped`](crate::Decision::Stopped)).
     pub holds_rounds: bool,
 }
@@ -294,11 +292,6 @@ impl Flow {
     /// The value the block counts as before anyone has written it; none where it has no default.
     pub fn default_of(&self, block: &BlockId) -> Option<&str> {
         self.defaults.get(block).map(String::as_str)
-    }
-
-    /// Whether the block is a note: what people write in it are their words to the cells that read it.
-    pub fn is_note(&self, block: &BlockId) -> bool {
-        self.outsiders.get(block).is_some_and(|o| o.note)
     }
 
     /// Whether a new version of the block is the owner turning to the cells it runs ([`Outsiders::interrupts`]).

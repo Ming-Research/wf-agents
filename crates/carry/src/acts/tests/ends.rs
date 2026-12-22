@@ -576,6 +576,39 @@ async fn the_checks_round_is_told_of_the_head_of_main_it_is_made_against() {
     assert_eq!(said, [(RunId(4), "main".to_string(), format!("Main is at {main}."))]);
 }
 
+// The look at whether the work merges, and the one at whether its commit lands, tell their round of the head of main they
+// judged against, as the check does: a round that says nothing of it may name an older main than the one it used.
+#[tokio::test]
+async fn the_rounds_of_the_looks_are_told_of_the_head_of_main_they_judge_against() {
+    // Both looks read one repository, which neither changes: making it is most of the time.
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let main = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
+    let acts = acts(&repo, Fake::new(&main));
+    for act in ["mergeable", "landable"] {
+        let mut kept = Work::default();
+        passed_check(&mut kept, &head, &main);
+        let mut round = checking(item("Greet the user"), kept);
+        round.cell.act = Some(act.to_string());
+        let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let teller = RoundReply::new(WORK, RunId(4), to).teller();
+        let looked = acts.inner.act(&round, &teller, &mut Stop::never()).await;
+        assert!(matches!(looked, Ok(Done::HandsIn(..))), "{act}: {:?}", looked.err());
+        let mut said = Vec::new();
+        while let Ok(message) = told.try_recv() {
+            if let service::Message::Happened {
+                event: engine::Event::WroteForRound { block, content, .. },
+                ..
+            } = message
+            {
+                said.push((block.to_string(), content));
+            }
+        }
+        assert_eq!(said, [("main".to_string(), format!("Main is at {main}."))], "{act}");
+    }
+}
+
 // The check dates the commit it makes to be landed by when its run began, which the work's records say: where they hold
 // no time for the run's first round, the round fails saying so, and the host is asked nothing. Fails where the check
 // dates the commit by another time, which a round tried again would not make again.

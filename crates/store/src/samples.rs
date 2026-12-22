@@ -95,7 +95,7 @@ pub(crate) fn keep(db: &Connection, sample: &Sample) -> Result<(), Fault> {
     for route in &sample.routes {
         execute(
             db,
-            "INSERT OR IGNORE INTO request_routes (method, route) VALUES (?1, ?2)",
+            "INSERT INTO request_routes (method, route) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
             params![route.method, route.route],
         )?;
         let id: u64 = cached(db, "SELECT id FROM request_routes WHERE method = ?1 AND route = ?2")?
@@ -118,7 +118,7 @@ pub(crate) fn keep(db: &Connection, sample: &Sample) -> Result<(), Fault> {
     for kind in &sample.kinds {
         execute(
             db,
-            "INSERT OR IGNORE INTO loop_kinds (kind) VALUES (?1)",
+            "INSERT INTO loop_kinds (kind) VALUES (?1) ON CONFLICT DO NOTHING",
             params![kind.kind],
         )?;
         let id: u64 =

@@ -18,7 +18,7 @@
 //! and one that finds as a round ends that its work is to wait for the owner, as when it has spent more than it may,
 //! says so with the end: the engine handles the failure as its kind says, and pauses the work with the reason where
 //! that is the handling, which is in its records and on the page. Nothing of it is held here: after a restart a work so
-//! paused is handed out nothing but the rounds of a run that answers a note, and the round that failed is not handed
+//! paused is handed out nothing but the rounds of a run that answers the owner, and the round that failed is not handed
 //! out again until the owner lets the work on.
 //!
 //! The loop is also what tells the time to what waits for it. A wait of a run before a round that failed in passing is
@@ -75,6 +75,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use decide::{BlockId, CellId, HaltId, Outsider, RunId, Seq};
+use driver::batch::{BatchAct, Changing, MergedSaid};
 use driver::history::{FORK_LATER_LIMIT, LaterRounds, LaterRoundsPage};
 use driver::{Asked, CandidateReading, Driver, Failed, Found, Lacks, Launch, NewItem, Source, Todo, Wake};
 use engine::{Effect, Event};
@@ -176,6 +177,9 @@ pub struct Service {
     /// The batches of the tool `act`, by work and call, whose pull requests this process is closing: each is closed
     /// once in a process. One begun before a stop is in none, and is begun again.
     closing: BTreeSet<(WorkNumber, HaltId)>,
+    /// The calls of the tool `act` whose batch ends items as merged outside the engine, by work and call, while the
+    /// project's host is asked about their pull requests.
+    merged_asked: BTreeMap<(WorkNumber, HaltId), MergedAsked>,
     /// Works with a call that can still ask for a measurement turn.
     measurements: BTreeMap<WorkNumber, MeasurementProgress>,
     measurement_publication: Arc<Mutex<()>>,
@@ -356,6 +360,7 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
         Message::Due { .. } => ("Due", ""),
         Message::HostRead { .. } => ("HostRead", ""),
         Message::PullsClosed { .. } => ("PullsClosed", ""),
+        Message::PullsAsked { .. } => ("PullsAsked", ""),
         Message::Tick { .. } => ("Tick", ""),
         Message::UsageExpired { .. } => ("UsageExpired", ""),
         Message::UsageObserved { .. } => ("UsageObserved", ""),
@@ -695,6 +700,12 @@ pub enum Message {
         call: HaltId,
         said: Vec<PullClosedSaid>,
     },
+    /// The host of the project of a batch of the tool `act` that ends items as merged outside the engine said of each
+    /// pull request whether it is merged: the loop takes the call's todo up again and makes the batch.
+    PullsAsked {
+        todo: Todo,
+        said: MergedSaid,
+    },
     /// The time the driver asked to be told has come; where it asked for a check of the outside of the agents' rounds,
     /// the check heard this, under the account of this name, the one in use as it was taken, and where it asked for a
     /// look at the network to the acts' host, the look found it reached or not.
@@ -979,6 +990,57 @@ pub enum PullNot {
     Unasked { why: String, after: Option<u64> },
 }
 
+/// A batch of the tool `act` that waits for the host to say whether its pull requests are merged.
+#[derive(Default)]
+struct MergedAsked {
+    /// What the host said; none until it has.
+    said: Option<MergedSaid>,
+    /// The work's other calls handed out meanwhile, which are carried out after the batch, so that their reads see what
+    /// it made.
+    behind: Vec<Todo>,
+}
+
+/// Asks the host of each pull request's project, all at once, whether it is merged into the project's main, and gives
+/// each that is not taken as merged by the key it came with, and why. One of no project is not asked about.
+async fn unmerged<K: Send + 'static>(
+    carriers: &Arc<Carriers>,
+    now: Time,
+    pulls: Vec<(K, Option<String>, u64)>,
+) -> Vec<(K, PullNot)> {
+    let mut refused = Vec::new();
+    let mut asked = Vec::new();
+    for (key, project, pull) in pulls {
+        match project {
+            None => refused.push((key, PullNot::NoProject)),
+            Some(project) => {
+                let carriers = carriers.clone();
+                asked.push((
+                    key,
+                    tokio::spawn(async move { carriers.pull_merged(&project, pull).await }),
+                ));
+            }
+        }
+    }
+    for (key, said) in asked {
+        let said = said.await.unwrap_or_else(|e| {
+            Err(PullUnasked {
+                why: format!("it could not be asked: {e}"),
+                hindrance: None,
+            })
+        });
+        let why = match said {
+            Ok(PullMerged::Merged) => continue,
+            Ok(PullMerged::NotMerged(why)) => PullNot::NotMerged(why),
+            Err(PullUnasked { why, hindrance }) => PullNot::Unasked {
+                why,
+                after: ask_again_in(hindrance, now),
+            },
+        };
+        refused.push((key, why));
+    }
+    refused
+}
+
 /// How long to wait before asking a host again, in seconds, where it could only not answer for now: as it said, which is
 /// in this many seconds or at a time of the clock, and a minute where it did not say; at least a second. None where no
 /// wait mends the failure.
@@ -1173,6 +1235,7 @@ impl Service {
             main_looked: false,
             forking: Arc::default(),
             closing: BTreeSet::new(),
+            merged_asked: BTreeMap::new(),
             measurements: BTreeMap::new(),
             measurement_publication: Arc::default(),
         };
@@ -1658,6 +1721,23 @@ impl Service {
                         work,
                         Event::tool_result(call, result, closing.progress.clone(), false),
                     )?;
+                    self.hand(now, todos)?;
+                }
+            }
+            Message::PullsAsked { todo, said } => {
+                if let Effect::Halt { halt, .. } = &todo.effect {
+                    let key = (todo.work, *halt);
+                    // default: an entry is made as the host is asked, and only this answer takes it away.
+                    let asked = self.merged_asked.entry(key).or_default();
+                    asked.said = Some(said);
+                    let behind = std::mem::take(&mut asked.behind);
+                    let now = self.now()?;
+                    let made = self.act_call(now, &todo)?;
+                    // Nothing is left of the answer where the call was answered or withdrawn meanwhile.
+                    self.merged_asked.remove(&key);
+                    // default: a call the batch is not made for has nothing to hand on.
+                    let mut todos = made.unwrap_or_default();
+                    todos.extend(behind);
                     self.hand(now, todos)?;
                 }
             }
@@ -2355,7 +2435,7 @@ impl Service {
                 }
             }
         }
-        self.finish_held_trial_ends()?;
+        self.finish_held()?;
         self.set_wake();
         self.note_looped(&before)?;
         self.tell(
@@ -2797,6 +2877,9 @@ impl Service {
         let mut queue = VecDeque::from(batches);
         queue.extend(others);
         while let Some(todo) = queue.pop_front() {
+            let Some(todo) = self.behind_batch(todo) else {
+                continue;
+            };
             if let Some(todos) = self.conversation_call(now, &todo)? {
                 queue.extend(todos);
                 continue;
@@ -2922,7 +3005,7 @@ impl Service {
         event: Event,
         kept: oneshot::Sender<bool>,
     ) -> Result<Vec<Todo>, Fault> {
-        if self.held_events.contains_key(&work) && self.trial_end_waits_for_resume(work) {
+        if self.held_events.contains_key(&work) && self.waits_for_resume(work) {
             let events = self.held_events.get_mut(&work).expect("the work holds events");
             events.push(HeldEvent::TrialEnd { event, kept });
             return Ok(Vec::new());
@@ -2949,7 +3032,7 @@ impl Service {
                 let _ = kept.send(true);
                 return self.carried(now, work, &from, event, given);
             }
-            let wait = self.trial_end_waits_for_resume(work);
+            let wait = self.waits_for_resume(work);
             if !wait && !retried && matches!(given, Err(Failed::Unsaved(_))) {
                 // The driver reloaded the work after this failure. A stopped target gets one more attempt on it.
                 retried = true;
@@ -2969,41 +3052,38 @@ impl Service {
         }
     }
 
-    fn trial_end_waits_for_resume(&self, work: WorkNumber) -> bool {
+    /// Whether what is held for the work waits for it to be let on: an ended work, and one that is stopping, is let on by
+    /// nothing.
+    fn waits_for_resume(&self, work: WorkNumber) -> bool {
         self.driver.work(work).is_some_and(|held| {
             !matches!(held.decision(), decide::Decision::Ended(_)) && decide::stopping(&held.work.records).is_none()
         })
     }
 
-    /// A target can stop after its end was held. Give its fork ends again without waiting for a resume.
-    fn finish_held_trial_ends(&mut self) -> Result<(), Fault> {
-        let works: Vec<_> = self
-            .held_events
-            .iter()
-            .filter_map(|(work, events)| {
-                (events.iter().any(|event| matches!(event, HeldEvent::TrialEnd { .. }))
-                    && !self.trial_end_waits_for_resume(*work))
-                .then_some(*work)
-            })
+    /// Finishes with what is held for a work that nothing lets on, as when it was cancelled. What it lacked is dropped,
+    /// for nothing of it is to be done, and so is the end of a halt that has its result, as a wait withdrawn with the
+    /// work has. The rest of what the store did not take of it is given once more, so that a round that ended is not left
+    /// under way for ever; what the store does not take again is dropped, as the pause or the observation of it says.
+    fn finish_held(&mut self) -> Result<(), Fault> {
+        let works: BTreeSet<WorkNumber> = (self.held_back.keys().chain(self.held_events.keys()))
+            .copied()
+            .filter(|work| !self.waits_for_resume(*work))
             .collect();
         for work in works {
-            let Some(events) = self.held_events.get_mut(&work) else {
-                continue;
-            };
-            let ends: Vec<_> = events
-                .extract_if(.., |event| matches!(event, HeldEvent::TrialEnd { .. }))
-                .collect();
-            if events.is_empty() {
+            // default: a work with only what it lacked held has no event to give.
+            for event in self.held_events.remove(&work).unwrap_or_default() {
+                // Given again, it would be refused, and the refusal said as an observation.
+                if let HeldEvent::Happened(Event::Done { halt, .. }) = &event
+                    && (self.driver.work(work)).is_some_and(|kept| kept.work.records.done_at(*halt).is_some())
+                {
+                    continue;
+                }
+                let now = self.now()?;
+                let todos = self.give_one(now, work, event)?;
+                self.hand(now, todos)?;
                 self.held_events.remove(&work);
             }
-            for end in ends {
-                let HeldEvent::TrialEnd { event, kept } = end else {
-                    unreachable!("only isolated fork ends were taken");
-                };
-                let now = self.now()?;
-                let todos = self.give_trial_end(now, work, event, kept)?;
-                self.hand(now, todos)?;
-            }
+            self.held_back.remove(&work);
         }
         Ok(())
     }
@@ -3106,16 +3186,19 @@ impl Service {
                 held.push(event);
                 continue;
             }
-            let todos = match event {
-                HeldEvent::Happened(event) => self.give_event(now, work, event)?,
-                HeldEvent::TrialEnd { event, kept } => self.give_trial_end(now, work, event, kept)?,
-                HeldEvent::TrialResult { call, target, result } => {
-                    self.give_trial_result(now, work, call, target, result)?
-                }
-            };
+            let todos = self.give_one(now, work, event)?;
             self.hand(now, todos)?;
         }
         Ok(())
+    }
+
+    /// Gives again one thing held for a work.
+    fn give_one(&mut self, now: Time, work: WorkNumber, event: HeldEvent) -> Result<Vec<Todo>, Fault> {
+        match event {
+            HeldEvent::Happened(event) => self.give_event(now, work, event),
+            HeldEvent::TrialEnd { event, kept } => self.give_trial_end(now, work, event, kept),
+            HeldEvent::TrialResult { call, target, result } => self.give_trial_result(now, work, call, target, result),
+        }
     }
 
     /// What the driver gave for what a carrier gave of a work, or for what the loop answered itself, which was this
@@ -3262,7 +3345,7 @@ impl Service {
             }
             Effect::Stop { run } => {
                 let started = (records.started.iter().find(|s| s.run == *run)).ok_or(Missing::Run(*run))?;
-                let number = records.rounds.iter().filter(|r| r.run == *run).count();
+                let number = records.rounds_of(*run).0;
                 let given = (kept.work.given.get(&(*run, number))).ok_or(Missing::Given(*run))?;
                 let (round, kind) = round(*run, &started.cell, number, given.clone())?;
                 let reply = RoundReply::new(work, *run, self.to.clone());
@@ -3270,7 +3353,7 @@ impl Service {
             }
             Effect::Tell { run, telling } => {
                 let started = (records.started.iter().find(|s| s.run == *run)).ok_or(Missing::Run(*run))?;
-                let number = records.rounds.iter().filter(|r| r.run == *run).count();
+                let number = records.rounds_of(*run).0;
                 let given = (kept.work.given.get(&(*run, number))).ok_or(Missing::Given(*run))?;
                 let (round, kind) = round(*run, &started.cell, number, given.clone())?;
                 let mut telling = (**telling).clone();
@@ -3902,8 +3985,31 @@ impl Service {
             Ok(read) => read,
             Err(result) => return refuse(self, result).map(Some),
         };
+        // An item ends as merged outside the engine only by a pull request the project's host says is merged into its
+        // main, which is asked off the loop: nothing is kept before it has said, and a call handed out again after a
+        // stop is asked about again. A batch of a work of no project is refused whole, and asks nothing.
+        let pulls: BTreeSet<u64> = (read.acts.iter())
+            .filter_map(|act| match act {
+                BatchAct::Change {
+                    change: Changing::MergedOutside(pull),
+                    ..
+                } if *pull != 0 => Some(*pull),
+                _ => None,
+            })
+            .collect();
+        let said = match (pulls.is_empty(), kept.item.project.clone()) {
+            (false, Some(project)) => match self.merged_asked.get(&(work, call)).map(|asked| &asked.said) {
+                Some(None) => return Ok(Some(Vec::new())),
+                Some(Some(said)) => said.clone(),
+                None => {
+                    self.ask_merged(now, todo, project, pulls);
+                    return Ok(Some(Vec::new()));
+                }
+            },
+            _ => MergedSaid::new(),
+        };
         let (why, acts) = (std::mem::take(&mut read.why), std::mem::take(&mut read.acts));
-        let batch = self.driver.act_batch(now, (work, call), &why, acts, |batched| {
+        let batch = self.driver.act_batch(now, (work, call), &why, acts, &said, |batched| {
             act_tool::result(&acting, &read, batched)
         });
         match batch {
@@ -3953,6 +4059,60 @@ impl Service {
                 self.carried(now, work, &from, event, Err(failed)).map(Some)
             }
         }
+    }
+
+    /// The todo, unless it is a call of a work whose batch waits for the host, which is kept to be carried out after the
+    /// batch. A call withdrawn meanwhile is kept no more.
+    fn behind_batch(&mut self, todo: Todo) -> Option<Todo> {
+        let waiting =
+            (self.merged_asked.iter_mut()).find(|((work, _), asked)| *work == todo.work && asked.said.is_none());
+        let Some((&(_, batch), asked)) = waiting else {
+            return Some(todo);
+        };
+        match &todo.effect {
+            Effect::Halt {
+                halt,
+                what: Halt::Asked(_),
+                ..
+            } if *halt != batch => {
+                if !asked.behind.contains(&todo) {
+                    asked.behind.push(todo);
+                }
+                None
+            }
+            Effect::Withdraw { halt } => {
+                asked
+                    .behind
+                    .retain(|kept| !matches!(&kept.effect, Effect::Halt { halt: of, .. } if of == halt));
+                Some(todo)
+            }
+            _ => Some(todo),
+        }
+    }
+
+    /// Asks the host of the project, in a task of its own, whether each of these pull requests is merged into its main,
+    /// for the batch of the call `todo` gives; the task says what the host said to the loop ([`Message::PullsAsked`]).
+    fn ask_merged(&mut self, now: Time, todo: &Todo, project: String, pulls: BTreeSet<u64>) {
+        let Effect::Halt { halt, .. } = &todo.effect else {
+            return;
+        };
+        self.merged_asked.insert((todo.work, *halt), MergedAsked::default());
+        let (carriers, to, todo) = (self.carriers.clone(), self.to.clone(), todo.clone());
+        tokio::spawn(async move {
+            let asked = (pulls.iter())
+                .map(|&pull| (pull, Some(project.clone()), pull))
+                .collect();
+            let refused = unmerged(&carriers, now, asked).await;
+            let mut said: MergedSaid = pulls.into_iter().map(|pull| (pull, Ok(()))).collect();
+            said.extend(
+                refused
+                    .into_iter()
+                    .map(|(pull, why)| (pull, Err(words::pull_why(&why)))),
+            );
+            // default: the send fails only where the loop has ended, and the call is handed out again when the process
+            // starts again.
+            let _ = to.send(Message::PullsAsked { todo, said });
+        });
     }
 
     /// Asks the host of each batch of the tool `act` that waits for its pull requests to be closed, and that this
@@ -4646,44 +4806,13 @@ impl Handle {
                 )
             })
             .await?;
-        let mut asked = Vec::new();
-        let mut refused = Vec::new();
-        for ((at, item, pull), project) in named.into_iter().zip(projects) {
-            match project {
-                // default: an item that is not there is refused by the loop, in its own words.
-                None => {}
-                Some(None) => refused.push(PullNotMerged {
-                    at,
-                    item,
-                    pull,
-                    why: PullNot::NoProject,
-                }),
-                Some(Some(project)) => {
-                    let carriers = self.carriers.clone();
-                    asked.push((
-                        (at, item, pull),
-                        tokio::spawn(async move { carriers.pull_merged(&project, pull).await }),
-                    ));
-                }
-            }
-        }
-        for ((at, item, pull), said) in asked {
-            let said = said.await.unwrap_or_else(|e| {
-                Err(PullUnasked {
-                    why: format!("it could not be asked: {e}"),
-                    hindrance: None,
-                })
-            });
-            let why = match said {
-                Ok(PullMerged::Merged) => continue,
-                Ok(PullMerged::NotMerged(why)) => PullNot::NotMerged(why),
-                Err(PullUnasked { why, hindrance }) => PullNot::Unasked {
-                    why,
-                    after: ask_again_in(hindrance, now),
-                },
-            };
-            refused.push(PullNotMerged { at, item, pull, why });
-        }
+        // default: an item that is not there is refused by the loop, in its own words.
+        let asked = (named.into_iter().zip(projects))
+            .filter_map(|((at, item, pull), project)| project.map(|project| ((at, item, pull), project, pull)))
+            .collect();
+        let mut refused: Vec<PullNotMerged> = (unmerged(&self.carriers, now, asked).await.into_iter())
+            .map(|((at, item, pull), why)| PullNotMerged { at, item, pull, why })
+            .collect();
         if refused.is_empty() {
             return Ok(());
         }
@@ -4842,7 +4971,7 @@ impl Handle {
                 let started = records.started.iter().find(|s| s.run == run);
                 let kind = started.and_then(|s| kind_of(&kept, &s.cell));
                 // A round has ended once its run has come back from as many rounds.
-                let ended = records.returned.iter().filter(|r| r.run == run).count() >= round;
+                let ended = records.rounds_of(run).1 >= round;
                 Some(Some((kind, ended)))
             })
             .await?;
@@ -6642,6 +6771,61 @@ mod tests {
         assert_eq!(going.pause().map(|(by, _)| by), Some(Pauser::Engine));
         assert_eq!(going.service.held_back.get(&going.work), Some(&vec![todo]));
         assert!(going.service.driver().fault().is_none());
+    }
+
+    // What was kept of a paused work, to be given once it is let on, goes as the work is cancelled: nothing lets an
+    // ended work on. No other test cancels a work that holds something back.
+    #[tokio::test(start_paused = true)]
+    async fn a_work_cancelled_while_paused_keeps_nothing_to_be_given() {
+        let mut going = Going::new();
+        let todo = going.stray();
+        going.hands(todo).expect("the loop goes on");
+        assert!(!going.service.held_back.is_empty());
+        going.acts(Act::Cancel { why: None });
+        assert!(going.service.held_back.is_empty(), "{:?}", going.service.held_back);
+    }
+
+    // A round that ended as the store did not take it is held for the work; a cancel lets nothing on, so the loop gives
+    // it once more, and the cancelled work ends.
+    #[tokio::test(start_paused = true)]
+    async fn a_work_cancelled_while_holding_an_unsaved_round_end_takes_it_and_ends() {
+        let mut going = Going::new();
+        let run = going
+            .service
+            .driver()
+            .work(going.work)
+            .expect("the work")
+            .work
+            .records
+            .started[0]
+            .run;
+        let event = Event::Failed {
+            run,
+            why: "it failed".to_string(),
+            failure: decide::run::Failure::Passing,
+            resets: None,
+            hindrance: None,
+            spent: work::Spent::NOTHING,
+            stopped_after_ms: None,
+        };
+        // What the loop does where the store did not take what a carrier gave.
+        let fault = store::Fault::Diverged {
+            table: "moments",
+            entry: store::Entry::At(decide::Seq(1)),
+            how: store::Divergence::Changed,
+        };
+        let now = going.service.now().expect("the time");
+        let todos = (going.service.unsaved(now, going.work, &fault, Some(event))).expect("the work is paused");
+        going.service.hand(now, todos).expect("the loop goes on");
+        assert!(!going.service.held_events.is_empty(), "the round end is held");
+        going.acts(Act::Cancel { why: None });
+        assert!(going.service.held_events.is_empty());
+        let kept = going.service.driver().work(going.work).expect("the work");
+        assert!(
+            matches!(kept.decision(), decide::Decision::Ended(_)),
+            "{:?}",
+            kept.decision()
+        );
     }
 
     // The driver gave something to be done for a work it does not hold: it and the loop do not agree on the works, and

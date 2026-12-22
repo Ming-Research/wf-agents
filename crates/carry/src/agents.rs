@@ -3499,9 +3499,15 @@ pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, Str
 }
 
 /// Takes away the checkout at the place a fork of the work ran in, holding the repository, saying where it cannot; one
-/// already gone is passed.
+/// already gone is passed, and one a start of the reopened work has since checked the work's branch out in is the
+/// work's worktree, and stays. The repository is held so that no start attaches it between the look and the removal.
 async fn removed(project: &Project, repository: &tokio::sync::Mutex<()>, place: &git::Place, work: WorkNumber) {
     let _held = repository.lock().await;
+    let attached = git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await;
+    // default: a checkout that cannot be asked, as one that is gone, is not on a branch.
+    if attached.is_ok_and(|said| said.ok) {
+        return;
+    }
     if let Err(why) = git::remove(project, place).await {
         engine_log::say!("The checkout {work} was forked in could not be taken away: {why}");
     }
@@ -7310,6 +7316,20 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 })
             );
         }
+    }
+
+    // The fork's cleanup after a start of the reopened work took its checkout up: the checkout is the work's worktree now,
+    // and stays. Under a second: a repository on disk; no other test cleans up after such a start.
+    #[tokio::test]
+    async fn a_fork_leaves_the_checkout_a_start_has_attached_to_the_works_branch() {
+        use crate::git::tests::{Repo, run};
+        let repo = Repo::new("true");
+        let work = WorkNumber(1);
+        let place = repo.place(work);
+        let started = git::start(&repo.project, &place, "main", "main", ()).await;
+        started.expect("the work starts");
+        removed(&repo.project, &tokio::sync::Mutex::new(()), &place, work).await;
+        assert_eq!(run(&place.dir, &["symbolic-ref", "HEAD"]), place.reference());
     }
 
     #[tokio::test]

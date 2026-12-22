@@ -2148,3 +2148,46 @@ fn a_select_sqlite_answers_on_the_store_is_not_refused_for_the_copy_of_the_table
     }
     assert!(refused.is_empty(), "{}", refused.join("\n"));
 }
+
+/// The comments of the schema that hide what they are of by words that are not the marker: they contain the words that
+/// hide ([`HIDDEN`]) without saying them as a sentence of their own, `Hidden from agents` at the start of the comment or
+/// after a full stop, with a full stop or a colon after it.
+fn hidden_by_chance(schema: &str) -> Vec<String> {
+    let marks = |comment: &str| {
+        let lower = comment.to_lowercase();
+        lower.match_indices(HIDDEN).all(|(at, words)| {
+            let exact = comment.get(at..at + words.len()) == Some("Hidden from agents");
+            let starts = at == 0 || comment[..at].ends_with(". ");
+            let ends = comment[at + words.len()..].starts_with(['.', ':']);
+            exact && starts && ends
+        })
+    };
+    let mut found = Vec::new();
+    for table in tables(schema) {
+        if !marks(&table.comment) {
+            found.push(table.name.clone());
+        }
+        found.extend(
+            (table.columns.iter())
+                .filter(|column| !marks(&column.comment))
+                .map(|column| format!("{}.{}", table.name, column.name)),
+        );
+    }
+    found
+}
+
+// Any comment that holds the words that hide, in any case, keeps its table or column from the agents, so that a plain
+// sentence that happens to use them, or one split over two lines, hides what nobody meant to. Every such comment of the
+// real schema says them as the marker sentence; `hides` stays as it is, so that nothing now hidden is shown. Fails where
+// a comment uses the words in passing.
+#[test]
+fn every_comment_of_the_schema_that_hides_says_so_as_a_sentence_of_its_own() {
+    assert_eq!(hidden_by_chance(store::SCHEMA), Vec::<String>::new());
+    for plain in [
+        "-- A note about what is hidden from agents and why.\nCREATE TABLE t (\n    a TEXT\n);\n",
+        "-- Kept apart, hidden from\n-- agents.\nCREATE TABLE t (\n    a TEXT\n);\n",
+        "CREATE TABLE t (\n    a TEXT -- Hidden from agents too\n);\n",
+    ] {
+        assert_eq!(hidden_by_chance(plain).len(), 1, "{plain}");
+    }
+}

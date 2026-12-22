@@ -1,6 +1,6 @@
 //! A pause holds back only what would begin a round: what a round returns is taken, the calls it asks for are made,
-//! and the owner is asked at a limit, while no round begins until the work is let on but one of a run that answers a
-//! note (`paused_answers`). A request a person writes is no note.
+//! and the owner is asked at a limit, while no round begins until the work is let on but one of a run that answers the
+//! owner (`paused_answers`). A request a person writes is not the owner's words.
 
 use super::*;
 

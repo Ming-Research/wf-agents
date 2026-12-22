@@ -611,8 +611,6 @@ pub struct Writers {
     pub cells: Vec<CellId>,
     /// People write it.
     pub people: bool,
-    /// What people write in it is a note: their words to the cells that read it, which a paused work still answers.
-    pub note: bool,
     /// The source outside the work that writes it, where one does.
     pub outside: Option<String>,
     /// Who changes what that source writes of it by their acts, where only one does.
@@ -706,10 +704,6 @@ pub enum FaultKind {
     InvalidMessagesTask,
     /// A choice has no values to choose from.
     ValuesEmpty,
-    /// The block is a note, and people do not write it: a note is their words to the cells that read it.
-    NoteNotByPeople { block: String },
-    /// The block is a note, and a choice: a note is words to a cell, which a choice is not.
-    NoteIsAChoice { block: String },
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource { block: String },
     /// The block says by this key how what a source outside the work writes of it is read, as a record of entries
@@ -1130,7 +1124,6 @@ pub fn compile(source: &Source, has: &Has) -> Result<Compiled, Vec<Fault>> {
         .map(|(name, b)| {
             let outsiders = Outsiders {
                 people: b.people,
-                note: b.note,
                 outside: b.outside.clone(),
                 by_owner: b.changed_by == Some(ChangedBy::Owner),
                 // How what a source writes of the block is read is said by the block's file, and by no list of sources
@@ -2194,11 +2187,6 @@ impl<'a> Definition<'a> {
             }
             if name == WHEN_TEST {
                 faults.push(at("", FaultKind::BlockNamedTest));
-            }
-            if block.note && !block.people {
-                faults.push(at("note", FaultKind::NoteNotByPeople { block: name.clone() }));
-            } else if block.note && block.values.is_some() {
-                faults.push(at("note", FaultKind::NoteIsAChoice { block: name.clone() }));
             }
             if block.changed_by.is_some() && block.outside.is_none() {
                 faults.push(at(
@@ -3754,7 +3742,6 @@ impl<'a> Definition<'a> {
                     writers: Writers {
                         cells: ids(&writers),
                         people: declared.people,
-                        note: declared.note,
                         outside: declared.outside.clone(),
                         changed_by: declared.changed_by,
                     },

@@ -2557,6 +2557,33 @@ pub(crate) fn check(records: &Records, index: &Index) -> Result<(), RecordFault>
             }
         }
     }
+    for run in &runs {
+        order_fault(records, &index.runs.runs[run], *run)?;
+    }
+    Ok(())
+}
+
+/// What is wrong with the order of a run's own entries: its basis is read before it starts, its rounds, returns, finish
+/// and abandonment come after it starts, and each return after the round it ends.
+fn order_fault(records: &Records, at: &RunAt, run: RunId) -> Result<(), RecordFault> {
+    let Some(start) = at.start.map(|i| records.started.at(i)) else {
+        return Ok(());
+    };
+    if start.basis.values().flatten().any(|version| *version >= start.at) {
+        return Err(RecordFault::BasisAfterStart(run));
+    }
+    let mut began: Vec<Seq> = at.rounds.iter().copied().collect();
+    let mut ended: Vec<Seq> = at.returns.iter().map(|&i| records.returned.at(i).at).collect();
+    began.sort_unstable();
+    ended.sort_unstable();
+    let finish = at.finish.map(|i| records.finished.at(i).at);
+    let before_start = (began.iter().copied().chain(finish).chain(at.abandoned)).any(|at| at < start.at);
+    if before_start {
+        return Err(RecordFault::BeforeStart(run));
+    }
+    if began.iter().zip(&ended).any(|(began, ended)| ended < began) {
+        return Err(RecordFault::ReturnedBeforeRound(run));
+    }
     Ok(())
 }
 

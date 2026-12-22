@@ -290,6 +290,7 @@ name = "claude"
 version = "0.1.0"
 dependencies = [
  "decide",
+ "engine_log",
  "flow",
  "program",
  "repo_flows",

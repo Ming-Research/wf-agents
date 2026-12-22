@@ -866,9 +866,8 @@ pub struct Driver {
     /// again at the next look.
     unreadable_main: BTreeMap<String, (Time, String)>,
     /// What the watch of each project's main last said of its first-parent commits ([`main_line`]): what the outside
-    /// says at a moment, kept only in memory and read by nothing that decides a work's next step, but a batch's end of
-    /// an item as merged outside the engine, which it refuses for a pull request not seen merged; lost in a stop, it
-    /// is said again at the next look.
+    /// says at a moment, kept only in memory and read by nothing that decides a work's next step; lost in a stop, it is
+    /// said again at the next look.
     main_lines: BTreeMap<String, main_line::Line>,
     /// The most works checked and merged together in one lot that each project's declaration last read usable says, by
     /// the project's name ([`flow::agents::Declaration::lot_most`]): one in a project with none read yet. What the
@@ -2267,16 +2266,6 @@ impl Driver {
             // What each project's architect watches is worked out of the works as the store kept them, before the
             // opening's own steps, so that what those cause is told once they are done.
             driver.watch_as_opened(now, &anew);
-            // A pause of everything that stood as the installation kept one before pauses were written for each work holds
-            // nothing since the running scope says what runs, which the opening closed unless the stop chose that the
-            // works go on: it is turned off, its stretch ending here; once it has been on the installation this goes.
-            if retired.last().is_some_and(|pause| pause.paused) {
-                driver.store.end_retired_pause(now).map_err(Fault::Store)?;
-                if let Some(open) = driver.spans.last_mut().filter(|span| span.until.is_none()) {
-                    open.until = Some(now);
-                    driver.every.get_mut().changed.every_at(Some(now));
-                }
-            }
             // A round of a lot's check given again while another work of the lot is past its check would wait for what
             // no round under way gives again: the list is written anew into each work of such a lot first, which stops
             // the lot's rounds under way instead of giving them again (decision a-lot-is-a-datum-the-engine-writes).
@@ -5619,11 +5608,10 @@ impl Driver {
             return Ok(Vec::new());
         };
         let records = &held.work.records;
-        let began = records.rounds.iter().filter(|r| r.run == run).count();
-        let ended = records.returned.iter().filter(|r| r.run == run).count();
-        if began == 0 || ended >= began {
+        if !records.run_unended(run) {
             return Ok(Vec::new());
         }
+        let (began, _) = records.rounds_of(run);
         let waits = self.outages();
         self.works.answer(work, run, began);
         if self.outages() == waits {
@@ -7163,7 +7151,8 @@ impl Driver {
         };
         let project = held.item.project.clone();
         let words = held.flow.waits.observed.clone();
-        let faults = machine_fault::judge(self.works_of(project.as_deref()));
+        let handled = self.handled_machine_faults()?;
+        let faults = machine_fault::judge(self.works_of(project.as_deref()), &handled);
         let mut added = 0;
         for fault in faults {
             let (title, text) = machine_fault::say(&words, &fault, &|run| {
@@ -7194,6 +7183,15 @@ impl Driver {
         Ok(added)
     }
 
+    /// When each place's machine fault was last handled, as the store keeps it. Where the store fails, the driver stops.
+    fn handled_machine_faults(&mut self) -> Result<Vec<(store::MachineFaultKey, u64)>, Fault> {
+        self.store.handled_machine_faults().map_err(|fault| {
+            let fault = Fault::Store(fault);
+            self.stop(fault.clone(), true);
+            fault
+        })
+    }
+
     /// What a request of `run_tests` of the work is refused to place on a machine for: each measurement under a machine
     /// fault of the work's project whose observation is not handled, as the readings and the store say it now. Where
     /// the store fails, the driver stops.
@@ -7204,7 +7202,9 @@ impl Driver {
         let Some(held) = self.works.get(&work) else {
             return Ok(Vec::new());
         };
-        let faults = machine_fault::judge(self.works_of(held.item.project.as_deref()));
+        let project = held.item.project.clone();
+        let handled = self.handled_machine_faults()?;
+        let faults = machine_fault::judge(self.works_of(project.as_deref()), &handled);
         if faults.is_empty() {
             return Ok(Vec::new());
         }
@@ -8121,7 +8121,7 @@ impl Driver {
                 self.stopping().is_none()
                     || self.stop_queue.contains(&held.head.number)
                     || held.standing == Standing::Ended(End::Merged)
-                    || held.work.records.rounds.len() > held.work.records.returned.len()
+                    || held.work.records.any_round_unended()
             })
             .map(Held::stands)
             .collect();
@@ -8267,7 +8267,7 @@ impl Driver {
                         .filter(|held| held.standing == Standing::Going && !looked.contains(number))?;
                     let event = match lot::written(&held.flow, &held.work, &lot) {
                         Some(written) => written,
-                        None if held.work.records.rounds.len() == held.work.records.returned.len() => Event::Look,
+                        None if !held.work.records.any_round_unended() => Event::Look,
                         None => return None,
                     };
                     Some((*number, event, lot.clone()))
@@ -8960,7 +8960,7 @@ impl Held {
 
     /// Includes a round asked to stop until its return is kept.
     fn round_under_way(&self) -> bool {
-        self.work.records.rounds.len() > self.work.records.returned.len()
+        self.work.records.any_round_unended()
     }
 
     /// A call waiting to be retried or for the next measurement slice to be allowed has nothing running.

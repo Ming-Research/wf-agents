@@ -1,6 +1,6 @@
 //! The room the engine leaves a work (`decide::Room`): where no slot is free, no round of an agent begins, and what
 //! begins no round is done all the same: what a round hands in is taken, the calls it asks for are made, and the
-//! engine's own act runs; under the work's own pause no round begins but of a run that answers a note. What holds the
+//! engine's own act runs; under the work's own pause no round begins but of a run that answers the owner. What holds the
 //! work back is said (`engine::held`): its own pause first, then a slot.
 
 use decide::{Holder, Room};
@@ -109,7 +109,7 @@ fn works_own_pause() -> Event {
 }
 
 #[test]
-fn under_the_works_own_pause_no_round_begins_but_of_a_run_for_a_note() {
+fn under_the_works_own_pause_no_round_begins() {
     let mut w = W::new();
     w.on(works_own_pause());
     assert_eq!(w.on(wrote("request", Outsider::Person, true, None)), vec![]);
@@ -128,10 +128,6 @@ fn under_the_works_own_pause_no_round_begins_but_of_a_run_for_a_note() {
         vec![]
     );
     assert_eq!(held(&w.flow, &w.work, Room::FREE), Some(Holder::Pause));
-    // A note a person writes to the writer is answered.
-    let (run, cell, ..) = round(&w.on(wrote("opinions", Outsider::Person, true, None)));
-    assert_eq!(cell, "write");
-    assert_ne!(run, write);
 }
 
 #[test]

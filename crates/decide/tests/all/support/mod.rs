@@ -49,14 +49,14 @@ fn tests_for(cells: &[Cell], given: &BTreeMap<TestName, Test>) -> BTreeMap<TestN
 }
 
 /// The flow of these cells, with these named tests and the owner's word for each other test a cell names, and these
-/// writers of blocks besides the cells: people write each other block a named test reads, and the notes. Where
+/// writers of blocks besides the cells: people write each other block a named test reads, and the owner's words. Where
 /// `ends_at_last` says so, its last cell ends the work, as the merge, the conclusion and the delivery end the works of
 /// the engine's flows; else no cell ends it but those the cells say do.
 fn flow_of(
     mut cells: Vec<Cell>,
     ends_at_last: bool,
     tests: &BTreeMap<TestName, Test>,
-    notes: &[BlockId],
+    words: &[BlockId],
     declared: &BTreeMap<BlockId, Outsiders>,
 ) -> Flow {
     if ends_at_last && let Some(last) = cells.last_mut() {
@@ -69,10 +69,10 @@ fn flow_of(
             outsiders.entry(block.clone()).or_default().people = true;
         }
     }
-    for block in notes {
+    for block in words {
         let o = outsiders.entry(block.clone()).or_default();
         o.people = true;
-        o.note = true;
+        o.words = true;
     }
     Flow::new(cells, tests, outsiders).expect("the cells make a flow")
 }
@@ -94,8 +94,8 @@ pub struct World {
     pub records: Records,
     /// The named tests given beside those of the owner's word, which [`World::install`] keeps.
     tests: BTreeMap<TestName, Test>,
-    /// The blocks that are notes, which [`World::install`] keeps.
-    notes: Vec<BlockId>,
+    /// The blocks that are the owner's words, which [`World::install`] keeps.
+    words: Vec<BlockId>,
     /// Who besides the cells writes these blocks, which [`World::install`] keeps. Every other block a named test reads
     /// people write, as the owner's word.
     outsiders: BTreeMap<BlockId, Outsiders>,
@@ -154,7 +154,7 @@ impl World {
             flow,
             records: Records::default(),
             tests,
-            notes: Vec::new(),
+            words: Vec::new(),
             outsiders: BTreeMap::new(),
             unending: false,
             seq: 0,
@@ -178,16 +178,15 @@ impl World {
         w
     }
 
-    /// Installs a changed flow over the same records, with the same named tests, notes and writers of blocks, its last
+    /// Installs a changed flow over the same records, with the same named tests, words and writers of blocks, its last
     /// cell ending the work unless the work is one no cell ends.
     pub fn install(&mut self, cells: Vec<Cell>) {
-        self.flow = flow_of(cells, !self.unending, &self.tests, &self.notes, &self.outsiders);
+        self.flow = flow_of(cells, !self.unending, &self.tests, &self.words, &self.outsiders);
     }
 
-    /// Makes these blocks notes: what a person writes in them are their words to the cells that read them, which a
-    /// paused work still answers.
-    pub fn notes(&mut self, blocks: &[&str]) {
-        self.notes = blocks.iter().map(|b| (*b).into()).collect();
+    /// Makes these blocks the owner's words to the cells that read them, which a paused work still answers.
+    pub fn words(&mut self, blocks: &[&str]) {
+        self.words = blocks.iter().map(|b| (*b).into()).collect();
         self.install(self.flow.cells().to_vec());
     }
 

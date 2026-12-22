@@ -453,12 +453,12 @@ fn what_the_outside_writes_as_changing_nothing_a_thousand_times_is_read_as_cheap
     assert_eq!(decision, resting());
 }
 
-// A note a person writes to a cell it has not run is the owner's word to it, and a paused work still answers it.
+// The owner's words to a cell it has not run, under a pause: however many there are, deciding reads no more.
 #[test]
-fn a_note_written_a_thousand_times_to_a_first_cell_is_read_as_cheaply_as_ten() {
+fn words_written_a_thousand_times_to_a_first_cell_are_read_as_cheaply_as_ten() {
     let decision = reads_alike_after_writes(|writes| {
         let mut w = World::with_gate(vec![cell("plan", &["request"], &["plan"])]);
-        w.notes(&["request"]);
+        w.words(&["request"]);
         for _ in 0..writes {
             w.person_writes("request");
         }
@@ -530,7 +530,7 @@ fn a_cell_whose_condition_holds_late_reads_the_block_others_wrote_a_thousand_tim
     );
 }
 
-// A paused work whose cell ran and then had an ordinary block, one that is neither a note nor the owner's words,
+// A paused work whose cell ran and then had an ordinary block, one that is no word of the owner's,
 // written a thousand times, decides whether those writes are the owner's words to the cell without reading them.
 #[test]
 fn a_paused_cell_that_ran_before_a_thousand_writes_of_an_ordinary_block_is_read_as_cheaply_as_after_ten() {

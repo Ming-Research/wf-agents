@@ -632,8 +632,6 @@ pub struct WrittenBy {
     /// The cells that may write it, in the order of the walk.
     pub cells: Vec<String>,
     pub people: bool,
-    /// What people write in it is a note: their words to the cells that read it.
-    pub note: bool,
     /// The source outside the work that writes it; none where the outside does not.
     pub outside: Option<String>,
     /// Who changes what that source writes of it by their acts, as its file writes it (`owner`); none where its file
@@ -729,10 +727,6 @@ pub enum What {
     ReadsOnlyAndTestsOnly,
     InvalidMessagesTask,
     ValuesEmpty,
-    /// The block is a note, and people do not write it.
-    NoteNotByPeople {
-        block: String,
-    },
     /// The block says who changes what a source outside the work writes of it, and no such source writes it.
     ChangedByWithoutSource {
         block: String,
@@ -745,10 +739,6 @@ pub enum What {
     },
     /// The block holds back the work's rounds while its value is not its default, and has no default.
     HoldsRoundsWithoutDefault {
-        block: String,
-    },
-    /// The block is a note, and a choice.
-    NoteIsAChoice {
         block: String,
     },
     NoSuchBlock {
@@ -1216,7 +1206,6 @@ impl Flow {
                 written_by: WrittenBy {
                     cells: names(&block.writers.cells),
                     people: block.writers.people,
-                    note: block.writers.note,
                     outside: block.writers.outside.clone(),
                     changed_by: block.writers.changed_by.map(|by| match by {
                         flow::ChangedBy::Owner => flow::OWNER.to_string(),
@@ -1355,11 +1344,9 @@ impl What {
             F::ReadsOnlyAndTestsOnly => What::ReadsOnlyAndTestsOnly,
             F::InvalidMessagesTask => What::InvalidMessagesTask,
             F::ValuesEmpty => What::ValuesEmpty,
-            F::NoteNotByPeople { block } => What::NoteNotByPeople { block },
             F::ChangedByWithoutSource { block } => What::ChangedByWithoutSource { block },
             F::KeyWithoutSource { block, key } => What::KeyWithoutSource { block, key },
             F::HoldsRoundsWithoutDefault { block } => What::HoldsRoundsWithoutDefault { block },
-            F::NoteIsAChoice { block } => What::NoteIsAChoice { block },
             F::NoSuchBlock { block } => What::NoSuchBlock { block },
             F::NotAnOutput { block } => What::NotAnOutput { block },
             F::NoSuchData { name } => What::NoSuchData { name },

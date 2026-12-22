@@ -574,7 +574,6 @@ pub enum Op {
     Load,
     Save,
     /// The turning off of the retired pause of everything.
-    EndRetiredPause,
     /// The keeping of a change of the running scope.
     Scope,
     /// The keeping of a batch of the tool `act` that closes pull requests.
@@ -771,11 +770,6 @@ impl Storage for Failing {
 
     fn retired_pauses(&self) -> Result<Vec<store::RetiredPause>, store::Fault> {
         self.store.retired_pauses()
-    }
-
-    fn end_retired_pause(&mut self, at: Time) -> Result<(), store::Fault> {
-        self.call(Op::EndRetiredPause)?;
-        self.store.end_retired_pause(at)
     }
 
     fn keeping_warm(&self) -> Result<bool, store::Fault> {
@@ -986,6 +980,10 @@ impl Storage for Failing {
 
     fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
         self.store.unhandled_machine_faults()
+    }
+
+    fn handled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
+        self.store.handled_machine_faults()
     }
 
     fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {
@@ -3287,9 +3285,21 @@ impl H {
         why: &str,
         acts: Vec<driver::batch::BatchAct>,
     ) -> driver::batch::Batched {
+        self.act_batch_told(work, call, why, acts, &Default::default())
+    }
+
+    /// [`Harness::act_batch`], with what the project's host said of the pull requests the batch ends items by.
+    pub fn act_batch_told(
+        &mut self,
+        work: WorkNumber,
+        call: HaltId,
+        why: &str,
+        acts: Vec<driver::batch::BatchAct>,
+        merged: &driver::batch::MergedSaid,
+    ) -> driver::batch::Batched {
         let now = self.now();
         let result = |batched: &driver::batch::Batched| format!("{batched:?}");
-        match self.dm().act_batch(now, (work, call), why, acts, result) {
+        match self.dm().act_batch(now, (work, call), why, acts, merged, result) {
             Ok((batched, todos)) => {
                 if !batched.closing {
                     let done = Event::Done {
@@ -3836,8 +3846,7 @@ pub fn for_the_owner_s_word(flow: &Compiled, work: &Work, run: RunId) -> bool {
     };
     let by_person = |block: &decide::BlockId, was: Option<decide::Seq>| {
         (r.written.iter()).any(|w| {
-            let theirs = (flow.flow.is_note(block) && w.by == Outsider::Person)
-                || (flow.flow.is_words(block) && w.by == Outsider::Outside);
+            let theirs = flow.flow.is_words(block) && w.by == Outsider::Outside;
             theirs && w.block == *block && w.at > since && Some(w.at) > was && w.at < started.at
         })
     };

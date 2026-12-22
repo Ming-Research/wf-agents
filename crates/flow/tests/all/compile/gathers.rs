@@ -57,17 +57,11 @@ fn a_cell_that_gathers_is_compiled_to_its_data_its_count_and_its_wait() {
     assert_eq!(gathers(&compiled(&valid()), "plan"), (None, None));
 }
 
-// Each fault is said at its key, all in one pass: a datum the cell does not watch, a note, by which the owner turns to
-// the cell, a time of none and a count of none. Fails where one is let through, or said at another key.
+// Each fault is said at its key, all in one pass: a datum the cell does not watch, a block people write, by which the owner
+// turns to the cell, a time of none and a count of none. Fails where one is let through, or said at another key.
 #[test]
 fn what_a_cell_cannot_gather_and_a_time_or_count_of_none_are_refused_at_their_keys() {
     let source = gathering("data = [\"plan\", \"opinions\"]\nwait = \"0m\"\nversions = 0\n");
-    let source = edit(
-        source,
-        "blocks/judging/opinions.toml",
-        "from = \"owner\"",
-        "from = \"owner\"\nnote = true",
-    );
     let mut found = faults(&source);
     found.sort_by(|a, b| a.field.cmp(&b.field));
     let file = "cells/plan.toml";

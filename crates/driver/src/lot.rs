@@ -205,7 +205,7 @@ pub(crate) fn checking(flow: &Compiled, work: &Work, decision: &Decision) -> Opt
     }
     let paused = decide::paused(r);
     let (runs, begins) = match decision {
-        // A run a person's note begins runs whatever the pause.
+        // A run the owner's words begin runs whatever the pause.
         Decision::Run { cell, .. } if of_check(cell) => (true, true),
         Decision::GoOn { cell, .. } if of_check(cell) => (true, !paused),
         Decision::Paused { cell } if of_check(cell) => (true, false),

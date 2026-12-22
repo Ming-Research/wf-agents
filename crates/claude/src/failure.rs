@@ -6,6 +6,7 @@
 //! wording: the words of what it reported, each met in a real report, tell the kind only where the fields say nothing,
 //! as when it crashed or is of a version that has none.
 
+use engine_log::{civil_date, days_from_civil};
 use program::{Failure, Fields};
 use serde_json::Value;
 
@@ -300,12 +301,12 @@ pub fn resets_at(report: &str, now: u64, offset: &dyn Fn(Option<&str>) -> Option
     let at = match (date, weekday) {
         // A date: this year's, or next year's where this year's has passed.
         (Some((month, day)), _) => {
-            let (year, ..) = civil(today);
-            let this = days(year, month, day)? * 86_400 + time;
+            let (year, ..) = civil_date(today);
+            let this = days_from_civil(year, month, day)? * 86_400 + time;
             if ahead(this) {
                 this
             } else {
-                days(year + 1, month, day)? * 86_400 + time
+                days_from_civil(year + 1, month, day)? * 86_400 + time
             }
         }
         // A day of the week: this week's, or the next one's where this week's has passed.
@@ -392,41 +393,6 @@ fn month_of(word: &str) -> Option<i64> {
 /// The day of the week of a day counted from the start of 1970, from Monday as 0: that day was a Thursday.
 fn weekday_of_day(day: i64) -> i64 {
     (day + 3).rem_euclid(7)
-}
-
-/// The days from the start of 1970 to a date, where the date is one (Howard Hinnant's `days_from_civil`).
-fn days(year: i64, month: i64, day: i64) -> Option<i64> {
-    let lengths = [31, 28 + i64::from(leap(year)), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    // default: a month outside 1 to 12 gives no date, so no reset time is made from it.
-    let length = *lengths.get(usize::try_from(month - 1).ok()?)?;
-    if !(1..=length).contains(&day) {
-        return None;
-    }
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
-}
-
-/// The date of a day counted from the start of 1970: its year, month and day (Howard Hinnant's `civil_from_days`).
-fn civil(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(month <= 2), month, day)
-}
-
-/// Whether a year has a 29th of February.
-fn leap(year: i64) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
 
 #[cfg(test)]
@@ -544,13 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn a_date_is_counted_in_days_from_the_start_of_1970_and_back() {
-        assert_eq!(days(1970, 1, 1), Some(0));
-        assert_eq!(days(2000, 2, 29), Some(11_016));
-        assert_eq!(civil(11_016), (2000, 2, 29));
-        assert_eq!(days(2026, 10, 25), Some(20_751));
-        assert_eq!(civil(20_751), (2026, 10, 25));
+    fn a_day_of_the_week_is_counted_from_the_start_of_1970() {
         assert_eq!(weekday_of_day(20_751), 6);
-        assert_eq!(days(2025, 2, 29), None);
     }
 }

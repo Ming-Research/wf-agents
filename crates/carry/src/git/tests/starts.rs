@@ -399,7 +399,7 @@ async fn the_look_at_whether_a_branch_merges() {
         crate::acts::mergeable(
             &repo.project,
             &place,
-            "refs/heads/main",
+            ("refs/heads/main", &|_| ()),
             &Held::new(()),
             &crate::held::Stop::never(),
             &words.check,

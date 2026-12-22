@@ -463,8 +463,8 @@ pub struct Summary {
     pub root: bool,
     pub added: u64,
     /// Whether a person or the engine paused the work (a person is the owner, a session or the architect of a project,
-    /// `paused_by` says which), where it is paused: no round of it begins but those of a run that answers a note, a
-    /// person's words to its cell. A round under way goes on, and what it hands in is taken.
+    /// `paused_by` says which), where it is paused: no round of it begins but those of a run that answers the owner's
+    /// words to its cell. A round under way goes on, and what it hands in is taken.
     pub paused: Option<Pauser>,
     /// Which person paused it, where a person did and it was kept: the owner, a session or the architect of a project.
     #[serde(default)]

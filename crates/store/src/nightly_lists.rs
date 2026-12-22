@@ -77,21 +77,21 @@ pub(crate) fn keep(db: &Connection, list: &NightlyList) -> Result<bool, Fault> {
     for test in &list.tests {
         execute(
             db,
-            "INSERT OR IGNORE INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
+            "INSERT INTO tests_ever_reported (unit, name) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
             params![test.unit, test.name],
         )?;
         if let Some(machine) = &test.machine {
             execute(
                 db,
-                "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                "INSERT INTO machines (name) VALUES (?1) ON CONFLICT DO NOTHING",
                 params![machine],
             )?;
         }
         execute(
             db,
-            "INSERT OR IGNORE INTO nightly_tests (listing, test, outcome, millis, machine) \
+            "INSERT INTO nightly_tests (listing, test, outcome, millis, machine) \
              VALUES (?1, (SELECT test FROM tests_ever_reported WHERE unit = ?2 AND name = ?3), ?4, ?5, \
-                     (SELECT machine FROM machines WHERE name = ?6))",
+                     (SELECT machine FROM machines WHERE name = ?6)) ON CONFLICT DO NOTHING",
             params![
                 listing,
                 test.unit,

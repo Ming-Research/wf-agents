@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 decide = { path = "../decide" }
+engine_log = { path = "../engine_log" }
 flow = { path = "../flow" }
 program = { path = "../program" }
 serde.workspace = true

@@ -97,13 +97,12 @@ export function conditionWords(keys: Condition[]): string {
   return keys.map(keyWords).join(', ');
 }
 
-/// Who writes a block besides cells, by the block's own keys: `people`, `note`, `outside` with its source, and
+/// Who writes a block besides cells, by the block's own keys: `people`, `outside` with its source, and
 /// `changed_by` with whoever changes what that source writes.
 export function writersBesideCells(block: Block): string[] {
-  const { people, note, outside, changedBy } = block.writtenBy;
+  const { people, outside, changedBy } = block.writtenBy;
   return [
     ...(people ? ['people'] : []),
-    ...(note ? ['note'] : []),
     ...(outside !== null ? [`outside ${outside}`] : []),
     ...(changedBy !== undefined ? [`changed_by ${changedBy}`] : []),
   ];
@@ -194,10 +193,6 @@ export function faultWords(fault: Fault): string {
       return `${w.block} says ${w.key}, how what its source writes is read, but no source outside the work writes it.`;
     case 'holdsRoundsWithoutDefault':
       return `${w.block} holds back rounds while its value is not its default, but it has no default.`;
-    case 'noteNotByPeople':
-      return `${w.block} is a note, but people do not write it.`;
-    case 'noteIsAChoice':
-      return `${w.block} is a note, but it is a choice, and a note is words to a cell.`;
     case 'noSuchBlock':
       return `The block ${w.block} is defined by no file of the flow: it has no blocks/${w.block}.toml and is not among the engine's data the flow names.`;
     case 'notAnOutput':

@@ -1,5 +1,7 @@
 //! Records that cannot be those of a work.
 
+use decide::Finished;
+
 use super::*;
 
 /// A work on these cells and the merge, the brief that runs them written.
@@ -100,6 +102,74 @@ fn more_rounds_ended_than_began_is_a_fault() {
         failed: None,
     });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::ReturnedWithoutRound(run)));
+}
+
+#[test]
+fn a_round_or_an_abandonment_before_its_run_started_is_a_fault() {
+    for abandoned in [false, true] {
+        let mut w = briefed(vec![cell("a", &["brief"], &[])]);
+        let early = w.tick();
+        let run = w.start("a");
+        match abandoned {
+            false => w.records.push_rounds(Round { run, at: early }),
+            true => w.records.push_abandoned(Abandoned {
+                run,
+                at: early,
+                guarded: false,
+                why: None,
+            }),
+        }
+        assert_eq!(
+            w.decide(),
+            Decision::Fault(RecordFault::BeforeStart(run)),
+            "{abandoned}"
+        );
+    }
+}
+
+#[test]
+fn a_finish_before_its_run_started_is_a_fault() {
+    let mut w = briefed(vec![cell("a", &["brief"], &[])]);
+    let early = w.tick();
+    let run = w.start("a");
+    w.records.push_finished(Finished {
+        run,
+        at: early,
+        writes: Vec::new(),
+        dealt_with: None,
+        waits_for: None,
+    });
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::BeforeStart(run)));
+}
+
+#[test]
+fn a_return_before_the_round_it_ends_is_a_fault() {
+    let mut w = briefed(vec![cell("a", &["brief"], &[])]);
+    let early = w.tick();
+    let run = w.start("a");
+    w.records.push_returned(Returned {
+        run,
+        at: early,
+        ended: decide::Ending::CameBack,
+        calls_line: None,
+        failed: None,
+    });
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::ReturnedBeforeRound(run)));
+}
+
+#[test]
+fn a_run_started_from_a_version_written_after_it_is_a_fault() {
+    let mut w = briefed(vec![cell("a", &["brief"], &[])]);
+    let run = w.start("a");
+    let mut started = w.records.started[0].clone();
+    let later = w.tick();
+    started.basis.insert("brief".into(), Some(later));
+    let mut records = decide::Records::default();
+    records.extend_started(Vec::from([started]));
+    records.extend_rounds(w.records.rounds.iter().cloned().collect::<Vec<_>>());
+    records.extend_written(w.records.written.iter().cloned().collect::<Vec<_>>());
+    w.records = records;
+    assert_eq!(w.decide(), Decision::Fault(RecordFault::BasisAfterStart(run)));
 }
 
 #[test]

@@ -2567,7 +2567,9 @@ fn a_stop_in_a_batchs_call_keeps_nothing(plan: Plan, ops: Vec<Op>) {
     let written_before = written_to(&h);
     h.arm(plan);
     let now = h.now();
-    let done = (h.dm()).act_batch(now, (two.ours, two.call), why, acts(), |batched| format!("{batched:?}"));
+    let done = (h.dm()).act_batch(now, (two.ours, two.call), why, acts(), &Default::default(), |batched| {
+        format!("{batched:?}")
+    });
     assert!(
         matches!(done, Err(Failed::Stopped { kept: false, .. })),
         "the driver did not stop having kept nothing: {done:?}"

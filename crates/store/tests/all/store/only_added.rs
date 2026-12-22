@@ -79,7 +79,13 @@ fn changing_words(file: &Path, text: &str) -> Vec<String> {
         .filter(|word| CHANGING.contains(&word.as_str()))
         .cloned()
         .collect();
-    if words.windows(2).any(|pair| pair == ["on", "conflict"]) {
+    // `ON CONFLICT DO NOTHING` adds the row or leaves the table as it is; every other use of the words is found.
+    let conflicts = words
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| *pair == ["on", "conflict"]);
+    let mut after = conflicts.map(|(at, _)| words.get(at + 2..at + 4));
+    if after.any(|next| next.is_none_or(|next| next != ["do", "nothing"])) {
         found.push("on conflict".to_string());
     }
     found
@@ -102,6 +108,18 @@ fn only_the_named_usage_cache_statements_may_change_its_rows() {
     ];
     for text in statements {
         assert!(!changing_words(file, &text).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_conflict_clause_passes_only_where_it_does_nothing() {
+    let file = Path::new("crates/store/src/lib.rs");
+    assert!(changing_words(file, "INSERT INTO t (a) VALUES (1) ON\nCONFLICT DO NOTHING").is_empty());
+    for text in [
+        "a INTEGER UNIQUE ON CONFLICT IGNORE",
+        "ON CONFLICT DO NOTHING; ON CONFLICT",
+    ] {
+        assert_eq!(changing_words(file, text), ["on conflict"], "{text}");
     }
 }
 
@@ -137,7 +155,7 @@ fn a_source_record_cannot_be_changed_in_the_observation_index_trigger() {
             "UPDATE observations SET title = 'changed';",
             "DELETE FROM observation_tagged;",
             "REPLACE INTO observation_changes VALUES (1, 1, 1, '{}', 'changed');",
-            "INSERT INTO observations (number) VALUES (1) ON\nCONFLICT DO NOTHING;",
+            "INSERT INTO observations (number) VALUES (1) ON\nCONFLICT DO UPDATE SET number = 2;",
         ] {
             let in_trigger = trigger(&format!("{allowed}\n{mutation}"));
             assert!(!changing_words(path, &in_trigger).is_empty(), "{mutation}");

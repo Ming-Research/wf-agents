@@ -131,6 +131,29 @@ pub fn utc(ms: u64) -> String {
     )
 }
 
+/// The days from the start of 1970 to a date, in the proleptic Gregorian calendar (Howard Hinnant's
+/// `days_from_civil`), counting the year from March so that a leap day ends it; none where the date is not one.
+pub fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let length = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 28 + i64::from(leap),
+        // default: a month outside 1 to 12 is no date.
+        _ => return None,
+    };
+    if !(1..=length).contains(&day) {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
 /// The civil date (year, month, day) of a day count from 1970-01-01, in the proleptic Gregorian calendar, as Howard
 /// Hinnant's days_from_civil inverts it. Shared by the log's times, the talk's times and the schedules the engine
 /// reads, so that the date of a time is one calculation.
@@ -237,6 +260,18 @@ pub fn say_panics() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_date_is_counted_in_days_from_the_start_of_1970_and_back() {
+        for (date, days) in [((1970, 1, 1), 0), ((2000, 2, 29), 11_016), ((2026, 10, 25), 20_751)] {
+            assert_eq!(days_from_civil(date.0, date.1, date.2), Some(days));
+            let (year, month, day) = civil_date(days);
+            assert_eq!((year, i64::from(month), i64::from(day)), date);
+        }
+        for (year, month, day) in [(2025, 2, 29), (1900, 2, 29), (2026, 4, 31), (2026, 13, 1), (2026, 1, 0)] {
+            assert_eq!(days_from_civil(year, month, day), None, "{year}-{month}-{day}");
+        }
+    }
+
     use super::*;
 
     // The format is the time to the second in UTC, a space, and the line; each line of a text has it. Fails where the

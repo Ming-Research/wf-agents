@@ -457,8 +457,10 @@ The acts, each by name: `add`, `change`, `hold`, `unhold`, `order`, `order_layer
   refuses the batch, naming them, where one is left out or named that is not of the layer; it makes the fewest moves,
   each kept as the move of one item, and none where the layer stands so already.
   `change` changes the title, background, level, tags, dependencies, the main dependency,
-  what it continues, or ends it as merged outside the engine by a pull request the engine has seen merged into main, as
-  the watch of main's commits last read it, so that no program starts for the check. `resume` keeps a reason, and is refused for a work the provider's safety check
+  what it continues, or ends it as merged outside the engine by a pull request the project's host says is merged into
+  main, asked as the command line's change asks it, before the batch is made: a program is started for it, as the watch
+  of main's commits holds only the commits it last read, and a pull request merged before those would be refused.
+  `resume` keeps a reason, and is refused for a work the provider's safety check
   refused a round of. `go_on`
   names an item and keeps a reason too: it lets the work go on past the limit of a cell or of its run that it waits at,
   and the engine refuses it where the work waits at no limit or the owner's switch of the architects' answers is off.

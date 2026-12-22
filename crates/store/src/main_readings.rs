@@ -92,7 +92,7 @@ pub(crate) fn keep(db: &Connection, run: &MainReadings) -> Result<Vec<Reading>, 
             if let Some(machine) = &step.machine {
                 execute(
                     db,
-                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                    "INSERT INTO machines (name) VALUES (?1) ON CONFLICT DO NOTHING",
                     params![machine],
                 )?;
             }

@@ -2545,7 +2545,6 @@ mod tests {
             written_by: WrittenBy {
                 cells: Vec::new(),
                 people,
-                note: false,
                 outside: outside.map(str::to_string),
                 changed_by: None,
             },

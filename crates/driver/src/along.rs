@@ -101,8 +101,7 @@ impl Under {
     pub fn under_way(&self, records: &Records) -> bool {
         match *self {
             Under::Round { run, round } => {
-                let began = records.rounds.iter().filter(|r| r.run == run).count();
-                let ended = records.returned.iter().filter(|r| r.run == run).count();
+                let (began, ended) = records.rounds_of(run);
                 began >= round && ended < round
             }
             Under::Call(call) => {

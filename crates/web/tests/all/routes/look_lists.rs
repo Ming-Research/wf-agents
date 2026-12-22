@@ -1602,9 +1602,14 @@ fn record_handoffs(driver: &mut driver::Driver, at: u64, architect: WorkNumber, 
     );
     let call = driver.work(architect).unwrap().work.records.halted.last().unwrap().halt;
     let (batch, _) = driver
-        .act_batch(Time(at), (architect, call), "Record who decides.", acts, |_| {
-            "The batch was made.".to_string()
-        })
+        .act_batch(
+            Time(at),
+            (architect, call),
+            "Record who decides.",
+            acts,
+            &Default::default(),
+            |_| "The batch was made.".to_string(),
+        )
         .unwrap();
     assert!(batch.made(), "{batch:?}");
 }

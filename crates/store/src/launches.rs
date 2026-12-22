@@ -70,7 +70,7 @@ pub(crate) fn keep(db: &Connection, record: &LaunchRecord) -> Result<LaunchId, F
     if let (Some(digest), Some(text)) = (&digest, &record.settings) {
         execute(
             db,
-            "INSERT OR IGNORE INTO settings_texts (digest, text) VALUES (?1, ?2)",
+            "INSERT INTO settings_texts (digest, text) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
             params![digest, text],
         )?;
     }
@@ -98,7 +98,7 @@ pub(crate) fn keep_applied(db: &Connection, record: &AppliedRecord) -> Result<u6
     let digest = work::digest(&record.settings);
     execute(
         db,
-        "INSERT OR IGNORE INTO settings_texts (digest, text) VALUES (?1, ?2)",
+        "INSERT INTO settings_texts (digest, text) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
         params![digest, record.settings],
     )?;
     execute(
@@ -116,7 +116,7 @@ pub(crate) fn keep_applied(db: &Connection, record: &AppliedRecord) -> Result<u6
 pub(crate) fn keep_end(db: &Connection, end: &LaunchEnd) -> Result<(), Fault> {
     cached(
         db,
-        "INSERT OR IGNORE INTO launch_ends (launch, time, how, why) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO launch_ends (launch, time, how, why) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
     )?
     .execute(params![end.launch.0, end.at.0, end.how.name(), end.why])?;
     Ok(())

@@ -975,8 +975,6 @@ fn words(what: &FaultKind, field: &str) -> String {
                 .to_string()
         }
         F::ValuesEmpty => "a choice has no values to choose from".to_string(),
-        F::NoteNotByPeople { block } => format!("{block} is a note, but people do not write it"),
-        F::NoteIsAChoice { block } => format!("{block} is a note, but it is a choice, and a note is words to a cell"),
         F::ChangedByWithoutSource { block } => {
             format!("{block} says who changes what its source writes, but no source outside the work writes it")
         }

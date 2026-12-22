@@ -179,11 +179,9 @@ export interface Block {
   /// Of a block a source of the engine's writes, what it writes, each text by its name as its file writes them.
   writes?: [string, SentPiece[]][];
   /// `outside`: the source outside the work that writes it; none where the outside does not.
-  /// `note`: what people write in it is a note, their words to the cells that read it.
   writtenBy: {
     cells: string[];
     people: boolean;
-    note: boolean;
     outside: string | null;
     /// Who changes what that source writes of it by their acts, as its file writes it (`owner`); absent where it says
     /// nobody.
@@ -276,13 +274,11 @@ export type What =
   | { kind: 'blockNamedTest' }
   /// A cell's `when` or `requires` has no keys.
   | { kind: 'emptyCondition' }
-  | { kind: 'noteNotByPeople'; block: string }
   | { kind: 'changedByWithoutSource'; block: string }
   /// The block says by this key how what a source outside the work writes of it is read, and no such source writes it.
   | { kind: 'keyWithoutSource'; block: string; key: string }
   /// The block holds back the work's rounds while its value is not its default, and has no default.
   | { kind: 'holdsRoundsWithoutDefault'; block: string }
-  | { kind: 'noteIsAChoice'; block: string }
   | { kind: 'noSuchBlock'; block: string }
   /// The cell must write the block each time, and it is not among its outputs.
   | { kind: 'notAnOutput'; block: string }

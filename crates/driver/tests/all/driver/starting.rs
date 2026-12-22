@@ -2,9 +2,8 @@
 //! work, unless the stop chose to leave the scope as it stood, so that after a stop nothing begins a round the owner has
 //! not opened since they could see how things stand (principle no-unseen-spending-loop). What was to be done is given
 //! all the same, a round under way at the stop among it; a work outside the scope begins no new round of an agent, but a
-//! run that answers a note, or the owner's words to a cell that ran, has its rounds. A run for the owner's words only
-//! replies, as it does while the item is on hold or the engine's own pause holds the work. A pause of everything that
-//! the installation kept before the running scope, standing as it opens, is turned off.
+//! run for the owner's words to a cell that ran has its rounds. A run for the owner's words only replies, as it does
+//! while the item is on hold or the engine's own pause holds the work.
 
 use decide::Holder;
 use driver::{NewItem, Span};
@@ -15,49 +14,6 @@ use super::*;
 
 /// The owner's word that the merge may go: no until they write yes.
 const GO: &str = "values = [\"no\", \"yes\"]\ndefault = \"no\"\nfrom = \"owner\"\n";
-
-/// A writer that reads a request and a note to it, both of which people write, and the merge, once the owner says to.
-fn noted() -> flow::Compiled {
-    let flow = r#"
-        name = "noted"
-        order = ["write", "merge"]
-        [limits]
-        runs = 2
-        returns = 2
-        calls = 3
-        leaves = 3
-    "#;
-    let parts = [
-        ("lines/main.toml", ""),
-        ("blocks/request.toml", "from = \"owner\"\n"),
-        ("blocks/note.toml", "from = \"owner\"\nnote = true\n"),
-        ("blocks/text.toml", ""),
-        ("blocks/go.toml", GO),
-        ("blocks/merged.toml", "shown = true\n"),
-        RUNNING_BLOCK,
-    ];
-    let write = r#"
-        title = "Write"
-        kind = "agent"
-        line = "main"
-        task = "Write the text the request asks for."
-        watches = ["request", "note"]
-        outputs = ["text"]
-
-        [kinds]
-        request = "last_and_latest"
-        note = "last_and_latest"
-    "#;
-    let merge = r#"
-        title = "Merge"
-        kind = "engine"
-        act = "merge"
-        requires = { go = "yes" }
-        watches = ["text", "go"]
-        outputs = ["merged"]
-    "#;
-    compiled(flow, &parts, &[("write", write), ("merge", merge)])
-}
 
 /// A writer that has the questions it asks the owner and the owner's words to it in data of its own, as each agent's cell
 /// of the repository's flows has, beside a request that people write, and the merge. The two data are made from the
@@ -197,40 +153,19 @@ fn opened_after_a_stop_that_leaves_the_works_going_on_it_keeps_the_scope_as_it_s
 }
 
 #[test]
-fn every_stretch_a_standing_pause_of_everything_held_is_kept_by_whom_and_read_back_whole_as_the_driver_opens_again() {
-    let mut h = H::new();
-    let (_, work) = h.add_let_on(new_item("going", &[], "plain"));
-    // An installation older than the running scope kept a pause of everything, set by the owner, which stands as the
-    // engine starts again.
-    let set = h.now();
-    h.keep_retired_pause(true, Pauser::Person, set.0);
-    h.now();
-    h.reopen();
-    let opened = Time(h.clock);
-    assert_eq!(pause_of(&h, work), None, "the pause of everything pauses no work");
-    let spans = vec![Span {
-        from: set,
-        until: Some(opened),
-    }];
-    assert_eq!(h.d().retired_spans(), spans.as_slice());
-    // The pause is off for good: opened again, the stretch is read back from the store as it was, and no other begins.
-    h.now();
-    h.reopen();
-    assert_eq!(h.d().retired_spans(), spans.as_slice());
-}
-
-#[test]
-fn a_pause_of_everything_the_owner_lifted_before_is_a_stretch_and_the_one_that_stands_ends_as_the_driver_opens() {
+fn every_stretch_a_lifted_pause_of_everything_held_is_read_back_whole_as_the_driver_opens_again() {
     let mut h = H::new();
     h.add_let_on(new_item("going", &[], "plain"));
-    // Set by the owner and lifted, then set by the engine as it started, which stands as the engine starts again.
-    let (first, lifted, second) = (Time(h.clock + 1000), Time(h.clock + 2000), Time(h.clock + 3000));
+    // An installation older than the running scope kept a pause of everything, set by the owner and lifted, and then
+    // set by the engine as it started and lifted again.
+    let (first, lifted) = (Time(h.clock + 1000), Time(h.clock + 2000));
+    let (second, again) = (Time(h.clock + 3000), Time(h.clock + 4000));
     h.keep_retired_pause(true, Pauser::Person, first.0);
     h.keep_retired_pause(false, Pauser::Person, lifted.0);
     h.keep_retired_pause(true, Pauser::Engine, second.0);
-    h.clock += 4000;
+    h.keep_retired_pause(false, Pauser::Engine, again.0);
+    h.clock += 5000;
     h.reopen();
-    let opened = Time(h.clock);
     let spans = vec![
         Span {
             from: first,
@@ -238,7 +173,7 @@ fn a_pause_of_everything_the_owner_lifted_before_is_a_stretch_and_the_one_that_s
         },
         Span {
             from: second,
-            until: Some(opened),
+            until: Some(again),
         },
     ];
     assert_eq!(h.d().retired_spans(), spans.as_slice());
@@ -251,25 +186,8 @@ fn a_pause_of_everything_the_owner_lifted_before_is_a_stretch_and_the_one_that_s
     );
 }
 
-#[test]
-fn a_note_written_while_the_item_is_outside_the_scope_has_its_round() {
-    let mut h = H::with(vec![noted()]);
-    let (_, work) = h.add_let_on(NewItem {
-        writes: vec![first_write("request", None)],
-        ..new_item("noted", &[], "noted")
-    });
-    h.reopen();
-    // The writer's round ends; nothing begins while the item is outside the scope.
-    assert_eq!(rounds(&h.hands_in(work, &[("text", None)])), []);
-    let before = begun(h.d().work(work).expect("the work").work);
-    // A person's note to the writer is answered all the same.
-    let todos = h.on(work, wrote("note", Outsider::Person, None));
-    assert_eq!(rounds(&todos), [(work, "write".to_string(), 1)]);
-    assert_eq!(begun(h.d().work(work).expect("the work").work), before + 1);
-}
-
 /// The owner speaks to the writer's line of a work held back after its writer's round ended: the engine writes the
-/// message as it does for a person's note, and a round of the writer, begun to reply, is under way.
+/// message, and a round of the writer, begun to reply, is under way.
 fn spoken_to_while_held_back(h: &mut H, work: WorkNumber) {
     // The writer's round ends; nothing begins while the work is held back.
     assert_eq!(rounds(&h.hands_in(work, &[("text", None)])), []);
@@ -285,11 +203,11 @@ fn spoken_to_while_held_back(h: &mut H, work: WorkNumber) {
     assert_eq!(begun(h.d().work(work).expect("the work").work), before + 1);
 }
 
-// A work outside the running scope answers the owner's messages to a line as it answers a note, and the round only
+// A work outside the running scope answers the owner's messages to a line, and the round only
 // replies, as under the engine's own pause. Fails where the round may change what its cell writes, or is taken before
 // it replies.
 #[test]
-fn the_owners_messages_to_a_line_are_answered_while_the_item_is_outside_the_scope_as_a_note_is() {
+fn the_owners_messages_to_a_line_are_answered_while_the_item_is_outside_the_scope() {
     let mut h = H::with(vec![speaking(true)]);
     let (_, work) = h.add_let_on(NewItem {
         writes: vec![first_write("request", None)],
@@ -300,7 +218,7 @@ fn the_owners_messages_to_a_line_are_answered_while_the_item_is_outside_the_scop
     only_replies_while_held_back(&mut h, work);
 }
 
-// A work whose item is on hold answers the owner's messages to a line as it answers a note, and the round only replies,
+// A work whose item is on hold answers the owner's messages to a line, and the round only replies,
 // as under the engine's own pause: a hold says the work is not done now. Fails where the round may change what its cell
 // writes, or is taken before it replies.
 #[test]
@@ -326,7 +244,7 @@ fn the_engines_pause(why: &str) -> Event {
 }
 
 /// A work under the engine's own pause whose writer's line the owner speaks to: the engine writes the message as it
-/// does for a person's note, and a round of the writer, begun under the pause to reply, is under way.
+/// does for any of the owner's words, and a round of the writer, begun under the pause to reply, is under way.
 fn spoken_to_under_the_engines_own_pause(h: &mut H) -> WorkNumber {
     let (_, work) = h.add_let_on(NewItem {
         writes: vec![first_write("request", None)],
@@ -370,7 +288,7 @@ fn only_replies_while_held_back(h: &mut H, work: WorkNumber) {
 }
 
 #[test]
-fn the_owners_messages_to_a_line_are_answered_under_the_engines_own_pause_as_a_note_is() {
+fn the_owners_messages_to_a_line_are_answered_under_the_engines_own_pause() {
     let mut h = H::with(vec![speaking(true)]);
     let work = spoken_to_under_the_engines_own_pause(&mut h);
     only_replies_while_held_back(&mut h, work);

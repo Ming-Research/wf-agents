@@ -464,6 +464,9 @@ pub fn record_fault_words(fault: &RecordFault) -> String {
         RecordFault::ReopenedNotCancelled(at) => {
             format!("the work was reopened at place {} with no cancel to reopen", at.0)
         }
+        RecordFault::BasisAfterStart(run) => format!("run {} started from a version written after it", run.0),
+        RecordFault::BeforeStart(run) => format!("an entry of run {} is before its start", run.0),
+        RecordFault::ReturnedBeforeRound(run) => format!("a round of run {} ended before it began", run.0),
     }
 }
 

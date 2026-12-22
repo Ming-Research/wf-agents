@@ -408,9 +408,6 @@ pub struct BlockDef {
     pub values: Option<Vec<String>>,
     /// People write the block.
     pub people: bool,
-    /// The block is a note: what people write in it are their words to the cells that read it, which a paused work
-    /// still answers. Only a block people write, and no choice, is one.
-    pub note: bool,
     /// The source outside the work that writes the block, where one does: a name of a source the engine has.
     pub outside: Option<String>,
     /// The owner's page reads the block, so it needs no other reader.
@@ -455,7 +452,7 @@ pub struct BlockDef {
     pub stops_acts: bool,
     /// Of a choice a source outside the work writes, that while its latest value is not its default the work begins no
     /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but to answer
-    /// a note or the owner's words to a cell that has run.
+    /// the owner's words to a cell that has run.
     pub holds_rounds: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
     /// of what its cell may write; none where it says none.
@@ -489,10 +486,6 @@ pub struct BlockFile {
     /// Who writes the block from outside the cells, where anyone does: [`OWNER`], or a name of a source outside the
     /// work that the engine has.
     pub from: Option<String>,
-    /// The block is a note: what the owner writes in it are their words to the cells that read it, which a paused
-    /// work still answers. Only a block the owner writes, and no choice, is one.
-    #[serde(default)]
-    pub note: bool,
     /// The owner's page reads the block, so it needs no other reader.
     #[serde(default)]
     pub shown: bool,
@@ -561,7 +554,7 @@ pub struct BlockFile {
     pub stops_acts: bool,
     /// Of a choice a source outside the work writes, that while its latest value is not its default the work begins no
     /// round of an agent's cell, nor any round at all before it has begun one of a cell that takes a slot, but to answer
-    /// a note or the owner's words to a cell that has run: as the item's hold and the running scope hold a work back.
+    /// the owner's words to a cell that has run: as the item's hold and the running scope hold a work back.
     #[serde(default)]
     pub holds_rounds: bool,
     /// Of a choice, by a value of it, the other blocks a return that writes it with that value may hold, and no more
@@ -663,7 +656,6 @@ impl From<BlockFile> for BlockDef {
         BlockDef {
             values: block.values,
             people,
-            note: block.note,
             outside,
             shown: block.shown,
             default: block.default,

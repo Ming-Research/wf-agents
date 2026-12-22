@@ -27,7 +27,7 @@
 //! cause first. Once the work is let on, the run has its next round, given what the failed round was given, and the
 //! failures counted in a row start anew. A round that failed, or a return that was sent back, deals with nothing.
 //!
-//! A pause of the work holds back the rounds of a run, unless the run started for a note a person wrote: such a run has
+//! A pause of the work holds back the rounds of a run, unless the run started for the owner's words: such a run has
 //! every round it needs while the work is paused, but the round after one that failed and paused the work, which still
 //! waits for the work to be let on.
 //!
@@ -307,8 +307,7 @@ pub struct Told {
     /// stands to it; another a return names is looked up by its name as the return is checked ([`Requires::asked`]).
     pub questions: BTreeMap<String, Asked>,
     /// Whether the work is held back, by the engine's pause, the item's hold or the running scope, the run began while
-    /// it was ([`crate::began_while_held_back`]), and the owner's messages to the cell's line ran it, with no note a
-    /// person wrote: the round replies to them and changes nothing, and does what they ask once the work goes on
+    /// it was ([`crate::began_while_held_back`]), and the owner's messages to the cell's line ran it: the round replies to them and changes nothing, and does what they ask once the work goes on
     /// (decision a-held-back-work-holds-an-answer-and-answers-messages).
     pub held_back_for_messages: bool,
 }
@@ -665,7 +664,7 @@ pub enum Unmet {
     /// a version of any one of them that holds something would let the work go on, or, where none alone would, all of
     /// them are needed together.
     WouldStall { blocks: Vec<BlockId> },
-    /// The work is held back, the owner's messages to the cell's line ran the round with no note a person wrote
+    /// The work is held back, the owner's messages to the cell's line ran the round
     /// ([`Told::held_back_for_messages`]), and the return writes these blocks, each a version that gives its block a
     /// meaning: such a round replies and changes nothing.
     ChangedWhileHeldBack { blocks: Vec<BlockId> },
@@ -875,13 +874,13 @@ pub struct Answer {
 /// What a pause of the run's work holds back of its rounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hold {
-    /// Nothing: the work is not paused, or it is and the run started for a note a person wrote, and no failure of it
+    /// Nothing: the work is not paused, or it is and the run started for the owner's words, and no failure of it
     /// paused the work since its last round ended.
     Nothing,
-    /// Only the round after one that failed: the work is paused, the run started for a note a person wrote, and its
+    /// Only the round after one that failed: the work is paused, the run started for the owner's words, and its
     /// last round's failure paused the work.
     Retry,
-    /// Every round: the work is paused, and the run did not start for a note a person wrote.
+    /// Every round: the work is paused, and the run did not start for the owner's words.
     Rounds,
 }
 

@@ -202,6 +202,68 @@ async fn a_batch_is_made_before_the_reads_its_return_asks_and_they_see_what_it_m
     assert!(root.contains(&added), "the root depends on the item added under it");
 }
 
+// A batch that waits for the host's word on a pull request is still made before the other calls of its return: the view
+// the return asks sees the item the batch adds. Fails where the view is worked out while the host is asked.
+#[tokio::test(start_paused = true)]
+async fn a_batch_that_waits_for_the_host_is_made_before_the_reads_its_return_asks() {
+    let views = Arc::new(Counting::default());
+    let batch = concat!(
+        r##"{"why": "It merged by hand.", "acts": [{"add": "Greet the user", "as": "a", "flow": "trial", "##,
+        r##""under": ["#1"]}, {"change": "a", "merged_outside": 559}]}"##,
+    );
+    let look = "{ tool = \"look\", input = '[{\"items\": 0}]' }";
+    let text = format!(
+        "{}\n[[merged]]\nproject = \"trial\"\nnumber = 559\n",
+        script_text_asking(&format!("{look}, {}", act(batch)))
+    );
+    let mut trial = trial(Script::read(&text).expect("the script reads"), Some(views.clone()));
+    let work = root(&mut trial);
+    let before = works(&trial);
+    until_acted(&mut trial, work, 1).await;
+    while views.held.lock().expect("the counts").is_empty() {
+        trial.step().await.expect("the view is asked for");
+    }
+    assert_eq!(*views.held.lock().expect("the counts"), [before + 1]);
+}
+
+// A call of act withdrawn while the host is asked makes no batch, and the calls kept behind it are not carried out: the
+// work is cancelled before the loop takes what the host said. Fails where the answer makes the batch of a withdrawn
+// call, or a call kept behind it is carried out after it was withdrawn.
+#[tokio::test(start_paused = true)]
+async fn a_batch_withdrawn_while_the_host_is_asked_is_not_made_nor_are_the_calls_behind_it() {
+    let views = Arc::new(Counting::default());
+    let batch = concat!(
+        r##"{"why": "It merged by hand.", "acts": [{"add": "Greet the user", "as": "a", "flow": "trial", "##,
+        r##""under": ["#1"]}, {"change": "a", "merged_outside": 559}]}"##,
+    );
+    let look = "{ tool = \"look\", input = '[{\"items\": 0}]' }";
+    let text = format!(
+        "{}\n[[merged]]\nproject = \"trial\"\nnumber = 559\n",
+        script_text_asking(&format!("{look}, {}", act(batch)))
+    );
+    let mut trial = trial(Script::read(&text).expect("the script reads"), Some(views.clone()));
+    let work = root(&mut trial);
+    let before = works(&trial);
+    let held_back = loop {
+        if trial.owners_call(work).is_some() {
+            trial.let_go_on(work);
+            continue;
+        }
+        let message = (trial.next_message().await).expect("the host says whether the pull request merged");
+        if matches!(message, Message::PullsAsked { .. }) {
+            break message;
+        }
+        trial.taken(message);
+    };
+    trial
+        .act(work, Act::Cancel { why: None })
+        .expect("the work is cancelled");
+    trial.taken(held_back);
+    while trial.step().await.is_some() {}
+    assert_eq!(works(&trial), before, "the withdrawn batch was made");
+    assert_eq!(*views.held.lock().expect("the counts"), Vec::<usize>::new());
+}
+
 /// The result of a batch the root's architect asks for with answering on, how many works the batch added and whether the
 /// store kept it as made, under the tool `act` of this file.
 async fn asked_with_answering(batch: &str, file: &str) -> (String, usize, Vec<Option<bool>>) {
@@ -794,4 +856,116 @@ async fn a_work_line_can_read_its_items_talk_but_cannot_name_another_item_or_sen
         assert!(!refusal.contains("A different item."), "{refusal}");
     }
     assert_eq!(trial.work(work).talked.len(), 1);
+}
+
+// The end of an item as merged outside the engine is made where the project's host says the pull request is merged,
+// whatever the watch of main read, the item being one an earlier act of the batch adds; and is refused with the host's
+// words where it does not, nothing of the batch being made. Fails where the call is answered before the host is asked,
+// an added item is not asked about, or a refusal is taken as merged.
+#[tokio::test(start_paused = true)]
+async fn an_end_as_merged_outside_is_made_only_where_the_host_says_the_pull_request_is_merged() {
+    let batch = |pull: u64| {
+        format!(
+            concat!(
+                r##"{{"why": "It merged by hand.", "acts": [{{"add": "Greet the user", "as": "a", "flow": "trial", "##,
+                r##""under": ["#1"]}}, {{"change": "a", "merged_outside": {}}}]}}"##,
+            ),
+            pull
+        )
+    };
+    let text = |pull: u64| {
+        format!(
+            "{}\n[[merged]]\nproject = \"trial\"\nnumber = 559\n",
+            script_text_asking(&act(&batch(pull)))
+        )
+    };
+    for (pull, merged) in [(559, true), (561, false)] {
+        let mut trial = trial(Script::read(&text(pull)).expect("the script reads"), None);
+        let work = root(&mut trial);
+        let results = until_acted(&mut trial, work, 1).await;
+        let ended = (trial.service.driver().works()).any(|kept| kept.work.records.outside_merges.iter().count() > 0);
+        assert_eq!(ended, merged, "PR{pull}: {results:?}");
+        match merged {
+            true => assert!(results[0].starts_with("Every act was made."), "{results:?}"),
+            false => {
+                let why = "PR561 is not taken as merged into your project's main: the host has no pull request 561.";
+                assert!(results[0].contains(why), "{results:?}");
+                assert_eq!(works(&trial), 1, "the item the batch adds was made");
+            }
+        }
+    }
+}
+
+// The rule of one batch to a return holds while the first waits for the host: the second is kept behind it, and refused
+// once the first is made. Reference: the refusal of a second batch, as the test of two batches above has it, and the
+// plan's rule that the batch is made before the other calls of its return. Fails where the second asks or is made while
+// the first waits, or is never answered.
+#[tokio::test(start_paused = true)]
+async fn a_second_batch_kept_behind_one_that_waits_for_the_host_is_refused_after_it_is_made() {
+    let first = concat!(
+        r##"{"why": "It merged by hand.", "acts": [{"add": "Greet the user", "as": "a", "flow": "trial", "##,
+        r##""under": ["#1"]}, {"change": "a", "merged_outside": 559}]}"##,
+    );
+    let second = concat!(
+        r##"{"why": "And the goodbye.", "acts": "##,
+        r##"[{"add": "Say goodbye", "flow": "trial", "under": ["#1"]}]}"##,
+    );
+    let text = format!(
+        "{}\n[[merged]]\nproject = \"trial\"\nnumber = 559\n",
+        script_text_asking(&format!("{}, {}", act(first), act(second)))
+    );
+    let mut trial = trial(Script::read(&text).expect("the script reads"), None);
+    let work = root(&mut trial);
+    let before = works(&trial);
+    let results = until_acted(&mut trial, work, 2).await;
+    assert!(results[0].starts_with("Every act was made."), "{results:?}");
+    assert_eq!(
+        results[1],
+        "Nothing was done: one return holds one batch of `act`, and this is a second. Put every act in one batch."
+    );
+    assert_eq!(works(&trial), before + 1, "only the first batch's item was added");
+    assert_eq!(made_of(&trial, work), [Some(true), Some(false)]);
+}
+
+// Nothing is kept while the host is asked, so a process that stops then asks again after its start, makes the batch
+// once, and works out the view the return asked beside it only after it. Reference: the plan's "keeps nothing before the
+// answer, so a restart asks again", and decision effects-known-as-done. Fails where the call is never answered after the
+// start, the item is added twice or not at all, or the view does not see it.
+#[tokio::test(start_paused = true)]
+async fn a_batch_whose_host_was_asked_as_the_process_stopped_is_asked_again_and_made_once() {
+    let views = Arc::new(Counting::default());
+    let batch = concat!(
+        r##"{"why": "It merged by hand.", "acts": [{"add": "Greet the user", "as": "a", "flow": "trial", "##,
+        r##""under": ["#1"]}, {"change": "a", "merged_outside": 559}]}"##,
+    );
+    let look = "{ tool = \"look\", input = '[{\"items\": 0}]' }";
+    let text = format!(
+        "{}\n[[merged]]\nproject = \"trial\"\nnumber = 559\n",
+        script_text_asking(&format!("{look}, {}", act(batch)))
+    );
+    let mut trial = trial(Script::read(&text).expect("the script reads"), Some(views.clone()));
+    let work = root(&mut trial);
+    let before = works(&trial);
+    loop {
+        if trial.owners_call(work).is_some() {
+            trial.let_go_on(work);
+            continue;
+        }
+        let message = (trial.next_message().await).expect("the host says whether the pull request merged");
+        // The answer is never taken: the process stops first.
+        if matches!(message, Message::PullsAsked { .. }) {
+            break;
+        }
+        trial.taken(message);
+    }
+    assert_eq!(works(&trial), before, "the batch was made before the host was heard");
+    trial.restart_and_lift();
+    let results = until_acted(&mut trial, work, 1).await;
+    let added = ItemNumber(before as u64 + 1);
+    assert_eq!(results, [format!("Every act was made.\n`a` is {added}.")]);
+    while views.held.lock().expect("the counts").is_empty() {
+        trial.step().await.expect("the view is asked for");
+    }
+    assert_eq!(works(&trial), before + 1);
+    assert_eq!(*views.held.lock().expect("the counts"), [before + 1]);
 }

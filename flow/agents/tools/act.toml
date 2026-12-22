@@ -86,7 +86,7 @@ words = '''
 # Why an act is refused, of what it reaches: `not_a_root`, `other_project`, `on_root`, `root_flow` (`{flow}`),
 # `main_of_other`, `held_by_engine`, `safety_hold`, `not_on_hold`, `not_at_limit`, `limit_removed` and `limit_removed_many` (`{cell}` the cell
 # at its limit before the batch, `{acts}` the earlier request acts counted from one), `go_on_off`, `not_merged`
-# (`{pull}` the pull request),
+# (`{pull}` the pull request, `{why}` why its host does not take it as merged),
 # `answering_off` and `owners_only` (`{question}`),
 # `no_such_add` and `add_refused` (`{item}` the add's item), `own_project`, `no_architect` (`{project}`), `not_yours` (`{block}` the block, which people do not write or which has a list of values), `long_tell`
 # (`{bytes}` the bytes of its words, `{most}` the most one takes),
@@ -158,7 +158,7 @@ merge_check_started = "{item} has started its merge check, which has already rea
 hold_set_by_someone_else = "{item} has a merge hold that your project's architect did not set"
 go_on_off = "{item} waits at a limit: you let it go on past it only while the owner has switched on that you answer"
 drawn_under = "{item} is of another project, and no item of its own project that is not cancelled depends on it, so it would stand under {under}: ask its project's architect to put it under an item of its own first"
-not_merged = "the engine has not seen PR{pull} merged into your project's main: end an item as merged outside only by the pull request that merged it, once the engine has read main after the merge"
+not_merged = "PR{pull} is not taken as merged into your project's main: {why}. End an item as merged outside only by the pull request that merged it"
 answering_off = "`{question}` is the owner's to answer: the owner has not switched on that you answer, and without it you answer only the question of how a work is split"
 owners_only = "`{question}` is the owner's alone: you do not answer it"
 no_such_add = "it names {item}, of an add after it"

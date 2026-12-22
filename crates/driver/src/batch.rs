@@ -42,8 +42,8 @@
 //! project's own, and is never drawn under it. No item is added on a flow whose items stand at a root, and a work the
 //! engine paused is let on or reopened by the owner alone, whatever pause was made over the engine's since, until the
 //! owner has switched on that the architects answer; the same switch lets the architect let a work go on past a limit
-//! it waits at ([`BatchAct::GoOn`]). An item ends as merged outside the engine only by a pull request the watch of the
-//! project's main has seen merged into it.
+//! it waits at ([`BatchAct::GoOn`]). An item ends as merged outside the engine only by a pull request the host of the
+//! project says is merged into its main, which the service asks before the batch is made ([`MergedSaid`]).
 //! Of the questions to the owner, the one in which a cell asks how its work is to be split, as the cell's file names it
 //! (`split_question`), is answered always; any other is answered only while the owner has switched on that the
 //! architects answer, and never one that the flow's files say the owner alone answers.
@@ -74,7 +74,6 @@ use work::{Acted, Actor, Ask, Halt, Taken, Time, Work, remark::Reservation};
 
 use crate::changes::{self, Asked, Crowded, NotMade, Planned};
 use crate::entries::ARCHITECTS;
-use crate::main_line;
 use crate::owner::{self, Ends};
 use crate::watched::{WaitKey, current_waits};
 use crate::{
@@ -312,9 +311,12 @@ pub enum OutOfReach {
         item: ItemNumber,
         under: ItemNumber,
     },
-    /// The watch of the project's main has not seen the pull request of this number merged into it: an item ends as
-    /// merged outside the engine only by one it has.
-    Unmerged(u64),
+    /// The host of the project does not say the pull request of this number is merged into its main, for this reason, in
+    /// words: an item ends as merged outside the engine only by one it does.
+    Unmerged {
+        pull: u64,
+        why: String,
+    },
     /// The question is no one a cell asks how its work is to be split, and the owner has not switched on that the
     /// architects answer.
     AnsweringOff(String),
@@ -379,6 +381,10 @@ pub struct Refusal {
     pub at: Option<usize>,
     pub why: BatchRefused,
 }
+
+/// What the host of the project of a batch said of each pull request the batch ends an item by as merged outside the
+/// engine: that it is merged into the project's main, or why it is not taken as merged.
+pub type MergedSaid = BTreeMap<u64, Result<(), String>>;
 
 /// What came of a batch: made where nothing was refused, and nothing of it made otherwise.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -566,6 +572,8 @@ struct OnCopies<'d> {
     /// Each observation of the project an act names that the store holds and has not deleted, with the item that took
     /// it in, where an item whose work is not cancelled did.
     observations: BTreeMap<u64, Option<ItemNumber>>,
+    /// What the project's host said of each pull request the batch ends an item by.
+    pulls: &'d MergedSaid,
 }
 
 /// The work an act of a batch makes something happen to: the one an add of the batch makes, by its place among the
@@ -620,11 +628,12 @@ impl Driver {
         (asking, call): (WorkNumber, HaltId),
         why: &str,
         acts: Vec<BatchAct>,
+        pulls: &MergedSaid,
         result: impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
         let architect = self.architect_asking(asking, call);
         let scoped = self.open_watch_by(architect.as_ref().map(|(_, by)| by))?;
-        let done = self.act_batch_in_scope(now, (asking, call), architect, why, acts, result);
+        let done = self.act_batch_in_scope(now, (asking, call), architect, why, (acts, pulls), result);
         self.close_watch(scoped, done)
     }
 
@@ -655,7 +664,7 @@ impl Driver {
         (asking, call): (WorkNumber, HaltId),
         architect: Option<(String, Actor)>,
         why: &str,
-        acts: Vec<BatchAct>,
+        (acts, pulls): (Vec<BatchAct>, &MergedSaid),
         result: impl Fn(&Batched) -> String,
     ) -> Result<(Batched, Vec<Todo>), Failed> {
         self.going()?;
@@ -698,6 +707,7 @@ impl Driver {
             by: &by,
             next,
             observations,
+            pulls,
         };
         let delivered = self.delivered_waits(asking, call);
         let mut dispositions = BTreeMap::new();
@@ -1434,7 +1444,7 @@ impl OnCopies<'_> {
                 }
                 match &asked {
                     Asked::Reopen => self.not_held(copies, item)?,
-                    Asked::MergedOutside(pull) => self.seen_merged(*pull)?,
+                    Asked::MergedOutside(pull) => self.said_merged(*pull)?,
                     Asked::Cancel | Asked::Item(_) => {}
                 }
                 self.change(at, item, asked, &acted, copies)
@@ -1818,6 +1828,18 @@ impl OnCopies<'_> {
         }
     }
 
+    /// Refused where the project's host does not say the pull request is merged into the project's main. No pull
+    /// request has the number 0, which the change refuses in its own words.
+    fn said_merged(&self, pull: u64) -> Result<(), BatchRefused> {
+        let why = match self.pulls.get(&pull) {
+            _ if pull == 0 => return Ok(()),
+            Some(Ok(())) => return Ok(()),
+            Some(Err(why)) => why.clone(),
+            None => "the host was not asked".to_string(),
+        };
+        Err(BatchRefused::OutOfReach(OutOfReach::Unmerged { pull, why }))
+    }
+
     /// Refuses to lift the engine's pause while the owner has not switched on that the architects answer: the owner
     /// alone lets such a work on then.
     fn not_held(&self, copies: &Copies, item: ItemNumber) -> Result<(), BatchRefused> {
@@ -1837,20 +1859,6 @@ impl OnCopies<'_> {
         {
             true => Err(BatchRefused::OutOfReach(OutOfReach::SafetyHold(item))),
             false => Ok(()),
-        }
-    }
-
-    /// Refused where the watch of the project's main has not seen the pull request merged into it: no first-parent
-    /// commit it last read came in by that pull request, as the host said, or it read none ([`Driver::main_lines`]).
-    /// Nothing is started to check it.
-    fn seen_merged(&self, pull: u64) -> Result<(), BatchRefused> {
-        let seen = match self.driver.main_lines.get(&self.project) {
-            Some(main_line::Line::Read(read)) => (read.commits.iter()).any(|commit| commit.pulls.contains(&pull)),
-            Some(main_line::Line::Without | main_line::Line::Unreadable { .. }) | None => false,
-        };
-        match seen {
-            true => Ok(()),
-            false => Err(BatchRefused::OutOfReach(OutOfReach::Unmerged(pull))),
         }
     }
 

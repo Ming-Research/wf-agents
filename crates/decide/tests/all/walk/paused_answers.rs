@@ -1,5 +1,5 @@
-//! A paused work still answers a note, a person's words to a cell: while it is paused, a run starts only for a cell
-//! one of whose reasons is a note that runs it, written by a person since the cell last ran: since the run of its
+//! A paused work still answers the owner's words to a cell: while it is paused, a run starts only for a cell
+//! one of whose reasons is a message that runs it, written by a person since the cell last ran: since the run of its
 //! record started, or with no record since its first run started; a cell no run of which has started waits. Nothing
 //! else starts, whatever else a person writes and an answer to a question included, the order of the walk is kept, and
 //! what that run writes waits for the work to be let on.
@@ -8,15 +8,15 @@ use decide::run::Hold;
 
 use super::*;
 
-/// A research that reads the background, which people write, the outside's main and a note to it, and an
-/// implementation that reads the plan and a note to it; both ran once. Returns the plan and the code.
+/// A research that reads the background, which people write, the outside's main and a message to it, and an
+/// implementation that reads the plan and a message to it; both ran once. Returns the plan and the code.
 fn ran() -> (World, Seq, Seq) {
     let cells = vec![
         cell("research", &["background", "main", "to research"], &["plan"]),
         cell("implement", &["plan", "main", "to implement"], &["code"]),
     ];
     let mut w = World::with_gate(cells);
-    w.notes(&["to research", "to implement"]);
+    w.words(&["to research", "to implement"]);
     w.person_writes("background");
     let plan = w.run("research", &[("plan", Matters)]);
     let code = w.run("implement", &[("code", Matters)]);
@@ -45,12 +45,12 @@ fn a_paused_work_runs_a_cell_for_what_a_person_wrote_to_it_since_it_last_ran() {
 }
 
 #[test]
-fn a_paused_work_does_not_answer_what_a_person_wrote_that_is_no_note() {
+fn a_paused_work_does_not_answer_what_a_person_wrote_that_is_not_the_owners_words() {
     let (mut w, ..) = ran();
     w.pause();
     w.person_writes("background");
     assert!(matches!(w.decide(), Decision::Paused { .. }));
-    // A note besides it is answered, and the run is for both.
+    // A message besides it is answered, and the run is for both.
     w.person_writes("to research");
     assert_eq!(
         reasons(&w.decide()),
@@ -122,23 +122,23 @@ fn a_cell_whose_reasons_include_what_a_person_wrote_and_more_runs_while_the_work
 }
 
 #[test]
-fn a_cell_that_never_ran_waits_for_the_work_to_be_let_on_though_a_person_wrote_a_note_it_reads() {
+fn a_cell_that_never_ran_waits_for_the_work_to_be_let_on_though_a_person_wrote_a_message_it_reads() {
     let mut w = World::with_gate(vec![cell("research", &["to research"], &["plan"])]);
-    w.notes(&["to research"]);
+    w.words(&["to research"]);
     w.pause();
     w.person_writes("to research");
     // It runs because it has no record: the work, added paused, begins nothing before it is let on.
     assert!(matches!(w.decide(), Decision::Paused { .. }));
 }
 
-/// A research that ran once, and an implementation of the plan that reads a note to it, whose first run has started:
+/// A research that ran once, and an implementation of the plan that reads a message to it, whose first run has started:
 /// the plan and that run.
 fn implementing() -> (World, Seq, RunId) {
     let mut w = World::with_gate(vec![
         cell("research", &["background"], &["plan"]),
         cell("implement", &["plan", "to implement"], &["code"]),
     ]);
-    w.notes(&["to implement"]);
+    w.words(&["to implement"]);
     w.person_writes("background");
     let plan = w.run("research", &[("plan", Matters)]);
     let run = w.start("implement");
@@ -146,7 +146,7 @@ fn implementing() -> (World, Seq, RunId) {
 }
 
 #[test]
-fn a_cell_whose_first_run_rests_as_a_person_writes_to_it_goes_on_once_let_on_and_then_answers_the_note() {
+fn a_cell_whose_first_run_rests_as_a_person_writes_to_it_goes_on_once_let_on_and_then_answers_the_message() {
     let (mut w, plan, run) = implementing();
     w.returns("implement");
     w.pause();
@@ -158,7 +158,7 @@ fn a_cell_whose_first_run_rests_as_a_person_writes_to_it_goes_on_once_let_on_and
     w.go_on("implement");
     let code = w.finish("implement", &[("code", Matters)]);
     w.pause();
-    // The note was not told to that run: it stays new, and the paused work answers it.
+    // The message was not told to that run: it stays new, and the paused work answers it.
     assert_eq!(
         w.decide(),
         runs(
@@ -187,14 +187,15 @@ fn a_cell_whose_first_round_was_under_way_as_a_person_wrote_to_it_runs_again_for
 }
 
 #[test]
-fn a_paused_work_does_not_answer_a_note_written_before_the_cell_last_ran_that_a_changed_flow_gives_it() {
+fn a_paused_work_does_not_answer_a_message_written_before_the_cell_last_ran_that_a_changed_flow_gives_it() {
     let mut w = World::with_gate(vec![cell("implement", &["plan"], &["code"])]);
-    w.notes(&["to implement"]);
+    // Each message to a line is an entry of its own, so a changed flow that brings one runs the cell.
+    w.dialogue("to implement");
     w.person_writes("to implement");
     w.person_writes("plan");
     w.run("implement", &[("code", Matters)]);
     w.pause();
-    // The changed flow gives the implementation the note, which a person wrote before it last ran.
+    // The changed flow gives the implementation the message, which a person wrote before it last ran.
     w.install(vec![cell("implement", &["plan", "to implement"], &["code"]), gate()]);
     assert!(matches!(w.decide(), Decision::Paused { .. }));
     // Written again by a person, it is answered.
@@ -206,9 +207,10 @@ fn a_paused_work_does_not_answer_a_note_written_before_the_cell_last_ran_that_a_
 }
 
 #[test]
-fn a_pause_holds_back_the_rounds_of_a_run_started_for_a_note_written_before_the_cell_last_ran() {
+fn a_pause_holds_back_the_rounds_of_a_run_started_for_a_message_written_before_the_cell_last_ran() {
     let mut w = World::with_gate(vec![cell("implement", &["plan"], &["code"])]);
-    w.notes(&["to implement"]);
+    // Each message to a line is an entry of its own, so a changed flow that brings one runs the cell.
+    w.dialogue("to implement");
     w.person_writes("to implement");
     w.person_writes("plan");
     w.run("implement", &[("code", Matters)]);
@@ -248,7 +250,7 @@ fn a_pause_holds_back_nothing_of_a_run_for_what_a_person_wrote_but_a_round_after
 }
 
 #[test]
-fn a_pause_the_engine_made_while_a_notes_round_was_under_way_holds_back_the_round_after_its_failure() {
+fn a_pause_the_engine_made_while_a_messages_round_was_under_way_holds_back_the_round_after_its_failure() {
     let (mut w, ..) = ran();
     w.pause();
     w.person_writes("to implement");
@@ -262,11 +264,11 @@ fn a_pause_the_engine_made_while_a_notes_round_was_under_way_holds_back_the_roun
     assert_eq!(decide::hold(&w.flow, &w.records, run), Hold::Nothing);
 }
 
-// The engine's pause of the works going on as it starts is no pause for a failure: a run for a note whose round ended
+// The engine's pause of the works going on as it starts is no pause for a failure: a run for a message whose round ended
 // before it holds nothing back and is not given its round again as one whose failure paused the work is. Fails where a
 // pause of a batch is read as the pause of a failure.
 #[test]
-fn the_engines_pause_in_a_batch_is_no_failure_that_holds_back_the_round_after_a_notes_run() {
+fn the_engines_pause_in_a_batch_is_no_failure_that_holds_back_the_round_after_a_messages_run() {
     let (mut w, ..) = ran();
     w.person_writes("to implement");
     let run = w.start("implement");
@@ -335,7 +337,7 @@ fn a_pause_holds_back_every_round_of_a_run_for_what_no_person_wrote() {
     w.pause();
     assert_eq!(decide::hold(&w.flow, &w.records, research), Hold::Rounds);
     let mut first = World::with_gate(vec![cell("research", &["to research"], &["plan"])]);
-    first.notes(&["to research"]);
+    first.words(&["to research"]);
     first.person_writes("to research");
     let run = first.start("research");
     first.returns("research");
@@ -350,7 +352,7 @@ fn a_persons_choice_runs_nothing_while_the_work_is_paused() {
     // A person writes the choice as it stands: its meaning does not change, and no cell has a reason to run.
     w.person_confirms("choice", "yes");
     assert_eq!(w.decide(), resting());
-    // Changed by the person, the choice is a reason of the cell that reads it, and no note: it waits.
+    // Changed by the person, the choice is a reason of the cell that reads it, and no message: it waits.
     w.person_sets("choice", "no");
     assert!(matches!(w.decide(), Decision::Paused { .. }));
     w.resume();

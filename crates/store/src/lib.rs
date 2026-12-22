@@ -825,12 +825,8 @@ pub trait Storage {
     fn roll_back_scope(&mut self) -> Result<(), Fault>;
 
     /// Every pause of everything the store kept before the batches, set or lifted, in the order they were kept; none in
-    /// a store that never kept one, and none that was kept since the retired pause was turned off.
+    /// a store that never kept one.
     fn retired_pauses(&self) -> Result<Vec<RetiredPause>, Fault>;
-
-    /// Keeps that the retired pause of everything is turned off at this time, by the engine, as it turns the pause that
-    /// stood into a batch of pauses of the works.
-    fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault>;
 
     /// Whether the sessions of works that wait are kept warm, as it was last switched; they are where it was never
     /// switched, as in a store that never kept it.
@@ -964,6 +960,10 @@ pub trait Storage {
     /// Each machine, workflow, job and step the engine said a fault of whose latest observation is not handled, with
     /// that observation's number.
     fn unhandled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault>;
+
+    /// Each machine, workflow, job and step of which a fault said was handled, with when the latest of them was, in
+    /// milliseconds since 1970: a failure created at or before then is one the fault was taken in with.
+    fn handled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault>;
 
     /// Every turn on a machine that a measurement asked for and the engine saw end, the earliest asked first.
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault>;
@@ -1647,17 +1647,6 @@ impl Storage for Store {
         Ok(())
     }
 
-    fn end_retired_pause(&mut self, at: Time) -> Result<(), Fault> {
-        self.write(|db| {
-            execute(
-                db,
-                "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
-                rusqlite::params![RETIRED_PAUSE, tables::name("switches", &TurnedBy::Engine)?, at.0],
-            )?;
-            Ok(())
-        })
-    }
-
     fn keeping_warm(&self) -> Result<bool, Fault> {
         Ok(self
             .latest(Switch::KeepWarm)?
@@ -1906,6 +1895,10 @@ impl Storage for Store {
         Observations::unhandled_machine_faults(&self.db)
     }
 
+    fn handled_machine_faults(&self) -> Result<Vec<(MachineFaultKey, u64)>, Fault> {
+        Observations::handled_machine_faults(&self.db)
+    }
+
     fn machine_holds(&self) -> Result<Vec<MachineHold>, Fault> {
         let mut query = cached(
             &self.db,
@@ -1931,10 +1924,10 @@ impl Storage for Store {
         self.write(|db| {
             execute(
                 db,
-                "INSERT OR IGNORE INTO machine_holds \
+                "INSERT INTO machine_holds \
                  (work, asking, measure, again, machine, asked, began, ended, cores, how, unseen, disturbed, slice, visit, \
                   runner_checks_complete) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(?13, -1), ?14, ?15)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(?13, -1), ?14, ?15) ON CONFLICT DO NOTHING",
                 rusqlite::params![
                     hold.work.0,
                     hold.asking,

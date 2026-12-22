@@ -197,9 +197,7 @@ fn told(flow: &Compiled, work: &Work, tally: &Tally, coming: &[Event]) -> Vec<Ev
         let content = automatic.or_else(|| {
             // The request is already recorded, but its write must not interrupt a round. The position of the latest
             // version also tells a reopened driver whether it has already told the line.
-            if work.records.rounds.len() > work.records.returned.len()
-                || declared.writes.get(ARCHITECT_SESSION_WORD).is_none()
-            {
+            if work.records.any_round_unended() || declared.writes.get(ARCHITECT_SESSION_WORD).is_none() {
                 return None;
             }
             let request = declared

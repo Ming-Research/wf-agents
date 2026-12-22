@@ -7,7 +7,7 @@
 //! alone (principle `decide-purely`). No pause is among them: every pause is a work's own, and the walk reads it from
 //! the work's records.
 //!
-//! A slot is wanted by every round of a cell that takes one, a round that answers a note among them, and by nothing
+//! A slot is wanted by every round of a cell that takes one, a round that answers the owner among them, and by nothing
 //! that begins no round: what a round handed in is taken, and the calls it asked for are made, whether a slot is free
 //! or not. The turn is wanted by every round of a cell that takes it, and likewise by nothing else.
 //!
@@ -267,18 +267,18 @@ fn stays_whole(flow: &Flow, records: &Records, stay: Stay) -> bool {
     match latest {
         Some(latest) => {
             // The latest round of the run is the run's latest round of all, whichever it is.
-            let began = records.rounds.iter().filter(|round| round.run == latest.run).count();
-            let mut returned: Vec<Seq> = (records.returned.iter())
-                .filter(|returned| returned.run == latest.run)
-                .map(|returned| returned.at)
-                .collect();
-            if returned.len() < began {
+            if records.run_unended(latest.run) {
                 return within;
             }
             if stay == Stay::Hold {
                 if !within {
                     return false;
                 }
+                let (began, _) = records.rounds_of(latest.run);
+                let mut returned: Vec<Seq> = (records.returned.iter())
+                    .filter(|returned| returned.run == latest.run)
+                    .map(|returned| returned.at)
+                    .collect();
                 returned.sort();
                 let Some(end) = returned.get(began - 1).copied() else {
                     return false;

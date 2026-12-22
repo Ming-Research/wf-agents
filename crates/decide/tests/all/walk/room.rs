@@ -1,7 +1,7 @@
 //! What the engine as a whole leaves a work room for (`decide::Room`): where no slot is free, a cell that takes one
 //! waits for it before it runs, a run at rest of such a cell has no round, and a cell that takes none, as the engine's
-//! own acts, goes on as it would; and what the work's own pause holds back of a run at rest, a note being answered
-//! under it.
+//! own acts, goes on as it would; and what the work's own pause holds back of a run at rest, the owner's words being
+//! answered under it.
 
 use decide::run::Hold;
 use decide::{Room, decide_in, hold_in, taking_slot};
@@ -15,7 +15,7 @@ const FULL: Room = Room {
     check: None,
 };
 
-/// A research that reads the background, which people write, and a note to it; an implementation that reads the plan;
+/// A research that reads the background, which people write, and the owner's words to it; an implementation that reads the plan;
 /// both ran once, and the work rests at the merge.
 fn ran() -> World {
     let cells = vec![
@@ -23,7 +23,7 @@ fn ran() -> World {
         cell("implement", &["plan"], &["code"]),
     ];
     let mut w = World::with_gate(cells);
-    w.notes(&["to research"]);
+    w.words(&["to research"]);
     w.person_writes("background");
     w.run("research", &[("plan", Matters)]);
     w.run("implement", &[("code", Matters)]);
@@ -77,7 +77,7 @@ fn with_no_slot_free_a_cell_that_takes_one_waits_for_it_and_one_that_takes_none_
 }
 
 #[test]
-fn a_note_answered_under_the_works_own_pause_waits_for_a_slot_too() {
+fn a_message_answered_under_the_works_own_pause_waits_for_a_slot_too() {
     let mut w = ran();
     w.person_writes("to research");
     w.pause();
@@ -99,27 +99,27 @@ fn a_slot_holds_back_every_round_of_a_cell_that_takes_one_and_a_pause_what_a_pau
     assert_eq!(hold_in(&w.flow, &w.records, run, Room::FREE), Hold::Nothing);
     assert_eq!(hold_in(&w.flow, &w.records, run, FULL), Hold::Rounds);
     assert_eq!(decide::hold(&w.flow, &paused_itself(&w), run), Hold::Rounds);
-    // Of a run for a note, the work's own pause holds back only a round given again after one that failed for which the
+    // Of a run for the owner's words, the work's own pause holds back only a round given again after one that failed for which the
     // engine paused the work, and so, with the pause made before the run began, nothing; a slot, every round.
     w.finish("research", &[("plan", Matters)]);
     let mut paused = w.clone();
     paused.pause();
-    let mut note = None;
+    let mut spoken = None;
     for w in [&mut w, &mut paused] {
         w.person_writes("to research");
-        note = Some(w.start("research"));
+        spoken = Some(w.start("research"));
         w.returns("research");
     }
-    let note = note.expect("the note's run started");
+    let spoken = spoken.expect("the spoken's run started");
     assert_eq!(
         paused.records.started.last().map(|s| s.run),
-        Some(note),
+        Some(spoken),
         "the same run in both"
     );
-    assert_eq!(decide::hold(&w.flow, &paused.records, note), Hold::Nothing);
-    assert_eq!(hold_in(&w.flow, &w.records, note, FULL), Hold::Rounds);
+    assert_eq!(decide::hold(&w.flow, &paused.records, spoken), Hold::Nothing);
+    assert_eq!(hold_in(&w.flow, &w.records, spoken, FULL), Hold::Rounds);
     // The run goes on whatever the room: what it does next is the engine's to hold back.
-    assert_eq!(decide_in(&w.flow, &w.records, FULL), go_on("research", note));
+    assert_eq!(decide_in(&w.flow, &w.records, FULL), go_on("research", spoken));
 }
 
 #[test]

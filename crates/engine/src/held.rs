@@ -3,7 +3,7 @@
 //! The walk says, as data, what holds back a run it would start: the engine's pause of the work (`Paused`), its item's
 //! hold or the running scope (`Stopped`), the turn of the work's project or a slot (a wait for one). Of a run at rest
 //! that goes on, it is what the run does next that says whether anything holds it: a pause holds back only a round, and
-//! only some rounds of a run that answers a note, and the turn and a slot only the rounds of a cell that takes them.
+//! only some rounds of a run that answers the owner, and the turn and a slot only the rounds of a cell that takes them.
 //! That is worked out here, with the run's own log, by the same functions the engine's loop uses, so that what is shown
 //! of a work and what the loop did with it cannot differ.
 

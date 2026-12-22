@@ -41,7 +41,7 @@ the owner's pauses, when a work is at its end.
    the cell did not write, and none of those that are new to no cell (9, 30, 31, 39). At a cell's first round nothing
    is consumed yet, and everything it watches is new. A cell that starts to watch a datum, as a changed flow makes it,
    has passed the versions written before its latest finished run: they are not new to it (principle
-   flow-change-spares-works). Messages to a line, questions and notes are not passed this way.
+   flow-change-spares-works). Messages to a line and questions are not passed this way.
 
 6. The engine chooses by this. Going through the flow from its start, it takes the first cell that watches a datum new
    to it and that the flow lets run, whether a cell before it or after it wrote that datum, and runs it for one round.

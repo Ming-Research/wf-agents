@@ -596,7 +596,7 @@ mod tests {
     }
 
     // A work its own pause holds is passed over by the turn, and keeps the time it has wanted it: the turn goes to the work
-    // that came to want it after, and, where a note runs the paused work's cell, the work is kept from the turn by that
+    // that came to want it after, and, where the owner's words run the paused work's cell, the work is kept from the turn by that
     // work since the time before its pause. Fails where the pause breaks its stretch of wanting, or the turn goes to the
     // paused work.
     #[test]

@@ -73,10 +73,6 @@ impl Storage for Failing {
         self.store.retired_pauses()
     }
 
-    fn end_retired_pause(&mut self, at: Time) -> Result<(), store::Fault> {
-        self.store.end_retired_pause(at)
-    }
-
     fn keeping_warm(&self) -> Result<bool, store::Fault> {
         self.store.keeping_warm()
     }
@@ -279,6 +275,10 @@ impl Storage for Failing {
 
     fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
         self.store.unhandled_machine_faults()
+    }
+
+    fn handled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
+        self.store.handled_machine_faults()
     }
 
     fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {

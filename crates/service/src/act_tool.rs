@@ -1022,7 +1022,7 @@ impl Words<'_> {
                 let (item, under) = (self.item(*item), self.item(*under));
                 self.said("drawn_under", &[("item", &item), ("under", &under)])
             }
-            OutOfReach::Unmerged(pull) => self.said("not_merged", &[("pull", &pull.to_string())]),
+            OutOfReach::Unmerged { pull, why } => self.said("not_merged", &[("pull", &pull.to_string()), ("why", why)]),
             OutOfReach::AnsweringOff(question) => self.said("answering_off", &[("question", question)]),
             OutOfReach::OwnersOnly(question) => self.said("owners_only", &[("question", question)]),
             OutOfReach::WaitNotForOwner => self.said("wait_not_for_owner", &[]),

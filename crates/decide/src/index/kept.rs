@@ -745,6 +745,17 @@ impl Records {
         })
     }
 
+    /// Whether any round of the work began and has not ended, of whatever run, one finished or abandoned among them.
+    pub fn any_round_unended(&self) -> bool {
+        self.with_index(|index, _, _| !index.runs.unended.is_empty())
+    }
+
+    /// Whether a round of this run began and has not ended, whether or not the run has finished or been abandoned.
+    pub fn run_unended(&self, run: RunId) -> bool {
+        let (began, ended) = self.rounds_of(run);
+        began > ended
+    }
+
     /// The run of the cell whose round is under way, where one is: a run of the cell that has neither finished nor been
     /// abandoned and has begun more rounds than have ended. Read of the runs whose rounds are under way, the start of each
     /// counted as read.
@@ -1302,7 +1313,7 @@ impl Kept {
         }
         for run in &touched {
             let at = &index.runs.runs[run];
-            if at.returns.len() > at.rounds.len() {
+            if at.returns.len() > at.rounds.len() || super::order_fault(r, at, *run).is_err() {
                 return None;
             }
         }

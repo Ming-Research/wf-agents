@@ -611,10 +611,9 @@ CREATE TABLE merged_outside (
 -- says its default. `keep_warm`: the sessions of works that wait are kept warm; on by default. `moving_on`: the engine
 -- may move to another account at the usage limit of the one in use; off by default. `architect_answers`: the
 -- architects answer the questions put to the owner, as their rules say; off by default. Only the owner turns them on or
--- off. `everything_paused` is retired: every work was paused, and no work began a round but those of a run that
--- answers a note, as a work's own pause holds them back. Its rows are kept as what was, and the one row written now is
--- an off row, as the engine turns the pause that stood into a batch of pauses of the works. The switches are the
--- installation's, not a work's, and the engine's own state and no setting, so that a change takes effect at once.
+-- off. `everything_paused` is retired: it said whether every work was paused. Its rows are kept as what was, and
+-- none is written now. The switches are the installation's, not a work's, and the engine's own state and no setting,
+-- so that a change takes effect at once.
 CREATE TABLE switches (
     n INTEGER PRIMARY KEY,
     switch TEXT NOT NULL CHECK (switch IN ('keep_warm', 'moving_on', 'architect_answers', 'everything_paused')),

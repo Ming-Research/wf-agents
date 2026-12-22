@@ -271,6 +271,34 @@ fn a_message_goes_to_no_cell_whose_line_takes_none_nor_to_one_the_flow_does_not_
     );
 }
 
+// The reply to the owner's message in a paused work calls tools, and goes on with their results to its end; nothing
+// else begins until the work is let on. Fails where the pause holds back a call of that run or the round after it.
+#[test]
+fn a_run_for_the_owners_message_has_its_calls_and_finishes_while_the_work_stays_paused() {
+    let (mut w, run) = researching();
+    let mut came = Came::hands_in(vec![handed("plan", None)]);
+    came.said.questions = vec![asked("which", true)];
+    assert_eq!(w.returns(run, came), []);
+    w.on(Event::Paused {
+        by: Pauser::Engine,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    let (replying, cell, ..) = round(&w.says(To::Line("main".into()), "What is the state?"));
+    let calls = calls_of(&w.returns(replying, Came::asks(vec![tool("a")])));
+    let effects = w.done(calls[0].0);
+    let (next, next_cell, number, given) = round(&effects);
+    assert_eq!((next_cell, number), (cell, 1));
+    assert_eq!(given, Given::Results(vec![calls[0].0]));
+    assert_eq!(
+        w.returns(next, Came::works(vec!["main_owner_messages".into()], Vec::new())),
+        []
+    );
+    assert!(w.work.records.finished.iter().any(|finished| finished.run == next));
+    assert!(decide::paused(&w.work.records));
+}
+
 #[test]
 fn a_message_to_a_line_whose_cell_waits_for_its_question_enters_it() {
     let (mut w, run) = researching();

@@ -562,11 +562,18 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str, held:
     let mut made_from = None;
     let made = !place.dir.exists();
     if !made {
-        let on = git(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
-        if on != branch {
+        let head = said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
+        // A checkout on no branch at the work's place is what a fork of the ended work runs in: a reopened work takes
+        // it up, keeping the directory, as the fork may run there still.
+        if head.code == Some(1) && kept {
+            git(Git::Change, &place.dir, &["checkout", "--quiet", &place.branch]).await?;
+        } else if !head.ok {
+            return Err(format!("git symbolic-ref of {}: {}", place.dir.display(), head.err));
+        } else if head.out != branch {
             return Err(format!(
-                "{} is there already, and is not the worktree of the branch {branch}: it is on {on}",
+                "{} is there already, and is not the worktree of the branch {branch}: it is on {}",
                 place.dir.display(),
+                head.out,
             ));
         }
     } else {

@@ -41,7 +41,7 @@ describe("the item's body, read from the data the flow's card names", () => {
       values: null,
       default: null,
       what: null,
-      writtenBy: { cells: ['research'], people: false, note: false, outside: null },
+      writtenBy: { cells: ['research'], people: false, outside: null },
       readBy: { cells: [], conditions: [], tests: [], shown: true },
     });
     // The card names `how` before `why`, and a datum nothing has written yet; `background` and `plan_owner` stand in
@@ -145,7 +145,7 @@ describe("the item's body, with what is read of each section that is new", () =>
     values: null,
     default: null,
     what: null,
-    writtenBy: { cells: ['research'], people: false, note: false, outside: null },
+    writtenBy: { cells: ['research'], people: false, outside: null },
     readBy: { cells: [], conditions: [], tests: [], shown: true },
   });
   const flow: Flow = {
@@ -342,7 +342,7 @@ describe('what the owner may rule of a precondition the work waits for', () => {
       values,
       default: null,
       what: null,
-      writtenBy: { cells: ['research'], people: true, note: false, outside: null },
+      writtenBy: { cells: ['research'], people: true, outside: null },
       readBy: { cells: [], conditions: [], tests: ['changes'], shown: false },
     });
     const words = 'The plan changes the design tree';
@@ -399,7 +399,7 @@ describe('what the owner may rule of a precondition the work waits for', () => {
           values: ['yes', 'no'],
           default: null,
           what: null,
-          writtenBy: { cells: ['research'], people: true, note: false, outside: null },
+          writtenBy: { cells: ['research'], people: true, outside: null },
           readBy: { cells: [], conditions: [], tests: [], shown: false },
         },
       ],

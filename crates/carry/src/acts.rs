@@ -429,9 +429,7 @@ async fn working_in<'r>(repository: &'r Mutex<()>, stop: &Stop) -> MutexGuard<'r
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.
 pub(crate) fn prune(held: &Held<(WorkNumber, RunId, usize), RoundReply>, round: &Round) {
     let records = &round.kept.records;
-    held.prune(|(work, run, number)| {
-        *work == round.work && records.returned.iter().filter(|r| r.run == *run).count() >= *number
-    });
+    held.prune(|(work, run, number)| *work == round.work && records.rounds_of(*run).1 >= *number);
 }
 
 impl<H: Host> Rounds for Acts<H> {
@@ -778,7 +776,22 @@ impl<H: Host> Inner<H> {
             "mergeable" => {
                 let kept = self.host.kept_main();
                 let tree = (&words.tree, protecting.tree.as_str());
-                let found = mergeable(project, &place, &kept, &self.repository, stop, &words.check, tree).await?;
+                let main_at = main_at(&round.flow, &project.main);
+                let reads = |head: &str| {
+                    if let Some((block, said)) = main_at(head) {
+                        teller.outside_wrote_for_round(block, said);
+                    }
+                };
+                let found = mergeable(
+                    project,
+                    &place,
+                    (&kept, &reads),
+                    &self.repository,
+                    stop,
+                    &words.check,
+                    tree,
+                )
+                .await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
             "landable" => {
@@ -788,7 +801,21 @@ impl<H: Host> Inner<H> {
                 let listed = lot::list_of(&round.flow, &round.kept);
                 let beneath = lot::beneath(listed.as_ref().map(|(_, list)| list.as_slice()), round.work);
                 let checked = checked.as_deref().map(|checked| (checked, beneath));
-                let found = landable(project, checked, &kept, &self.repository, stop, &words.landable).await?;
+                let main_at = main_at(&round.flow, &project.main);
+                let reads = |head: &str| {
+                    if let Some((block, said)) = main_at(head) {
+                        teller.outside_wrote_for_round(block, said);
+                    }
+                };
+                let found = landable(
+                    project,
+                    checked,
+                    (&kept, &reads),
+                    &self.repository,
+                    stop,
+                    &words.landable,
+                )
+                .await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
             "merge" => {
@@ -1241,6 +1268,9 @@ fn placed_in(placed: &git::OnMain, main: &str, words: &flow::agents::Place) -> S
 /// What the check tells the head of main it is checked against, as it reads it: whether the records the round was given
 /// say another head, or none.
 pub(crate) type ReadsMain<'a> = &'a (dyn Fn(&str) -> bool + Sync);
+
+/// What a look tells the head of main it judges against, as it reads it.
+pub(crate) type TellsMain<'a> = &'a (dyn Fn(&str) + Sync);
 
 /// What the check tells what it reads of the work's branch, as the outside's word for its round.
 pub(crate) type Wrote<'a> = &'a (dyn Fn(BlockId, String) + Sync);
@@ -1695,7 +1725,7 @@ async fn tree_faults(
 pub(crate) async fn mergeable(
     project: &Project,
     place: &git::Place,
-    kept_main: &str,
+    (kept_main, reads): (&str, TellsMain<'_>),
     repository: &Mutex<()>,
     stop: &Stop,
     words: &CheckWords,
@@ -1706,6 +1736,7 @@ pub(crate) async fn mergeable(
     // Main's head and the branch's, read in one start of git.
     let kept = format!("{kept_main}^{{commit}}");
     let (main, head) = git::two(&project.repo, &kept, &place.reference()).await?;
+    reads(&main);
     let tree = match merged_tree(project, &main, &head, words).await? {
         Ok(tree) => tree,
         Err(conflict) => return Ok(Some(conflict)),
@@ -1724,7 +1755,7 @@ pub(crate) async fn mergeable(
 async fn landable(
     project: &Project,
     checked: Option<(&str, usize)>,
-    kept_main: &str,
+    (kept_main, reads): (&str, TellsMain<'_>),
     repository: &Mutex<()>,
     stop: &Stop,
     words: &flow::agents::Landable,
@@ -1735,6 +1766,7 @@ async fn landable(
     let _held = working_in(repository, stop).await;
     let kept = format!("{kept_main}^{{commit}}");
     let main = git::git(Git::Read, &project.repo, &["rev-parse", "--verify", &kept]).await?;
+    reads(&main);
     Ok(match git::standing_on(&project.repo, &main, checked, beneath).await? {
         git::Standing::Apart => Some(fill(
             &words.text,
@@ -3699,7 +3731,7 @@ pub(crate) mod tests {
         mergeable(
             &repo.project,
             &place,
-            main,
+            (main, &|_| ()),
             &Mutex::new(()),
             &Stop::never(),
             &words().check,
@@ -3768,7 +3800,7 @@ pub(crate) mod tests {
         landable(
             &repo.project,
             checked,
-            main,
+            (main, &|_| ()),
             &Mutex::new(()),
             &Stop::never(),
             &words().landable,

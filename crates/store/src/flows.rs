@@ -33,7 +33,7 @@ pub struct KeptOutline {
 pub(crate) fn keep(db: &Connection, kept: &KeptFlow) -> Result<(), Fault> {
     for (digest, text) in kept.files.values() {
         db.execute(
-            "INSERT OR IGNORE INTO flow_files (digest, text) VALUES (?1, ?2)",
+            "INSERT INTO flow_files (digest, text) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
             params![digest, text],
         )?;
     }
@@ -43,7 +43,7 @@ pub(crate) fn keep(db: &Connection, kept: &KeptFlow) -> Result<(), Fault> {
         message: e.to_string(),
     })?;
     db.execute(
-        "INSERT OR IGNORE INTO flows (version, name, files, outline) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO flows (version, name, files, outline) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
         params![kept.version, kept.name, files, kept.outline],
     )?;
     Ok(())

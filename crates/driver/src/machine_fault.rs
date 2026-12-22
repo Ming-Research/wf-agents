@@ -89,8 +89,12 @@ enum Came {
 
 /// Judges the faults that stand in the readings of measurements of the works of one project, in the order of their
 /// machine, workflow, job and step. A failed job whose reading names no machine, no time or no step says where it failed
-/// nowhere, and is no part of any fault.
-pub fn judge<'a>(works: impl Iterator<Item = (WorkNumber, &'a Work)>) -> Vec<MachineFault> {
+/// nowhere, and is no part of any fault; neither is one created at or before the time `handled` says its place's fault
+/// was last handled, which whoever handled it has taken in.
+pub fn judge<'a>(
+    works: impl Iterator<Item = (WorkNumber, &'a Work)>,
+    handled: &[(MachineFaultKey, u64)],
+) -> Vec<MachineFault> {
     // What each measurement of a workflow came to on a machine, by when its job was created.
     let mut came: BTreeMap<(String, String, String), Vec<(u64, Came)>> = BTreeMap::new();
     let mut failures: BTreeMap<MachineFaultKey, Vec<Failure>> = BTreeMap::new();
@@ -136,6 +140,10 @@ pub fn judge<'a>(works: impl Iterator<Item = (WorkNumber, &'a Work)>) -> Vec<Mac
     let mut faults = Vec::new();
     for (key, mut failed) in failures {
         let newest = failed.iter().fold(0, |newest, failure| newest.max(failure.created));
+        // A handled fault's failures were taken in by whoever handled it.
+        if let Some((_, at)) = handled.iter().find(|(handled, _)| *handled == key) {
+            failed.retain(|failure| failure.created > *at);
+        }
         // A job of the same measurement that passed on the machine after a failure, up to the newest one there, shows the
         // step worked in between: that failure is of the time before the machine was mended.
         failed.retain(|failure| {

@@ -504,8 +504,7 @@ pub(crate) fn heard(
     // The run's rounds, its finish, the versions and what was put in to it, each as the index kept of the records finds
     // it.
     let r = &work.records;
-    let (began, ended) = r.rounds_of(run);
-    if began == ended || r.run_finished(run) {
+    if !r.run_unended(run) || r.run_finished(run) {
         return Err(Refused::NoRoundUnderWay(run));
     }
     for (block, version) in &versions {

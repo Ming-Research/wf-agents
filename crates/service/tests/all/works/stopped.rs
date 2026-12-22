@@ -121,10 +121,6 @@ impl Storage for Failing {
         self.store.retired_pauses()
     }
 
-    fn end_retired_pause(&mut self, at: Time) -> Result<(), store::Fault> {
-        self.store.end_retired_pause(at)
-    }
-
     fn keeping_warm(&self) -> Result<bool, store::Fault> {
         self.store.keeping_warm()
     }
@@ -352,6 +348,10 @@ impl Storage for Failing {
 
     fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
         self.store.unhandled_machine_faults()
+    }
+
+    fn handled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {
+        self.store.handled_machine_faults()
     }
 
     fn machine_holds(&self) -> Result<Vec<store::MachineHold>, store::Fault> {
@@ -1791,4 +1791,48 @@ async fn an_unsaved_isolated_result_is_given_again_when_its_caller_resumes() {
     let work = service.driver().work(work).unwrap().work;
     assert_eq!(work.results[&call].as_ref(), result);
     assert_eq!(work.records.done.iter().filter(|done| done.halt == call).count(), 1);
+}
+
+// A wait's end that the store did not take is held; the owner then cancels the work, which withdraws the wait and answers
+// it. Cancelling a work is no fault of the engine, so it leaves no observation: the held end has been overtaken by the
+// withdrawal. Reference: the rule that a call has one result (`Tools::withdraw`, and `Refused::AlreadyDone`), and
+// principle nothing-passes-for-normal, by which an observation says something went wrong. Fails where the held end is
+// given after the withdrawal has answered the call, and the engine reports its own refusal of it.
+#[tokio::test(start_paused = true)]
+async fn cancelling_a_work_that_holds_an_unsaved_end_of_a_wait_adds_no_observation() {
+    let (mut service, mut inbox, rigs, dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("Greet the user", &[]));
+    assert!(let_on(&mut service, work).0.is_ok());
+    let run = first_started(&mut service, &mut inbox, work).await;
+    service
+        .take(Message::Happened {
+            work,
+            event: Event::Failed {
+                run,
+                why: "it failed in passing".to_string(),
+                failure: decide::run::Failure::Passing,
+                resets: None,
+                hindrance: None,
+                spent: work::Spent::NOTHING,
+                stopped_after_ms: None,
+            },
+        })
+        .expect("the loop takes it");
+    let halt = {
+        let kept = service.driver().work(work).expect("the work");
+        (kept.work.records.halted.iter())
+            .find(|halted| matches!(kept.work.halts.get(&halted.halt), Some(work::Halt::Wait { .. })))
+            .expect("the round waits to be tried again")
+            .halt
+    };
+    rigs.diverge.store(true, Ordering::SeqCst);
+    service.take(Message::Due { work, halt }).expect("the loop takes it");
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    assert!(act_on(&mut service, work, Act::Cancel { why: None }).0.is_ok());
+    let kept = Observations::open(dir.path().join("store.sqlite"))
+        .expect("the observations open")
+        .all()
+        .expect("the observations are read");
+    let said: Vec<_> = kept.iter().map(|o| (o.title.clone(), o.text.clone())).collect();
+    assert_eq!(said, [], "cancelling added an observation");
 }

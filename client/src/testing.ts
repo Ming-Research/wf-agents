@@ -150,7 +150,6 @@ export type Declared = Partial<{
   values: string[];
   default: string;
   people: boolean;
-  note: boolean;
   outside: string;
   shown: boolean;
   what: string;
@@ -195,7 +194,6 @@ export function flowOf(
       writtenBy: {
         cells: cells.filter((c) => c.outputs.includes(b)).map((c) => c.id),
         people: blocks[b].people ?? false,
-        note: blocks[b].note ?? false,
         outside: blocks[b].outside ?? null,
       },
       readBy: {

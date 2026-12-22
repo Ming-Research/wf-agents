@@ -9,8 +9,8 @@
 //! Doing those, and saying when they are done, is the work of whatever drives the engine; [`pending`] gives again what
 //! was to be done and is not yet known as done, for a driver that starts anew (principle `effects-known-as-done`).
 //!
-//! A pause of the work holds back only what would begin a round, and not the rounds of a run that answers a note, a
-//! person's words to its cell: that run starts, and goes on to its end, while the work stays paused. A round may fail:
+//! A pause of the work holds back only what would begin a round, and not the rounds of a run that answers the
+//! owner's words to its cell: that run starts, and goes on to its end, while the work stays paused. A round may fail:
 //! it ends as any round does, nothing having come back, and the engine handles it as the kind of its cause says. Where
 //! that is to pause the work, the engine pauses it with the reason in the same step, so that the owner sees the cause
 //! before the round is given again, of any run; a failure in passing has the run wait, as a call the engine makes and

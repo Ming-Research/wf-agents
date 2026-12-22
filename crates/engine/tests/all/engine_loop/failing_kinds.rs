@@ -8,6 +8,9 @@ use decide::{Hindrance, Obstacle, Retry};
 use engine::{Back, Gate, handle_with};
 use work::Fill;
 
+use engine::spoken::To;
+
+use super::questions::{asked, researching};
 use super::*;
 
 /// The round under way of the run fails for a cause of this kind.
@@ -365,19 +368,23 @@ fn a_network_out_of_reach_at_a_cell_of_the_engine_pauses_nothing_however_often_i
 }
 
 #[test]
-fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_for_the_owner() {
-    let (mut w, write, _) = W::requested();
-    let (judge, ..) = round(&w.returns(write, hands_in(&[("text", None)])));
-    assert_eq!(w.returns(judge, hands_in(&[("verdict", Some("yes"))])), vec![]);
+fn a_message_s_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_for_the_owner() {
+    let (mut w, research) = researching();
+    let mut came = Came::hands_in(vec![handed("plan", None)]);
+    came.said.questions = vec![asked("which", true)];
+    assert_eq!(w.returns(research, came), vec![]);
     w.on(Event::Paused {
         by: Pauser::Person,
         why: None,
         waits_for: Vec::new(),
         batch: None,
     });
-    // A note to the writer is answered while the work is paused.
-    let (effects, _) = w.person_writes("opinions");
-    let (note, ..) = round(&effects);
+    // The owner's message is answered while the work is paused.
+    let effects = w.on(Event::Said {
+        to: To::Line("main".into()),
+        words: "Keep it short.".to_string(),
+    });
+    let (note, cell, ..) = round(&effects);
     // Its round takes the work over its budget, which its carrier says before the round's end, and fails in passing.
     w.on(Event::Paused {
         by: Pauser::Engine,
@@ -391,7 +398,7 @@ fn a_notes_round_that_failed_in_passing_over_its_budget_waits_and_is_then_held_f
         vec![],
         "the round after it was given though the engine paused the work for it"
     );
-    assert_eq!(w.on(Event::Resumed), vec![round_effect(note, "write", 2, Given::Task)]);
+    assert_eq!(w.on(Event::Resumed), vec![round_effect(note, &cell, 2, Given::Task)]);
 }
 
 /// The round under way of the run fails because the host only kept the engine's act from running for now, for this

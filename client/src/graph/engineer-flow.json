@@ -37,7 +37,6 @@
             "Q1",
             "Q2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -104,7 +103,6 @@
         "writtenBy": {
           "cells": [],
           "changedBy": "owner",
-          "note": false,
           "outside": "asked",
           "people": false
         }
@@ -138,7 +136,6 @@
         "writes": [],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": null,
           "people": true
         }
@@ -169,7 +166,6 @@
             "D1",
             "D2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -194,7 +190,6 @@
             "M1",
             "M3"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -224,7 +219,6 @@
           "cells": [
             "M3"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -253,7 +247,6 @@
           "cells": [
             "I1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -323,7 +316,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "conversation",
           "people": false
         }
@@ -344,7 +336,6 @@
           "cells": [
             "M2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -370,7 +361,6 @@
           "cells": [
             "M1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -392,7 +382,6 @@
         "writes": [],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "completion_hold",
           "people": false
         }
@@ -416,7 +405,6 @@
             "M1",
             "M2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -443,7 +431,6 @@
           "cells": [
             "I3"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -723,7 +710,6 @@
           "cells": [
             "D1"
           ],
-          "note": false,
           "outside": "answer",
           "people": false
         }
@@ -757,7 +743,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "handed_in",
           "people": false
         }
@@ -790,7 +775,6 @@
           "cells": [
             "R1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -860,7 +844,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "conversation",
           "people": false
         }
@@ -948,7 +931,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "conversation",
           "people": false
         }
@@ -1080,7 +1062,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "dependencies",
           "people": false
         }
@@ -1113,7 +1094,6 @@
           "cells": [
             "T3"
           ],
-          "note": false,
           "outside": null,
           "people": true
         }
@@ -1138,7 +1118,6 @@
             "I1",
             "T3"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -1208,7 +1187,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "conversation",
           "people": false
         }
@@ -1296,7 +1274,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "conversation",
           "people": false
         }
@@ -1328,7 +1305,6 @@
           "cells": [
             "I1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -1397,7 +1373,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "expected_files",
           "people": false
         }
@@ -1473,7 +1448,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "fork_runs",
           "people": false
         }
@@ -1498,7 +1472,6 @@
           "cells": [
             "R1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -1526,7 +1499,6 @@
         "writes": [],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "head",
           "people": false
         }
@@ -1806,7 +1778,6 @@
           "cells": [
             "I1"
           ],
-          "note": false,
           "outside": "answer",
           "people": false
         }
@@ -1854,7 +1825,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "lot",
           "people": false
         }
@@ -1907,7 +1877,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "main",
           "people": false
         }
@@ -1930,7 +1899,6 @@
           "cells": [
             "I2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -1951,7 +1919,6 @@
           "cells": [
             "M5"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -1980,7 +1947,6 @@
           "cells": [
             "T2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -2003,7 +1969,6 @@
           "cells": [
             "M4"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -2024,7 +1989,6 @@
           "cells": [
             "S1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -2065,7 +2029,6 @@
             "Q1",
             "Q2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -2094,7 +2057,6 @@
             "D1",
             "I1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -2126,7 +2088,6 @@
           "cells": [
             "P1"
           ],
-          "note": false,
           "outside": null,
           "people": true
         }
@@ -2166,7 +2127,6 @@
             "Q1",
             "Q2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -2195,7 +2155,6 @@
             "D1",
             "P1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -2264,7 +2223,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "conversation",
           "people": false
         }
@@ -2342,7 +2300,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "protected_reasons",
           "people": false
         }
@@ -2622,7 +2579,6 @@
           "cells": [
             "Q1"
           ],
-          "note": false,
           "outside": "answer",
           "people": false
         }
@@ -2902,7 +2858,6 @@
           "cells": [
             "Q2"
           ],
-          "note": false,
           "outside": "answer",
           "people": false
         }
@@ -3182,7 +3137,6 @@
           "cells": [
             "R1"
           ],
-          "note": false,
           "outside": "answer",
           "people": false
         }
@@ -3216,7 +3170,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "handed_in",
           "people": false
         }
@@ -3241,7 +3194,6 @@
             "I1",
             "T1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -3274,7 +3226,6 @@
           "cells": [
             "T1"
           ],
-          "note": false,
           "outside": null,
           "people": true
         }
@@ -3337,7 +3288,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "running",
           "people": false
         }
@@ -3368,7 +3318,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "start",
           "people": false
         }
@@ -3401,7 +3350,6 @@
           "cells": [
             "T2"
           ],
-          "note": false,
           "outside": null,
           "people": true
         }
@@ -3426,7 +3374,6 @@
             "I1",
             "T2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -3502,7 +3449,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "test_runs",
           "people": false
         }
@@ -3695,7 +3641,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "test_times",
           "people": false
         }
@@ -3764,7 +3709,6 @@
         ],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "conversation",
           "people": false
         }
@@ -3789,7 +3733,6 @@
             "I1",
             "T4"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -3818,7 +3761,6 @@
           "cells": [
             "T4"
           ],
-          "note": false,
           "outside": null,
           "people": true
         }
@@ -3844,7 +3786,6 @@
           "cells": [
             "T4"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -3873,7 +3814,6 @@
           "cells": [
             "I1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -3907,7 +3847,6 @@
         "writes": [],
         "writtenBy": {
           "cells": [],
-          "note": false,
           "outside": "tree",
           "people": false
         }
@@ -3947,7 +3886,6 @@
             "Q1",
             "Q2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -3979,7 +3917,6 @@
           "cells": [
             "P2"
           ],
-          "note": false,
           "outside": null,
           "people": true
         }
@@ -4008,7 +3945,6 @@
             "D1",
             "P2"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }
@@ -4048,7 +3984,6 @@
           "cells": [
             "I1"
           ],
-          "note": false,
           "outside": null,
           "people": false
         }

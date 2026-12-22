@@ -1171,12 +1171,7 @@ fn a_start_that_stopped_after_any_call_of_the_store_while_it_moved_the_works_is_
     let (driver, _) = opened.expect("the start opens");
     moved_once(&whole, &driver, "no cut");
     let ops = calls.lock().expect("the calls are noted").ops.clone();
-    let writes = |op: &Op| {
-        matches!(
-            op,
-            Op::Add | Op::Change | Op::Save | Op::Scope | Op::EndRetiredPause | Op::PullClosing
-        )
-    };
+    let writes = |op: &Op| matches!(op, Op::Add | Op::Change | Op::Save | Op::Scope | Op::PullClosing);
     let cuts: Vec<usize> = (ops.iter().enumerate())
         .filter(|(_, op)| writes(op))
         .map(|(call, _)| call + 1)

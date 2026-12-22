@@ -30,16 +30,16 @@
 //! from its records as any other, what its cancel abandoned leaving no record.
 //!
 //! A pause of the work changes none of this order. It holds back the run the walk comes to, unless one of that run's
-//! reasons is a note a person wrote, or the owner's words to the cell, since the cell last ran (since the run of its
-//! record started, or with no record its first run): a paused work holds everything it would do by itself, still
-//! answers the owner's words, and lets nothing else a person writes pass, an answer to a question included: that
+//! reasons is the owner's words to the cell since the cell last ran (since the run of its record started, or with no
+//! record its first run): a paused work holds everything it would do by itself, still answers the owner's words, and
+//! lets nothing else a person writes pass, an answer to a question included: that
 //! waits, kept, for the work to be let on, and the cell then runs once for all that was answered. Such a run has its
 //! rounds while the work is paused ([`hold`]), and once it has finished what it wrote waits, as anything else does,
 //! for the work to be let on.
 //!
 //! The walk reads whether a slot is free and whether it is the work's turn to check and merge from what the scheduler
-//! gives it ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers a
-//! note as much as any other; where it is not the work's turn, a cell that takes the turn waits for it, and the turn is
+//! gives it ([`Room`]): where no slot is free, a cell that takes one waits for it before it runs, a run that answers the
+//! owner as much as any other; where it is not the work's turn, a cell that takes the turn waits for it, and the turn is
 //! asked after the pause and before the slot.
 //!
 //! The walk reads the records through their index ([`crate::index`]), built in one pass for each decision, and asks it
@@ -59,7 +59,7 @@ use crate::flow::{BlockId, Cell, CellId, Condition, Flow, Test, TestKind, TestNa
 use crate::index::{Fin, Index, Indexed, Raw, RunView, RunsRead, Versions};
 use crate::meaning::{gives_meaning, says_nothing};
 use crate::records::{
-    CallsLine, Cause, Finished, HaltId, Halted, Outsider, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
+    CallsLine, Cause, Finished, HaltId, Halted, Pause, Pauser, RecordFault, Records, RunId, Seq, Who, Write,
     cancelled_of, merge_landed_of, merged_outside_of,
 };
 use crate::room::{Room, Stay, TurnWait, stays_before};
@@ -77,8 +77,8 @@ pub enum Decision {
     /// turns to a cell before it, which tells the round once to hand in what it has ([`Decision::Hurry`]). The run may
     /// have been abandoned already, its round being stopped.
     Busy { cell: CellId, run: RunId },
-    /// The work is paused, and what it would do next is run this cell, none of whose reasons is a change of a note a
-    /// person made or of the owner's words: that run waits for the work to be let on, an answer to the cell's questions
+    /// The work is paused, and what it would do next is run this cell, none of whose reasons is a change of the owner's
+    /// words: that run waits for the work to be let on, an answer to the cell's questions
     /// among what it waits with. A cell one of whose reasons is such a change runs as if
     /// the work were not paused, and what begins no run is decided so too: a run at rest goes on, rests or is
     /// abandoned.
@@ -86,7 +86,7 @@ pub enum Decision {
     /// The work's item is on hold or outside the running scope, as the block whose source holds back rounds says by
     /// this value, which is not its default ([`crate::Outsiders::holds_rounds`]), and what it would do next is run this
     /// cell, an agent's or any cell of a work that has begun no round of a cell that takes a slot, none of whose
-    /// reasons is a change of a note a person made or of the owner's words: that run waits for the work to run again,
+    /// reasons is a change of the owner's words: that run waits for the work to run again,
     /// an answer to the cell's questions among what it waits with. An act of the engine's of a work that has begun is
     /// not held back, so that a check and a merge under way go on to their end; what begins no run is decided as if the
     /// work were not held back.
@@ -611,9 +611,9 @@ pub(crate) fn decide_on(walk: &Walk<'_>, room: Room) -> Decision {
             on.extend(stopped);
             return wait(on);
         }
-        // A pause holds back the run, unless it is for a note a person wrote or the owner's words to the cell:
+        // A pause holds back the run, unless it is for the owner's words to the cell:
         // everything before this is decided whether or not the work is paused.
-        if walk.paused() && !walk.for_a_note(i, &because, None) {
+        if walk.paused() && !walk.for_the_owners_words(i, &because, None) {
             return Decision::Paused { cell: cell.id.clone() };
         }
         // The item's hold or the running scope holds back the run in the same way, but for an act of the engine's of a
@@ -1043,11 +1043,10 @@ fn told_on<'a>(flow: &'a Flow, walk: &Walk<'a>, began: &Walk<'a>, r: &RunView<'a
         })
         .collect();
     // Held back as the run began, and since, by the engine's pause, the item's hold or the running scope, and run by
-    // the owner's messages to its line and by no note a person wrote, which is all such a work lets run then: the round
+    // the owner's messages to its line, which is all such a work lets run then: the round
     // replies to them and changes nothing (decision a-held-back-work-holds-an-answer-and-answers-messages).
-    let held_back_for_messages = began_while_held_back(walk.held_back_since(), r.started.at)
-        && ran_by.iter().any(|b| flow.is_words(b))
-        && !ran_by.iter().any(|b| flow.is_note(b));
+    let held_back_for_messages =
+        began_while_held_back(walk.held_back_since(), r.started.at) && ran_by.iter().any(|b| flow.is_words(b));
     Told {
         owner_messages: flow.line_input(&r.started.cell, true).cloned(),
         agent_messages: flow.line_input(&r.started.cell, false).cloned(),
@@ -1269,7 +1268,7 @@ pub fn input_is_new_indexed_at(
 }
 
 /// What the pause of the work holds back of the run's rounds: nothing where the work is not paused; where it is, of a
-/// run one of whose reasons was a change of a note a person made or of the owner's words, only the round after one that
+/// run one of whose reasons was a change of the owner's words, only the round after one that
 /// failed for which the engine paused the work, so that the owner sees why first, and nothing where the engine paused
 /// it for none of the run's rounds since its last began; and every round of any other run.
 pub fn hold(flow: &Flow, records: &Records, run: RunId) -> Hold {
@@ -1303,7 +1302,7 @@ pub fn hold_in(flow: &Flow, records: &Records, run: RunId, room: Room) -> Hold {
             return Hold::Nothing;
         }
         match flow.place(&r.started.cell) {
-            Some(i) if walk.for_a_note(i, &r.started.because, Some(r.started.at)) => {
+            Some(i) if walk.for_the_owners_words(i, &r.started.because, Some(r.started.at)) => {
                 if walk.paused_by_its_failure(&r) {
                     Hold::Retry
                 } else {
@@ -1326,7 +1325,7 @@ pub fn stop_value(flow: &Flow, records: &Records) -> Option<String> {
 }
 
 /// The value of the block whose source holds back the work's rounds, where it would hold back a round of the cell begun
-/// now for anything but a note a person wrote or the owner's words to the cell ([`Decision::Stopped`]): what keeps the
+/// now for anything but the owner's words to the cell ([`Decision::Stopped`]): what keeps the
 /// cell from its next round once what it waits for has come. None where the flow has no such block, its value is its
 /// default, the flow has no such cell, or the cell is one the block lets go on, as an act of the engine's of a work that
 /// has begun, or a cell that takes the turn of a work that stood in its project's queue as the block came to hold it.
@@ -1960,13 +1959,11 @@ impl<'a> Walk<'a> {
 
     /// What a cell's watching a block it did not watch before covers ([`Indexed::passed_unwatched`]), so that a changed
     /// flow runs no cell it had passed (principle flow-change-spares-works): none for a block whose entries are each
-    /// dealt with on their own, as messages to a line and a cell's questions are, or a note, which is a person's words
-    /// to the cells that read it.
+    /// dealt with on their own, as messages to a line and a cell's questions are.
     fn passed_unwatched(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
         let spec = &self.flow.cells()[self.flow.place(cell)?];
         let each = self.flow.receivers(block).is_some()
             || self.flow.adds_entries(block)
-            || self.flow.is_note(block)
             || spec.told_at_most.contains_key(block);
         if each || !spec.runs_on.contains(block) {
             return None;
@@ -2709,7 +2706,7 @@ impl<'a> Walk<'a> {
             let held = !self.unmet(j).0.is_empty()
                 || self.held_up_to(j)
                 || self.at_limit(cell, &because).is_some()
-                || (paused && !self.for_a_note(j, &because, None))
+                || (paused && !self.for_the_owners_words(j, &because, None))
                 || stopped(j, &because);
             // The latest version of the block that the cell did not write itself: what the owner turned to it by.
             let b = self.ix().block(&block)?;
@@ -2723,7 +2720,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether one of these reasons of a run of the cell at this place, which starts at `before` (now where `None`), is
-    /// the owner's since the cell last ran: a note a person wrote to the cell, or the owner's words to it, written
+    /// the owner's since the cell last ran: the owner's words to it, written
     /// after the start of its latest run that finished dealing with something, or with none after the start of its
     /// first run, after the version the cell consumed, and before `before`. A cell with no record and one with a record
     /// so both count it until a run of it finishes, whatever runs were abandoned since. A cell no run of which has
@@ -2731,7 +2728,7 @@ impl<'a> Walk<'a> {
     /// cell's line, one that a run of the cell that began while what holds the work back now held it, and finished, was
     /// given counts no more: such a run replied to it before its return was taken, and the line does what it asks once
     /// the work goes on (decision a-held-back-work-holds-an-answer-and-answers-messages).
-    fn for_a_note(&self, i: usize, because: &[Cause], before: Option<Seq>) -> bool {
+    fn for_the_owners_words(&self, i: usize, because: &[Cause], before: Option<Seq>) -> bool {
         let cell = &self.flow.cells()[i];
         let earlier = |at: Seq| before.is_none_or(|before| at < before);
         // A run that only asked for calls dealt with nothing: the cell has not run for anything by it.
@@ -2760,26 +2757,19 @@ impl<'a> Walk<'a> {
                 .max()
         };
         let owners = |block: &BlockId, was: Option<Seq>| {
-            // Only a note a person wrote and the owner's words are theirs: no version of another block is read for it.
-            if !(self.flow.is_note(block) || self.flow.is_words(block)) {
+            // Only the owner's words are theirs: no version of another block is read for it.
+            if !self.flow.is_words(block) {
                 return false;
             }
             let Some(b) = self.ix().block(block) else {
                 return false;
             };
-            let after = match self.flow.is_words(block) {
-                true => was.max(answered(block)),
-                false => was,
-            };
+            let after = was.max(answered(block));
             (0..b.count())
                 .rev()
                 .map(|k| (k, self.ix().raw(b, k)))
                 .take_while(|(_, v)| v.at > since && Some(v.at) > after)
-                .any(|(k, v)| {
-                    let theirs = (self.flow.is_note(block) && v.outsider == Some(Outsider::Person))
-                        || (self.flow.is_words(block) && v.by.is_none());
-                    theirs && earlier(v.at) && self.changes(block, b, k)
-                })
+                .any(|(k, v)| v.by.is_none() && earlier(v.at) && self.changes(block, b, k))
         };
         because.iter().any(|cause| match cause {
             Cause::NoRecord => cell.runs_on.iter().any(|block| owners(block, None)),
@@ -2825,13 +2815,13 @@ impl<'a> Walk<'a> {
     }
 
     /// The value that holds back the run of the cell at this place for these reasons ([`Walk::stop_value`]), where it
-    /// does: the run is no note a person made nor the owner's words to the cell, read before the place `before` (now
-    /// where `None`), nor of a cell that takes the turn of a work that stood in its project's queue to check and merge
+    /// does: the run is not for the owner's words to the cell, read before the place `before` (now where `None`), nor of
+    /// a cell that takes the turn of a work that stood in its project's queue to check and merge
     /// as the value came to hold it back ([`Walk::queued_as_stopped`]), and the cell is an agent's, or the work has
     /// begun no round of a cell that takes a slot.
     fn stopped_at(&self, i: usize, because: &[Cause], before: Option<Seq>) -> Option<&str> {
         let value = self.stop_value()?;
-        if self.for_a_note(i, because, before) {
+        if self.for_the_owners_words(i, because, before) {
             return None;
         }
         let cell = &self.flow.cells()[i];

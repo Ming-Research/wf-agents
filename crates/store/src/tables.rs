@@ -2731,7 +2731,7 @@ pub(crate) fn save(
             if let Some(machine) = &step.machine {
                 execute(
                     db,
-                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
+                    "INSERT INTO machines (name) VALUES (?1) ON CONFLICT DO NOTHING",
                     params![machine],
                 )?;
             }
@@ -2873,7 +2873,7 @@ fn keep_measured_slice(db: &Connection, work: u64, at: u64, slice: &MeasuredSlic
     })?;
     execute(
         db,
-        "INSERT OR IGNORE INTO measurement_columns (names) VALUES (?1)",
+        "INSERT INTO measurement_columns (names) VALUES (?1) ON CONFLICT DO NOTHING",
         params![names],
     )?;
     let rule = slice.rule.as_ref();
@@ -2938,7 +2938,11 @@ fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(),
             Some(name) => match machines.get(name) {
                 Some(&machine) => Some(machine),
                 None => {
-                    execute(db, "INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![name])?;
+                    execute(
+                        db,
+                        "INSERT INTO machines (name) VALUES (?1) ON CONFLICT DO NOTHING",
+                        params![name],
+                    )?;
                     let machine = cached(db, "SELECT machine FROM machines WHERE name = ?1")?
                         .query_row(params![name], |row| row.get(0))?;
                     machines.insert(name, machine);
@@ -2952,8 +2956,8 @@ fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(),
     for (number, machine, test) in rows {
         execute(
             db,
-            "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT DO NOTHING",
             params![work, at, number, test.passed, test.millis, machine, test.over_line],
         )?;
     }

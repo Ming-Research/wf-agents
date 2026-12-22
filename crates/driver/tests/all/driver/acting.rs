@@ -910,7 +910,9 @@ fn a_call_answered_before_a_stop_is_not_given_again_and_its_batch_is_not_made_tw
     );
     let refused = h.refused(|driver, now| {
         driver
-            .act_batch(now, (keeper, call), "again", acts, |_| String::new())
+            .act_batch(now, (keeper, call), "again", acts, &Default::default(), |_| {
+                String::new()
+            })
             .map(drop)
     });
     assert_eq!(refusal(refused), engine::Refused::AlreadyDone(call));
@@ -1503,12 +1505,12 @@ fn a_dependency_on_another_projects_cancelled_item_under_a_cancelled_item_of_its
     assert_eq!(h.d().main_dependent(other), Some(home));
 }
 
-// An item ends as merged outside the engine only by a pull request the watch of the project's main has seen merged into
-// it: before the watch read main, and for a pull request no commit of main came in by, the end is refused; once a
-// commit of main came in by it, the end is made. Fails where any number is taken, which ended an item for good by a
-// pull request that never merged.
+// An item ends as merged outside the engine only by a pull request the project's host says is merged into its main,
+// whatever commits of main the watch read: one the host refuses is refused with its reason, and one it says is merged
+// ends the item. Fails where any number is taken, which ended an item for good by a pull request that never merged, or
+// where the watch's commits decide.
 #[test]
-fn merged_outside_is_refused_for_a_pull_request_the_watch_of_main_has_not_seen_merged() {
+fn merged_outside_is_refused_for_a_pull_request_the_host_does_not_say_is_merged() {
     let mut h = harness();
     let (root, keeper) = root(&mut h);
     let (own, _) = under(&mut h, "Greet the user", root);
@@ -1518,32 +1520,17 @@ fn merged_outside_is_refused_for_a_pull_request_the_watch_of_main_has_not_seen_m
             change: Changing::MergedOutside(12),
         }]
     };
+    let open = driver::batch::MergedSaid::from([(12, Err("pull request 12 is still open".to_string()))]);
     let call = asks(&mut h, keeper);
-    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
-    assert_eq!(refusals(&batched), [out(0, OutOfReach::Unmerged(12))]);
-    let commit = |sha: &str, pulls: Vec<u64>| driver::main_line::MainCommit {
-        sha: sha.to_string(),
-        time: 1,
-        author: "a".to_string(),
-        subject: "s".to_string(),
-        pulls,
+    let batched = h.act_batch_told(keeper, call, "It merged by hand.", merged(), &open);
+    let unmerged = OutOfReach::Unmerged {
+        pull: 12,
+        why: "pull request 12 is still open".to_string(),
     };
-    let line = |commits: Vec<driver::main_line::MainCommit>| -> Result<Option<driver::main_line::Read>, String> {
-        Ok(Some(driver::main_line::Read {
-            commits,
-            not_by: Vec::new(),
-        }))
-    };
-    let now = h.now();
-    h.dm().main_line(now, PROJECT, line(vec![commit("a", vec![11])]));
+    assert_eq!(refusals(&batched), [out(0, unmerged)]);
+    let said = driver::batch::MergedSaid::from([(12, Ok(()))]);
     let call = asks(&mut h, keeper);
-    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
-    assert_eq!(refusals(&batched), [out(0, OutOfReach::Unmerged(12))]);
-    let now = h.now();
-    h.dm()
-        .main_line(now, PROJECT, line(vec![commit("a", vec![11]), commit("b", vec![12])]));
-    let call = asks(&mut h, keeper);
-    let batched = h.act_batch(keeper, call, "It merged by hand.", merged());
+    let batched = h.act_batch_told(keeper, call, "It merged by hand.", merged(), &said);
     assert!(batched.made(), "{batched:?}");
 }
 
@@ -2104,7 +2091,9 @@ fn a_stop_as_the_request_is_kept_keeps_nothing_of_the_batch_and_the_call_is_give
         to_the_overseer("Raise the limit of GitHub's API."),
     ];
     let now = h.now();
-    let done = (h.dm()).act_batch(now, (keeper, call), "Greet.", acts, |b| format!("{b:?}"));
+    let done = (h.dm()).act_batch(now, (keeper, call), "Greet.", acts, &Default::default(), |b| {
+        format!("{b:?}")
+    });
     assert!(
         matches!(done, Err(Failed::Stopped { kept: false, .. })),
         "the driver did not stop having kept nothing: {done:?}"
@@ -2452,7 +2441,9 @@ fn a_stop_in_the_batchs_write_keeps_neither_its_observations_nor_its_closes() {
         },
     ];
     let now = h.now();
-    let done = (h.dm()).act_batch(now, (keeper, call), "Tidy.", acts, |batched| format!("{batched:?}"));
+    let done = (h.dm()).act_batch(now, (keeper, call), "Tidy.", acts, &Default::default(), |batched| {
+        format!("{batched:?}")
+    });
     assert!(
         matches!(done, Err(Failed::Stopped { kept: false, .. })),
         "the driver did not stop having kept nothing: {done:?}"
@@ -2523,7 +2514,9 @@ fn a_batch_that_closes_a_pull_request_waits_for_the_host_through_a_stop_and_is_m
     assert!(given(&h, keeper, call), "the call is given again");
     let refused = h.refused(|driver, now| {
         driver
-            .act_batch(now, (keeper, call), "again", acts, |_| String::new())
+            .act_batch(now, (keeper, call), "again", acts, &Default::default(), |_| {
+                String::new()
+            })
             .map(drop)
     });
     assert_eq!(refusal(refused), engine::Refused::AlreadyDone(call));

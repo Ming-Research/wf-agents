@@ -124,6 +124,19 @@ fn pull_not_merged_words(refused: &PullNotMerged) -> String {
     }
 }
 
+/// Why a pull request is not taken as merged, as the architect's batch is told.
+pub(crate) fn pull_why(why: &PullNot) -> String {
+    match why {
+        PullNot::NoProject => "it belongs to no project".to_string(),
+        PullNot::NotMerged(why) => why.clone(),
+        PullNot::Unasked {
+            why,
+            after: Some(seconds),
+        } => format!("the host could not answer for now ({why}): ask again in {seconds} seconds"),
+        PullNot::Unasked { why, after: None } => format!("the host could not be asked ({why})"),
+    }
+}
+
 /// Why the driver did not do what it was asked, as a clause.
 pub(crate) fn failed_words(failed: &Failed) -> String {
     match failed {

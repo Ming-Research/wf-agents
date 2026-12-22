@@ -91,7 +91,7 @@ const own = (cell: string, name: string, outside: string): Block => ({
   values: null,
   default: null,
   what: null,
-  writtenBy: { cells: [cell], people: false, note: false, outside },
+  writtenBy: { cells: [cell], people: false, outside },
   readBy: { cells: [cell], conditions: [], tests: [], shown: false },
 });
 

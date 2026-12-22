@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use decide::run::Failure;
 use decide::{Holder, TurnWait};
+use engine::spoken::To;
 use flow::{Compiled, Has, Source, compile};
 
 use super::*;
@@ -24,16 +25,16 @@ fn turning_of(written: bool, task: &str) -> Compiled {
     turning_with(written, task, false)
 }
 
-/// The same, where `noted` says so with a block of notes, which people write and the check reads.
-fn turning_with(written: bool, task: &str, noted: bool) -> Compiled {
-    turning_built(written, task, noted, false)
+/// The same, where `spoken` says so with the owner's messages to the check's line.
+fn turning_with(written: bool, task: &str, spoken: bool) -> Compiled {
+    turning_built(written, task, spoken, false)
 }
 
 /// The same, where `prepared` says so with the writer an act of the engine, which takes no slot and ends nothing, in
 /// the place of an agent's round. The merge is the engine's act `merge`, which ends the work, as its file beside the
 /// repository's flows says. The work's item runs as the block of the running scope says, as in every flow of the
 /// repository, so that a hold and the running scope reach the queue.
-fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Compiled {
+fn turning_built(written: bool, task: &str, spoken: bool, prepared: bool) -> Compiled {
     let flow = format!(
         r#"
         name = "turning"
@@ -60,8 +61,11 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
     if written {
         parts.push(("blocks/text.toml", ""));
     }
-    if noted {
-        parts.push(("blocks/note.toml", "from = \"owner\"\nnote = true\n"));
+    if spoken {
+        parts.push((
+            "../data/of_a_line/owner_messages.toml",
+            include_str!("../../../../../flow/data/of_a_line/owner_messages.toml"),
+        ));
     }
     let write = if prepared {
         r#"
@@ -99,12 +103,16 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         {watched} = "last_and_latest"
         {words_kind}
     "#,
-        watches = if noted {
-            format!(r#""{watched}", "note""#)
+        watches = if spoken {
+            format!(r#""{watched}", "main_owner_messages""#)
         } else {
             format!(r#""{watched}""#)
         },
-        words_kind = if noted { r#"note = "last_and_latest""# } else { "" }
+        words_kind = if spoken {
+            "main_owner_messages = { new_entries = 3 }"
+        } else {
+            ""
+        }
     );
     let land = r#"
         title = "Land"
@@ -130,6 +138,7 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
             "dependencies".to_string(),
             driver::RUNNING.to_string(),
             "main".to_string(),
+            flow::CONVERSATION.to_string(),
         ]
         .into(),
         acts: ["check".to_string(), "merge".to_string()].into(),
@@ -325,13 +334,13 @@ fn a_work_that_comes_to_the_check_after_one_that_waits_for_a_slot_draws_its_wait
     assert_eq!(waited, [(b_came, now, work::Went::Turn)]);
 }
 
-// A work the engine paused, to which a person writes a note at a cell that takes the turn that has run, still waits for
-// the turn: a pause does not hold back a run for a note. The walk says whose turn it is and since when the work has
+// A work the engine paused, to whose cell that takes the turn and has run the owner speaks, still waits for the turn: a
+// pause does not hold back a run for the owner's words. The walk says whose turn it is and since when the work has
 // wanted it (the time its pause did not break), which the page reads; the bar draws the wait on the owner, who lets on
 // what the engine paused, the whole time. Fails where the driver, which read only the stretch the work wanted the turn
 // and was not paused, says of it neither.
 #[test]
-fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() {
+fn a_paused_work_the_owners_words_run_waits_for_the_turn_since_it_came_to_want_it() {
     let mut h = H::with_slots(vec![turning_with(false, "Check main.", true)], 8);
     h.checking_held = true;
     let (_, a) = h.add_let_on(new_item("a", &[], "turning"));
@@ -345,17 +354,14 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
     assert!(matches!(h.decision(a), Decision::Paused { .. }));
     h.on(
         a,
-        Event::Wrote {
-            block: "note".into(),
-            by: decide::Outsider::Person,
-            content: "Look at it again.".to_string(),
-            matters: true,
-            value: None,
+        Event::Said {
+            to: To::Line("main".into()),
+            words: "Look at it again.".to_string(),
         },
     );
-    let noted_at = Time(h.clock);
-    // A pause does not hold back a run for a note: the work waits for the turn, which the second holds, since the
-    // time it came to want it and not since the note.
+    let spoken_at = Time(h.clock);
+    // A pause does not hold back a run for the owner's words: the work waits for the turn, which the second holds,
+    // since the time it came to want it and not since the message.
     assert_eq!(h.decision(a), waits_for_the_turn("check", b, wanted));
     // Its own pause does not break its stretch of wanting, which keeps the time it began and says the pause held it.
     let driver = h.d();
@@ -378,7 +384,7 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
             None
         )
     );
-    // And the bar draws the engine's pause as a wait on the owner, before the note ran the cell and after.
+    // And the bar draws the engine's pause as a wait on the owner, before the owner's words ran the cell and after.
     let now = Time(h.clock + 1000);
     let kept = driver.work(a).expect("the work is there");
     let turns: Vec<(WorkNumber, Vec<work::TurnSpan>)> = (driver.turn_spans().into_iter())
@@ -398,7 +404,10 @@ fn a_paused_work_that_a_note_runs_waits_for_the_turn_since_it_came_to_want_it() 
         .filter(|s| s.from >= wanted && !matches!(s.went, work::Went::Model | work::Went::Tools))
         .map(|s| (s.from, s.until, s.went))
         .collect();
-    assert!(noted_at > wanted, "the note came after the work came to want the turn");
+    assert!(
+        spoken_at > wanted,
+        "the message came after the work came to want the turn"
+    );
     assert_eq!(waited, [(wanted, now, work::Went::Owner)]);
 }
 

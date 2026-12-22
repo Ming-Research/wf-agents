@@ -67,7 +67,7 @@ pub(crate) fn keep(
     }
     if let (Some(digest), Some(text)) = (&digest, &read.text) {
         db.execute(
-            "INSERT OR IGNORE INTO declaration_texts (digest, text) VALUES (?1, ?2)",
+            "INSERT INTO declaration_texts (digest, text) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
             params![digest, text],
         )?;
     }

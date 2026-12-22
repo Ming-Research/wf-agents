@@ -139,6 +139,30 @@ fn a_launch_naming_a_flow_version_not_kept_is_refused_and_leaves_nothing() {
     }
 }
 
+// An end the table refuses is an error, not a row left out: only one kept already is let be. The table is remade with a
+// narrower check, which stands for any constraint a row can break. Fails where the write is skipped and reports success.
+#[test]
+fn an_end_of_a_launch_the_table_refuses_is_an_error() {
+    let db = Db::new();
+    let mut store = db.open();
+    assert_eq!(store.keep_launch(&launch(1, None, &[])), Ok(LaunchId(1)));
+    {
+        let file = rusqlite::Connection::open(&db.path).expect("the database opens");
+        file.execute_batch(
+            "DROP TABLE launch_ends; CREATE TABLE launch_ends (launch INTEGER PRIMARY KEY, time INTEGER NOT NULL, \
+             how TEXT NOT NULL CHECK (how IN ('Stopped')), why TEXT NOT NULL);",
+        )
+        .expect("the table is remade");
+    }
+    let refused = store.keep_launch_end(&LaunchEnd {
+        launch: LaunchId(1),
+        at: Time(START + 10),
+        how: EndHow::Signal,
+        why: "the program was sent TERM".to_string(),
+    });
+    assert!(refused.is_err(), "{refused:?}");
+}
+
 // How a launch ended is kept once: the first end told is the one it has, and an end of a launch not kept is refused.
 // Fails where a second end replaces the first or a row is written for no launch.
 #[test]

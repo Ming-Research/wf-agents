@@ -1209,6 +1209,12 @@ pub enum RecordFault {
     /// The work was reopened at this place with no cancel since it was last reopened: only a cancelled item is
     /// reopened.
     ReopenedNotCancelled(Seq),
+    /// The run's `basis` names a version written at or after its start.
+    BasisAfterStart(RunId),
+    /// A round, the finish or an abandonment of the run is before its start.
+    BeforeStart(RunId),
+    /// A return of the run is before the round it ends.
+    ReturnedBeforeRound(RunId),
 }
 
 /// What a run was told of the block ([`Records::told`]), given its start and the versions put in to it.

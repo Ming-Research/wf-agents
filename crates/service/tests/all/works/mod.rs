@@ -38,6 +38,7 @@ mod usage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -46,8 +47,8 @@ use driver::{FirstWrite, NewItem, Todo};
 use engine::{Effect, Event};
 use flow::Compiled;
 use service::{
-    AccountChange, Act, Acted, CallReply, Carriers, Clock, Inbox, Message, Ping, PingReply, Refusal, Release,
-    ReleaseReply, Round, RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
+    AccountChange, Act, Acted, CallReply, Carriers, Clock, Inbox, Message, Ping, PingReply, PullMergedSaid, Refusal,
+    Release, ReleaseReply, Round, RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
 };
 use store::{ItemNumber, Storage, Store, WorkNumber};
 use tokio::sync::oneshot;
@@ -719,7 +720,7 @@ impl Trial {
             Message::Happened { work, event } => (work, event),
             // The time a wait was for has come: the loop takes it as it comes, and nothing more is said of it.
             // So is what a look or a call said of an account's usage, what the host said for a call's views, and what
-            // it said of closing a batch's pull requests.
+            // it said of a batch's pull requests: which are merged, and what came of closing them.
             message @ (Message::Due { .. }
             | Message::Tick { .. }
             | Message::UsageExpired { .. }
@@ -731,6 +732,7 @@ impl Trial {
             | Message::TrialResult { .. }
             | Message::Read(_)
             | Message::HostRead { .. }
+            | Message::PullsAsked { .. }
             | Message::PullsClosed { .. }) => {
                 self.service.take(message).expect("the loop takes it");
                 self.steps += 1;
@@ -1369,6 +1371,10 @@ impl Recording {
 }
 
 impl Rounds for Recording {
+    fn pull_merged(&self, project: &str, number: u64) -> Pin<Box<dyn Future<Output = PullMergedSaid> + Send + '_>> {
+        self.scripted.pull_merged(project, number)
+    }
+
     fn give(&self, round: Round, reply: RoundReply) {
         let effect = Effect::Round {
             run: round.run,

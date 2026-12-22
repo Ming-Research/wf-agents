@@ -355,14 +355,12 @@ fn the_time_a_work_waited_for_a_slot_is_what_its_time_went_to_as_a_wait_for_one(
     assert_eq!(of(work::Went::Slot), [(waited, began)]);
 }
 
-// A pause of everything that stood as the installation kept one before the pauses of works were kept alone ends as the
-// driver opens, and the stretch it held ends in the driver's memory as in the store: the work that waited for a slot is
-// drawn paused from when the old pause was set until the driver opens and the owner opens what the start closed, and
-// waiting for the slot from then. Fails where the stretch stays open in memory, which draws the wait for the slot after
-// the opening as a pause, and where the stretch the old pause held is not read, which draws the time before the opening
-// as a wait for the slot.
+// A stretch that a pause of everything held, as the installation kept one before the pauses of works were kept alone, is
+// read as the driver opens: the work that waited for a slot is drawn paused from when the old pause was set until it was
+// lifted, and waiting for the slot outside it. Fails where the stretch is not read, which draws that time as a wait for
+// the slot.
 #[test]
-fn a_work_waiting_for_a_slot_as_a_standing_pause_of_everything_ends_at_the_opening_is_drawn_paused_only_until_then() {
+fn a_work_waiting_for_a_slot_while_a_lifted_pause_of_everything_held_is_drawn_paused_for_that_stretch() {
     let mut h = H::with_slots(flows(), 1);
     let (_, one) = h.add_let_on(new_item("one", &[], "plain"));
     let call = asks_a_tool(&mut h, one);
@@ -373,10 +371,11 @@ fn a_work_waiting_for_a_slot_as_a_standing_pause_of_everything_ends_at_the_openi
         Some(Holder::Slot),
         "the first work keeps its slot as its tool runs"
     );
-    // The installation kept a pause of everything, set now, which stands as the engine starts again.
+    // The installation kept a pause of everything, set now and lifted as the engine starts again.
     let set = h.now();
     h.keep_retired_pause(true, Pauser::Person, set.0);
-    h.now();
+    let lifted = h.now();
+    h.keep_retired_pause(false, Pauser::Person, lifted.0);
     h.reopen();
     h.open_what_the_start_closed();
     let let_on = Time(h.clock);

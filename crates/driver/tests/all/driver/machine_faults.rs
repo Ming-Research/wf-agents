@@ -67,7 +67,7 @@ fn works_with(readings: Vec<(u64, Vec<Reading>)>) -> Vec<(WorkNumber, Work)> {
 }
 
 fn judged(works: &[(WorkNumber, Work)]) -> Vec<machine_fault::MachineFault> {
-    machine_fault::judge(works.iter().map(|(number, work)| (*number, work)))
+    machine_fault::judge(works.iter().map(|(number, work)| (*number, work)), &[])
 }
 
 // Two different works failing at one step of one job of one workflow on one machine are a fault of that place, whichever
@@ -234,8 +234,8 @@ fn handle(h: &mut H, number: u64) {
 // was handled joins the fault under the same observation; handling the observation lets the next request through, that
 // failure being no probe of it; and a failure created after that, which the probe it let through gives, is said again
 // and refuses again. Fails where the first failure is said, where the second is said twice, where a handled observation
-// still refuses, where the failure that came before the handling is said again at once, or where the probe's failure is
-// not said because the older ones were.
+// still refuses, where the failure that came before the handling is said again at once, where one work's failure after
+// it is joined with the older ones, or where two works' failures after it are not said.
 #[test]
 fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after_it() {
     let (mut h, a, b) = two_works();
@@ -329,7 +329,8 @@ fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after
         "the observation was deleted and none is said in its place"
     );
 
-    // The probe it let through failed at the step again, created after the handling: said again, refused again.
+    // The probe it let through failed at the step again, created after the handling. It is one work's failure since the
+    // fault was taken in, so nothing is said of it: the failures before are not joined with it.
     let after = h.now().0 + 10 * SECOND;
     h.on(
         a,
@@ -338,13 +339,30 @@ fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after
         },
     );
     let now = h.now();
-    assert_eq!(h.dm().note_machine_faults(now, ENGINE, a), Ok(1));
+    assert_eq!(h.dm().note_machine_faults(now, ENGINE, a), Ok(0));
+    assert_eq!(said(&h).len(), 0, "one work's failure since the handling is no fault");
+    assert_eq!(refuses(&mut h), []);
+
+    // Another work fails there too: said again, listing only what failed since, and refused again.
+    h.on(
+        b,
+        Event::Timed {
+            reading: measure("compute-regression", "ffff6666ffff", 47_726_165_100, after + SECOND),
+        },
+    );
+    let now = h.now();
+    assert_eq!(h.dm().note_machine_faults(now, ENGINE, b), Ok(1));
+    let [(_, text)] = &said(&h)[..] else {
+        panic!("one observation is listed: {:?}", said(&h));
+    };
+    assert!(text.contains("eeee5555ee") && text.contains("ffff6666ff"), "{text}");
+    assert!(!text.contains("aaaa1111aa"), "{text}");
     // The first observation was deleted, which the list no longer holds: the one it lists is the new one.
     let listed = h.reader.engine_observations().expect("read");
     assert_eq!(listed.len(), 1);
     assert!(listed[0].number > number);
     let again = refuses(&mut h);
-    assert_eq!(again.len(), 3);
+    assert_eq!(again.len(), 2);
     assert!(again.iter().all(|r| r.observation == listed[0].number));
 }
 
