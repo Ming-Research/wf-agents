@@ -1069,6 +1069,18 @@ pub(crate) async fn uncommitted(dir: &Path) -> Result<String, String> {
     uncommitted_with(dir, &verbatim()).await
 }
 
+/// What a round left in the worktree: what [`uncommitted`] lists, and the files git neither tracks nor ignores,
+/// whatever the repository's own settings say of showing them.
+pub(crate) async fn left_in(dir: &Path) -> Result<String, String> {
+    git_with(
+        Git::Read,
+        dir,
+        &verbatim(),
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )
+    .await
+}
+
 /// What the worktree holds that is not committed, as [`uncommitted`] lists it, with what is given beside git's
 /// arguments, which must keep the names as written.
 pub(crate) async fn uncommitted_with(dir: &Path, with: &With) -> Result<String, String> {

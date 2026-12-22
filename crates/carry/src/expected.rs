@@ -1,13 +1,13 @@
 //! The data the project's tests expect (`[tests] expected` of its declaration), as a work's change touches it: the work
-//! says why under each such file's path (`expected_changes` of a return) the new value is what the code should give,
+//! says why under each such file's path (`expected_changes` of a return of either kind) the new value is what the code should give,
 //! and the test review is given each changed file with that reason (the datum `expected_files`, [`crate::reasons`]),
 //! to judge it.
 //!
 //! The work's own change under those paths is told as [`crate::file_changes`] tells it. As a round of a line that may
 //! change the work ends, a file of the change is explained where the return says why of it, or where any earlier return
 //! of the work gave a reason for the file's change as it is now ([`Told::is`]), the latest such return's reason
-//! standing, so that a change taken back and made again has its earlier reason: a file of neither is unexplained, and a return that does the cell's work is sent back for it. A return that asks for calls cannot say
-//! why, and the round of its run that does the cell's work is held to it. The reasons are kept with the return that gave
+//! standing, so that a change taken back and made again has its earlier reason: a file of neither is unexplained, and
+//! the return is sent back for it. The reasons are kept with the return that gave
 //! them, each with the change it was given for ([`work::Explained`]); what is judged is read from those records alone,
 //! never from the text of the datum, which is written for its reader and holds words an agent wrote.
 
@@ -23,8 +23,8 @@ use crate::git::Place;
 pub(crate) struct Looked {
     /// Each changed file that is explained, with its reason and the change it holds for: kept with the return.
     pub(crate) explained: BTreeMap<String, Explained>,
-    /// The path of each changed file that is not, which a return that does the cell's work is sent back for; none where
-    /// the return only asks for calls.
+    /// The path of each changed file that is not, which the return is sent back for; none where the return is of both
+    /// kinds, which is sent back for that.
     pub(crate) unexplained: Vec<String>,
 }
 
@@ -48,7 +48,7 @@ fn standing(work: &Work, file: &File) -> Option<String> {
 type Explaining<'c> = (Vec<(&'c File, Explained)>, Vec<String>);
 
 /// The explained files of a change and the paths of those that are not, as the return `given` says why of each file
-/// where it does the cell's work, none where it only asks for calls, and the work's earlier returns say it. Fails where
+/// none where it is of both kinds, and the work's earlier returns say it. Fails where
 /// the change of a file cannot be kept in the form the engine reads it back in.
 fn explaining<'c>(
     work: &Work,
@@ -72,8 +72,8 @@ fn explaining<'c>(
 }
 
 /// What the engine finds of the work's change under the project's expected values at the head of its branch as a round
-/// ends, taken from `base`, where the work's branch left main, the return saying why of each file where it does the
-/// cell's work (`given`), none where it only asks for calls.
+/// ends, taken from `base`, where the work's branch left main, the return saying why of each file (`given`), none where
+/// it is of both kinds.
 pub(crate) async fn look(
     place: &Place,
     base: &str,
@@ -87,7 +87,7 @@ pub(crate) async fn look(
         explained: (explained.into_iter())
             .map(|(file, explained)| (file.path.clone(), explained))
             .collect(),
-        // default: no given reasons means the round only asks for calls, whose unexplained files are not held to it.
+        // default: no given reasons means a return of both kinds, which is sent back for that and held to nothing more.
         unexplained: if given.is_some() { unexplained } else { Vec::new() },
     })
 }
@@ -138,7 +138,7 @@ mod tests {
     }
 
     /// What the look finds as a round ends with the work's branch as it is, the return saying this of why, none where it
-    /// only asks for calls.
+    /// is of both kinds.
     async fn found(
         repo: &Repo,
         place: &Place,
@@ -254,7 +254,7 @@ mod tests {
         commits(&place.dir, "data/a.txt", "3\n");
         let another = found_saying_nothing(&repo, &place, &work).await;
         assert_eq!(another.unexplained, vec!["data/a.txt".to_string()]);
-        // A return that only asks for calls cannot say why and is held to nothing.
+        // A return of both kinds is sent back for that and held to nothing more.
         let asking = found(&repo, &place, &work, None).await.unwrap();
         assert_eq!(asking.unexplained, Vec::<String>::new());
     }

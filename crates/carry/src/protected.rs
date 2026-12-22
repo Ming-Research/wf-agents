@@ -23,11 +23,11 @@
 //! same, whatever reason is given for it after. The question is the engine's, beside what the round returns, and no
 //! agent writes it.
 //!
-//! Why a file is changed is the work's, said in the field `protected_changes` of a return that does the cell's work,
+//! Why a file is changed is the work's, said in the field `protected_changes` of a return of either kind,
 //! under the file's path, and it stands for the file as it then is: the question asked carries it, and a later version
 //! asks with it again while the file's change is as it was. As a round of a line that may change the work ends, a file
 //! of the change that neither its return nor the question that stands says why of, and that the owner did not let
-//! merge, is unexplained: its return is sent back for it, where it does the cell's work, and nothing is asked until no
+//! merge, is unexplained: its return is sent back for it, and nothing is asked until no
 //! file is, so that the owner is asked once, with the reasons.
 //!
 //! The guarantee is at the merge: the check before it looks at the change of the exact head it checks, and does not
@@ -490,7 +490,7 @@ pub(crate) struct Looked {
     /// What the return keeps of the files of the change ([`entries`]).
     pub(crate) reasons: BTreeMap<String, work::Reasoned>,
     /// The path of each file of the change of which neither the return nor the question that stands says why, and that
-    /// the owner did not let merge, where the return does the cell's work, which is sent back for them.
+    /// the owner did not let merge: the return is sent back for them.
     pub(crate) unexplained: Vec<String>,
     /// The path of each file whose change the owner turned down and the work left as it was with no new reason, where
     /// the return does the cell's work and the cell is the one the answer runs, which is sent back for them.
@@ -498,12 +498,11 @@ pub(crate) struct Looked {
 }
 
 /// What the engine finds of the work's change under the protected paths at the head of its branch as a round ends,
-/// the round's return saying why the work changes each file where it does the cell's work (`given`), none where it
-/// only asks for calls: the early notice of what the check before the merge holds the work to. Where a file the owner
-/// has not let merge has no reason ([`reasons`]), nothing is asked, and a return that does the cell's work is sent back
-/// for each such file; one that asks for calls cannot say why, and the round of its run that does the cell's work is
-/// held to it. A file whose change the owner turned down ([`turned_down`]) and that no reason of the return or of the
-/// unanswered question is new for is not asked about; where the return does the cell's work and `answers_here` says the
+/// the round's return saying why the work changes each file (`given`), none where the return is of both kinds, which
+/// is sent back: the early notice of what the check before the merge holds the work to. Where a file the owner
+/// has not let merge has no reason ([`reasons`]), nothing is asked, and the return, of either kind, is sent back for each
+/// such file. A file whose change the owner turned down ([`turned_down`]) and that no reason of the return or of the
+/// unanswered question is new for is not asked about; where `answers_here` says the return does the cell's work and the
 /// cell is the one the answer runs, it is sent back for it, in the same return as for the unexplained files. The change
 /// is taken from `base`, where the work's branch left main, which a project that protects no path is not given.
 pub(crate) async fn look(
@@ -525,8 +524,7 @@ pub(crate) async fn look(
     let none = BTreeMap::new();
     let standing = standing(work, words);
     let mut held = held(work, words, &change);
-    // default: no given reasons means the round only asks for calls, which the doc states, and the unexplained files
-    // are then not held to it.
+    // default: no given reasons means a return of both kinds, which is sent back for that and held to nothing more.
     let mut reasons = reasons(standing.as_ref(), &held, given.unwrap_or(&none));
     let past = turned_down(work, words, &held);
     let before = before(&past);
@@ -564,7 +562,7 @@ pub(crate) async fn look(
         None => (Vec::new(), Vec::new()),
     };
     let files: Vec<&File> = change.files.iter().collect();
-    // default: a return that only asks for calls gives no reason, so no file has one.
+    // default: a return of both kinds gives no reason, so no file has one.
     let kept_now = entries(work, words, &files, given.unwrap_or(&none), false)?;
     if !unexplained.is_empty() || !refused_here.is_empty() {
         return Ok(Looked {
@@ -681,7 +679,7 @@ pub(crate) mod tests {
     }
 
     /// What the engine finds as a round of the cell the answer runs ends with the work's branch as it is, the round's
-    /// return saying this of why, none where it only asks for calls.
+    /// return saying this of why, none where it is of both kinds.
     async fn found(
         repo: &Repo,
         place: &Place,
@@ -909,8 +907,8 @@ pub(crate) mod tests {
         ]);
         let other = found(&repo, &place, &work, Some(&elsewhere)).await.unwrap();
         assert_eq!(other.unexplained, ["flow/cell.toml"]);
-        // A return that only asks for calls cannot say why, and is not sent back for it; nothing is asked either. It
-        // keeps each change with no reason.
+        // A return of both kinds is sent back for that, and not for this; nothing is asked either. It keeps each change
+        // with no reason.
         let calls = found(&repo, &place, &work, None).await.unwrap();
         assert_eq!(
             (&calls.asks, &calls.unexplained, &calls.refused),
@@ -1294,7 +1292,7 @@ pub(crate) mod tests {
                 ..Looked::default()
             })
         );
-        // Another cell is not sent back, and nothing is asked of it; a return that asks for calls is held to nothing.
+        // Another cell is not sent back, and nothing is asked of it; nor is a return of both kinds.
         let elsewhere = found_at(&repo, &place, &turned_down, (Some(&BTreeMap::new()), false)).await;
         assert_eq!(elsewhere, Ok(Looked::default()));
         assert_eq!(found(&repo, &place, &turned_down, None).await, Ok(Looked::default()));

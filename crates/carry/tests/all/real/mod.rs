@@ -169,6 +169,8 @@ pub struct Fake {
     /// Whether the build commits its file and then asks for the query of the check, in each round of its runs until one
     /// is given the result, and the run entered for the result hands in what was committed, committing nothing.
     pub build_then_asks: bool,
+    /// Whether the build asks for the query of the check once it is told its return was sent back for a missing reason.
+    pub build_asks_once_sent_back: bool,
     /// Whether the run of the build entered for the result of its call commits a file beside the project's tests,
     /// `results.txt`, in its first round, which commits nothing otherwise.
     pub results_beside_tests: bool,
@@ -301,6 +303,7 @@ impl Default for Fake {
             moves_main_into_a_conflict: false,
             build_beside_tests: false,
             build_then_asks: false,
+            build_asks_once_sent_back: false,
             results_beside_tests: false,
             build_leaves_an_edit: false,
             build_leaves_a_file: false,
@@ -821,7 +824,7 @@ END {
     print "answered=" answered
     print "titled=" titled
     print "only_tests=" has("the only files your line changes")
-    print "uncommitted=" has("changes to tracked files that are not committed")
+    print "uncommitted=" has("holds what is not committed")
     print "merging=" has("A merge is under way in the worktree and is not committed")
     print "unformed=" has("not in the forms the tree")
     print "results=" has("The results of what you asked for")
@@ -934,10 +937,11 @@ built() {{
     git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the greeting'
 }}
 # What the build leaves of its work out of its commit, and takes back, before it commits, once the round is told its
-# return was sent back for it. A file git does not track is left every round, and nothing sends it back for that.
+# return was sent back for it.
 takes_back() {{
     if [ "$uncommitted" = yes ]; then
         git checkout -q -- greeting.txt
+        rm -f cache.txt
     fi
     if [ "$merging" = yes ]; then
         git merge --abort
@@ -946,7 +950,8 @@ takes_back() {{
 # What the build writes of the design tree where its tree is ill-formed: a decision with no line of an approach turned
 # down, and the decision put right once the round is told its return was sent back for that.
 ill_formed_tree() {{
-    if [ '{ill_formed}' = yes ]; then
+    # The run entered for the results of a call leaves the tree as the round that asked committed it.
+    if [ '{ill_formed}' = yes ] && [ "$results" = no ]; then
         mkdir -p design/decisions
         if [ "$unformed" = yes ]; then
             printf '# Formed\n\nWhat it covers.\n\n### decision formed-right\nA first line.\n- rejected: an agent proposed a second line; the owner rejected it, because one is enough.\n' > '{formed_file}'
@@ -966,7 +971,7 @@ leaves() {{
         other=$(git -c user.name=Fake -c user.email=fake@example.com commit-tree "$(git rev-parse 'HEAD^{{tree}}')" -p "$(git rev-parse HEAD~1)" -m 'A side')
         git -c user.name=Fake -c user.email=fake@example.com merge --no-commit --no-ff "$other" > /dev/null
     fi
-    if [ '{leaves_file}' = yes ]; then
+    if [ '{leaves_file}' = yes ] && [ "$uncommitted" = no ] && [ "$results" = no ]; then
         echo "$n" > cache.txt
     fi
 }}
@@ -1079,17 +1084,26 @@ case "$first" in
             printf 'The new value.\n' > '{expected_file}'
             git add '{expected_file}'
         fi
-        # A round told its return was sent back for a change not committed has nothing more to ask for.
-        sent_back=$uncommitted
-        # The same for the tree's forms or a missing reason.
-        if [ "$unformed" = yes ] || [ "$protects" = yes ] || [ "$expects" = yes ]; then
-            sent_back=yes
+        # Why the build changes each file, said once it is told its return was sent back for saying none.
+        if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
+            protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
+        fi
+        if [ '{changes_expected}' = yes ] && [ "$expects" = yes ]; then
+            said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+        fi
+        if [ '{explains_expected}' = yes ] && [ ! -f "$log/expected_explained" ]; then
+            : > "$log/expected_explained"
+            said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+        fi
+        if [ '{explains}' = yes ] && [ ! -f "$log/explained" ]; then
+            : > "$log/explained"
+            protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
         fi
         if [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
             # It leaves all that ran it for after the answer.
             dealt=''
             out='"build_questions":[{{"name":"which_name","waits":true,"recommends":1,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
-        elif [ "$results" = no ] && [ "$sent_back" = no ] && [ '{then_asks}' = yes ]; then
+        elif [ "$results" = no ] && {{ [ '{then_asks}' = yes ] || {{ [ '{asks_once_sent_back}' = yes ] && [ "$protects$expects" != nono ]; }}; }}; then
             ill_formed_tree
             built
             calls='"query":[{{"sql":"select the check"}}]'
@@ -1123,31 +1137,12 @@ case "$first" in
                 git -C "$r" add built.txt
                 git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main built it first'
             fi
-            if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
-                protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
-            fi
-            if [ '{changes_expected}' = yes ] && [ "$expects" = yes ]; then
-                said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
-            fi
-            if [ '{explains_expected}' = yes ] && [ ! -f "$log/expected_explained" ]; then
-                : > "$log/expected_explained"
-                said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
-            fi
-            if [ '{explains}' = yes ] && [ ! -f "$log/explained" ]; then
-                : > "$log/explained"
-                protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
-            fi
             [ '{then_asks}' = yes ] || built
             # The run entered for the result of the call commits its own file beside the tests.
             if [ '{results_beside}' = yes ] && [ "$results" = yes ]; then
                 echo "$n" > results.txt
                 git add results.txt
                 git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The results file'
-            fi
-            # A build that asked for calls committed in the round that asked: what it puts right of the tree now is its own
-            # commit.
-            if [ '{then_asks}' = yes ] && [ '{ill_formed}' = yes ] && ! git diff --cached --quiet; then
-                git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Put the tree right'
             fi
             head=$(git rev-parse HEAD)
             if [ '{loses_branch}' = yes ]; then
@@ -1191,7 +1186,7 @@ case "$first" in
         out='"verdict":{{"value":"yes","why":"Fine."}}' ;;
 esac
 if [ -n "$calls" ]; then
-    structured="{{\"tools\":{{$calls}}}}"
+    structured="{{\"tools\":{{$protected$said_expected$calls}}}}"
 else
     structured="{{\"outcome\":{{\"dealt_with\":[$dealt],\"meaning_unchanged\":[],$protected$said_expected\"outputs\":{{$out}}}}}}"
 fi
@@ -1259,6 +1254,7 @@ fi
         conflicts = yes(fake.moves_main_into_a_conflict),
         beside_tests = yes(fake.build_beside_tests),
         then_asks = yes(fake.build_then_asks),
+        asks_once_sent_back = yes(fake.build_asks_once_sent_back),
         results_beside = yes(fake.results_beside_tests),
         leaves_edit = yes(fake.build_leaves_an_edit),
         leaves_file = yes(fake.build_leaves_a_file),

@@ -406,7 +406,7 @@ fn a_question_a_test_of_an_answer_names_is_found_taken_before_the_engine_first_a
 }
 
 // Why a return says the work changes each file the project protects is taken from the return that does the cell's
-// work, as it wrote it, for the engine's look at the branch; a return that only asks for tools cannot say it.
+// work, as it wrote it, for the engine's look at the branch.
 #[test]
 fn why_a_return_changes_each_protected_file_is_read_for_the_look_at_the_branch() {
     let flow = flow();
@@ -439,7 +439,38 @@ fn why_a_return_changes_each_protected_file_is_read_for_the_look_at_the_branch()
     r["outcome"]["protected_changes"] = json!({"AGENTS.md": 3});
     assert!(came(&r, &flow, cell(&flow), &beside()).is_err());
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
-    assert_eq!(reading(&tools).protected, None);
+    assert_eq!(reading(&tools).protected, Some(BTreeMap::new()));
+}
+
+// A return that asks for tools may say why the work changes the files the engine asks the reason of, under the same two
+// fields: they are read for the look at the branch and are no tool it asks for. Fails where they are read as tools,
+// which the cell may not ask for, or where they are left unread.
+#[test]
+fn why_a_return_that_asks_for_tools_changes_files_is_read_beside_its_calls() {
+    let flow = flow();
+    let reading = |r: &Value| came(r, &flow, cell(&flow), &beside()).expect("it is read");
+    let said = reading(&json!({"tools": {
+        "query": [{"sql": "select 1"}],
+        "protected_changes": {"AGENTS.md": "The guide must say it."},
+        "expected_changes": r#"{"data/a.txt": "The plan says two."}"#,
+    }}));
+    let protected = BTreeMap::from([("AGENTS.md".to_string(), "The guide must say it.".to_string())]);
+    let expected = BTreeMap::from([("data/a.txt".to_string(), "The plan says two.".to_string())]);
+    assert_eq!(
+        (said.protected, said.expected),
+        (Some(protected.clone()), Some(expected))
+    );
+    let asked = Came {
+        protected,
+        ..Came::asks(vec![Ask::Tool {
+            name: "query".to_string(),
+            input: r#"{"sql":"select 1"}"#.to_string(),
+        }])
+    };
+    assert_eq!(said.came, asked);
+    // A reason that is no text is not of the form.
+    let not_text = json!({"tools": {"protected_changes": {"AGENTS.md": 3}}});
+    assert!(came(&not_text, &flow, cell(&flow), &beside()).is_err());
 }
 
 #[test]
@@ -712,7 +743,7 @@ fn what_an_item_requires_is_never_made_up() {
 
 // Why a return says the work changes each file of the project's expected values is taken from the return that does the
 // cell's work, as it wrote it, for the engine's look at the branch; a return of a session begun before the form had the
-// field has none to say, and one that only asks for tools cannot say it.
+// field has none to say.
 #[test]
 fn why_a_return_changes_each_expected_file_is_read_for_the_look_at_the_branch() {
     let flow = flow();
@@ -736,7 +767,7 @@ fn why_a_return_changes_each_expected_file_is_read_for_the_look_at_the_branch() 
     r["outcome"]["expected_changes"] = json!({"data/a.txt": 3});
     assert!(came(&r, &flow, cell(&flow), &beside()).is_err());
     let tools = json!({"tools": {"query": [{"sql": "select 1"}]}});
-    assert_eq!(reading(&tools).expected, None);
+    assert_eq!(reading(&tools).expected, Some(BTreeMap::new()));
 }
 
 #[test]

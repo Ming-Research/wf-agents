@@ -89,13 +89,11 @@ async fn a_change_that_leaves_the_design_tree_out_of_its_forms_is_sent_back_unti
     assert_eq!(told.count(), 1, "the build is told once what is wrong with the tree");
 }
 
-// A return that asks for a call asks for nothing else, and the run entered for the results goes on in the same
-// worktree: the tree the build committed as it asked is held to its forms in the return that hands in, which is the
-// run's second, and not before. Well under a second alone, on the fake agent; it catches a look at the tree made on a
-// return that asks for calls, which sends the run that asked back and asks of it what it cannot do yet.
+// The run entered for the results goes on in the same worktree, and another cell may run in it while the call is out:
+// the tree the build committed as it asked is held to its forms in that return, before the call runs. Well under a
+// second alone, on the fake agent; it catches a look at the tree left out of a return that asks for calls.
 #[tokio::test]
-async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_held_to_them_only_in_the_return_that_hands_in()
-{
+async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_sent_back_before_its_call_runs() {
     let fake = Fake {
         ill_formed_tree: true,
         build_then_asks: true,
@@ -113,18 +111,23 @@ async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_held_to_
     let [asked, results] = runs[..] else {
         panic!("the build ran twice: {runs:?}");
     };
-    assert_eq!(kept.given.get(&(asked, 2)), None, "the return that asked was not held");
     let line = format!(
         "{FORMED_FILE}:6: decision formed-wrong: a decision has a `rejected` or a `replaced` line, or more, under its \
          first line"
     );
     let unformed = Unmet::TreeForm { lines: vec![line] };
-    assert_eq!(kept.given.get(&(results, 2)), Some(&Given::SentBack(vec![unformed])));
+    assert_eq!(kept.given.get(&(asked, 2)), Some(&Given::SentBack(vec![unformed])));
     assert_eq!(
-        kept.given.get(&(results, 3)),
+        kept.given.get(&(asked, 3)),
         None,
         "the round that put the tree right left it in its forms"
     );
+    assert_eq!(
+        kept.given.get(&(results, 2)),
+        None,
+        "the return that handed in was not held"
+    );
+    assert_eq!(kept.records.halted.len(), 1, "one call ran, after the send-back");
 }
 
 // A line that only reads changes nothing of the work, and a commit of the tree it leaves is the outside's: its return

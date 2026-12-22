@@ -67,20 +67,21 @@
 //! says (its result's spend where it printed one, else its calls at their prices), and tells what the records do not
 //! hold of it, but takes no return from it.
 //!
-//! As a round of a line that may change the work ends with a return, the engine looks at what the work's branch changes
-//! under the paths the project protects, and asks the owner by itself where it is a change not asked of yet, beside
-//! the return, each file with why the work says it is needed; where a file of it has no reason, it asks nothing, and a
-//! return that does the cell's work is found wanting for each such file, and so sent back
-//! ([`protected`](crate::protected)). As a round of a line that changes only the project's tests ends with a return of
+//! As a round of a line that may change the work ends with a return of either kind, the engine looks at what the work's
+//! branch changes under the paths the project protects, and asks the owner by itself where it is a change not asked of
+//! yet, beside the return, each file with why the work says it is needed; where a file of it, or of the expected values,
+//! has no reason, the return is found wanting for each such file, and so sent back, and nothing is asked
+//! ([`protected`](crate::protected), [`expected`](crate::expected)). As a round of a line that changes only the project's tests ends with a return of
 //! either kind, what the work itself changed from the head the round began on, which the engine kept before the
 //! round's program was started, to its head as the round ended is held to the tests, and the return is found wanting
 //! for each file that is none of them; a look that cannot be made, a read of the branch that failed among them, fails
 //! the round ([`tests_only`](crate::tests_only)). As a
-//! round of a line that may change the work ends with a return that asks for no call, the return is found wanting where
-//! the worktree holds changes to files git tracks that are not committed, or a merge begun and not committed; a file
-//! git does not track is none. As a round of a line that may change more than the project's tests ends with a return
-//! that asks for no call, the return is found wanting for each fault in the forms of the design tree's files, where the
-//! work's change against main changes the tree; a look that cannot be made fails the round ([`tree`](crate::tree)).
+//! round of a line that may change the work ends with a return of either kind, the return is found wanting where the
+//! worktree holds anything not committed that git does not ignore, a file git does not track among it, or a merge begun
+//! and not committed: a cell that waits for its results leaves the worktree to whichever cell runs next. As a round of a
+//! line that may change more than the project's tests ends with a return of either kind, the return is found wanting for
+//! each fault in the forms of the design tree's files, where the work's change against main changes the tree; a look
+//! that cannot be made fails the round ([`tree`](crate::tree)).
 //!
 //! Before the first round of each run of a cell that takes main in, the work's branch takes in main's head as the host
 //! last gave it ([`catch_up`](crate::catch_up)), and what came of it is kept beside the run's rounds before the round
@@ -1533,14 +1534,16 @@ impl Inner {
                 came.read = committed;
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths holds what it says to as well as what it says itself
-                // (`decide::run::carried`). A return that asks for calls completes nothing and is held to none of it:
-                // what stood before it is kept by the deciding code, without what the faults name
-                // (`decide::run::together`).
-                let carried = if came.asks.is_empty() {
-                    engine::carried(flow, work, round.run)
-                } else {
-                    Default::default()
-                };
+                // (`decide::run::carried`). A return that asks for calls completes nothing and takes only the reasons
+                // those returns gave for protected files, which count beside its own: what else stood before it is kept
+                // by the deciding code, without what the faults name (`decide::run::together`).
+                let mut carried = engine::carried(flow, work, round.run);
+                if !came.asks.is_empty() {
+                    carried = decide::run::Together {
+                        protected: carried.protected,
+                        ..Default::default()
+                    };
+                }
                 // While another cell that may change the work waits for results, nothing of the branch is taken, but a
                 // return that deals with what an act of the engine's after the cell wrote, itself or in the returns it
                 // completes, is told whether the branch holds what the act reads (decision
@@ -3298,7 +3301,7 @@ pub(crate) async fn read_at_the_end(
     }
 }
 
-/// Why a return says the work changes each file of a kind, by the file's path, where it does the cell's work.
+/// Why a return says the work changes each file of a kind, by the file's path, none where it is of both kinds.
 type Reasons<'r> = Option<&'r BTreeMap<String, String>>;
 
 /// A round that ended where its branch could not be read: it fails, since what the branch holds is not nothing, and a
@@ -3385,12 +3388,12 @@ async fn kept_start(
 
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
-/// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
+/// the work changes each file (`given`); the names of the design tree's entries the
 /// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
 /// head the round began on (`counted`) to the one it `ended` on; the commits of the branch not on main that are not by
 /// the installation's identity; and what the worktree holds uncommitted. `of` is the
 /// round's cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
-/// project protects, and each file of its expected values, where it does the cell's work. Why where a look could not be
+/// project protects, and each file of its expected values. Why where a look could not be
 /// made, which fails the round.
 pub(crate) async fn looks_at_the_end(
     of: &Frozen,
@@ -3408,7 +3411,7 @@ pub(crate) async fn looks_at_the_end(
     let protecting = !cell.reads_only && !paths.is_empty();
     let expected_paths = declared.declaration.expected();
     let expecting = !cell.reads_only && !expected_paths.is_empty();
-    let forming = !cell.reads_only && !cell.tests_only && came.asks.is_empty();
+    let forming = !cell.reads_only && !cell.tests_only;
     let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
     let base = match protecting || expecting || forming {
         true => {
@@ -3420,8 +3423,10 @@ pub(crate) async fn looks_at_the_end(
     if !cell.reads_only {
         let words = &of.beside.asks.protected;
         let judging = declared.judging.clone();
-        // The cell the answer to the question runs is the one the flow names for it, else the round's own.
-        let answers_here = flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
+        // The cell the answer to the question runs is the one the flow names for it, else the round's own. A return
+        // that asks for calls is not sent back for a refused change left as it was: its run may yet change it.
+        let answers_here =
+            came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
         let of_paths = (paths.as_slice(), judging.as_ref());
         let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
         let looked = looked.map_err(unread)?;
@@ -3452,10 +3457,10 @@ pub(crate) async fn looks_at_the_end(
             line,
         }));
     }
-    // A return that does the cell's work, of a line that may change the work and not only its tests, leaves the files
-    // of the design tree in their forms where the work's change against main changes the tree: its agent is here to put
-    // them right, which a line of tests cannot, the tree being no test of the project's. A return that asks for calls
-    // is held to nothing, as it is for the worktree.
+    // Every return of a line that may change the work and not only its tests, one that asks for calls as well, leaves
+    // the files of the design tree in their forms where the work's change against main changes the tree: its agent is
+    // here to put them right, which a line of tests cannot, the tree being no test of the project's, and which no other
+    // cell that runs while this one waits for its results is asked to.
     if let (true, Some(base)) = (forming, &base) {
         let lines = crate::tree::unformed(place, base, tree, &of.beside.acts.tree, &head).await?;
         if !lines.is_empty() {
@@ -3482,17 +3487,18 @@ pub(crate) async fn looks_at_the_end(
             identity: identity.written(),
         }));
     }
-    // A return that does the cell's work, of a line that may change the work, leaves nothing of the work uncommitted:
-    // its agent is here to put it right, which nothing later can, since nothing runs a cell for the worktree. A return
-    // that asks for calls is held to nothing: the run entered for the results goes on in the same worktree.
-    if !cell.reads_only && came.asks.is_empty() {
+    // Every return of a line that may change the work, one that asks for calls as well, leaves nothing uncommitted in
+    // the worktree but what git ignores: its agent is here to put it right, which nothing later can, since nothing runs
+    // a cell for the worktree, and another cell may run in it while this one waits for its results, which would be
+    // held to what it left and could commit it as its own.
+    if !cell.reads_only {
         came.found.extend(uncommitted_in(place).await?);
     }
     Ok(())
 }
 
 /// The look at the work's change under the project's expected values as a round of a line that may change the work
-/// ends ([`expected`]), from `base`, where the branch left main, under these `paths`: a return that does the cell's work
+/// ends ([`expected`]), from `base`, where the branch left main, under these `paths`: the return
 /// is sent back for each file of the change that nothing says why; the reasons, each with the change it was given for,
 /// are kept with the return.
 async fn look_at_the_expected(
@@ -3513,12 +3519,12 @@ async fn look_at_the_expected(
     Ok(())
 }
 
-/// What of the work the worktree holds uncommitted as a round of a line that may change the work ends: a merge begun
-/// and not committed, with what git says of it, or else the files git tracks that are changed and not committed. A
-/// file git does not track is no change of the work: it is in no commit, whoever left it, and holds nothing back.
+/// What the worktree holds uncommitted as a round of a line that may change the work ends: a merge begun and not
+/// committed, with what git says of it, or else the files git tracks that are changed and not committed and the files
+/// it neither tracks nor ignores, which another cell's commit of everything would take.
 pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, String> {
     let dir = git::worktree(place)?;
-    let changes = git::uncommitted(&dir).await?;
+    let changes = git::left_in(&dir).await?;
     if git::merging(&dir).await? {
         return Ok(vec![Unmet::Merging { changes }]);
     }
@@ -5438,14 +5444,14 @@ mod tests {
         }
 
         /// What the look at the expected values finds and hands in as a round ends, the work being as `kept` has it:
-        /// the return says `given` of why, none where it only asks for calls, and `asks` are the calls it asks for.
-        async fn look(&self, kept: &Work, given: Option<&[(&str, &str)]>, asks: Vec<work::Ask>) -> Came {
+        /// the return says `given` of why, and `asks` are the calls it asks for.
+        async fn look(&self, kept: &Work, given: &[(&str, &str)], asks: Vec<work::Ask>) -> Came {
             let said = |said: &[(&str, &str)]| -> BTreeMap<String, String> {
                 (said.iter())
                     .map(|(path, why)| (path.to_string(), why.to_string()))
                     .collect()
             };
-            let given = given.map(said);
+            let given = said(given);
             let mut came = Came::asks(asks);
             let declared = self.of.declared();
             let paths = declared.declaration.expected();
@@ -5460,7 +5466,7 @@ mod tests {
             let mut looking = branch::Looking::of(&self.flow, kept, reading, None);
             came.read = looking.handed_in(&self.place).await.expect("the branch is read");
             let at = (self.base.as_str(), paths);
-            let looked = look_at_the_expected(&self.place, kept, &mut came, given.as_ref(), at).await;
+            let looked = look_at_the_expected(&self.place, kept, &mut came, Some(&given), at).await;
             looked.expect("the look is made");
             let listed = looking.lists_handed_in(&self.place, false, &mut came).await;
             listed.expect("the lists are made");
@@ -5541,22 +5547,22 @@ mod tests {
     #[tokio::test]
     async fn the_datum_of_the_expected_files_is_written_where_its_text_is_another_and_a_change_taken_back_says_so() {
         let at = Expecting::start().await;
-        let nothing = at.look(&Work::default(), Some(&[]), Vec::new()).await;
+        let nothing = at.look(&Work::default(), &[], Vec::new()).await;
         assert_eq!(handed(&nothing), Vec::<&str>::new(), "{nothing:?}");
         at.change_to("2\n");
-        let first = at.look(&Work::default(), Some(SAID), Vec::new()).await;
+        let first = at.look(&Work::default(), SAID, Vec::new()).await;
         let [text] = handed(&first)[..] else {
             panic!("the first change is said once: {first:?}");
         };
         assert!(text.contains(VALUES) && text.ends_with("The plan says 2."), "{text}");
         // With that version kept, the same change is said by the reason that stands in the records: no version.
         let kept = keeping(&[text], Some(&first));
-        let same = at.look(&kept, Some(&[]), Vec::new()).await;
+        let same = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&same), Vec::<&str>::new(), "{same:?}");
         assert_eq!(same.expected, first.expected);
         // Correcting the reason alone writes a version. Giving that reason again writes none.
         let correction = &[(VALUES, "Example 2 specifies 2.")];
-        let corrected = at.look(&kept, Some(correction), Vec::new()).await;
+        let corrected = at.look(&kept, correction, Vec::new()).await;
         let [new_text] = handed(&corrected)[..] else {
             panic!("the new reason is said once: {corrected:?}");
         };
@@ -5565,43 +5571,48 @@ mod tests {
             "{new_text}"
         );
         let kept = keeping(&[text, new_text], Some(&corrected));
-        let repeated = at.look(&kept, Some(correction), Vec::new()).await;
+        let repeated = at.look(&kept, correction, Vec::new()).await;
         assert_eq!(handed(&repeated), Vec::<&str>::new(), "{repeated:?}");
         assert_eq!(repeated.expected, corrected.expected);
         // The change is taken back: the datum says no file is changed.
         at.change_to("1\n");
         let none = at.none();
-        let back = at.look(&kept, Some(&[]), Vec::new()).await;
+        let back = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&back), [none.as_str()], "{back:?}");
         assert!(back.expected.is_empty() && back.found.is_empty(), "{back:?}");
         // Said, it is not said again.
         let kept = keeping(&[text, new_text, none.as_str()], Some(&back));
-        let again = at.look(&kept, Some(&[]), Vec::new()).await;
+        let again = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&again), Vec::<&str>::new(), "{again:?}");
     }
 
-    // A return that only asks for calls writes no version of the datum, whatever the change says now, and is held to
-    // nothing, and the reasons it keeps are those of the records for the change as it is. Fails where such a return
-    // writes a version, where it is sent back for a file, or where it keeps no reason of the records.
+    // A return that only asks for calls writes no version of the datum, whatever the change says now, keeps the reasons
+    // of the records for the change as it is, and is held to the reasons it owes as a return that hands in is. Fails
+    // where such a return writes a version, is sent back for a file the records explain, or is not sent back for one
+    // that nothing explains.
     #[tokio::test]
-    async fn a_return_that_asks_for_calls_writes_no_version_of_the_datum_and_keeps_the_reasons_the_records_hold() {
+    async fn a_return_that_asks_for_calls_writes_no_version_of_the_datum_and_owes_the_reasons_the_records_lack() {
         let at = Expecting::start().await;
         at.change_to("2\n");
-        let first = at.look(&Work::default(), Some(SAID), Vec::new()).await;
+        let first = at.look(&Work::default(), SAID, Vec::new()).await;
         // The datum's latest version says no file is changed, the change being as the records explain it.
         let none = at.none();
         let kept = keeping(&[none.as_str()], Some(&first));
-        let asked = at.look(&kept, None, asking()).await;
+        let asked = at.look(&kept, &[], asking()).await;
         assert_eq!(handed(&asked), Vec::<&str>::new(), "{asked:?}");
         assert!(asked.found.is_empty(), "{asked:?}");
         assert_eq!(asked.expected, first.expected);
         // The same round, were it to do the cell's work, would write the version.
-        let doing = at.look(&kept, Some(&[]), Vec::new()).await;
+        let doing = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&doing).len(), 1, "{doing:?}");
-        // A file changed again, of which no reason stands, asks nothing either.
+        // A file changed again, of which no reason stands, is owed one by the return that asks.
         at.change_to("3\n");
-        let more = at.look(&Work::default(), None, asking()).await;
-        assert!(more.found.is_empty() && more.expected.is_empty(), "{more:?}");
+        let more = at.look(&Work::default(), &[], asking()).await;
+        let owed = Unmet::UnexplainedExpected {
+            path: VALUES.to_string(),
+        };
+        assert_eq!(more.found, [owed], "{more:?}");
+        assert!(more.expected.is_empty(), "{more:?}");
         assert_eq!(handed(&more), Vec::<&str>::new(), "{more:?}");
     }
 
