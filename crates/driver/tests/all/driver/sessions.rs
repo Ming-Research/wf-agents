@@ -1356,7 +1356,7 @@ fn a_new_session_of_a_line_after_a_guarded_round_is_told_and_its_loading_cell_ru
     s.fails(decide::run::Failure::Guarded, 100);
     assert_eq!(s.sessions(), [("engineer".to_string(), Why::Guarded)]);
     let words = new_session(
-        "the last round was stopped as its context grew past what earlier rounds explain, and is tried again in this session",
+        "the last round was stopped as its first prompt rose past what earlier rounds explain, and is tried again in this session",
     );
     assert_eq!(session_said(&s), [words]);
     assert_eq!(s.round().1, "load");

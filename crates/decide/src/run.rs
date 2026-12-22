@@ -124,7 +124,7 @@ pub enum Failure {
     /// for whoever lets it on to review: its line begins a new session as the round is recorded, since the message
     /// refused stays in the session that holds it, and the round is given again in the new one once the work goes on.
     Flagged,
-    /// The run guard stopped the round: its context grew past what its cell's history explains. It is tried again in a
+    /// The run guard stopped the round: its first prompt rose past what its cell's history explains. It is tried again in a
     /// new session of its line, since the same session would give the next round the same context.
     Guarded,
     /// The account's usage limit was reached: no agent round of any work begins until it resets.

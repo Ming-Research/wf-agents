@@ -23,7 +23,7 @@ describe('the rounds under way of the System view', () => {
   afterEach(() => host.remove());
 
   /// The part drawn in a host of this width, the round under way with the widest figures its columns hold: a prompt of
-  /// millions of tokens, and each figure past a line.
+  /// millions of tokens, and a cost past its line.
   function drawn(width: number) {
     host = document.createElement('div');
     host.style.width = `${width}px`;
@@ -35,9 +35,6 @@ describe('the rounds under way of the System view', () => {
         ? {
             ...g,
             context: 1_234_000,
-            added: past(196_000, 160_000),
-            perCall: past(18_000, 15_000),
-            perThousandChars: past(12_000, 5_000),
             cost: past(1_240_000, 900_000),
           }
         : g,
@@ -65,7 +62,7 @@ describe('the rounds under way of the System view', () => {
     );
     expect(table, 'the table of the rounds under way is drawn').toBeDefined();
     const heads = [...table!.querySelectorAll('thead th')].map((th) => th.textContent);
-    expect(heads.slice(-5)).toEqual(['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost']);
+    expect(heads.slice(-2)).toEqual(['Context', 'Cost']);
     expect(table!.scrollWidth, 'the table fits the window').toBeLessThanOrEqual(host.clientWidth);
     for (const cell of table!.querySelectorAll<HTMLElement>('th, td')) {
       expect(cell.scrollWidth, `the cell "${cell.textContent}" is cut at its edge`).toBeLessThanOrEqual(cell.clientWidth);
@@ -74,7 +71,7 @@ describe('the rounds under way of the System view', () => {
     const figures = [...table!.querySelectorAll<HTMLElement>('tbody td.num > span')].filter((s) =>
       s.textContent?.includes(' of '),
     );
-    expect(figures.map((f) => f.textContent)).toEqual(['196k of 160k', '18k of 15k', '12k of 5.0k', '$1.24 of $0.90']);
+    expect(figures.map((f) => f.textContent)).toEqual(['$1.24 of $0.90']);
     for (const figure of figures) {
       const lineHeight = 1.8 * parseFloat(getComputedStyle(figure).fontSize);
       expect(

@@ -611,8 +611,7 @@ export type UnderWay =
       time: Against | null;
     };
 
-/// A measure of a round under way, with the line the run guard or the history of its model judges it by where the
-/// history gives one; `past` as the engine judges it.
+/// A measure of a round under way, with the line the history judges it by where it gives one; `past` as the engine judges it.
 export interface Figure {
   value: number;
   line: Line | null;
@@ -620,16 +619,12 @@ export interface Figure {
 }
 
 /// What the calls of an agent's round under way have come to so far, each none before a call tells it: the whole prompt
-/// of the latest call in tokens, the tokens the context has grown by over the round, for each call after the first
-/// (from the second call) and for each thousand characters of the message the round was given, and what the calls cost in millionths of a dollar, priced from the calls.
+/// of the latest call in tokens, and what the calls cost in millionths of a dollar, priced from the calls.
 export interface Going {
   work: number;
   run: number;
   round: number;
   context: number | null;
-  added: Figure | null;
-  perCall: Figure | null;
-  perThousandChars: Figure | null;
   cost: Figure | null;
 }
 

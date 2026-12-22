@@ -4,8 +4,8 @@
 use crate::real::{Fake, Real, ended};
 
 // The fake's plan makes one call to Opus 5.5 of 100 tokens sent and 1,000 read from the cache, prints its result, and
-// holds until the test lets it end: while the round runs, the loop holds that call's prompt as the round's context, no
-// growth for a one-call round, and what the call costs, which is known once the program has printed its result (the
+// holds until the test lets it end: while the round runs, the loop holds that call's prompt as the round's context
+// and what the call costs, which is known once the program has printed its result (the
 // call's own line names a model no earlier report of the work prices); once the work has ended it holds nothing.
 #[tokio::test]
 async fn what_the_calls_of_a_round_have_come_to_is_told_while_it_runs_and_let_go_of_when_it_ends() {
@@ -26,17 +26,6 @@ async fn what_the_calls_of_a_round_have_come_to_is_told_while_it_runs_and_let_go
     let (held_work, run, round, going) = held[0];
     assert_eq!((held_work, run, round), (work, real.run_of(work, "plan"), 1));
     assert_eq!(going.context, Some(1_100), "100 sent and 1,000 read from the cache");
-    assert_eq!(
-        going.added.map(|added| added.value),
-        Some(0.0),
-        "one call grows nothing"
-    );
-    assert!(going.per_call.is_none(), "no call comes after the first");
-    assert_eq!(
-        going.per_thousand_chars.map(|figure| figure.value),
-        Some(0.0),
-        "a call that grows nothing grows nothing for each character of its message"
-    );
     let cost = going.cost.expect("what the call costs").value;
     assert!(cost > 0.0, "the call is priced at its model's: {cost}");
 

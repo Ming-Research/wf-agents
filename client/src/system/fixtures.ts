@@ -276,8 +276,7 @@ function fixtureLoad(now: number, occupancy: (taking: number, running: number) =
 }
 
 /// What the calls of each agent's round under way in the works' fixtures have come to so far. The works' fixtures hold one
-/// round under way, which shows each case of a figure in one row: the growth over the round past its line, the growth
-/// for each call within its line, and the cost with no line to judge by yet; a round with no call told yet, as any other
+/// round under way, whose cost has no line to judge by yet; a round with no call told yet, as any other
 /// under way would be, has no figure.
 export function fixtureUnderWay(): Going[] {
   const rounds = fixtureItems().items.flatMap((i) =>
@@ -291,12 +290,9 @@ export function fixtureUnderWay(): Going[] {
         ? {
             ...round,
             context: 182_400,
-            added: figure(96_000, line(60_000, 12), true),
-            perCall: figure(3_000, line(5_000, 12), false),
-            perThousandChars: figure(1_500, line(5_000, 12), false),
             cost: figure(310_000, null, false),
           }
-        : { ...round, context: null, added: null, perCall: null, perThousandChars: null, cost: null },
+        : { ...round, context: null, cost: null },
   );
 }
 

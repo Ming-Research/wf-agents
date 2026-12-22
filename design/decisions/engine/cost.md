@@ -15,8 +15,10 @@ Every threshold line a round, an act or a tool call is judged by is drawn from t
 The longest a test may run in the project's CI is the line of the history of the merged checks' slowest passed tests, one value to a check, and not of every test's time together.
 - replaced: A line drawn from the times of every test of the latest merged checks together, past the largest value by as much as that is past the median, was on main; the owner changed it, because it left two ways of drawing a line side by side, and one extreme test still lifted it.
 
-### decision the-guard-stops-on-growth-alone
-The run guard stops an agent's round only when its context grows past three threshold lines at once, or its first prompt jumps past two; what an agent's round costs and how long it takes stop nothing.
+### decision the-guard-stops-on-a-jump-alone
+The run guard stops an agent's round only when its first prompt jumps past two threshold lines; how much its context then grows, what it costs and how long it takes stop nothing.
+- replaced: Stopping a round whose context grew past three lines at once was on main; the owner changed it, because no round it stopped was found to run away, and each stop threw away what the round had read (data: `research/guard-growth-caught-no-runaway-measured.md`).
+- rejected: an agent proposed stopping such growth only where the round also makes the same tool calls again; the owner rejected it, because that has not been seen to happen (data: `research/guard-growth-caught-no-runaway-measured.md`).
 - replaced: Stopping a round whose context grew past two lines was on main; the owner changed it, because it stopped rounds that were large because their message was, and the lines come mostly from small messages (data: `research/guard-growth-explained-by-message-measured.md`).
 - rejected: an agent proposed drawing a line only from rounds whose messages are close in size; the owner rejected it, because a cell has too few rounds with a large message to give one (15 of 948), so those rounds go unjudged (data: `research/guard-growth-explained-by-message-measured.md`).
 - rejected: an agent proposed letting the rounds the owner released into the history and no more; the owner rejected it, because one round hardly moves a line drawn from some 1,600, so the same rounds stay stopped (data: `research/guard-growth-explained-by-message-measured.md`).

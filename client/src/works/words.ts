@@ -474,7 +474,7 @@ export function failureWords(failure: Failure): string {
     case 'flagged':
       return "the service's safety check flagged it";
     case 'guarded':
-      return "the run guard stopped it, its context growing past what its cell's history explains";
+      return "the run guard stopped it, its first prompt larger than its cell's history explains";
     case 'usageLimit':
       return "the account's usage limit was reached";
     case 'cannotRun':
@@ -1940,27 +1940,18 @@ export const NOW_WORDS = {
       : scope.open.length > 0
         ? `Running (part): only ${scope.open.map((n) => `#${n}`).join(', ')} and what they depend on are open`
         : 'Stopped: no item is open, and no work begins a round',
-  calls: ['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost'],
+  calls: ['Context', 'Cost'],
   contextTitle: "The whole prompt of the round's latest call, in tokens",
   noneYet: 'none yet',
   noneYetTitle: "Told once the round has made a call; an engine's own act makes none",
   says: {
-    added: "The tokens the round's context has grown by since it began.",
-    perCall: 'The tokens its context has grown by for each call after the first, told from the second call.',
-    perThousand:
-      'The tokens its context has grown by since the round began, for each thousand characters of the message it was given: a round whose message is large is expected to grow more.',
     cost: "What the round's calls cost so far, priced from the calls at their model's prices.",
   },
-  guard:
-    'The run guard stops a round only where its growth over the round, its growth for each call after the first and its growth for each thousand characters of the message it was given are all past their lines.',
   noLine: (says: string): string => `${says} No line yet: too few rounds to give one.`,
   lineSaid: (says: string, line: string, which: string, past: boolean): string =>
     `${says} Its line is ${line}, which ${which}; it is ${past ? 'past' : 'within'} it.`,
   ofValue: (value: string): string => ` of ${value}`,
 };
-
-/// The words of a round's figure and its guard: what the figure says, and the guard that stops the round.
-export const runGuardSays = (says: string): string => `${says} ${NOW_WORDS.guard}`;
 
 const NEVER = 'never';
 

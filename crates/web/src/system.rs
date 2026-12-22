@@ -13,7 +13,7 @@
 //! with what holds every work at once. No threshold is applied: what is past its own line is for the judgments to say.
 //!
 //! `GET /api/v1/system/under-way` gives, apart from it and light to read, what the calls of each agent's round under way
-//! have come to so far against the lines the run guard judges the round by ([`Going`]): it changes with every call, which
+//! have come to so far against the lines of its history ([`Going`]): it changes with every call, which
 //! no record of a work holds, and the page reads it each time the engine's stream of changes says `going`.
 //!
 //! `GET /api/v1/system/works-spent?days=` gives what the works that ended a round in the last days spent in all their lives
@@ -1236,8 +1236,8 @@ impl UnderWay {
 }
 
 /// What the calls to the model of an agent's round under way have come to so far, each measure none before a call
-/// tells it: what `GET /api/v1/system/under-way` gives for each round. The lines are those the run guard judges the
-/// round by, as they were when it began.
+/// tells it: what `GET /api/v1/system/under-way` gives for each round. The lines are those of the
+/// round as they were when it began.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Going {
@@ -1246,13 +1246,6 @@ pub struct Going {
     pub round: usize,
     /// The whole prompt of the latest call, in tokens.
     pub context: Option<u64>,
-    /// The tokens the context has grown by over the round.
-    pub added: Option<Figure>,
-    /// The tokens the context has grown by for each call after the first, from the second call.
-    pub per_call: Option<Figure>,
-    /// The tokens the context has grown by over the round for each thousand characters of the message the round was
-    /// given.
-    pub per_thousand_chars: Option<Figure>,
     /// What the calls cost so far, in millionths of a dollar, priced from the calls.
     pub cost: Option<Figure>,
 }
@@ -1286,9 +1279,6 @@ impl Going {
                 run: run.0,
                 round,
                 context: going.context,
-                added: going.added.as_ref().map(Figure::of),
-                per_call: going.per_call.as_ref().map(Figure::of),
-                per_thousand_chars: going.per_thousand_chars.as_ref().map(Figure::of),
                 cost: going.cost.as_ref().map(Figure::of),
             })
             .collect();
