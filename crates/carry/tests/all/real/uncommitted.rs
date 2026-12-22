@@ -10,7 +10,7 @@ use decide::{Decision, End, RunId};
 use engine::Event;
 use service::{Act, Message};
 use store::WorkNumber;
-use work::{Back, Given};
+use work::{Back, Given, Question};
 
 use crate::real::{Call, EXPECTED_FILE, Fake, On, Real, ended, git_in};
 
@@ -186,6 +186,175 @@ async fn plan_while_waiting(real: &mut Real, work: WorkNumber, act: Act) -> (Run
     let reply = handed_in(real).expect("the plan handed in");
     assert!(!real.work(work).records.done.iter().any(|done| done.halt == halt));
     (reply, result)
+}
+
+#[tokio::test]
+async fn the_plan_can_reply_to_the_owner_while_the_build_waits_for_a_tool_with_a_tracked_edit() {
+    let fake = Fake {
+        build_then_asks: true,
+        build_leaves_an_edit: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanWords, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    let waiting = real.run_of(work, "build");
+    let dir = real.place(work).dir;
+    let head = git_in(&dir, &["rev-parse", "HEAD"]);
+    let edit = git_in(&dir, &["diff", "HEAD", "--", "greeting.txt"]);
+    assert!(!edit.is_empty(), "the build left a tracked edit when it asked");
+
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Does the plan still hold?".to_string(),
+    };
+    let (reply, result) = plan_while_waiting(&mut real, work, say).await;
+    let kept = real.work(work);
+    assert!(kept.records.finished.iter().any(|finished| {
+        finished.run == reply
+            && (finished.dealt_with.iter().flatten()).any(|block| block.as_str() == "planner_owner_messages")
+    }));
+    assert_eq!(git_in(&dir, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git_in(&dir, &["diff", "HEAD", "--", "greeting.txt"]), edit);
+
+    real.take(result);
+    real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
+        .await;
+    let build = real.run_of(work, "build");
+    assert_ne!(build, waiting);
+    let left = Unmet::Uncommitted {
+        changes: " M greeting.txt".to_string(),
+    };
+    assert_eq!(
+        real.work(work).given.get(&(build, 2)),
+        Some(&Given::SentBack(vec![left]))
+    );
+    assert!(ended(&real.decision(work)));
+}
+
+// The build can give its reasons only after the call. Its commit is in a clean checkout of the work's branch too.
+#[tokio::test]
+async fn the_build_owes_the_reasons_for_what_it_committed_before_asking_even_if_the_plan_replies_first() {
+    let fake = Fake {
+        build_then_asks: true,
+        build_changes_guide: true,
+        build_changes_expected_values: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanWords, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    let dir = real.place(work).dir;
+    let files = git_in(&dir, &["diff", "--name-only", "HEAD^", "HEAD"]);
+    for file in ["AGENTS.md", EXPECTED_FILE] {
+        assert!(files.lines().any(|path| path == file), "{files}");
+    }
+    assert!(git_in(&dir, &["status", "--porcelain", "--untracked-files=no"]).is_empty());
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Does the plan still hold?".to_string(),
+    };
+    let (_, result) = plan_while_waiting(&mut real, work, say).await;
+    assert!(real.unanswered_question(work).is_none());
+    real.take(result);
+    real.until(|real| real.unanswered_question(work).is_some() || ended(&real.decision(work)))
+        .await;
+    let kept = real.work(work);
+    let build = real.run_of(work, "build");
+    let Some(Given::SentBack(missing)) = kept.given.get(&(build, 2)) else {
+        panic!("the build owes both reasons: {:?}", kept.given);
+    };
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(missing.contains(&Unmet::Unexplained {
+        path: "AGENTS.md".to_string()
+    }));
+    assert!(missing.contains(&Unmet::UnexplainedExpected {
+        path: EXPECTED_FILE.to_string()
+    }));
+    let asked = kept
+        .records
+        .questions
+        .iter()
+        .find(|q| q.name == "protected_files")
+        .expect("the owner is asked");
+    assert_eq!(asked.run, build);
+    let Some(Question::Asked { reasons, .. }) = kept.question(asked) else {
+        panic!("the owner is asked about the guide");
+    };
+    assert_eq!(reasons["AGENTS.md"], "The build needs the line.");
+    let Some(Back::Returned { expected, .. }) = kept.back.get(&(build, 2)).map(|b| &**b) else {
+        panic!("the build explained the new value");
+    };
+    assert_eq!(expected[EXPECTED_FILE].why, "The plan says the new value.");
+}
+
+// The owner's answer changes the plan's choice. Even adding all files must commit only the plan's change.
+#[tokio::test]
+async fn the_plan_commits_its_answer_without_the_edit_the_build_left_when_it_asked_for_a_tool() {
+    let fake = Fake {
+        plan_asks: true,
+        build_then_asks: true,
+        build_leaves_an_edit: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanWords, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    let place = real.place(work);
+    let head = git_in(&place.dir, &["rev-parse", "HEAD"]);
+    let edit = git_in(&place.dir, &["diff", "HEAD", "--", "greeting.txt"]);
+    assert!(!edit.is_empty(), "the build left a tracked edit when it asked");
+    let (question, version) = real
+        .unanswered_question(work)
+        .expect("the plan went on with the full name");
+    let answer = Act::Answer {
+        question,
+        version,
+        option: 1,
+    };
+    let (_, _result) = plan_while_waiting(&mut real, work, answer).await;
+    assert_eq!(
+        git_in(&place.dir, &["diff", "--name-only", &head, &place.reference()]),
+        "plan.txt",
+        "the plan committed only its own file"
+    );
+    assert_eq!(git_in(&place.dir, &["diff", "HEAD", "--", "greeting.txt"]), edit);
+}
+
+// An empty status can still mean the writer has to finish a merge. Only the build can do that here.
+#[tokio::test]
+async fn a_merge_with_no_changed_files_stays_with_the_build_while_the_plan_replies() {
+    let fake = Fake {
+        build_then_asks: true,
+        build_leaves_a_merge: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanWords, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    let dir = real.place(work).dir;
+    let merging = || git_in(&dir, &["rev-parse", "--verify", "MERGE_HEAD"]);
+    let parent = merging();
+    assert!(git_in(&dir, &["status", "--porcelain", "--untracked-files=no"]).is_empty());
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Does the plan still hold?".to_string(),
+    };
+    let (_, result) = plan_while_waiting(&mut real, work, say).await;
+    assert_eq!(merging(), parent);
+    real.take(result);
+    real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
+        .await;
+    let build = real.run_of(work, "build");
+    let left = Unmet::Merging { changes: String::new() };
+    let kept = real.work(work);
+    assert!(matches!(kept.given.get(&(build, 1)), Some(Given::Results(_))));
+    assert_eq!(kept.given.get(&(build, 2)), Some(&Given::SentBack(vec![left])));
+    assert!(ended(&real.decision(work)));
 }
 
 // A review before the waiting writer can run on a new reason alone. Its diff must show the file the reason explains.

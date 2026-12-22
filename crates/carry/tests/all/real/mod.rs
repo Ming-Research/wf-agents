@@ -102,6 +102,8 @@ pub struct Fake {
     /// the run entered for the answer, before it hands in; with `lose_session`, its last run is the one told the
     /// session is not found.
     pub question_first: bool,
+    /// The plan asks without waiting, then commits the chosen greeting when the owner changes the choice.
+    pub plan_asks: bool,
     /// The plan commits and explains an expected value when the owner speaks to it.
     pub plan_changes_expected: bool,
     /// The plan gives another reason for its change of the guide when the owner speaks to it, and commits nothing.
@@ -275,6 +277,7 @@ impl Default for Fake {
             lose_session: false,
             lose_in_result: false,
             question_first: false,
+            plan_asks: false,
             plan_changes_expected: false,
             plan_corrects_guide: false,
             plan_sleeps: 0,
@@ -376,6 +379,8 @@ pub enum On {
     ItemText,
     /// The trial flow, which has no start and no check: the test makes the work's place.
     Trial,
+    /// The trial flow with an owner dialogue on the plan.
+    PlanWords,
     /// A review before the waiting build watches both the committed head and the reasons for expected values.
     PlanExpected,
     /// [`On::PlanExpected`], where the build runs only while the owner leaves `go` at `yes`, and the review watches it.
@@ -515,6 +520,17 @@ pub fn beside() -> flow::agents::Agents {
     repo_flows::beside()
 }
 
+/// The block of a cell's own questions, as the repository's flows write it, without what names the cell.
+fn cells_questions() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/of_a_cell/questions.toml");
+    let text = std::fs::read_to_string(path).expect("the file of a cell's own datum is read");
+    let mut table: toml::Table = toml::from_str(&text).expect("the file is TOML");
+    table.remove("name");
+    table.remove("what");
+    table.remove("words");
+    toml::to_string(&table).expect("the block is TOML")
+}
+
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     if let On::Deliver = on {
@@ -522,6 +538,7 @@ fn compiled(on: On) -> Compiled {
     }
     let dir = match on {
         On::Trial
+        | On::PlanWords
         | On::PlanExpected
         | On::PlanExpectedSkipping
         | On::PlanProtected
@@ -656,19 +673,53 @@ fn compiled(on: On) -> Compiled {
         assert!(review.contains(watches));
         *review = review.replace(watches, r#"watches = ["code", "head", "expected_files"]"#);
         review.push_str("head = \"last_and_latest\"\nexpected_files = \"latest\"\n");
-        // The plan is on a line of its own, as the research of the repository's flow is, so that a message to it is its
-        // own and not the next round's of the build, which shares a line with no other cell of these tests.
+    }
+    // The plan is on a line of its own, as the research of the repository's flow is, so that a message to it is its own
+    // and not the next round's of the build, which shares a line with no other cell of these tests.
+    if let On::PlanWords | On::PlanExpected = on {
         let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
         let line = "line = \"engineer\"";
         assert!(plan.contains(line), "the plan is on the engineer's line");
-        *plan = plan.replace(line, "line = \"planner\"").replace(
-            "watches = [\"request\"]",
-            "watches = [\"request\", \"planner_owner_messages\"]",
-        );
-        plan.push_str("planner_owner_messages = { new_entries = 3 }\n");
+        *plan = plan
+            .replace(line, "line = \"planner\"")
+            .replace(
+                "watches = [\"request\"]",
+                "watches = [\"request\", \"plan_questions\", \"planner_owner_messages\"]",
+            )
+            .replace("outputs = [\"plan\"]", "outputs = [\"plan\", \"plan_questions\"]");
+        plan.push_str("plan_questions = \"all\"\nplanner_owner_messages = { new_entries = 3 }\n");
         // It replies to the owner with `conversation`.
         *plan = format!("tools = [\"conversation\"]\n{plan}");
         source.files.insert("lines/planner.toml".to_string(), String::new());
+        source
+            .files
+            .insert("blocks/plan_questions.toml".to_string(), cells_questions());
+    }
+    if let On::PlanProtected = on {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/protected_reasons.toml");
+        let block = std::fs::read_to_string(data).expect("the file of a datum is read");
+        source.files.insert("blocks/protected_reasons.toml".to_string(), block);
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code", "head", "expected_files"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(
+            watches,
+            r#"watches = ["code", "head", "expected_files", "protected_reasons"]"#,
+        );
+        review.push_str("protected_reasons = \"latest\"\n");
+    }
+    if let On::PlanExpectedSkipping = on {
+        source.files.insert(
+            "blocks/go.toml".to_string(),
+            "values = [\"yes\", \"no\"]\ndefault = \"yes\"\nfrom = \"owner\"\nshown = true\n".to_string(),
+        );
+        let build = source.cells.get_mut("build").expect("the trial flow has a build");
+        *build = format!("when = {{ go = \"yes\" }}\n{build}");
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code", "head", "expected_files"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(watches, r#"watches = ["code", "head", "expected_files", "go"]"#);
+        review.push_str("go = \"latest\"\n");
     }
     if let On::PlanProtected = on {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/protected_reasons.toml");
@@ -714,14 +765,9 @@ fn compiled(on: On) -> Compiled {
         build.push_str("build_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }\n");
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data");
         let read = |file: &str| std::fs::read_to_string(data.join(file)).expect("the file of a datum is read");
-        let mut questions: toml::Table = toml::from_str(&read("of_a_cell/questions.toml")).expect("the file is TOML");
-        questions.remove("name");
-        questions.remove("what");
-        questions.remove("words");
-        source.files.insert(
-            "blocks/build_questions.toml".to_string(),
-            toml::to_string(&questions).expect("the block is TOML"),
-        );
+        source
+            .files
+            .insert("blocks/build_questions.toml".to_string(), cells_questions());
         source.files.insert(
             "../data/of_a_line/owner_messages.toml".to_string(),
             read("of_a_line/owner_messages.toml"),
@@ -937,10 +983,11 @@ ill_formed_tree() {{
     fi
 }}
 leaves() {{
-    if [ '{leaves_edit}' = yes ] && [ "$uncommitted" = no ]; then
+    # The round with the result must find the edit the asking round left. Writing it again would hide its loss.
+    if [ '{leaves_edit}' = yes ] && [ "$uncommitted" = no ] && [ "$results" = no ]; then
         echo "$n" >> greeting.txt
     fi
-    if [ '{leaves_merge}' = yes ] && [ "$merging" = no ]; then
+    if [ '{leaves_merge}' = yes ] && [ "$merging" = no ] && [ "$results" = no ]; then
         # A commit of the same tree whose parent is not in the branch's history: merged with no commit made.
         other=$(git -c user.name=Fake -c user.email=fake@example.com commit-tree "$(git rev-parse 'HEAD^{{tree}}')" -p "$(git rev-parse HEAD~1)" -m 'A side')
         git -c user.name=Fake -c user.email=fake@example.com merge --no-commit --no-ff "$other" > /dev/null
@@ -1003,6 +1050,14 @@ case "$first" in
                     protected='"protected_changes":{{"{guide}":"The corrected reason."}},'
                 fi
                 out='' ;;
+            *'"plan_questions"'*)
+                echo 'Use the first name.' > plan.txt
+                git add --all && git commit -q -m 'Choose the greeting' || exit 1
+                out='"plan":"Greet by first name."' ;;
+            *)
+                if [ '{plan_asks}' = yes ]; then
+                    out="$out"',"plan_questions":[{{"name":"which_name","waits":false,"recommends":2,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
+                fi ;;
         esac
         if [ '{names_entries}' = yes ] && [ "$no_entry" = yes ]; then
             out="$out"',"entries":"{entry}"'
@@ -1038,10 +1093,24 @@ case "$first" in
             git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the design'
             sleep '{committed_sleeps}'
         fi
+        # These changes go into the build's first commit, even where it then asks for a tool.
+        if [ '{changes_guide}' = yes ] && [ ! -f "$log/guided" ]; then
+            : > "$log/guided"
+            printf 'A line the build added.\n' >> '{guide}'
+            git add '{guide}'
+        fi
+        if [ '{changes_expected}' = yes ] && [ ! -f "$log/expected_changed" ]; then
+            : > "$log/expected_changed"
+            mkdir -p "$(dirname '{expected_file}')"
+            printf 'The new value.\n' > '{expected_file}'
+            git add '{expected_file}'
+        fi
         # A round told its return was sent back for a change not committed has nothing more to ask for.
         sent_back=$uncommitted
-        # The same where the return was sent back for the tree's forms.
-        [ "$unformed" = yes ] && sent_back=yes
+        # The same for the tree's forms or a missing reason.
+        if [ "$unformed" = yes ] || [ "$protects" = yes ] || [ "$expects" = yes ]; then
+            sent_back=yes
+        fi
         if [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
             # It leaves all that ran it for after the answer.
             dealt=''
@@ -1080,19 +1149,8 @@ case "$first" in
                 git -C "$r" add built.txt
                 git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main built it first'
             fi
-            if [ '{changes_guide}' = yes ] && [ ! -f "$log/guided" ]; then
-                : > "$log/guided"
-                printf 'A line the build added.\n' >> '{guide}'
-                git add '{guide}'
-            fi
             if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
                 protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
-            fi
-            if [ '{changes_expected}' = yes ] && [ ! -f "$log/expected_changed" ]; then
-                : > "$log/expected_changed"
-                mkdir -p "$(dirname '{expected_file}')"
-                printf 'The new value.\n' > '{expected_file}'
-                git add '{expected_file}'
             fi
             if [ '{changes_expected}' = yes ] && [ "$expects" = yes ]; then
                 said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
@@ -1198,6 +1256,7 @@ fi
         lose = yes(fake.lose_session),
         lose_in_result = yes(fake.lose_in_result),
         question = yes(fake.question_first),
+        plan_asks = yes(fake.plan_asks),
         plan_changes_expected = yes(fake.plan_changes_expected),
         sleeps = fake.plan_sleeps,
         begun_sleeps = fake.plan_sleeps_once_begun,
