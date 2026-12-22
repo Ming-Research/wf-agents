@@ -5153,9 +5153,9 @@ mod tests {
         assert_eq!(read_for_one_more(10), read_for_one_more(1_000));
         assert_eq!(
             read_for_one_more(10),
-            8,
-            "a start, a round, a try and a return as it catches up; the measures, the try and the context before it as \
-             the round is worked out; and the try again as the work's usage counts the round"
+            7,
+            "a start, a round, a try and a return as it catches up; the measures and the try as the round is worked \
+             out; and the try again as the work's usage counts the round"
         );
     }
 
