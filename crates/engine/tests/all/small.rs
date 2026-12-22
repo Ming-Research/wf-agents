@@ -35,7 +35,6 @@ fn small() -> Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text the request asks for."
         watches = ["request", "opinions"]
@@ -48,7 +47,6 @@ fn small() -> Compiled {
     let judge = r#"
         title = "Judge"
         kind = "agent"
-        effort = "high"
         line = "other"
         task = "Judge the text."
         watches = ["text"]

@@ -1270,6 +1270,11 @@ fn program(command: &Path) -> carry::settings::Program {
     sample.models = [("1", "claude-haiku-5-5"), ("2", "claude-sonnet-5-5")]
         .map(|(level, model)| (level.to_string(), model.to_string()))
         .into();
+    sample.efforts = sample
+        .models
+        .keys()
+        .map(|level| (level.clone(), ::program::Effort::High))
+        .collect();
     sample.compact_at.retain(|level, _| sample.models.contains_key(level));
     sample
 }
@@ -1408,7 +1413,6 @@ impl Real {
                     })
                     .into(),
                 highest_level: None,
-                efforts: Default::default(),
                 env: Vec::new(),
                 subagents: Default::default(),
                 work_budget_usd: budget,

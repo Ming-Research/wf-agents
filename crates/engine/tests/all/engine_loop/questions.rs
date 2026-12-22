@@ -60,7 +60,7 @@ pub(super) fn asking_cell(title: &str, task: &str, watches: &[&str], outputs: &[
     let list = |names: &[&str]| names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ");
     let kinds: String = watches.iter().map(|n| format!("{n} = \"latest\"\n")).collect();
     format!(
-        "title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"{task}\"\n\
+        "title = \"{title}\"\nkind = \"agent\"\nline = \"main\"\ntask = \"{task}\"\n\
          watches = [{}, \"{id}_questions\", \"main_owner_messages\"]\noutputs = [{}, \"{id}_questions\"]\n\
          [kinds]\n{kinds}{id}_questions = \"all\"\nmain_owner_messages = {{ new_entries = 3 }}\n",
         list(watches),
@@ -980,7 +980,7 @@ fn what_stands_for_the_questions_the_answers_and_the_owners_messages_is_the_engi
 fn ask_from_files() -> Compiled {
     let flow = "name = \"laid\"\norder = [\"ask\", \"merge\"]\ndata = [\"request\"]\n\
                 [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
-    let ask = "title = \"Ask\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Plan, and ask.\"\n\
+    let ask = "title = \"Ask\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Plan, and ask.\"\n\
                watches = [\"request\", \"ask_questions\", \"main_owner_messages\"]\n\
                outputs = [\"plan\", \"ask_questions\"]\n\
                [kinds]\nrequest = \"latest\"\nask_questions = \"all\"\nmain_owner_messages = { new_entries = 3 }\n";

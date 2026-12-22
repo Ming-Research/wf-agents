@@ -26,9 +26,9 @@ fn forked() -> Compiled {
             "says = \"The asker wants more\"\nkind = \"any\"\nreads = [\"choice\"]\nis = \"yes\"\n",
         ),
     ];
-    let ask = "title = \"Ask\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Ask whether more is wanted.\"\n\
+    let ask = "title = \"Ask\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Ask whether more is wanted.\"\n\
                watches = [\"request\"]\noutputs = [\"choice\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
-    let extra = "title = \"Extra\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write the notes.\"\n\
+    let extra = "title = \"Extra\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write the notes.\"\n\
                  when = { test = \"more\" }\nwatches = [\"request\"]\noutputs = [\"notes\"]\n[kinds]\nrequest = \"last_and_latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"choice\", \"notes\"]\n";
     let source = Source {

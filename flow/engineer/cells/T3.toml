@@ -5,7 +5,6 @@
 title = "Design tree review of the change"
 kind = "agent"
 line = "code_reviewer"
-effort = "high"
 task = '''
 For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence
 as the deliverable. Judge the conclusion and evidence against the design tree. Report any applicable question you did not check.

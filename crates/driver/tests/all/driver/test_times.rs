@@ -55,7 +55,6 @@ pub(super) fn timed() -> Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text, running the tests."
         watches = ["start"]

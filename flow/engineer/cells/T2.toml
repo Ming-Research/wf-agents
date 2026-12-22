@@ -5,7 +5,6 @@
 title = "Test review"
 kind = "agent"
 line = "code_reviewer"
-effort = "high"
 task = '''
 For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence
 as the deliverable. Judge whether the cited results meet acceptance on the main in `completion_submission`.

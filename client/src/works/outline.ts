@@ -29,7 +29,6 @@ function cellOf(c: OutlineCell, page: Pick<WorkPage, 'outline' | 'steps'>): Cell
     task: null,
     taskFile: null,
     act: null,
-    effort: null,
     takesMain: false,
     takesTurn: false,
     when: [],

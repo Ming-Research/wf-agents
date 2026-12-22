@@ -560,7 +560,6 @@ fn keeping() -> flow::Compiled {
         kind = "agent"
         line = "main"
         task = "Keep the notes for what is new."
-        effort = "high"
         takes_slot = false
         watches = ["start", "request"]
         outputs = ["notes"]
@@ -656,7 +655,6 @@ fn started() -> flow::Compiled {
         kind = "agent"
         line = "main"
         task = "Write the text the request asks for."
-        effort = "high"
         watches = ["place", "request"]
         outputs = ["text"]
 

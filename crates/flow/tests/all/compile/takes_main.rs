@@ -13,8 +13,8 @@ fn an_agent_cell_that_says_so_takes_main_in_and_no_other_does() {
     let source = edit(
         valid(),
         "cells/plan.toml",
-        "effort = \"high\"",
-        "effort = \"high\"\ntakes_main = true",
+        "outputs = [\"plan\"]",
+        "outputs = [\"plan\"]\ntakes_main = true",
     );
     let flow = compiled(&source);
     assert!(takes_main(&flow, "plan"), "the plan says so");

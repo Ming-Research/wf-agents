@@ -47,6 +47,7 @@ function withFourLevels(page: SettingsPage = fixtureSettings()): SettingsPage {
     keys: [key('desc', '"The hardest studies"', name), { ...key('new_session_at', '', count), written: null, default: { kind: 'unset' } }],
   });
   page.tables.find((t) => t.name === 'agents.programs.claude.models')?.keys.push(key('4', '"claude-fable-5-2"', name));
+  page.tables.find((t) => t.name === 'agents.programs.claude.efforts')?.keys.push(key('4', '"xhigh"', { kind: 'effort' }));
   page.tables.find((t) => t.name === 'agents.programs.claude.compact_at')?.keys.push(key('4', '500000', count));
   return page;
 }
@@ -395,6 +396,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect([...codex.querySelectorAll('th')].map((h) => h.textContent)).toEqual([
       'Level',
       'Model',
+      'Effort',
       'Price in · cached · out ($ a million tokens)',
       'Compact at',
     ]);
@@ -437,12 +439,12 @@ describe("the Settings view's Levels section: a table for each agents' program",
     await settle();
     const [claude, codex] = programs(page);
     for (const row of programRows(claude)) {
-      expect(cells(row)).toHaveLength(4);
-      expect(cells(row)[2].textContent).toBe('—');
-      expect(cells(row)[2].hasAttribute('rowspan')).toBe(false);
-      expect(cells(row)[2].title).toBe('claude reports what each round costs, so no prices are set');
+      expect(cells(row)).toHaveLength(5);
+      expect(cells(row)[3].textContent).toBe('—');
+      expect(cells(row)[3].hasAttribute('rowspan')).toBe(false);
+      expect(cells(row)[3].title).toBe('claude reports what each round costs, so no prices are set');
     }
-    const boxes = (n: number) => [...cells(programRows(codex)[n])[2].querySelectorAll('input')].map((i) => i.value);
+    const boxes = (n: number) => [...cells(programRows(codex)[n])[3].querySelectorAll('input')].map((i) => i.value);
     expect(boxes(0)).toEqual(['0.10', '0.01', '0.50']);
     expect(boxes(2)).toEqual(['2.0', '0.1', '10']);
     expect(box(codex, 'agents.programs.codex.prices."gpt-6.2-sol".input').getAttribute('inputmode')).toBe('decimal');
@@ -477,6 +479,27 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(fresh.getAttribute('aria-invalid')).toBe('false');
     expect(fresh.className).toContain('unsaved');
     expect(listed(page)).toEqual([expect.stringMatching(/Level 1 new session at.*Continue.*210500/)]);
+  });
+
+  // Each program's row of a level has a pick of its own effort beside the model, among the efforts the engine names, and a
+  // change of one is that program's alone. Fails where the pick is missing, offers other words, or sets the other program's.
+  it('gives a level of each program an effort beside its model, and saves the one changed', async () => {
+    const s = settingsSource(fixtureSettingsWithCodex());
+    const page = draw(s.source);
+    await settle();
+    const [claude, codex] = programs(page);
+    const pick = (program: Element, name: string, level: string) =>
+      box(program, `agents.programs.${name}.efforts.${level}`) as unknown as HTMLSelectElement;
+    expect(['1', '2', '3'].map((l) => pick(claude, 'claude', l).value)).toEqual(['xhigh', 'medium', 'high']);
+    expect(['1', '2', '3'].map((l) => pick(codex, 'codex', l).value)).toEqual(['low', 'medium', 'xhigh']);
+    expect([...pick(claude, 'claude', '2').options].map((o) => o.value)).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
+    expect(cells(programRows(claude)[1])[2].querySelector('select')).toBe(pick(claude, 'claude', '2'));
+    type(pick(claude, 'claude', '3'), 'medium');
+    expect(pick(claude, 'claude', '3').className).toContain('unsaved');
+    expect(listed(page)).toEqual([expect.stringContaining('claude, level 3 effort')]);
+    act(() => save(page).click());
+    await settle();
+    expect(s.sent[0].set).toEqual([{ key: 'agents.programs.claude.efforts.3', value: 'medium' }]);
   });
 
   it('saves an override and clears another to the model default without changing the shared session limit', async () => {
@@ -573,7 +596,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     const codex = programs(page)[1];
     type(box(codex, 'agents.programs.codex.models.2'), 'gpt-6-luna');
     type(box(codex, 'agents.programs.codex.models.3'), 'gpt-6-luna');
-    const second = cells(programRows(codex)[1])[2];
+    const second = cells(programRows(codex)[1])[3];
     expect(second.querySelectorAll('input')).toHaveLength(0);
     expect(second.textContent).toBe('as level 1');
     expect(second.querySelector('[title]')?.getAttribute('title')).toBe(
@@ -582,7 +605,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(codex.querySelectorAll('[aria-label="agents.programs.codex.prices.gpt-6-luna.input"]')).toHaveLength(1);
     // The model the first level has is changed: the later levels' prices are the boxes of the first now.
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6.2-sol');
-    expect(cells(programRows(codex)[0])[2].querySelectorAll('input')).toHaveLength(3);
+    expect(cells(programRows(codex)[0])[3].querySelectorAll('input')).toHaveLength(3);
   });
 
   // A level given a model the file gives no prices of opens its three prices beside it, to be written with it, and the bar
@@ -595,7 +618,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     type(box(codex, 'agents.programs.codex.models.1'), OTHER);
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6.9-new');
     expect(
-      [...cells(programRows(codex)[0])[2].querySelectorAll('input')].map((i) => [i.getAttribute('aria-label'), i.value, i.placeholder]),
+      [...cells(programRows(codex)[0])[3].querySelectorAll('input')].map((i) => [i.getAttribute('aria-label'), i.value, i.placeholder]),
     ).toEqual([
       [`${sol}.input`, '', 'to give'],
       [`${sol}.cached`, '', 'to give'],
@@ -645,18 +668,20 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(claude.querySelector('.program-head')?.textContent).not.toContain('no table in the file');
     const tag = [...codex.querySelectorAll('.program-head .settings-tag')].find((t) => t.textContent === 'no table in the file');
     expect(tag?.getAttribute('title')).toBe(
-      'The file has no table of codex: give its command (in Others), the model of each level, and the prices of each model, and save them together',
+      'The file has no table of codex: give its command (in Others), the model and effort of each level, and the prices of each model, and save them together',
     );
     for (const level of ['1', '2', '3']) {
       const pick = box(codex, `agents.programs.codex.models.${level}`) as unknown as HTMLSelectElement;
       expect(pick.selectedOptions[0].textContent).toBe('to give');
+      const effort = box(codex, `agents.programs.codex.efforts.${level}`) as unknown as HTMLSelectElement;
+      expect(effort.selectedOptions[0].textContent).toBe('to give');
       expect(box(page, `agents.levels.${level}.new_session_at`).placeholder).toBe('Continue');
     }
     expect(box(page, 'agents.programs.codex.command').value).toBe('');
     expect(dock(page)).toBeNull();
   });
 
-  // What is given of such a program (its command in Others, a model and a context of a level, the prices of the model) is
+  // What is given of such a program (its command in Others, a model, an effort and a context of a level, the prices of the model) is
   // saved in one request, and the save is held back until the prices are given. Fails where a key given is not in the one
   // request, or the save is not held back for the prices. One level and no project, so that the test draws no more than it must.
   it('saves what is given of a program the file has none of in one request, held back until the prices of its model are given', async () => {
@@ -670,6 +695,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
     type(box(page, 'agents.programs.codex.command'), 'codex');
     type(box(codex, 'agents.programs.codex.models.1'), OTHER);
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6-luna');
+    type(box(codex, 'agents.programs.codex.efforts.1'), 'low');
     type(box(page, 'agents.levels.1.new_session_at'), '100000');
     const price = 'agents.programs.codex.prices.gpt-6-luna';
     expect(save(page).disabled, 'the prices of the model are still to be given').toBe(true);
@@ -684,6 +710,7 @@ describe("the Settings view's Levels section: a table for each agents' program",
         { key: 'agents.programs.codex.command', value: 'codex' },
         { key: 'agents.levels.1.new_session_at', value: 100000 },
         { key: 'agents.programs.codex.models.1', value: 'gpt-6-luna' },
+        { key: 'agents.programs.codex.efforts.1', value: 'low' },
         { key: `${price}.cached`, value: 0.125 },
         { key: `${price}.input`, value: 1.25 },
         { key: `${price}.output`, value: 10 },

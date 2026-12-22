@@ -674,20 +674,6 @@ export interface SettingsTable {
   keys: SettingsKey[];
 }
 
-/// A flow the engine runs, with its cells that run at an effort; none where the engine does every step of it itself.
-export interface FlowCells {
-  name: string;
-  cells: AgentCell[];
-}
-
-/// A cell an agent carries out.
-export interface AgentCell {
-  id: string;
-  title: string;
-  /// The effort its file sets, which its rounds run at where the settings give it none.
-  effort: string | null;
-}
-
 export interface SettingsPage {
   file: string;
   /// The file's text as it was read, by a digest of it: a change is made against it.
@@ -699,12 +685,10 @@ export interface SettingsPage {
   levels: string[];
   /// The lines of the flows whose rounds run above their item's level, each by its name as the flow's file writes it.
   raisedLines: RaisedLine[];
-  /// The flows the engine runs, each with the cells of it an agent carries out, in the order the flow walks them.
-  flows: FlowCells[];
-  /// The reasoning efforts a round may run at, the least first.
-  efforts: string[];
   /// The agents' programs the engine knows, with what the page says of the keys of each one's table.
   programs: ProgramFacts[];
+  /// The reasoning efforts a round may run at, the least first.
+  efforts: string[];
   /// How the directory the file is in keeps it in git; none where it does not.
   git: { committed: boolean } | null;
   /// The projects, in the order of their first tables among the file's: those the file names, then those the engine

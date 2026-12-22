@@ -101,7 +101,6 @@ export function cell(id: string, fields: CellIn = {}): Cell {
     task: `Do the part of ${id}.`,
     taskFile: null,
     act: null,
-    effort: 'high',
     takesMain: false,
     takesTurn: false,
     tools: [],

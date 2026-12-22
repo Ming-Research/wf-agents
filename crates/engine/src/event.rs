@@ -614,7 +614,7 @@ mod tests {
         "#;
         let cell = |line: &str, watches: &str, outputs: &str| {
             format!(
-                "title = \"A cell\"\nkind = \"agent\"\neffort = \"high\"\nline = \"{line}\"\ntask = \"Do it.\"\n\
+                "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\ntask = \"Do it.\"\n\
                  watches = [\"{watches}\"]\noutputs = [\"{outputs}\"]\n[kinds]\n{watches} = \"last_and_latest\"\n"
             )
         };

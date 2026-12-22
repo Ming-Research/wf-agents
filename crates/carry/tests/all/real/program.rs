@@ -729,6 +729,9 @@ fn beside_claude(before: &mut Before) -> String {
         models: [("1", "small"), ("2", "large")]
             .map(|(level, model)| (level.to_string(), model.to_string()))
             .into(),
+        efforts: [("1", program::Effort::Low), ("2", program::Effort::High)]
+            .map(|(level, effort)| (level.to_string(), effort))
+            .into(),
         compact_at: [("1", 50_000), ("2", 60_000)]
             .map(|(level, at)| (level.to_string(), at))
             .into(),

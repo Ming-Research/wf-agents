@@ -25,7 +25,7 @@ fn keeper() -> flow::Compiled {
         let text = std::fs::read_to_string(&path).expect("the file beside the flows is read");
         files.insert(format!("../data/{datum}.toml"), text);
     }
-    let keep = "title = \"Keep the items\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\n\
+    let keep = "title = \"Keep the items\"\nkind = \"agent\"\nline = \"main\"\n\
                 task = \"Keep the items.\"\nwatches = [\"talks\", \"architects\"]\noutputs = [\"kept\"]\n\n\
                 [kinds]\ntalks = { latest_entries = 20 }\narchitects = { latest_entries = 20 }\n";
     let source = flow::Source {

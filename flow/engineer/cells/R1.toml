@@ -4,7 +4,6 @@
 title = "Initial research"
 kind = "agent"
 line = "engineer"
-effort = "high"
 task = '''
 Research how to do what the item asks. Read the design tree as its rules say, beyond `tree_entries`, for what the
 research reaches. Where the plan reaches entries that `tree_entries` does not name, hand in `tree_entries` again, the

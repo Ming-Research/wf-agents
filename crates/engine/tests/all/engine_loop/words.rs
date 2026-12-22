@@ -288,11 +288,11 @@ fn a_message_to_a_line_whose_cell_waits_for_its_question_enters_it() {
 fn two_lines() -> Compiled {
     let flow = "name = \"two\"\norder = [\"write\", \"check\", \"merge\"]\n\
                 [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
-    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                  watches = [\"request\", \"main_owner_messages\", \"main_agent_messages\"]\noutputs = [\"text\"]\n\
                  [kinds]\nrequest = \"latest\"\nmain_owner_messages = { new_entries = 3 }\n\
                  main_agent_messages = { new_entries = 3 }\n";
-    let check = "title = \"Check\"\nkind = \"agent\"\neffort = \"high\"\nline = \"other\"\ntask = \"Check.\"\n\
+    let check = "title = \"Check\"\nkind = \"agent\"\nline = \"other\"\ntask = \"Check.\"\n\
                  watches = [\"text\"]\noutputs = [\"checked\"]\n[kinds]\ntext = \"latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"checked\"]\n";
     let files = [
@@ -396,11 +396,11 @@ fn only_the_owners_message_to_a_line_tells_a_later_cells_round_to_hand_in_what_i
 fn held_after_writing() -> Compiled {
     let flow = "name = \"held\"\norder = [\"write\", \"check\", \"merge\"]\n\
                 [limits]\nruns = 3\nreturns = 2\ncalls = 3\nleaves = 3\n";
-    let write = "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n\
+    let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                  watches = [\"request\", \"main_owner_messages\", \"main_agent_messages\"]\noutputs = [\"text\"]\n\
                  [kinds]\nrequest = \"latest\"\nmain_owner_messages = { new_entries = 3 }\n\
                  main_agent_messages = { new_entries = 3 }\n";
-    let check = "title = \"Check\"\nkind = \"agent\"\neffort = \"high\"\nline = \"other\"\ntask = \"Check.\"\n\
+    let check = "title = \"Check\"\nkind = \"agent\"\nline = \"other\"\ntask = \"Check.\"\n\
                  requires = { go = \"yes\" }\nwatches = [\"text\"]\noutputs = [\"checked\"]\n[kinds]\ntext = \"latest\"\n";
     let merge = "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"checked\"]\n";
     let files = [

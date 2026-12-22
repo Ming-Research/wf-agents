@@ -71,7 +71,7 @@ fn flow_source() -> flow::Source {
             .map(|datum| format!("{datum} = \"last_and_latest\""))
             .collect();
         format!(
-            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\neffort = \"low\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
+            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
             kinds.join(", ")
         )
     };
@@ -141,7 +141,7 @@ fn two_lines() -> Compiled {
             .map(|datum| format!("{datum} = \"last_and_latest\""))
             .collect();
         format!(
-            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\neffort = \"low\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
+            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
             kinds.join(", ")
         )
     };
@@ -199,7 +199,7 @@ fn remarks() -> Compiled {
             .map(|datum| format!("{datum} = \"last_and_latest\""))
             .collect();
         format!(
-            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\neffort = \"low\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
+            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
             kinds.join(", ")
         )
     };
@@ -694,7 +694,7 @@ fn at_limit_with(build_watches: &str, blocks: &[(&str, &str)]) -> Compiled {
             .map(|datum| format!("{datum} = \"last_and_latest\""))
             .collect();
         format!(
-            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\neffort = \"low\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
+            "title = \"A cell\"\nkind = \"agent\"\nline = \"{line}\"\ntask = \"Do it.\"\nwatches = {watches}\noutputs = {outputs}\nkinds = {{ {} }}\n",
             kinds.join(", ")
         )
     };

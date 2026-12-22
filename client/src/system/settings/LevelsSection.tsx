@@ -1,7 +1,7 @@
 // The Levels section of the Settings view: a table of the levels (the highest level of items and of rounds, what the lines
 // above their item run at, what each level's rounds took in the last 7 days, what each level is for and when to start fresh) over a table for each
-// agents' program (its model, its prices where it reports no cost, and its compaction override, for each
-// level), the programs side by side where the window is wide. What is typed goes to the draft of the frame; a value that is
+// agents' program (its model, its reasoning effort, its prices where it reports no cost, and its compaction override, for
+// each level), the programs side by side where the window is wide. What is typed goes to the draft of the frame; a value that is
 // wrong is said under the tables, by its key.
 
 import { useCallback } from 'react';
@@ -17,6 +17,9 @@ import { SettingsTwo } from './SettingsTwo';
 
 /// How long the last 7 days are, in milliseconds.
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/// What a program's key of a level is called in the list of what is not saved, by the table of the program it is in.
+const LEVEL_KEYS = { models: WORDS.modelWhat, efforts: WORDS.effortWhat, compact_at: WORDS.compactsWhat };
 
 /// The keys of the section the page names in the list of what is not saved, in the order the section draws them: the
 /// highest levels, then each program's keys by level.
@@ -35,12 +38,12 @@ export function levelsLabels(page: SectionProps['page'], keys: SectionProps['key
   for (const program of page.programs) {
     for (const c of programKeys(program.name, page.levels, keys, valueOf)) {
       const price = priceOf(c.key);
-      const level = /\.(?:models|compact_at)\.([^.]+)$/.exec(c.key);
+      const level = /\.(models|efforts|compact_at)\.([^.]+)$/.exec(c.key);
       if (price !== null) {
         labels.push({ key: c.key, label: WORDS.priceLabel(price.model, PRICES[price.price as keyof typeof PRICES]) });
       } else if (level !== null) {
-        const what = c.key.includes('.models.') ? WORDS.modelWhat : WORDS.compactsWhat;
-        labels.push({ key: c.key, label: WORDS.programLevelLabel(program.name, level[1], what) });
+        const what = LEVEL_KEYS[level[1] as keyof typeof LEVEL_KEYS];
+        labels.push({ key: c.key, label: WORDS.programLevelLabel(program.name, level[2], what) });
       }
     }
   }

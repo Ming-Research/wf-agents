@@ -2634,7 +2634,7 @@ fn judged() -> flow::Compiled {
         ),
     ];
     let cell = |task: &str, rest: &str| {
-        format!("title = \"{task}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"one\"\ntask = \"{task}\"\n{rest}")
+        format!("title = \"{task}\"\nkind = \"agent\"\nline = \"one\"\ntask = \"{task}\"\n{rest}")
     };
     let cells = [
         (

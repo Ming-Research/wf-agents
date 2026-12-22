@@ -37,9 +37,7 @@ fn kinds_with(look_notes: &str) -> flow::Compiled {
         files.insert(format!("../data/{datum}.toml"), text);
     }
     let cell = |title: &str, line: &str, rest: &str| {
-        format!(
-            "title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\nline = \"{line}\"\ntask = \"{title}.\"\n{rest}"
-        )
+        format!("title = \"{title}\"\nkind = \"agent\"\nline = \"{line}\"\ntask = \"{title}.\"\n{rest}")
     };
     let talk = "watches = [\"request\", \"talk_questions\", \"one_owner_messages\"]\n\
                 outputs = [\"work\", \"talk_questions\"]\n\n\

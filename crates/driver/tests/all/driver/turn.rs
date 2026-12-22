@@ -75,7 +75,6 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text."
         watches = ["main"]
@@ -90,7 +89,6 @@ fn turning_built(written: bool, task: &str, noted: bool, prepared: bool) -> Comp
         r#"
         title = "Check"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "{task}"
         takes_turn = true
@@ -689,7 +687,6 @@ fn turning_reviewed() -> Compiled {
             r#"
         title = "{title}"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Do it."
         takes_turn = {turn}

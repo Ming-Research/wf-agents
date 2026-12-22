@@ -4,7 +4,6 @@
 title = "Code review"
 kind = "agent"
 line = "code_reviewer"
-effort = "high"
 task = '''
 For a no-change submission, verify that the current plan and acceptance explicitly allow a conclusion and evidence
 as the deliverable. Judge whether the conclusion fulfills them. Report any applicable question you did not check.

@@ -204,7 +204,6 @@ pub fn judged_as(ids: [&str; 3], earlier: &str) -> Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text the request asks for."
         requires = { test = "ready" }
@@ -219,7 +218,6 @@ pub fn judged_as(ids: [&str; 3], earlier: &str) -> Compiled {
     let judge = r#"
         title = "Judge"
         kind = "agent"
-        effort = "high"
         line = "other"
         task = "Judge the text, and give a verdict."
         watches = ["text"]
@@ -273,7 +271,6 @@ pub fn short_as(ids: [&str; 2], earlier: &str) -> Compiled {
     let draft = r#"
         title = "Draft"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Draft the plan from the request."
         requires = { test = "ready" }
@@ -327,7 +324,6 @@ pub fn plain_as(ids: [&str; 2], earlier: &str) -> Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the text the request asks for."
         watches = ["start", "request"]

@@ -72,7 +72,6 @@ function flowOf(
     task: c.task ?? null,
     taskFile: null,
     act: c.act ?? null,
-    effort: c.line === null ? null : 'high',
     takesMain: false,
     takesTurn: false,
     tools: [],

@@ -772,8 +772,6 @@ pub struct CellFile {
     pub named_by: Option<String>,
     /// How many times in a row one cell may send this cell back, if not the flow's limit.
     pub limit: Option<i64>,
-    /// The reasoning effort an agent cell's rounds run at, whatever the model; every agent cell sets one.
-    pub effort: Option<Effort>,
     /// Whether the work's branch takes the latest main in as each run of the agent cell starts: a cell that changes
     /// the code.
     #[serde(default)]
@@ -943,33 +941,6 @@ impl Listed {
             Listed::EveryAgent => "every_agent",
             Listed::Reads => "reads",
             Listed::Watches => "watches",
-        }
-    }
-}
-
-/// The reasoning efforts an agent's round may run at, as the command line names them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Effort {
-    Low,
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
-
-impl Effort {
-    /// Every effort, the least first.
-    pub const ALL: [Effort; 5] = [Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
-
-    /// The effort's name, as it is written and as the command line takes it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Effort::Low => "low",
-            Effort::Medium => "medium",
-            Effort::High => "high",
-            Effort::Xhigh => "xhigh",
-            Effort::Max => "max",
         }
     }
 }

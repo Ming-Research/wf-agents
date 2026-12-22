@@ -309,8 +309,6 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
         carriers.acting = acting;
         // The lines of the flows whose rounds run above their item's level, which the page names.
         let raised = raised_lines(&flows);
-        // The agents' cells of each flow, whose efforts the page sets.
-        let agent_cells = agent_cells(&flows);
         // Each flow the engine starts with: the page says what an agent is sent from its files, and its version beside
         // the files it reads.
         let compiled: Vec<(String, Arc<Compiled>)> = (flows.iter())
@@ -433,9 +431,7 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
             standing.clone(),
         ));
         let install = match (setup, running, applying) {
-            (Some(setup), Some(running), Some(applying)) => {
-                Some(installed(live(setup, applying), running, (raised, agent_cells)))
-            }
+            (Some(setup), Some(running), Some(applying)) => Some(installed(live(setup, applying), running, raised)),
             _ => None,
         };
         let router = match install {
@@ -672,7 +668,7 @@ fn installed(
         web::settings::ShownDeclarations,
     ),
     running: Arc<Swap<serde_json::Value>>,
-    (raised, flows): (Vec<web::settings::RaisedLine>, Vec<web::settings::FlowCells>),
+    raised: Vec<web::settings::RaisedLine>,
 ) -> web::settings::Install {
     web::settings::Install {
         file,
@@ -694,7 +690,6 @@ fn installed(
             })
             .collect(),
         raised,
-        flows,
         keys: key_facts(),
         start,
         apply,
@@ -715,27 +710,6 @@ fn raised_lines(flows: &[Compiled]) -> Vec<web::settings::RaisedLine> {
         }
     }
     raised
-}
-
-/// Each flow the engine runs with the cells of it an agent carries out, in the order the cells walk, each with the effort
-/// its file sets: the page sets another for a level.
-fn agent_cells(flows: &[Compiled]) -> Vec<web::settings::FlowCells> {
-    let cells = |flow: &Compiled| {
-        (flow.cells.iter())
-            .filter(|cell| cell.kind == flow::Kind::Agent)
-            .map(|cell| web::settings::AgentCell {
-                id: cell.id.to_string(),
-                title: cell.title.clone(),
-                effort: cell.effort.map(|effort| effort.name().to_string()),
-            })
-            .collect()
-    };
-    (flows.iter())
-        .map(|flow| web::settings::FlowCells {
-            name: flow.name.clone(),
-            cells: cells(flow),
-        })
-        .collect()
 }
 
 /// The keys of the settings the page changes, as the engine's table gives each: the shape of its value and what the
@@ -768,8 +742,6 @@ fn key_facts() -> Vec<web::settings::KeyFacts> {
                     from.map(|from| match from {
                         Listed::Programs => web::settings::Listed::Programs,
                         Listed::Levels => web::settings::Listed::Levels,
-                        Listed::Flows => web::settings::Listed::Flows,
-                        Listed::Cells => web::settings::Listed::Cells,
                     })
                 })
                 .collect(),
@@ -1512,8 +1484,7 @@ struct Start {
 /// What keeps the real carriers from carrying out the flows, every fault at once: what the acts need of a flow and of
 /// their words beside the flows; what every agent is refused whatever its project, beside the flows, and the command of
 /// each program the installation names ([`carry::permissions::faults`]), and the variables the installation keeps for the agents
-/// where the flows give them ([`carry::cli::kept_faults`]); an effort the installation gives a cell the flows have not
-/// ([`carry::settings::Agents::effort_faults`]), the same for every project and said once; what the texts
+/// where the flows give them ([`carry::cli::kept_faults`]), the same for every project and said once; what the texts
 /// sent to the agents name and hold where it is the flows', the same for every project; and two projects in one
 /// repository, each said with the projects' keys. Of each project, what is wrong with its declaration on its main, with the files it names, its heavy
 /// commands and the commands its host needs of it, is no fault of the engine's but holds that project alone
@@ -1528,7 +1499,6 @@ fn start(settings: &carry::Settings, beside: &flow::agents::Agents, flows: &[Com
         .map(|(name, program)| (name.clone(), program.command.clone()))
         .collect();
     faults.extend(carry::permissions::faults(beside, &commands));
-    faults.extend(settings.agents.effort_faults(flows));
     faults.extend(carry::cli::kept_faults(
         &settings.agents.env,
         &beside.refused.environment,
@@ -1674,7 +1644,7 @@ mod tests {
         installed(
             (file, no_start_check(), no_apply(), Box::new(BTreeMap::new)),
             running,
-            (Vec::new(), Vec::new()),
+            Vec::new(),
         )
     }
 
@@ -2769,37 +2739,12 @@ mod tests {
         );
     }
 
-    // The page is given each flow's agents' cells with the effort each one's file sets, and an effort the settings give a
-    // flow or a cell the engine has not, or a cell the engine carries out itself, is refused, while one of an agent's cell
-    // is taken. Fails where an effort that would be in force nowhere is taken, or an engine's cell is offered.
-    #[test]
-    fn an_effort_is_set_for_an_agents_cell_of_a_flow_the_engine_has_and_no_other() {
-        let rig = Rig::new();
-        let engineer = &agent_cells(&rig.flows)[0];
-        assert_eq!(engineer.name, "engineer");
-        let effort = |id: &str| (engineer.cells.iter().find(|cell| cell.id == id)).map(|cell| cell.effort.clone());
-        assert!(matches!(effort("I1"), Some(Some(_))), "an agent's cell with its effort");
-        assert_eq!(effort("M1"), None, "the engine carries it out");
-        let faults = |at: &str| {
-            let text = format!("{SAMPLE}\n[agents.efforts.{at}]\n3 = \"high\"\n");
-            rig.judged_with(&text, Vec::new(), None).faults
-        };
-        assert_eq!(faults("engineer.I1"), Vec::<String>::new());
-        for cell in ["M1", "I99"] {
-            let said = format!("agents.efforts.engineer.{cell}: the flow engineer has no agent's cell {cell}");
-            assert_eq!(faults(&format!("engineer.{cell}")), [said]);
-        }
-        assert_eq!(
-            faults("nobody.I1"),
-            ["agents.efforts.nobody: the engine has no flow named so"]
-        );
-    }
-
     /// The sample's settings with a table of the program `codex` beside `claude`'s.
     fn sample_with_codex() -> String {
         format!(
             "{SAMPLE}\n[agents.programs.codex]\ncommand = \"codex\"\n\n[agents.programs.codex.models]\n\
-             1 = \"gpt-6-luna\"\n2 = \"gpt-6.1-terra\"\n3 = \"gpt-6.2-sol\"\n4 = \"gpt-6.2-astra\"\n{}",
+             1 = \"gpt-6-luna\"\n2 = \"gpt-6.1-terra\"\n3 = \"gpt-6.2-sol\"\n4 = \"gpt-6.2-astra\"\n\n[agents.programs.codex.efforts]\n\
+             1 = \"low\"\n2 = \"medium\"\n3 = \"high\"\n4 = \"xhigh\"\n{}",
             ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]
                 .map(|model| format!(
                     "\n[agents.programs.codex.prices.\"{model}\"]\ninput = 0.25\ncached = 0.025\noutput = 2.0\n"
@@ -2819,6 +2764,7 @@ mod tests {
                 "",
             )
             .replace("1 = \"claude-haiku-5-5\"\n", "")
+            .replace("1 = \"xhigh\"\n", "")
             .replace("1 = 500000\n", "");
         assert!(
             carry::Settings::read(&without_level, &crate::programs()).is_ok(),
@@ -3097,7 +3043,6 @@ mod tests {
             assert_eq!(text.matches(from).count(), 1, "the sample has {from} once");
             text = text.replace(from, to);
         }
-        text.push_str("\n[agents.efforts.engineer.I1]\n3 = \"high\"\n");
         (engine.applying.apply(text.clone()).await).unwrap_or_else(|why| panic!("{why}"));
         let new = carry::Settings::read(&text, &programs).expect("the text reads");
         let held = serde_json::to_value(&new).expect("shown");
@@ -3793,6 +3738,9 @@ mod tests {
             for (level, model) in models {
                 text.push_str(&format!("{level} = \"{model}\"\n"));
             }
+            text.push_str(
+                "\n[agents.programs.codex.efforts]\n1 = \"low\"\n2 = \"medium\"\n3 = \"high\"\n4 = \"xhigh\"\n",
+            );
             text.push_str("\n[agents.programs.codex.compact_at]\n1 = 230000\n2 = 230000\n3 = 230000\n4 = 230000\n");
             for model in priced {
                 text.push_str(&format!(

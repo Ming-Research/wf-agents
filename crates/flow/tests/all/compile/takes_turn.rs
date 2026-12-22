@@ -38,8 +38,8 @@ fn a_cell_that_says_so_takes_the_turn_and_no_other_does() {
     let source = edit(
         valid(),
         "cells/plan.toml",
-        "effort = \"high\"",
-        "effort = \"high\"\ntakes_turn = true",
+        "outputs = [\"plan\"]",
+        "outputs = [\"plan\"]\ntakes_turn = true",
     );
     assert!(
         takes_turn(&compiled(&source), "plan"),

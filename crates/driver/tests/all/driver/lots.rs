@@ -109,7 +109,6 @@ fn mending_flow() -> Compiled {
         kind = "agent"
         line = "main"
         task = "Mend what the note asks."
-        effort = "high"
         watches = ["note"]
         outputs = ["mended"]
 

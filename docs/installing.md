@@ -94,7 +94,9 @@ written only where the file has not changed since it was read and its directory'
 committed there. A key can be left out of the file again; one
 the engine refuses the file without cannot. A project is added by writing its tables, its own and its GitHub table, in
 one change. The project's root item, which holds its architect, is added after it on the flow `architect`; it is at the
-level `items.root_level` names, which every installation sets, since the architect's rounds run on that level's model.
+level `items.root_level` names, which every installation sets, since the architect's rounds run on that level's model and at
+its reasoning effort. Every level has both in the table of each agents' program the file names, and the engine refuses a
+file that leaves one out.
 The settings the engine would not start with are never written: the page checks the file as it would be with
 the functions the engine's own start runs, on the flows and the files beside them the running engine holds, and refuses
 the change with every fault at once; a project it would only hold is written, and the answer says which.
@@ -103,8 +105,8 @@ A save puts the file as it then stands in force in the running engine, whichever
 parameters, a project's slots, the backup, a project added or taken out, and a hand edit in the file that the engine did
 not run with yet. The engine takes the settings in one step of its loop, and each part of it takes them where it next
 uses them: a round under way ends with the settings it began with, and the next round runs with the new. A level whose
-model changed begins a new session at its next round. A cell whose effort changed goes on in its session. A project
-added is cared for from then on: its declaration is read from its main branch and its main is watched. A project taken out stops being watched. The declaration of a project that
+model changed begins a new session at its next round. A project added is cared for from then on: its declaration is read
+from its main branch and its main is watched. A project taken out stops being watched. The declaration of a project that
 goes on is judged again by the new settings, from the text the engine holds, with no start of git; settings that leave
 it unusable are not put in force. A project whose repository, main branch or GitHub repository changed is cared for as a
 new one, and the other keys of a project change what its carrier does without making a new one, so that its repository

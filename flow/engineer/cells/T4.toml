@@ -3,7 +3,6 @@
 title = "Adversarial testing"
 kind = "agent"
 line = "tester"
-effort = "high"
 task = '''
 Test the change in `code` in a session of your own, and look for where it is wrong. You only write tests, in the
 project's test files. Where you think the implementation is wrong, write a test that turns red, for the engineer to

@@ -184,18 +184,6 @@ describe('the settings the page changes', () => {
       ['agents.env', '["HTTPS_PROXY"]', null, false],
       ['agents.work_budget_usd', '5.0', null, false],
       ['agents.let_on_allowance_usd', '1.0', '1.0', true],
-      ['agents.efforts.architect.K1.1', '', null, true],
-      ['agents.efforts.architect.K1.2', '', null, true],
-      ['agents.efforts.architect.K1.3', '', null, true],
-      ['agents.efforts.engineer.R1.1', '', null, true],
-      ['agents.efforts.engineer.R1.2', '', null, true],
-      ['agents.efforts.engineer.R1.3', '', null, true],
-      ['agents.efforts.engineer.I1.1', '', null, true],
-      ['agents.efforts.engineer.I1.2', '', null, true],
-      ['agents.efforts.engineer.I1.3', 'high', null, false],
-      ['agents.efforts.engineer.T1.1', '', null, true],
-      ['agents.efforts.engineer.T1.2', '', null, true],
-      ['agents.efforts.engineer.T1.3', '', null, true],
       ['agents.subagents.most', '4', null, false],
       ['agents.levels.1.desc', 'Easy work', null, false],
       ['agents.levels.1.new_session_at', '', null, true],
@@ -211,6 +199,9 @@ describe('the settings the page changes', () => {
       ['agents.programs.claude.models.1', 'claude-haiku-5-5', null, false],
       ['agents.programs.claude.models.2', 'claude-sonnet-5-5', null, false],
       ['agents.programs.claude.models.3', 'claude-opus-5-5', null, false],
+      ['agents.programs.claude.efforts.1', 'xhigh', null, false],
+      ['agents.programs.claude.efforts.2', 'medium', null, false],
+      ['agents.programs.claude.efforts.3', 'high', null, false],
       ['items.default_level', '2', null, false],
       ['items.root_level', '3', null, false],
       ['items.highest_level', '3', null, false],
@@ -261,7 +252,7 @@ describe('the settings the page changes', () => {
   it("refuse a value of another kind than the key's, and leave the rest to the engine", () => {
     const keys = changeables(fixtureSettings());
     const of = (key: string) => keys.find((k) => k.key === key)!;
-    const named = { levels: ['1', '2', '3'] };
+    const named = { levels: ['1', '2', '3'], efforts: ['low', 'high'] };
     expect(problem(of('projects.wf-agents.slots'), '4', named)).toBeNull();
     expect(problem(of('projects.wf-agents.slots'), '64', named)).toBeNull();
     // No slots at all is taken, as the engine's table of keys gives the slots no least: of the agents only the architect runs.
@@ -283,7 +274,7 @@ describe('the settings the page changes', () => {
   });
 
   it('refuse a value of a key that is dollars, a project or a list of names, as the route does', () => {
-    const named = { levels: ['1', '2', '3'] };
+    const named = { levels: ['1', '2', '3'], efforts: ['low', 'high'] };
     const key = (path: string, kind: 'dollars' | 'project' | 'names') => ({
       key: path,
       change: { kind },

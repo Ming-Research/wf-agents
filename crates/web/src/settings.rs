@@ -97,8 +97,6 @@ pub struct Install {
     pub programs: Vec<Registered>,
     /// The lines of the flows the engine runs whose rounds run above their item's level.
     pub raised: Vec<RaisedLine>,
-    /// The flows the engine runs, each with the cells of it an agent carries out.
-    pub flows: Vec<FlowCells>,
     /// What the engine knows of each key of the file that the page may change.
     pub keys: Vec<KeyFacts>,
     /// What the engine would find wrong as it starts with a text as its settings, which projects it would hold, and
@@ -153,10 +151,6 @@ pub enum Listed {
     Programs,
     /// The levels the file names.
     Levels,
-    /// The flows the engine runs.
-    Flows,
-    /// The cells an agent carries out of the flow the `_` before it stands for.
-    Cells,
 }
 
 /// What the engine takes for a key the file leaves out.
@@ -209,25 +203,6 @@ pub struct RaisedLine {
     pub above: u32,
 }
 
-/// A flow the engine runs, with the cells of it whose rounds run at an effort.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FlowCells {
-    pub name: String,
-    /// The cells an agent carries out, in the order the flow walks them; none where the engine does every step itself.
-    pub cells: Vec<AgentCell>,
-}
-
-/// A cell an agent carries out.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCell {
-    pub id: String,
-    pub title: String,
-    /// The effort its file sets, which its rounds run at where the settings give it none; none where the file sets none.
-    pub effort: Option<String>,
-}
-
 /// Why the engine holds each project whose declaration it cannot use, by the project's name, as it has it when the page
 /// asks: a project it goes on with has none.
 pub type ShownDeclarations = Box<dyn Fn() -> BTreeMap<String, String> + Send + Sync>;
@@ -252,13 +227,11 @@ pub struct SettingsPage {
     /// the order the flows list them.
     #[serde(default)]
     pub raised_lines: Vec<RaisedLine>,
-    /// The flows the engine runs, each with the cells of it an agent carries out, whose efforts the file may set.
-    pub flows: Vec<FlowCells>,
-    /// The efforts a round may run at, the least first.
-    pub efforts: Vec<String>,
     /// The agents' programs the engine's binary registers, each with what the page says of the keys of its table: the
     /// context its sessions may be compacted at, and whether it reports no cost of its rounds.
     pub programs: Vec<Registered>,
+    /// The reasoning efforts a round may run at, the least first.
+    pub efforts: Vec<String>,
     /// How the directory the file is in keeps it in git; none where it does not.
     pub git: Option<Kept>,
     /// The projects, in the order of their first tables among the file's: those the file names, then those the engine
@@ -349,7 +322,7 @@ pub enum Change {
     Project,
     /// A list of names, each on one line.
     Names,
-    /// One of the efforts a round may run at.
+    /// One of the reasoning efforts a round may run at.
     Effort,
 }
 
@@ -1114,7 +1087,6 @@ fn shown(install: &Install) -> Result<SettingsPage, Refused> {
         &Names {
             registered,
             levels: levels_of(&doc),
-            flows: install.flows.clone(),
         },
         &doc,
         &mut tables,
@@ -1134,9 +1106,8 @@ fn shown(install: &Install) -> Result<SettingsPage, Refused> {
         tables,
         levels: levels_of(&doc),
         raised_lines: install.raised.clone(),
-        flows: install.flows.clone(),
-        efforts: efforts().map(String::from).to_vec(),
         programs: install.programs.clone(),
+        efforts: efforts().map(String::from).to_vec(),
         git: kept(install).map_err(|why| Refused(StatusCode::INTERNAL_SERVER_ERROR, why))?,
         projects,
     })
@@ -1419,28 +1390,15 @@ struct Names {
     registered: Vec<String>,
     /// The levels the file gives, in the order the engine keeps them in.
     levels: Vec<String>,
-    /// The flows the engine runs, each with its agents' cells.
-    flows: Vec<FlowCells>,
 }
 
 impl Names {
-    /// The names listed at a place whose path so far is `before`, whose last part is the flow a cell is of.
-    fn of(&self, listed: Listed, before: &[String]) -> Vec<String> {
+    fn of(&self, listed: Listed) -> &[String] {
         match listed {
-            Listed::Programs => self.registered.clone(),
-            Listed::Levels => self.levels.clone(),
-            Listed::Flows => self.flows.iter().map(|flow| flow.name.clone()).collect(),
-            Listed::Cells => (self.flows.iter())
-                .filter(|flow| before.last() == Some(&flow.name))
-                .flat_map(|flow| flow.cells.iter().map(|cell| cell.id.clone()))
-                .collect(),
+            Listed::Programs => &self.registered,
+            Listed::Levels => &self.levels,
         }
     }
-}
-
-/// The efforts a round may run at, by name, the least first.
-fn efforts() -> [&'static str; flow::Effort::ALL.len()] {
-    flow::Effort::ALL.map(flow::Effort::name)
 }
 
 /// Adds a row for each key of the engine's table that the file does not write and that has no row yet, over the names
@@ -1490,11 +1448,12 @@ fn expanded(pattern: &[String], listed: &[Option<Listed>], shape: &JsonValue, kn
     let mut paths: Vec<Vec<String>> = vec![Vec::new()];
     let mut blanks = 0;
     for part in pattern {
-        let from = if part == "_" {
+        let also: &[String] = if part == "_" {
             blanks += 1;
-            listed.get(blanks - 1).copied().flatten()
+            // default: a `_` the key lists nothing for stands for the file's names alone.
+            (listed.get(blanks - 1).copied().flatten()).map_or(&[], |from| known.of(from))
         } else {
-            None
+            &[]
         };
         let mut next: Vec<Vec<String>> = Vec::new();
         for prefix in &paths {
@@ -1503,9 +1462,7 @@ fn expanded(pattern: &[String], listed: &[Option<Listed>], shape: &JsonValue, kn
                 let mut names: Vec<String> = (at(shape, prefix).and_then(JsonValue::as_object))
                     .map(|members| members.keys().cloned().collect())
                     .unwrap_or_default(); // default: a place with no table has no names of the file's, only those listed
-                // A `_` the key lists nothing for stands for the file's names alone.
-                let also = from.into_iter().flat_map(|from| known.of(from, prefix));
-                let missing: Vec<String> = also.filter(|name| !names.contains(name)).collect();
+                let missing: Vec<String> = also.iter().filter(|name| !names.contains(name)).cloned().collect();
                 names.extend(missing);
                 names
             } else {
@@ -1703,6 +1660,11 @@ fn unfit(started: &StartReading) -> Option<String> {
     None
 }
 
+/// The reasoning efforts a round may run at, by name, the least first.
+fn efforts() -> [&'static str; program::Effort::ALL.len()] {
+    program::Effort::ALL.map(program::Effort::name)
+}
+
 /// The value asked for a key, checked against what the key may be, of the levels the file names; or why it may not be
 /// that.
 fn valued(key: &str, kind: &Change, value: &JsonValue, levels: &[String]) -> Result<Value, String> {
@@ -1737,6 +1699,10 @@ fn valued(key: &str, kind: &Change, value: &JsonValue, levels: &[String]) -> Res
             Ok(Value::from(name.as_str()))
         }
         (Change::Project, _) => Err(format!("{key} is the name of one of the projects")),
+        (Change::Effort, JsonValue::String(effort)) if efforts().contains(&effort.as_str()) => {
+            Ok(Value::from(effort.as_str()))
+        }
+        (Change::Effort, _) => Err(format!("{key} is one of the efforts: {}", efforts().join(", "))),
         (Change::Names, JsonValue::Array(items)) => {
             let mut names = toml_edit::Array::new();
             for item in items {
@@ -1750,10 +1716,6 @@ fn valued(key: &str, kind: &Change, value: &JsonValue, levels: &[String]) -> Res
             Ok(Value::Array(names))
         }
         (Change::Names, _) => Err(format!("{key} is a list of names, each on one line")),
-        (Change::Effort, JsonValue::String(effort)) if efforts().contains(&effort.as_str()) => {
-            Ok(Value::from(effort.as_str()))
-        }
-        (Change::Effort, _) => Err(format!("{key} is one of the efforts: {}", efforts().join(", "))),
     }
 }
 

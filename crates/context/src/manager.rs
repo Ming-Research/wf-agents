@@ -1343,7 +1343,7 @@ mod tests {
             ("blocks/said.toml", ""),
         ]);
         let cell = |title: &str, line: &str, rest: &str| {
-            let head = format!("title = \"{title}\"\nkind = \"agent\"\neffort = \"high\"\n");
+            let head = format!("title = \"{title}\"\nkind = \"agent\"\n");
             format!("{head}line = \"{line}\"\ntask = \"{title}.\"\n{rest}")
         };
         let talk = cell(

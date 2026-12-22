@@ -49,7 +49,6 @@ fn keeper_with_slot(slot: bool) -> Compiled {
     let keep = r#"
         title = "Keep"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Keep the project's items."
         watches = ["start"]
@@ -107,7 +106,6 @@ fn splitting_with(extra: &[(&str, &str)]) -> Compiled {
     let plan = r#"
         title = "Plan"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Plan the work, and ask how it is to be split."
         split_question = "split"
@@ -209,7 +207,6 @@ fn a_batch_admits_slotless_rounds_using_the_committed_account_wait() {
             title = "Write"
             kind = "agent"
             line = "main"
-            effort = "high"
             task = "Write."
             takes_slot = false
             watches = ["start"]
@@ -1917,7 +1914,6 @@ fn telling_keeper() -> Compiled {
     let keep = r#"
         title = "Keep"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Keep the project's items."
         watches = ["start", "architects"]
@@ -2723,7 +2719,6 @@ fn limited_flow() -> Compiled {
     let prepare = r#"
         title = "Prepare"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Prepare the greeting."
         when = { deps = "waiting" }
@@ -2736,7 +2731,6 @@ fn limited_flow() -> Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write the greeting."
         watches = ["start", "opinions", "write_questions", "main_owner_messages"]
@@ -2753,7 +2747,6 @@ fn limited_flow() -> Compiled {
     let review = r#"
         title = "Review"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Review the greeting."
         watches = ["text"]
@@ -2952,7 +2945,6 @@ fn limited_writers(closing: bool) -> Compiled {
             r#"
             title = "Write"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Write the greeting."
             {when}
@@ -2970,7 +2962,6 @@ fn limited_writers(closing: bool) -> Compiled {
             r#"
             title = "Review"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Review the greeting."
             watches = ["{text}"]
@@ -3000,7 +2991,6 @@ fn limited_writers(closing: bool) -> Compiled {
     let close = r#"
         title = "Close"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Close the greeting."
         watches = ["closing", "closed"]

@@ -88,7 +88,6 @@ const KNOWN: [(&str, &[&str]); 3] = [
             "subagents",
             "levels",
             "highest_level",
-            "efforts",
             "let_on_allowance_usd",
         ],
     ),
@@ -201,7 +200,6 @@ fn install(dir: &Path, text: &str) -> Install {
                 above: 1,
             },
         ],
-        flows: Vec::new(),
         keys: keys(),
         start: Box::new(|_, _| StartReading::default()),
         apply: Box::new(|_| Box::pin(async { Ok(()) })),
@@ -1204,92 +1202,6 @@ fn the_levels_come_in_the_engines_order_and_with_the_lines_that_run_above_their_
     assert_eq!(raised, [("plan_reviewer", 1), ("study", 1)]);
 }
 
-/// The settings with two flows the engine runs, `alpha` with two agents' cells and `beta` with one, and the efforts of their
-/// cells among the keys the page changes.
-fn install_with_flows(dir: &Path, text: &str) -> Install {
-    let cell = |id: &str, effort: &str| AgentCell {
-        id: id.to_string(),
-        title: format!("The cell {id}"),
-        effort: Some(effort.to_string()),
-    };
-    let flow = |name: &str, cells: Vec<AgentCell>| FlowCells {
-        name: name.to_string(),
-        cells,
-    };
-    let efforts = KeyFacts {
-        path: "agents.efforts._._._".split('.').map(String::from).collect(),
-        change: Change::Effort,
-        default: Fallback::Unset,
-        least: None,
-        at_most: None,
-        listed: vec![Some(Listed::Flows), Some(Listed::Cells), Some(Listed::Levels)],
-    };
-    Install {
-        flows: vec![
-            flow("alpha", vec![cell("A1", "high"), cell("A2", "xhigh")]),
-            flow("beta", vec![cell("B1", "high")]),
-        ],
-        keys: keys().into_iter().chain([efforts]).collect(),
-        ..install(dir, text)
-    }
-}
-
-// The effort of each agents' cell of each flow is listed at each level the file names, with the flows, their cells and the
-// efforts there are, though the file sets none. Fails where a cell is listed under a flow it is not of, or a level or a
-// flow is left out.
-#[test]
-fn the_effort_of_each_cell_of_each_flow_is_listed_at_each_level() {
-    let dir = tempfile::tempdir().unwrap();
-    let install = install_with_flows(dir.path(), FILE);
-    let page = shown(&install).map_err(|r| r.1).unwrap();
-    let listed: Vec<String> = (page.tables.iter())
-        .filter(|table| table.name.starts_with("agents.efforts"))
-        .flat_map(|table| table.keys.iter().map(move |key| format!("{}.{}", table.name, key.key)))
-        .collect();
-    let expected = ["alpha.A1", "alpha.A2", "beta.B1"]
-        .iter()
-        .flat_map(|cell| ["1", "2"].map(|level| format!("agents.efforts.{cell}.{level}")));
-    assert_eq!(listed, expected.collect::<Vec<_>>());
-    let one = key(&page, "agents.efforts.alpha.A2", "2");
-    assert_eq!((&one.written, &one.running), (&None, &None));
-    assert_eq!(
-        (one.change, &one.default),
-        (Some(Change::Effort), &Some(Fallback::Unset))
-    );
-    assert_eq!(page.flows, install.flows);
-    assert_eq!(page.efforts, ["low", "medium", "high", "xhigh", "max"]);
-}
-
-// An effort set is written in a table of its flow and cell, one left out again takes that table with it, and a word that
-// is no effort is refused with nothing written. Fails where any of them is not so.
-#[test]
-fn the_effort_of_a_cell_at_a_level_is_written_and_left_out_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let install = install_with_flows(dir.path(), FILE);
-    let base = || shown(&install).map_err(|r| r.1).unwrap().base;
-    let at = "agents.efforts.alpha.A2.2";
-    let (saved, text) = changed(&install, &set(&base(), &[(at, serde_json::json!("high"))]))
-        .map_err(|r| r.1)
-        .unwrap();
-    assert!(saved.said.contains(at), "{}", saved.said);
-    assert!(text.contains("[agents.efforts.alpha.A2]\n2 = \"high\"\n"), "{text}");
-    let (status, why) = refusal(changed(&install, &set(&base(), &[(at, serde_json::json!("higher"))])));
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(
-        why.contains("one of the efforts: low, medium, high, xhigh, max"),
-        "{why}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&install.file).unwrap(),
-        text,
-        "nothing was written"
-    );
-    changed(&install, &set(&base(), &[(at, JsonValue::Null)]))
-        .map_err(|r| r.1)
-        .unwrap();
-    assert_eq!(std::fs::read_to_string(&install.file).unwrap(), FILE);
-}
-
 // Every key of the engine's table is listed, each with what the engine takes for it where the file leaves it out: a key
 // the file leaves out under a table it writes, and a key of a table the file leaves out whole, which the page lists so
 // that the owner may give it. A key the engine refuses the file without has no default. Fails where a key is listed
@@ -1874,4 +1786,20 @@ fn the_slots_of_a_project_whose_table_has_none_are_written_into_its_table() {
     let written: toml::Table = toml::from_str(&text).unwrap();
     assert_eq!(written["projects"]["other"]["slots"].as_integer(), Some(4));
     assert_eq!(written["projects"]["other"]["repo"].as_str(), Some("/path/to/other"));
+}
+
+// A level's reasoning effort is one of those a round may run at, and any other word or value is refused with the efforts
+// it may be, before the file is written. Fails where a word that is no effort is taken.
+#[test]
+fn a_reasoning_effort_is_one_of_those_a_round_may_run_at() {
+    let key = "agents.programs.claude.efforts.1";
+    let asked =
+        |value: JsonValue| valued(key, &Change::Effort, &value, &[]).map(|value| value.as_str().map(String::from));
+    assert_eq!(asked(serde_json::json!("medium")), Ok(Some("medium".to_string())));
+    for wrong in [serde_json::json!("highest"), serde_json::json!(3)] {
+        assert_eq!(
+            asked(wrong),
+            Err(format!("{key} is one of the efforts: low, medium, high, xhigh, max"))
+        );
+    }
 }

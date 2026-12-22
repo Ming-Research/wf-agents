@@ -239,8 +239,6 @@ pub struct Cell {
     /// A finished run of this cell ends the work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ends_work: bool,
-    /// The reasoning effort an agent's cell's rounds run at; an engine's cell has none.
-    pub effort: Option<String>,
     /// The work's branch takes the latest main in as each run of the cell starts.
     pub takes_main: bool,
     /// The cell takes the turn of its work's project: the works of a project check and merge a lot at a time.
@@ -707,10 +705,6 @@ pub enum What {
     AgentHasAct {
         act: String,
     },
-    /// An engine cell names a reasoning effort: no agent runs it.
-    EngineHasEffort,
-    /// An agent cell names no reasoning effort.
-    NoEffort,
     /// An engine cell names tools, which no agent asks for.
     EngineHasTools,
     UnknownAct {
@@ -1171,7 +1165,6 @@ impl Flow {
                 task_file: spec.task_file.clone(),
                 act: spec.act.clone(),
                 ends_work: cell.ends,
-                effort: spec.effort.map(|effort| effort.name().to_string()),
                 takes_main: spec.takes_main,
                 takes_turn: spec.takes_turn,
                 gathers: (cell.gathers.as_ref())
@@ -1353,8 +1346,6 @@ impl What {
             F::EngineHasTask => What::EngineHasTask,
             F::NoAct => What::NoAct,
             F::AgentHasAct { act } => What::AgentHasAct { act },
-            F::EngineHasEffort => What::EngineHasEffort,
-            F::NoEffort => What::NoEffort,
             F::EngineHasTools => What::EngineHasTools,
             F::UnknownAct { act } => What::UnknownAct { act },
             F::UnknownTool { tool } => What::UnknownTool { tool },

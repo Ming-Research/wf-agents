@@ -587,7 +587,7 @@ fn a_messages_task_watches_each_queue_its_line_takes_and_the_owners_only_where_t
         &format!("plan = \"last_and_latest\"\n{queue}"),
     );
     let task = format!(
-        "title = \"Handle outstanding messages\"\nkind = \"agent\"\neffort = \"high\"\nline = \"review\"\n\
+        "title = \"Handle outstanding messages\"\nkind = \"agent\"\nline = \"review\"\n\
          messages_only = true\ntask = \"Handle the messages your line accepted.\"\n\
          watches = [\"review_agent_messages\"]\n\n[kinds]\n{queue}\n"
     );

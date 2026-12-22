@@ -48,7 +48,6 @@ fn drafting() -> Compiled {
     let draft = r#"
         title = "Draft"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Draft the rules the change asks for."
         watches = ["change", "draft_questions", "main_owner_messages"]
@@ -62,7 +61,6 @@ fn drafting() -> Compiled {
     let polish = r#"
         title = "Polish"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Polish the proposal as the notes say."
         watches = ["notes"]

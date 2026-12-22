@@ -32,7 +32,6 @@ fn following(line: &str) -> Compiled {
     let keep = r#"
         title = "Keep"
         kind = "agent"
-        effort = "high"
         line = "keeper"
         task = "Keep the work."
         watches = ["events"]

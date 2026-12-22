@@ -49,7 +49,6 @@ leaves = 3
     let cell = r#"
 title = "Read"
 kind = "agent"
-effort = "high"
 line = "engineer"
 task = "Read the tree and the change."
 watches = ["request"]

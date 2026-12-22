@@ -1,8 +1,8 @@
-//! What a cell's rounds run on: the reasoning effort the cell sets, and how far above its item's level its line runs.
+//! What a cell's rounds run on: how far above its item's level its line runs, and no reasoning effort of the cell's own.
 
-use flow::{Effort, FaultKind};
+use flow::FaultKind;
 
-use crate::support::{at, compiled, edit, faults, set, valid};
+use crate::support::{compiled, edit, faults, set, valid};
 
 /// The cell of the compiled definition.
 fn spec<'a>(flow: &'a flow::Compiled, id: &str) -> &'a flow::CellSpec {
@@ -12,21 +12,16 @@ fn spec<'a>(flow: &'a flow::Compiled, id: &str) -> &'a flow::CellSpec {
         .expect("the cell is compiled")
 }
 
+// How hard a round thinks is its level's, set beside the level's model, and a cell that names an effort is refused: it
+// would be in force nowhere. Fails where a cell's file may hold one.
 #[test]
-fn an_agent_cell_runs_at_the_effort_it_sets_and_one_that_sets_none_is_refused() {
-    let source = edit(valid(), "cells/plan.toml", "effort = \"high\"", "effort = \"xhigh\"");
-    let flow = compiled(&source);
-    assert_eq!(spec(&flow, "plan").effort, Some(Effort::Xhigh));
-    assert_eq!(spec(&flow, "judge").effort, Some(Effort::High));
-    assert_eq!(spec(&flow, "check").effort, None, "an engine cell runs at none");
-    assert_eq!(Effort::Xhigh.name(), "xhigh");
-    let source = edit(valid(), "cells/plan.toml", "effort = \"high\"\n", "");
-    assert_eq!(faults(&source), [at("cells/plan.toml", "effort", FaultKind::NoEffort)]);
-}
-
-#[test]
-fn an_effort_the_command_line_does_not_name_is_refused_and_so_is_an_engine_cell_s() {
-    let source = edit(valid(), "cells/plan.toml", "effort = \"high\"", "effort = \"highest\"");
+fn a_cell_that_names_a_reasoning_effort_is_refused() {
+    let source = edit(
+        valid(),
+        "cells/plan.toml",
+        "outputs = [\"plan\"]",
+        "outputs = [\"plan\"]\neffort = \"high\"",
+    );
     match &faults(&source)[..] {
         [fault] => {
             assert_eq!(fault.file, "cells/plan.toml");
@@ -34,16 +29,6 @@ fn an_effort_the_command_line_does_not_name_is_refused_and_so_is_an_engine_cell_
         }
         other => panic!("{other:?}"),
     }
-    let source = edit(
-        valid(),
-        "cells/check.toml",
-        "act = \"check\"",
-        "act = \"check\"\neffort = \"high\"",
-    );
-    assert_eq!(
-        faults(&source),
-        [at("cells/check.toml", "effort", FaultKind::EngineHasEffort)]
-    );
 }
 
 #[test]

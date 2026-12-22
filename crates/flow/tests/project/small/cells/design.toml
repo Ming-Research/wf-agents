@@ -1,7 +1,6 @@
 # A cell that runs when the judge chose yes.
 title = "Design"
 kind = "agent"
-effort = "high"
 line = "engineer"
 task = "Design what the plan asks for."
 when = { needs_design = "yes" }

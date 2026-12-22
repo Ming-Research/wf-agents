@@ -675,7 +675,6 @@ fn a_work_waiting_for_a_precondition_the_owner_makes_hold_is_a_line() {
         kind = "agent"
         line = "main"
         task = "Write the text the request asks for."
-        effort = "high"
         watches = ["start", "request"]
         outputs = ["text"]
 
@@ -750,7 +749,6 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
         kind = "agent"
         line = "main"
         task = "Write the text the request asks for."
-        effort = "high"
         watches = ["start", "request"]
         outputs = ["text"]
 
@@ -764,8 +762,8 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
         parts.push(RUNNING_BLOCK);
         parts.push(READY_TEST);
         write = write.replace(
-            "effort = \"high\"",
-            "effort = \"high\"\n        requires = { test = \"ready\" }",
+            "task = \"Write the text the request asks for.\"\n",
+            "task = \"Write the text the request asks for.\"\n        requires = { test = \"ready\" }\n",
         );
     }
     let check = r#"
@@ -773,7 +771,6 @@ fn checked_flow(after_items: bool) -> flow::Compiled {
         kind = "agent"
         line = "main"
         task = "Check the text against main."
-        effort = "high"
         watches = ["text", "main"]
         outputs = ["checked"]
 

@@ -1149,6 +1149,7 @@ mod tests {
         let program = crate::settings::Program {
             command: "claude".to_string(),
             models: Default::default(),
+            efforts: Default::default(),
             compact_at: Default::default(),
             warm_minutes: 55,
             prices: Default::default(),
@@ -1157,7 +1158,6 @@ mod tests {
             programs: [("claude".to_string(), program)].into(),
             levels: Default::default(),
             highest_level: None,
-            efforts: Default::default(),
             env: Vec::new(),
             subagents: Default::default(),
             work_budget_usd: None,

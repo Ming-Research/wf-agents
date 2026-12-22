@@ -21,8 +21,8 @@ use crate::agents::{AskCompletionHold, AskOption, Asks, RuleSetFile, Tree, Waits
 use crate::outline::Renumbering;
 use crate::source::{
     BLOCKS_DIR, BlockDef, BlockFile, BlockPage, CELLS_DIR, CardFileEntry, CardPart, CellFile, ChangedBy, DATA_DIR,
-    Effort, EveryAgentFile, FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed,
-    OF_A_CELL, QuestionFile, RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file,
+    EveryAgentFile, FLOW_FILE, FlowDef, FlowFile, InputKind, Keys, Kind, LINES_DIR, LineFile, Listed, OF_A_CELL,
+    QuestionFile, RenumberingFile, Source, TESTS_DIR, Task, TestFile, Texts, WHEN_TEST, act_file, asks_file,
     rules_file, tree_file, waits_file,
 };
 
@@ -405,8 +405,6 @@ pub struct CellSpec {
     /// How many of the cell's returns in a row may each ask for no call and leave the same versions of what runs it
     /// undealt with, nothing new coming, before the work waits for the owner instead of entering it again.
     pub leaves: u32,
-    /// The reasoning effort an agent cell's rounds run at; an engine cell has none.
-    pub effort: Option<Effort>,
     /// How many levels above its item's level its line's file writes, as written; none for an engine cell. It is not
     /// the level the cell's rounds really run at: the work's `cell_level` and `raise` say that.
     pub levels_above: u32,
@@ -686,10 +684,6 @@ pub enum FaultKind {
     NoAct,
     /// An agent cell names an act: an agent carries the cell out.
     AgentHasAct { act: String },
-    /// An engine cell names a reasoning effort: no agent runs it.
-    EngineHasEffort,
-    /// An agent cell names no reasoning effort: how hard its rounds think is the flow's to say.
-    NoEffort,
     /// An engine cell names tools: no agent asks for them.
     EngineHasTools,
     /// The cell names an act the engine does not have.
@@ -2671,11 +2665,6 @@ impl<'a> Definition<'a> {
             }
             _ => {}
         }
-        match (file.kind, file.effort) {
-            (Kind::Engine, Some(_)) => found.push(("effort".to_string(), FaultKind::EngineHasEffort)),
-            (Kind::Agent, None) => found.push(("effort".to_string(), FaultKind::NoEffort)),
-            _ => {}
-        }
         // The tools a flow names are every agent cell's: the form of a return is one for the whole flow.
         let flow_tools = file.kind == Kind::Agent && !self.tools.is_empty();
         if file.kind == Kind::Engine && !file.tools.is_empty() {
@@ -2812,7 +2801,6 @@ impl<'a> Definition<'a> {
             returns: limits.returns,
             calls: limits.calls,
             leaves: limits.leaves,
-            effort: file.effort,
             levels_above: (file.line.as_ref())
                 .and_then(|line| self.flow.lines.get(line))
                 // default: a missing line of an agent cell is faulted, so zero levels above only stands for an engine

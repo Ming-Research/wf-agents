@@ -1754,7 +1754,7 @@ mod tests {
             leaves = 3
         "#;
         let write = format!(
-            "title = \"Write\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\ntask = \"Write.\"\n{own}\
+            "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n{own}\
              watches = [\"request\"]\noutputs = [\"text\"]\n[kinds]\nrequest = \"last_and_latest\"\n"
         );
         let merge =

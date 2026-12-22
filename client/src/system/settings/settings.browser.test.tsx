@@ -1,4 +1,4 @@
-// The Settings view in a real browser (Chromium), where the page's styles apply and the layout is the browser's own: the six
+// The Settings view in a real browser (Chromium), where the page's styles apply and the layout is the browser's own: the five
 // sections in order; the page whole inside the window at each width the owner's windows have, whatever the length of the
 // path, the project's name or the number of projects; the groups of the Others section no narrower than the room a label and
 // its control need; the bar at the foot of the page, which covers none of the page and is drawn apart from it; the marks of
@@ -261,12 +261,11 @@ describe('the Settings view', () => {
     }
   });
 
-  it('has its six sections in order, the accounts saying that they take effect at once', async () => {
+  it('has its five sections in order, the accounts saying that they take effect at once', async () => {
     const page = await drawn(1280);
     expect([...page.querySelectorAll('h3.panel-part-label')].map((h) => h.textContent)).toEqual([
       'Accounts take effect at once; their ceilings are saved with the page',
       'Levels',
-      'Reasoning effort',
       'Running',
       'Projects',
       'Others',
@@ -734,13 +733,13 @@ describe("the Settings view's Levels section", () => {
     const rows = [...codex.querySelectorAll('tbody tr')];
     expect(rows).toHaveLength(3);
     for (const row of rows) {
-      for (const box of [row.querySelector<HTMLElement>('select')!, ...row.querySelectorAll<HTMLElement>('.session-limit')]) {
+      for (const box of [...row.querySelectorAll<HTMLElement>('select'), ...row.querySelectorAll<HTMLElement>('.session-limit')]) {
         const room = box.closest('td')!.getBoundingClientRect();
         expect(box.getBoundingClientRect().right).toBeLessThanOrEqual(room.right + 0.5);
         expect(box.getBoundingClientRect().left).toBeGreaterThanOrEqual(room.left - 0.5);
       }
       expect([...row.querySelectorAll<HTMLInputElement>('.session-limit')].map((box) => box.placeholder)).toEqual(['Model default']);
-      expect(row.querySelector('select')?.selectedOptions[0].textContent).toBe('to give');
+      expect([...row.querySelectorAll('select')].map((s) => s.selectedOptions[0].textContent)).toEqual(['to give', 'to give']);
     }
     expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth);
   });
@@ -752,12 +751,12 @@ describe("the Settings view's Levels section", () => {
     for (const program of section.querySelectorAll<HTMLElement>('.program-levels')) {
       const rows = [...program.querySelectorAll('tbody tr')];
       const widths = rows.map((r) => [...r.querySelectorAll('td')].map((c) => Math.round(c.getBoundingClientRect().width)));
-      expect(widths.every((w) => w.length === 4)).toBe(true);
+      expect(widths.every((w) => w.length === 5)).toBe(true);
       expect(new Set(widths.map((w) => w.join(','))).size).toBe(1);
-      expect(rows.every((r) => r.querySelectorAll('td')[2].rowSpan === 1)).toBe(true);
+      expect(rows.every((r) => r.querySelectorAll('td')[3].rowSpan === 1)).toBe(true);
     }
     const claude = section.querySelector('.program-levels')!;
-    expect([...claude.querySelectorAll('tbody tr')].map((r) => r.querySelectorAll('td')[2].textContent)).toEqual(['—', '—', '—']);
+    expect([...claude.querySelectorAll('tbody tr')].map((r) => r.querySelectorAll('td')[3].textContent)).toEqual(['—', '—', '—']);
   });
 });
 

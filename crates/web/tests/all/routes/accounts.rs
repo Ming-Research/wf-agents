@@ -282,7 +282,6 @@ fn settings_over(dir: &tempfile::TempDir, handle: service::Handle) -> Router {
         git: Box::new(|_, _| Err(std::io::Error::other("git is not used here"))),
         programs: Vec::new(),
         raised: Vec::new(),
-        flows: Vec::new(),
         keys: Vec::new(),
         start: Box::new(|_, _| web::settings::StartReading::default()),
         apply: Box::new(|_| Box::pin(async { Ok(()) })),

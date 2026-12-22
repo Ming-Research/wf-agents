@@ -4,7 +4,6 @@
 title = "Study"
 kind = "agent"
 line = "study"
-effort = "xhigh"
 task = '''
 Study what the item asks. Read the design tree as its rules say, beyond `tree_entries`, for what the study reaches.
 Where the study reaches entries that `tree_entries` does not name, hand in `tree_entries` again, the whole list. Check

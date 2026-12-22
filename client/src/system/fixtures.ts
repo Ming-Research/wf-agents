@@ -13,7 +13,6 @@ import type {
   AccountsPage,
   AccountUsage,
   Figure,
-  FlowCells,
   Going,
   Load,
   ProjectSettings,
@@ -300,43 +299,6 @@ export function fixtureUnderWay(): Going[] {
   );
 }
 
-/// The flows the engine runs: the works' own, with the most agents' cells, the architect's, and one whose every cell the
-/// engine carries out.
-function fixtureFlows(): FlowCells[] {
-  return [
-    { name: 'architect', cells: [{ id: 'K1', title: 'Keep the items', effort: 'high' }] },
-    { name: 'deliver', cells: [] },
-    {
-      name: 'engineer',
-      cells: [
-        { id: 'R1', title: 'Initial research', effort: 'high' },
-        { id: 'I1', title: 'Implement', effort: 'xhigh' },
-        { id: 'T1', title: 'Code review', effort: 'high' },
-      ],
-    },
-  ];
-}
-
-/// The efforts of the flows' cells at each level: the file sets the engineer's I1 at level 3 and leaves the others out.
-function fixtureEfforts(): SettingsTable[] {
-  return fixtureFlows().flatMap((flow) =>
-    flow.cells.map((cell) => {
-      const set = flow.name === 'engineer' && cell.id === 'I1';
-      return {
-        name: `agents.efforts.${flow.name}.${cell.id}`,
-        leftOut: !set,
-        keys: ['1', '2', '3'].map((level) => ({
-          key: level,
-          written: set && level === '3' ? '"high"' : null,
-          running: null,
-          change: { kind: 'effort' } as const,
-          default: { kind: 'unset' } as const,
-        })),
-      };
-    }),
-  );
-}
-
 /// The settings page as the engine gives it: every key its table of keys lets the page change, each in the table the file
 /// has it in or, where the file leaves it out, in a table left out, with the limits and the default the table gives it.
 /// `claude` keeps a session in its cache 60 minutes; `codex`, which the file gives no table of, keeps none.
@@ -344,6 +306,7 @@ export function fixtureSettings(): SettingsPage {
   const name = { kind: 'name' } as const;
   const count = { kind: 'count' } as const;
   const level = { kind: 'level' } as const;
+  const effort = { kind: 'effort' } as const;
   const names = { kind: 'names' } as const;
   const standard = (text: string) => ({ kind: 'value', value: text }) as const;
   return {
@@ -356,8 +319,6 @@ export function fixtureSettings(): SettingsPage {
       { line: 'deep_researcher', above: 1 },
       { line: 'study', above: 1 },
     ],
-    flows: fixtureFlows(),
-    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     programs: [
       {
         name: 'claude',
@@ -367,6 +328,7 @@ export function fixtureSettings(): SettingsPage {
         cacheMinutes: 60,
       },
     ],
+    efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     git: { committed: true },
     projects: fixtureProjects(),
     tables: [
@@ -396,7 +358,6 @@ export function fixtureSettings(): SettingsPage {
           left('let_on_allowance_usd', '1.0', { kind: 'dollars' }),
         ],
       },
-      ...fixtureEfforts(),
       { name: 'agents.subagents', leftOut: false, keys: [setting('most', '4', count, { default: standard('3') })] },
       {
         name: 'agents.levels.1',
@@ -434,6 +395,11 @@ export function fixtureSettings(): SettingsPage {
           setting('2', '"claude-sonnet-5-5"', name),
           setting('3', '"claude-opus-5-5"', name),
         ],
+      },
+      {
+        name: 'agents.programs.claude.efforts',
+        leftOut: false,
+        keys: [setting('1', '"xhigh"', effort), setting('2', '"medium"', effort), setting('3', '"high"', effort)],
       },
       {
         name: 'items',
@@ -492,7 +458,6 @@ export function fixtureSettingsOf(slice: SettingsSlice, page: SettingsPage = fix
   return {
     ...page,
     programs: slice.programs === true ? page.programs : [],
-    flows: slice.sections.includes('efforts') ? page.flows : [],
     projects: page.projects
       .filter((p) => (slice.projects ?? []).includes(p.name))
       .map((p) => ({ ...p, tables: keep(p.tables) })),
@@ -504,7 +469,7 @@ export function fixtureSettingsOf(slice: SettingsSlice, page: SettingsPage = fix
 /// bar at the foot: the rest of the page takes most of the time of drawing and typing in such a test and none of what it asserts.
 export const fixtureSettingsOfAccounts = (): SettingsPage => fixtureSettingsOf({ sections: [], keys: ['owner.'] });
 
-/// The settings with a second agents' program, `codex`, which reports no cost of its rounds: the file gives a model, the
+/// The settings with a second agents' program, `codex`, which reports no cost of its rounds: the file gives a model, an effort, the
 /// context to compact at and a model's prices for each level, and no account of it is among the fixture's accounts.
 export function fixtureSettingsWithCodex(): SettingsPage {
   const page = fixtureSettings();
@@ -532,6 +497,11 @@ export function fixtureSettingsWithCodex(): SettingsPage {
       keys: models.map((m, i) => setting(String(i + 1), `"${m}"`, name)),
     },
     {
+      name: 'agents.programs.codex.efforts',
+      leftOut: false,
+      keys: ['low', 'medium', 'xhigh'].map((e, i) => setting(String(i + 1), `"${e}"`, { kind: 'effort' })),
+    },
+    {
       name: 'agents.programs.codex.compact_at',
       leftOut: true,
       keys: models.map((_, i) => setting(String(i + 1), '', count, { written: null, default: { kind: 'unset' } })),
@@ -546,7 +516,7 @@ export function fixtureSettingsWithCodex(): SettingsPage {
 }
 
 /// The page with Codex, an agents' program the engine registers that reports no cost, of which the file has no table: its
-/// command, and the model and the context of each level, are keys the file leaves out, which nothing gives a value.
+/// command, and the model, the effort and the context of each level, are keys the file leaves out, which nothing gives a value.
 export function fixtureSettingsWithUnwrittenCodex(): SettingsPage {
   const page = fixtureSettings();
   const absent = (name: string, change: NonNullable<SettingsKey['change']>): SettingsKey => ({
@@ -562,6 +532,11 @@ export function fixtureSettingsWithUnwrittenCodex(): SettingsPage {
       name: 'agents.programs.codex.models',
       leftOut: true,
       keys: page.levels.map((level) => absent(level, { kind: 'name' })),
+    },
+    {
+      name: 'agents.programs.codex.efforts',
+      leftOut: true,
+      keys: page.levels.map((level) => absent(level, { kind: 'effort' })),
     },
     {
       name: 'agents.programs.codex.compact_at',

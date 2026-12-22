@@ -31,7 +31,6 @@ fn gathering() -> Compiled {
     let write = r#"
         title = "Write"
         kind = "agent"
-        effort = "high"
         line = "main"
         task = "Write what main is at."
         watches = ["start", "main"]

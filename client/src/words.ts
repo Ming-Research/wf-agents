@@ -154,10 +154,6 @@ export function faultWords(fault: Fault): string {
       return "An engine's cell names no act to carry it out.";
     case 'agentHasAct':
       return `An agent carries the cell out, but the cell names the act "${w.act}".`;
-    case 'engineHasEffort':
-      return "An engine's cell names a reasoning effort, which no agent runs at.";
-    case 'noEffort':
-      return "An agent's cell names no reasoning effort for its rounds to run at.";
     case 'engineHasTools':
       return "An engine's cell names tools, which no agent asks for.";
     case 'unknownAct':

@@ -94,8 +94,8 @@
 //! results of calls no read takes the head or the design tree, whichever round or act reads, but the one that ends that
 //! cell's work.
 //!
-//! Each round runs on the model of its item's level, or of a level above it where its cell's line says so, at the
-//! effort the settings give the cell at that level or else its cell sets, under the account it was handed out with (`Settings::ran_on`); a round whose item's level the
+//! Each round runs on the model and at the reasoning effort of its item's level, or of a level above it where its
+//! cell's line says so, under the account it was handed out with (`Settings::ran_on`); a round whose item's level the
 //! settings no longer allow fails, saying so. What each try runs on is said to the loop as it begins, and recorded in
 //! the work's records: the account by its name, the one its token is given of, so that what is recorded and what is
 //! given are one.
@@ -987,7 +987,7 @@ impl Inner {
                 let on = self.settings_now().ran_on(
                     using.program.name(),
                     round.item.level.as_deref(),
-                    (&round.flow.name, &round.cell),
+                    &round.cell,
                     &profile,
                     account::named(round.account.as_ref()),
                 )?;
@@ -1718,7 +1718,7 @@ impl Inner {
                 .ran_on(
                     program,
                     round.item.level.as_deref(),
-                    (&flow.name, &round.cell),
+                    &round.cell,
                     &profile,
                     account.as_deref(),
                 )
@@ -6368,6 +6368,7 @@ mod tests {
         let codex = "\n[agents.programs.codex]\ncommand = \"the-codex\"\n\
                      [agents.programs.codex.models]\n1 = \"gpt-6-luna\"\n2 = \"gpt-6.1-terra\"\n\
                      3 = \"gpt-6.2-sol\"\n4 = \"gpt-6.2-astra\"\n\
+                     [agents.programs.codex.efforts]\n1 = \"low\"\n2 = \"medium\"\n3 = \"high\"\n4 = \"xhigh\"\n\
                      [agents.programs.codex.compact_at]\n1 = 230000\n2 = 430000\n3 = 430000\n4 = 230000\n";
         let prices: String = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]
             .iter()

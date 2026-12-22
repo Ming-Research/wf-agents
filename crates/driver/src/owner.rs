@@ -554,7 +554,6 @@ mod tests {
         let write = r#"
             title = "Write"
             kind = "agent"
-            effort = "high"
             line = "main"
             task = "Write the text the request asks for."
             watches = ["request"]

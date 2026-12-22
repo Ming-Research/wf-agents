@@ -23,7 +23,7 @@ fn keeper(most: u32) -> flow::Compiled {
     let text = std::fs::read_to_string(&path).expect("the file beside the flows is read");
     files.insert("../data/talks.toml".to_string(), text);
     let keep = format!(
-        "title = \"Keep the items\"\nkind = \"agent\"\neffort = \"high\"\nline = \"main\"\n\
+        "title = \"Keep the items\"\nkind = \"agent\"\nline = \"main\"\n\
          task = \"Keep the items.\"\nwatches = [\"talks\"]\noutputs = [\"kept\"]\n\n\
          [kinds]\ntalks = {{ new_entries = {most} }}\n"
     );

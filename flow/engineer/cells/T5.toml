@@ -2,7 +2,6 @@
 title = "Handle outstanding messages"
 kind = "agent"
 line = "tester"
-effort = "high"
 messages_only = true
 task = '''
 Handle only the messages accepted on your line while its regular work still applied. This task is read-only.
