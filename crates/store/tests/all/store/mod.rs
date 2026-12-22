@@ -354,6 +354,7 @@ impl Driver {
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         })
     }
 
@@ -1027,6 +1028,7 @@ impl Building {
             at,
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
     }
 

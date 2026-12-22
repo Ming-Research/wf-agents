@@ -502,13 +502,13 @@ mod tests {
                 "agents: under the account work: the account is at its limit, which resets in 1 minute",
             ]
         );
-        let unread = Heard {
+        let unreadable = Heard {
             observations: None,
             found: Found::Well,
             usage: None,
             not_read: Some("the app-server gave no answer".to_string()),
         };
-        let said = heard_said(unread, "the account plan", NOW);
+        let said = heard_said(unreadable, "the account plan", NOW);
         assert_eq!(
             said.faults,
             [

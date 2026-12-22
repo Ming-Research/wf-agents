@@ -84,6 +84,11 @@ pub fn new_observation(
     })
 }
 
+/// The number `wf-agents observations --from` is given, written as an observation is named.
+pub fn observation_from(given: &str) -> Result<u64, String> {
+    service::observation_number(given).ok_or_else(|| format!("{given:?} is no observation's number"))
+}
+
 /// The changes `wf-agents change-observations` is given, each `OBSERVATION:KIND` or `OBSERVATION:KIND=VALUE`, in the
 /// order given.
 pub fn observation_changes(given: &[String]) -> Result<Vec<ObservationChangeAsked>, String> {
@@ -99,8 +104,8 @@ pub fn observation_changes(given: &[String]) -> Result<Vec<ObservationChangeAske
         let Some((observation, rest)) = change.split_once(':') else {
             return Err(usage(change, "it names no observation before a colon"));
         };
-        let observation: u64 = (observation.trim().trim_start_matches('O').parse())
-            .map_err(|_| usage(change, "what is before the colon is no observation's number"))?;
+        let observation = service::observation_number(observation.trim())
+            .ok_or_else(|| usage(change, "what is before the colon is no observation's number"))?;
         let (kind, value) = match rest.split_once('=') {
             Some((kind, value)) => (kind, Some(value.to_string())),
             None => (rest, None),
@@ -538,9 +543,20 @@ mod tests {
             "31:taken-in-by",
             "31:taken-in-by=x",
             "31:tag",
+            "OO31:delete",
+            "+31:delete",
+            "O+31:delete",
         ] {
             assert!(given(&[wrong]).is_err(), "{wrong} was read");
         }
+    }
+
+    #[test]
+    fn the_number_to_give_observations_from_is_read_with_or_without_the_o() {
+        assert_eq!(observation_from("31"), Ok(31));
+        assert_eq!(observation_from("O31"), Ok(31));
+        assert!(observation_from("OO31").is_err());
+        assert!(observation_from("+31").is_err());
     }
 
     #[test]

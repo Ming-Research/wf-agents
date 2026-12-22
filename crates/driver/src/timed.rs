@@ -778,6 +778,10 @@ pub fn fast_medians<'a>(works: impl Iterator<Item = &'a Work>) -> BTreeMap<Strin
 /// the next.
 pub const STEP_RUN_OF: usize = 2;
 
+/// The smallest rise of a step's medians, in milliseconds, that is said where the fast workflow's runs alone read the
+/// step: a smaller one is too small to act on (principle judged-by-own-history).
+const FAST_RISE_SAID_MS: f64 = 500.0;
+
 /// How many commits of main, the newest, a project's runs are judged over: the history of a step is drawn from the runs
 /// that stood on them. What a judgment costs follows the runs it reads, which grow with every run kept, so that the
 /// history is the latest of them, as the check before a merge judges by the last merged checks of a machine.
@@ -939,6 +943,8 @@ pub fn steps_slower<'a>(
         .collect();
     // For each step, each commit of main with its time, and what the step took in the runs on it that are judged.
     let mut found: BTreeMap<Key, BTreeMap<Commit, Group>> = BTreeMap::new();
+    // The steps a nightly workflow measured, whose every rise is said.
+    let mut nightly_steps: HashSet<Key> = HashSet::new();
     // For each step, each commit of main with its time, and the runs on it that are left out ([`judged`]): they are no
     // group of the step, so that a commit with none judged has no value.
     let mut left: BTreeMap<Key, BTreeMap<Commit, Vec<StepRun>>> = BTreeMap::new();
@@ -964,6 +970,9 @@ pub fn steps_slower<'a>(
             if wanted.as_ref().is_some_and(|wanted| !wanted.contains(&key)) {
                 continue;
             }
+            if reading.source == Source::Nightly {
+                nightly_steps.insert(key);
+            }
             if !judged(reading, step) {
                 left.entry(key)
                     .or_default()
@@ -983,6 +992,7 @@ pub fn steps_slower<'a>(
     }
     let mut slower = Vec::new();
     for ((project, machine, command, step, unit), groups) in found {
+        let nightly = nightly_steps.contains(&(project, machine, command, step, unit));
         let ordered: Vec<(&Commit, &Group)> = groups.iter().collect();
         let values: Vec<f64> = ordered.iter().filter_map(|(_, group)| median(&group.took)).collect();
         if values.len() < HISTORY_SAMPLES + STEP_RUN_OF {
@@ -1040,6 +1050,13 @@ pub fn steps_slower<'a>(
             continue;
         };
         let at = run;
+        // default: the groups before the start are not empty, as the start is past the first groups.
+        let before_median = median(&values[..at]).unwrap_or_default();
+        // default: the groups from the start are not empty, as the latest groups are among them.
+        let after_median = median(&values[at..]).unwrap_or_default();
+        if !nightly && after_median - before_median < FAST_RISE_SAID_MS {
+            continue;
+        }
         let (commit, group) = ordered[at];
         let first = *commit;
         let base = first.1;
@@ -1065,10 +1082,8 @@ pub fn steps_slower<'a>(
             step: step.to_string(),
             unit: unit.to_string(),
             machine: machine.to_string(),
-            // default: the groups before the start are not empty, as the start is past the first groups.
-            before: median(&values[..at]).unwrap_or_default(),
-            // default: the groups from the start are not empty, as the latest groups are among them.
-            after: median(&values[at..]).unwrap_or_default(),
+            before: before_median,
+            after: after_median,
             line,
             groups: ordered.len() - at,
             used_runs: used.len(),
@@ -2636,6 +2651,25 @@ mod tests {
         assert_eq!(slower.len(), 1, "{slower:?}");
         assert_eq!((slower[0].base.as_str(), slower[0].work), ("c025", Some(900)));
         assert!((slower[0].before - 1_001.0).abs() < 1.0, "{}", slower[0].before);
+    }
+
+    // A rise too small to act on, under half a second, is not said of the check's steps, whose seconds the check is
+    // judged by every time: from half a second it is. A step a nightly workflow measured is said however small its
+    // rise. Reference: the principle judged-by-own-history and the decision of the steps' history. Fails where a rise
+    // of 0.2 s of the fast runs is said, one of 0.6 s is not, or the nightly one of 0.2 s is not.
+    #[test]
+    fn a_rise_under_half_a_second_is_said_of_a_nightly_step_and_not_of_a_fast_one() {
+        let small = history("carry", 25, 1_000, 3, 1_200);
+        assert_eq!(steps_slower(small.iter().map(|r| (Some("p"), r)), None), Vec::new());
+        let large = history("carry", 25, 1_000, 3, 1_600);
+        assert_eq!(steps_slower(large.iter().map(|r| (Some("p"), r)), None).len(), 1);
+        let nightly: Vec<Reading> = (small.iter())
+            .map(|r| Reading {
+                source: Source::Nightly,
+                ..r.clone()
+            })
+            .collect();
+        assert_eq!(steps_slower(nightly.iter().map(|r| (Some("p"), r)), None).len(), 1);
     }
 
     // A step that rose in two steps is slower from the commit of the first: the groups after it are past the line of the

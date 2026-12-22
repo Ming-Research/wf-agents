@@ -107,7 +107,7 @@ pub(crate) struct Said {
 /// Runs git for the purpose in the directory; says why where it cannot be started. Git is given, of the engine's
 /// environment, only what the agents are given of it (`cli::KEPT` and every `LC_*`), with the engine's own `HOME`,
 /// which holds the git configuration of the owner and not the agents' empty home, so that no `GIT_*` variable of the
-/// engine's reaches it but the one the entry sets ([`crate::programs::git`]).
+/// engine's reaches it but the one the entry sets; the entry also sets `LC_ALL=C` ([`crate::programs::git`]).
 pub(crate) async fn said(purpose: Git, dir: &Path, args: &[&str]) -> Result<Said, String> {
     said_with(purpose, dir, &With::default(), args).await
 }
@@ -770,8 +770,8 @@ pub(crate) struct Listed {
 
 /// The reason git locks a worktree for while `git worktree add` checks its files out, and takes the lock away when it
 /// has: a worktree locked so is one whose files are not all written. Git writes it in the language of the locale it runs
-/// in, so the engine runs every add in English ([`worktree_add`]). A worktree the engine names with no files is locked
-/// for the same reason until it has written them ([`name_worktree`], [`fill`]).
+/// in, and the engine runs every git command in English ([`crate::programs::git`]). A worktree the engine names with no
+/// files is locked for the same reason until it has written them ([`name_worktree`], [`fill`]).
 const INITIALIZING: &str = "initializing";
 
 impl Listed {
@@ -901,13 +901,11 @@ pub(crate) async fn clear_unfinished(project: &Project, dir: &Path) -> Result<()
     Ok(())
 }
 
-/// Runs `git worktree add` with these arguments, as every add of the engine's is run: in English, whatever the
-/// locale of the engine's environment, so that the reason git locks the worktree for while it adds it is the one
-/// [`unfinished`] knows.
+/// Runs `git worktree add` with these arguments, as every add of the engine's is run.
 pub(crate) async fn worktree_add(repo: &Path, args: &[&str]) -> Result<String, String> {
     let mut all = vec!["worktree", "add"];
     all.extend_from_slice(args);
-    git_with(Git::Change, repo, &added_in_english(), &all).await
+    git(Git::Change, repo, &all).await
 }
 
 /// Has git name a worktree as `git worktree add` does with these arguments, with none of its files, locked as one whose
@@ -929,15 +927,6 @@ async fn fill(repo: &Path, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// What an add is given beside its arguments: the messages' language fixed, which the environment kept for git leaves
-/// to the locale ([`crate::programs::kept`]).
-fn added_in_english() -> With {
-    With {
-        env: vec![("LC_ALL".to_string(), "C".to_string())],
-        ..With::default()
-    }
-}
-
 /// Takes away the worktree of the repository that is at this directory, as [`remove`] does, and prunes nothing but
 /// the name of one whose directories a command left unwritable, which it takes away itself. A directory that is the
 /// scratch of an unchecked local merge ([`local_merge::owned_scratch`]) is taken away as that is, with the checks it
@@ -952,8 +941,7 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
         let dir = tokio::fs::canonicalize(place_dir)
             .await
             .map_err(|e| format!("{}: {e}", place_dir.display()))?;
-        // Asked of git's records rather than read from what git answers, which is in the language of the machine's
-        // locale.
+        // Asked of git's records rather than read from the words of what git answers.
         let (mut ours, mut cut) = (false, false);
         for named in listed(repo).await? {
             let here = match tokio::fs::canonicalize(&named.path).await {
@@ -1314,10 +1302,10 @@ pub(crate) async fn merge_as(dir: &Path, main: &str, message: &str, identity: &I
         return Err(match (had, left) {
             (Ok(had), Ok(left)) => failed_with(why, had.len(), &left),
             (had, left) => {
-                let unread: Vec<String> = [had.err(), left.err()].into_iter().flatten().collect();
+                let unreadable: Vec<String> = [had.err(), left.err()].into_iter().flatten().collect();
                 format!(
                     "{why}\nWhat the engine set aside for the merge could not be read, so whether it is back where it was is not known: {}",
-                    unread.join("; ")
+                    unreadable.join("; ")
                 )
             }
         });
@@ -1634,7 +1622,7 @@ impl From<Unmoved> for NotMerged {
 /// where it is main at `from`. Where it cannot be moved, why, with the checkout, main and the files as they were, or,
 /// where the engine cannot tell what an interrupted update did, what it left.
 pub(crate) async fn advance_main(project: &Project, dir: &Path, from: &str, to: &str) -> Result<(), Unmoved> {
-    advance_on(project, dir, &local_merge::Moving::main(project), from, to).await
+    advance_on(project, dir, &local_merge::Moving::main(project), from, to, &mut None).await
 }
 
 /// Moves the work's branch, checked out in the work's worktree at `from`, forward to `to`, a commit that holds it, as
@@ -1645,7 +1633,7 @@ pub(crate) async fn advance_main(project: &Project, dir: &Path, from: &str, to: 
 pub(crate) async fn advance_work(project: &Project, place: &Place, from: &str, to: &str) -> Result<(), Unmoved> {
     let scratch = checking(place);
     let moving = local_merge::Moving::work(&place.branch, &scratch);
-    advance_on(project, &place.dir, &moving, from, to).await
+    advance_on(project, &place.dir, &moving, from, to, &mut None).await
 }
 
 /// Moves the branch `moving` names, as [`advance_main`] and [`advance_work`] say, and gives how it stopped where it did
@@ -1656,8 +1644,9 @@ async fn advance_on(
     moving: &local_merge::Moving<'_>,
     from: &str,
     to: &str,
+    prepared_in: &mut Option<PathBuf>,
 ) -> Result<(), Unmoved> {
-    match local_merge::advance(project, dir, moving, from, to).await {
+    match local_merge::advance(project, dir, moving, from, to, prepared_in).await {
         Ok(()) => Ok(()),
         Err(local_merge::Stopped::Refused(NotMerged::Failed(failed))) => Err(Unmoved::Refused(failed.why)),
         Err(local_merge::Stopped::Refused(NotMerged::Moved { main, checked })) => Err(Unmoved::Refused(format!(
@@ -1679,9 +1668,10 @@ pub(crate) enum Followed {
     Moved,
     /// The local main branch was left as it is, for this reason.
     Left(String),
-    /// The update of the checkout that holds the local main branch stopped where the engine cannot tell what it did: what
-    /// it holds, the reservation of the checkout's index among it, is left for the owner, with these words.
-    Stopped(String),
+    /// An update of the checkout that holds the local main branch stopped where the engine cannot tell what it did, at
+    /// this look or an earlier one: what it holds, the reservation of the checkout's index among it, is left for the
+    /// owner.
+    Unfinished(store::UnfinishedUpdate),
 }
 
 /// Moves the local main branch forward to `fetched`, the main the host just fetched, so that what is read from the
@@ -1730,11 +1720,25 @@ pub(crate) async fn follow_main(project: &Project, fetched: &str) -> Result<Foll
         git(Git::Change, repo, &["update-ref", &reference, fetched, local]).await?;
         return Ok(Followed::Moved);
     }
-    match advance_main(project, &PathBuf::from(held), local, fetched).await {
-        Ok(()) => Ok(Followed::Moved),
-        Err(Unmoved::Refused(why)) => Ok(Followed::Left(why)),
-        Err(Unmoved::Uncertain(why)) => Ok(Followed::Stopped(why)),
-    }
+    let checkout = PathBuf::from(held);
+    let mut prepared_in = None;
+    let moving = local_merge::Moving::main(project);
+    let (why, uncertain) = match advance_on(project, &checkout, &moving, local, fetched, &mut prepared_in).await {
+        Ok(()) => return Ok(Followed::Moved),
+        Err(Unmoved::Refused(why)) => (why, false),
+        Err(Unmoved::Uncertain(why)) => (why, true),
+    };
+    // A refusal that leaves the record of an update is one for the update an earlier look left unfinished.
+    let commit = match prepared_in.as_deref().and_then(local_merge::left_record) {
+        Some(commit) => commit,
+        None if uncertain => Some(fetched.to_string()),
+        None => return Ok(Followed::Left(why)),
+    };
+    Ok(Followed::Unfinished(store::UnfinishedUpdate {
+        checkout: held.to_string(),
+        commit,
+        why,
+    }))
 }
 
 /// Refuses, saying each key, a repository whose own configuration could make git run a program during the engine's

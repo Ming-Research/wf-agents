@@ -549,6 +549,7 @@ fn the_check_of_the_entries_added_finds_what_the_whole_check_finds_at_every_plac
                 at,
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
         }),
         ("a run started twice", |w, _| {

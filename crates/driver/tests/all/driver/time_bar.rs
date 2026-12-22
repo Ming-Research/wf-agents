@@ -98,6 +98,7 @@ fn work_paused_writing(flow: &Compiled, writes: &[u64], paused: Option<(u64, u64
         resets: None,
         hindrance: None,
         spent: Spent::NOTHING,
+        stopped_after_ms: None,
     };
     let held = |work: &mut Work, at: u64, event: Event, gate: Gate| {
         engine::handle_held(flow, work, Time(at).into(), event, decide::Room::FREE, gate).expect("it is taken")

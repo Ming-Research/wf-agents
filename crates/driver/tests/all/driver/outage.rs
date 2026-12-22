@@ -27,6 +27,7 @@ pub(super) fn fails(h: &mut H, work: WorkNumber, failure: Failure, resets: Optio
         resets,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     };
     h.on(work, event)
 }
@@ -562,6 +563,7 @@ fn a_shared_failure_of_a_round_whose_work_was_cancelled_begins_no_wait() {
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     };
     h.on(a, failed);
     assert_eq!(h.d().outage(), None);
@@ -646,6 +648,7 @@ fn a_fork_uses_the_latest_standing_failure_through_an_answer_a_retry_and_a_resta
             resets,
             hindrance: None,
             spent: h.spent(),
+            stopped_after_ms: None,
         };
         assert!(matches!(h.try_on(at, work, failure), Outcome::Done(_)));
     };
@@ -1447,4 +1450,63 @@ fn a_check_ends_a_usage_limit_but_not_the_cause_met_after_it() {
 #[test]
 fn a_check_ends_a_usage_limit_but_not_the_cause_met_before_it() {
     a_check_ends_the_limit_alone(false);
+}
+
+// What a round failed of is kept where a query reads it, by its kind, with no words of the failure: the words of a
+// round may hold paths of the machine, and stay in what is hidden. Expectation from what the columns of `returned` say.
+// Fails where the kind is not kept, or the words are.
+#[test]
+fn the_kind_a_round_failed_of_is_read_by_a_query_without_its_words() {
+    let (mut h, a, _) = two();
+    fails(&mut h, a, Failure::Offline, None);
+    let db = rusqlite::Connection::open(&h.db.path).expect("the database opens");
+    let (failure, obstacle, stopped): (Option<String>, Option<String>, Option<u64>) = db
+        .query_row(
+            "SELECT failure, obstacle, stopped_after_ms FROM returned WHERE work = ?1",
+            [a.0],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("the round that ended is read");
+    assert_eq!(failure.as_deref(), Some("offline"));
+    assert_eq!((obstacle, stopped), (None, None));
+    let words: u64 = db
+        .query_row(
+            "SELECT count(*) FROM returned WHERE work = ?1 AND (failure LIKE '%it failed%' OR obstacle LIKE '%it failed%')",
+            [a.0],
+            |row| row.get(0),
+        )
+        .expect("the rows are counted");
+    assert_eq!(words, 0);
+}
+
+// A round held by the host and stopped at the engine's time limit has its kind, its obstacle and that limit read by a
+// query, with none of the failure's words: the columns hold those three values alone. Expectation from what the columns
+// of `returned` say. Fails where one of the three is not kept.
+#[test]
+fn what_kept_a_round_from_running_and_its_limit_are_read_by_a_query() {
+    let (mut h, a, _) = two();
+    let (run, ..) = h.round(a);
+    let spent = h.spent();
+    let event = Event::Failed {
+        run,
+        why: "it failed: at /home/someone".to_string(),
+        failure: Failure::Held,
+        resets: None,
+        hindrance: Some(decide::Hindrance {
+            obstacle: decide::Obstacle::Limit,
+            retry: None,
+        }),
+        spent,
+        stopped_after_ms: Some(100),
+    };
+    h.on(a, event);
+    let db = rusqlite::Connection::open(&h.db.path).expect("the database opens");
+    let read: (Option<String>, Option<String>, Option<u64>) = db
+        .query_row(
+            "SELECT failure, obstacle, stopped_after_ms FROM returned WHERE work = ?1",
+            [a.0],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("the round that ended is read");
+    assert_eq!(read, (Some("held".to_string()), Some("limit".to_string()), Some(100)));
 }

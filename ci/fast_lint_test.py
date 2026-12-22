@@ -357,7 +357,8 @@ class Running(unittest.TestCase):
 
     def test_the_seconds_of_each_step_are_written_to_the_results_directory_and_add_up_to_the_total_the_table_gives(self):
         with checkout() as (root, base), tools(root), tempfile.TemporaryDirectory() as tmp:
-            write(root, {"crates/low/src/lib.rs": "pub fn low() {}\n", "client/src/a.tsx": "export const a = 2;\n"})
+            changed = {"crates/low/src/lib.rs": "pub fn low_again() {}\n", "client/src/a.tsx": "export const a = 2;\n"}
+            write(root, changed)
             results = Path(tmp) / "made" / "results"
             code, out = lint(root, base, results)
             rows = [line.split(",") for line in (results / "lint.seconds.csv").read_text().splitlines()]
@@ -365,15 +366,28 @@ class Running(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(rows[0], ["command", "step", "unit", "seconds"])
         table = out.split("Where the time went, in single-thread seconds:\n")[1].splitlines()
-        # Each row of the table but the total is a row of the file, in its order, with no unit.
+        # Each row of the table but the total is a row of the file, in its order; only the format's has a unit, which
+        # says it checked the changed files alone.
         self.assertEqual([r[1] for r in rows[1:]], [line.rsplit(None, 1)[0].strip() for line in table[:-1]])
-        self.assertTrue(all(r[0] == "lint" and r[2] == "" for r in rows[1:]), rows)
+        self.assertTrue(all(r[0] == "lint" for r in rows[1:]), rows)
+        self.assertEqual({r[1]: r[2] for r in rows[1:] if r[2]}, {"format": "changed"})
         self.assertAlmostEqual(sum(float(r[3]) for r in rows[1:]), float(table[-1].rsplit(None, 1)[1]), delta=0.01)
         # Each of those rows has its status beside, in the same order, and every step passed here.
         with_status = [line.split(",") for line in statuses.splitlines()]
         self.assertEqual(with_status[0], ["command", "step", "unit", "status"])
         self.assertEqual([(r[0], r[1], r[2]) for r in with_status[1:]], [(r[0], r[1], r[2]) for r in rows[1:]])
         self.assertEqual({r[3] for r in with_status[1:]}, {"ok"})
+
+    def test_a_format_of_every_crate_is_timed_under_a_unit_of_its_own(self):
+        with checkout() as (root, base), tools(root), tempfile.TemporaryDirectory() as tmp:
+            write(root, {"rustfmt.toml": "max_width = 120\n"})
+            results = Path(tmp) / "results"
+            code, out = lint(root, base, results)
+            rows = [line.split(",") for line in (results / "lint.seconds.csv").read_text().splitlines()]
+            statuses = (results / "lint.status.csv").read_text().splitlines()
+        self.assertEqual(code, 0, out)
+        self.assertIn(["lint", "format", "whole"], [r[:3] for r in rows])
+        self.assertIn("lint,format,whole,ok", statuses)
 
     def test_the_option_results_of_the_command_names_the_directory_the_seconds_file_is_written_to(self):
         with checkout() as (root, base), tools(root), tempfile.TemporaryDirectory() as tmp:

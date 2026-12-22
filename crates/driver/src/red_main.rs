@@ -131,6 +131,8 @@ pub struct Red {
     pub workflows: Vec<RedWorkflow>,
     /// The identity of the current failure of each subject, from the first red reading in its streak.
     pub occurrences: BTreeMap<Failing, String>,
+    /// GitHub's number of the run of the latest reading that found each subject failing, where that reading is of one.
+    pub runs: BTreeMap<Failing, u64>,
     /// The works of the project that have not ended and wait for main to pass, in the order of their numbers.
     pub waiting: Vec<WorkNumber>,
     /// The nightly workflows of the project whose latest run that judged anything failed on main, in the order of their
@@ -235,6 +237,8 @@ struct Seen {
     /// Whether the commit is the head of main that the works have been told last.
     current: bool,
     head: String,
+    /// GitHub's number of the run, where the reading is of one.
+    run: Option<u64>,
 }
 
 /// A test a reading says, by its unit and its name, and what the reading said of it.
@@ -251,6 +255,8 @@ struct Said<'a> {
     /// The place of the entry that kept it.
     place: Seq,
     commit: &'a str,
+    /// GitHub's number of the run, where the reading is of one.
+    run: Option<u64>,
     tests: Vec<TestSaid<'a>>,
     checks: Vec<CheckSaid<'a>>,
     workflows: Vec<CheckSaid<'a>>,
@@ -321,6 +327,7 @@ fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
                         time,
                         place: timed.at,
                         commit: reading.commit.as_str(),
+                        run: reading.run,
                         tests,
                         checks,
                         workflows: Vec::new(),
@@ -332,6 +339,7 @@ fn runs_on_main<'a>(work: &'a Work, head: &dyn Fn(&str) -> bool) -> Vec<Said<'a>
                             time,
                             place: timed.at,
                             commit: reading.commit.as_str(),
+                            run: reading.run,
                             tests: Vec::new(),
                             checks: Vec::new(),
                             workflows: vec![(reading.workflow.as_str(), passed)],
@@ -409,6 +417,7 @@ fn merge_said<'a>(
         time: work.time_of(merged.at).unwrap_or_default(),
         place: merged.at,
         commit: merged.commit.as_str(),
+        run: None,
         tests,
         checks,
         workflows,
@@ -606,11 +615,7 @@ fn began(mut spans: Vec<(Time, Option<Time>)>) -> Time {
 /// where it stands red at the latest reading on the head main has, with what the reading that judged it took where it is
 /// red only for its time. None where no reading is on that head, which says nothing of whether it is red, or where it
 /// does not stand red there.
-fn judged(
-    mut list: Vec<Seen>,
-    limit: Option<u64>,
-    spans: &mut Vec<(Time, Option<Time>)>,
-) -> Option<(String, Option<u64>, Kept)> {
+fn judged(mut list: Vec<Seen>, limit: Option<u64>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<Judged> {
     list.sort_by_key(|s| (s.time, s.work, s.place));
     // Of the readings on the head main has, the latest decides: one that left it not red there is not red. Where none is
     // on it, it last was red on a head main has left, which is not known to be red, or last was not.
@@ -636,7 +641,26 @@ fn judged(
         Stand::Time(millis) => Some(millis),
         Stand::Failed | Stand::Not => None,
     };
-    Some((list[at].head.clone(), over_limit, first))
+    let run = (list[..=at].iter().rev())
+        .find(|reading| matches!(reading.outcome, Outcome::Failed | Outcome::Marked(_)))
+        .and_then(|reading| reading.run);
+    Some(Judged {
+        head: list[at].head.clone(),
+        over_limit,
+        first,
+        run,
+    })
+}
+
+/// What the readings of one test, check or workflow that stands red on the head main has say of it.
+struct Judged {
+    head: String,
+    /// What the reading that judged it took, where it is red only for its time.
+    over_limit: Option<u64>,
+    /// The reading that first made it red in the spans still open.
+    first: Kept,
+    /// GitHub's number of the run of the latest reading that found it failing or slow, where it was one.
+    run: Option<u64>,
 }
 
 /// The project, typed subject and first failed reading identify the occurrence across changes of main's head.
@@ -694,6 +718,7 @@ fn seen_on_main<'a>(members: &[Member<'a>], current: &dyn Fn(&str) -> bool, limi
                 outcome,
                 current: on_head,
                 head: said.commit.to_string(),
+                run: said.run,
             };
             for (unit, name, outcome) in &said.tests {
                 seen_tests.entry((*unit, *name)).or_default().push(seen(*outcome));
@@ -738,13 +763,21 @@ pub fn of_project(
     let mut workflows = Vec::new();
     let mut spans: Vec<(Time, Option<Time>)> = Vec::new();
     let mut occurrences = BTreeMap::new();
+    let mut runs = BTreeMap::new();
     for ((unit, name), list) in seen.tests {
-        if let Some((head, over_limit, first)) = judged(list, limit, &mut spans) {
+        if let Some(Judged {
+            head,
+            over_limit,
+            first,
+            run,
+        }) = judged(list, limit, &mut spans)
+        {
             let subject = Failing::Test {
                 unit: unit.to_string(),
                 name: name.to_string(),
             };
             occurrences.insert(subject.clone(), identity(project, &subject, first));
+            runs.extend(run.map(|run| (subject.clone(), run)));
             tests.push(RedTest {
                 unit: unit.to_string(),
                 name: name.to_string(),
@@ -755,9 +788,10 @@ pub fn of_project(
         }
     }
     for (name, list) in seen.checks {
-        if let Some((head, _, first)) = judged(list, limit, &mut spans) {
+        if let Some(Judged { head, first, run, .. }) = judged(list, limit, &mut spans) {
             let subject = Failing::Check { name: name.to_string() };
             occurrences.insert(subject.clone(), identity(project, &subject, first));
+            runs.extend(run.map(|run| (subject.clone(), run)));
             checks.push(RedCheck {
                 name: name.to_string(),
                 head,
@@ -765,9 +799,10 @@ pub fn of_project(
         }
     }
     for (name, list) in seen.workflows {
-        if let Some((head, _, first)) = judged(list, limit, &mut spans) {
+        if let Some(Judged { head, first, run, .. }) = judged(list, limit, &mut spans) {
             let subject = Failing::Workflow { name: name.to_string() };
             occurrences.insert(subject.clone(), identity(project, &subject, first));
+            runs.extend(run.map(|run| (subject.clone(), run)));
             workflows.push(RedWorkflow {
                 name: name.to_string(),
                 head,
@@ -789,6 +824,7 @@ pub fn of_project(
         checks,
         workflows,
         occurrences,
+        runs,
         waiting,
         nightly: Vec::new(),
     })
@@ -1112,6 +1148,7 @@ impl Driver {
                     checks: Vec::new(),
                     workflows: Vec::new(),
                     occurrences: BTreeMap::new(),
+                    runs: Default::default(),
                     waiting: Vec::new(),
                     nightly: vec![failure],
                 }),
@@ -1261,6 +1298,25 @@ mod tests {
             }]
         );
         assert_eq!(red.since, Time(700), "the reading on main is the third of the check");
+    }
+
+    // What is red names the run of the latest reading that found it failing on main: the run on main, not the run on
+    // the commit. Fails where no run is kept with the red.
+    #[test]
+    fn a_red_test_names_the_run_on_main_that_found_it_failing() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut work = work_of(20);
+        says(&mut work, 1, "main at A");
+        check(&mut work, 5, "1", "C", "A", &[("t", false)], &[("t", false)]);
+        for (run, timed) in (100..).zip(&mut work.timed) {
+            timed.reading.run = Some(run);
+        }
+        let red = red_of(&[member(1, &work, &block, false)]).expect("main is red on `t`");
+        let subject = Failing::Test {
+            unit: "unit".to_string(),
+            name: "t".to_string(),
+        };
+        assert_eq!(red.runs, BTreeMap::from([(subject, 102)]));
     }
 
     // What failed on the commit and was not run on main says nothing of main.

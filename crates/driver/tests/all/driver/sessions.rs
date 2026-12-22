@@ -419,6 +419,7 @@ impl S {
                 failure: decide::run::Failure::Other,
                 resets: None,
                 hindrance: None,
+                stopped_after_ms: None,
                 spent: Spent {
                     context_tokens: Some(500),
                     ..Spent::NOTHING
@@ -598,6 +599,7 @@ impl S {
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         });
     }
 
@@ -1071,6 +1073,7 @@ fn applied(model: &str, text: &str) -> driver::Applied {
         slots: slots_of(SLOTS),
         children: None,
         root_level: None,
+        run_pages: Default::default(),
     }
 }
 
@@ -1487,6 +1490,7 @@ fn a_guarded_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     });
     assert_eq!(s.sessions(), [("review".to_string(), Why::Guarded)]);
     // The review is tried again in the new session, and waits there on a tool's result.
@@ -1548,6 +1552,7 @@ fn a_flagged_round_of_a_store_kept_before_sessions_were_recorded_has_its_line_be
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     });
     assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
     // The work is let on, the review is tried again in the new session, and waits there on a tool's result.
@@ -1613,6 +1618,7 @@ fn a_codex_refusal_an_earlier_release_kept_as_an_unclassified_error_has_its_line
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     });
     assert_eq!(s.sessions(), [("review".to_string(), Why::Flagged)]);
     let db = rusqlite::Connection::open(&s.db.path).unwrap();
@@ -1644,6 +1650,7 @@ fn a_round_under_way_as_a_store_kept_before_sessions_were_recorded_opens_goes_on
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     });
     // The review is tried again in the session that followed its guard stop, asks for a tool there, and its next round has
     // begun and not ended as the engine stops.
@@ -1964,6 +1971,7 @@ fn a_guarded_round_whose_line_began_a_new_session_as_it_took_main_in_is_tried_ag
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     });
     assert!(
         matches!(s.sessions().as_slice(), [(line, Why::Changed { .. })] if line == "engineer"),
@@ -2293,6 +2301,7 @@ fn a_model_the_service_does_not_have_pauses_every_work_whose_rounds_run_on_it() 
         resets: None,
         hindrance: None,
         spent: Spent::NOTHING,
+        stopped_after_ms: None,
     });
     let paused = |work: WorkNumber| decide::paused(&s.driver.work(work).expect("the work").work.records);
     assert!(paused(s.work), "the round's own work is paused");
@@ -2327,6 +2336,7 @@ fn a_round_the_run_guard_stopped_is_tried_again_in_a_new_session_and_a_second_pa
             resets: None,
             hindrance: None,
             spent: Spent::NOTHING,
+            stopped_after_ms: None,
         });
     };
     guarded(&mut s, build);
@@ -3798,6 +3808,7 @@ fn the_wait_every_work_shares_stops_every_ping_until_a_check_finds_the_outside_w
         resets: None,
         hindrance: None,
         spent: Spent::NOTHING,
+        stopped_after_ms: None,
     };
     s.driver
         .happened(Time(s.clock), other, failed)

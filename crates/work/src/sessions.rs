@@ -300,6 +300,7 @@ mod tests {
                 run: RunId(1),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             let spent = Spent {
                 took: Took {
@@ -411,6 +412,7 @@ mod tests {
                 run,
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
         }
         let tokens = Spent {

@@ -177,7 +177,7 @@ The check sends a work back where its tests that main has took past 1.7 times th
 - rejected: an agent proposed judging by processor time and instruction counts and by another run of the full workflows on main's head; the owner rejected it, because it is too complex, and the machine is stable: what is slow is the eight runners competing for the processor.
 
 ### decision the-seconds-of-each-step-are-judged-by-the-history-of-the-same-step-and-unit
-The engine keeps step seconds of fast runs and nightly commits and says in an observation `wait` lists a step whose medians pass the earlier lines; a step counts by its status, else its job's result.
+The engine says in an observation `wait` lists a step of fast or nightly runs past its history's line, counted by its status, else its job's result; a fast step only from a 0.5 s rise.
 - replaced: A step judged slower by the line of its commits' medians alone was on main; the owner changed it, because it said three steps slower that the runs' own swing explains, as 0.4 s before and after, and 1.1 s to 1.6 s (data: `research/step-line-on-runs-measured.md`).
 - rejected: an agent proposed sending the work back at the check before the merge where its own fast requests are slower than that history; the owner rejected it, because a request's seconds follow what the work changed, such as the lowest crate, so a work would be held for what it must do.
 - rejected: an agent proposed a declared tracked measurement with a table, a rule and observations of its own; the owner rejected it, because the engine already keeps and judges almost the same for fast runs, and the owner wanted no second set.

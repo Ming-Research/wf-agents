@@ -541,7 +541,7 @@ async fn a_failed_run_with_no_junit_to_read_is_failed_with_its_tests_said_unknow
     let found = nightly.found.expect("it was read");
     assert_eq!(
         found.tests,
-        NightlyTests::Unreadable("the run uploaded no artifact test-results".to_string())
+        NightlyTests::Unreadable("RUN-ARTIFACT-MISSING test-results".to_string())
     );
     assert_eq!(found.jobs.len(), 1);
     let log = found.jobs[0].tail.as_deref().expect("its log was asked for, and said");
@@ -550,7 +550,7 @@ async fn a_failed_run_with_no_junit_to_read_is_failed_with_its_tests_said_unknow
     let NightlyTests::Unreadable(why) = other.found.expect("it was read").tests else {
         panic!("the artifact holds no JUnit file");
     };
-    assert!(why.starts_with("the artifact test-results: "), "{why}");
+    assert!(why.starts_with("RUN-ARTIFACT-UNREADABLE test-results: "), "{why}");
     running.abort();
 }
 
@@ -573,7 +573,10 @@ async fn what_a_limit_or_a_fault_kept_from_being_read_of_a_failed_run_is_read_ag
     let NightlyTests::Unreadable(why) = kept_back.found.as_ref().unwrap().tests.clone() else {
         panic!("the artifact was refused");
     };
-    assert!(why.contains("could not be fetched") && why.contains("502"), "{why}");
+    assert!(
+        why.starts_with("RUN-ARTIFACT-NOT-FETCHED test-results: ") && why.contains("502"),
+        "{why}"
+    );
     hub.github().refuse_artifact(None);
     tokio::time::advance(Duration::from_secs(3600)).await;
     let read = readings.recv().await.unwrap();

@@ -501,7 +501,7 @@ async fn a_refused_go_on_names_the_earlier_act_that_removed_the_limit() {
 #[tokio::test(start_paused = true)]
 async fn a_request_whose_new_acts_cannot_be_read_says_each_fault_and_makes_nothing() {
     let batch = concat!(
-        r##"{"why": "Tidy.", "acts": [{"observations": ["12"], "delete": true}, {"observations": ["O12"]}, "##,
+        r##"{"why": "Tidy.", "acts": [{"observations": ["OO12"], "delete": true}, {"observations": ["O12"]}, "##,
         r##"{"tell": "two", "text": " "}, {"close_pull": "PR12"}, {"observe": "Slow"}]}"##,
     );
     let mut trial = trial(script_asking(&act(batch)), None);
@@ -511,7 +511,7 @@ async fn a_request_whose_new_acts_cannot_be_read_says_each_fault_and_makes_nothi
     assert_eq!(
         results,
         ["Nothing was done, as the batch was refused:\n\
-             - act 1, `observations`: \"12\" names no observation: write one as \"O12\".\n\
+             - act 1, `observations`: \"OO12\" names no observation: write one as \"O12\".\n\
              - act 2, `observations`: `observations` takes either `take_into` or `\"delete\": true`.\n\
              - act 3, `tell`: `tell` needs `text`.\n\
              - act 4, `close_pull`: `close_pull` holds \"PR12\", which it does not take.\n\

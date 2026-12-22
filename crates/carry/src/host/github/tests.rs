@@ -136,7 +136,7 @@ fn run_said() -> flow::agents::RunWords {
         runner_unknown: words("RUN-RUNNER-UNKNOWN {workflow} {commit} after {waited} ({url}) {runner} ({why})"),
         runs_unknown_began: words("RUN-UNKNOWN-BEGAN {workflow}"),
         runs_window_passed: words("RUN-WINDOW-PASSED {workflow} {most} {since}"),
-        artifact_unreadable: words("RUN-ARTIFACT-UNREAD {name}: {why}"),
+        artifact_unreadable: words("RUN-ARTIFACT-UNREADABLE {name}: {why}"),
         artifact_missing: words("RUN-ARTIFACT-MISSING {name}"),
         artifact_not_fetched: words("RUN-ARTIFACT-NOT-FETCHED {name}: {why}"),
     }

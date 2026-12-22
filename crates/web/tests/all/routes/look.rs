@@ -82,7 +82,7 @@ pub(super) fn opened_with(with: impl FnOnce(Store) -> Store) -> (tempfile::TempD
     (dir, driver_over(store))
 }
 
-fn driver_over(store: Store) -> driver::Driver {
+pub(super) fn driver_over(store: Store) -> driver::Driver {
     let mut source = flow::read(&trial_dir().join("flow")).unwrap();
     source.flow = source.flow.replacen("order = [", "card = [\"request\"]\norder = [", 1);
     let flow = flow::compile(&source, &trial_has(&flow::Source::default())).unwrap();
@@ -1130,6 +1130,7 @@ fn the_view_of_an_item_says_a_wait_still_to_come_as_a_time_to_come() {
         resets: None,
         hindrance: None,
         spent: engine::Spent::NOTHING,
+        stopped_after_ms: None,
     };
     happened(&mut driver, START, work, failed);
     let request = format!(r#"[{{"item": {}}}]"#, item.0);

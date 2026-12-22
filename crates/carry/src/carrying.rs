@@ -265,11 +265,13 @@ impl Carrying {
         let children = Some(settings.items.children());
         let root_level = Some(settings.items.root_level.clone());
         let engine_project = settings.engine.project.clone();
+        let run_pages = settings.run_pages();
         let carriers = Carriers {
             slots,
             engine_project,
             children,
             root_level,
+            run_pages,
             agents: fixed.agents.clone(),
             acts: Arc::new(ByProject {
                 of: fixed.acts.clone(),
@@ -580,6 +582,7 @@ impl Carrying {
             slots: settings.slots(),
             children: Some(settings.items.children()),
             root_level: Some(settings.items.root_level.clone()),
+            run_pages: settings.run_pages(),
             engine_project: settings.engine.project.clone(),
             host: state.host_look.clone(),
             levels,

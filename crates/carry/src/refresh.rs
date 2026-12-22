@@ -147,9 +147,11 @@ pub fn watching(
 ) -> tokio::task::AbortHandle {
     let heads = refresh.following(project, to.clone());
     let (project, main) = (project.to_string(), main.to_string());
-    tokio::spawn(watch.run(move |read| {
-        main_read((&project, &main, main_says.as_deref()), &heads, to.as_ref(), read);
-    }))
+    let (stuck, of) = (to.clone(), project.clone());
+    tokio::spawn(watch.run(
+        move |read| main_read((&project, &main, main_says.as_deref()), &heads, to.as_ref(), read),
+        move |update| stuck.update_unfinished(&of, update),
+    ))
     .abort_handle()
 }
 
@@ -1075,6 +1077,8 @@ mod tests {
         fn main_unreadable(&self, project: &str, why: &str) {
             let _ = self.0.send(Told::Unreadable(project.to_string(), why.to_string()));
         }
+
+        fn update_unfinished(&self, _: &str, _: store::UnfinishedUpdate) {}
     }
 
     /// Takes what the loop is told into `seen`, up to and with the first that `last` holds of. Fails, saying what was

@@ -49,8 +49,11 @@ With `answering` on, finish the available actions that round. Recheck the wait a
 is refused. Submit unrelated resolutions separately. For a wait only the owner can clear, give the reason on the
 question or in the item's talk.
 
+- **An item was added** by someone else: check its dependencies and order, and put them right.
 - **A work merged**, by the engine or outside it: narrow the items it delivered part of (section 6), and see what
   their parent still lacks.
+- **An item waits for items none of which is going on**: tell a deliberate hold, a missing dependency and a stop that
+  needs handling apart. Leave a deliberate hold, and act on the other two.
 - **A study ended**: read its conclusion. Add under the item that waited for it the parts the owner's words ask for,
   each with what the conclusion says of that part, and give the owner the rest and its choices in that item's talk.
 - **A provider refused a request for safety.** Leave the work paused for the owner.

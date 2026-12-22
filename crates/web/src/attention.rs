@@ -147,6 +147,9 @@ pub enum Line {
         /// printed is left out, which only the System view carries.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         nightly: Vec<NightlyRed>,
+        /// The runs of CI that found what fails so, by address where the host has one, else by number.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        runs: Vec<String>,
     },
     /// A nightly workflow of the project has not run on main as it usually does, or GitHub refused what the engine asked
     /// of it, which no wait mends. It is about no work.
@@ -1024,6 +1027,7 @@ pub(crate) fn gather(
                 workflows,
                 works,
                 nightly,
+                runs,
             } => {
                 let works = (works.iter())
                     .map(|work| item_of(&by_work, work.0).map(of_item))
@@ -1039,6 +1043,7 @@ pub(crate) fn gather(
                         nightly: (nightly.iter())
                             .map(|failure| NightlyRed::of(failure).without_tails())
                             .collect(),
+                        runs,
                     },
                     0,
                     0,
@@ -2232,6 +2237,7 @@ mod tests {
                 title: "Greet".to_string(),
             }],
             nightly: Vec::new(),
+            runs: Vec::new(),
         };
         let said = serde_json::to_value(&line).expect("it is said");
         assert_eq!(
@@ -2287,6 +2293,7 @@ mod tests {
             workflows: Vec::new(),
             works: Vec::new(),
             nightly: Vec::new(),
+            runs: Vec::new(),
         };
         let keys = [line("nightly.yml").key(), line("soak.yml").key(), red.key()];
         assert!(
@@ -2651,6 +2658,7 @@ mod tests {
             workflows: Vec::new(),
             works: works.iter().map(|work| of(*work, "Greet")).collect(),
             nightly,
+            runs: Vec::new(),
         }
     }
 

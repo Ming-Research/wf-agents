@@ -64,6 +64,7 @@ fn a_round_that_fails_after_its_work_was_cancelled_ends_it() {
         at,
         ended: decide::Ending::CameBack,
         calls_line: None,
+        failed: None,
     });
     assert_eq!(w.decide(), Decision::Ended(End::Cancelled));
     assert!(!decide::paused(&w.records));

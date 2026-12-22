@@ -1688,6 +1688,7 @@ mod tests {
             }],
             workflows: Vec::new(),
             occurrences: Default::default(),
+            runs: Default::default(),
             waiting: vec![store::WorkNumber(184)],
             nightly: Vec::new(),
         };

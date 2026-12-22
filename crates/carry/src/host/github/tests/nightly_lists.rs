@@ -295,7 +295,7 @@ async fn only_the_newest_ended_run_is_read_and_one_the_store_holds_the_list_of_i
 #[tokio::test(start_paused = true)]
 async fn a_passed_run_whose_tests_cannot_be_read_makes_the_reading_say_so_and_gives_no_list() {
     for (artifact, why) in [
-        (None, "it uploaded no artifact test-results"),
+        (None, "RUN-ARTIFACT-MISSING test-results"),
         (
             Some(("test-results", vec![("notes.txt".to_string(), b"x".to_vec())])),
             "it holds no JUnit file",

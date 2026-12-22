@@ -131,6 +131,7 @@ fn settled(project: &str) -> service::Settled {
         slots: std::collections::BTreeMap::new(),
         children: None,
         root_level: None,
+        run_pages: Default::default(),
         engine_project: project.to_string(),
         host: None,
         levels: service::Levels::one("1", "the one level"),

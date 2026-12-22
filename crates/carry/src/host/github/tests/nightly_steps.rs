@@ -405,7 +405,7 @@ async fn what_a_run_that_passed_uploaded_and_cannot_be_read_is_said_as_a_fault_o
         ..job("whole-rebuild", Outcome::Passed, 41)
     };
     let cases: Vec<(&str, Option<Files>, Check, &str)> = vec![
-        ("no artifact", None, measuring_job(41), "uploaded no artifact"),
+        ("no artifact", None, measuring_job(41), "RUN-ARTIFACT-MISSING"),
         (
             "no file of seconds",
             Some(artifact("")[..1].to_vec()),

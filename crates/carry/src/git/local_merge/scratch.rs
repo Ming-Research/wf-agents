@@ -285,6 +285,18 @@ pub(crate) async fn settle(project: &Project, dir: &Path) -> Result<(), String> 
     remove_file(&record)
 }
 
+/// The commit the update whose record stands in the scratch `dir` was putting in, none where that cannot be read; none
+/// of the whole where no record stands there.
+pub(super) fn record_of(dir: &Path) -> Option<Option<String>> {
+    let held = match std::fs::read(dir.join(APPLICATION)) {
+        Ok(held) => held,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        // default: a record that stands and cannot be read names no commit, and is said as left all the same.
+        Err(_) => return Some(None),
+    };
+    Some(Application::parse(&held).map(|application| application.candidate))
+}
+
 /// Takes a file away; one that is not there is nothing to do.
 fn remove_file(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {

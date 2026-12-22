@@ -19,7 +19,7 @@ mod talks;
 mod works;
 
 pub use items::{Listing, Written, changes, continues, new_item};
-pub use observations::{Showing, new_observation, observation_changes};
+pub use observations::{Showing, new_observation, observation_changes, observation_from};
 pub(crate) use system::{rounds_under_way, stop};
 pub use works::Part;
 
@@ -732,11 +732,22 @@ mod tests {
             from: 6,
             items: vec![
                 on(7, Some(5), LayerStanding::OutOfScope),
+                on(
+                    10,
+                    Some(6),
+                    LayerStanding::Stuck {
+                        reason: "the engine reached its limit on repeated decisions for this work".to_string(),
+                    },
+                ),
                 on(8, None, LayerStanding::Merged),
             ],
             ..layer
         };
         let said = layer_said(&rest);
+        assert!(
+            said.contains("place 6; flow engineer, level 2; stuck: the engine reached its limit on repeated decisions for this work\n"),
+            "{said}"
+        );
         assert!(said.ends_with("merged"), "{said}");
         assert!(!said.contains("And "), "{said}");
         let none = Layer {

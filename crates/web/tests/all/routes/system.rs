@@ -1734,6 +1734,7 @@ fn system_keeps_the_wait_started_at_the_read_time() {
             resets: None,
             hindrance: None,
             spent: engine::Spent::NOTHING,
+            stopped_after_ms: None,
         },
     );
     let mut parts = web::system::Parts::default();

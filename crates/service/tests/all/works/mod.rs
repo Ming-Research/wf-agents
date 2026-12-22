@@ -1045,6 +1045,7 @@ fn open(
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         root_level: None,
+        run_pages: Default::default(),
         tokens: Arc::new(service::KeptTokens::new()),
         account_programs: service::Swap::new(Vec::new()),
         halts: halts.clone(),

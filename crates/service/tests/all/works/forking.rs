@@ -805,6 +805,7 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
             at: Seq(at + 3),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         kept.spent.insert((run, round), spent(input, 1_000, 0));
         kept.pinged.push(work::Pinged {
@@ -939,6 +940,7 @@ async fn recovery_keeps_both_fork_charges_when_a_later_rounds_line_is_unreadable
             at: Seq(at + 3),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         kept.spent.insert((run, 1), work::Spent::NOTHING);
         kept.records.push_abandoned(decide::Abandoned {

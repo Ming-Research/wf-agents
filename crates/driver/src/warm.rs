@@ -420,6 +420,7 @@ mod tests {
             at: Seq(4),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         assert!(!line_busy(&flow, &work, "main"), "its round has ended");
     }

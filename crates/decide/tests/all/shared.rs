@@ -244,6 +244,7 @@ fn one_more_run(records: &mut Records, k: u64) {
         at: place(6),
         ended: Ending::CameBack,
         calls_line: None,
+        failed: None,
     });
     records.push_done(Done {
         halt: HaltId(k),

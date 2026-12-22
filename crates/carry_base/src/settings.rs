@@ -1113,6 +1113,11 @@ impl GitHub {
         format!("https://github.com/{}.git", self.repository)
     }
 
+    /// What the address of a run of the repository's CI begins with, where a person sees it: the run's number follows.
+    pub fn runs_at(&self) -> String {
+        format!("https://github.com/{}/actions/runs/", self.repository)
+    }
+
     /// The address where a person sees the repository's pull request of this number.
     pub fn pull_at(&self, number: u64) -> String {
         format!("https://github.com/{}/pull/{number}", self.repository)
@@ -1476,6 +1481,14 @@ impl Settings {
     pub fn slots(&self) -> BTreeMap<String, usize> {
         (self.projects.iter())
             .filter_map(|(name, project)| Some((name.clone(), project.slots?)))
+            .collect()
+    }
+
+    /// What the address of a run of CI begins with, of each project whose host has a page for its runs
+    /// ([`GitHub::runs_at`]).
+    pub fn run_pages(&self) -> BTreeMap<String, String> {
+        (self.projects.iter())
+            .filter_map(|(name, project)| Some((name.clone(), project.github.as_ref()?.runs_at())))
             .collect()
     }
 
@@ -2531,6 +2544,7 @@ mod tests {
             .clone()
             .expect("GitHub is the host");
         assert_eq!(github.pull_at(12), "https://github.com/owner/name/pull/12");
+        assert_eq!(github.runs_at(), "https://github.com/owner/name/actions/runs/");
     }
 
     #[test]

@@ -1244,6 +1244,7 @@ mod tests {
             run: round.run,
             ended: decide::records::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         let conclusion = "saved_conclusion";
         let snapshot = "checked_checkout";
@@ -1358,6 +1359,7 @@ mod tests {
             run,
             ended: decide::records::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         kept.back.insert((run, 1), Back::HandedIn(handed.clone()).into());
         kept.records.push_finished(decide::Finished {
@@ -1399,6 +1401,7 @@ mod tests {
             run: edit,
             ended: decide::records::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         records.push_finished(decide::Finished {
             at: Seq(12),

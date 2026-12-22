@@ -9,7 +9,7 @@ use service::Levels;
 use store::standing::ItemStanding;
 
 use super::{Said, fit};
-use crate::works::{EveryWork, Item};
+use crate::works::{EveryWork, Item, stuck_now};
 
 /// How an item stands, in the words of the tool's file: what its work does now and whether it holds a slot; that it
 /// waits for the items it depends on; that it is on hold, by its own hold or by that of another item, with the hold's
@@ -21,7 +21,14 @@ pub(super) fn standing(
     every: &EveryWork,
     (kept, ordered): (Kept<'_>, &Ordered),
 ) -> String {
-    match &ordered.standing {
+    let item = Item::of(kept, driver, every, levels, said.now);
+    let stuck_now = stuck_now(driver, every, kept);
+    let stuck = stuck_now.is_some();
+    let state = || match &stuck_now {
+        Some(now) => said.doing_now(kept, now, None, true),
+        None => said.doing(kept, &item.work, true),
+    };
+    let standing = match &ordered.standing {
         ItemStanding::OnHold(hold) if hold.from == kept.item.number => {
             said.text("order_held", &[("reason", &hold.reason)])
         }
@@ -30,13 +37,16 @@ pub(super) fn standing(
             &[("from", &hold.from.to_string()), ("reason", &hold.reason)],
         ),
         ItemStanding::Out => said.text("order_out", &[]),
-        ItemStanding::Running if ordered.waits => said.text("order_waits", &[]),
+        ItemStanding::Running if stuck => return said.text("order_stuck", &[("state", &state())]),
+        ItemStanding::Running if ordered.waits => return said.text("order_waits", &[]),
         ItemStanding::Running => {
-            let item = Item::of(kept, driver, every, levels, said.now);
-            let state = said.doing(kept, &item.work, true);
             let words = if ordered.slot { "order_slot" } else { "order_runs" };
-            said.text(words, &[("state", &state)])
+            return said.text(words, &[("state", &state())]);
         }
+    };
+    match stuck {
+        true => said.text("order_and_stuck", &[("standing", &standing), ("state", &state())]),
+        false => standing,
     }
 }
 

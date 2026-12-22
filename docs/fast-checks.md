@@ -475,7 +475,10 @@ commit, however long the step has been slower when the runs are looked at. The l
 groups' medians, and the line of every run of those groups, since the runs of one commit swing far more than their
 median (the format step ran from 25 to 2,897 ms on the engine's own records, and the median of its commits stood
 within a few hundredths of a second of each other), so that a median that stays where single runs of the history went is
-not a slower step (`research/step-line-on-runs-measured.md`). Where each group is one run, as a nightly reading is, the
+not a slower step (`research/step-line-on-runs-measured.md`). The format step of a lint has a unit for a format of
+every crate (`whole`) and one for the changed files alone (`changed`), so that each has a history of its own. A step only
+the fast workflow's runs read is said where its medians rose 0.5 s or more, as a smaller rise is too small to act on; a
+step a nightly workflow measured is said however small its rise. Where each group is one run, as a nightly reading is, the
 two lines are one. A step with fewer than 19 groups before that
 commit is not judged, and the groups are those of the newest 200 commits of main a project's runs stood on, so that what a
 judgment costs does not grow with the runs kept (`research/fast-step-bases-measured.md`). The engine says it once, in

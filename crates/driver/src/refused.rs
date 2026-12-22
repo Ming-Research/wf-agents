@@ -5,12 +5,14 @@
 //! ([`clause`]), which is also what a person is told whose request the work refuses; what the engine handed out for the
 //! work that the work lacks is said by what it was and what the work lacks ([`Lacks`]).
 
-use decide::{BlockId, CellId, End, HaltId, Outsider, RunId};
+use decide::{BlockId, CellId, Decision, End, HaltId, Outsider, RecordFault, RunId};
 use engine::remark::NoRemark;
 use engine::spoken::NoOne;
 use engine::{Effect, Event, Refused};
 use flow::agents::{Waits, fill, sentence};
 use store::WorkNumber;
+
+use crate::{FaultCause, FaultHold};
 
 /// Where what a work refused came from: the engine's own look at the work or its writes, or what a carrier gave of
 /// what it carried out.
@@ -399,4 +401,107 @@ pub(crate) fn stray_reason(waits: &Waits, todo: &Effect, lacks: &Lacks) -> Strin
             ("why", &sentence(&lacks_said(waits, lacks))),
         ],
     )
+}
+
+/// Why the driver holds a work at fault, as the flow's words say it where they do, as a clause: the page and the
+/// architect's record say it alike.
+pub fn hold_words(waits: &Waits, hold: &FaultHold) -> String {
+    match &hold.cause {
+        Some(FaultCause::Refused(Refused::WithoutEnd(_))) => waits.fault.decision_bound.clone(),
+        Some(FaultCause::Refused(refused)) => clause(waits, refused),
+        Some(FaultCause::Unsaved(fault)) => fault.to_string(),
+        None => waits.fault.unknown.clone(),
+    }
+}
+
+/// Why a work is at fault, as a clause: the cause the driver stopped it for ([`hold_words`]), or the fault the walk of
+/// its records finds.
+pub(crate) fn fault_words(waits: &Waits, hold: Option<&FaultHold>, walk: impl FnOnce() -> Decision) -> String {
+    match hold {
+        Some(hold) => hold_words(waits, hold),
+        None => match walk() {
+            Decision::Fault(fault) => record_fault_words(&fault),
+            _ => waits.fault.unknown.clone(),
+        },
+    }
+}
+
+/// What is wrong with records that cannot be those of a work, as a clause.
+pub fn record_fault_words(fault: &RecordFault) -> String {
+    match fault {
+        RecordFault::RunTwice(run) => format!("two runs started as run {}", run.0),
+        RecordFault::UnknownRun(run) => format!("an entry names run {}, which never started", run.0),
+        RecordFault::UnknownHalt(halt) => format!("a result names halt {}, which was never made", halt.0),
+        RecordFault::FinishedTwice(run) => format!("run {} finished twice", run.0),
+        RecordFault::WroteTwice(run) => format!("run {} wrote one block twice as it finished", run.0),
+        RecordFault::DoneTwice(halt) => format!("halt {} has two results", halt.0),
+        RecordFault::FinishedAndAbandoned(run) => format!("run {} both finished and was abandoned", run.0),
+        RecordFault::ReturnedWithoutRound(run) => format!("more rounds of run {} ended than began", run.0),
+        RecordFault::PlaceTwice(at) => format!("two entries are at place {}", at.0),
+        RecordFault::PutInNoVersion(at) => format!("what was put in at place {} is no version of its block", at.0),
+        RecordFault::PutInBeforeWritten(at) => {
+            format!(
+                "what was put in at place {} was written at that place or after it",
+                at.0
+            )
+        }
+        RecordFault::PutInNoRound(at) => format!(
+            "what was put in at place {} went to a run with no round under way",
+            at.0
+        ),
+        RecordFault::DealtWithUnknown(run) => {
+            format!(
+                "run {} says it dealt with a block that neither ran it nor was put in to it",
+                run.0
+            )
+        }
+        RecordFault::DealtWithTwice(run) => format!("run {} names one block twice as dealt with", run.0),
+        RecordFault::HaltedAfterEnd(halt) => format!("halt {} was made after its run had ended", halt.0),
+        RecordFault::AnswerNoVersion(at) => format!(
+            "the answer at place {} names no version of its question that asks it, written before it",
+            at.0
+        ),
+        RecordFault::ReopenedNotCancelled(at) => {
+            format!("the work was reopened at place {} with no cancel to reopen", at.0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use decide::{Decision, End, RecordFault, RunId};
+    use engine::Refused;
+    use work::Time;
+
+    use super::fault_words;
+    use crate::{FaultCause, FaultHold};
+
+    // Each cause of a work that cannot go on is named apart from the others: the decision limit, a refusal, a save the
+    // store did not take, records that cannot be those of a work, and a cause not known. Expectations from the flow's
+    // words and the causes' own. Fails where two causes are said alike or one is said as another.
+    #[test]
+    fn each_cause_of_a_work_at_fault_is_named_apart_from_the_others() {
+        let waits = repo_flows::home().waits;
+        let hold = |cause| FaultHold { since: Time(0), cause };
+        let walk_on = || Decision::Ended(End::Completed);
+        let said = |held: &FaultHold| fault_words(&waits, Some(held), walk_on);
+
+        let ran_out = hold(Some(FaultCause::Refused(Refused::WithoutEnd(walk_on()))));
+        assert_eq!(said(&ran_out), waits.fault.decision_bound);
+
+        let refused = Refused::NoSuchBlock("text".into());
+        let refusal = super::clause(&waits, &refused);
+        assert_eq!(said(&hold(Some(FaultCause::Refused(refused)))), refusal);
+
+        let unsaved = store::Fault::Database("the disk is full".to_string());
+        let unsaved_words = unsaved.to_string();
+        assert_eq!(said(&hold(Some(FaultCause::Unsaved(unsaved)))), unsaved_words);
+
+        let records = || Decision::Fault(RecordFault::RunTwice(RunId(1)));
+        assert_eq!(fault_words(&waits, None, records), "two runs started as run 1");
+
+        assert_eq!(said(&hold(None)), waits.fault.unknown);
+        assert_eq!(fault_words(&waits, None, walk_on), waits.fault.unknown);
+        assert_ne!(waits.fault.decision_bound, waits.fault.unknown);
+    }
 }

@@ -132,6 +132,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             workflows,
             works,
             nightly,
+            runs,
         } => {
             let red = RedOnMain {
                 tests,
@@ -139,6 +140,7 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
                 workflows,
                 works,
                 nightly,
+                runs,
             };
             return main_red(project, red, duration(now.saturating_sub(*since)));
         }
@@ -497,6 +499,7 @@ struct RedOnMain<'a> {
     workflows: &'a [RedWorkflow],
     works: &'a [Of],
     nightly: &'a [NightlyRed],
+    runs: &'a [String],
 }
 
 /// That the main branch of a project fails these tests, checks and full workflows on its head, and that these tests took
@@ -509,6 +512,7 @@ fn main_red(project: &str, red: RedOnMain<'_>, red_for: String) -> String {
         workflows,
         works,
         nightly,
+        runs,
     } = red;
     let mut said = String::new();
     if !tests.is_empty() || !checks.is_empty() || !workflows.is_empty() || nightly.is_empty() {
@@ -570,6 +574,9 @@ fn main_red(project: &str, red: RedOnMain<'_>, red_for: String) -> String {
             "The main branch of {project} is red: {}, for {red_for}. {waiting}",
             parts.join(", and ")
         );
+        if !runs.is_empty() {
+            said = format!("{said} The runs that found it: {}.", runs.join(", "));
+        }
     }
     if !nightly.is_empty() {
         let each: Vec<String> = nightly.iter().map(nightly_red).collect();
@@ -865,6 +872,7 @@ mod tests {
             workflows: Vec::new(),
             works,
             nightly: Vec::new(),
+            runs: Vec::new(),
         };
         assert_eq!(
             heed(
@@ -897,6 +905,7 @@ mod tests {
             workflows: Vec::new(),
             works: vec![of(184, 90)],
             nightly: Vec::new(),
+            runs: Vec::new(),
         };
         assert_eq!(
             heed(
@@ -926,11 +935,39 @@ mod tests {
             }],
             works: vec![of(184, 90)],
             nightly: Vec::new(),
+            runs: Vec::new(),
         };
         assert_eq!(
             heed(&with_workflow(vec![check("lint", "abc")]), 2 * hour),
             "The main branch of Firn-wf is red: `lint`, `gate.yml` fail on its head abc, for 1h 00m. Waiting for it to \
              pass: W184 for item #90."
+        );
+        let found_by_runs = match with_workflow(Vec::new()) {
+            Line::MainRed {
+                since,
+                project,
+                tests,
+                checks,
+                workflows,
+                works,
+                nightly,
+                ..
+            } => Line::MainRed {
+                since,
+                project,
+                tests,
+                checks,
+                workflows,
+                works,
+                nightly,
+                runs: vec!["https://github.com/o/r/actions/runs/7".to_string(), "9".to_string()],
+            },
+            line => line,
+        };
+        assert_eq!(
+            heed(&found_by_runs, 2 * hour),
+            "The main branch of Firn-wf is red: `gate.yml` fails on its head abc, for 1h 00m. Waiting for it to pass: \
+             W184 for item #90. The runs that found it: https://github.com/o/r/actions/runs/7, 9."
         );
         assert_eq!(
             heed(&with_workflow(Vec::new()), 2 * hour),
@@ -959,6 +996,7 @@ mod tests {
             workflows: Vec::new(),
             works: Vec::new(),
             nightly: Vec::new(),
+            runs: Vec::new(),
         };
         assert_eq!(
             heed(&line(vec![test("settings::slow", Some((535, Some(200))))]), 3 * hour),
@@ -1012,6 +1050,7 @@ mod tests {
             workflows: Vec::new(),
             works: Vec::new(),
             nightly,
+            runs: Vec::new(),
         };
         let said = heed(&line(vec![red.clone()], Vec::new()), 3 * hour);
         assert_eq!(

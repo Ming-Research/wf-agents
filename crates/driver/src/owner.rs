@@ -669,6 +669,7 @@ mod tests {
             at: Seq(2),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         let questions = (asked.iter())
             .map(|(name, waits)| Question::Asked {
@@ -979,6 +980,7 @@ mod tests {
                     samples: 30,
                     whole_flow,
                 }),
+                failed: None,
             });
             work.records.push_finished(decide::Finished {
                 run: RunId(1),

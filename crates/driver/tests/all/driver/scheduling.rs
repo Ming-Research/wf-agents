@@ -1052,6 +1052,7 @@ fn fails(h: &mut H, work: WorkNumber) {
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     };
     assert_eq!(rounds(&h.on(work, failed)), []);
     assert_eq!(h.d().held(work), Some(Holder::Pause));
@@ -1274,6 +1275,7 @@ fn applied_slots(slots: usize) -> driver::Applied {
         slots: BTreeMap::from([(PROJECT.to_string(), slots)]),
         children: None,
         root_level: None,
+        run_pages: Default::default(),
     }
 }
 

@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use decide::{End, RecordFault};
+use decide::End;
 use driver::{Crowded, Failed, NotMade, Placing, Unchangeable};
 use store::{Continues, ItemNumber};
 
@@ -470,47 +470,6 @@ fn unchangeable_words(item: ItemNumber, why: &Unchangeable) -> String {
                 "the order of {item}'s layer names each item {item} depends on that has not ended, once: {}",
                 faults.join("; ")
             )
-        }
-    }
-}
-
-/// What is wrong with records that cannot be those of a work, as a clause.
-pub fn record_fault_words(fault: &RecordFault) -> String {
-    match fault {
-        RecordFault::RunTwice(run) => format!("two runs started as run {}", run.0),
-        RecordFault::UnknownRun(run) => format!("an entry names run {}, which never started", run.0),
-        RecordFault::UnknownHalt(halt) => format!("a result names halt {}, which was never made", halt.0),
-        RecordFault::FinishedTwice(run) => format!("run {} finished twice", run.0),
-        RecordFault::WroteTwice(run) => format!("run {} wrote one block twice as it finished", run.0),
-        RecordFault::DoneTwice(halt) => format!("halt {} has two results", halt.0),
-        RecordFault::FinishedAndAbandoned(run) => format!("run {} both finished and was abandoned", run.0),
-        RecordFault::ReturnedWithoutRound(run) => format!("more rounds of run {} ended than began", run.0),
-        RecordFault::PlaceTwice(at) => format!("two entries are at place {}", at.0),
-        RecordFault::PutInNoVersion(at) => format!("what was put in at place {} is no version of its block", at.0),
-        RecordFault::PutInBeforeWritten(at) => {
-            format!(
-                "what was put in at place {} was written at that place or after it",
-                at.0
-            )
-        }
-        RecordFault::PutInNoRound(at) => format!(
-            "what was put in at place {} went to a run with no round under way",
-            at.0
-        ),
-        RecordFault::DealtWithUnknown(run) => {
-            format!(
-                "run {} says it dealt with a block that neither ran it nor was put in to it",
-                run.0
-            )
-        }
-        RecordFault::DealtWithTwice(run) => format!("run {} names one block twice as dealt with", run.0),
-        RecordFault::HaltedAfterEnd(halt) => format!("halt {} was made after its run had ended", halt.0),
-        RecordFault::AnswerNoVersion(at) => format!(
-            "the answer at place {} names no version of its question that asks it, written before it",
-            at.0
-        ),
-        RecordFault::ReopenedNotCancelled(at) => {
-            format!("the work was reopened at place {} with no cancel to reopen", at.0)
         }
     }
 }

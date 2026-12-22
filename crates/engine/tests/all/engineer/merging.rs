@@ -612,6 +612,7 @@ fn a_head_moved_since_the_check_passed_fails_the_merge_in_passing_and_the_review
         resets: None,
         hindrance: None,
         spent: Spent::NOTHING,
+        stopped_after_ms: None,
     });
     w.looks();
     assert_eq!(w.round().1, "T1", "the reviews run on the moved head before the merge");
@@ -824,6 +825,7 @@ fn a_head_the_check_reads_that_the_review_has_not_seen_runs_the_review_before_th
         resets: None,
         hindrance: None,
         spent: Spent::NOTHING,
+        stopped_after_ms: None,
     });
     assert_eq!(
         w.round().1,

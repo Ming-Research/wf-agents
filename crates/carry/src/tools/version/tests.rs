@@ -209,12 +209,12 @@ async fn a_request_for_a_datum_not_given_a_number_no_version_has_or_of_another_s
             format!("No version was given: `plan` has no version {number}; it has 2.")
         );
     }
-    for unread in [
+    for unreadable in [
         r#"{"block": "plan"}"#,
         r#"{"block": "plan", "version": 1, "more": 2}"#,
         "plan 1",
     ] {
-        let told = said(unread).await;
+        let told = said(unreadable).await;
         assert!(
             told.starts_with("No version was given: the request is not `{\"block\": \"...\", \"version\": n}`"),
             "{told}"

@@ -13,7 +13,7 @@ use work::Time;
 
 use super::GitHub;
 use super::api::{Api, RateLimit, Run, WINDOW};
-use super::fast::{HOSTED, Online, unread_said};
+use super::fast::{HOSTED, Online, unreadable_said};
 use super::gh::PAGE;
 use super::nightly::Seen;
 
@@ -163,7 +163,7 @@ impl<A: Api> GitHub<A> {
                 // The count is what the engine says of the machine's runners where it judges the machine's load: where a
                 // list was not read, it is of the lists read, so that it says at least that many.
                 Online::Yes => match seen {
-                    Some(seen) if seen.unread.is_empty() => {
+                    Some(seen) if seen.unreadable.is_empty() => {
                         Looked::found(what, format!("{} online, {} busy", seen.online, seen.busy))
                     }
                     Some(seen) => Looked::found(
@@ -172,7 +172,7 @@ impl<A: Api> GitHub<A> {
                             "at least {} online, at least {} busy; not read: {}",
                             seen.online,
                             seen.busy,
-                            unread_said(&seen.unread)
+                            unreadable_said(&seen.unreadable)
                         ),
                     ),
                     None => Looked::found(what, "one is online; how many are busy cannot be told"),

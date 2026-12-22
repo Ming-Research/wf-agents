@@ -610,6 +610,7 @@ impl Built {
             at,
             calls_line: None,
             ended: decide::Ending::CameBack,
+            failed: None,
         });
         let number = self.work.records.returned.iter().filter(|r| r.run == run).count();
         let mut took = work::Took::NOTHING;

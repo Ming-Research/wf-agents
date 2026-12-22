@@ -224,6 +224,7 @@ fn a_cancel_asked_once_the_merge_round_has_failed_is_taken() {
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         },
     );
     // The run of the merge is open and at rest, the work paused: nothing of the merge is under way.
@@ -265,6 +266,7 @@ fn merge_round_failed_after_sending(h: &mut H, work: WorkNumber, answered: Optio
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         },
     );
 }
@@ -283,6 +285,7 @@ fn merge_round_failed_before_sending(h: &mut H, work: WorkNumber) {
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         },
     );
 }
@@ -406,6 +409,7 @@ fn a_work_whose_merge_landed_and_whose_round_failed_for_good_after_it_is_read_as
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         },
     );
     assert_eq!(h.decision(wa), Decision::Ended(End::Merged));

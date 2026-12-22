@@ -199,12 +199,12 @@ pub fn not_placed(faults: &[MachineFault], unhandled: &[(MachineFaultKey, u64)])
 }
 
 /// What the engine says to the architect of a fault, as the title and the text of an observation, in the words of the
-/// flow.
-pub fn say(words: &ObservedWords, fault: &MachineFault) -> (String, String) {
+/// flow. `run_said` names a run of GitHub's number as the text does.
+pub fn say(words: &ObservedWords, fault: &MachineFault, run_said: &dyn Fn(u64) -> String) -> (String, String) {
     let failed = (fault.failures.iter())
         .map(|failure| {
             let run = match failure.run {
-                Some(run) => run.to_string(),
+                Some(run) => run_said(run),
                 None => "not known".to_string(),
             };
             let commit: String = failure.commit.chars().take(COMMIT_SAID).collect();

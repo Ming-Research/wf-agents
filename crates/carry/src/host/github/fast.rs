@@ -51,7 +51,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use driver::load::{RunnersSeen, Seen as OfMachine, Unread};
+use driver::load::{RunnersSeen, Seen as OfMachine, UnreadableLayer};
 use driver::machine_fault::NotPlaced;
 use driver::red_main::{Known, RedCheck, RedTest};
 use driver::timed::{Judged, Merge, slower};
@@ -1868,7 +1868,7 @@ struct SliceRan {
 struct SliceEnd {
     number: u32,
     how: RunEnd,
-    unread: bool,
+    unreadable: bool,
     /// The time its run was allowed.
     allowed: Duration,
 }
@@ -1906,7 +1906,7 @@ impl<A: Api> GitHub<A> {
     }
 
     /// What is said where the run asked of the host cannot be had, as the tool's file gives it.
-    fn run_words(&self) -> Result<&RunWords, String> {
+    pub(super) fn run_words(&self) -> Result<&RunWords, String> {
         (self.tool()?.run.as_ref()).ok_or_else(|| "the words of run_tests have no [run]".to_string())
     }
 
@@ -2420,14 +2420,14 @@ impl<A: Api> GitHub<A> {
             used += Duration::from_secs(seconds);
             let how = how_ended(&slice.ran);
             let rows = judged_table(&slice.ran).map(|table| table.rows.clone());
-            let unread = slice.ran.results.is_err();
+            let unreadable = slice.ran.results.is_err();
             let allowed = slice.allowed;
             ran.push(slice);
             let Some(rows) = rows else {
                 let end = SliceEnd {
                     number,
                     how,
-                    unread,
+                    unreadable,
                     allowed,
                 };
                 break (comparing::judge(&rule, &read, limit.as_secs_f64()), Stopped::Slice(end));
@@ -5500,12 +5500,12 @@ fn said_lines(
     let mut short: Vec<String> = Vec::new();
     let mut green: Vec<String> = Vec::new();
     let (mut total, mut passed) = (0, 0);
-    let mut unread: Vec<String> = Vec::new();
+    let mut unreadable: Vec<String> = Vec::new();
     for one in ran {
         let run = match &one.results {
             Ok(run) => run,
             Err(why) => {
-                unread.push(fill(&words.no_junit, &[("why", why)]));
+                unreadable.push(fill(&words.no_junit, &[("why", why)]));
                 continue;
             }
         };
@@ -5552,7 +5552,7 @@ fn said_lines(
         })
         .collect();
     let mut came = Vec::new();
-    if total > 0 || matches!(role, Role::Full) && unread.is_empty() {
+    if total > 0 || matches!(role, Role::Full) && unreadable.is_empty() {
         let (passed, total) = (passed.to_string(), total.to_string());
         came.push(fill(&words.came_tests, &[("passed", &passed), ("total", &total)]));
     }
@@ -5577,7 +5577,7 @@ fn said_lines(
         ],
     );
     lines.push(head);
-    lines.extend(unread);
+    lines.extend(unreadable);
     let missing: Vec<&String> = match role {
         Role::Fast => (named.checks.iter())
             .filter(|c| !ran.iter().flat_map(|r| &r.jobs).any(|j| &j.name == *c))
@@ -5678,7 +5678,7 @@ impl RunEnd {
     /// How a slice's run that ends the measurement ended, in words for the agent.
     fn said(self, said: &MeasurementWords) -> &str {
         match self {
-            RunEnd::Finished => &said.how_unread,
+            RunEnd::Finished => &said.how_unreadable,
             RunEnd::JobFailed => &said.how_job_failed,
             RunEnd::Cancelled => &said.how_cancelled,
             RunEnd::OverLimit => &said.how_over_limit,
@@ -5710,8 +5710,8 @@ fn held_said(said: &MeasurementWords, ran: &[SliceRan], ended: &Ended<'_>) -> St
             &[("left", &super::span(ended.left)), ("limit", &super::span(ended.limit))],
         ),
         Stopped::Slice(end) => {
-            let how = match end.unread && matches!(end.how, RunEnd::Finished) {
-                true => &said.how_unread,
+            let how = match end.unreadable && matches!(end.how, RunEnd::Finished) {
+                true => &said.how_unreadable,
                 false => end.how.said(said),
             };
             let how = fill(how, &[("allowed", &super::span(end.allowed))]);
@@ -6409,7 +6409,7 @@ struct OnLabel {
     /// The repository the listing is of, by its full name.
     source: String,
     runners: Vec<(String, Option<bool>)>,
-    unread: Vec<Unread>,
+    unreadable: Vec<UnreadableLayer>,
 }
 
 /// The busy runners the known assignments leave unaccounted for. With incomplete assignments, keep the unassigned
@@ -6495,7 +6495,7 @@ fn resolve_runner_assignments(unresolved: &mut BTreeMap<Vec<u64>, BTreeSet<Strin
 impl OnLabel {
     /// Whether any runner is online, even if the listing is incomplete.
     fn online(&self) -> Online {
-        match (self.runners.is_empty(), self.unread.is_empty()) {
+        match (self.runners.is_empty(), self.unreadable.is_empty()) {
             (false, _) => Online::Yes,
             (true, true) => Online::No,
             (true, false) => Online::Unknown(self.reasons()),
@@ -6509,7 +6509,7 @@ impl OnLabel {
 
     /// The busy runners, or why the listing cannot say which are busy.
     fn busy(&self, machine: &str) -> Result<impl Iterator<Item = &str>, Failed> {
-        if !self.unread.is_empty() {
+        if !self.unreadable.is_empty() {
             return Err(Failed::passing(format!(
                 "GitHub did not list the runners of the machine {machine}: {}",
                 self.reasons()
@@ -6604,29 +6604,29 @@ impl OnLabel {
     /// busy leaves none there; where a list was not read the count is already said to be at least that many, which such a
     /// runner, counted online and not known busy, keeps true.
     fn seen(&self) -> Option<RunnersSeen> {
-        (self.known() || !self.unread.is_empty()).then(|| RunnersSeen {
+        (self.known() || !self.unreadable.is_empty()).then(|| RunnersSeen {
             source: self.source.clone(),
             online: self.runners.len(),
             busy: self.runners.iter().filter(|(_, busy)| *busy == Some(true)).count(),
-            unread: self.unread.clone(),
+            unreadable: self.unreadable.clone(),
         })
     }
 
     /// The lists that could not be read, each with whose it is and GitHub's words for why, joined.
     fn reasons(&self) -> String {
-        unread_said(&self.unread)
+        unreadable_said(&self.unreadable)
     }
 }
 
 /// The lists of runners that could not be read, each as whose it is and GitHub's words for why, joined by `; `.
-pub(super) fn unread_said(unread: &[Unread]) -> String {
-    let said: Vec<String> = (unread.iter())
-        .map(|unread| {
-            let kind = match unread.layer.kind {
+pub(super) fn unreadable_said(unreadable: &[UnreadableLayer]) -> String {
+    let said: Vec<String> = (unreadable.iter())
+        .map(|unreadable| {
+            let kind = match unreadable.layer.kind {
                 LayerKind::Repository => "the repository",
                 LayerKind::Organisation => "the organisation",
             };
-            format!("the runners of {kind} {}: {}", unread.layer.name, unread.why)
+            format!("the runners of {kind} {}: {}", unreadable.layer.name, unreadable.why)
         })
         .collect();
     said.join("; ")
@@ -6636,7 +6636,7 @@ pub(super) fn unread_said(unread: &[Unread]) -> String {
 /// could not. The label is compared ignoring the case.
 fn online_with_label(listed: &Runners, machine: &str) -> OnLabel {
     let mut runners: Vec<(String, Option<bool>)> = Vec::new();
-    let mut unread = Vec::new();
+    let mut unreadable = Vec::new();
     // default: the first part of a split of the repository's full name always exists, the owner's.
     let organisation = listed.named.split('/').next().unwrap_or_default();
     let layers = [
@@ -6656,7 +6656,7 @@ fn online_with_label(listed: &Runners, machine: &str) -> OnLabel {
                     }
                 }
             }
-            Some(Err(why)) => unread.push(Unread {
+            Some(Err(why)) => unreadable.push(UnreadableLayer {
                 layer: RunnerLayer {
                     kind,
                     name: name.to_string(),
@@ -6668,7 +6668,7 @@ fn online_with_label(listed: &Runners, machine: &str) -> OnLabel {
     OnLabel {
         source: listed.named.clone(),
         runners,
-        unread,
+        unreadable,
     }
 }
 
@@ -6823,13 +6823,13 @@ mod deadline {
     // two of them are said alike, or one is given as a number. Microseconds alone; the one test of the three.
     #[test]
     fn a_deadline_that_cannot_be_given_says_which_of_three_ways_it_cannot() {
-        let unread = deadline_ms(
+        let unreadable = deadline_ms(
             Err("the time cannot be read: the clock is set before 1970".to_string()),
             Duration::from_secs(1),
         )
         .unwrap_err();
         assert_eq!(
-            unread,
+            unreadable,
             "the deadline of the run cannot be given: the time cannot be read: the clock is set before 1970"
         );
         let too_long = deadline_ms(at(NOW), Duration::from_secs(u64::MAX)).unwrap_err();
@@ -6936,8 +6936,11 @@ mod deadline {
                 ("passes", "{deadline_ms}"),
             ])
         );
-        let unread = plan.dispatch_inputs(|| Err("no clock".to_string()));
-        assert_eq!(unread.unwrap_err(), "the deadline of the run cannot be given: no clock");
+        let unreadable = plan.dispatch_inputs(|| Err("no clock".to_string()));
+        assert_eq!(
+            unreadable.unwrap_err(),
+            "the deadline of the run cannot be given: no clock"
+        );
         let unmapped = declared(&[("call", "{call}"), ("runner", "{runner}")]);
         let plan = plan_of(measured(&unmapped), "f00d");
         let made = plan.dispatch_inputs(no_time).unwrap();
@@ -7085,9 +7088,9 @@ mod budgets {
             run.cut = cut;
             assert_eq!(budgets_of(check, &[run]).unmatched, Vec::<String>::new(), "{cut:?}");
         }
-        let mut unread = whole();
-        unread.results = Err("no JUnit".to_string());
-        assert_eq!(budgets_of(check, &[unread]).unmatched, Vec::<String>::new());
+        let mut unreadable = whole();
+        unreadable.results = Err("no JUnit".to_string());
+        assert_eq!(budgets_of(check, &[unreadable]).unmatched, Vec::<String>::new());
         // A step that was read is judged whether or not the run came whole.
         let over = vec![step("cargo", "", (40_500, Some(35_000)))];
         let failed = ran(job(Outcome::Failed("failure".to_string())), over, vec![row("gone")]);

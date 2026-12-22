@@ -83,8 +83,9 @@ waited for, taken from the operating system as each step ends. The table at the 
 tool's own start, finding of the change and report; the rows add up to the total.
 
 The seconds file. With `--results` the tool writes `lint.seconds.csv`, which the engine reads to judge each step by the
-history of the same step: the header `command,step,unit,seconds`, then a row, with no unit, for each step that ran, and
-the tool's start and report, so that the rows add up to the total the table gives.
+history of the same step: the header `command,step,unit,seconds`, then a row for each step that ran and for the tool's
+start and report, the format's with the unit `whole` or `changed` for what it checked and the others with none, so
+that the rows add up to the total the table gives.
 
 The status file. With `--results` the tool also writes `lint.status.csv`, with the header `command,step,unit,status` and a
 row for each row of the seconds file, in its order: `failed` for a step that exited with other than 0, as one that found a
@@ -270,8 +271,10 @@ class Step:
     """One step of the lint: what it runs and on what, or why it does not run."""
 
     def __init__(self, name: str, *, argv=None, cwd=".", what="", skipped="", environ=None, before=None, call=None,
-                 said=None):
+                 said=None, unit=""):
         self.name, self.argv, self.cwd, self.what, self.skipped = name, argv, cwd, what, skipped
+        # What the seconds of the step are told apart by, beside its name, where the same step does work of unlike size.
+        self.unit = unit
         # What the step's programs printed, as the report shows it.
         self.said = said or (lambda text: text)
         # Where the step keeps what it last passed on, and what it is given now; set for the page's steps.
@@ -291,10 +294,10 @@ def plural(n: int, one: str) -> str:
 def plan_format(change, root: Path, members: dict) -> Step:
     whole = ["cargo", "fmt", "--all", "--check"]
     if change is None:
-        return Step("Format", argv=whole, what="every crate")
+        return Step("Format", argv=whole, what="every crate", unit="whole")
     touched = [p for p in change if Path(p).name in FORMAT_WHOLE_NAMES] + [p for p in change if p in FORMAT_WHOLE_ROOT]
     if touched:
-        return Step("Format", argv=whole, what=f"every crate, as {touched[0]} changed")
+        return Step("Format", argv=whole, what=f"every crate, as {touched[0]} changed", unit="whole")
     by_edition = {}
     for path in change:
         member = member_of(path, members)
@@ -306,10 +309,10 @@ def plan_format(change, root: Path, members: dict) -> Step:
     if len(by_edition) == 1:
         edition, paths = next(iter(by_edition.items()))
         argv = ["rustfmt", "--check", "--edition", edition, "--", *paths]
-        return Step("Format", argv=argv, what=plural(len(files), "file"), said=once_each)
+        return Step("Format", argv=argv, what=plural(len(files), "file"), said=once_each, unit="changed")
     # Files of crates of several editions: one run for each edition, one after another.
     runs = [["rustfmt", "--check", "--edition", e, "--", *paths] for e, paths in sorted(by_edition.items())]
-    return Step("Format", argv=runs, what=plural(len(files), "file"), said=once_each)
+    return Step("Format", argv=runs, what=plural(len(files), "file"), said=once_each, unit="changed")
 
 
 def once_each(text: str) -> str:
@@ -661,11 +664,15 @@ class Clock:
         # Which pieces, by their place in `pieces`, did not end well, and the place of the piece being timed.
         self.failed = set()
         self.at = 0
+        # The unit of each piece that has one, by its place in `pieces`.
+        self.units = {}
 
     @contextlib.contextmanager
-    def piece(self, name: str):
+    def piece(self, name: str, unit: str = ""):
         start = seconds()
         self.at = len(self.pieces)
+        if unit:
+            self.units[self.at] = unit
         try:
             yield
         finally:
@@ -682,19 +689,23 @@ class Clock:
         names = [name for name, _ in self.pieces] + ["the tool's start and report"]
         lines = [STATUS_HEADER]
         lines += [
-            f"lint,{csv_field(name)},,{'failed' if at in self.failed else 'ok'}" for at, name in enumerate(names)
+            f"lint,{csv_field(name)},{self.units.get(at, '')},{'failed' if at in self.failed else 'ok'}"
+            for at, name in enumerate(names)
         ]
         return "\n".join(lines) + "\n"
 
     def csv(self, total: float) -> str:
         """The seconds of each step as the file the engine reads holds them: the header `command,step,unit,seconds`
-        and a row, with no unit, for each step that ran and for the tool's start and report. The steps are timed one by one
-        and the whole once, so that the start and report, the whole less the steps, can come out a little under nothing:
-        it is written as nothing, since the engine's reader refuses a file with a number under nothing as a whole."""
+        and a row, with the step's unit where it has one, for each step that ran and for the tool's start and report.
+        The steps are timed one by one and the whole once, so that the start and report, the whole less the steps, can come
+        out a little under nothing: it is written as nothing, since the engine's reader refuses a file with a number under
+        nothing as a whole."""
         counted = sum(s for _, s in self.pieces)
         rows = self.pieces + [("the tool's start and report", total - counted)]
         lines = [SECONDS_HEADER]
-        lines += [f"lint,{csv_field(name)},,{max(0.0, s):.4f}" for name, s in rows]
+        lines += [
+            f"lint,{csv_field(name)},{self.units.get(at, '')},{max(0.0, s):.4f}" for at, (name, s) in enumerate(rows)
+        ]
         return "\n".join(lines) + "\n"
 
     def table(self, total: float) -> str:
@@ -816,7 +827,7 @@ def lint(root: Path, base, out, results: Path | None = None) -> int:
             if each.record and read_record(each.record) == each.inputs:
                 print(f"{each.name}: not run: {PAGE}/ is as it was when the step last passed.", file=out)
                 continue
-            with clock.piece(each.name.lower()):
+            with clock.piece(each.name.lower(), each.unit):
                 ok = run_step(each, root, out)
                 if not ok:
                     clock.stopped()

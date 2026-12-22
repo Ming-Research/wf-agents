@@ -92,6 +92,7 @@ fn a_failed_round_of_a_run_for_what_a_person_wrote_is_given_again_only_once_the_
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     };
     assert_eq!(w.on(failed), vec![]);
     let pause = decide::pause(&w.work.records).expect("the work is paused");

@@ -145,9 +145,12 @@ fn requested(root: ItemNumber, title: &str, flow: &str) -> NewItem {
     }
 }
 
-/// What the record of what happened of the work says, each entry in order.
+/// What the record of what happened of the work says, each entry in order, but the entries of items added: each test of
+/// the other kinds adds its items as it likes, and the entry of an add has a test of its own.
 fn told(h: &H, work: WorkNumber) -> Vec<String> {
-    entries(h, work, "happened")
+    let mut told = entries(h, work, "happened");
+    told.retain(|entry| !entry.contains(" was added by "));
+    told
 }
 
 /// The words of an entry, as the repository's file of the record (`flow/data/happened.toml`) gives them.
@@ -196,6 +199,28 @@ fn an_engine_merge_tells_the_projects_architect_once_and_no_other_project() {
     h.through(wa);
     assert_eq!(told(&h, ours), [ended(a, "a", "Merge")]);
     assert_eq!(told(&h, theirs), Vec::<String>::new());
+}
+
+// An item the owner or a session adds to the project is told the architect once, naming who added it; one the architect
+// added, or one of another project, is not told, and the engine starting again tells none of them again. Fails where an
+// add is not told, is told twice, or the architect is told of its own.
+#[test]
+fn an_item_another_adds_tells_the_architect_once_who_added_it() {
+    let mut h = harness(SLOTS);
+    let (top, ours, by) = architect(&mut h);
+    h.add_by(under(top, "its own", "plain"), &by);
+    let (a, _) = h.add(under(top, "a", "plain"));
+    let overseer = Actor::Session("overseer".to_string());
+    let (b, _) = h.add_by(under(top, "b", "plain"), &overseer);
+    h.add(root("two"));
+    let added = [
+        format!("{a} \"a\" was added by the owner."),
+        format!("{b} \"b\" was added by the session overseer."),
+    ];
+    assert_eq!(entries(&h, ours, "happened"), added);
+    h.restart();
+    h.outside("main", "Main is at 2.");
+    assert_eq!(entries(&h, ours, "happened"), added);
 }
 
 // The owner cancels an item of the project: the architect is told once who cancelled it and the first words of why.
@@ -2532,6 +2557,14 @@ fn a_stop_in_a_batchs_call_keeps_nothing(plan: Plan, ops: Vec<Op>) {
     let two = two_projects(&mut h);
     let acts = || vec![adding("b", two.top), cancelling(two.x.0)];
     let works = h.reader.works().expect("the works are read").len();
+    // The entries of the items added before the batch are written already.
+    let written_to = |h: &H| {
+        let theirs = h.reader.load(two.theirs).expect("the work loads");
+        (theirs.records.written.iter())
+            .filter(|w| w.block.as_str() == HAPPENED)
+            .count()
+    };
+    let written_before = written_to(&h);
     h.arm(plan);
     let now = h.now();
     let done = (h.dm()).act_batch(now, (two.ours, two.call), why, acts(), |batched| format!("{batched:?}"));
@@ -2546,11 +2579,7 @@ fn a_stop_in_a_batchs_call_keeps_nothing(plan: Plan, ops: Vec<Op>) {
     assert_eq!(heads.len(), works, "the add is kept");
     let ours = h.reader.load(two.ours).expect("the work loads");
     assert_eq!(ours.results.get(&two.call), None, "the call's result is kept");
-    let theirs = h.reader.load(two.theirs).expect("the work loads");
-    let written = (theirs.records.written.iter())
-        .filter(|w| w.block.as_str() == HAPPENED)
-        .count();
-    assert_eq!(written, 0, "the entry is kept");
+    assert_eq!(written_to(&h), written_before, "the entry is kept");
     h.restart();
     assert_eq!(told(&h, two.theirs), Vec::<String>::new(), "opened again");
     let batched = h.act_batch(two.ours, two.call, why, acts());
@@ -2598,6 +2627,7 @@ fn told_by(driver: &Driver, work: WorkNumber) -> Vec<String> {
                 .map(|c| c.to_string())
                 .expect("each version has its text")
         })
+        .filter(|entry| !entry.contains(" was added by "))
         .collect()
 }
 
@@ -2629,7 +2659,10 @@ fn what_the_opening_causes_and_an_observation_of_the_engine_are_told() {
         }))
     ));
     let mut wanted = before;
-    wanted.push(format!("{a} \"a\" is stuck: its records cannot be read as a work's."));
+    wanted.push(format!(
+        "{a} \"a\" is stuck: the work's records of run 1 lack the time of one of its rounds, so the run cannot be \
+         carried on."
+    ));
     assert_eq!(told_by(&driver, ours), wanted);
     assert_eq!(driver.note_unreadable(now, PROJECT), Ok(true));
     (driver.outside(now, PROJECT, "main", "Main is at 2.")).expect("the driver takes what the outside says");
@@ -2637,6 +2670,101 @@ fn what_the_opening_causes_and_an_observation_of_the_engine_are_told() {
     assert_eq!(told_by(&driver, ours), wanted);
     (driver.outside(now, PROJECT, "main", "Main is at 3.")).expect("the driver takes what the outside says");
     assert_eq!(told_by(&driver, ours), wanted, "told once");
+}
+
+// A work whose pause the store did not take is told stuck with why the save was refused. Expected from the store's own
+// refusal. Fails where the cause is left out, or another is said.
+#[test]
+fn a_work_held_because_the_store_did_not_take_its_save_is_told_stuck_with_the_refusal() {
+    let mut h = harness(SLOTS);
+    let (top, ours, _) = architect(&mut h);
+    let (a, wa) = h.add(under(top, "a", "plain"));
+    let before = told(&h, ours);
+    h.arm(Plan::Diverge { n: 1 });
+    let now = h.now();
+    h.dm()
+        .pause_unsaved(now, wa, &divergence(), "engine")
+        .expect("the driver goes on");
+    h.outside("main", "Main is at 2.");
+    let mut wanted = before;
+    wanted.push(format!("{a} \"a\" is stuck: {}.", divergence()));
+    assert_eq!(told(&h, ours), wanted);
+}
+
+// An item whose every dependency stopped is told the architect once, naming the item, each dependency and why it is
+// not going on, the reason of a hold among them: not while one of them goes on, and not again while they stand so.
+// Expectations from the rule that a deliberate hold, a missing dependency and a stop to handle are told apart.
+// Fails where it is told while a dependency goes on, is left out, or is told twice.
+#[test]
+fn an_item_whose_dependencies_all_stopped_is_told_once_with_why_each_did() {
+    let mut h = H::with_slots(vec![project_architect(true), short(), plain()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (waited, waited_work) = h.add(under(top, "waited", "plain"));
+    // The held item depends on the other, so it has begun no round and waits under its hold.
+    let (held, _) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("held", &[waited], "short")
+    });
+    assert!(h.change(held, store::ItemChange::Hold(Some("Not yet.".to_string()))).0);
+    let (item, work) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("waiting", &[held, waited], "short")
+    });
+    let waiting = |h: &H| -> Vec<String> {
+        let mut told = told(h, ours);
+        told.retain(|entry| entry.contains("none of which is going on"));
+        told
+    };
+    h.let_on(waited_work);
+    h.let_on(work);
+    assert_eq!(waiting(&h), Vec::<String>::new(), "one of them goes on");
+
+    super::outage::fails(&mut h, waited_work, decide::run::Failure::Other, None);
+    let said = waiting(&h);
+    let [entry] = said.as_slice() else {
+        panic!("told once, found {said:?}");
+    };
+    for part in [
+        format!("{item} \"waiting\""),
+        format!("{held} \"held\""),
+        format!("{waited} \"waited\" is paused"),
+        "Not yet.".to_string(),
+    ] {
+        assert!(entry.contains(&part), "{part} is not in: {entry}");
+    }
+    h.outside("main", "Main is at 2.");
+    assert_eq!(waiting(&h), said, "told once");
+}
+
+// A restart does not tell the architect again of an item whose dependencies had all stopped before it. Expected from
+// what stands at an opening being no news. Fails where it is told a second time.
+#[test]
+fn a_restart_does_not_tell_again_that_an_items_dependencies_all_stopped() {
+    let mut h = H::with_slots(vec![project_architect(true), short(), plain()], SLOTS);
+    let (top, ours) = start_architect(&mut h);
+    h.set_architect_answers(true);
+    h.hands_in(ours, &[]);
+    let (waited, waited_work) = h.add(under(top, "waited", "plain"));
+    let (_, work) = h.add(NewItem {
+        under: vec![top],
+        ..new_item("waiting", &[waited], "short")
+    });
+    h.let_on(waited_work);
+    h.let_on(work);
+    super::outage::fails(&mut h, waited_work, decide::run::Failure::Other, None);
+    let before = told(&h, ours);
+    assert!(
+        before.iter().any(|entry| entry.contains("none of which is going on")),
+        "{before:?}"
+    );
+    h.restart();
+    h.outside("main", "Main is at 2.");
+    let after: Vec<String> = (told(&h, ours).into_iter())
+        .filter(|entry| entry.contains("none of which is going on"))
+        .collect();
+    assert_eq!(after.len(), 1, "told once: {after:?}");
 }
 
 /// What the engine read of a nightly workflow of the project: its run of this number failed on main, at this time.
@@ -3689,6 +3817,10 @@ fn the_items_on_hold_are_told_at_each_review_and_as_a_policy_is_put_in_force() {
         under: vec![a],
         ..new_item("b", &[], "plain")
     });
+    // The architect deals with the entries of the two adds first, so that the round that the holds run below is theirs.
+    h.tick(Time(h.clock + 10 * 60 * 1000), None);
+    assert_eq!(h.round(ours).1, "K1", "the adds run the architect");
+    h.hands_in(ours, &[]);
     let reason = "Not before the release.";
     let before = told(&h, ours).len();
     h.change(a, store::ItemChange::Hold(Some(reason.to_string())));

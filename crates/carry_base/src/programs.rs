@@ -181,8 +181,9 @@ pub fn command_std(purpose: Purpose<'_>) -> std::process::Command {
 
 /// Git as a child for this purpose, in the directory, given these settings before these arguments. Every git command
 /// of the engine's is given, before its own, [`SAFE`], so that nothing the repository's configuration names is run by
-/// those settings; of the engine's environment only what is [`kept`], and `GIT_TERMINAL_PROMPT=0`, so that no `GIT_*`
-/// variable of the engine's reaches it and it asks nobody for a credential; and no input, unless its caller gives one.
+/// those settings; of the engine's environment only what is [`kept`], `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`, so that
+/// no `GIT_*` variable of the engine's reaches it, it asks nobody for a credential and it speaks English; and no input,
+/// unless its caller gives one.
 pub fn git(purpose: Git, dir: &Path, settings: &[String], args: &[&str]) -> std::process::Command {
     told(Purpose::Git { why: purpose }, Some(dir), args);
     let mut command = started(Purpose::Git { why: purpose });
@@ -215,6 +216,8 @@ fn started(purpose: Purpose<'_>) -> std::process::Command {
             .env_clear()
             .envs(kept().iter().cloned())
             .env("GIT_TERMINAL_PROMPT", "0")
+            // The engine reads what git says: in English, whatever the locale of the engine's environment.
+            .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null());
     }
     command

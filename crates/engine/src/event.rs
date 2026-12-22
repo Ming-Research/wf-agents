@@ -120,6 +120,8 @@ pub enum Event {
         failure: Failure,
         resets: Option<Time>,
         hindrance: Option<Hindrance>,
+        /// The time limit, in milliseconds, at which the engine stopped the round, where it did.
+        stopped_after_ms: Option<u64>,
         spent: Spent,
     },
     /// The halt has its result.

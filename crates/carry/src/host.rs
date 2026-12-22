@@ -119,6 +119,8 @@ pub struct Failed {
     /// and when it may be asked again where the host says: a call that asks for it is held, and asked again, instead of
     /// being answered with the failure, and a round of an act is waited out.
     pub hindrance: Option<Hindrance>,
+    /// The time limit at which the engine stopped what failed, where it did.
+    pub stopped_after: Option<std::time::Duration>,
 }
 
 impl Failed {
@@ -128,6 +130,7 @@ impl Failed {
             why: why.into(),
             kind: Some(Failure::Passing),
             hindrance: None,
+            stopped_after: None,
         }
     }
 
@@ -138,6 +141,7 @@ impl Failed {
             why: why.into(),
             kind: Some(Failure::Held),
             hindrance: Some(Hindrance { obstacle, retry }),
+            stopped_after: None,
         }
     }
 
@@ -148,6 +152,7 @@ impl Failed {
             why: why.into(),
             kind: Some(Failure::Other),
             hindrance: None,
+            stopped_after: None,
         }
     }
 
@@ -157,6 +162,7 @@ impl Failed {
             why: words(self.why),
             kind: self.kind,
             hindrance: self.hindrance,
+            stopped_after: self.stopped_after,
         }
     }
 }
@@ -167,6 +173,7 @@ impl From<String> for Failed {
             why,
             kind: None,
             hindrance: None,
+            stopped_after: None,
         }
     }
 }
@@ -684,6 +691,10 @@ pub trait Host: Send + Sync + 'static {
     /// has no pull requests, as the local repository.
     fn pull_at(&self, number: u64) -> Option<String>;
 
+    /// The update of the local main's checkout the last look at main left unfinished, where it did one; a host that
+    /// follows none does none.
+    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate>;
+
     /// The pull requests open on the host, whatever their branch; none where the host has no pull requests, as the
     /// local repository. An `Err` is why the host could not say, which says nothing of there being none.
     fn open_pulls(&self) -> impl Future<Output = Result<Option<Vec<OpenPull>>, String>> + Send;
@@ -996,6 +1007,10 @@ impl<H: Host> Host for Arc<H> {
 
     fn pull_at(&self, number: u64) -> Option<String> {
         (**self).pull_at(number)
+    }
+
+    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
+        (**self).unfinished_update()
     }
 
     async fn open_pulls(&self) -> Result<Option<Vec<OpenPull>>, String> {

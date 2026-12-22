@@ -744,6 +744,7 @@ fn a_usage_limit_met_by_a_work_that_ended_on_an_earlier_version_still_stands() {
         resets: Some(resets),
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     };
     h.on(a, failed);
     let (_, todos) = h.changes(vec![(item, Asked::Cancel)]).expect("the item is cancelled");

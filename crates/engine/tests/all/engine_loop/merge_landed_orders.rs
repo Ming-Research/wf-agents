@@ -42,6 +42,7 @@ fn failed(run: RunId, failure: decide::run::Failure) -> Event {
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     }
 }
 

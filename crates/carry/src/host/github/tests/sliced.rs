@@ -1048,8 +1048,8 @@ async fn a_deadline_that_cannot_be_given_fails_the_request_before_its_run_is_ask
             compare
                 .inputs
                 .insert("deadline_ms".to_string(), "{deadline_ms}".to_string());
-            let unread = Reads(Err("the clock is set before 1970".to_string()));
-            config.machines = Arc::new(Machines::new(Arc::new(unread)));
+            let unreadable = Reads(Err("the clock is set before 1970".to_string()));
+            config.machines = Arc::new(Machines::new(Arc::new(unreadable)));
         })
         .sharing();
     hub.committed().await;

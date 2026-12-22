@@ -30,14 +30,15 @@
 //! the driver opens, stands for what stood before, the work leaves what each call works the sets out of, and is kept
 //! apart with what the architect was told of it ([`ToldEnd`]): the sets then hold only ends not yet told, so that a
 //! project whose works never end for good is not read whole at every call (principle
-//! what-grows-is-read-in-bounded-parts). Whether an item ended, which an item of another project cancelled is read by,
-//! is read of both. A work kept apart comes back at the next call where
-//! what the sets read of it changed: its end, as one reopened; or, its end the same, its key of main, as a reading of
-//! the checks taken after a cancel, or how many of its rounds ended, as a round under way at a cancel that ended
-//! after it, whose crossing of its lines is told as any round's is. What was told of it before, its end among it, is
-//! put into the set it is compared with, so that none of it is told again, and a work that ended as it did is kept
-//! apart again as the call ends. One whose records changed in nothing the sets read, as by words in its talk or by
-//! letting go of what it held, stays apart, and costs no working out.
+//! what-grows-is-read-in-bounded-parts). So too an item added is in the sets of the call that added it alone, and what
+//! waits for items none of which is going on is read from the works not ended and what they depend on. Whether an item
+//! ended, which an item of another project cancelled is read by, is read of both. A work kept apart comes back at the
+//! next call where what the sets read of it changed: its end, as one reopened; or, its end the same, its key of main,
+//! as a reading of the checks taken after a cancel, or how many of its rounds ended, as a round under way at a cancel
+//! that ended after it, whose crossing of its lines is told as any round's is. What was told of it before, its end
+//! among it, is put into the set it is compared with, so that none of it is told again, and a work that ended as it did
+//! is kept apart again as the call ends. One whose records changed in nothing the sets read, as by words in its talk or
+//! by letting go of what it held, stays apart, and costs no working out.
 //!
 //! As the driver opens, the sets are worked out of the works as the store kept them, before the opening's own steps,
 //! and what the opening causes is then told, in one scope of the store with the opening ([`Driver::open`]): a work it
@@ -82,11 +83,13 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 
 /// The texts the engine fills for an entry of [`HAPPENED`], which its block gives in its `writes`: one for each kind of
 /// thing that happened, and the words they are made of. In each, `{item}` is an item by its number and title.
+/// - `added`: the item was added, by `{who}`, who is not the project's architect.
 /// - `main_red`: main of the project went red, `{failing}` the tests, checks and full workflows that are red on its head,
 ///   each as `red_failed` says one that failed (`{name}`), and as `red_over_limit` says a test that passed and took
 ///   longer than the project's limit for one test (`{name}`, `{limit}` and `{millis}` what it took, in milliseconds),
-///   or `red_over_a_limit` where the engine read no limit; `main_green`: no test, check or full workflow of its checks
-///   fails on its head any more.
+///   or `red_over_a_limit` where the engine read no limit, each followed, where a run of CI found it, as `red_in_run`
+///   says (`{failed}` what is said of it, `{run}` the run by its address or number); `main_green`: no test, check or
+///   full workflow of its checks fails on its head any more.
 /// - `nightly_failed`: the nightly workflow `{workflow}` failed on main, in the run `{run}`; `nightly_not_run`: it has
 ///   not run as it usually does, saying `{why}`; `nightly_unreadable`: GitHub refused to give its runs, saying `{why}`.
 /// - `ended`: the item's work ended as the cell `{cell}` that ends it finished.
@@ -94,12 +97,18 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 /// - `cancelled`: the item was cancelled by `{who}`.
 /// - `held`: the engine paused the item's work, saying `{why}`.
 /// - `at_limit`: the item's work waits at the limit of the cell `{cell}`, which the owner lets it go on past.
-/// - `stuck`: no cell of the item's work will write what it waits for; `at_fault`: its records cannot be a work's.
+/// - `waits_stopped`: the item's work waits for items none of which is going on: `{others}` each of them as one of
+///   `stopped_paused`, `stopped_on_hold`, `stopped_owner`, `stopped_stalled`, `stopped_items` and `stopped_fault`
+///   says why `{other}` is not going on, `stopped_held` adding the reason of a hold to another of them, and
+///   `stopped_between` between two.
+/// - `stuck`: no cell of the item's work will write what it waits for; `at_fault`: the engine cannot go on with it, for
+///   the cause `{why}`.
 /// - `asked`: the cell `{cell}` of the item's work asked the owner the question `{question}`, at version `{version}`;
 ///   `split`: the same, of the question in which the cell asks how its work is to be split.
 /// - `observed`: the cell `{cell}` of the item's work reported an observation, whose first words are `{words}`.
 /// - `engine_observed`: the engine added the observation `{observation}` of the project, saying `{said}`.
-/// - `past_lines`: a round of the cell `{cell}` of the item's work went past the line drawn from past rounds, in
+/// - `past_lines`: the round `{number}` of the run `{run}` of the cell `{cell}` of the item's work went past the line
+///   drawn from past rounds, in
 ///   `{what}`: `past_cost`, `past_time` or `past_both`.
 /// - `cancelled_elsewhere`: the item `{other}` of the project `{project}`, which the item depends on, was cancelled by
 ///   `{who}`.
@@ -110,12 +119,14 @@ use crate::{Driver, Failed, Fault, Held, MAIN, Source, Standing, Todo, attention
 ///   words of the reason they gave, after the sentence, where they gave one; `between`, between two items or names.
 /// - `not_found`: what stands in place of a part of an entry the records do not give, the entry being written all the
 ///   same.
-pub const HAPPENED_WORDS: [&str; 35] = [
+pub const HAPPENED_WORDS: [&str; 46] = [
+    "added",
     "completed",
     "main_red",
     "red_failed",
     "red_over_limit",
     "red_over_a_limit",
+    "red_in_run",
     "main_green",
     "nightly_failed",
     "nightly_not_run",
@@ -127,6 +138,15 @@ pub const HAPPENED_WORDS: [&str; 35] = [
     "at_limit",
     "stuck",
     "at_fault",
+    "waits_stopped",
+    "stopped_paused",
+    "stopped_on_hold",
+    "stopped_owner",
+    "stopped_stalled",
+    "stopped_items",
+    "stopped_fault",
+    "stopped_held",
+    "stopped_between",
     "asked",
     "split",
     "observed",
@@ -158,6 +178,14 @@ const ADOPT: &str = "adopt";
 /// An hour, in the milliseconds of the driver's clock.
 const HOUR: u64 = 3_600_000;
 
+/// An item a work waits for that is not going on: why, and the reason it is on hold, where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blocker {
+    pub item: ItemNumber,
+    pub why: attention::Stuck,
+    pub hold: Option<String>,
+}
+
 /// What the architect of a project watches of the project's works and its main, as they stand.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Watched {
@@ -170,6 +198,8 @@ pub struct Watched {
     /// Each nightly workflow of the project's declaration that has not run on main as it usually does, or whose runs
     /// GitHub refused to give for a cause no wait mends, by its name, with since when its latest reading says so.
     pub nightly_unknown: BTreeSet<(String, Time)>,
+    /// Each item of the project added since the sets were last worked out, by someone other than its architect.
+    pub added: BTreeSet<ItemNumber>,
     /// How each item of the project whose work ended ended, of the works the set is worked out of: an end a set held is
     /// told, and its work is kept apart from then on, but in a call it comes back in ([`ToldEnd`]).
     pub ended: BTreeMap<ItemNumber, End>,
@@ -182,8 +212,11 @@ pub struct Watched {
     /// The waits that stood, by item and occurrence. An occurrence is normally told once, even if it stands again
     /// after a run. An active question reservation removes its key so ending it can hand the same wait on again.
     stood: BTreeSet<(ItemNumber, WaitKey)>,
-    /// Each item whose work is stuck, and whether it is so because its records cannot be a work's.
-    pub stuck: BTreeMap<ItemNumber, bool>,
+    /// Each item whose work is stuck: why the engine cannot go on with it, or none where no cell of it will write what
+    /// it waits for.
+    pub stuck: BTreeMap<ItemNumber, Option<String>>,
+    /// Each item whose work waits for items none of which is going on, with why each is not.
+    pub blocked: BTreeMap<ItemNumber, Vec<Blocker>>,
     /// Each question to the owner that stands unanswered.
     pub questions: BTreeSet<Question>,
     /// How many observations the runs of each item's work kept from their returns, where they kept any, of the works
@@ -314,14 +347,18 @@ pub enum Happened {
     NightlyFailed { workflow: String },
     /// The nightly workflow has not run on main as it usually does, or GitHub refused to give its runs.
     NightlyUnknown { workflow: String },
+    /// The item was added by someone other than the project's architect.
+    Added { item: ItemNumber },
     /// The item's work ended, so.
     Ended { item: ItemNumber, end: End },
     /// The engine paused the item's work, saying why.
     Held { item: ItemNumber },
     /// The item's work waits at the limit of this cell, which the owner lets it go on past.
     AtLimit { item: ItemNumber, cell: String },
-    /// The item's work is stuck; `fault`, because its records cannot be a work's.
-    Stuck { item: ItemNumber, fault: bool },
+    /// The item's work is stuck; `why` where the engine cannot go on with it.
+    Stuck { item: ItemNumber, why: Option<String> },
+    /// The item's work waits for these items, none of which is going on.
+    Blocked { item: ItemNumber, on: Vec<Blocker> },
     /// A question to the owner was asked, or asked anew.
     Asked(Question),
     /// The item's work's runs kept the observation that is `nth` among those they kept, counting from one.
@@ -344,14 +381,14 @@ pub enum Happened {
 }
 
 /// What happened in a project between two sets of what its architect watches, in the order an entry of each is written:
-/// main and its nightly workflows, then what ended, then what waits, then what was asked and observed, then the rounds
-/// past their lines. A thing is new where `now` holds it and `before` does not: main red, or no longer red where
-/// `before` had it red, the one thing told as it goes; a nightly workflow failed or not run since a time `before` did
-/// not hold; an item ended, or ended otherwise than before; a pause of the engine, a work waiting at a limit, a work
-/// stuck, a question at a version, an observation of the engine's, a round past its lines and an item of another
-/// project cancelled that `before` did not hold; each observation past those `before` counted; and, where an item is on
-/// hold, a review of the holds `before` was not in. What else `before` holds and `now` does not, such as a question
-/// answered or an item reopened, is no entry.
+/// main and its nightly workflows, then what was added, then what ended, then what waits, then what was asked and
+/// observed, then the rounds past their lines. A thing is new where `now` holds it and `before` does not: main red, or
+/// no longer red where `before` had it red, the one thing told as it goes; a nightly workflow failed or not run since a
+/// time `before` did not hold; an item added; an item ended, or ended otherwise than before; a pause of the engine, a
+/// work waiting at a limit, a work stuck, a question at a version, an observation of the engine's, a round past its
+/// lines and an item of another project cancelled that `before` did not hold; each observation past those `before`
+/// counted; and, where an item is on hold, a review of the holds `before` was not in. What else `before` holds and
+/// `now` does not, such as a question answered or an item reopened, is no entry.
 pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
     let mut found = Vec::new();
     match (before.main_red, now.main_red) {
@@ -368,6 +405,9 @@ pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
         found.push(Happened::NightlyUnknown {
             workflow: workflow.clone(),
         });
+    }
+    for item in now.added.difference(&before.added) {
+        found.push(Happened::Added { item: *item });
     }
     for (item, end) in &now.ended {
         if before.ended.get(item) != Some(end) {
@@ -389,11 +429,19 @@ pub fn happened(before: &Watched, now: &Watched) -> Vec<Happened> {
             cell: cell.clone(),
         });
     }
-    for (item, fault) in &now.stuck {
-        if before.stuck.get(item) != Some(fault) {
+    for (item, why) in &now.stuck {
+        if before.stuck.get(item) != Some(why) {
             found.push(Happened::Stuck {
                 item: *item,
-                fault: *fault,
+                why: why.clone(),
+            });
+        }
+    }
+    for (item, on) in &now.blocked {
+        if before.blocked.get(item) != Some(on) {
+            found.push(Happened::Blocked {
+                item: *item,
+                on: on.clone(),
             });
         }
     }
@@ -472,8 +520,8 @@ pub(crate) struct OfWork {
     /// The waits of the work that stood, by occurrence. An active question reservation removes its key so the wait
     /// can be handed on again when the reservation ends.
     stood: BTreeSet<WaitKey>,
-    /// Whether the work is stuck, and whether it is so because its records cannot be a work's.
-    stuck: Option<bool>,
+    /// Whether the work is stuck, and why the engine cannot go on with it where it cannot.
+    stuck: Option<Option<String>>,
     /// Each question of the work that stands unanswered: its name, the place of its latest version, and whether it is
     /// the question in which its cell asks how its work is to be split.
     questions: Vec<(String, Seq, bool)>,
@@ -501,11 +549,15 @@ impl OfWork {
         };
         let pause = (decide::pause(records).filter(|pause| pause.batch.is_none())).map(|pause| (pause.by, pause.at));
         let stuck = match held.standing {
-            Standing::AtFault(_) => Some(true),
+            Standing::AtFault(_) => Some(Some(crate::refused::fault_words(
+                &held.flow.waits,
+                held.fault_hold(),
+                || held.kept().decision(),
+            ))),
             Standing::Ended(_) => None,
             // Stalled as the planner's lines read it: a stalled work that its own pause holds is its pauser's to let
             // on, and one that waits on the owner is the owner's.
-            Standing::Going if held.stalled => attention::still(&held.kept()).then_some(false),
+            Standing::Going if held.stalled => attention::still(&held.kept()).then_some(None),
             Standing::Going => None,
         };
         let questions = match end {
@@ -601,6 +653,8 @@ pub(crate) struct Beside {
     /// Each observation the engine added since the driver opened: the project it is of, its number, and its title or,
     /// where it has none, its first words.
     observed: Vec<(String, u64, String)>,
+    /// The items added since the sets were last worked out, which the next working out takes.
+    added: Vec<ItemNumber>,
     /// Each work whose end a set held, which is told, by its number, kept apart from the works the sets are worked out
     /// of ([`ToldEnd`]).
     told_ended: BTreeMap<WorkNumber, ToldEnd>,
@@ -1352,6 +1406,11 @@ impl Driver {
             .any(|installed| keeps_what_happened(&installed.flow) || watches_owner_waits(&installed.outline))
     }
 
+    /// Takes an item just added, which the architect of its project is told of as the sets are next worked out.
+    pub(crate) fn item_added(&mut self, item: ItemNumber) {
+        self.beside_watched.added.push(item);
+    }
+
     /// Takes an observation the engine added, of this number, which the architect of its project is told of at the
     /// next call of the driver that keeps something ([`Watched::engine_observed`]).
     pub(crate) fn engine_observed(&mut self, new: &NewObservation, number: u64) {
@@ -1539,6 +1598,8 @@ impl Driver {
     fn sets_of(&mut self, watching: &Watching, now: Time) -> BTreeMap<String, Watched> {
         let of_works = std::mem::take(&mut self.of_works);
         let mut sets = BTreeMap::new();
+        let blocked = self.blocked(of_works.keys().copied());
+        let added = std::mem::take(&mut self.beside_watched.added);
         for (project, works) in watching {
             let (mut set, keys) = self.watched_of(project, works, &of_works);
             set.main_red = self.red_watched(project, keys);
@@ -1547,12 +1608,26 @@ impl Driver {
                 .filter(|(of, ..)| of == project)
                 .map(|(_, number, _)| *number)
                 .collect();
+            set.added = (added.iter())
+                .filter_map(|item| self.held_of(*item))
+                .filter(|held| held.item.project.as_deref() == Some(project.as_str()))
+                .filter(|held| !matches!(adder(held), Some(Actor::Architect { project: by, .. }) if by == project))
+                .map(|held| held.item.number)
+                .collect();
             set.on_hold = (self.works.values()).any(|held| {
                 held.item.project.as_deref() == Some(project.as_str())
                     && held.item.hold.is_some()
                     && !matches!(held.standing, Standing::Ended(_))
             });
             set.review = self.review(works, now);
+            set.blocked = (blocked.iter())
+                .filter(|(number, _)| !works.contains(number))
+                .filter_map(|(number, on)| {
+                    let held = self.works.get(number)?;
+                    let ours = held.item.project.as_deref() == Some(project.as_str());
+                    ours.then(|| (held.item.number, on.clone()))
+                })
+                .collect();
             sets.insert(project.clone(), set);
         }
         for (number, waits) in &self.beside_watched.ended_waits {
@@ -1565,6 +1640,33 @@ impl Driver {
         }
         self.of_works = of_works;
         sets
+    }
+
+    /// The works among `live` that wait for items none of which is going on, each with why each of those is not.
+    fn blocked(&self, live: impl Iterator<Item = WorkNumber>) -> BTreeMap<WorkNumber, Vec<Blocker>> {
+        let standings = self.standings();
+        (self.not_going_on(live).into_iter())
+            .map(|(number, on)| {
+                let on = (on.into_iter())
+                    .map(|on| Blocker {
+                        item: on.item,
+                        why: self.why_to_the_architect(on.item, on.why),
+                        hold: standings.hold_of(on.item).map(|hold| hold.reason),
+                    })
+                    .collect();
+                (number, on)
+            })
+            .collect()
+    }
+
+    /// Why the item is not going on, as the architect is told it. The planner reads the engine's pause of a work as a
+    /// wait for a person, as anyone may answer it; the architect is to know it for a pause, which it may follow up.
+    fn why_to_the_architect(&self, item: ItemNumber, why: attention::Stuck) -> attention::Stuck {
+        let paused = || (self.held_of(item)).is_some_and(|held| decide::paused(&held.work.records));
+        match why {
+            attention::Stuck::ForAPerson if paused() => attention::Stuck::Paused,
+            why => why,
+        }
     }
 
     /// What the architect of the project watches of its works, these being its works, from what is kept of each work,
@@ -1609,8 +1711,8 @@ impl Driver {
             if let Some((cell, let_go)) = &one.limited {
                 watched.at_limit.insert((one.item, cell.clone(), *let_go));
             }
-            if let Some(fault) = one.stuck {
-                watched.stuck.insert(one.item, fault);
+            if let Some(why) = &one.stuck {
+                watched.stuck.insert(one.item, why.clone());
             }
             watched
                 .questions
@@ -1760,6 +1862,17 @@ impl Driver {
         let text = match happened {
             Happened::MainRed => {
                 let red = project.and_then(|project| self.red_of_checks(project));
+                // What failed, with the run of CI that found it so where one did.
+                let in_run = |said: String, failing: crate::red_main::Failing| match red
+                    .as_ref()
+                    .and_then(|red| red.runs.get(&failing))
+                {
+                    Some(run) => {
+                        let run = self.run_said(project, &run.to_string());
+                        fill(words("red_in_run"), &[("failed", &said), ("run", &run)])
+                    }
+                    None => said,
+                };
                 let failed = |name: &str| fill(words("red_failed"), &[("name", name)]);
                 let test_said = |test: &crate::red_main::RedTest| match &test.over_limit {
                     None => failed(&test.name),
@@ -1776,11 +1889,19 @@ impl Driver {
                 };
                 let names: Vec<String> = (red.iter())
                     .flat_map(|red| {
-                        let tests = red.tests.iter().map(test_said);
-                        let checks = red.checks.iter().map(|check| failed(&check.name));
-                        tests
-                            .chain(checks)
-                            .chain(red.workflows.iter().map(|workflow| failed(&workflow.name)))
+                        let tests = red.tests.iter().map(|test| {
+                            let (unit, name) = (test.unit.clone(), test.name.clone());
+                            in_run(test_said(test), crate::red_main::Failing::Test { unit, name })
+                        });
+                        let checks = red.checks.iter().map(|check| {
+                            let name = check.name.clone();
+                            in_run(failed(&check.name), crate::red_main::Failing::Check { name })
+                        });
+                        let workflows = red.workflows.iter().map(|workflow| {
+                            let name = workflow.name.clone();
+                            in_run(failed(&workflow.name), crate::red_main::Failing::Workflow { name })
+                        });
+                        tests.chain(checks).chain(workflows)
                     })
                     .collect();
                 let failing = (!names.is_empty()).then(|| first_words(&names.join(words("between"))));
@@ -1806,6 +1927,10 @@ impl Driver {
                 };
                 fill(words(key), &[("workflow", workflow), ("why", &or_not_found(why))])
             }
+            Happened::Added { item } => {
+                let who = who_words(self.held_of(*item).and_then(adder), writes);
+                fill(words("added"), &[("item", &self.named(*item)), ("who", &who)])
+            }
             Happened::Ended { item, end } => self.ended_words(*item, *end, writes),
             Happened::Held { item } => {
                 let why = (self.held_of(*item))
@@ -1820,9 +1945,19 @@ impl Driver {
             Happened::AtLimit { item, cell } => {
                 fill(words("at_limit"), &[("item", &self.named(*item)), ("cell", cell)])
             }
-            Happened::Stuck { item, fault } => {
-                let key = if *fault { "at_fault" } else { "stuck" };
-                fill(words(key), &[("item", &self.named(*item))])
+            Happened::Stuck { item, why: None } => fill(words("stuck"), &[("item", &self.named(*item))]),
+            Happened::Stuck { item, why: Some(why) } => {
+                fill(words("at_fault"), &[("item", &self.named(*item)), ("why", why)])
+            }
+            Happened::Blocked { item, on } => {
+                let others: Vec<String> = on.iter().map(|on| self.blocker_words(on, writes)).collect();
+                fill(
+                    words("waits_stopped"),
+                    &[
+                        ("item", &self.named(*item)),
+                        ("others", &others.join(words("stopped_between"))),
+                    ],
+                )
             }
             Happened::Asked(question) => {
                 let asked = (self.held_of(question.item)).and_then(|asking| {
@@ -1893,7 +2028,11 @@ impl Driver {
                 )
             }
             Happened::PastLines {
-                item, run, cost, time, ..
+                item,
+                run,
+                number,
+                cost,
+                time,
             } => {
                 let cell = (self.held_of(*item)).and_then(|of| {
                     let started = (of.work.records.started.iter()).find(|started| started.run == *run)?;
@@ -1908,6 +2047,8 @@ impl Driver {
                     ("item", self.named(*item)),
                     ("cell", or_not_found(cell)),
                     ("what", what.to_string()),
+                    ("run", run.0.to_string()),
+                    ("number", number.to_string()),
                 ];
                 fill(
                     words("past_lines"),
@@ -1938,6 +2079,33 @@ impl Driver {
             Happened::Holds => self.holds_words(project, writes),
         };
         Some((block.clone(), text))
+    }
+
+    /// Why an item a work waits for is not going on, as an entry says it.
+    fn blocker_words(&self, on: &Blocker, writes: &flow::Texts) -> String {
+        use attention::Stuck;
+        let words = |key: &str| writes.must(key);
+        let other = self.named(on.item);
+        let reason = on.hold.as_deref().map(first_words);
+        let key = match on.why {
+            Stuck::Paused => "stopped_paused",
+            Stuck::OnHold => "stopped_on_hold",
+            Stuck::ForAPerson => "stopped_owner",
+            Stuck::Stalled => "stopped_stalled",
+            Stuck::ItemsNotGoingOn => "stopped_items",
+            Stuck::Fault => "stopped_fault",
+        };
+        let standing = fill(
+            words(key),
+            // default: only the words of an item on hold name a reason, and one on hold has the one its hold was given.
+            &[("other", &other), ("reason", reason.as_deref().unwrap_or_default())],
+        );
+        match reason {
+            Some(reason) if on.why != Stuck::OnHold => {
+                fill(words("stopped_held"), &[("standing", &standing), ("reason", &reason)])
+            }
+            _ => standing,
+        }
     }
 
     /// The words of the entry that tells that the item's work ended, so.
@@ -2055,6 +2223,13 @@ impl Driver {
             None => item.to_string(),
         }
     }
+}
+
+/// Who added the item of this work: who the first moment of its records is kept as done by; none for one added before
+/// who did it was kept.
+fn adder(held: &Held) -> Option<&Actor> {
+    let first = held.work.moments.first()?;
+    held.work.acted.get(&first.from).map(|acted| &acted.by)
 }
 
 /// The words that name who did a thing, in the words the block of [`HAPPENED`] gives.

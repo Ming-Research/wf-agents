@@ -98,6 +98,7 @@ fn failed_in_passing(run: RunId) -> Event {
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     }
 }
 

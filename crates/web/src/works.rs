@@ -33,7 +33,7 @@ use decide::{
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
 use driver::history::{ByAPerson, Tally};
-use driver::{Along, Driver, FaultCause, FaultHold, Kept, Under, Until as UntilOf};
+use driver::{Along, Driver, FaultHold, Kept, Under, Until as UntilOf};
 use flow::Kind;
 use serde::{Deserialize, Serialize};
 use service::{Levels, Projects};
@@ -4537,13 +4537,9 @@ impl Now {
     }
 
     fn from_hold(kept: Kept<'_>, hold: &FaultHold) -> Now {
-        let words = match &hold.cause {
-            Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => kept.flow.waits.fault.decision_bound.clone(),
-            Some(FaultCause::Refused(refused)) => driver::refused_clause(&kept.flow.waits, refused),
-            Some(FaultCause::Unsaved(fault)) => service::store_fault_words(fault),
-            None => kept.flow.waits.fault.unknown.clone(),
-        };
-        Now::Fault { words }
+        Now::Fault {
+            words: driver::hold_words(&kept.flow.waits, hold),
+        }
     }
 
     /// What the work does now. Of what holds it back, its own pause is said first, then the stop of the engine, then the
@@ -6680,6 +6676,33 @@ pub(crate) fn viewed_at(driver: &Driver, number: WorkNumber, at_once: &driver::A
     (driver.view_at(number, at_once)).ok_or_else(|| Broken(format!("the driver shows {number} and has no view of it")))
 }
 
+/// What a stuck work does now, where it is at fault or stalled: what both views of the project's items say it by,
+/// whatever else its summary's state puts first, as a question waiting for the owner.
+pub(crate) fn stuck_now(driver: &Driver, every: &EveryWork<'_>, kept: Kept<'_>) -> Option<Now> {
+    let number = kept.head.number;
+    let now = match viewed_at(driver, number, every.at_once) {
+        Ok(view) => Now::from_decision(
+            kept,
+            &view.decision,
+            driver.held_at(number, every.at_once),
+            driver,
+            (every.at_once, &every.standings),
+            &every.outages,
+        ),
+        Err(broken) => Now::after_failed_read(driver, kept, broken),
+    };
+    matches!(now, Now::Fault { .. } | Now::Stalled { .. }).then_some(now)
+}
+
+/// Why the work is stuck, in the words its summary says it ([`stuck_now`]).
+pub(crate) fn stuck_reason(driver: &Driver, every: &EveryWork<'_>, kept: Kept<'_>) -> Option<String> {
+    match stuck_now(driver, every, kept)? {
+        Now::Fault { words } => Some(words),
+        Now::Stalled { why, .. } => Some(why),
+        _ => None,
+    }
+}
+
 /// The link of the CI run a round or a call runs as, where what carries it out says it does, and the runner the run, or
 /// the jobs of it, wait for where it says they wait for one.
 fn runs_at(said: Option<&Along>) -> (Option<String>, Option<String>) {
@@ -7500,6 +7523,7 @@ pub(crate) mod tests {
     use flow::{Has, Source, compile};
 
     use super::*;
+    use driver::FaultCause;
 
     /// What the driver keeps of a work on no version kept as its records grow, caught up with them as they stand.
     fn tally_of_work(work: &Work) -> Tally {
@@ -7581,6 +7605,7 @@ pub(crate) mod tests {
             resets: None,
             hindrance: None,
             spent: took(1_000 + n),
+            stopped_after_ms: None,
         };
         let wrote = Event::Wrote {
             block: "request".into(),
@@ -8672,12 +8697,14 @@ pub(crate) mod tests {
             at: Seq(8),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         r.push_returned(decide::Returned {
             run: RunId(2),
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         r.push_questions(asked("how", "design", 1, 10));
         r.push_questions(asked("which", "write", 2, 11));
@@ -8766,6 +8793,7 @@ pub(crate) mod tests {
                     at: next(),
                     ended: decide::Ending::CameBack,
                     calls_line: None,
+                    failed: None,
                 });
                 let version = next();
                 work.records.push_questions(Questioned {
@@ -8865,6 +8893,7 @@ pub(crate) mod tests {
             at: Seq(3),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         r.push_questions(Questioned {
             name: "how".to_string(),
@@ -9162,6 +9191,7 @@ pub(crate) mod tests {
                 at,
                 calls_line: None,
                 ended: decide::Ending::CameBack,
+                failed: None,
             });
             self.work.spent.insert((run, 1), work::Spent::NOTHING);
         }
@@ -10513,6 +10543,7 @@ pub(crate) mod tests {
                 at: Seq(begun + 1),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
         }
         // The first round ran from 0 to 1 s, the second from 2 s to 3 s, and nothing ran between.
@@ -10582,6 +10613,7 @@ pub(crate) mod tests {
                 at: Seq(begun + 1),
                 calls_line: None,
                 ended: decide::Ending::CameBack,
+                failed: None,
             });
         }
         work.moments = [0, 2500, 2000, 3000]
@@ -10657,6 +10689,7 @@ pub(crate) mod tests {
                 at: Seq(returned),
                 calls_line: None,
                 ended: decide::Ending::CameBack,
+                failed: None,
             });
         }
         assert!(!work.records.orderly());
@@ -10734,6 +10767,7 @@ pub(crate) mod tests {
                 at: Seq(begun + 1),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             work.ran.push(Ran {
                 at: Seq(begun),
@@ -10869,6 +10903,7 @@ pub(crate) mod tests {
             resets: None,
             hindrance: None,
             spent: work::Spent::NOTHING,
+            stopped_after_ms: None,
         };
         let wrote = Event::Wrote {
             block: "request".into(),
@@ -11061,6 +11096,7 @@ pub(crate) mod tests {
             at: Seq(5),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         r.push_questions(Questioned {
             name: "which".to_string(),
@@ -11177,6 +11213,7 @@ pub(crate) mod tests {
             at: Seq(4),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         work.spent.insert((RunId(1), 1), work::Spent::NOTHING);
         for (run, number, given) in [
@@ -11454,6 +11491,7 @@ pub(crate) mod tests {
                 resets: None,
                 hindrance: None,
                 spent: work::Spent::NOTHING,
+                stopped_after_ms: None,
             };
             engine::handle(&flow, &mut work, Time(t).into(), failed).expect("the round fails");
             t += 400 + 90 * i;
@@ -11544,6 +11582,7 @@ pub(crate) mod tests {
             resets: None,
             hindrance: None,
             spent: work::Spent::NOTHING,
+            stopped_after_ms: None,
         };
         engine::handle(&flow, &mut work, Time(12_000).into(), failed).expect("the round fails");
         let span = |from: u64, until: u64, failure, account: Option<&str>| driver::OutsideSpan {
@@ -11720,6 +11759,7 @@ pub(crate) mod tests {
                 resets: None,
                 hindrance,
                 spent: work::Spent::NOTHING,
+                stopped_after_ms: None,
             };
             let at = Time(1_000 * (n as u64 + 1));
             let effects = engine::handle(&flow, &mut work, at.into(), failed).expect("the round fails");
@@ -11804,6 +11844,7 @@ pub(crate) mod tests {
             resets: None,
             hindrance: None,
             spent: work::Spent::NOTHING,
+            stopped_after_ms: None,
         };
         engine::handle(&flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
         let free = decide::Room::FREE;
@@ -13395,6 +13436,7 @@ pub(crate) mod tests {
                 at: decide::Seq(at + 3),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             for attempt in 1..=2 {
                 work.ran.push(work::Ran {

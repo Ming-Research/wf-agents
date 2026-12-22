@@ -1088,6 +1088,7 @@ fn the_better_way_cell_runs_until_it_has_handed_in_once() {
         resets: None,
         hindrance: None,
         spent: Spent::NOTHING,
+        stopped_after_ms: None,
     });
     assert_eq!(handed_in(&w), 0, "a round that failed hands in nothing");
     w.on(Event::Resumed);

@@ -503,6 +503,8 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "order_line",
             "order_slot",
             "order_runs",
+            "order_stuck",
+            "order_and_stuck",
             "order_waits",
             "order_held",
             "order_held_from",
@@ -606,6 +608,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "failing_line",
             "failing_line_with_id",
             "failed_on",
+            "failed_in_run",
             "over_limit_on",
             "over_a_limit_on",
             "came",
@@ -896,6 +899,11 @@ pub struct ObservedWords {
     /// Its text, with the same, `{measures}` the measurements that are not run on the machine until it is taken in, and
     /// `{failed}` each failed job as `fault_failure` says it, joined by `; `.
     pub fault_text: String,
+    /// The title of the one the engine adds where an update of a checkout of a project was left unfinished, with
+    /// `{project}` and `{checkout}` the checkout's directory.
+    pub left_update_title: String,
+    /// Its text, with the same and `{why}`, what the update said it left and what to look at before taking it away.
+    pub left_update_text: String,
     /// One failed job: `{work}` the work as `W<n>`, `{measure}`, `{commit}` the commit measured, and `{run}` GitHub's run.
     pub fault_failure: String,
     /// What the engine last heard of the machine's runners, where it listed them: `{busy}` of the `{online}` online ones
@@ -916,7 +924,8 @@ pub struct ObservedWords {
     /// What it says where it listed them and could not read every list: `{busy}` of the `{online}` online ones of those
     /// read were busy, `{ago}` before, each at least that many, and `{why}` the lists not read as `load_layer_repository`
     /// and `load_layer_organisation` say them.
-    pub load_runners_unread: String,
+    #[serde(rename = "load_runners_unread")]
+    pub load_runners_unreadable: String,
     /// What it says where it tried to list them and could count none: `{ago}` before, and `{why}` as above.
     pub load_runners_uncounted: String,
     /// A list of the repository's runners that could not be read: `{name}` the repository and `{why}` GitHub's words.
@@ -3500,7 +3509,8 @@ pub struct MeasurementWords {
     pub how_cancelled: String,
     pub how_over_limit: String,
     pub how_unended: String,
-    pub how_unread: String,
+    #[serde(rename = "how_unread")]
+    pub how_unreadable: String,
     /// The resolution a deciding metric's comparisons are judged by, as the declaration gives it: `{metric}`, `{part}`
     /// in parts in a hundred.
     pub resolution: String,

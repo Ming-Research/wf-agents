@@ -1226,6 +1226,7 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
         ("back", "back"),
         ("halts", "what"),
         ("pinged", "failed"),
+        ("reported_unfinished_updates", "checkout"),
     ] {
         for sql in [
             format!("SELECT {column} FROM {table}"),
@@ -1260,6 +1261,7 @@ fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one
         ("back", "back"),
         ("halts", "what"),
         ("pinged", "failed"),
+        ("reported_unfinished_updates", "checkout"),
     ] {
         let sql = format!("SELECT description FROM table_descriptions WHERE name = '{table}'");
         let found = rows(&ask(&querying, &sql));

@@ -35,7 +35,7 @@ A setting is kept once, where it is true: what holds for every project and machi
 Why: In wf-agents, one project's setting would put the project into the harness (Article 1); in the installation, it would be copied into each that runs the project and drift from its code; in a project, a merge would change the owner's machine and money.
 
 ### principle judged-by-own-history
-A health check, which reports or stops a round, a wait, a context or a cost as out of the ordinary, takes what is ordinary from the system's own history, never a fixed threshold. Neither a bound the owner sets nor a stop on repeats of one failure is a health check.
+A health check, which reports or stops a round, wait, context or cost as out of the ordinary, takes the ordinary from the system's history, never a fixed threshold; a rise too small to act on may go unsaid, by a size the owner sets. An owner's bound or a stop on repeats of one failure is none.
 Why: Agents writing health checks fixed a threshold for each thing, like the time without a reply. A fixed threshold cannot tell a fault from a case rightly large, and someone must keep setting it by hand. A slow growth looks fine at each look but adds up, and the owner cannot keep watching. (Article 3)
 
 ### principle agent-writing-is-data

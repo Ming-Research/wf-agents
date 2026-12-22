@@ -919,6 +919,7 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 workflows: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
+                runs: Vec::new(),
             },
             since: read,
         }]
@@ -962,6 +963,7 @@ fn a_red_main_is_a_line_once_for_each_time_it_came_to_be_and_a_pass_on_main_ends
                 workflows: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
+                runs: Vec::new(),
             },
             since: began,
         }]
@@ -1066,6 +1068,7 @@ fn a_work_that_depends_on_one_waiting_for_main_is_no_line() {
             workflows: Vec::new(),
             works: vec![wa],
             nightly: Vec::new(),
+            runs: Vec::new(),
         }],
         "no line says the work {wb:?} waits for items not going on, and it does not wait for main"
     );
@@ -1094,6 +1097,7 @@ fn a_red_main_is_the_projects_own() {
             workflows: Vec::new(),
             works: vec![w],
             nightly: Vec::new(),
+            runs: Vec::new(),
         }],
         "the other project's work has read nothing"
     );
@@ -1109,6 +1113,7 @@ fn a_red_main_is_the_projects_own() {
                 workflows: Vec::new(),
                 works: vec![w],
                 nightly: Vec::new(),
+                runs: Vec::new(),
             },
             Heed::MainRed {
                 project: "two".to_string(),
@@ -1117,6 +1122,7 @@ fn a_red_main_is_the_projects_own() {
                 workflows: Vec::new(),
                 works: vec![other],
                 nightly: Vec::new(),
+                runs: Vec::new(),
             },
         ]
     );
@@ -1141,6 +1147,7 @@ fn the_wait_every_work_shares_is_one_line_about_no_work_and_the_works_it_holds_g
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         },
     );
     let outage = h.d().outage().expect("the wait stands");

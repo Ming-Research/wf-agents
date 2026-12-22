@@ -355,16 +355,19 @@ recent_ended = "ended at {cell}, {title}"
 recent_cut = "(Lines left out: {count}; ask `{ask}`.)"
 recent_lost = "(Lines of {at} left out, as more happened at that moment than one view holds: {count}.)"
 # The project's order: `order_head` of `{project}`, `{count}` its items not ended but its root, or `order_none`; a line
-# `order_line` each, `{level}` its level and `{standing}` how it stands: `order_slot` or `order_runs` where it runs,
-# holding a slot or not, `{state}` what its work does now, as `now` words it; `order_waits` where it waits for items it
-# depends on; `order_held` where it is on hold itself, `order_held_from` where by the hold of `{from}`, `{reason}` the
-# hold's reason; `order_out` where it is outside the running scope. Then `red` where the project's main is red; `slots`,
-# `{slots}` the project's slots and `{free}` how many are free, or `slots_unknown`.
+# `order_line` each, `{level}` its level and `{standing}` how it stands: `order_stuck` where it would run and its work
+# is stuck, `order_slot` or `order_runs` where it runs, holding a slot or not, `{state}` what its work does now, as
+# `now` words it; `order_waits` where it waits for items it depends on; `order_held` where it is on hold itself,
+# `order_held_from` where by the hold of `{from}`, `{reason}` the hold's reason; `order_out` where it is outside the
+# running scope; each but the first of those with `order_and_stuck` where its work is stuck too. Then `red` where the
+# project's main is red; `slots`, `{slots}` the project's slots and `{free}` how many are free, or `slots_unknown`.
 order_head = "The items of {project} not ended, {count}, in the order free slots go to them:"
 order_none = "{project} has no item not ended but its root."
 order_line = "- {named}: level {level}; {standing}"
 order_slot = "holds a slot; {state}"
 order_runs = "runs, holding no slot; {state}"
+order_stuck = "{state}"
+order_and_stuck = "{standing}; {state}"
 order_waits = "waits for items it depends on"
 order_held = "on hold: {reason}"
 order_held_from = "on hold by the hold of {from}: {reason}"
@@ -497,6 +500,7 @@ failing_workflow = "workflow {name}"
 failing_line = "- {failing}, {came}. Failure ID unknown."
 failing_line_with_id = "- {failing}, {came}. Failure ID `{failure}`."
 failed_on = "failed on {head}"
+failed_in_run = "{came}, in the run {run}"
 over_limit_on = "took longer than the limit of {limit} ms on {head} ({millis} ms)"
 over_a_limit_on = "took longer than the project's limit for one test on {head} ({millis} ms)"
 came = "Where they came in:"

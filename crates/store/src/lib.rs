@@ -715,6 +715,15 @@ impl From<rusqlite::Error> for Fault {
     }
 }
 
+/// A move of a checkout to a new commit that the engine left unfinished: the checkout, the commit it was putting in, none
+/// where the record of the move cannot be read, and what was said of the stop and of what it left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnfinishedUpdate {
+    pub checkout: String,
+    pub commit: Option<String>,
+    pub why: String,
+}
+
 /// The store, as whatever drives the engine reaches it.
 pub trait Storage {
     /// Adds an item as it is to be added, at its level, of its project, depending on items which must all be in the
@@ -894,6 +903,15 @@ pub trait Storage {
     /// number.
     fn add_slow_step_observation(&mut self, new: &NewObservation, at: Time, said: &SlowStep) -> Result<u64, Fault>;
 
+    /// Adds an observation that says a move of a checkout was left unfinished, and keeps that it was said, in one
+    /// transaction, and gives its number; none, and nothing added, where one was said of this checkout and commit.
+    fn add_unfinished_update_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        unfinished: &UnfinishedUpdate,
+    ) -> Result<Option<u64>, Fault>;
+
     /// Every step the engine said became slower.
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault>;
 
@@ -935,7 +953,7 @@ pub trait Storage {
     /// Adds an observation that says lists of a machine's runners could not be read, and keeps which lists, in one
     /// transaction, and gives its number; none, and nothing added, where the latest observation kept for this machine is
     /// not handled yet, or is handled and every list in `layers` is among those it named.
-    fn add_unread_runners_observation(
+    fn add_unreadable_runners_observation(
         &mut self,
         new: &NewObservation,
         at: Time,
@@ -1830,6 +1848,15 @@ impl Storage for Store {
         self.write(|db| Observations::insert_saying(db, new, at, said))
     }
 
+    fn add_unfinished_update_observation(
+        &mut self,
+        new: &NewObservation,
+        at: Time,
+        unfinished: &UnfinishedUpdate,
+    ) -> Result<Option<u64>, Fault> {
+        self.write(|db| Observations::insert_unfinished(db, new, at, unfinished))
+    }
+
     fn slow_steps_said(&self) -> Result<std::collections::BTreeSet<SlowStep>, Fault> {
         Observations::said_slow(&self.db)
     }
@@ -1865,7 +1892,7 @@ impl Storage for Store {
         self.write(|db| Observations::insert_machine_fault(db, new, at, key, failed_at))
     }
 
-    fn add_unread_runners_observation(
+    fn add_unreadable_runners_observation(
         &mut self,
         new: &NewObservation,
         at: Time,

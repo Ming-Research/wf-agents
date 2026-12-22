@@ -564,6 +564,61 @@ fn the_order_past_its_bound_says_how_many_lines_are_left_out() {
     assert_eq!(given + left, 4 + 1, "{view}");
 }
 
+// A work the driver stopped for a fault stays in the project's order and in its parent's layer, shown as stuck with
+// why, and no longer as running. Fails where it is left out, or said to run.
+#[test]
+fn a_work_at_fault_is_shown_stuck_in_the_order_and_in_its_layer() {
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let (item, work) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[root], &[]);
+    // Another save adds a pull while the driver still holds the earlier records, so that the driver's pause of the work
+    // fails against the store and it stops the work.
+    let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut saved = store.load(work).unwrap();
+    let pulled = engine::Event::Pulled {
+        number: 42,
+        url: "https://example.test/pull/42".to_string(),
+    };
+    engine::handle(
+        driver.work(work).unwrap().flow,
+        &mut saved,
+        Time(START + S).into(),
+        pulled,
+    )
+    .unwrap();
+    store.save(work, &saved).unwrap();
+    let refused = store::Fault::Diverged {
+        table: "pulls",
+        entry: store::Entry::At(saved.pulls.last().unwrap().at),
+        how: store::Divergence::Missing,
+    };
+    driver.pause_unsaved(Time(START + S), work, &refused, "trial").unwrap();
+    assert!(driver.fault_hold(work).is_some(), "the driver stopped the work");
+
+    let looking = looking(|_| {});
+    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"order": 0}]"#);
+    let view = first_view(&result);
+    let line = view
+        .lines()
+        .find(|line| line.contains("Write the greeting"))
+        .expect("the work is in the order");
+    assert!(
+        line.contains("cannot go on") && !line.contains("runs, holding"),
+        "{view}"
+    );
+    let layer = web::plan::Layer::of(&driver, root.0, 1).expect("the root has a layer");
+    let standing = &layer
+        .items
+        .iter()
+        .find(|row| row.item == item.0)
+        .expect("the item")
+        .standing;
+    assert!(
+        matches!(standing, web::plan::LayerStanding::Stuck { .. }),
+        "{standing:?}"
+    );
+}
+
 // A search finds a text, whatever its case, in the titles of the project's items not ended, the blocks people write,
 // the reasons given, the talks and the project's observations waiting to be taken in, whether never taken in or
 // previously taken in by a cancelled item. Each match gives one line with the text around it. It searches
@@ -2417,4 +2472,98 @@ fn a_list_view_asked_with_what_it_does_not_take_is_refused_saying_why() {
         let view: Value = serde_json::from_str(input).unwrap();
         assert!(result.contains(&format!("## {view}\nNot given: {why}.")), "{result}");
     }
+}
+
+// A stalled work that also has a question waiting in its item's talk, which its summary's state says before the stall,
+// is shown as stuck in both views all the same. Fails where the order says it by its state, and the layer as stuck.
+#[test]
+fn a_stalled_work_that_also_waits_for_the_owner_is_shown_stuck_in_both_views() {
+    let (dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let (item, work) = add(&mut driver, ("Write the greeting", "trial", "Greet."), &[root], &[]);
+    crate::routes::open_work(&mut driver, Time(START + S), work);
+    // The review says no, and the build run again for its opinion changes nothing that matters, so nothing new runs the
+    // review, which alone writes what the merge requires: the work is stalled at the merge.
+    let mut built = false;
+    while let Some((run, cell)) = (driver.pending().into_iter()).find_map(|todo| match todo.effect {
+        engine::Effect::Round { run, cell, .. } if todo.work == work => Some((run, cell.to_string())),
+        _ => None,
+    }) {
+        let handed = |block: &str, matters: bool, value: Option<&str>| engine::Handed {
+            block: decide::BlockId(block.to_string()),
+            content: format!("The {block}."),
+            matters,
+            value: value.map(str::to_string),
+        };
+        let writes = match cell.as_str() {
+            "plan" => vec![handed("plan", true, None)],
+            "build" => vec![handed("code", !std::mem::replace(&mut built, true), None)],
+            "review" => vec![handed("opinions", true, None), handed("verdict", true, Some("no"))],
+            other => panic!("no round of {other} is expected"),
+        };
+        let on = opus();
+        happened(&mut driver, START + S, work, engine::Event::Ran { run, attempt: 1, on });
+        let came = engine::Came::hands_in(writes);
+        let spent = engine::Spent::NOTHING;
+        happened(
+            &mut driver,
+            START + S,
+            work,
+            engine::Event::Returned { run, came, spent },
+        );
+    }
+    drop(driver);
+
+    let mut store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut saved = store.load(work).unwrap();
+    let way = |does: &str| {
+        work::talk::ItemOption::from(work::Way {
+            does: does.to_string(),
+            follows: "It follows.".to_string(),
+        })
+    };
+    let question = work::talk::ItemQuestion {
+        version: 1,
+        ask: "Which case?".to_string(),
+        options: vec![way("One"), way("Both")],
+        recommends: 1,
+        why: "Still open.".to_string(),
+        pause: None,
+    };
+    let at = saved.tick();
+    let n = work::talk::latest(&saved) + 1;
+    work::talk::keep_message(
+        &mut saved,
+        work::talk::Talked {
+            at,
+            n,
+            who: work::talk::Who::Architect,
+            to: work::talk::Who::Owner,
+            after: 0,
+            text: String::new(),
+            question: Some(question),
+        },
+    );
+    store.save(work, &saved).unwrap();
+    // A start of the engine closes the running scope, which the owner opens.
+    let mut driver = crate::routes::look::driver_over(store);
+    crate::routes::open_work(&mut driver, Time(START + 2 * S), work);
+
+    let looking = looking(|_| {});
+    let waiting = look(&driver, &looking, START + HOUR, "trial", r#"[{"owner": 0}]"#);
+    assert!(waiting.contains("Which case?"), "{waiting}");
+    let result = look(&driver, &looking, START + HOUR, "trial", r#"[{"order": 0}]"#);
+    let view = first_view(&result);
+    let line = view
+        .lines()
+        .find(|line| line.contains("Write the greeting"))
+        .expect("the work is in the order");
+    assert!(line.contains("level 2; stalled at"), "{view}");
+    let layer = web::plan::Layer::of(&driver, root.0, 1).expect("the root has a layer");
+    let row = layer.items.iter().find(|row| row.item == item.0).expect("the item");
+    assert!(
+        matches!(row.standing, web::plan::LayerStanding::Stuck { .. }),
+        "{:?}",
+        row.standing
+    );
 }

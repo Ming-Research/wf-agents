@@ -111,6 +111,7 @@ async fn fork_posts_and_continuations_page_the_same_range_and_only_posts_can_for
                 at: Seq(at - 2),
                 ended: decide::Ending::Failed,
                 calls_line: None,
+                failed: None,
             });
             work.records.push_abandoned(decide::Abandoned {
                 run: untried,
@@ -155,6 +156,7 @@ async fn fork_posts_and_continuations_page_the_same_range_and_only_posts_can_for
             at: Seq(at + 3),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         work.spent.insert((run, round), work::Spent::NOTHING);
     }

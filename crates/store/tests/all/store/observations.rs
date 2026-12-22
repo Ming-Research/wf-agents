@@ -1874,21 +1874,21 @@ fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_no
     let repository = || unread(LayerKind::Repository, "acme/widgets");
     let organisation = || unread(LayerKind::Organisation, "acme");
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(10_000), "14900k", &[repository()]),
+        store.add_unreadable_runners_observation(&said, Time(10_000), "14900k", &[repository()]),
         Ok(Some(1))
     );
     // Unhandled, nothing is said again, a list more or not.
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(11_000), "14900k", &[repository()]),
+        store.add_unreadable_runners_observation(&said, Time(11_000), "14900k", &[repository()]),
         Ok(None)
     );
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(11_000), "14900k", &[repository(), organisation()]),
+        store.add_unreadable_runners_observation(&said, Time(11_000), "14900k", &[repository(), organisation()]),
         Ok(None)
     );
     // Another machine is a key of its own.
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(11_000), "nuc", &[repository()]),
+        store.add_unreadable_runners_observation(&said, Time(11_000), "nuc", &[repository()]),
         Ok(Some(2))
     );
     // Handled, the lists it named are not said again, the whole of them or a part.
@@ -1897,13 +1897,13 @@ fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_no
         Ok(Ok(vec![true]))
     );
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(13_000), "14900k", &[repository()]),
+        store.add_unreadable_runners_observation(&said, Time(13_000), "14900k", &[repository()]),
         Ok(None)
     );
     // The organisation's list is not the repository's: its name is the front of the repository's full name, which a
     // search of the text of the observation would find, and it is said, with every list not read now.
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(13_000), "14900k", &[repository(), organisation()]),
+        store.add_unreadable_runners_observation(&said, Time(13_000), "14900k", &[repository(), organisation()]),
         Ok(Some(3))
     );
     // That one names both, so that the repository's list alone is no new list, and one of another repository is.
@@ -1912,11 +1912,11 @@ fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_no
         Ok(Ok(vec![true]))
     );
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(15_000), "14900k", &[organisation()]),
+        store.add_unreadable_runners_observation(&said, Time(15_000), "14900k", &[organisation()]),
         Ok(None)
     );
     assert_eq!(
-        store.add_unread_runners_observation(
+        store.add_unreadable_runners_observation(
             &said,
             Time(15_000),
             "14900k",
@@ -1927,7 +1927,7 @@ fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_no
     // The reverse: after an observation that named only the organisation, the repository whose full name begins with it is
     // a new list.
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(16_000), "third", &[organisation()]),
+        store.add_unreadable_runners_observation(&said, Time(16_000), "third", &[organisation()]),
         Ok(Some(5))
     );
     assert_eq!(
@@ -1935,7 +1935,7 @@ fn unread_lists_of_a_machines_runners_are_said_once_and_again_only_for_a_list_no
         Ok(Ok(vec![true]))
     );
     assert_eq!(
-        store.add_unread_runners_observation(&said, Time(18_000), "third", &[repository()]),
+        store.add_unreadable_runners_observation(&said, Time(18_000), "third", &[repository()]),
         Ok(Some(6))
     );
     // Every list an observation named is kept, with its machine, by its kind and name.

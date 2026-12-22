@@ -7,7 +7,7 @@
 //! started was created, as the history's waits are, and past the line only by more than the 1 s of GitHub's stamps) and
 //! from the definition of each term, never from the code's own output.
 
-use driver::load::{JUDGED_EVERY, RunnersSeen, Seen, Unread};
+use driver::load::{JUDGED_EVERY, RunnersSeen, Seen, UnreadableLayer};
 use driver::{Along, Queued, Under};
 use store::{HoldEnd, LayerKind, MachineHold, ObservationChange, Observations, RunnerLayer, Storage, TurnTaken};
 use work::timed::{Job, Picked, Reading, Source};
@@ -57,18 +57,18 @@ fn run_of(asking: &str, waits: &[u64], others: usize, from_hour: u64) -> Reading
 
 /// What a project's listing of the machine's runners said: how many of the lists read were online and busy, and the lists
 /// it could not read.
-fn listing(source: &str, online: usize, busy: usize, unread: Vec<Unread>) -> RunnersSeen {
+fn listing(source: &str, online: usize, busy: usize, unreadable: Vec<UnreadableLayer>) -> RunnersSeen {
     RunnersSeen {
         source: source.to_string(),
         online,
         busy,
-        unread,
+        unreadable,
     }
 }
 
 /// A list of the repository's runners that GitHub refused.
-fn repository_refused(name: &str) -> Unread {
-    Unread {
+fn repository_refused(name: &str) -> UnreadableLayer {
+    UnreadableLayer {
         layer: RunnerLayer {
             kind: LayerKind::Repository,
             name: name.to_string(),
@@ -78,8 +78,8 @@ fn repository_refused(name: &str) -> Unread {
 }
 
 /// A list of the organisation's runners that GitHub refused.
-fn organisation_refused(name: &str) -> Unread {
-    Unread {
+fn organisation_refused(name: &str) -> UnreadableLayer {
+    UnreadableLayer {
         layer: RunnerLayer {
             kind: LayerKind::Organisation,
             name: name.to_string(),
@@ -694,14 +694,14 @@ fn a_job_seen_beside_a_measurement_is_said_at_once_and_once_until_it_is_handled(
             source: "owner/measurement".to_string(),
             online: 2,
             busy: 2,
-            unread: Vec::new(),
+            unreadable: Vec::new(),
         },
     };
     let other = RunnersSeen {
         source: "owner/other".to_string(),
         online: 5,
         busy: 1,
-        unread: Vec::new(),
+        unreadable: Vec::new(),
     };
     assert_eq!(
         h.dm().machine_seen(seen, ENGINE, a, MACHINE, Seen::Runners(other)),
@@ -1065,8 +1065,8 @@ fn a_machine_whose_runners_cannot_all_be_read_is_said_once_and_again_only_for_a_
     let (mut h, a, _) = two_works();
     let t0 = h.now();
     let at = |after: u64| Time(t0.0 + after * JUDGED_EVERY + 1);
-    let seen = |h: &mut H, when: Time, unread: Vec<Unread>| {
-        let listed = listing("acme/widgets", 2, 1, unread);
+    let seen = |h: &mut H, when: Time, unreadable: Vec<UnreadableLayer>| {
+        let listed = listing("acme/widgets", 2, 1, unreadable);
         h.dm().machine_seen(when, ENGINE, a, MACHINE, Seen::Runners(listed))
     };
     // Every list read: nothing is said.

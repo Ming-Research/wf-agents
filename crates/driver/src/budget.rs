@@ -120,6 +120,7 @@ mod tests {
                 at: Seq(*at),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             let spent = Spent {
                 took: Took {
@@ -256,6 +257,7 @@ mod tests {
             at: Seq(3),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         work.spent.insert(
             (run, 1),

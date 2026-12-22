@@ -390,6 +390,7 @@ fn refused_for_safety(h: &mut H, work: WorkNumber, as_kind: bool) {
             resets: None,
             hindrance: None,
             spent,
+            stopped_after_ms: None,
         },
     );
 }

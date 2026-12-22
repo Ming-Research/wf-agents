@@ -550,6 +550,7 @@ fn runs(count: u64) -> Work {
             at: Seq(at + 4),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         work.back.insert((run, 1), Back::HandedIn(Vec::new()).into());
         work.spent.insert((run, 1), Spent::NOTHING);

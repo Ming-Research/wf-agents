@@ -1971,18 +1971,18 @@ impl Inner {
     /// or stopped, are read alike.
     async fn hook_gave(&self, round: &Round, teller: &Teller) {
         let words = words(&self.kept(round));
-        let unread = |why: String| {
+        let unreadable = |why: String| {
             engine_log::say!(
                 "{}: what the round's hook was given could not be read: {why}",
                 round.work
             );
         };
         if let Err(why) = words.take_back().await {
-            unread(why);
+            unreadable(why);
         }
         let (given, unknown) = match words.given().await {
             Ok(given) => given,
-            Err(why) => return unread(why),
+            Err(why) => return unreadable(why),
         };
         for at in unknown {
             engine_log::say!(
@@ -2225,23 +2225,23 @@ impl Inner {
         };
         // A calls file that cannot be read fails the ping, as it fails a round's try, since the calls it holds would go
         // uncounted: why, the first time.
-        let mut unread = None;
+        let mut unreadable = None;
         let mut calls_in =
-            |stream: &mut cli::Stream, lines: &mut Vec<u8>, unread: &mut Option<String>| match calls.lines() {
+            |stream: &mut cli::Stream, lines: &mut Vec<u8>, unreadable: &mut Option<String>| match calls.lines() {
                 Ok(calls) => calls.iter().for_each(|call| take(call, stream, lines)),
                 Err(e) => {
-                    unread.get_or_insert_with(|| format!("{}: {e}", calls_at.display()));
+                    unreadable.get_or_insert_with(|| format!("{}: {e}", calls_at.display()));
                 }
             };
         let mut each = |line: &[u8]| {
-            calls_in(&mut stream, &mut lines, &mut unread);
+            calls_in(&mut stream, &mut lines, &mut unreadable);
             stream.line_with_usage(line, |said| self.observe_usage(usage, said));
             lines.extend_from_slice(line);
             lines.push(b'\n');
         };
         let mut never = crate::held::Stop::never();
         let ran = process::streamed(command, Some(message), None, &mut never, Some(got_enough), &mut each).await;
-        calls_in(&mut stream, &mut lines, &mut unread);
+        calls_in(&mut stream, &mut lines, &mut unreadable);
         // default: the calls of this ping are taken away after it, and the next ping's `cleared` refuses a file that is
         // there and cannot be taken away.
         let _ = tokio::fs::remove_file(&calls_at).await;
@@ -2255,7 +2255,7 @@ impl Inner {
             let spent = stream.spent();
             Spent {
                 took: Took {
-                    unpriced: spent.took.unpriced || unread.is_some(),
+                    unpriced: spent.took.unpriced || unreadable.is_some(),
                     ..spent.took
                 },
                 compactions: marks,
@@ -2273,7 +2273,7 @@ impl Inner {
             return Err((fill(&said.stopped, &[("minutes", &minutes)]), priced()));
         };
         *left_running = stopped;
-        if let Some(why) = &unread {
+        if let Some(why) = &unreadable {
             return Err((why.clone(), priced()));
         }
         let spent = cli::took(&using.program, &lines, stream.learned.clone());
@@ -2809,12 +2809,12 @@ impl Inner {
         };
         // A calls file that cannot be read fails the fork, as it fails a round's try, since the calls it holds would go
         // uncounted: why, the first time.
-        let mut unread = None;
+        let mut unreadable = None;
         let mut calls_in =
-            |stream: &mut cli::Stream, lines: &mut Lines, unread: &mut Option<KeptFailed>| match calls.lines() {
+            |stream: &mut cli::Stream, lines: &mut Lines, unreadable: &mut Option<KeptFailed>| match calls.lines() {
                 Ok(calls) => calls.iter().for_each(|call| take(call, stream, lines)),
                 Err(e) => {
-                    unread.get_or_insert_with(|| KeptFailed::of(&calls_at, &e));
+                    unreadable.get_or_insert_with(|| KeptFailed::of(&calls_at, &e));
                 }
             };
         // A program its stream says will not end by itself is stopped, as a round's is.
@@ -2823,7 +2823,7 @@ impl Inner {
         let mut usage = Vec::new();
         let mut asks = UsageAsks::default();
         let mut each = |line: &[u8]| {
-            calls_in(&mut stream, &mut lines, &mut unread);
+            calls_in(&mut stream, &mut lines, &mut unreadable);
             if !line.is_empty() {
                 stream.line_with_usage(line, |said| self.observe_usage(&mut usage, said));
             }
@@ -2844,7 +2844,7 @@ impl Inner {
         // Told to stop once whoever asked the fork has given the request up.
         let mut cut = crate::held::Stop::told_by(fork.cut.clone());
         let ran = process::streamed(command, Some(start.stdin), None, &mut cut, Some(got_enough), &mut each).await;
-        calls_in(&mut stream, &mut lines, &mut unread);
+        calls_in(&mut stream, &mut lines, &mut unreadable);
         if let Some(account) = asks.due(&stream, using.program.as_ref(), under) {
             fork.teller.usage_due(account);
         }
@@ -2856,7 +2856,7 @@ impl Inner {
         let saved = write_kept(&at("stream.jsonl"), &lines.bytes).await;
         let took = |stream: &cli::Stream| {
             let known = stream.fork_took();
-            if unread.is_some() {
+            if unreadable.is_some() {
                 Some(Took {
                     unpriced: true,
                     // default: a stream that holds nothing known took nothing known, and `unpriced` says that the
@@ -2869,7 +2869,7 @@ impl Inner {
         };
         let question_calls = stream
             .message_calls(messages)
-            .filter(|reported| *reported || unread.is_none());
+            .filter(|reported| *reported || unreadable.is_none());
         let diagnostic = |end, problem| {
             ForkDiagnostic::started(ForkProgress {
                 end,
@@ -2921,7 +2921,7 @@ impl Inner {
         if let Err(lost) = saved {
             return Err(failed(lost.why.clone(), lost.ends(ForkFile::Stream), None, took(&stream), left).into());
         }
-        if let Some(lost) = &unread {
+        if let Some(lost) = &unreadable {
             return Err(failed(lost.why.clone(), lost.ends(ForkFile::Calls), None, took(&stream), left).into());
         }
         let words = &of.beside.cost.program;
@@ -3375,11 +3375,11 @@ pub(crate) async fn looks_at_the_end(
     let expected_paths = declared.declaration.expected();
     let expecting = !cell.reads_only && !expected_paths.is_empty();
     let forming = !cell.reads_only && !cell.tests_only;
-    let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
+    let unreadable = |why: String| format!("the change under the protected paths could not be looked at: {why}");
     let base = match protecting || expecting || forming {
         true => {
             let base = git::git(Git::Read, &place.dir, &["merge-base", &of.main(), &place.reference()]).await;
-            Some(base.map_err(|why| if protecting { unread(why) } else { why })?)
+            Some(base.map_err(|why| if protecting { unreadable(why) } else { why })?)
         }
         false => None,
     };
@@ -3392,7 +3392,7 @@ pub(crate) async fn looks_at_the_end(
             came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
         let of_paths = (paths.as_slice(), judging.as_ref());
         let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
-        let looked = looked.map_err(unread)?;
+        let looked = looked.map_err(unreadable)?;
         came.engine.extend(looked.asks);
         came.protected_reasons = looked.reasons;
         let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
@@ -3471,8 +3471,9 @@ async fn look_at_the_expected(
     given: &BTreeMap<String, String>,
     (base, paths): (&str, &[String]),
 ) -> Result<(), String> {
-    let unread = |why: String| format!("the change under the project's expected values could not be looked at: {why}");
-    let looked = (expected::look(place, base, paths, kept, given).await).map_err(unread)?;
+    let unreadable =
+        |why: String| format!("the change under the project's expected values could not be looked at: {why}");
+    let looked = (expected::look(place, base, paths, kept, given).await).map_err(unreadable)?;
     let unexplained = looked
         .unexplained
         .into_iter()
@@ -5461,6 +5462,7 @@ mod tests {
             at: Seq(4),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         work.ran.push(work::Ran {
             at: Seq(3),
@@ -5533,6 +5535,7 @@ mod tests {
                 at: Seq(at + 2),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
         }
         work
@@ -6285,6 +6288,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 at: Seq(at + 2),
                 ended,
                 calls_line: None,
+                failed: None,
             });
         }
         kept.back.insert(
@@ -7966,6 +7970,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             at: Seq(at),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         };
         work.records.extend_returned([ended(7, 6), ended(8, 12)]);
         let spent = |usd_micros, context_tokens| Spent {
@@ -8163,6 +8168,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 at: Seq(at + 3),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
         }
 
@@ -8224,6 +8230,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 at: Seq(at + 2),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
         }
         for (run, at) in [(fixture.run, 300), (later_run, 301)] {
@@ -9271,6 +9278,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             run: RunId(6),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         let spent = Spent {
             took: Took {

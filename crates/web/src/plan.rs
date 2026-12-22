@@ -12,7 +12,7 @@ use driver::{Driver, Kept, Layered};
 use serde::{Deserialize, Serialize};
 use store::standing::ItemStanding;
 
-use crate::works::ItemChanged;
+use crate::works::{EveryWork, ItemChanged, stuck_reason};
 
 /// The most lines of changes an answer holds; the rest come again from the mark it gives.
 pub const CHANGES: usize = 30;
@@ -323,6 +323,10 @@ pub enum LayerStanding {
     Runs {
         slot: bool,
     },
+    /// Its work is at fault or stalled, whatever holds its item: `reason` says why, as the work's summary does.
+    Stuck {
+        reason: String,
+    },
 }
 
 impl Layer {
@@ -343,20 +347,26 @@ impl Layer {
             .iter()
             .filter(|row| matches!(row, Layered::Going { .. }))
             .count();
+        let at_once = driver.at_once();
+        let every = EveryWork::with(driver, &at_once);
         let items = (layer.items.iter())
             .skip(from.saturating_sub(1))
             .take(most)
             .filter_map(|row| {
                 let (work, place, standing) = match row {
                     Layered::Going { place, ordered } => {
-                        let standing = match &ordered.standing {
-                            ItemStanding::OnHold(hold) => LayerStanding::OnHold {
+                        // A work that cannot go on is stuck whatever holds its item: letting the item go would not let
+                        // it go on.
+                        let stuck = (driver.work(ordered.work)).and_then(|kept| stuck_reason(driver, &every, kept));
+                        let standing = match (stuck, &ordered.standing) {
+                            (Some(reason), _) => LayerStanding::Stuck { reason },
+                            (None, ItemStanding::OnHold(hold)) => LayerStanding::OnHold {
                                 from: hold.from.0,
                                 reason: hold.reason.clone(),
                             },
-                            ItemStanding::Out => LayerStanding::OutOfScope,
-                            ItemStanding::Running if ordered.waits => LayerStanding::WaitsForItems,
-                            ItemStanding::Running => LayerStanding::Runs { slot: ordered.slot },
+                            (None, ItemStanding::Out) => LayerStanding::OutOfScope,
+                            (None, ItemStanding::Running) if ordered.waits => LayerStanding::WaitsForItems,
+                            (None, ItemStanding::Running) => LayerStanding::Runs { slot: ordered.slot },
                         };
                         (ordered.work, Some(*place), standing)
                     }

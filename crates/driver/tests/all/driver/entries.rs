@@ -133,7 +133,14 @@ fn each_entry_is_added_though_it_reads_as_the_last_and_only_to_the_projects_reco
     let before = h.d().work(other).expect("the work is there").work.records.clone();
     h.append(PROJECT, HAPPENED, "A work merged.");
     h.append(PROJECT, HAPPENED, "A work merged.");
-    assert_eq!(entries(&h, ours, "happened"), ["A work merged.", "A work merged."]);
+    let added = [
+        "#3 \"home\" was added by the owner.",
+        "#4 \"a\" was added by the owner.",
+    ];
+    assert_eq!(
+        entries(&h, ours, "happened"),
+        [added[0], added[1], "A work merged.", "A work merged."]
+    );
     assert_eq!(entries(&h, theirs, "happened"), Vec::<String>::new());
     assert_eq!(h.d().work(other).expect("the work is there").work.records, before);
     h.append(PROJECT, "main", "Main is at 1.");

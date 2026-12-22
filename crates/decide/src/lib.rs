@@ -47,9 +47,9 @@ pub use list::{List, Map, count_read};
 pub use reading::Reading;
 pub use records::{
     Abandoned, Answered, Bearing, CallsLine, Cause, Cleared, Done, Ending, Exchange, ExchangeRelease, ExchangeWait,
-    Finished, Follow, FollowCause, Gathered, HaltId, Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists, MergeSent,
-    MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, Reach, ReadMark, RecordFault,
-    Records, Retry, Returned, Round, RunId, Seq, SlotHold, Started, Who, Write, Written, holds_nothing,
+    FailedAs, Finished, Follow, FollowCause, Gathered, HaltId, Halted, Heard, Held, Hindrance, Hurried, LetGo, Lists,
+    MergeSent, MergeSettled, Obstacle, OutsideMerge, Outsider, Pause, Pauser, PutIn, Questioned, Reach, ReadMark,
+    RecordFault, Records, Retry, Returned, Round, RunId, Seq, SlotHold, Started, Who, Write, Written, holds_nothing,
 };
 pub use room::{
     Holder, Room, TurnWait, begun, checks_a_lot, comes_to_turn, comes_to_turn_before, keeps_turn, keeps_turn_before,

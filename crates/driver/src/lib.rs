@@ -195,7 +195,7 @@ use flow::agents::{Tool, fill};
 pub use outage::{
     Candidate, Check, Checked, Found, LatestLimit, Limit, Move, Outage, OutsideFailure, OutsideSpan, Service, Until,
 };
-pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
+pub use refused::{Lacks, Source, clause as refused_clause, hold_words, no_one_clause, record_fault_words};
 pub use running::{Layer, Layered, Ordered};
 use store::{
     AccountAct, AccountKind, AccountRecord, AccountTaker, Change, Continues, Dependents, First, Item, ItemChange,
@@ -550,12 +550,14 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("observed.fault_title", &waits.observed.fault_title),
         ("observed.fault_text", &waits.observed.fault_text),
         ("observed.fault_failure", &waits.observed.fault_failure),
+        ("observed.left_update_title", &waits.observed.left_update_title),
+        ("observed.left_update_text", &waits.observed.left_update_text),
         ("observed.load_runners", &waits.observed.load_runners),
         ("observed.load_runners_unlisted", &waits.observed.load_runners_unlisted),
         ("observed.looped_title", &waits.observed.looped_title),
         ("observed.looped_text", &waits.observed.looped_text),
         ("observed.looped_unknown", &waits.observed.looped_unknown),
-        ("observed.load_runners_unread", &waits.observed.load_runners_unread),
+        ("observed.load_runners_unread", &waits.observed.load_runners_unreadable),
         (
             "observed.load_runners_uncounted",
             &waits.observed.load_runners_uncounted,
@@ -685,6 +687,9 @@ pub struct Applied {
     pub children: Option<Children>,
     /// The level of an item on a flow whose items stand at a root ([`Driver::hold_root_level`]).
     pub root_level: Option<String>,
+    /// What the address of a run of CI begins with, of each project whose host has a page for its runs
+    /// ([`Driver::hold_run_pages`]).
+    pub run_pages: BTreeMap<String, String>,
 }
 
 /// A work that has not ended, with what the settings give its item ([`Driver::unfinished`]).
@@ -715,6 +720,17 @@ pub struct Judging {
 pub struct InUse {
     pub account: String,
     pub program: String,
+}
+
+/// A run of CI of the project, as a text names it: the project's address of runs with the run's number after, where
+/// the project has one, else the number.
+pub(crate) fn run_said(pages: &BTreeMap<String, String>, project: Option<&str>, run: &str) -> String {
+    // What is no number of a run, such as what asked for a reading kept with no number, is left as it is.
+    let numbered = !run.is_empty() && run.bytes().all(|byte| byte.is_ascii_digit());
+    match project.and_then(|project| pages.get(project)).filter(|_| numbered) {
+        Some(at) => format!("{at}{run}"),
+        None => run.to_string(),
+    }
 }
 
 /// The launch of the engine a driver runs on, as the store keeps it.
@@ -891,6 +907,8 @@ pub struct Driver {
     /// The level of an item on a flow whose items stand at a root, as it was given ([`Driver::hold_root_level`]); none
     /// where it was given none, when no such item is held to a level.
     root_level: Option<String>,
+    /// What the address of a run of CI begins with, by project ([`Driver::hold_run_pages`]).
+    run_pages: BTreeMap<String, String>,
     /// The works whose records the engine refused as it started, which it holds at fault, with what it refused: the
     /// observations that say it are added once the engine's own project is known ([`Driver::note_unreadable`]).
     unreadable: Vec<(WorkNumber, Refused)>,
@@ -2081,6 +2099,7 @@ impl Driver {
             stood: RefCell::default(),
             children: None,
             root_level: None,
+            run_pages: BTreeMap::new(),
             unreadable: Vec::new(),
             loops_said: BTreeMap::new(),
             watched: BTreeMap::new(),
@@ -2653,6 +2672,7 @@ impl Driver {
         let mut todos: Vec<Todo> = effects.into_iter().map(|effect| held.todo(effect)).collect();
         self.works.insert(number, held);
         self.of_item.insert(item, number);
+        self.item_added(item);
         if under.is_empty() {
             // What the architect of the item's project watches is worked out with the item in it, which gives away no
             // slot unless it tells the architect something.
@@ -2741,6 +2761,17 @@ impl Driver {
         self.root_level = Some(level);
     }
 
+    /// Takes what the address of a run of CI begins with, of each project whose host has a page for its runs.
+    pub fn hold_run_pages(&mut self, pages: BTreeMap<String, String>) {
+        self.run_pages = pages;
+    }
+
+    /// A run of the project's CI, as a text the architect reads names it: its address where the project's host has a
+    /// page for it, else its number.
+    pub fn run_said(&self, project: Option<&str>, run: &str) -> String {
+        run_said(&self.run_pages, project, run)
+    }
+
     /// The works that have not ended, each with what the settings give the rounds of its item: its project, its level and
     /// the program of the account it is pinned to. What a change of the settings is judged against, so that none takes
     /// away what a work still under way runs on ([`Driver::apply_settings`]).
@@ -2817,6 +2848,7 @@ impl Driver {
         }
         self.children = applied.children;
         self.root_level = applied.root_level;
+        self.run_pages = applied.run_pages;
         let gone: Vec<String> = (self.slots.keys())
             .filter(|project| !applied.slots.contains_key(*project))
             .cloned()
@@ -6793,16 +6825,16 @@ impl Driver {
         }
         // A machine whose runners a listing could not read in full is said whether or not a run waits for it, since a run
         // that goes to another machine for it waits for none. The store tells what is new to say of it.
-        for machine in self.loads.unread_machines() {
+        for machine in self.loads.unreadable_machines() {
             if !self.loads.due(now, &format!("runners/{machine}")) {
                 continue;
             }
-            let unread = self.loads.unread_of(&machine);
+            let unreadable = self.loads.unreadable_of(&machine);
             let Some(words) = self.works.values().next().map(|held| held.flow.waits.observed.clone()) else {
                 continue;
             };
-            let said = load::say_runners(&words, &machine, &unread);
-            added += self.say_unread_runners(now, engine_project, &machine, &unread, said)?;
+            let said = load::say_runners(&words, &machine, &unreadable);
+            added += self.say_unreadable_runners(now, engine_project, &machine, &unreadable, said)?;
         }
         Ok(added)
     }
@@ -6810,12 +6842,12 @@ impl Driver {
     /// Adds the observation, of the engine's own project, that lists of a machine's runners could not be read, unless the
     /// latest of the machine is not handled yet or names every list that could not be read. Gives how many it added.
     /// Where the store fails, the driver stops.
-    fn say_unread_runners(
+    fn say_unreadable_runners(
         &mut self,
         now: Time,
         engine_project: &str,
         machine: &str,
-        unread: &[load::Unread],
+        unreadable: &[load::UnreadableLayer],
         (title, text): (String, String),
     ) -> Result<usize, Fault> {
         let new = NewObservation {
@@ -6826,8 +6858,11 @@ impl Driver {
             reported_by: engine_project.to_string(),
             engine_work: None,
         };
-        let layers: Vec<store::RunnerLayer> = unread.iter().map(|unread| unread.layer.clone()).collect();
-        match self.store.add_unread_runners_observation(&new, now, machine, &layers) {
+        let layers: Vec<store::RunnerLayer> = unreadable.iter().map(|unreadable| unreadable.layer.clone()).collect();
+        match self
+            .store
+            .add_unreadable_runners_observation(&new, now, machine, &layers)
+        {
             Ok(added) => Ok(usize::from(added.is_some())),
             Err(fault) => {
                 let fault = Fault::Store(fault);
@@ -7067,6 +7102,53 @@ impl Driver {
         self.say_slower(now, engine_project, slower)
     }
 
+    /// Says, in one observation of the engine's own project, that an update of a checkout of `project` was left
+    /// unfinished, and gives how many it said: once for each checkout and commit, though the observation was handled
+    /// ([`store::Storage::add_unfinished_update_observation`]). None where the engine holds no work of the project,
+    /// whose flow gives the words. Where the store fails, the driver stops.
+    pub fn note_unfinished_update(
+        &mut self,
+        now: Time,
+        engine_project: &str,
+        project: &str,
+        update: &store::UnfinishedUpdate,
+    ) -> Result<usize, Fault> {
+        if let Some(fault) = &self.fault {
+            return Err(fault.clone());
+        }
+        let Some(words) = (self.works.values())
+            .find(|held| held.item.project.as_deref() == Some(project))
+            .map(|held| held.flow.waits.observed.clone())
+        else {
+            return Ok(0);
+        };
+        let slots = [
+            ("project", project),
+            ("checkout", update.checkout.as_str()),
+            ("why", update.why.as_str()),
+        ];
+        let new = NewObservation {
+            text: fill(&words.left_update_text, &slots),
+            title: Some(fill(&words.left_update_title, &slots)),
+            tags: Vec::new(),
+            project: engine_project.to_string(),
+            reported_by: project.to_string(),
+            engine_work: None,
+        };
+        match self.store.add_unfinished_update_observation(&new, now, update) {
+            Ok(Some(number)) => {
+                self.engine_observed(&new, number);
+                Ok(1)
+            }
+            Ok(None) => Ok(0),
+            Err(fault) => {
+                let fault = Fault::Store(fault);
+                self.stop(fault.clone(), true);
+                Err(fault)
+            }
+        }
+    }
+
     /// Says each machine fault that stands in the work's project's readings of measurements and was not said, in one
     /// observation of the engine's own project for each ([`machine_fault::judge`]), and gives how many it said: what a
     /// slice of a measurement adds to the readings can make a step fail for a second work. A fault is said once while its
@@ -7084,7 +7166,9 @@ impl Driver {
         let faults = machine_fault::judge(self.works_of(project.as_deref()));
         let mut added = 0;
         for fault in faults {
-            let (title, text) = machine_fault::say(&words, &fault);
+            let (title, text) = machine_fault::say(&words, &fault, &|run| {
+                self.run_said(project.as_deref(), &run.to_string())
+            });
             let new = NewObservation {
                 text,
                 title: Some(title),
@@ -7362,6 +7446,11 @@ impl Driver {
             else {
                 continue;
             };
+            let mut slower = slower;
+            let project = slower.project.clone();
+            for run in slower.used.iter_mut().chain(&mut slower.left_out) {
+                run.run = self.run_said(project.as_deref(), &run.run);
+            }
             let (title, text) = timed::say_slower(&words, &slower, engine_work);
             let new = NewObservation {
                 text,
@@ -10605,6 +10694,7 @@ mod tests {
             resets: None,
             hindrance: None,
             spent: writers_spend(),
+            stopped_after_ms: None,
         };
         taken(driver, now, work, (&mut reads, "the guard's stop"), guarded);
         if decide::uncounted(|| decide::paused(&driver.works[&work].work.records)) {

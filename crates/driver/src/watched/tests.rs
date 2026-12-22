@@ -39,7 +39,9 @@ fn one_of_each() -> Watched {
         ended: [(item(1), End::Merged)].into(),
         held: [(item(3), Seq(5))].into(),
         at_limit: [(item(8), "write".to_string(), 0)].into(),
-        stuck: [(item(4), false)].into(),
+        stuck: [(item(4), None)].into(),
+        blocked: BTreeMap::new(),
+        added: BTreeSet::new(),
         owner_waits: BTreeMap::new(),
         stood: BTreeSet::new(),
         questions: [question(5, "scope", 6, false)].into(),
@@ -77,6 +79,13 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
     let cases: Vec<(&str, Watched, Vec<Happened>)> = vec![
         ("nothing changed", base.clone(), vec![]),
         ("main went red", with(&|w| w.main_red = true), vec![Happened::MainRed]),
+        (
+            "an item was added",
+            with(&|w| {
+                w.added.insert(item(20));
+            }),
+            vec![Happened::Added { item: item(20) }],
+        ),
         (
             "a nightly workflow failed",
             with(&|w| {
@@ -224,21 +233,21 @@ fn each_thing_that_came_to_be_is_one_entry_and_each_that_went_is_none() {
         (
             "a work came to be stuck",
             with(&|w| {
-                w.stuck.insert(item(9), false);
+                w.stuck.insert(item(9), None);
             }),
             vec![Happened::Stuck {
                 item: item(9),
-                fault: false,
+                why: None,
             }],
         ),
         (
             "a work's records came to be refused",
             with(&|w| {
-                w.stuck.insert(item(4), true);
+                w.stuck.insert(item(4), Some("the store refused".to_string()));
             }),
             vec![Happened::Stuck {
                 item: item(4),
-                fault: true,
+                why: Some("the store refused".to_string()),
             }],
         ),
         (
@@ -379,7 +388,7 @@ fn several_things_that_came_to_be_together_are_told_in_one_order() {
             },
             Happened::Stuck {
                 item: item(4),
-                fault: false,
+                why: None,
             },
             Happened::Asked(question(5, "scope", 6, false)),
             Happened::Observed { item: item(6), nth: 1 },
@@ -934,11 +943,9 @@ fn a_thing_whose_parts_the_records_do_not_give_is_told_all_the_same() {
     }
 }
 
-// Main red by a full workflow alone, which the check before a merge ran on main's head (`main_full`) with no test or
-// check failing there, is told to the architect by the workflow's name. Fails where the entry names only the tests and
-// checks that fail, as it said that what failed was not found.
-#[test]
-fn main_red_by_a_full_workflow_alone_is_told_by_the_workflows_name() {
+/// A driver whose project's main is red by the full workflow `gate.yml` alone, found in the run of this number, where
+/// there is one.
+fn red_by_a_workflow(found_in: Option<u64>) -> (tempfile::TempDir, Driver) {
     let dir = tempfile::tempdir().expect("a directory for the store");
     let mut driver = opened(&dir, Time(1_800_000_000_000));
     let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "told_main"));
@@ -957,6 +964,7 @@ fn main_red_by_a_full_workflow_alone_is_told_by_the_workflows_name() {
     on_main.source = work::timed::Source::MainFull;
     on_main.workflow = "gate.yml".to_string();
     on_main.tests = Vec::new();
+    on_main.run = found_in;
     on_main.jobs = vec![work::timed::Job {
         name: "gate".to_string(),
         millis: Some(1_000),
@@ -977,8 +985,62 @@ fn main_red_by_a_full_workflow_alone_is_told_by_the_workflows_name() {
         held(&items, 2, Vec::new(), work, None),
     ];
     hold(&mut driver, works);
+    (dir, driver)
+}
+
+// Main red by a full workflow alone, which the check before a merge ran on main's head (`main_full`) with no test or
+// check failing there, is told to the architect by the workflow's name. Fails where the entry names only the tests and
+// checks that fail, as it said that what failed was not found.
+#[test]
+fn main_red_by_a_full_workflow_alone_is_told_by_the_workflows_name() {
+    let (_dir, driver) = red_by_a_workflow(None);
     let (_, text) = (driver.entry(WorkNumber(1), &Happened::MainRed)).expect("an entry is written");
     assert_eq!(text, "Main of the project went red: gate.yml failed on its head.");
+}
+
+// Such a red main whose failure a run of CI found is told with that run, at its address where the project's runs have
+// one. Fails where the run is left out.
+#[test]
+fn main_red_is_told_with_the_run_that_found_the_failure() {
+    let (_dir, mut driver) = red_by_a_workflow(Some(7));
+    driver.hold_run_pages([("one".to_string(), "https://github.example/runs/".to_string())].into());
+    let (_, text) = (driver.entry(WorkNumber(1), &Happened::MainRed)).expect("an entry is written");
+    assert_eq!(
+        text,
+        "Main of the project went red: gate.yml failed, in the run https://github.example/runs/7 on its head."
+    );
+}
+
+// Two rounds of one cell of one item that went past their lines are told apart, each by its run and its round. Fails
+// where an entry names neither, so that the two read alike.
+#[test]
+fn two_rounds_past_their_lines_are_each_told_with_its_run_and_round() {
+    let dir = tempfile::tempdir().expect("a directory for the store");
+    let mut driver = opened(&dir, Time(1_800_000_000_000));
+    let (keeping, items) = (installed(&driver, "keeper"), installed(&driver, "plain"));
+    let works = vec![
+        held(&keeping, 1, Vec::new(), Work::default(), None),
+        held(&items, 2, Vec::new(), ran_once(), None),
+    ];
+    hold(&mut driver, works);
+    let told = |number: usize| {
+        let happened = Happened::PastLines {
+            item: item(2),
+            run: RunId(1),
+            number,
+            cost: false,
+            time: true,
+        };
+        driver.entry(WorkNumber(1), &happened).expect("an entry is written").1
+    };
+    let wanted = |number: usize| {
+        format!(
+            "Round {number} of run 1 of write of {} \"Item 2\" went past the line the engine draws from past rounds, \
+             in how long it took.",
+            item(2)
+        )
+    };
+    assert_eq!([told(1), told(2)], [wanted(1), wanted(2)]);
 }
 
 // Main red by a test that failed on its head and by one that passed there and took longer than the project's limit for one
@@ -1401,6 +1463,7 @@ fn ran_once() -> Work {
         at: Seq(3),
         ended: decide::Ending::CameBack,
         calls_line: None,
+        failed: None,
     });
     work
 }

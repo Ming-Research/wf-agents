@@ -1697,6 +1697,7 @@ mod tests {
                 } else {
                     decide::Ending::CameBack
                 },
+                failed: None,
             });
             let number = self.work.records.returned.iter().filter(|r| r.run == run).count();
             self.work.spent.insert((run, number), work::Spent::NOTHING);
@@ -2448,6 +2449,7 @@ mod tests {
             resets: None,
             hindrance: None,
             spent: work::Spent::NOTHING,
+            stopped_after_ms: None,
         };
         engine::handle(&flow, &mut work, Time(12_000).into(), failed).expect("the round fails");
         let held = driver::HeldAll::default();
@@ -2589,6 +2591,7 @@ mod tests {
                 resets: None,
                 hindrance: None,
                 spent: work::Spent::NOTHING,
+                stopped_after_ms: None,
             });
             let effects = engine::handle_held(&flow, &mut work, Time(at).into(), event, decide::Room::FREE, gate)
                 .expect("it is taken");

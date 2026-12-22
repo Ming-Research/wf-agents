@@ -172,6 +172,7 @@ fn a_work_a_safety_refusal_paused_takes_requests_for_a_new_session_and_records_t
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     });
     assert!(decide::paused(&w.work.records), "the work is paused by the refusal");
     for why in [

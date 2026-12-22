@@ -52,6 +52,7 @@ fn append_run(work: &mut Work, cell: &CellId, at: u64, attempt: usize, id: &str)
         at: Seq(at + 5),
         ended: decide::Ending::CameBack,
         calls_line: None,
+        failed: None,
     });
     work.spent.insert((run, 1), Spent::NOTHING);
     work.moments.push(work::Moment {

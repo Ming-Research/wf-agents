@@ -445,6 +445,10 @@ impl Host for Local {
     }
 
     /// The local repository has no pull requests: a work merges in its checkout.
+    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
+        None
+    }
+
     fn pull_at(&self, _: u64) -> Option<String> {
         None
     }

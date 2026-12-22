@@ -45,7 +45,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use flow::agents::CiNightly;
+use flow::agents::{CiNightly, RunWords, fill};
 use service::Clock;
 use store::{
     Listed, ListedOutcome, MainReadings, NightlyFound, NightlyJob, NightlyList, NightlyRead, NightlyRun, NightlyStart,
@@ -475,7 +475,7 @@ enum Started {
 
 /// Why the history of a workflow's file on main cannot be read, as the reading says it. What git or the clone said of it
 /// goes to the engine's log; the why names only what the engine cannot read, on the project's main branch.
-fn unread_history(main: &str, path: &str, detail: &str) -> String {
+fn unreadable_history(main: &str, path: &str, detail: &str) -> String {
     engine_log::say!("the history of {path} on {main} cannot be read: {detail}");
     format!("the engine cannot read the history of {path} on {main}")
 }
@@ -912,6 +912,15 @@ impl<A: Api> GitHub<A> {
         reading(project, workflow, now, verdict, found)
     }
 
+    /// What is said of the artifact `name` of a run, in the sentence of `run_tests`' words that `of` picks, as a fast
+    /// run says it; the words say why they cannot be had where they cannot.
+    fn of_artifact(&self, of: fn(&RunWords) -> &String, name: &str, why: &str) -> String {
+        match self.run_words() {
+            Ok(said) => fill(of(said), &[("name", name), ("why", why)]),
+            Err(none) => none,
+        }
+    }
+
     /// Why the run failed, as far as it can be read, and whether all of it was: what was read of it before is not read
     /// again, unless GitHub's limit, its own fault or the network cut it short.
     async fn detail_of(&self, run: &Past, nightly: &CiNightly, seen: &mut Seen) -> (NightlyFound, bool) {
@@ -1122,14 +1131,14 @@ impl<A: Api> GitHub<A> {
         let main = &self.project.main;
         let adds = match adds {
             Ok(adds) => adds,
-            Err(why) => return Err(unread_history(main, path, &why)),
+            Err(why) => return Err(unreadable_history(main, path, &why)),
         };
         if !adds.ok {
-            return Err(unread_history(main, path, &adds.err));
+            return Err(unreadable_history(main, path, &adds.err));
         }
         let added = match commits_and_times(&adds.out, path) {
             Ok(added) => added,
-            Err(why) => return Err(unread_history(main, path, &why)),
+            Err(why) => return Err(unreadable_history(main, path, &why)),
         };
         let Some((add, added)) = added.into_iter().next() else {
             return Err(format!("no commit of {main} has {path}"));
@@ -1149,14 +1158,14 @@ impl<A: Api> GitHub<A> {
         .await;
         let edits = match edits {
             Ok(edits) => edits,
-            Err(why) => return Err(unread_history(main, path, &why)),
+            Err(why) => return Err(unreadable_history(main, path, &why)),
         };
         if !edits.ok {
-            return Err(unread_history(main, path, &edits.err));
+            return Err(unreadable_history(main, path, &edits.err));
         }
         let mut changes = match commits_and_times(&edits.out, path) {
             Ok(changes) => changes,
-            Err(why) => return Err(unread_history(main, path, &why)),
+            Err(why) => return Err(unreadable_history(main, path, &why)),
         };
         // Git lists the commits newest first.
         changes.reverse();
@@ -1165,7 +1174,7 @@ impl<A: Api> GitHub<A> {
         names.extend(made.iter().map(|(commit, _)| format!("{commit}:{path}")));
         let texts = match git::contents(dir, &names).await {
             Ok(texts) => texts,
-            Err(why) => return Err(unread_history(main, path, &why)),
+            Err(why) => return Err(unreadable_history(main, path, &why)),
         };
         if texts[0].is_none() {
             return Err(format!("{path} cannot be read from {main}"));
@@ -1173,7 +1182,7 @@ impl<A: Api> GitHub<A> {
         let mut versions = Vec::with_capacity(made.len());
         for ((commit, seconds), text) in made.iter().zip(&texts[1..]) {
             let Some(text) = text else {
-                return Err(unread_history(main, path, &format!("{commit} has no text of it")));
+                return Err(unreadable_history(main, path, &format!("{commit} has no text of it")));
             };
             let crons = match std::str::from_utf8(text) {
                 Ok(text) => schedules(text),
@@ -1250,13 +1259,13 @@ impl<A: Api> GitHub<A> {
         let files = match self.api.artifact(run.id, &nightly.results).await {
             Ok(Some(artifacts)) => Artifact::into_files(artifacts),
             Ok(None) if !ended_well => return Measured::Nothing,
-            Ok(None) => return Measured::Fault(format!("it uploaded no artifact {}", nightly.results)),
+            Ok(None) => return Measured::Fault(self.of_artifact(|said| &said.artifact_missing, &nightly.results, "")),
             Err(failed) => {
                 let failed = told(failed);
-                let why = format!(
-                    "the artifact {} could not be fetched: {}",
-                    nightly.results,
-                    one_line(&failed.why)
+                let why = self.of_artifact(
+                    |said| &said.artifact_not_fetched,
+                    &nightly.results,
+                    &one_line(&failed.why),
                 );
                 return match (failed.hindrance.is_some(), ended_well) {
                     (true, _) => Measured::Hindered(why),
@@ -1413,13 +1422,13 @@ impl<A: Api> GitHub<A> {
         let files = match self.api.artifact(run.id, &nightly.results).await {
             Ok(Some(artifacts)) => Artifact::into_files(artifacts),
             Ok(None) if !ended_well => return Listing::Nothing,
-            Ok(None) => return Listing::Fault(format!("it uploaded no artifact {}", nightly.results)),
+            Ok(None) => return Listing::Fault(self.of_artifact(|said| &said.artifact_missing, &nightly.results, "")),
             Err(failed) => {
                 let failed = told(failed);
-                let why = format!(
-                    "the artifact {} could not be fetched: {}",
-                    nightly.results,
-                    one_line(&failed.why)
+                let why = self.of_artifact(
+                    |said| &said.artifact_not_fetched,
+                    &nightly.results,
+                    &one_line(&failed.why),
                 );
                 return match (failed.hindrance.is_some(), ended_well) {
                     (true, _) => Listing::Hindered(why),
@@ -1558,15 +1567,12 @@ impl<A: Api> GitHub<A> {
         };
         let read = match self.api.artifact(run.id, results_name).await {
             Ok(Some(artifacts)) => results::read(&Artifact::into_files(artifacts))
-                .map_err(|why| format!("the artifact {results_name}: {why}")),
-            Ok(None) => Err(format!("the run uploaded no artifact {results_name}")),
+                .map_err(|why| self.of_artifact(|said| &said.artifact_unreadable, results_name, &why)),
+            Ok(None) => Err(self.of_artifact(|said| &said.artifact_missing, results_name, "")),
             Err(failed) => {
                 let failed = told(failed);
                 whole &= failed.hindrance.is_none();
-                Err(format!(
-                    "the artifact {results_name} could not be fetched: {}",
-                    one_line(&failed.why)
-                ))
+                Err(self.of_artifact(|said| &said.artifact_not_fetched, results_name, &one_line(&failed.why)))
             }
         };
         let without_a_test: Vec<u64> = unexplained(&jobs, &read).map(|job| job.id).collect();

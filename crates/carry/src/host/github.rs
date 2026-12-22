@@ -293,6 +293,8 @@ pub struct GitHub<A> {
     /// What this process read on each head of main of the tests and checks that failed a check, which the checks that
     /// wait on the same head share, so that the head is read once.
     flights: fast::Flights,
+    /// What the last follow of the local main found left unfinished ([`Host::unfinished_update`]).
+    unfinished: std::sync::Mutex<Option<store::UnfinishedUpdate>>,
 }
 
 /// The variable of a git command's environment that holds the token for its credential helper.
@@ -390,6 +392,7 @@ impl<A: Api> GitHub<A> {
             tuned,
             looks: looks::Looks::default(),
             flights: fast::Flights::default(),
+            unfinished: Default::default(),
         }
     }
 
@@ -898,14 +901,23 @@ impl<A: Api> Host for GitHub<A> {
         let head = fetched_into(&fetched.out, &tracking)?;
         // What a work's worktree reads by the name `main` is the local main branch, which the fetch above does not move.
         // Where it cannot be moved the main the host fetched is still the answer, and the log says why it stays.
-        match git::follow_main(&self.project, &head).await {
+        let followed = git::follow_main(&self.project, &head).await;
+        let unfinished = match &followed {
+            Ok(git::Followed::Unfinished(update)) => Some(update.clone()),
+            // default: only an unfinished update is kept to be said; the log below says every other outcome.
+            _ => None,
+        };
+        // default: a poisoned lock over one value is taken over.
+        *(self.unfinished.lock()).unwrap_or_else(std::sync::PoisonError::into_inner) = unfinished;
+        match followed {
             Ok(git::Followed::Left(why)) | Err(why) => {
                 engine_log::say!("the local {main} was not moved to {head}, GitHub's: {why}");
             }
-            Ok(git::Followed::Stopped(why)) => {
+            Ok(git::Followed::Unfinished(update)) => {
                 engine_log::say!(
                     "the update of the checkout that holds the local {main} to {head}, GitHub's, stopped where it \
-                     cannot tell what it did, and what it holds is left: {why}"
+                     cannot tell what it did, and what it holds is left: {}",
+                    update.why
                 );
             }
             Ok(git::Followed::Absent | git::Followed::Same | git::Followed::Moved) => {}
@@ -1049,6 +1061,13 @@ impl<A: Api> Host for GitHub<A> {
             (Err(why), Ok(())) | (Ok(()), Err(why)) => Err(why),
             (Ok(()), Ok(())) => Ok(()),
         }
+    }
+
+    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
+        (self.unfinished.lock())
+            // default: a poisoned lock over one value is taken over.
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn pull_at(&self, number: u64) -> Option<String> {

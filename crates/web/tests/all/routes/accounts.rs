@@ -963,6 +963,7 @@ fn settings_reads_the_latest_failure_for_the_accounts_limit() {
         resets: Some(resets),
         hindrance: None,
         spent: Spent::NOTHING,
+        stopped_after_ms: None,
     };
     driver.happened(now, number, failed).expect("the try meets the limit");
     let (accounts, reads) = driver::fork_reads::count(|| web::settings::accounts_of(&driver, now));

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::flow::{BlockId, CellId};
 use crate::index::{Indexed, KeptIndex};
 use crate::list::List;
+use crate::run::Failure;
 
 /// Whether a version holds nothing: it has no value, and its content is empty, or only whitespace. The engine records
 /// it as it writes a version, and the store works it out so for a version kept before it was recorded.
@@ -599,6 +600,19 @@ pub struct Returned {
     /// How the round ended ([`Ending`]). Records kept before the engine kept it read every round as come back.
     #[serde(default)]
     pub ended: Ending,
+    /// What a round that failed is told apart as, kept beside what came back so that a query reads it without the
+    /// failure's words. None for a round that came back, and for one kept before the engine kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<FailedAs>,
+}
+
+/// How a round failed: the kind of its cause, what kept the host from running it where that is the kind, and, where the
+/// engine stopped it at the time limit of its cell, that limit in milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedAs {
+    pub failure: Failure,
+    pub obstacle: Option<Obstacle>,
+    pub stopped_after_ms: Option<u64>,
 }
 
 /// How a round ended, as the records keep it beside where it came back. The walk read it to abandon a run whose rounds

@@ -298,7 +298,7 @@ pub const WATCH: Duration = Duration::from_secs(60);
 /// acts', and says what it found, for the loop to write into the block of main of each work ([`MAIN`]). A head that
 /// could not be read is said too, with why, at each look until it can be: the loop keeps it for the owner's page, and
 /// main's block keeps the last head that was read.
-pub struct Watch(Box<dyn FnOnce(Say) -> Watching + Send>);
+pub struct Watch(Box<dyn FnOnce(Say, Left) -> Watching + Send>);
 
 /// What one look of the watch found: main's head, or why it could not be read.
 pub type Head = Result<String, String>;
@@ -306,13 +306,21 @@ pub type Head = Result<String, String>;
 /// What the watch says what it found to.
 type Say = Box<dyn Fn(Head) + Send + Sync>;
 
+/// What the watch says an update of main's checkout that was left unfinished to.
+type Left = Box<dyn Fn(store::UnfinishedUpdate) + Send + Sync>;
+
 /// The watch under way.
 type Watching = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 impl Watch {
-    /// Watches until the process ends, saying what each look found to `say`.
-    pub async fn run(self, say: impl Fn(Head) + Send + Sync + 'static) {
-        (self.0)(Box::new(say)).await;
+    /// Watches until the process ends, saying what each look found to `say`, and to `left` each update of main's
+    /// checkout a look found left unfinished.
+    pub async fn run(
+        self,
+        say: impl Fn(Head) + Send + Sync + 'static,
+        left: impl Fn(store::UnfinishedUpdate) + Send + Sync + 'static,
+    ) {
+        (self.0)(Box::new(say), Box::new(left)).await;
     }
 }
 
@@ -320,8 +328,8 @@ impl<H: Host> Acts<H> {
     /// The watch of main of these acts, looking this often.
     pub fn watch(&self, every: Duration) -> Watch {
         let inner = self.inner.clone();
-        Watch(Box::new(move |say| {
-            Box::pin(async move { inner.watch(every, say).await })
+        Watch(Box::new(move |say, left| {
+            Box::pin(async move { inner.watch(every, say, left).await })
         }))
     }
 
@@ -381,17 +389,31 @@ async fn within(
     loop {
         let left = limit.saturating_sub(clock.run());
         if left.is_zero() {
-            return Err(Failed::passing(format!(
-                "the {act} did not end within {} seconds on its try number {}, the line of what the rounds of its \
-                 cell took before, widened by one line for each try before it, and was stopped",
-                limit.as_secs().max(1),
+            let why = format!(
+                "the {act} did not end within {} on its try number {}, the line of what the rounds of its cell took \
+                 before, widened by one line for each try before it, and was stopped",
+                limit_said(limit),
                 before + 1
-            )));
+            );
+            return Err(Failed {
+                stopped_after: Some(limit),
+                ..Failed::passing(why)
+            });
         }
         tokio::select! {
             done = &mut acting => return done,
             () = tokio::time::sleep(left) => {}
         }
+    }
+}
+
+/// A limit as the stop of a round says it: in milliseconds where it is under ten seconds, so that a line of a few
+/// milliseconds reads as what it is, and in whole seconds from there.
+fn limit_said(limit: Duration) -> String {
+    if limit < Duration::from_secs(10) {
+        format!("{} milliseconds", limit.as_millis())
+    } else {
+        format!("{} seconds", limit.as_secs())
     }
 }
 
@@ -484,7 +506,8 @@ impl<H: Host> Rounds for Acts<H> {
                     match inner.held.fail(key) {
                         // An act of the engine's takes no cost and no tokens, failed or not.
                         Some(Failing::Fail(reply)) => {
-                            reply.failed_as(kind, None, hindrance, failed.why, Spent::NOTHING)
+                            let stopped = (failed.stopped_after).map(|limit| limit.as_millis() as u64);
+                            reply.act_failed(kind, hindrance, stopped, failed.why)
                         }
                         Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::NOTHING),
                         None => {}
@@ -930,7 +953,7 @@ impl<H: Host> Inner<H> {
     /// repository held: a check tells its round of the head it reads the same way, so that the two are said in the
     /// order they were read, and main's block never goes back to an older head. A look that cannot read the head says
     /// why: it is not taken for a head, nor left unsaid.
-    async fn watch(&self, every: Duration, say: Say) {
+    async fn watch(&self, every: Duration, say: Say, left: Left) {
         loop {
             {
                 let _held = self.repository.lock().await;
@@ -939,6 +962,9 @@ impl<H: Host> Inner<H> {
                     Err(why) => Err(why),
                 };
                 say(head);
+                if let Some(update) = self.host.unfinished_update() {
+                    left(update);
+                }
             }
             tokio::select! {
                 () = tokio::time::sleep(every) => {}
@@ -3055,6 +3081,10 @@ pub(crate) mod tests {
             self.fake.reopen(branch).await
         }
 
+        fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
+            self.fake.unfinished_update()
+        }
+
         fn pull_at(&self, number: u64) -> Option<String> {
             self.fake.pull_at(number)
         }
@@ -4708,9 +4738,12 @@ pub(crate) mod tests {
             words(),
         );
         let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(move |head| {
-            let _ = said.send(head);
-        }));
+        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(
+            move |head| {
+                let _ = said.send(head);
+            },
+            |_| {},
+        ));
         let waited = tokio::time::timeout(Duration::from_secs(10), heard.recv())
             .await
             .expect("the look says something");
@@ -4736,9 +4769,12 @@ pub(crate) mod tests {
             words(),
         );
         let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(move |head| {
-            let _ = said.send(head);
-        }));
+        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(
+            move |head| {
+                let _ = said.send(head);
+            },
+            |_| {},
+        ));
         let within = Duration::from_secs(10);
         for look in 0..2 {
             let found = tokio::time::timeout(within, heard.recv()).await.expect("said at once");
@@ -4837,9 +4873,12 @@ pub(crate) mod tests {
             words(),
         );
         let (said, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(move |head| {
-            let _ = said.send(head);
-        }));
+        let watching = tokio::spawn(acts.watch(Duration::from_secs(3600)).run(
+            move |head| {
+                let _ = said.send(head);
+            },
+            |_| {},
+        ));
         let within = Duration::from_secs(10);
         let first = tokio::time::timeout(within, heard.recv()).await.expect("said at once");
         assert_eq!(first, Some(Ok(main.clone())));

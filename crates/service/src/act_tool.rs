@@ -25,6 +25,17 @@ use store::{Continues, ItemNumber, PullClosing};
 
 use crate::{Levels, PullClosed, PullClosedSaid};
 
+/// The number an observation is named by: digits, with at most one `O` before them.
+pub fn observation_number(text: &str) -> Option<u64> {
+    // default: a number may be given with or without its `O`.
+    let digits = text.strip_prefix('O').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // default: digits past the largest number name no observation.
+    digits.parse().ok()
+}
+
 /// The acts a request may name, each by its key, with the other keys it takes: what the owner's page reads an act by.
 pub const ACTS: [(&str, &[&str]); 20] = [
     ("add", &["as", "level", "flow", "under", "write", "tags", "continues"]),
@@ -686,8 +697,7 @@ impl Reader<'_> {
         }
         let mut numbers = Vec::with_capacity(texts.len());
         for text in texts {
-            // default: what follows `O` that is no number names no observation, which is said as a fault.
-            match text.strip_prefix('O').and_then(|number| number.parse::<u64>().ok()) {
+            match observation_number(&text) {
                 Some(number) => numbers.push(number),
                 None => faults.push(self.said("no_observation", &[("name", &text)])),
             }

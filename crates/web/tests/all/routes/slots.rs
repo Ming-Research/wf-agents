@@ -116,6 +116,7 @@ fn serving() -> (Router, Handle, tempfile::TempDir) {
                                 slots,
                                 children: None,
                                 root_level: None,
+                                run_pages: Default::default(),
                                 engine_project: Scripted::ENGINE_PROJECT.to_string(),
                                 host: None,
                                 levels: levels(),

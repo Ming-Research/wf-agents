@@ -1743,6 +1743,7 @@ mod tests {
             at: Seq(at),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         };
         work.records.extend_rounds([round(1, 1), round(2, 2)]);
         work.records.extend_returned([returned(2, 3)]);
@@ -1879,6 +1880,7 @@ mod tests {
             at: Seq(4),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         assert_eq!(work.run_under_way(&cell("merge")), None, "the round has ended");
         // A second round begun is under way again, until its run is abandoned or finished.

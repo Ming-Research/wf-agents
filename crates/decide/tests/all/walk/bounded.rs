@@ -492,6 +492,7 @@ fn runs_writing(w: &mut World, cell: &str, block: &str, times: usize) {
             at,
             calls_line: None,
             ended: decide::Ending::CameBack,
+            failed: None,
         });
         let at = w.tick();
         w.records.push_finished(Finished {
@@ -660,6 +661,7 @@ fn runs_asking(w: &mut World, cell: &str, times: usize) {
             at,
             calls_line: None,
             ended: decide::Ending::CameBack,
+            failed: None,
         });
         let call = HaltId(w.id());
         let at = w.tick();

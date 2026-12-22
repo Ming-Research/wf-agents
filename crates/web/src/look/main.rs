@@ -34,7 +34,8 @@ pub(super) fn view(driver: &Driver, said: &Said<'_>, room: (usize, usize)) -> St
             let waiting: Vec<String> = (red.waiting.iter())
                 .map(|work| waiting_work(driver, said, *work))
                 .collect();
-            red_lines(said, (&red, came.as_slice()), line, &waiting, &mut lines);
+            let run_said = |run: u64| driver.run_said(Some(project), &run.to_string());
+            red_lines(said, (&red, came.as_slice()), line, &waiting, &run_said, &mut lines);
         }
         None => lines.push(standing(driver, said, project, &heads)),
     }
@@ -121,6 +122,7 @@ fn red_lines(
     (red, came): (&Red, &[Came]),
     line: Option<&Line>,
     waiting: &[String],
+    run_said: &dyn Fn(u64) -> String,
     lines: &mut Vec<String>,
 ) {
     lines.push(said.text("main_red", &[("since", &said.moment(red.since.0))]));
@@ -131,19 +133,25 @@ fn red_lines(
                 unit: test.unit.clone(),
                 name: test.name.clone(),
             };
-            lines.push(failing_line(said, red, &subject, &test.head, test.over_limit.as_ref()));
+            lines.push(failing_line(
+                said,
+                red,
+                &subject,
+                (&test.head, test.over_limit.as_ref()),
+                run_said,
+            ));
         }
         for check in &red.checks {
             let subject = Failing::Check {
                 name: check.name.clone(),
             };
-            lines.push(failing_line(said, red, &subject, &check.head, None));
+            lines.push(failing_line(said, red, &subject, (&check.head, None), run_said));
         }
         for workflow in &red.workflows {
             let subject = Failing::Workflow {
                 name: workflow.name.clone(),
             };
-            lines.push(failing_line(said, red, &subject, &workflow.head, None));
+            lines.push(failing_line(said, red, &subject, (&workflow.head, None), run_said));
         }
         came_lines(said, came, line, lines);
     }
@@ -155,8 +163,14 @@ fn red_lines(
 }
 
 /// The red on this head, a failure or, for a test that passed, a time over the limit (`over`), with the ID the architect
-/// can use to link a repair.
-fn failing_line(said: &Said<'_>, red: &Red, subject: &Failing, head: &str, over: Option<&OverLimit>) -> String {
+/// can use to link a repair, and the run of CI that found it, where one did.
+fn failing_line(
+    said: &Said<'_>,
+    red: &Red,
+    subject: &Failing,
+    (head, over): (&str, Option<&OverLimit>),
+    run_said: &dyn Fn(u64) -> String,
+) -> String {
     let failing = failing_named(said, subject);
     let came = match over {
         None => said.text("failed_on", &[("head", short(head))]),
@@ -174,6 +188,10 @@ fn failing_line(said: &Said<'_>, red: &Red, subject: &Failing, head: &str, over:
                 None => said.text("over_a_limit_on", &[("head", short(head)), ("millis", &millis)]),
             }
         }
+    };
+    let came = match red.runs.get(subject) {
+        Some(run) => said.text("failed_in_run", &[("came", &came), ("run", &run_said(*run))]),
+        None => came,
     };
     let fields = [("failing", failing.as_str()), ("came", came.as_str())];
     match red.occurrences.get(subject) {
@@ -453,11 +471,11 @@ mod tests {
     /// The lines of a red main of the project `p` on which the test `t` of the unit `u` came to fail as `came` says, as
     /// this line of main's commits holds them.
     fn red_said(came: &[Came], line: Option<&Line>) -> Vec<String> {
-        red_said_of(came, line, None)
+        red_said_of(came, line, None, None)
     }
 
     /// As [`red_said`], the test red only as it took longer than the limit, as `over` says, where `over` is given.
-    fn red_said_of(came: &[Came], line: Option<&Line>, over_limit: Option<OverLimit>) -> Vec<String> {
+    fn red_said_of(came: &[Came], line: Option<&Line>, over_limit: Option<OverLimit>, run: Option<u64>) -> Vec<String> {
         let tool = tool();
         let bounds = tool.bounds.clone().expect("the file gives bounds");
         let said = Said {
@@ -487,11 +505,17 @@ mod tests {
                 },
                 "failed-check-id".to_string(),
             )]),
+            runs: (run.iter())
+                .map(|run| {
+                    let (unit, name) = ("u".to_string(), "t".to_string());
+                    (Failing::Test { unit, name }, *run)
+                })
+                .collect(),
             waiting: Vec::new(),
             nightly: Vec::new(),
         };
         let mut lines = Vec::new();
-        red_lines(&said, (&red, came), line, &[], &mut lines);
+        red_lines(&said, (&red, came), line, &[], &|run| run.to_string(), &mut lines);
         lines
     }
 
@@ -530,13 +554,13 @@ mod tests {
         };
         let head = "e".repeat(12);
         assert_eq!(
-            line(red_said_of(&[], None, Some(over(Some(200))))),
+            line(red_said_of(&[], None, Some(over(Some(200))), None)),
             format!(
                 "- test t of u, took longer than the limit of 200 ms on {head} (535 ms). Failure ID `failed-check-id`."
             )
         );
         assert_eq!(
-            line(red_said_of(&[], None, Some(over(None)))),
+            line(red_said_of(&[], None, Some(over(None)), None)),
             format!(
                 "- test t of u, took longer than the project's limit for one test on {head} (535 ms). Failure ID \
                  `failed-check-id`."
@@ -576,6 +600,18 @@ mod tests {
             "{lines:?}"
         );
         assert_eq!(lines[from + 4], "Works waiting for main: none.");
+    }
+
+    // A red test found by a run of CI says the run beside the head it failed on. Fails where no run is said.
+    #[test]
+    fn a_red_test_says_the_run_that_found_it_failing() {
+        let lines = red_said_of(&[], None, None, Some(77));
+        assert!(
+            (lines.iter())
+                .any(|line| line
+                    == "- test t of u, failed on eeeeeeeeeeee, in the run 77. Failure ID `failed-check-id`."),
+            "{lines:?}"
+        );
     }
 
     // A red no reading of which passed before it failed is said as not known, never as no commits; and where the line

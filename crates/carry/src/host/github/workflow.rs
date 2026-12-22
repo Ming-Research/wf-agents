@@ -634,8 +634,8 @@ mod tests {
         }
         // The file names a schedule the reader does not take when a schedule is in a form it does not read, or when its
         // schedule key has no cron line. A schedule outside `on:` is no trigger, so it is not one the reader must take.
-        let unread = unreadable || empty_schedule;
-        (lines.join(eol) + eol, (!unread).then_some(expected))
+        let unreadable = unreadable || empty_schedule;
+        (lines.join(eol) + eol, (!unreadable).then_some(expected))
     }
 
     // schedules() reads the cron lines of the schedule as the file writes them, and no others, whatever the

@@ -165,6 +165,7 @@ fn a_line_closes_before_the_push_and_reopens_only_after_a_definite_refusal() {
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     });
     assert!(w.work.run_under_way(&"merge".into()).is_none());
     closed(&mut w);

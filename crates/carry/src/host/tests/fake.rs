@@ -480,6 +480,10 @@ impl Host for Fake {
         Ok(())
     }
 
+    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
+        None
+    }
+
     fn pull_at(&self, number: u64) -> Option<String> {
         Some(format!("https://host.example/pull/{number}"))
     }

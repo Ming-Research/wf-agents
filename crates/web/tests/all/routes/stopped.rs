@@ -218,6 +218,15 @@ impl Storage for Failing {
         self.store.keep_sample(sample)
     }
 
+    fn add_unfinished_update_observation(
+        &mut self,
+        new: &store::NewObservation,
+        at: Time,
+        update: &store::UnfinishedUpdate,
+    ) -> Result<Option<u64>, store::Fault> {
+        self.store.add_unfinished_update_observation(new, at, update)
+    }
+
     fn add_slow_step_observation(
         &mut self,
         new: &store::NewObservation,
@@ -258,14 +267,14 @@ impl Storage for Failing {
         self.store.add_machine_fault_observation(new, at, key, failed_at)
     }
 
-    fn add_unread_runners_observation(
+    fn add_unreadable_runners_observation(
         &mut self,
         new: &store::NewObservation,
         at: work::Time,
         machine: &str,
         layers: &[store::RunnerLayer],
     ) -> Result<Option<u64>, store::Fault> {
-        self.store.add_unread_runners_observation(new, at, machine, layers)
+        self.store.add_unreadable_runners_observation(new, at, machine, layers)
     }
 
     fn unhandled_machine_faults(&self) -> Result<Vec<(store::MachineFaultKey, u64)>, store::Fault> {

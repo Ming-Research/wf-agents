@@ -232,7 +232,7 @@ fn told_within(
             Some(long) => match program() {
                 Ok(program) => result_of_stream(program.as_ref(), &stream, long, bounds.result, words)
                     .map_err(|e| format!("{}: {e}", named(&stream)))?,
-                Err(unread) => unread,
+                Err(unreadable) => unreadable,
             },
             None => match length(&result).map_err(|e| format!("{}: {e}", named(&result)))? {
                 None | Some(0) => Back::Nothing,
@@ -244,7 +244,7 @@ fn told_within(
                     let printed = std::fs::read(&result).map_err(|e| format!("{}: {e}", named(&result)))?;
                     match program() {
                         Ok(program) => back(program.as_ref(), &printed, words),
-                        Err(unread) => unread,
+                        Err(unreadable) => unreadable,
                     }
                 }
             },
@@ -750,14 +750,14 @@ mod tests {
         let short = format!("{}\n{{\"type\":\"result\",\"result\":\"ok\"}}\n", "x".repeat(100));
         std::fs::write(stream_at(&base, 2), short).unwrap();
         let told = told_within(dir.path(), &base, &bounds, &program(), &programs()).unwrap();
-        let unread = fill(&program().lines_too_long, &[("most", "40")]);
+        let unreadable = fill(&program().lines_too_long, &[("most", "40")]);
         let ok = Back::Returned(Returned {
             text: Some("ok".to_string()),
             ..Returned::default()
         });
         assert_eq!(
             told.tries,
-            [tried("First.", Back::Unreadable(unread)), tried("Second.", ok)]
+            [tried("First.", Back::Unreadable(unreadable)), tried("Second.", ok)]
         );
     }
 
@@ -956,14 +956,14 @@ mod tests {
                 ..Returned::default()
             })
         };
-        let unread = fill(&program().too_long, &[("long", "28"), ("most", "16")]);
+        let unreadable = fill(&program().too_long, &[("long", "28"), ("most", "16")]);
         assert_eq!(
             told.tries,
             [
                 Try {
                     message: "Greet th".to_string(),
                     cut: Some(16),
-                    back: Back::Unreadable(unread),
+                    back: Back::Unreadable(unreadable),
                     ran: None,
                 },
                 tried("Again.", ok()),

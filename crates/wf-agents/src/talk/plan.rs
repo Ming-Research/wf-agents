@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use hyper::Method;
 use web::plan::{Field, Graph, Hits, Layer, LayerStanding, Node, PlanChange, PlanChanges, Row, Standing};
 
-use super::said::{cut_title, item_changed, item_ref, level, utc, who};
+use super::said::{cut_title, first_line, item_changed, item_ref, level, utc, who};
 use super::{encoded, item_number, send};
 
 /// What changed in the plan since the mark.
@@ -254,6 +254,7 @@ pub(super) fn layer_said(layer: &Layer) -> String {
             LayerStanding::WaitsForItems => "waits for items it depends on".to_string(),
             LayerStanding::Runs { slot: true } => "runs, holding a slot".to_string(),
             LayerStanding::Runs { slot: false } => "runs, holding no slot".to_string(),
+            LayerStanding::Stuck { reason } => format!("stuck: {}", first_line(reason)),
         };
         let place = match on.place {
             Some(place) => format!("place {place}"),

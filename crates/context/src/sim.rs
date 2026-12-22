@@ -366,6 +366,7 @@ impl Sim {
             resets: None,
             hindrance: None,
             spent: Spent::NOTHING,
+            stopped_after_ms: None,
         });
         self.take(Event::Resumed);
     }
@@ -390,6 +391,7 @@ impl Sim {
             resets: None,
             hindrance: None,
             spent: Spent::NOTHING,
+            stopped_after_ms: None,
         });
     }
 

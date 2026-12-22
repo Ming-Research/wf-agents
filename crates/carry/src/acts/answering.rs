@@ -169,6 +169,10 @@ impl<H: Host> Host for Answering<H> {
         reopened
     }
 
+    fn unfinished_update(&self) -> Option<store::UnfinishedUpdate> {
+        self.host.unfinished_update()
+    }
+
     fn pull_at(&self, number: u64) -> Option<String> {
         self.host.pull_at(number)
     }

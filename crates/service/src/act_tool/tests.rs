@@ -542,7 +542,7 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
         r##"{"add": "One two three four five six", "flow": "engineer", "under": ["#1"]}, "##,
         r##"{"add": "Greet", "level": "9", "flow": "engineer", "under": ["#1"]}, "##,
         r##"{"change": "#2", "continues": {"branch": "old", "pull": 1}}, "##,
-        r##"{"observations": ["12"], "delete": true}, {"observations": ["O12"]}, "##,
+        r##"{"observations": ["OO12"], "delete": true}, {"observations": ["O12"]}, "##,
         r##"{"tell": "two", "text": " "}, {"close_pull": "PR12"}, "##,
         r##"{"observe": "Slow", "text": "It is slow.", "engine": "yes"}, "##,
         r##"{"close_pull": 12, "why": "It is old."}"##,
@@ -569,7 +569,7 @@ fn every_act_that_cannot_be_read_is_said_at_once_by_its_place_with_why() {
         ("add", why("title", &[("why", &title)])),
         ("add", why("level", &[("why", &level)])),
         ("change", why("continues", &[])),
-        ("observations", why("no_observation", &[("name", "12")])),
+        ("observations", why("no_observation", &[("name", "OO12")])),
         ("observations", why("take_or_delete", &[])),
         ("tell", missing("tell", "text")),
         (

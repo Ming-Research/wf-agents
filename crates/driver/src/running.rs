@@ -110,8 +110,8 @@ impl Driver {
             .then(|| self.standings().standing(item))
     }
 
-    /// The works of the project's items that have not ended, but its root's, in the order its free slots go in
-    /// ([`Items::positions`]), each with how it stands; none where the project has no root.
+    /// The works of the project's items that have not ended, those at fault among them, but its root's, in the order
+    /// its free slots go in ([`Items::positions`]), each with how it stands; none where the project has no root.
     pub fn project_order(&self, project: &str) -> Vec<Ordered> {
         let items = self.standings();
         let root = (self.works.values()).find(|held| {
@@ -129,7 +129,7 @@ impl Driver {
             .filter_map(|(_, item)| {
                 let work = *self.of_item.get(&item)?;
                 let held = self.works.get(&work)?;
-                (held.standing == Standing::Going).then(|| Ordered {
+                (!matches!(held.standing, Standing::Ended(_))).then(|| Ordered {
                     work,
                     standing: items.standing(item),
                     slot: holds_slot(held),

@@ -48,12 +48,14 @@ pub(super) fn every_kind() -> Records {
                 at: Seq(4),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             },
             Returned {
                 run: a,
                 at: Seq(10),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             },
         ]
         .into(),

@@ -19,6 +19,7 @@ fn failed_as(run: RunId, failure: Failure) -> Event {
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     }
 }
 
@@ -225,6 +226,7 @@ fn a_round_that_failed_for_another_cause_pauses_the_work_with_a_sentence_and_the
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     });
     let pause = decide::pause(&w.work.records).expect("the work is paused");
     let said = format!("The round failed. The cause: {cause}.");
@@ -402,6 +404,7 @@ fn kept_as(run: RunId, hindrance: Hindrance) -> Event {
         resets: None,
         hindrance: Some(hindrance),
         spent: spent(1),
+        stopped_after_ms: None,
     }
 }
 

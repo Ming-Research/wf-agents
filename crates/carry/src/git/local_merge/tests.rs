@@ -968,7 +968,7 @@ fn aheadable() -> (Repo, String, String) {
 async fn a_prepared_advance_refuses_a_checkout_switched_to_another_branch_at_the_same_head() {
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
-    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to, &mut None)
         .await
         .expect("the move is prepared");
     run(dir, &["switch", "-q", "-c", "other"]);
@@ -996,13 +996,13 @@ async fn an_advance_is_refused_where_main_moved_or_the_target_does_not_hold_it()
     let dir = &repo.project.repo;
     let later = commit(dir, "later", "Later.\n");
 
-    let moved = advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to).await;
+    let moved = advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to, &mut None).await;
     let Err(Stopped::Refused(NotMerged::Failed(why))) = moved else {
         panic!("expected a refusal for the moved main, got {moved:?}");
     };
     assert!(why.why.contains(&later) && why.why.contains(&from), "{}", why.why);
 
-    let apart = advance(&repo.project, dir, &Moving::main(&repo.project), &later, &to).await;
+    let apart = advance(&repo.project, dir, &Moving::main(&repo.project), &later, &to, &mut None).await;
     let Err(Stopped::Refused(NotMerged::Failed(why))) = apart else {
         panic!("expected a refusal for a target that does not hold main, got {apart:?}");
     };
@@ -1032,7 +1032,8 @@ async fn an_advance_stopped_during_the_write_is_reported_and_neither_undone_fini
     run(&dir, &["config", "filter.slow.smudge", &wait]);
     {
         let main = Moving::main(&repo.project);
-        let moving = advance(&repo.project, &dir, &main, &from, &to);
+        let mut prepared_in = None;
+        let moving = advance(&repo.project, &dir, &main, &from, &to, &mut prepared_in);
         tokio::pin!(moving);
         tokio::select! {
             done = &mut moving => panic!("the move ended before its write began: {done:?}"),
@@ -1047,7 +1048,7 @@ async fn an_advance_stopped_during_the_write_is_reported_and_neither_undone_fini
         held.contains("kind: advance") && held.contains(&format!("candidate: {to}")),
         "{held}"
     );
-    let retried = advance(&repo.project, &dir, &Moving::main(&repo.project), &from, &to).await;
+    let retried = advance(&repo.project, &dir, &Moving::main(&repo.project), &from, &to, &mut None).await;
     let Err(Stopped::Refused(NotMerged::Failed(stopped))) = retried else {
         panic!("expected the stopped update to be reported, got {retried:?}");
     };
@@ -1069,7 +1070,7 @@ async fn an_advance_refused_after(setup: impl FnOnce(&Path), change: impl FnOnce
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
     setup(dir);
-    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to, &mut None)
         .await
         .expect("the move is prepared");
     change(dir);
@@ -1149,7 +1150,7 @@ async fn a_prepared_advance_refuses_a_setting_that_decides_the_files_changed_aft
 async fn a_prepared_advance_refuses_a_main_that_moved_after_it_was_prepared() {
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
-    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to, &mut None)
         .await
         .expect("the move is prepared");
     let later = commit(dir, "later", "Later.\n");
@@ -1190,7 +1191,7 @@ async fn a_prepared_advance_leaves_an_index_reservation_that_appeared_after_it_w
 async fn a_prepared_advance_writes_by_the_attributes_the_checkout_has_when_it_writes() {
     let (repo, from, to) = aheadable();
     let dir = &repo.project.repo;
-    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to)
+    let prepared = prepare_advance(&repo.project, dir, &Moving::main(&repo.project), &from, &to, &mut None)
         .await
         .expect("the move is prepared");
     write_ignored(dir, ".gitattributes", "addition text eol=crlf\n");
@@ -1251,6 +1252,7 @@ async fn a_works_branch_is_moved_forward_in_its_worktree_and_only_it() {
         &Moving::work(&place.branch, &scratch),
         &from,
         &to,
+        &mut None,
     )
     .await
     .expect("the branch is moved");
@@ -1285,6 +1287,7 @@ async fn an_ignored_file_of_the_worktree_in_the_way_of_the_move_of_its_branch_is
         &Moving::work(&place.branch, &scratch),
         &from,
         &to,
+        &mut None,
     )
     .await;
 
@@ -1313,6 +1316,7 @@ async fn a_worktree_on_another_branch_is_refused_the_move_of_the_works_branch() 
         &Moving::work(&place.branch, &scratch),
         &from,
         &to,
+        &mut None,
     )
     .await;
 
@@ -1342,9 +1346,24 @@ async fn the_moves_of_two_works_branches_are_prepared_in_places_of_their_own() {
         Moving::work(&two.branch, &two_scratch),
     );
 
+    let (mut one_prepared, mut two_prepared) = (None, None);
     let (first, second) = tokio::join!(
-        advance(&repo.project, &one.dir, &one_moving, &one_from, &one_to),
-        advance(&repo.project, &two.dir, &two_moving, &two_from, &two_to),
+        advance(
+            &repo.project,
+            &one.dir,
+            &one_moving,
+            &one_from,
+            &one_to,
+            &mut one_prepared
+        ),
+        advance(
+            &repo.project,
+            &two.dir,
+            &two_moving,
+            &two_from,
+            &two_to,
+            &mut two_prepared
+        ),
     );
 
     first.expect("the first work's branch is moved");

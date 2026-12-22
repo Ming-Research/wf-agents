@@ -33,7 +33,7 @@ pub const JUDGED_EVERY: u64 = 30_000;
 /// A list of a repository's runners that GitHub did not give: which list it is, of which repository or organisation,
 /// and GitHub's own words for why.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Unread {
+pub struct UnreadableLayer {
     pub layer: RunnerLayer,
     pub why: String,
 }
@@ -48,7 +48,7 @@ pub struct RunnersSeen {
     pub source: String,
     pub online: usize,
     pub busy: usize,
-    pub unread: Vec<Unread>,
+    pub unreadable: Vec<UnreadableLayer>,
 }
 
 /// What a wait says of a machine, at the moment it says it.
@@ -275,31 +275,31 @@ impl Loads {
         Some((
             *at,
             RunnersSeen {
-                unread: self.unread_of(machine),
+                unreadable: self.unreadable_of(machine),
                 ..latest.clone()
             },
         ))
     }
 
     /// The lists of the machine's runners that the latest listing of each project could not read, each once, in order.
-    pub fn unread_of(&self, machine: &str) -> Vec<Unread> {
-        let unread: BTreeSet<&Unread> = (self.runners.iter())
+    pub fn unreadable_of(&self, machine: &str) -> Vec<UnreadableLayer> {
+        let unreadable: BTreeSet<&UnreadableLayer> = (self.runners.iter())
             .filter(|((on, _), _)| on == machine)
-            .flat_map(|(_, (_, seen))| seen.unread.iter())
+            .flat_map(|(_, (_, seen))| seen.unreadable.iter())
             .collect();
-        let mut once: Vec<Unread> = Vec::new();
-        for unread in unread {
-            if !once.iter().any(|kept| kept.layer == unread.layer) {
-                once.push(unread.clone());
+        let mut once: Vec<UnreadableLayer> = Vec::new();
+        for unreadable in unreadable {
+            if !once.iter().any(|kept| kept.layer == unreadable.layer) {
+                once.push(unreadable.clone());
             }
         }
         once
     }
 
     /// The machines whose runners the latest listing of a project could not read in full.
-    pub fn unread_machines(&self) -> Vec<String> {
+    pub fn unreadable_machines(&self) -> Vec<String> {
         let machines: BTreeSet<&str> = (self.runners.iter())
-            .filter(|(_, (_, seen))| !seen.unread.is_empty())
+            .filter(|(_, (_, seen))| !seen.unreadable.is_empty())
             .map(|((machine, _), _)| machine.as_str())
             .collect();
         machines.into_iter().map(str::to_string).collect()
@@ -422,16 +422,19 @@ fn works_of(works: impl IntoIterator<Item = WorkNumber>) -> String {
 
 /// The lists of runners that could not be read, as words: each with its repository or organisation, the permission
 /// GitHub's table asks of an App to list it, and GitHub's words for why it was not given.
-pub fn unread_said(words: &ObservedWords, unread: &[Unread]) -> String {
-    let said: Vec<String> = (unread.iter())
-        .map(|unread| {
-            let text = match unread.layer.kind {
+pub fn unreadable_said(words: &ObservedWords, unreadable: &[UnreadableLayer]) -> String {
+    let said: Vec<String> = (unreadable.iter())
+        .map(|unreadable| {
+            let text = match unreadable.layer.kind {
                 store::LayerKind::Repository => &words.load_layer_repository,
                 store::LayerKind::Organisation => &words.load_layer_organisation,
             };
             fill(
                 text,
-                &[("name", unread.layer.name.as_str()), ("why", unread.why.as_str())],
+                &[
+                    ("name", unreadable.layer.name.as_str()),
+                    ("why", unreadable.why.as_str()),
+                ],
             )
         })
         .collect();
@@ -452,21 +455,21 @@ pub fn runners_said(words: &ObservedWords, now: Time, seen: Option<(Time, Runner
         ("ago", ago.clone()),
     ];
     let counts: Vec<(&str, &str)> = counts.iter().map(|(key, value)| (*key, value.as_str())).collect();
-    if runners.unread.is_empty() {
+    if runners.unreadable.is_empty() {
         return fill(&words.load_runners, &counts);
     }
-    let why = unread_said(words, &runners.unread);
+    let why = unreadable_said(words, &runners.unreadable);
     let slots: Vec<(&str, &str)> = counts.iter().copied().chain([("why", why.as_str())]).collect();
     match runners.online {
         0 => fill(&words.load_runners_uncounted, &slots),
-        _ => fill(&words.load_runners_unread, &slots),
+        _ => fill(&words.load_runners_unreadable, &slots),
     }
 }
 
 /// What the engine says to the architect of a machine whose runners it could not all read, as the title and the text of
 /// an observation, in the words of the flow: the lists it could not read, each with GitHub's words for why.
-pub fn say_runners(words: &ObservedWords, machine: &str, unread: &[Unread]) -> (String, String) {
-    let why = unread_said(words, unread);
+pub fn say_runners(words: &ObservedWords, machine: &str, unreadable: &[UnreadableLayer]) -> (String, String) {
+    let why = unreadable_said(words, unreadable);
     let slots = [("machine", machine), ("why", why.as_str())];
     (fill(&words.runners_title, &slots), fill(&words.runners_text, &slots))
 }
@@ -644,7 +647,7 @@ mod tests {
                 .to_string(),
             load_runners: "{busy} of {online} busy {ago} ago".to_string(),
             load_runners_unlisted: "runners not listed".to_string(),
-            load_runners_unread: "at least {busy} of at least {online} busy {ago} ago; not read: {why}".to_string(),
+            load_runners_unreadable: "at least {busy} of at least {online} busy {ago} ago; not read: {why}".to_string(),
             load_runners_uncounted: "none counted {ago} ago; not read: {why}".to_string(),
             load_layer_repository: "repository {name} ({why})".to_string(),
             load_layer_organisation: "organisation {name} ({why})".to_string(),
@@ -655,18 +658,18 @@ mod tests {
     }
 
     /// What a project's listing of the runners said.
-    fn counted(source: &str, online: usize, busy: usize, unread: Vec<Unread>) -> RunnersSeen {
+    fn counted(source: &str, online: usize, busy: usize, unreadable: Vec<UnreadableLayer>) -> RunnersSeen {
         RunnersSeen {
             source: source.to_string(),
             online,
             busy,
-            unread,
+            unreadable,
         }
     }
 
     /// A list of runners that GitHub did not give, of the repository or of the organisation.
-    fn not_read(kind: store::LayerKind, name: &str, why: &str) -> Unread {
-        Unread {
+    fn not_read(kind: store::LayerKind, name: &str, why: &str) -> UnreadableLayer {
+        UnreadableLayer {
             layer: RunnerLayer {
                 kind,
                 name: name.to_string(),
@@ -1041,8 +1044,8 @@ mod tests {
             (at, seen.source.as_str(), seen.online, seen.busy),
             (Time(2), "acme/other", 3, 1)
         );
-        let names: Vec<(store::LayerKind, &str)> = (seen.unread.iter())
-            .map(|unread| (unread.layer.kind, unread.layer.name.as_str()))
+        let names: Vec<(store::LayerKind, &str)> = (seen.unreadable.iter())
+            .map(|unreadable| (unreadable.layer.kind, unreadable.layer.name.as_str()))
             .collect();
         assert_eq!(
             names,
@@ -1053,7 +1056,7 @@ mod tests {
             ],
             "each list of each project once, the organisation's one list of both"
         );
-        assert_eq!(loads.unread_machines(), ["14900k"]);
+        assert_eq!(loads.unreadable_machines(), ["14900k"]);
         // The other project reads its lists well: only what the first project could not read stands.
         loads.seen(
             Time(3),
@@ -1061,7 +1064,7 @@ mod tests {
             work,
             Seen::Runners(counted("acme/other", 3, 1, Vec::new())),
         );
-        assert_eq!(loads.unread_of("14900k"), {
+        assert_eq!(loads.unreadable_of("14900k"), {
             let mut left = widgets.clone();
             left.sort();
             left
@@ -1072,8 +1075,8 @@ mod tests {
             work,
             Seen::Runners(counted("acme/widgets", 1, 0, Vec::new())),
         );
-        assert_eq!(loads.unread_of("14900k"), []);
-        assert!(loads.unread_machines().is_empty());
+        assert_eq!(loads.unreadable_of("14900k"), []);
+        assert!(loads.unreadable_machines().is_empty());
         assert_eq!(loads.runners_of("elsewhere"), None);
     }
 

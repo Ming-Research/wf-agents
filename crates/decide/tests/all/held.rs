@@ -21,6 +21,7 @@ fn run(records: &mut Records, n: u64, at: u64, finished: bool) -> u64 {
         at: Seq(at + 2),
         ended: Ending::CameBack,
         calls_line: None,
+        failed: None,
     });
     if !finished {
         return at + 3;

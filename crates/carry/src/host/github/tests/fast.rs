@@ -2341,7 +2341,8 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     };
     hub.github().cancels_into(vec![took("bench", 7), took("prepare", 8)]);
     hub.github().logged(7, &cancelled_log());
-    let unread_job = "- prepare: ended without judging the code (cancelled) https://github.example/checks/prepare\n  Its \
+    let unreadable_job = "- prepare: ended without judging the code (cancelled) https://github.example/checks/prepare\n  \
+                      Its \
                       steps:\n    - Set up job: passed in 2 s\n    - Build: passed in 40 s\n    - Time the benchmark: ended \
                       without judging the code (cancelled)\n  Its log could not be read: HTTP 404: Not Found";
     let asked = measured(&["compare"]);
@@ -2357,7 +2358,7 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
         "{said}"
     );
     assert!(said.contains(&cancelled_job_said("bench")), "{said}");
-    assert!(said.contains(unread_job), "{said}");
+    assert!(said.contains(unreadable_job), "{said}");
     assert!(
         said.contains(
             "What slice 1 measured is not known: the run did not complete \
@@ -2383,7 +2384,7 @@ async fn a_measurement_cancelled_by_its_limit_or_by_a_person_is_said_so_and_give
     );
     assert!(!said.contains("someone else"), "{said}");
     assert!(said.contains(&cancelled_job_said("bench")), "{said}");
-    assert!(said.contains(unread_job), "{said}");
+    assert!(said.contains(unreadable_job), "{said}");
     assert!(
         said.contains(
             "What slice 1 measured is not known: RUN-ARTIFACT-MISSING \
@@ -2562,7 +2563,7 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
     let said = hub.named_check(&measured(&["compare"])).await.unwrap().expect("run");
     assert!(
         said.contains(
-            "What slice 1 measured is not known: RUN-ARTIFACT-UNREAD \
+            "What slice 1 measured is not known: RUN-ARTIFACT-UNREADABLE \
              measurement: bench.csv is not as the measurement's contract says:\n- it has no column side"
         ),
         "{said}"
@@ -3738,7 +3739,7 @@ async fn a_file_of_seconds_that_cannot_be_read_fails_the_reading_of_the_artifact
     )
     .await;
     assert!(
-        said.contains("RUN-ARTIFACT-UNREAD test-results: test/rust.seconds.csv, line 3: the seconds"),
+        said.contains("RUN-ARTIFACT-UNREADABLE test-results: test/rust.seconds.csv, line 3: the seconds"),
         "{said}"
     );
     let [read] = timed_of(&events)[..] else {

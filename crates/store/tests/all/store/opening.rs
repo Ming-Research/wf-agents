@@ -393,6 +393,15 @@ pub(crate) fn before_the_line_of_calls(work: &mut Work) {
     });
 }
 
+/// A work as a file made before a failed round kept its kind, obstacle and stop limit holds it: no return says why.
+pub(crate) fn before_a_failed_round_kept_why(work: &mut Work) {
+    work.records.change_in_place(|r| {
+        for returned in r.returned.iter_mut() {
+            returned.failed = None;
+        }
+    });
+}
+
 /// A work as a file made before pauses kept what they wait for holds it: its pauses wait for no item, which no table kept.
 pub(crate) fn before_pauses_waited_for_items(work: &mut Work) {
     work.records.change_in_place(|r| {
@@ -440,6 +449,7 @@ pub(crate) fn before_jobs_said_how_long_they_queued(work: &mut Work) {
 /// limit of calls kept, of which these works have none.
 pub(crate) fn before_calls_were_judged(mut work: Work) -> Work {
     work.first_asked.clear();
+    before_a_failed_round_kept_why(&mut work);
     work
 }
 
@@ -818,6 +828,7 @@ fn a_file_before_the_program_of_each_try_was_kept_is_migrated_and_each_of_its_tr
     }
     before.said_sessions.clear();
     before_the_line_of_calls(&mut before);
+    before_a_failed_round_kept_why(&mut before);
     assert_eq!(loaded, before, "the rest is read as it was kept");
 }
 
@@ -1311,6 +1322,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
         resets: None,
         hindrance: None,
         spent,
+        stopped_after_ms: None,
     });
     d.fail("The agent's program could not start.");
     d.on(Event::Resumed);
@@ -1335,6 +1347,8 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
         shape(&new.path),
         "the migrated file has other tables than a new one"
     );
+    let mut work = work;
+    before_a_failed_round_kept_why(&mut work);
     let mut loaded = store.load(WorkNumber(1)).expect("the work loads");
     assert_eq!(loaded, work, "the work is read as it was kept");
     assert!(loaded.records.returned.len() >= 2, "the work kept more than one return");
@@ -1356,6 +1370,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
         at,
         ended: decide::Ending::Guarded,
         calls_line: Some(line),
+        failed: None,
     });
     store.save(WorkNumber(1), &loaded).expect("the work is saved");
     assert_eq!(store.load(WorkNumber(1)), Ok(loaded.clone()));
@@ -1794,9 +1809,9 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
             assert!(!after.contains_key(table), "the migrated file still has {table}");
             continue;
         }
-        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before, and
-        // the one that keeps how a round ended adds one more, read from what came back of the round, which the work
-        // loaded at the end holds as it was kept.
+        // The migration that keeps the line of calls adds three columns to `returned`, null in each row kept before, the
+        // one that keeps how a round ended adds one more, read from what came back of the round, which the work loaded
+        // at the end holds as it was kept, and the one that keeps why a round failed adds three, null in each.
         if table == "returned" {
             let mut with_no_line: Vec<Vec<String>> = rows
                 .iter()
@@ -1807,7 +1822,11 @@ fn a_file_before_the_accounts_were_kept_is_migrated_keeping_every_row_it_holds_i
                 })
                 .collect();
             with_no_line.sort();
-            let mut lines: Vec<Vec<String>> = (after[table].iter()).map(|row| row[..row.len() - 1].to_vec()).collect();
+            assert!(
+                (after[table].iter()).all(|row| row[row.len() - 3..].iter().all(|value| value == "Null")),
+                "a row kept before says why its round failed"
+            );
+            let mut lines: Vec<Vec<String>> = (after[table].iter()).map(|row| row[..row.len() - 4].to_vec()).collect();
             lines.sort();
             assert_eq!(lines, with_no_line, "the rows of {table}");
             continue;

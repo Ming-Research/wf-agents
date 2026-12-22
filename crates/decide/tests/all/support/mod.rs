@@ -349,6 +349,7 @@ impl World {
             at,
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
     }
 
@@ -437,6 +438,7 @@ impl World {
                 at,
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
         }
         let at = self.tick();
@@ -588,6 +590,7 @@ impl World {
             at,
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
     }
 

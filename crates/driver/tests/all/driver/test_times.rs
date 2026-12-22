@@ -284,6 +284,7 @@ fn stepped(asking: &str, n: u64, merged: Option<u64>, steps: &[(&str, u64)]) -> 
             })
             .collect(),
         tests: Vec::new(),
+        run: Some(1_000 + n),
         ..reading(asking)
     }
 }
@@ -325,6 +326,8 @@ fn a_step_that_became_slower_is_said_once_in_an_observation_of_the_work_that_mer
     give_groups(&mut h, work, &mut n, 1, Some(merged.0), &[("carry", 4_000)]);
     give_groups(&mut h, work, &mut n, 2, None, &[("carry", 4_000)]);
     let now = h.now();
+    let pages = [(PROJECT.to_string(), "https://github.example/runs/".to_string())];
+    h.dm().hold_run_pages(pages.into());
     assert_eq!(h.dm().note_slow_steps(now, ENGINE, work), Ok(1));
     let kept = h.reader.engine_observations().expect("the observations are read");
     assert_eq!(kept.len(), 1);
@@ -336,6 +339,8 @@ fn a_step_that_became_slower_is_said_once_in_an_observation_of_the_work_that_mer
         "{}",
         o.text
     );
+    // The runs it was read from are named by their addresses, the project having one.
+    assert!(o.text.contains("https://github.example/runs/1026"), "{}", o.text);
     // More runs on the slow commits say it no more.
     give_groups(&mut h, work, &mut n, 2, None, &[("carry", 4_000)]);
     let now = h.now();
@@ -599,6 +604,7 @@ fn a_changed_number_of_values_judges_the_kept_checks_by_the_new_one() {
             slots: slots_of(SLOTS),
             children: None,
             root_level: None,
+            run_pages: Default::default(),
         };
         h.dm()
             .apply_settings(now, applied)

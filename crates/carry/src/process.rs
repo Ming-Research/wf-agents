@@ -425,7 +425,7 @@ enum Given {
 /// Writes what the program is given on its standard input, and closes the pipe once written, which tells the program
 /// it has all of it, unless it is to be kept open. A file that cannot be read to its end is said in `unread`: the program
 /// has been given part of it, and no run that ends is to be taken for one that had all.
-async fn push(stdin: &mut Option<(tokio::process::ChildStdin, Given)>, keep: bool, unread: &mut Option<String>) {
+async fn push(stdin: &mut Option<(tokio::process::ChildStdin, Given)>, keep: bool, unreadable: &mut Option<String>) {
     if let Some((pipe, given)) = stdin.as_mut() {
         match given {
             // default: a program that ends before it reads all of its input closes the pipe, which is its own to do.
@@ -443,7 +443,7 @@ async fn push(stdin: &mut Option<(tokio::process::ChildStdin, Given)>, keep: boo
                             }
                         }
                         Err(e) => {
-                            *unread = Some(e.to_string());
+                            *unreadable = Some(e.to_string());
                             break;
                         }
                     }
@@ -474,7 +474,7 @@ struct Pipes<'a> {
     /// Whether the pipe of the standard input is kept open once what the program is given is written.
     keep_input: bool,
     /// Why the file the program was given could not be read to its end, where it could not.
-    unread: Option<String>,
+    unreadable: Option<String>,
     stdout: Option<tokio::process::ChildStdout>,
     stderr: Option<tokio::process::ChildStderr>,
     out: Taken<'a>,
@@ -489,7 +489,7 @@ impl<'a> Pipes<'a> {
         Pipes {
             stdin: stdin.zip(child.stdin.take()).map(|(given, pipe)| (pipe, given)),
             keep_input: false,
-            unread: None,
+            unreadable: None,
             out: Taken::new(lines, stdout.is_some()),
             err: Taken::new(None, stderr.is_some()),
             stdout,
@@ -505,7 +505,7 @@ impl<'a> Pipes<'a> {
         let Pipes {
             stdin,
             keep_input,
-            unread,
+            unreadable,
             stdout,
             stderr,
             out,
@@ -514,7 +514,7 @@ impl<'a> Pipes<'a> {
         let ended = {
             let reading = async {
                 tokio::join!(
-                    push(stdin, *keep_input, unread),
+                    push(stdin, *keep_input, unreadable),
                     pull_from(stdout, out),
                     pull_from(stderr, err)
                 );
@@ -544,7 +544,7 @@ impl<'a> Pipes<'a> {
     /// What the program printed on its standard output and on its standard error. Where its standard output could not be
     /// read, why; where its standard error could not be read to its end, what was read, and why it is no more.
     fn into_kept(self, program: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
-        if let Some(why) = &self.unread {
+        if let Some(why) = &self.unreadable {
             return Err(format!(
                 "the file {program} was given could not be read to its end: {why}"
             ));
@@ -1911,7 +1911,7 @@ mod tests {
         Pipes {
             stdin: None,
             keep_input: false,
-            unread: None,
+            unreadable: None,
             stdout: None,
             stderr: None,
             out,
@@ -3943,10 +3943,10 @@ while [ ! -s '{file}' ]; do sleep 0.001; done"#,
         .expect_err("a file that is not there is no empty input");
         assert!(String::from(missing).contains("none"));
 
-        let unread = output_given_file(shell("cat >/dev/null"), dir.path(), Duration::from_secs(20))
+        let unreadable = output_given_file(shell("cat >/dev/null"), dir.path(), Duration::from_secs(20))
             .await
             .expect_err("a directory cannot be read as a file");
-        assert!(String::from(unread).contains("could not be read to its end"));
+        assert!(String::from(unreadable).contains("could not be read to its end"));
     }
 
     // A program that ends where an answer is waited for has not answered: the error says so with what it printed on its

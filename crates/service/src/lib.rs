@@ -84,7 +84,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 pub use work::Actor;
 use work::{Ask, Halt, RanOn, Time};
 
-pub use act_tool::Acting;
+pub use act_tool::{Acting, observation_number};
 pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
     FileChanged, Fork, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation,
@@ -95,6 +95,7 @@ pub use carriers::{
     Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
+pub use driver::record_fault_words;
 pub use driver::{
     Along, Children, Crowded, Going, InUse, Instead, Judging, ProgramRead, Queued, Said, Under, Window, WorkUse,
 };
@@ -106,7 +107,7 @@ pub use script::Script;
 pub use scripted::Scripted;
 pub use standing::{Standing, Times};
 pub use titles::{title_fits, word_count};
-pub use words::{crowded_words, record_fault_words, store_fault_words};
+pub use words::{crowded_words, store_fault_words};
 
 /// How many changes are kept for a listener that has not read them yet. One that falls further behind is told that
 /// everything may have changed.
@@ -367,6 +368,7 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
         Message::Machine { .. } => ("Machine", ""),
         Message::MeasurementsRecovered { .. } => ("MeasurementsRecovered", ""),
         Message::MeasurementRecoveryFailed { .. } => ("MeasurementRecoveryFailed", ""),
+        Message::UpdateUnfinished { .. } => ("UpdateUnfinished", ""),
     }
 }
 
@@ -665,6 +667,11 @@ pub enum Message {
     MainUnreadable {
         project: String,
         why: String,
+    },
+    /// An update of a checkout of the project was left unfinished.
+    UpdateUnfinished {
+        project: String,
+        update: store::UnfinishedUpdate,
     },
     /// The works are read, as the driver holds them now.
     Read(Reader),
@@ -1008,6 +1015,8 @@ pub trait ToTheLoop: Send + Sync + 'static {
     fn main_said(&self, project: &str, content: &str);
     /// The watch could not read the head of the project's main.
     fn main_unreadable(&self, project: &str, why: &str);
+    /// An update of a checkout of the project was left unfinished, which the loop says once in an observation.
+    fn update_unfinished(&self, project: &str, update: store::UnfinishedUpdate);
 }
 
 impl ToTheLoop for Handle {
@@ -1025,6 +1034,10 @@ impl ToTheLoop for Handle {
 
     fn main_unreadable(&self, project: &str, why: &str) {
         Handle::main_unreadable(self, project, why);
+    }
+
+    fn update_unfinished(&self, project: &str, update: store::UnfinishedUpdate) {
+        Handle::update_unfinished(self, project, update);
     }
 }
 
@@ -1067,6 +1080,8 @@ pub struct Settled {
     pub children: Option<Children>,
     /// The level of an item on a flow whose items stand at a root.
     pub root_level: Option<String>,
+    /// What the address of a run of CI begins with, of each project whose host has a page for its runs.
+    pub run_pages: BTreeMap<String, String>,
     /// The project the observations the engine adds of its own are of.
     pub engine_project: String,
     /// The look at the network to the host the acts reach; none where no network reaches it.
@@ -1117,6 +1132,7 @@ impl Service {
         if let Some(level) = carriers.root_level.clone() {
             driver.hold_root_level(level);
         }
+        driver.hold_run_pages(carriers.run_pages.clone());
         // What the engine could not hold of a work's records as it started is told the architect beside the others.
         // From here a failure of opening ends the launch the driver kept as a fault, as one of the driver's own does.
         let observed = match driver.note_unreadable(now, &carriers.engine_project) {
@@ -1541,6 +1557,13 @@ impl Service {
                     self.publish_measurements(self.now()?)?;
                     self.tell_nightly();
                 }
+            }
+            Message::UpdateUnfinished { project, update } => {
+                let now = self.now()?;
+                let said = (self.driver)
+                    .note_unfinished_update(now, &self.carriers.engine_project, &project, &update)
+                    .map_err(Fault::Driver)?;
+                self.observed |= said > 0;
             }
             Message::MainReadings { run } => {
                 let now = self.now()?;
@@ -2130,6 +2153,7 @@ impl Service {
                             }),
                             children: settled.children,
                             root_level: settled.root_level.clone(),
+                            run_pages: settled.run_pages.clone(),
                             ..(*self.carriers).clone()
                         });
                         let applied = driver::Applied {
@@ -2138,6 +2162,7 @@ impl Service {
                             slots: settled.slots,
                             children: settled.children,
                             root_level: settled.root_level,
+                            run_pages: settled.run_pages,
                         };
                         match self.driver.apply_settings(now, applied) {
                             Ok(todos) => {
@@ -4172,6 +4197,14 @@ impl Handle {
         let _ = self.to.send(message);
     }
 
+    /// Says that an update of a checkout of the project of this name was left unfinished, for the loop to say in an
+    /// observation; nothing where the loop has ended.
+    pub fn update_unfinished(&self, project: &str, update: store::UnfinishedUpdate) {
+        let project = project.to_string();
+        // default: the send fails only where the loop has ended, as the doc says ("nothing where the loop has ended").
+        let _ = self.to.send(Message::UpdateUnfinished { project, update });
+    }
+
     /// Says what the engine measured of its own load over a stretch, for the loop to keep with when it ended and how long
     /// it was busy; whether the loop is still there to keep it.
     pub fn sampled(&self, stretch: sampling::Stretch) -> bool {
@@ -5754,6 +5787,7 @@ mod tests {
                         decide::Ending::CameBack
                     },
                     calls_line: None,
+                    failed: None,
                 });
                 if failed {
                     work.back.insert(
@@ -5895,6 +5929,7 @@ mod tests {
                 run,
                 ended: decide::Ending::Failed,
                 calls_line: None,
+                failed: None,
             });
             work.back.insert(
                 (run, 1),
@@ -6354,6 +6389,7 @@ mod tests {
                         decide::Ending::CameBack
                     },
                     calls_line: None,
+                    failed: None,
                 });
                 let back = if failed {
                     work::Back::Failed {

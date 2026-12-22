@@ -1422,6 +1422,8 @@ pub struct Carriers {
     /// The level of an item on a flow whose items stand at a root, as the installation's settings say
     /// ([`driver::Driver::hold_root_level`]); none where no settings say, when no such item is held to a level.
     pub root_level: Option<String>,
+    /// What the address of a run of CI begins with, of each project whose host has a page for its runs.
+    pub run_pages: BTreeMap<String, String>,
     /// The check of the outside the agents' rounds need, while they wait for it.
     pub outside: Arc<dyn Outside>,
     /// The look at the network to the host the acts reach; none where no network reaches it, as the local repository.
@@ -1799,6 +1801,31 @@ impl RoundReply {
         why: String,
         spent: Spent,
     ) {
+        self.say_failed(failure, resets, hindrance, why, spent, None);
+    }
+
+    /// The round of an act of the engine's failed, for this reason, as [`Self::failed_as`] says, `stopped_after_ms`
+    /// being the time limit of its cell at which the engine stopped it, where it did. An act takes no cost and no
+    /// tokens.
+    pub fn act_failed(
+        self,
+        failure: Failure,
+        hindrance: Option<Hindrance>,
+        stopped_after_ms: Option<u64>,
+        why: String,
+    ) {
+        self.say_failed(failure, None, hindrance, why, Spent::NOTHING, stopped_after_ms);
+    }
+
+    fn say_failed(
+        self,
+        failure: Failure,
+        resets: Option<Time>,
+        hindrance: Option<Hindrance>,
+        why: String,
+        spent: Spent,
+        stopped_after_ms: Option<u64>,
+    ) {
         let event = Event::Failed {
             run: self.run,
             why,
@@ -1806,6 +1833,7 @@ impl RoundReply {
             resets,
             hindrance,
             spent,
+            stopped_after_ms,
         };
         // default: where the loop has ended, the process is stopping: the round is handed out again when it starts
         // again.
@@ -2249,6 +2277,7 @@ mod tests {
             engine_project: crate::Scripted::ENGINE_PROJECT.to_string(),
             children: None,
             root_level: None,
+            run_pages: Default::default(),
             outside: Arc::new(Well),
             host: None,
             tokens: Arc::new(KeptTokens::new()),

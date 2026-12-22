@@ -97,6 +97,7 @@ fn more_rounds_ended_than_began_is_a_fault() {
         at,
         ended: decide::Ending::CameBack,
         calls_line: None,
+        failed: None,
     });
     assert_eq!(w.decide(), Decision::Fault(RecordFault::ReturnedWithoutRound(run)));
 }

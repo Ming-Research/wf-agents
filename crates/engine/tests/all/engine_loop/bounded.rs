@@ -157,6 +157,7 @@ fn pauses(w: &mut W) -> Reads {
         resets: None,
         hindrance: None,
         spent: spent(1),
+        stopped_after_ms: None,
     };
     w.counted(r, "a round that failed", failed);
     assert!(decide::paused(&w.work.records), "the failure paused the work");

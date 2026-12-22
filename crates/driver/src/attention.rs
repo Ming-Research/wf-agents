@@ -43,7 +43,7 @@ use crate::red_main::{RedCheck, RedTest, RedWorkflow};
 use store::{ItemNumber, WorkNumber};
 use work::{Moment, Time};
 
-use crate::{DEPENDENCIES, Driver, Fault, Kept, Outage};
+use crate::{DEPENDENCIES, Driver, Fault, Held, Kept, Outage};
 
 /// Something for the planner, and since when it stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +71,9 @@ pub enum Heed {
         works: Vec<WorkNumber>,
         /// The nightly workflows of the project that failed on main, which no work waits for.
         nightly: Vec<Failure>,
+        /// The runs of CI that found what fails so, each once, by its address where the project's host has one, else
+        /// its number.
+        runs: Vec<String>,
     },
     /// A nightly workflow of the project is not known to be as it should be: it has not run on main as it usually does,
     /// or GitHub refused what the engine asked of it, which no wait mends ([`Unknown::is_for_the_planner`]). It is about no
@@ -147,13 +150,40 @@ impl Driver {
         self.attention_by(&mut BTreeMap::new())
     }
 
-    /// Every line for the planner ([`Driver::attention`]), by how each work stood as these keep it, which are brought
-    /// up to the works as the driver holds them now.
-    fn attention_by(&self, stood: &mut BTreeMap<WorkNumber, Stood>) -> Result<Vec<Line>, Fault> {
-        if let Some(fault) = self.fault() {
-            return Err(fault.clone());
-        }
-        for held in self.shown() {
+    /// The works among `live` that wait for items none of which is going on, each with why each of those is not. Only
+    /// they and what they depend on are read, so that the call costs by the works that have not ended.
+    pub(crate) fn not_going_on(&self, live: impl Iterator<Item = WorkNumber>) -> BTreeMap<WorkNumber, Vec<NotGoingOn>> {
+        let mut read: BTreeSet<WorkNumber> = live.collect();
+        let waited: Vec<WorkNumber> = (read.iter())
+            .filter_map(|number| self.works.get(number))
+            .flat_map(|held| &held.item.depends_on)
+            .filter_map(|item| self.of_item.get(item).copied())
+            .collect();
+        read.extend(waited);
+        let held = (read.iter())
+            .filter_map(|number| self.works.get(number))
+            .filter(|_| self.fault().is_none());
+        let mut stood = self.stood.borrow_mut();
+        let reader = self.reader_of(&mut stood, held);
+        (reader.not_going_on.into_iter())
+            .filter_map(|(number, items)| Some((number, items?)))
+            .collect()
+    }
+
+    /// The works read for the planner, by how each work stood as these keep it, which are brought up to the works as
+    /// the driver holds them now, with what each waits for that is not going on.
+    fn reader<'a>(&'a self, stood: &'a mut BTreeMap<WorkNumber, Stood>) -> Reader<'a> {
+        self.reader_of(stood, self.shown())
+    }
+
+    /// The [`Driver::reader`] of these works alone.
+    fn reader_of<'a>(
+        &'a self,
+        stood: &'a mut BTreeMap<WorkNumber, Stood>,
+        of: impl Iterator<Item = &'a Held>,
+    ) -> Reader<'a> {
+        let of: Vec<&Held> = of.collect();
+        for held in &of {
             let (number, kept) = (held.head.number, held.kept());
             if stood.get(&number).is_none_or(|stood| stood.revision != held.revision) {
                 let held_since = held.fault_hold().map(|hold| hold.since);
@@ -161,7 +191,9 @@ impl Driver {
                 stood.insert(number, now);
             }
         }
-        let works: BTreeMap<WorkNumber, Kept<'_>> = self.works().map(|kept| (kept.head.number, kept)).collect();
+        let works: BTreeMap<WorkNumber, Kept<'_>> = (of.into_iter())
+            .map(|held| (held.head.number, held.kept().with_accounts(&self.accounts)))
+            .collect();
         let mut reader = Reader {
             of_item: works
                 .values()
@@ -172,13 +204,26 @@ impl Driver {
             not_going_on: BTreeMap::new(),
             since: BTreeMap::new(),
         };
-        let numbers: Vec<WorkNumber> = reader.works.keys().copied().collect();
         // In the order of what each depends on, so that an item a work waits for is read before the work.
         for number in reader.dependencies_first() {
             let not_going_on = reader.not_going_on_of(number);
             reader.not_going_on.insert(number, not_going_on);
         }
+        reader
+    }
+
+    /// Every line for the planner ([`Driver::attention`]), by how each work stood as these keep it, which are brought
+    /// up to the works as the driver holds them now.
+    fn attention_by(&self, stood: &mut BTreeMap<WorkNumber, Stood>) -> Result<Vec<Line>, Fault> {
+        if let Some(fault) = self.fault() {
+            return Err(fault.clone());
+        }
+        let mut reader = self.reader(stood);
         let reds = (self.red_main().into_iter()).map(|red| {
+            let runs: BTreeSet<u64> = red.runs.values().copied().collect();
+            let runs = (runs.into_iter())
+                .map(|run| self.run_said(Some(&red.project), &run.to_string()))
+                .collect();
             (
                 0,
                 Line {
@@ -189,6 +234,7 @@ impl Driver {
                         workflows: red.workflows,
                         works: red.waiting,
                         nightly: red.nightly,
+                        runs,
                     },
                     since: red.since,
                 },
@@ -227,6 +273,7 @@ impl Driver {
             .chain(reader.shared(self.outage()))
             .chain(observed)
             .collect();
+        let numbers: Vec<WorkNumber> = reader.works.keys().copied().collect();
         for number in &numbers {
             if let Some(line) = reader.line(*number) {
                 lines.push(line);

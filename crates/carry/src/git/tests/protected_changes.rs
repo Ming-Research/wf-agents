@@ -108,6 +108,7 @@ fn asked_in_turn(questions: &[(&Question, Option<u64>)]) -> Work {
             at: at(1),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         work.records.push_questions(Questioned {
             name: question.name().to_string(),

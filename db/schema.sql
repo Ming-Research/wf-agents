@@ -201,7 +201,12 @@ CREATE TABLE rounds (
 -- run past it. `calls_samples` is how many such rows of runs gave it, and `calls_whole_flow` is 1 where they are those
 -- of every cell of the flow and 0 where they are the cell's own. All three are null where the history gave no line,
 -- and the flow's limit of calls stands. `ended` is how the round ended: `came_back` with a return, `failed`, or
--- `guarded`, stopped by the run guard, which only records from before the guard was removed hold.
+-- `guarded`, stopped by the run guard, which only records from before the guard was removed hold. Of a round that
+-- failed, `failure` is the kind of the cause (`passing`, `held`, `offline`, and so on), `obstacle` what kept the host
+-- from running it where the kind is `held` (`limit`, `fault`, `no_runner` or `network`), and `stopped_after_ms` the
+-- time limit at which the engine stopped it, where it did; the words of the failure are not kept here, as they may name
+-- paths of the machine. All three are null for a round that came back, and for one that ended before the engine kept
+-- them.
 CREATE TABLE returned (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -211,6 +216,9 @@ CREATE TABLE returned (
     calls_whole_flow INTEGER CHECK ((calls_whole_flow IS NULL) = (calls_allowed IS NULL)
         AND (calls_whole_flow IS NULL OR calls_whole_flow IN (0, 1))),
     ended TEXT NOT NULL DEFAULT 'came_back' CHECK (ended IN ('came_back', 'failed', 'guarded')),
+    failure TEXT,
+    obstacle TEXT,
+    stopped_after_ms INTEGER CHECK (stopped_after_ms >= 0),
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, run) REFERENCES started (work, run)
 );
@@ -1483,6 +1491,16 @@ CREATE TABLE reported_slow_steps (
     PRIMARY KEY (base, command, step, unit, machine)
 );
 
+-- A move of a checkout to a new commit that was left unfinished, which the engine said in an observation: the checkout
+-- (`checkout`), the commit it was putting in (`candidate`, empty where its record could not be read) and the observation
+-- that said it. Kept once for each, so that what the engine said is not said again, though the observation was handled.
+CREATE TABLE reported_unfinished_updates (
+    checkout TEXT NOT NULL, -- Hidden from agents.
+    candidate TEXT NOT NULL,
+    observation INTEGER NOT NULL REFERENCES observations (number),
+    PRIMARY KEY (checkout, candidate)
+);
+
 -- Each time a slice of a measurement of a work asked for the turn on a machine that one slice at a time runs on, and what
 -- came of it, as the engine saw it: the work, what asked for it (`asking`, as in `timed`), the measurement's name and `again`
 -- (as in `timed`, which tell the entries of one call apart), the machine (the runner label the projects declare), when it
@@ -1826,9 +1844,10 @@ CREATE TABLE acted (
 -- say what happened to it, or the work whose merge made a step of a run slower, where its commit names one; it is null
 -- for every other. One that says a step became slower, of a fast run or of a nightly run, is the engine's with a work or
 -- with none, as `reported_slow_steps` names it: a commit that names no work leaves `engine_work` null, and the
--- observation is still the engine's. The tags it was added with are in `observation_tagged`, each change made to it since
--- in `observation_changes`; the title it has now is the latest one given in them, or else its `title`:
--- `SELECT json_extract(change, '$.Titled') FROM observation_changes WHERE observation = ? AND
+-- observation is still the engine's. One that says a move of a checkout was left unfinished is shaped the same, with
+-- no work, as `reported_unfinished_updates` names it. The tags it was added with are in `observation_tagged`, each
+-- change made to it since in `observation_changes`; the title it has now is the latest one given in them, or else its
+-- `title`: `SELECT json_extract(change, '$.Titled') FROM observation_changes WHERE observation = ? AND
 -- json_type(change, '$.Titled') = 'text' ORDER BY n DESC LIMIT 1`.
 CREATE TABLE observations (
     number INTEGER PRIMARY KEY,

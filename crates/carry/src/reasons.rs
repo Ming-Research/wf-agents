@@ -607,6 +607,7 @@ protected_reasons = "latest"
             at,
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         let number = work.records.returns_of_run(run).len();
         work.back.insert((run, number), back.into());

@@ -1501,17 +1501,24 @@ async fn a_merge_round_past_the_line_of_its_cells_history_is_stopped_fails_in_pa
     round.lines.act_time = Some(100.0);
     let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
     acts.give(round, RoundReply::new(WORK, RunId(5), to));
-    let (failure, why) = loop {
+    let (failure, why, stopped) = loop {
         if let service::Message::Happened {
-            event: engine::Event::Failed { failure, why, .. },
+            event:
+                engine::Event::Failed {
+                    failure,
+                    why,
+                    stopped_after_ms,
+                    ..
+                },
             ..
         } = told.recv().await.expect("the round ends")
         {
-            break (failure, why);
+            break (failure, why, stopped_after_ms);
         }
     };
     assert_eq!(failure, decide::run::Failure::Passing);
-    assert!(why.contains("the merge did not end within 1 seconds"), "{why}");
+    assert_eq!(stopped, Some(100), "the limit that stopped it is said");
+    assert!(why.contains("the merge did not end within 100 milliseconds"), "{why}");
     assert!(acts.inner.repository.try_lock().is_ok(), "the repository is let go");
 }
 
@@ -1536,7 +1543,7 @@ async fn a_round_of_the_act_that_starts_a_work_is_stopped_at_the_line_of_its_cel
             break why;
         }
     };
-    assert!(why.contains("the start did not end within 1 seconds"), "{why}");
+    assert!(why.contains("the start did not end within 100 milliseconds"), "{why}");
 }
 
 // Rounds of the acts that work in the project's repository, held behind another act that works there far past the line of

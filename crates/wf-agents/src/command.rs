@@ -297,8 +297,9 @@ pub(super) enum Command {
     /// item that is not cancelled took in are left out unless --all. At most twenty are given; the line after them says
     /// how many more there are and the command to give them.
     Observations {
-        /// The number of the observation to give from, going down to the older ones; the newest where none is given.
-        #[arg(long, value_name = "NUMBER")]
+        /// The number of the observation to give from, with or without the O, going down to the older ones; the newest
+        /// where none is given.
+        #[arg(long, value_name = "NUMBER", value_parser = talk::observation_from)]
         from: Option<u64>,
         /// The most observations to give.
         #[arg(long, default_value_t = 20)]

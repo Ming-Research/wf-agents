@@ -2329,6 +2329,7 @@ mod tests {
                 at: place,
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             if let Some(back) = back {
                 self.work.back.insert((run, round), back.into());
@@ -3380,6 +3381,7 @@ mod tests {
             at,
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         let at = growing.place(1_003);
         growing.work.records.push_returned(decide::Returned {
@@ -3387,6 +3389,7 @@ mod tests {
             at,
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         caught_up(&growing.work, "an end before its round began");
         growing.begin(run, &[None], 1_004);

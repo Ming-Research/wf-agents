@@ -7,9 +7,9 @@ use std::sync::{Arc, OnceLock};
 
 use decide::records::{CallProgress, OwnerWaitWithdrawal, SlotHold};
 use decide::{
-    Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, Finished, Follow, FollowCause, Gathered,
-    HaltId, Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause, PutIn,
-    Questioned, Reach, ReadMark, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
+    Abandoned, Answered, BlockId, CallsLine, CellId, Cleared, Done, Ending, FailedAs, Finished, Follow, FollowCause,
+    Gathered, HaltId, Halted, Heard, Held, Hurried, LetGo, List, Map, MergeSent, MergeSettled, OutsideMerge, Pause,
+    PutIn, Questioned, Reach, ReadMark, Returned, Round, RunId, Seq, Started, Write, Written, holds_nothing,
 };
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
@@ -331,8 +331,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow, ended FROM returned WHERE work = ?1 \
-             ORDER BY at",
+            "SELECT at, run, calls_allowed, calls_samples, calls_whole_flow, ended, failure, obstacle, stopped_after_ms \
+             FROM returned WHERE work = ?1 ORDER BY at",
             End::at("returned"),
         ),
         &values,
@@ -353,18 +353,31 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                     // default: the schema holds the three null together, which no line is.
                     _ => None,
                 },
+                failed: None,
             };
-            Ok((returned, row.get::<_, String>(5)?))
+            let failed = (
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<u64>>(8)?,
+            );
+            Ok((returned, row.get::<_, String>(5)?, failed))
         },
     )?;
     r.extend_returned(
         (returned.into_iter())
-            .map(|(returned, ended)| match Ending::named(&ended) {
-                Some(ended) => Ok(Returned { ended, ..returned }),
-                None => Err(Fault::Value {
-                    table: "returned",
-                    message: format!("{ended:?} is no way a round ends"),
-                }),
+            .map(|(returned, ended, failed)| {
+                let failed = failed_as(failed)?;
+                match Ending::named(&ended) {
+                    Some(ended) => Ok(Returned {
+                        ended,
+                        failed,
+                        ..returned
+                    }),
+                    None => Err(Fault::Value {
+                        table: "returned",
+                        message: format!("{ended:?} is no way a round ends"),
+                    }),
+                }
             })
             .collect::<Result<Vec<_>, _>>()?,
     );
@@ -2136,8 +2149,8 @@ pub(crate) fn save(
     for e in returned {
         execute(
             db,
-            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow, ended) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO returned (work, at, run, calls_allowed, calls_samples, calls_whole_flow, ended, failure, \
+             obstacle, stopped_after_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 w,
                 e.at.0,
@@ -2145,7 +2158,12 @@ pub(crate) fn save(
                 e.calls_line.map(|l| l.allowed),
                 e.calls_line.map(|l| l.samples),
                 e.calls_line.map(|l| l.whole_flow),
-                e.ended.as_str()
+                e.ended.as_str(),
+                e.failed.map(|f| name("returned", &f.failure)).transpose()?,
+                (e.failed.and_then(|f| f.obstacle))
+                    .map(|obstacle| name("returned", &obstacle))
+                    .transpose()?,
+                e.failed.and_then(|f| f.stopped_after_ms),
             ],
         )?;
     }
@@ -3159,6 +3177,20 @@ pub(crate) fn parse<T: DeserializeOwned>(table: &'static str, text: &str) -> Res
         table,
         message: e.to_string(),
     })
+}
+
+/// How a round that failed is told apart, as the columns of `returned` keep it: none where the round came back, or was
+/// kept before the engine kept it.
+fn failed_as(columns: (Option<String>, Option<String>, Option<u64>)) -> Result<Option<FailedAs>, Fault> {
+    let (failure, obstacle, stopped_after_ms) = columns;
+    let Some(failure) = failure else {
+        return Ok(None);
+    };
+    Ok(Some(FailedAs {
+        failure: from_name("returned", failure)?,
+        obstacle: obstacle.map(|o| from_name("returned", o)).transpose()?,
+        stopped_after_ms,
+    }))
 }
 
 /// The name of a variant that carries no data, such as a person or a writer.

@@ -746,6 +746,7 @@ fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_rea
         resets: None,
         hindrance: Some(kept),
         spent,
+        stopped_after_ms: None,
     });
     d.answer();
     assert!(

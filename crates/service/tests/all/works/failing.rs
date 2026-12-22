@@ -408,6 +408,7 @@ async fn a_round_that_ends_with_its_work_to_wait_is_taken_and_no_round_begins_af
         engine_project: Scripted::ENGINE_PROJECT.to_string(),
         children: None,
         root_level: None,
+        run_pages: Default::default(),
         tokens: Arc::new(service::KeptTokens::new()),
         account_programs: service::Swap::new(Vec::new()),
         halts: service::Scripted::halts(),

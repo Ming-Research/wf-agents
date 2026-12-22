@@ -264,6 +264,8 @@ fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after
         },
     );
     let now = h.now();
+    let pages = [(PROJECT.to_string(), "https://github.example/runs/".to_string())];
+    h.dm().hold_run_pages(pages.into());
     assert_eq!(h.dm().note_machine_faults(now, ENGINE, b), Ok(1));
     let told = said(&h);
     let [(title, text)] = told.as_slice() else {
@@ -278,8 +280,8 @@ fn a_fault_is_said_once_refused_until_handled_and_said_again_for_a_failure_after
         &format!("W{}", b.0),
         "aaaa1111aa",
         "bbbb2222bb",
-        "47726165090",
-        "47726165091",
+        "https://github.example/runs/47726165090",
+        "https://github.example/runs/47726165091",
         "compiler-compare",
         "compute-regression",
     ] {
@@ -600,4 +602,40 @@ fn the_faults_of_a_history_are_what_the_rule_says_of_its_jobs_in_whatever_order_
         found += one.len();
     }
     assert!(found > 0, "no history made a fault, so nothing was compared");
+}
+
+// An update of a checkout the engine left unfinished is said once, in an observation of the engine's own project that
+// names the checkout and what stopped it: not again for the same checkout and commit, though the engine found it again,
+// after the observation was handled or after a restart; an update that stopped on another commit is another one.
+// Expectations from the decision of the engine's observations. Fails where it is said again, or not at all.
+#[test]
+fn an_update_left_unfinished_is_said_once_for_each_commit() {
+    let (mut h, _, _) = two_works();
+    let update = |commit: &str| store::UnfinishedUpdate {
+        checkout: "/checkouts/main".to_string(),
+        commit: Some(commit.to_string()),
+        why: "the files could not be written".to_string(),
+    };
+    let note = |h: &mut H, commit: &str| {
+        let now = h.now();
+        h.dm().note_unfinished_update(now, ENGINE, PROJECT, &update(commit))
+    };
+
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(1));
+    let told = said(&h);
+    let [(title, text)] = told.as_slice() else {
+        panic!("one observation, found {told:?}");
+    };
+    assert!(title.contains("/checkouts/main"), "{title}");
+    assert!(text.contains("the files could not be written"), "{text}");
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(0));
+
+    let number = h.reader.engine_observations().expect("read")[0].number;
+    handle(&mut h, number);
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(0));
+    h.restart();
+    assert_eq!(note(&mut h, "aaaa1111"), Ok(0));
+    assert_eq!(said(&h), []);
+
+    assert_eq!(note(&mut h, "bbbb2222"), Ok(1));
 }

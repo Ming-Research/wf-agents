@@ -731,6 +731,7 @@ pub(crate) mod tests {
                 at: at(1),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             let withdrawn = matches!(question, Question::Withdrawn { .. });
             work.records.push_questions(Questioned {

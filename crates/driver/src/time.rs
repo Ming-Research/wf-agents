@@ -2066,6 +2066,7 @@ mod tests {
             resets: None,
             hindrance: None,
             spent: Spent::NOTHING,
+            stopped_after_ms: None,
         };
         engine::handle(&flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
         engine::handle(&flow, &mut work, Time(3000).into(), Event::Resumed).expect("the owner lets it on");
@@ -2118,6 +2119,7 @@ mod tests {
             resets: None,
             hindrance: None,
             spent: Spent::NOTHING,
+            stopped_after_ms: None,
         };
         engine::handle(&flow, &mut work, Time(1000).into(), failed()).expect("the round fails");
         engine::handle(&flow, &mut work, Time(3000).into(), Event::Resumed).expect("the owner lets it on");
@@ -2981,6 +2983,7 @@ mod tests {
             resets: None,
             hindrance: None,
             spent: Spent::NOTHING,
+            stopped_after_ms: None,
         };
         engine::handle(&flow, &mut work, Time(7000).into(), failed).expect("the round fails");
         let got = with_kept(&flow, &work, |kept| {
@@ -3036,12 +3039,14 @@ mod tests {
                 at: Seq(6),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             },
             Returned {
                 run: RunId(3),
                 at: Seq(10),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             },
         ]);
         let held_back = |obstacle| Back::Failed {
@@ -3269,6 +3274,7 @@ mod tests {
             at: Seq(9),
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         }]);
         work.moments = [
             (1, 1000),
@@ -3380,6 +3386,7 @@ mod tests {
             resets: None,
             hindrance: None,
             spent: Spent::NOTHING,
+            stopped_after_ms: None,
         };
         let held = |work: &mut Work, at: u64, event: Event, gate: engine::Gate| {
             engine::handle_held(flow, work, Time(at).into(), event, decide::Room::FREE, gate).expect("it is taken")
@@ -3507,6 +3514,7 @@ mod tests {
                 at: returned,
                 calls_line: None,
                 ended: decide::Ending::CameBack,
+                failed: None,
             });
             work.spent.insert((run, 1), Spent::NOTHING);
             let begun = at(&mut work, start + 5 * hour);
@@ -3526,6 +3534,7 @@ mod tests {
                 at: returned,
                 calls_line: None,
                 ended: decide::Ending::Failed,
+                failed: None,
             });
             work.spent.insert((merge, 1), Spent::NOTHING);
             work.back.insert(
@@ -3551,6 +3560,7 @@ mod tests {
                     at: returned,
                     calls_line: None,
                     ended: decide::Ending::CameBack,
+                    failed: None,
                 });
                 work.spent.insert((merge, 2), Spent::NOTHING);
             }
@@ -3638,6 +3648,7 @@ mod tests {
                 at: Seq(returned),
                 calls_line: None,
                 ended: decide::Ending::CameBack,
+                failed: None,
             });
         }
         assert!(!work.records.orderly());
@@ -3776,6 +3787,7 @@ mod tests {
                 at: returned,
                 calls_line: None,
                 ended: decide::Ending::CameBack,
+                failed: None,
             });
             work.spent.insert((merge, 2), Spent::NOTHING);
             // Then a moment every hour for the days of the wait.

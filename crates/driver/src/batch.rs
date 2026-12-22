@@ -998,6 +998,7 @@ impl Driver {
             affected.insert(work);
             self.works.insert(work, new.held);
             self.of_item.insert(item, work);
+            self.item_added(item);
         }
         for (item, change) in changes {
             let Some(work) = self.of_item.get(&item).copied() else {

@@ -321,9 +321,15 @@ async fn a_follow_whose_write_leaves_a_file_that_differs_is_stopped_and_keeps_wh
 
     let result = follow_main(&repo.project, &head).await;
 
-    let Ok(Followed::Stopped(why)) = result else {
+    let Ok(Followed::Unfinished(update)) = result else {
         panic!("a write whose files cannot be confirmed is a stop: {result:?}");
     };
+    assert_eq!(update.commit.as_deref(), Some(head.as_str()));
+    assert_eq!(
+        std::fs::canonicalize(&update.checkout).unwrap(),
+        std::fs::canonicalize(&dir).unwrap()
+    );
+    let why = update.why.clone();
     let lock = dir.join(".git/index.lock");
     assert!(
         why.contains("the files differ from the commit after the write"),
@@ -333,6 +339,14 @@ async fn a_follow_whose_write_leaves_a_file_that_differs_is_stopped_and_keeps_wh
     assert!(why.contains(&lock.display().to_string()), "{why}");
     assert_eq!(run(&dir, &["rev-parse", "refs/heads/main"]), was);
     assert!(lock.exists(), "the reservation is left for the owner");
+
+    // A look after the stop finds the update left unfinished, of the same checkout and commit, so that it is told as
+    // one.
+    let later = follow_main(&repo.project, &head).await;
+    let Ok(Followed::Unfinished(again)) = later else {
+        panic!("a later follow finds it left unfinished: {later:?}");
+    };
+    assert_eq!((again.checkout, again.commit), (update.checkout, update.commit));
 }
 
 // A reservation of the checkout's index that is there, which another git command holds or one that stopped left, is left
@@ -399,7 +413,7 @@ async fn a_follow_goes_on_once_the_owner_has_put_right_what_a_stopped_follow_lef
     let smudge = format!("echo changed >> '{}'; cat", dir.join("greeting.txt").display());
     run(&dir, &["config", "filter.slow.smudge", &smudge]);
     let stopped = follow_main(&repo.project, &head).await;
-    assert!(matches!(stopped, Ok(Followed::Stopped(_))), "{stopped:?}");
+    assert!(matches!(stopped, Ok(Followed::Unfinished(_))), "{stopped:?}");
     assert_eq!(run(&dir, &["rev-parse", "refs/heads/main"]), was);
 
     std::fs::remove_file(dir.join(".git/index.lock")).unwrap();

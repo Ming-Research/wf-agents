@@ -4,7 +4,7 @@
 //! the run's reading, with why; and a run asked for before the engine started again stays on the machine its title
 //! names. The rules themselves, one by one, are the unit tests of [`super::super::machines`].
 
-use driver::load::{RunnersSeen, Seen, Unread};
+use driver::load::{RunnersSeen, Seen, UnreadableLayer};
 use store::{LayerKind, RunnerLayer};
 
 use super::super::fake::{CLOCK_START, REPOSITORY};
@@ -250,7 +250,7 @@ async fn a_placement_says_what_it_read_of_each_machines_runners_and_the_lists_it
                 source: REPOSITORY.to_string(),
                 online: 1,
                 busy: 1,
-                unread: vec![Unread {
+                unreadable: vec![UnreadableLayer {
                     layer: RunnerLayer {
                         kind: LayerKind::Repository,
                         name: REPOSITORY.to_string(),
@@ -302,8 +302,8 @@ async fn a_placement_tells_the_list_not_read_whatever_the_runners_of_the_others_
     assert_eq!(machine, "14900k");
     assert_eq!((seen.online, seen.busy), (1, 0));
     assert_eq!(
-        (seen.unread.iter())
-            .map(|unread| (unread.layer.kind, unread.layer.name.as_str()))
+        (seen.unreadable.iter())
+            .map(|unreadable| (unreadable.layer.kind, unreadable.layer.name.as_str()))
             .collect::<Vec<_>>(),
         [(LayerKind::Repository, REPOSITORY)]
     );
@@ -325,8 +325,8 @@ async fn an_organisations_list_that_is_refused_is_named_by_the_organisation() {
     };
     assert_eq!((seen.online, seen.busy), (1, 0));
     assert_eq!(
-        (seen.unread.iter())
-            .map(|unread| (unread.layer.kind, unread.layer.name.as_str()))
+        (seen.unreadable.iter())
+            .map(|unreadable| (unreadable.layer.kind, unreadable.layer.name.as_str()))
             .collect::<Vec<_>>(),
         [(LayerKind::Organisation, "acme")]
     );

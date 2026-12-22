@@ -5,7 +5,7 @@
 //! wait that does not. A test that goes through a window stops the clock once the run is asked for
 //! ([`stopped_once_asked`]), so that the requests of one wait are the same in each run of it.
 
-use driver::load::{RunnersSeen, Seen, Unread};
+use driver::load::{RunnersSeen, Seen, UnreadableLayer};
 use store::{HoldEnd, LayerKind, MachineHold, RunnerLayer, TurnTaken};
 
 use super::super::api::{Check, Layer, Runner};
@@ -174,7 +174,7 @@ async fn a_run_that_waits_for_a_runner_says_the_machine_and_its_runners_and_asks
                 source: REPOSITORY.to_string(),
                 online: 2,
                 busy: 1,
-                unread: Vec::new()
+                unreadable: Vec::new()
             })),
         "{runners:?}"
     );
@@ -200,7 +200,7 @@ async fn a_list_that_could_not_be_read_is_said_with_the_count_of_the_lists_that_
         .filter(|seen| matches!(seen, Seen::Runners(_)))
         .collect();
     assert_eq!(runners.len(), told.runners_asked, "{:?}", told.said);
-    let unread = Unread {
+    let unreadable = UnreadableLayer {
         layer: RunnerLayer {
             kind: LayerKind::Repository,
             name: REPOSITORY.to_string(),
@@ -214,7 +214,7 @@ async fn a_list_that_could_not_be_read_is_said_with_the_count_of_the_lists_that_
                 source: REPOSITORY.to_string(),
                 online: 1,
                 busy: 0,
-                unread: vec![unread.clone()]
+                unreadable: vec![unreadable.clone()]
             })
         );
     }
@@ -2093,7 +2093,7 @@ async fn an_unread_runner_list_leaves_the_active_measurement_holding_its_machine
     assert_no_disturbance(&ran);
     assert_unknown_check(&ran, "the token may not read the runners");
     assert!(ran.said.iter().any(|seen| matches!(
-        seen, Seen::Runners(listed) if !listed.unread.is_empty()
+        seen, Seen::Runners(listed) if !listed.unreadable.is_empty()
     )));
 }
 
@@ -2224,13 +2224,13 @@ async fn the_busy_runners_of_a_machine_are_told_only_where_github_says_which_are
         "{}",
         unsaid.why
     );
-    let unread = told(
+    let unreadable = told(
         said([Some(false), Some(false)]),
         Some(Err("no organisation".to_string())),
     )
     .await
     .expect_err("a layer is unread");
-    assert!(unread.why.contains("no organisation"), "{}", unread.why);
+    assert!(unreadable.why.contains("no organisation"), "{}", unreadable.why);
     let refused = told(Err("refused".to_string()), None)
         .await
         .expect_err("the repository's layer is unread");

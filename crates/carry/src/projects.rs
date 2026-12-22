@@ -211,7 +211,7 @@ pub(crate) fn judge(
     at: &str,
 ) -> Judged {
     match weigh(settings, programs, beside, flows, project, text, at) {
-        Err(why) => judged_unread(why),
+        Err(why) => judged_unreadable(why),
         Ok(mut weighed) => {
             weighed.why.extend(crate::system::project_files(
                 project,
@@ -237,7 +237,7 @@ pub(crate) fn judge_by_settings(
     at: &str,
 ) -> Judged {
     match weigh(settings, programs, beside, flows, project, text, at) {
-        Err(why) => judged_unread(why),
+        Err(why) => judged_unreadable(why),
         Ok(weighed) => weighed.judged(),
     }
 }
@@ -264,7 +264,7 @@ impl Weighed {
 }
 
 /// The judgment of a declaration text that cannot be read, with why.
-fn judged_unread(why: String) -> Judged {
+fn judged_unreadable(why: String) -> Judged {
     Judged {
         result: Err(why),
         of_flow: Vec::new(),

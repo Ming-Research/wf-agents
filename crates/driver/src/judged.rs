@@ -268,18 +268,21 @@ struct Judging {
     /// The waits a call was held over, as the host could not carry it out for now, each from when it began until when
     /// it was over, none while it is under way; none for a round.
     held: Vec<(u64, Option<u64>)>,
+    /// What a round waited for its lot and the repository, as kept with its return ([`own_ms`]); none for a call.
+    waited: u64,
     what: What,
 }
 
 impl Judging {
-    /// How long it took, or has taken until `now` while it is under way, the time it was held left out: that is no time
-    /// of its own.
+    /// How long it took, or has taken until `now` while it is under way, the time it was held or waited left out: that
+    /// is no time of its own.
     fn time(&self, now: Time) -> f64 {
         // default: a round or call still under way is timed to now, as documented, and an end before its start counts
         // as no time.
         let end = self.ended.unwrap_or(now.0);
         end.saturating_sub(self.began)
-            .saturating_sub(held_time(&self.held, end)) as f64
+            .saturating_sub(held_time(&self.held, end))
+            .saturating_sub(self.waited) as f64
     }
 }
 
@@ -398,6 +401,14 @@ fn held_time(waits: &[(u64, Option<u64>)], end: u64) -> u64 {
         .sum()
 }
 
+/// The time of a round that is its own, of the `ms` it took from its beginning to its return: less what it waited for
+/// the other works of its lot and for the project's repository, which its limit did not judge either. Every time of a
+/// round that is history or is judged against it is this one.
+pub(crate) fn own_ms(work: &Work, round: (RunId, usize), ms: u64) -> u64 {
+    // default: a round that waited for neither has no time kept of a wait.
+    ms.saturating_sub(work.waited.get(&round).copied().unwrap_or(0))
+}
+
 /// The work's values of the history: its agents' rounds that are history, the rounds of its acts that handed something
 /// in, and its calls of tools that had their results, each where the records tell when.
 fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<RunId, (CellId, bool)>) -> Vec<Value> {
@@ -427,7 +438,8 @@ fn values(number: WorkNumber, work: &Work, samples: &[Sample], cells: &BTreeMap<
             work.back.get(&(run, number_in_run)).map(|back| &**back),
             Some(Back::HandedIn(_) | Back::Returned { .. })
         );
-        if let (true, Some(took), Some(at)) = (handed, ms(began, ended), work.time_of(ended)) {
+        let took = ms(began, ended).map(|took| own_ms(work, (run, number_in_run), took as u64) as f64);
+        if let (true, Some(took), Some(at)) = (handed, took, work.time_of(ended)) {
             out.push(Value {
                 ended: at.0,
                 work: number,
@@ -488,6 +500,8 @@ fn judging(
             at: began_at,
             ended: ended.map(|ended| ended.0),
             held: Vec::new(),
+            // default: a round under way, or one that waited for neither, has no time kept of a wait.
+            waited: work.waited.get(&(run, number_in_run)).copied().unwrap_or(0),
             what: What::Round {
                 run,
                 number: number_in_run,
@@ -516,6 +530,7 @@ fn judging(
             at: called.at,
             ended: ended.map(|ended| ended.0),
             held: held_waits(work, called.halt),
+            waited: 0,
             what: What::Call {
                 call: called.halt,
                 tool: name.to_string(),
@@ -814,6 +829,23 @@ fn put(slots: &mut Vec<(usize, f64)>, can_hold: &mut [Vec<f64>], list: usize, va
 mod tests {
     use super::*;
 
+    // A round of an act that waited for the other works of its lot is history, and is judged against it, by the time
+    // that is its own: the wait kept with its return taken out. Fails where either keeps the wait in.
+    #[test]
+    fn a_wait_kept_with_a_round_is_left_out_of_its_value_and_of_what_is_judged() {
+        let mut work = crate::history::tests::rounds_of("merge", &[(1_000, 9_040, Some(true))]);
+        work.waited.insert((RunId(1), 1), 9_000);
+        let cells = BTreeMap::from([(RunId(1), (CellId::from("merge"), true))]);
+        let values = values(WorkNumber(1), &work, &[], &cells);
+        let kinds: Vec<&Kind> = values.iter().map(|value| &value.kind).collect();
+        assert_eq!(kinds, [&Kind::Act(CellId::from("merge"), 40.0)]);
+        let judged = judging(WorkNumber(1), &work, &cells, &|program, model| {
+            format!("{program} {model}")
+        });
+        let times: Vec<f64> = judged.iter().map(|one| one.time(Time(100_000))).collect();
+        assert_eq!(times, [40.0]);
+    }
+
     /// A list that holds these values.
     fn holding(values: &[f64]) -> Ordered {
         let mut list = Ordered::over(values.to_vec());
@@ -939,6 +971,7 @@ mod tests {
                             at: Seq(at),
                             ended: pick(seed, &[Some(began + took), None]),
                             held: Vec::new(),
+                            waited: 0,
                             what,
                         }
                     })

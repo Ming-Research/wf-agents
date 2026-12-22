@@ -35,6 +35,12 @@ pub(super) use scratch::{clear as clear_scratch, owned as owned_scratch};
 /// for the repository: the moves of main are made one at a time, each holding the project's repository.
 const ADVANCING: &str = "wf-agents-advance";
 
+/// The record an update leaves in the directory it is prepared in while it is not known to be done, where one stands:
+/// the commit it was putting in, or none where the record cannot be read.
+pub(super) fn left_record(prepared_in: &Path) -> Option<Option<String>> {
+    scratch::record_of(prepared_in)
+}
+
 /// The branch a move forward moves, and where it is prepared.
 pub(super) struct Moving<'a> {
     branch: &'a str,
@@ -179,15 +185,17 @@ pub(super) async fn merge_branch(
 /// ([`landing`]). No merge is made, and no setting of the repository that a merge reads is read: the checkout's files
 /// are written by Git's own checkout of the commit, in a repository of its own that has only the checkout's head,
 /// settings and rules, so that the branch the checkout is on at the moment of the write is the one that moves, and only
-/// where it is that branch at `from`.
+/// where it is that branch at `from`. `prepared_in` is given the directory the move is prepared in, as soon as that is
+/// known, whatever comes of the move.
 pub(super) async fn advance(
     project: &Project,
     dir: &Path,
     moving: &Moving<'_>,
     from: &str,
     to: &str,
+    prepared_in: &mut Option<PathBuf>,
 ) -> Result<(), Stopped> {
-    let prepared = prepare_advance(project, dir, moving, from, to).await?;
+    let prepared = prepare_advance(project, dir, moving, from, to, prepared_in).await?;
     let scratch = prepared.scratch.clone();
     match landing::land(project, &prepared).await {
         Ok(()) => {
@@ -223,6 +231,7 @@ async fn prepare_advance(
     moving: &Moving<'_>,
     from: &str,
     to: &str,
+    prepared_in: &mut Option<PathBuf>,
 ) -> Result<Prepared, Stopped> {
     let branch = moving.branch;
     let refuse = |why: String| Stopped::Refused(NotMerged::refused(why));
@@ -238,6 +247,7 @@ async fn prepare_advance(
         Some(scratch) => scratch.to_path_buf(),
         None => paths.common.join(ADVANCING),
     };
+    *prepared_in = Some(scratch.clone());
     scratch::settle(project, &scratch).await.map_err(refuse)?;
     // The checkout the branch is read in leads: it lends the settings.
     let mut dirs = vec![dir.to_path_buf()];

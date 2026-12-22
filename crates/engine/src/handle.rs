@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::records::{CallEvidence, CallProgress};
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, BlockId, CellId, Cleared, CompletionInvalidated, Decision, Done, End, Ending, Finished, Follow,
-    FollowCause, Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge,
+    Abandoned, BlockId, CellId, Cleared, CompletionInvalidated, Decision, Done, End, Ending, FailedAs, Finished,
+    Follow, FollowCause, Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge,
     Outsider, Pause, Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, SlotHold, Started,
     Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
@@ -217,7 +217,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
     let taken = work.not_before_last(now);
     let from = work.tick();
     let releasing = release(Some(end), work).is_some();
-    // How the round ended, where the event ends one.
+    // How the round ended, where the event ends one, and what it failed of where it did.
     let ending = match &event {
         Event::Failed {
             failure: Failure::Guarded,
@@ -225,6 +225,19 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
         } => Ending::Guarded,
         Event::Failed { .. } => Ending::Failed,
         _ => Ending::CameBack,
+    };
+    let failed = match &event {
+        Event::Failed {
+            failure,
+            hindrance,
+            stopped_after_ms,
+            ..
+        } => Some(FailedAs {
+            failure: *failure,
+            obstacle: hindrance.map(|hindrance| hindrance.obstacle),
+            stopped_after_ms: *stopped_after_ms,
+        }),
+        _ => None,
     };
     match event {
         // A call of a work that has ended is withdrawn, and is not held.
@@ -245,6 +258,7 @@ pub fn handle_ended(end: End, let_go: &str, work: &mut Work, now: Taken, event: 
                 at,
                 ended: ending,
                 calls_line: None,
+                failed,
             });
             let number = rounds_ended(work, run);
             work.spent.insert((run, number), spent);
@@ -620,6 +634,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     resets: None,
                     hindrance: None,
                     spent,
+                    stopped_after_ms: None,
                 },
                 effects,
             );
@@ -647,6 +662,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 at,
                 ended: Ending::CameBack,
                 calls_line: came.calls_line,
+                failed: None,
             });
             let number = rounds_ended(work, run);
             work.spent.insert((run, number), spent);
@@ -693,6 +709,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             failure,
             resets,
             hindrance,
+            stopped_after_ms,
             spent,
         } => {
             if began(work, run) == rounds_ended(work, run) {
@@ -712,6 +729,11 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     _ => Ending::Failed,
                 },
                 calls_line: None,
+                failed: Some(FailedAs {
+                    failure,
+                    obstacle: hindrance.map(|hindrance| hindrance.obstacle),
+                    stopped_after_ms,
+                }),
             });
             let number = rounds_ended(work, run);
             work.spent.insert((run, number), spent);
@@ -2640,6 +2662,7 @@ mod tests {
             at: Seq(3),
             ended: Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         let before = work.clone();
         let why = stepped(&flow(), &mut work).expect_err("the run is refused");
@@ -2664,6 +2687,7 @@ mod tests {
             at: Seq(3),
             ended: Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         work.moments.push(Moment {
             from: Seq(0),

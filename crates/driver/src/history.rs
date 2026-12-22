@@ -1992,12 +1992,9 @@ impl Tally {
         if !matches!(back, None | Some(Back::Failed { .. }))
             && let (Some(cell), Some(ms)) = (&cell, ms)
         {
-            // The time it waited for its lot or the repository, which its limit did not judge, is no time of its own.
-            // default: a round that waited for neither has no time kept of a wait.
-            let waited = work.waited.get(&key).copied().unwrap_or(0);
             self.act_rounds.push(ActRound {
                 cell: now(cell),
-                ms: ms.saturating_sub(waited),
+                ms: crate::judged::own_ms(work, key, ms),
             });
         }
         let Some(cell) = cell else {
@@ -2504,11 +2501,9 @@ pub(crate) fn act_rounds_read(work: &Work, now: &dyn Fn(&CellId) -> Option<CellI
         let (Some(from), Some(to)) = (work.time_of(round.at), work.time_of(*ended)) else {
             continue;
         };
-        // default: a round that waited for neither has no time kept of a wait.
-        let waited = work.waited.get(&(round.run, number)).copied().unwrap_or(0);
         out.push(ActRound {
             cell: now(cell),
-            ms: to.0.saturating_sub(from.0).saturating_sub(waited),
+            ms: crate::judged::own_ms(work, (round.run, number), to.0.saturating_sub(from.0)),
         });
     }
     out
@@ -2987,7 +2982,7 @@ fn context_before(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use work::Took;
 
     use super::*;
@@ -3155,7 +3150,7 @@ mod tests {
     /// A work whose runs each began one round at the places and times given, and whose round came back as it says:
     /// `Some(true)` returned, `Some(false)` failed, none still under way. Each entry is a run of the cell, the time the
     /// round began, and how many milliseconds it took.
-    fn rounds_of(cell: &str, rounds: &[(u64, u64, Option<bool>)]) -> Work {
+    pub(crate) fn rounds_of(cell: &str, rounds: &[(u64, u64, Option<bool>)]) -> Work {
         let mut work = Work::default();
         let mut place = 1u64;
         for (n, (began, took, back)) in rounds.iter().enumerate() {
@@ -3186,6 +3181,7 @@ mod tests {
                     at: decide::Seq(place + 2),
                     ended: decide::Ending::CameBack,
                     calls_line: None,
+                    failed: None,
                 });
                 moment(place + 2, began + took);
                 let kept = back_of(*returned);
@@ -3250,6 +3246,7 @@ mod tests {
                 at: at(returned),
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             for (place, time) in [(round, began), (returned, ended)] {
                 work.moments.push(work::Moment {
@@ -3612,6 +3609,7 @@ mod tests {
                 at,
                 ended: decide::Ending::CameBack,
                 calls_line: None,
+                failed: None,
             });
             let number = self.work.records.returned.iter().filter(|r| r.run == run).count();
             if let Some(spent) = spent {
@@ -4140,6 +4138,7 @@ mod tests {
             at: back,
             ended: decide::Ending::CameBack,
             calls_line: None,
+            failed: None,
         });
         grown.work.spent.insert((RunId(7), 3), spent_of(3_000, Some(1_300)));
         grown.work.back.insert((RunId(7), 3), back_of(true).into());

@@ -83,7 +83,8 @@ fn a_child_is_given_of_the_engines_environment_only_what_is_kept() {
 }
 
 // Every git command the entry makes, whatever its purpose, is given the settings of `SAFE` before its own arguments, an
-// environment cleared first and then given only what is kept, `GIT_TERMINAL_PROMPT=0`, and git by its path. The
+// environment cleared first and then given only what is kept, `GIT_TERMINAL_PROMPT=0` and `LC_ALL=C`, so that git
+// says what it says in English whatever the machine's locale, and git by its path. The
 // environment's clear is read from the command's alternate `Debug`, which shows the standard library's record of it:
 // `get_envs` gives only what is set. It builds the commands and starts nothing.
 #[test]
@@ -110,10 +111,12 @@ fn every_git_command_is_given_safe_and_only_what_is_kept_of_a_cleared_environmen
                 (name.to_string_lossy().into_owned(), value)
             })
             .collect();
-        let kept_given = kept().iter().map(|(name, value)| (name.clone(), Some(value.clone())));
-        let mut wanted: Vec<(String, Option<String>)> = kept_given.collect();
-        wanted.push(("GIT_TERMINAL_PROMPT".to_string(), Some("0".to_string())));
-        wanted.sort();
+        let mut wanted: std::collections::BTreeMap<String, Option<String>> = (kept().iter())
+            .map(|(name, value)| (name.clone(), Some(value.clone())))
+            .collect();
+        wanted.insert("GIT_TERMINAL_PROMPT".to_string(), Some("0".to_string()));
+        wanted.insert("LC_ALL".to_string(), Some("C".to_string()));
+        let wanted: Vec<(String, Option<String>)> = wanted.into_iter().collect();
         assert_eq!(given, wanted, "{purpose:?}");
     }
 }
