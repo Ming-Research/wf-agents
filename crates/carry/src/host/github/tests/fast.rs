@@ -1259,15 +1259,20 @@ async fn tests_named_after_the_lock_files_run_on_the_commit_the_lock_step_made()
     let made = update(&locking, &request, &lock, &mut Stop::never())
         .await
         .expect("the lock step is carried out");
-    assert!(matches!(made, Updated::Standing(_)), "{made:?}");
+    let Updated::Standing { commit, .. } = made else {
+        panic!("the lock step did not select a commit: {made:?}");
+    };
     let after = run(&place.dir, &["rev-parse", "HEAD"]);
     assert_ne!(after, before, "the lock step made a commit");
+    assert_eq!(commit, after);
+    let later = crate::git::tests::commit(&place.dir, "after-lock.txt", "After the lock step.\n");
+    assert_ne!(later, after);
     hub.github().fast(&after, vec![], Some(("test-results", junit())));
-    let said = hub
-        .named_check(&named(&["tools::tests::a"], &[]))
-        .await
-        .unwrap()
-        .expect("run");
+    let check = Named {
+        lock_commit: Some(commit),
+        ..named(&["tools::tests::a"], &[])
+    };
+    let said = hub.named_check(&check).await.unwrap().expect("run");
     assert!(
         said.contains(&format!("The fast workflow ran on the commit {after}")),
         "{said}"

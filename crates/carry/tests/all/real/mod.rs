@@ -102,6 +102,10 @@ pub struct Fake {
     /// the run entered for the answer, before it hands in; with `lose_session`, its last run is the one told the
     /// session is not found.
     pub question_first: bool,
+    /// The plan commits and explains an expected value when the owner speaks to it.
+    pub plan_changes_expected: bool,
+    /// The plan gives another reason for its change of the guide when the owner speaks to it, and commits nothing.
+    pub plan_corrects_guide: bool,
     /// How many seconds the plan's first call sleeps before it answers.
     pub plan_sleeps: u32,
     /// How many seconds the plan's first call sleeps once it has said, as its stream begins, that it took its message
@@ -271,6 +275,8 @@ impl Default for Fake {
             lose_session: false,
             lose_in_result: false,
             question_first: false,
+            plan_changes_expected: false,
+            plan_corrects_guide: false,
             plan_sleeps: 0,
             plan_sleeps_once_begun: 0,
             plan_holds_once_returned: false,
@@ -370,6 +376,12 @@ pub enum On {
     ItemText,
     /// The trial flow, which has no start and no check: the test makes the work's place.
     Trial,
+    /// A review before the waiting build watches both the committed head and the reasons for expected values.
+    PlanExpected,
+    /// [`On::PlanExpected`], where the build runs only while the owner leaves `go` at `yes`, and the review watches it.
+    PlanExpectedSkipping,
+    /// [`On::PlanExpected`], where the review is given the list of the protected files with their reasons too.
+    PlanProtected,
     /// The flow here, with a start, a check and a merge.
     Acts,
     /// The deliver flow, whose one cell delivers the item once the items it is made of have merged.
@@ -509,9 +521,16 @@ fn compiled(on: On) -> Compiled {
         return repo_flows::deliver();
     }
     let dir = match on {
-        On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit | On::ItemText => {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
-        }
+        On::Trial
+        | On::PlanExpected
+        | On::PlanExpectedSkipping
+        | On::PlanProtected
+        | On::Testing
+        | On::Entries
+        | On::Head
+        | On::Expected
+        | On::AnewAtLimit
+        | On::ItemText => Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow"),
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
         On::Follows => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/follows"),
         On::Deliver => unreachable!("the deliver flow is the one of `repo_flows`"),
@@ -568,7 +587,8 @@ fn compiled(on: On) -> Compiled {
         );
         source.files.insert(line.to_string(), "tests_only = true\n".to_string());
     }
-    if let On::Testing | On::Head | On::Expected = on {
+    if let On::Testing | On::Head | On::Expected | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on
+    {
         source.files.insert(
             "blocks/head.toml".to_string(),
             format!("from = \"{}\"\nshown = true\n", carry::head::HEAD),
@@ -584,7 +604,7 @@ fn compiled(on: On) -> Compiled {
         );
         *review = format!("reads = [\"head\"]\n{review}").replacen(kinds, "[kinds]\nhead = \"last_and_latest\"\n", 1);
     }
-    if let On::Expected = on {
+    if let On::Expected | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
         let words = "file = \"{path} (+{added} -{removed} words): {why}\"\nnone = \"none\"\n";
         source.files.insert(
             "blocks/expected_files.toml".to_string(),
@@ -624,6 +644,57 @@ fn compiled(on: On) -> Compiled {
     }
     if let Some(build) = source.cells.get_mut("build") {
         *build = format!("tools = [\"query\"]\n{build}");
+    }
+    if let On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
+        let order = r#"order = ["plan", "build", "review", "merge"]"#;
+        assert!(source.flow.contains(order));
+        source.flow = source
+            .flow
+            .replace(order, r#"order = ["plan", "review", "build", "merge"]"#);
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(watches, r#"watches = ["code", "head", "expected_files"]"#);
+        review.push_str("head = \"last_and_latest\"\nexpected_files = \"latest\"\n");
+        // The plan is on a line of its own, as the research of the repository's flow is, so that a message to it is its
+        // own and not the next round's of the build, which shares a line with no other cell of these tests.
+        let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
+        let line = "line = \"engineer\"";
+        assert!(plan.contains(line), "the plan is on the engineer's line");
+        *plan = plan.replace(line, "line = \"planner\"").replace(
+            "watches = [\"request\"]",
+            "watches = [\"request\", \"planner_owner_messages\"]",
+        );
+        plan.push_str("planner_owner_messages = { new_entries = 3 }\n");
+        // It replies to the owner with `conversation`.
+        *plan = format!("tools = [\"conversation\"]\n{plan}");
+        source.files.insert("lines/planner.toml".to_string(), String::new());
+    }
+    if let On::PlanProtected = on {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/protected_reasons.toml");
+        let block = std::fs::read_to_string(data).expect("the file of a datum is read");
+        source.files.insert("blocks/protected_reasons.toml".to_string(), block);
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code", "head", "expected_files"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(
+            watches,
+            r#"watches = ["code", "head", "expected_files", "protected_reasons"]"#,
+        );
+        review.push_str("protected_reasons = \"latest\"\n");
+    }
+    if let On::PlanExpectedSkipping = on {
+        source.files.insert(
+            "blocks/go.toml".to_string(),
+            "values = [\"yes\", \"no\"]\ndefault = \"yes\"\nfrom = \"owner\"\nshown = true\n".to_string(),
+        );
+        let build = source.cells.get_mut("build").expect("the trial flow has a build");
+        *build = format!("when = {{ go = \"yes\" }}\n{build}");
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code", "head", "expected_files"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(watches, r#"watches = ["code", "head", "expected_files", "go"]"#);
+        review.push_str("go = \"latest\"\n");
     }
     // A build of the trial flows may ask the owner: its own questions, which the engine's source of answers writes, are
     // among its outputs and run it, and so do the owner's messages to its line, `engineer`, as they run every cell that
@@ -666,6 +737,7 @@ fn compiled(on: On) -> Compiled {
             carry::tree::TREE,
             carry::head::HEAD,
             driver::EXPECTED_FILES,
+            driver::PROTECTED_REASONS,
             flow::ANSWER,
             flow::CONVERSATION,
             flow::WORDS,
@@ -917,6 +989,21 @@ case "$first" in
             protected='"protected_changes":{{"{guide}":"The plan needs the line."}},'
         fi
         out='"plan":"Greet by name."'
+        case "$dealt" in
+            # The owner's message: the reply is sent first, and the return with its result deals with the message.
+            *'"planner_owner_messages"'*)
+                if [ "$results" = no ]; then
+                    calls='"conversation":[{{"to":"owner","text":"The plan still holds."}}]'
+                elif [ '{plan_changes_expected}' = yes ]; then
+                    mkdir -p "$(dirname '{expected_file}')"
+                    printf 'The new value.\n' > '{expected_file}'
+                    git add '{expected_file}' && git commit -q -m 'Change the expected greeting' || exit 1
+                    said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+                elif [ '{plan_corrects_guide}' = yes ]; then
+                    protected='"protected_changes":{{"{guide}":"The corrected reason."}},'
+                fi
+                out='' ;;
+        esac
         if [ '{names_entries}' = yes ] && [ "$no_entry" = yes ]; then
             out="$out"',"entries":"{entry}"'
         elif [ '{names_entries}' = yes ]; then
@@ -1111,6 +1198,7 @@ fi
         lose = yes(fake.lose_session),
         lose_in_result = yes(fake.lose_in_result),
         question = yes(fake.question_first),
+        plan_changes_expected = yes(fake.plan_changes_expected),
         sleeps = fake.plan_sleeps,
         begun_sleeps = fake.plan_sleeps_once_begun,
         holds = yes(fake.plan_holds_once_returned),
@@ -1127,6 +1215,7 @@ fi
         compacts = yes(fake.compacts),
         refuses = yes(fake.refuses_first),
         edits_guide = yes(fake.plan_edits_guide),
+        plan_corrects_guide = yes(fake.plan_corrects_guide),
         guide = PROJECT_FILES[0].0,
         design = yes(fake.design),
         changes_guide = yes(fake.build_changes_guide),
@@ -1848,12 +1937,12 @@ impl Real {
             .join("\n")
     }
 
-    /// Everything kept of the work.
     /// Where the fake keeps what it was given.
     pub fn calls_dir(&self) -> &Path {
         &self.calls
     }
 
+    /// Everything kept of the work.
     pub fn work(&self, work: WorkNumber) -> Work {
         self.service.driver().work(work).expect("the work").work.clone()
     }

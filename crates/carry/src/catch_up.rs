@@ -415,6 +415,7 @@ mod tests {
         let reading = crate::branch::Reading {
             tree: "design/".to_string(),
             main: "refs/heads/main".to_string(),
+            paths: Default::default(),
         };
         let mut looking = crate::branch::Looking::head_only(reading, Some(&built));
         let seen = [Some(built.clone())];
@@ -423,6 +424,7 @@ mod tests {
             branch: &mut looking,
             wrote: &|_, _| {},
             reviewed: Some(&seen),
+            judged: None,
             protecting: &protecting,
             work: &work,
             holds: false,

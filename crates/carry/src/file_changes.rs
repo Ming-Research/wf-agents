@@ -39,7 +39,7 @@ const SAFE_DIFF: [&str; 7] = [
 const MODES: [&str; 4] = ["new file mode ", "deleted file mode ", "old mode ", "new mode "];
 
 /// What tells a file's change from any other, beside its path.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Told {
     /// The content main's file has where the work's branch left main, and the content the file ends with, as git names
     /// them.
@@ -47,7 +47,21 @@ pub(crate) struct Told {
     pub(crate) to: String,
     /// The digest of the lines it removes and adds ([`told`]).
     pub(crate) lines: String,
+    /// How many words those lines add and remove: kept so that a list of files is written again with no diff read;
+    /// none in a change told before they were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) words: Option<(usize, usize)>,
 }
+
+/// Two tellings are equal where they tell the same contents and lines: how many words those hold follows from them,
+/// and a telling kept before it was counted holds none.
+impl PartialEq for Told {
+    fn eq(&self, other: &Told) -> bool {
+        self.from == other.from && self.to == other.to && self.lines == other.lines
+    }
+}
+
+impl Eq for Told {}
 
 impl Told {
     /// Whether the two are one change: the same lines, and, where main's file is the same, the same content at the end.
@@ -115,15 +129,17 @@ impl File {
                 .map(|line| service::word_count(&String::from_utf8_lossy(line)))
                 .sum()
         };
+        let (added, removed) = (words(b'+'), words(b'-'));
         Ok(File {
             path: path.to_string(),
             told: Told {
                 from: from.to_string(),
                 to: to.to_string(),
                 lines: work::digest_bytes(&lines.join(&b'\n')),
+                words: Some((added, removed)),
             },
-            added: words(b'+'),
-            removed: words(b'-'),
+            added,
+            removed,
             diff: String::from_utf8_lossy(diff).trim_end().to_string(),
             carried: Vec::new(),
         })
@@ -141,24 +157,48 @@ pub(crate) struct Change {
 /// is given no path. Both diffs compare two commits, with no external diff and no conversion ([`SAFE_DIFF`]),
 /// so that no program the repository's configuration names can run, and no look at the configuration is needed first.
 pub(crate) async fn change(place: &Place, base: &str, head: &str, paths: &[String]) -> Result<Change, String> {
+    let mut files = Vec::new();
+    for ((from, to), path) in raw(place, base, head, paths).await? {
+        files.push(file(place, base, head, &path, (&from, &to)).await?);
+    }
+    Ok(Change { files })
+}
+
+/// The files under the paths that differ between `base` and `head`, each with the blobs it had and has; none where it
+/// is given no path.
+pub(crate) async fn raw(
+    place: &Place,
+    base: &str,
+    head: &str,
+    paths: &[String],
+) -> Result<Vec<((String, String), String)>, String> {
     if paths.is_empty() {
-        return Ok(Change::default());
+        return Ok(Vec::new());
     }
     let mut args: Vec<&str> = vec!["diff"];
     args.extend(SAFE_DIFF);
     args.extend(["--raw", "-z", "--no-abbrev", base, head, "--"]);
     args.extend(paths.iter().map(String::as_str));
     let raw = git::git(Git::Read, &place.dir, &args).await?;
-    let mut files = Vec::new();
-    for (blobs, path) in raw_files(&raw)? {
-        let literal = format!(":(literal){path}");
-        let mut args: Vec<&str> = vec!["diff"];
-        args.extend(SAFE_DIFF);
-        args.extend([base, head, "--", literal.as_str()]);
-        let diff = git::bytes(&place.dir, &args).await?;
-        files.push(File::of(path, blobs, &diff)?);
-    }
-    Ok(Change { files })
+    Ok((raw_files(&raw)?.into_iter())
+        .map(|((from, to), path)| ((from.to_string(), to.to_string()), path.to_string()))
+        .collect())
+}
+
+/// The change of the file between `base` and `head`, whose content, as git names it, was `blobs.0` and is `blobs.1`.
+pub(crate) async fn file(
+    place: &Place,
+    base: &str,
+    head: &str,
+    path: &str,
+    blobs: (&str, &str),
+) -> Result<File, String> {
+    let literal = format!(":(literal){path}");
+    let mut args: Vec<&str> = vec!["diff"];
+    args.extend(SAFE_DIFF);
+    args.extend([base, head, "--", literal.as_str()]);
+    let diff = git::bytes(&place.dir, &args).await?;
+    File::of(path, blobs, &diff)
 }
 
 /// A file `git diff --raw -z` printed: the blobs it had and has, and its path.

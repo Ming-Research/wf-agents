@@ -405,7 +405,9 @@ describe('the flowchart of the engineer flow', () => {
       'review_ok people', 'test_ok people', 'design_ok people', 'testing_ok people',
       'completion_hold completion_hold',
     ]);
-    expect(tags('M3')).toEqual(['head head', 'main main', 'asked asked', 'lot lot']);
+    expect(tags('M3')).toEqual([
+      'head head', 'main main', 'asked asked', 'lot lot', 'expected_files expected_files', 'protected_reasons protected_reasons',
+    ]);
     // R2 asks nothing and is spoken to by no one: it watches only what cells write.
     expect(tags('R2')).toEqual([]);
     expect(tags('R0')).toEqual(['background people']);

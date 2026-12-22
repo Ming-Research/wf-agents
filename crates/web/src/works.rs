@@ -8671,6 +8671,7 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 protected: BTreeMap::new(),
                 expected: BTreeMap::new(),
+                protected_reasons: Default::default(),
             }
             .into(),
         );
@@ -8776,6 +8777,7 @@ pub(crate) mod tests {
                 read: Vec::new(),
                 seen: Vec::new(),
                 protected: BTreeMap::new(),
+                protected_reasons: Default::default(),
                 expected: BTreeMap::new(),
             }
             .into(),

@@ -671,6 +671,7 @@ fn build(
         completion_hold: beside.asks.completion_hold.clone(),
         tree: declaration.tree.clone(),
         judging: None,
+        expected: declaration.expected().to_vec(),
     });
     let lock = Swap::new(tools::Locking::of(&declaration, &beside, settings));
     let clock = fixed.clock.clone();

@@ -145,6 +145,7 @@ mod tests {
             seen: Vec::new(),
             protected: std::collections::BTreeMap::new(),
             expected: std::collections::BTreeMap::new(),
+            protected_reasons: Default::default(),
         }
     }
 

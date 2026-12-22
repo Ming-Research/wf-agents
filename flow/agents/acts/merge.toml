@@ -13,6 +13,9 @@ moved = "{checked}, the commit the check passed, does not have {main} at {head} 
 # head.
 unreviewed = "The work's head moved to {head} since the check passed: the review and the check run on it first."
 
+# Why the merge is not made where a list of changed files with their reasons is not the one the review dealt with.
+unreviewed_reasons = "The reasons of the work's changed files changed since the check passed: the review and the check run on them first."
+
 # What the round says, as an observation, where what the check found of the commit it passed cannot be kept as a reading of
 # main, since the commit the merge landed has not its tree, or the trees could not be read. Filled in a run: `{main}`
 # the main branch's name, `{checked}` the commit the check passed, `{commit}` the commit the merge landed; in

@@ -72,6 +72,7 @@ async fn checked(
         branch: &mut looking,
         wrote: &|_, _| {},
         reviewed: None,
+        judged: None,
         protecting: &protecting,
         work: &kept,
         holds: false,

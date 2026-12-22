@@ -24,13 +24,14 @@
 //! taken away, and the host closes what it holds open for a work that did not merge, its pull request; the branch
 //! stays, with the work's commits. What fails is tried again, waiting longer each time, until it is done.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use decide::{BlockId, End, Finished, RunId};
+use decide::{BlockId, CellId, End, Finished, RunId};
 use engine::Came;
 use flow::Compiled;
 use service::{
@@ -66,6 +67,7 @@ use crate::held::{Failing, Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, LotEntry, NotMerged, Readied, lot_verdict};
 use crate::programs::Git;
 use crate::protected;
+use crate::reasons;
 use crate::settings::Project;
 use service::Swap;
 
@@ -143,6 +145,9 @@ pub struct Checked {
     /// What the engine asks the owner of the work's change under the paths the project protects, where it asks
     /// anything ([`crate::protected`]).
     pub asks: Option<Question>,
+    /// What the check's return keeps of the protected files it asks about with no reason
+    /// (`work::Back::Returned::protected_reasons`).
+    pub reasons: BTreeMap<String, work::Reasoned>,
     /// The question the engine asks of the work whose item holds before its merge, where the check asks it: the check
     /// goes no further, and hands in nothing but this ([`crate::hold`]).
     pub hold: Option<Question>,
@@ -179,6 +184,19 @@ pub struct Protecting {
     pub tree: String,
     /// What says whether the engine can use the declaration a work's change leaves; none where the acts were not told.
     pub judging: Option<crate::refresh::Judging>,
+    /// The project's expected values (`[tests] expected` of its declaration).
+    pub expected: Vec<String>,
+}
+
+impl Protecting {
+    /// The paths whose changes are listed with their reasons ([`crate::reasons`]).
+    fn listed(&self) -> reasons::Paths {
+        reasons::Paths {
+            expected: self.expected.clone(),
+            protected: self.paths.clone(),
+            ask: self.words.clone(),
+        }
+    }
 }
 
 /// The acts, done in the project's repository with the works' worktrees in the data directory, on this host.
@@ -594,6 +612,7 @@ impl<H: Host> Inner<H> {
         let read_with = branch::Reading {
             tree: protecting.tree.clone(),
             main: self.host.kept_main(),
+            paths: protecting.listed(),
         };
         let looking = || Looking::of(&round.flow, &round.kept, read_with.clone(), Some(round.run));
         // The round is told once the host has answered a request of the act.
@@ -651,6 +670,7 @@ impl<H: Host> Inner<H> {
                     branch: &mut looking,
                     wrote: &wrote,
                     reviewed: reviewed.as_deref(),
+                    judged: Some((&round.flow, &round.cell.id)),
                     protecting: &protecting,
                     work: &round.kept,
                     holds: round.item.holds_before_merge,
@@ -712,6 +732,7 @@ impl<H: Host> Inner<H> {
                         };
                         Ok(Done::HandsIn(Box::new(Came {
                             engine: checked.asks.into_iter().collect(),
+                            protected_reasons: checked.reasons,
                             said: Box::new(Said {
                                 observations: checked.observations.into_iter().map(Into::into).collect(),
                                 ..Said::default()
@@ -755,6 +776,10 @@ impl<H: Host> Inner<H> {
                 }
                 if let Some(head) = moved {
                     return Err(Failed::passing(fill(&words.merge.unreviewed, &[("head", &head)])));
+                }
+                let check = round.flow.cells.iter().find(|c| c.act.as_deref() == Some("check"));
+                if check.is_some_and(|c| looking.unreviewed_lists(&round.flow, &round.kept, &c.id)) {
+                    return Err(Failed::passing(words.merge.unreviewed_reasons.clone()));
                 }
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
                 // A work listed in a lot of more than one lands with the others, by one push.
@@ -1195,6 +1220,9 @@ pub(crate) struct Gate<'a> {
     pub(crate) branch: &'a mut Looking,
     pub(crate) wrote: Wrote<'a>,
     pub(crate) reviewed: Option<&'a [Option<String>]>,
+    /// The flow and the check's cell, by which the judges of the lists of changed files are found; none where the check
+    /// holds the work to no list.
+    pub(crate) judged: Option<(&'a Compiled, &'a CellId)>,
     pub(crate) protecting: &'a Protecting,
     pub(crate) work: &'a Work,
     /// Whether the work's item holds before its merge, which the check waits for the owner's yes for ([`crate::hold`]).
@@ -1285,6 +1313,7 @@ pub(crate) async fn check(
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            reasons: Default::default(),
             lot: None,
             hold: None,
         };
@@ -1300,6 +1329,11 @@ pub(crate) async fn check(
         }
         if let Some(head) = unreviewed(gate) {
             return Err(Failed::passing(fill(&words.found.unreviewed, &[("head", head)])));
+        }
+        if let Some((flow, cell)) = gate.judged
+            && gate.branch.unreviewed_lists(flow, gate.work, cell)
+        {
+            return Err(Failed::passing(words.found.unreviewed_reasons.clone()));
         }
         if same_tree(&project.repo, &tree, &main).await? {
             let empty = fill(&words.found.empty, &[("main", &project.main), ("head", &main)]);
@@ -1321,6 +1355,7 @@ pub(crate) async fn check(
         notes: Vec::new(),
         observations: Vec::new(),
         asks: None,
+        reasons: Default::default(),
         lot: lot.map(|lot| Lotted {
             works: lot.works(&words.lot.between),
             ..Lotted::default()
@@ -1352,6 +1387,12 @@ pub(crate) async fn check(
         // The declaration is judged as the tree the merge makes holds it.
         let notes = protected::notes(gate.protecting.judging.as_ref(), ask, &held, &tree).await;
         checked.asks = protected::asking(gate.work, ask, &change, &Default::default(), &notes);
+        if let Some(Question::Asked { reasons, .. }) = &checked.asks {
+            let bare: Vec<&file_changes::File> = (held.iter().copied())
+                .filter(|file| !reasons.contains_key(&file.path))
+                .collect();
+            checked.reasons = protected::entries(gate.work, ask, &bare, &Default::default(), true)?;
+        }
         if !held.is_empty() {
             let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
             let failed = fill(
@@ -2066,6 +2107,7 @@ pub(crate) mod tests {
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            reasons: Default::default(),
             lot: None,
             hold: None,
         }
@@ -2411,6 +2453,7 @@ pub(crate) mod tests {
             branch: &mut looking,
             wrote: &|_, _| {},
             reviewed: None,
+            judged: None,
             protecting: &protecting,
             work: &work,
             holds: false,
@@ -2444,6 +2487,7 @@ pub(crate) mod tests {
         let reading = branch::Reading {
             tree: "design/".to_string(),
             main: crate::host::kept_main(&repo.project),
+            paths: Default::default(),
         };
         let mut looking = Looking::head_only(reading, last);
         let told = std::sync::Mutex::new(Vec::new());
@@ -2452,6 +2496,7 @@ pub(crate) mod tests {
             branch: &mut looking,
             wrote: &wrote,
             reviewed: Some(reviewed),
+            judged: None,
             protecting: &protecting,
             work: &work,
             holds: false,
@@ -2575,6 +2620,7 @@ pub(crate) mod tests {
             completion_hold: asks.completion_hold,
             tree: "design/".to_string(),
             judging: None,
+            expected: Vec::new(),
         }
     }
 
@@ -2598,6 +2644,7 @@ pub(crate) mod tests {
             branch: &mut looking,
             wrote: &|_, _| {},
             reviewed: None,
+            judged: None,
             protecting,
             work,
             holds,
@@ -3431,6 +3478,7 @@ pub(crate) mod tests {
                 notes: Vec::new(),
                 observations: Vec::new(),
                 asks: None,
+                reasons: Default::default(),
                 lot: None,
                 hold: None,
             }

@@ -2022,12 +2022,29 @@ impl<'a> Walk<'a> {
     }
 
     /// The version of the block the cell consumed: of its runs that finished dealing with the block, the latest
-    /// version one of them was told of; `None` where none did (design document `data-and-context`, 9).
+    /// version one of them was told of; `None` where none did (design document `data-and-context`, 9). Where the cell
+    /// watches the block now and a finished run of it did not, what was written before that run began counts too.
     pub(crate) fn consumed(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
-        self.readers(cell, block)
-            .iter()
+        let told = (self.readers(cell, block).iter())
             .filter_map(|id| self.ix().consumed(id, block))
-            .max()
+            .max();
+        told.max(self.passed_unwatched(cell, block))
+    }
+
+    /// What a cell's watching a block it did not watch before covers ([`Indexed::passed_unwatched`]), so that a changed
+    /// flow runs no cell it had passed (principle flow-change-spares-works): none for a block whose entries are each
+    /// dealt with on their own, as messages to a line and a cell's questions are, or a note, which is a person's words
+    /// to the cells that read it.
+    fn passed_unwatched(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
+        let spec = &self.flow.cells()[self.flow.place(cell)?];
+        let each = self.flow.receivers(block).is_some()
+            || self.flow.adds_entries(block)
+            || self.flow.is_note(block)
+            || spec.told_at_most.contains_key(block);
+        if each || !spec.runs_on.contains(block) {
+            return None;
+        }
+        self.ix().passed_unwatched(cell, block)
     }
 
     // A line's cells share just its incoming queues. Ordinary work and formal dialogues

@@ -358,6 +358,9 @@ pub struct Came {
     /// or an earlier return of the work for the file's change as it was then, says why, kept with the return so that a
     /// later one need not say it again while the file's change is the same.
     pub expected: BTreeMap<String, work::Explained>,
+    /// Each protected file of which this return records a reason, or records that it has none, with its change: kept with
+    /// the return (`work::Back::Returned`).
+    pub protected_reasons: BTreeMap<String, work::Reasoned>,
     /// The line the history of the run's cell gives, as the round ends, for how many of its runs in a row may each ask
     /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
     /// gives none.

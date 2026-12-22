@@ -169,6 +169,9 @@ empty = "The work's branch changes nothing against {main} at {head}: there is no
 # Filled in a run: `{head}` the work's head.
 unreviewed = "The work's head is {head}, which the review has not seen yet. The check runs again once the review has seen it."
 
+# Where a list of changed files with their reasons is not the one the review dealt with: the check fails in passing.
+unreviewed_reasons = "The reasons of the work's changed files are ones the review has not seen yet. The check runs again once the review has seen them."
+
 # What the check says of a work checked in a lot of more than one, the works the engine checks and merges together: each
 # work's commit is made on the one before it in the lot's order, the first on main, and the full workflows run on the
 # last alone. Filled in a run: `{works}` the lot's works in order, joined by `between`, and `{last}` its last commit.

@@ -1073,9 +1073,15 @@ impl Inner {
         // The branch may have new data where the round took main in, which only the run's first round does: a later
         // round of the run would find what an earlier one committed, which is that run's. The directory of a work that
         // follows main has them where it was moved, the configuration refused just before the move.
+        let declared = of.declared();
         let read_with = branch::Reading {
-            tree: of.declared().declaration.tree.clone(),
+            tree: declared.declaration.tree.clone(),
             main: of.main(),
+            paths: crate::reasons::Paths {
+                expected: declared.declaration.expected().to_vec(),
+                protected: declared.declaration.protected.paths.clone(),
+                ask: Some(of.beside.asks.protected.clone()),
+            },
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
         let read_now = (main.is_some() && round.number == 1) || moved;
@@ -1578,6 +1584,9 @@ impl Inner {
                         program::Fields::default(),
                         read.spent,
                     ));
+                }
+                if let Err(why) = looking.lists_handed_in(&place, round.cell.reads_only, &mut came).await {
+                    return Ok(branch_unreadable(&why, read.spent));
                 }
                 Ok(Carried::Came(Box::new(came), read.spent))
             }
@@ -3417,13 +3426,14 @@ pub(crate) async fn looks_at_the_end(
         let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
         let looked = looked.map_err(unread)?;
         came.engine.extend(looked.asks);
+        came.protected_reasons = looked.reasons;
         let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
         came.found.extend(unexplained);
         (came.found).extend(looked.refused.into_iter().map(|path| Unmet::Refused { path }));
     }
     if let (true, Some(base)) = (expecting, &base) {
         let at = (base.as_str(), expected_paths);
-        look_at_the_expected(place, (flow, kept), came, given_expected, at).await?;
+        look_at_the_expected(place, kept, came, given_expected, at).await?;
     }
     // A return that writes a block whose lines name entries of the design tree is held to lines that each name an
     // entry the tree holds at the head of the work's branch, as the tree's format finds it.
@@ -3484,44 +3494,21 @@ pub(crate) async fn looks_at_the_end(
 /// The look at the work's change under the project's expected values as a round of a line that may change the work
 /// ends ([`expected`]), from `base`, where the branch left main, under these `paths`: a return that does the cell's work
 /// is sent back for each file of the change that nothing says why; the reasons, each with the change it was given for,
-/// are kept with the return; and the datum `expected_files`, where the flow has it, is handed in when the change as it is
-/// says another text than the datum's latest version does, where the return does the cell's work.
+/// are kept with the return.
 async fn look_at_the_expected(
     place: &git::Place,
-    (flow, kept): (&flow::Compiled, &Work),
+    kept: &Work,
     came: &mut Came,
     given: Option<&BTreeMap<String, String>>,
     (base, paths): (&str, &[String]),
 ) -> Result<(), String> {
-    let source = Some(driver::EXPECTED_FILES);
-    let datum = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == source);
-    let texts = datum.map(|(_, declared)| &declared.writes);
     let unread = |why: String| format!("the change under the project's expected values could not be looked at: {why}");
-    let looked = (expected::look(place, base, paths, kept, given, texts).await).map_err(unread)?;
+    let looked = (expected::look(place, base, paths, kept, given).await).map_err(unread)?;
     let unexplained = looked
         .unexplained
         .into_iter()
         .map(|path| Unmet::UnexplainedExpected { path });
     came.found.extend(unexplained);
-    let (Some((block, _)), true) = (datum, came.asks.is_empty()) else {
-        came.expected = looked.explained;
-        return Ok(());
-    };
-    // A first version says something only where a file is changed: a work that never changes one has none.
-    let latest =
-        decide::latest_version(&kept.records, block, None).and_then(|at| kept.contents.get(&(block.clone(), at)));
-    let says_another = match latest {
-        Some(latest) => **latest != *looked.text,
-        None => !looked.explained.is_empty(),
-    };
-    if says_another {
-        came.read.push(work::Handed {
-            block: block.clone(),
-            content: looked.text,
-            matters: true,
-            value: None,
-        });
-    }
     came.expected = looked.explained;
     Ok(())
 }
@@ -4652,6 +4639,7 @@ mod tests {
                 "head",
                 "test_times",
                 "expected_files",
+                "protected_reasons",
                 "lot",
                 "fork_runs",
                 "test_runs",
@@ -5050,6 +5038,7 @@ mod tests {
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
+            paths: Default::default(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
         let read = read_at_the_end(&of.project(), &place, &mut looking, false, &teller()).await;
@@ -5109,12 +5098,89 @@ mod tests {
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
+            paths: Default::default(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
         let read = read_at_the_start(&of.project(), &place, &mut looking, refused_now, &teller()).await;
         assert!(!marked.exists(), "the merge driver was run");
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
+    }
+
+    // The check before the merge holds the work to the lists of changed files: a list its judge has not dealt with,
+    // written by the check's own read of the branch, holds it, and a change with no reason writes no list to hold it to.
+    // Fails where the check would pass over a list that no review has seen.
+    #[tokio::test]
+    async fn a_list_no_review_has_dealt_with_holds_the_check() {
+        use crate::git::tests::{Repo, commit, run};
+        let repo = Repo::new("true");
+        std::fs::create_dir_all(repo.project.repo.join("data")).unwrap();
+        commit(&repo.project.repo, "data/a.txt", "one\n");
+        let place = crate::git::start(&repo.project, &repo.place(store::WorkNumber(1)), "main", "main", ())
+            .await
+            .unwrap()
+            .place;
+        let head = commit(&place.dir, "data/a.txt", "two\n");
+        let base = run(&repo.project.repo, &["rev-parse", "main"]);
+        let change = crate::file_changes::change(&place, &base, &head, &["data/".to_string()])
+            .await
+            .unwrap();
+        let (of, flow) = of_repo(&repo);
+        let reading = || branch::Reading {
+            tree: of.declared().declaration.tree.clone(),
+            main: of.main(),
+            paths: crate::reasons::Paths {
+                expected: vec!["data/".to_string()],
+                ..Default::default()
+            },
+        };
+        let check = decide::CellId::from("M3");
+        let mut looking = branch::Looking::of(&flow, &Work::default(), reading(), None);
+        looking.read(&place).await.unwrap();
+        assert!(
+            !looking.unreviewed_lists(&flow, &Work::default(), &check),
+            "no list is written"
+        );
+
+        let explained = work::Explained {
+            why: "The plan says two.".to_string(),
+            told: serde_json::to_string(&change.files[0].told).unwrap(),
+        };
+        let mut work = Work::default();
+        crate::reasons::tests::came_back(
+            &mut work,
+            decide::RunId(1),
+            work::Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: Default::default(),
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                seen: Vec::new(),
+                protected: Default::default(),
+                expected: [("data/a.txt".to_string(), explained)].into(),
+                protected_reasons: Default::default(),
+            },
+        );
+        let mut looking = branch::Looking::of(&flow, &work, reading(), None);
+        looking.read(&place).await.unwrap();
+        assert!(looking.unreviewed_lists(&flow, &work, &check));
+
+        // A round that only reads was told the lists with its read, so its end starts git for nothing; a writing round's
+        // end compares them again, from the main the head holds and one raw diff of the expected values.
+        let mut came = Came::default();
+        let end = looking.lists_handed_in(&place, true, &mut came);
+        let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
+        ended.unwrap();
+        crate::git::tests::starts::made(&starts, &[]);
+        let end = looking.lists_handed_in(&place, false, &mut came);
+        let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
+        ended.unwrap();
+        crate::git::tests::starts::made(&starts, &[("git read", 2)]);
+        assert!(came.read.is_empty(), "the list says what it said");
     }
 
     // How often a writing round's end starts git, in the order it asks: the configuration, then the branch read for the
@@ -5135,6 +5201,7 @@ mod tests {
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
+            paths: Default::default(),
         };
         let kept = Work::default();
         let mut looking = branch::Looking::of(&flow, &kept, reading, None);
@@ -5381,10 +5448,22 @@ mod tests {
             let given = given.map(said);
             let mut came = Came::asks(asks);
             let declared = self.of.declared();
-            let at = (self.base.as_str(), declared.declaration.expected());
-            let flow = (&self.flow, kept);
-            let looked = look_at_the_expected(&self.place, flow, &mut came, given.as_ref(), at).await;
+            let paths = declared.declaration.expected();
+            let reading = branch::Reading {
+                tree: declared.declaration.tree.clone(),
+                main: self.of.frozen().main(),
+                paths: crate::reasons::Paths {
+                    expected: paths.to_vec(),
+                    ..Default::default()
+                },
+            };
+            let mut looking = branch::Looking::of(&self.flow, kept, reading, None);
+            came.read = looking.handed_in(&self.place).await.expect("the branch is read");
+            let at = (self.base.as_str(), paths);
+            let looked = look_at_the_expected(&self.place, kept, &mut came, given.as_ref(), at).await;
             looked.expect("the look is made");
+            let listed = looking.lists_handed_in(&self.place, false, &mut came).await;
+            listed.expect("the lists are made");
             came
         }
 
@@ -5417,8 +5496,9 @@ mod tests {
             });
         }
         if let Some(came) = came {
-            work.back.insert(
-                (RunId(1), 1),
+            crate::reasons::tests::came_back(
+                &mut work,
+                RunId(1),
                 Back::Returned {
                     dealt_with: Vec::new(),
                     handed: Vec::new(),
@@ -5431,8 +5511,8 @@ mod tests {
                     seen: Vec::new(),
                     protected: Default::default(),
                     expected: came.expected.clone(),
-                }
-                .into(),
+                    protected_reasons: Default::default(),
+                },
             );
         }
         work
@@ -5474,6 +5554,20 @@ mod tests {
         let same = at.look(&kept, Some(&[]), Vec::new()).await;
         assert_eq!(handed(&same), Vec::<&str>::new(), "{same:?}");
         assert_eq!(same.expected, first.expected);
+        // Correcting the reason alone writes a version. Giving that reason again writes none.
+        let correction = &[(VALUES, "Example 2 specifies 2.")];
+        let corrected = at.look(&kept, Some(correction), Vec::new()).await;
+        let [new_text] = handed(&corrected)[..] else {
+            panic!("the new reason is said once: {corrected:?}");
+        };
+        assert!(
+            new_text.contains(VALUES) && new_text.ends_with(correction[0].1),
+            "{new_text}"
+        );
+        let kept = keeping(&[text, new_text], Some(&corrected));
+        let repeated = at.look(&kept, Some(correction), Vec::new()).await;
+        assert_eq!(handed(&repeated), Vec::<&str>::new(), "{repeated:?}");
+        assert_eq!(repeated.expected, corrected.expected);
         // The change is taken back: the datum says no file is changed.
         at.change_to("1\n");
         let none = at.none();
@@ -5481,7 +5575,7 @@ mod tests {
         assert_eq!(handed(&back), [none.as_str()], "{back:?}");
         assert!(back.expected.is_empty() && back.found.is_empty(), "{back:?}");
         // Said, it is not said again.
-        let kept = keeping(&[text, none.as_str()], Some(&back));
+        let kept = keeping(&[text, new_text, none.as_str()], Some(&back));
         let again = at.look(&kept, Some(&[]), Vec::new()).await;
         assert_eq!(handed(&again), Vec::<&str>::new(), "{again:?}");
     }

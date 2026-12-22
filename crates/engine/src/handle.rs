@@ -677,6 +677,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     seen: came.seen,
                     protected: came.protected,
                     expected: came.expected,
+                    protected_reasons: Box::new(came.protected_reasons),
                 };
                 work.back.insert((run, number), back.into());
                 asked::tell(flow, work);

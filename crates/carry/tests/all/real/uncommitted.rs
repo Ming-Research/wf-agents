@@ -3,11 +3,16 @@
 //! is not committed, so that its agent puts it right while it is there. A file git does not track holds nothing back,
 //! and neither does a round that asks for a call or one of a line that only reads.
 
+use std::time::Duration;
+
 use decide::run::Unmet;
 use decide::{Decision, End, RunId};
-use work::Given;
+use engine::Event;
+use service::{Act, Message};
+use store::WorkNumber;
+use work::{Back, Given};
 
-use crate::real::{Fake, On, Real, ended, git_in};
+use crate::real::{Call, EXPECTED_FILE, Fake, On, Real, ended, git_in};
 
 /// The message of each round of the build, in the order the fake was run.
 fn builds(real: &Real) -> Vec<String> {
@@ -122,6 +127,192 @@ async fn a_build_that_asks_for_a_call_with_a_tracked_file_changed_is_held_to_it_
         kept.given.get(&(results, 3)),
         None,
         "the round that took the change back left nothing"
+    );
+}
+
+/// Enter the plan again and keep the build's result out of the loop until the plan hands in. A reply with
+/// `conversation` takes a second run of the plan, given the result of the call: gives the run that hands in.
+async fn plan_while_waiting(real: &mut Real, work: WorkNumber, act: Act) -> (RunId, Message) {
+    let original_plan = real.run_of(work, "plan");
+    let halt = real
+        .work(work)
+        .records
+        .halted
+        .last()
+        .expect("the build's tool call")
+        .halt;
+    real.act(work, act);
+    assert_ne!(real.run_of(work, "plan"), original_plan, "the owner ran the plan again");
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let message = real.inbox.recv().await.expect("the loop's channel is open");
+            if matches!(&message, Message::Happened { work: number, event: Event::Done { halt: done, .. } }
+                if *number == work && *done == halt)
+            {
+                break message;
+            }
+            real.take(message);
+        }
+    })
+    .await
+    .expect("the tool's result arrived");
+    // The plan's runs since the act, which what one asks for or deals with and what one writes tell apart.
+    let plans = |real: &Real| -> Vec<RunId> {
+        (real.work(work).records.started.iter())
+            .filter(|s| s.cell.as_str() == "plan" && s.run != original_plan)
+            .map(|s| s.run)
+            .collect()
+    };
+    let sent_back = |real: &Real| {
+        (real.work(work).given.iter())
+            .find(|((run, _), given)| plans(real).contains(run) && matches!(given, Given::SentBack(_)))
+            .map(|(_, given)| given.clone())
+    };
+    let handed_in = |real: &Real| {
+        (real.work(work).records.finished.iter())
+            .find(|finished| {
+                plans(real).contains(&finished.run)
+                    && (!finished.writes.is_empty() || finished.dealt_with.iter().flatten().next().is_some())
+            })
+            .map(|finished| finished.run)
+    };
+    real.until(|real| handed_in(real).is_some() || sent_back(real).is_some() || real.failures > 0 || real.holds > 0)
+        .await;
+    let back = sent_back(real);
+    assert!(
+        back.is_none(),
+        "the plan must not be sent back for the build's change: {back:?}"
+    );
+    let reply = handed_in(real).expect("the plan handed in");
+    assert!(!real.work(work).records.done.iter().any(|done| done.halt == halt));
+    (reply, result)
+}
+
+// A review before the waiting writer can run on a new reason alone. Its diff must show the file the reason explains.
+#[tokio::test]
+async fn the_review_gets_the_reason_for_an_expected_value_with_the_head_that_shows_it() {
+    let fake = Fake {
+        plan_changes_expected: true,
+        build_then_asks: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanExpected, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Update the expected greeting.".to_string(),
+    };
+    let (reply, result) = plan_while_waiting(&mut real, work, say).await;
+    let place = real.place(work);
+    let head = git_in(&place.dir, &["rev-parse", &place.reference()]);
+    let main = git_in(&real.repo, &["rev-parse", "main"]);
+    let changed = git_in(&place.dir, &["diff", "--name-only", &main, &head]);
+    assert!(changed.lines().any(|p| p == EXPECTED_FILE), "{changed}");
+    let held = real.work(work);
+    let Some(Back::Returned { expected, .. }) = held.back.get(&(reply, 1)).map(|b| &**b) else {
+        panic!("the plan gave its reason");
+    };
+    let reason = "The plan says the new value.";
+    assert_eq!(expected[EXPECTED_FILE].why, reason);
+    real.take(result);
+    real.until(|real| real.calls().iter().any(|c| c.of("Review"))).await;
+    let review = real
+        .calls()
+        .into_iter()
+        .find(|c| c.of("Review"))
+        .expect("the review ran");
+    assert!(review.stdin.contains(reason), "{}", review.stdin);
+    let command = format!("git diff {main} {head}");
+    assert!(
+        review.stdin.contains(&command),
+        "the reason needs its head: {}",
+        review.stdin
+    );
+    assert!(!held.records.started.iter().any(|s| s.cell.as_str() == "review"));
+    assert!(!held.contents.keys().any(|(b, _)| b.as_str() == "expected_files"));
+}
+
+// The owner lets the change of a protected file merge, and a later round of the plan changes only why it is made. The
+// return keeps the new reason, and the review is given the list that says it.
+#[tokio::test]
+async fn a_corrected_reason_of_a_protected_file_is_kept_with_its_return_and_given_to_the_review() {
+    let fake = Fake {
+        plan_edits_guide: true,
+        plan_corrects_guide: true,
+        build_then_asks: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanProtected, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    real.answer(work);
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "The reason for the guide is wrong.".to_string(),
+    };
+    let (reply, result) = plan_while_waiting(&mut real, work, say).await;
+    let held = real.work(work);
+    let Some(Back::Returned { protected_reasons, .. }) = held.back.get(&(reply, 1)).map(|b| &**b) else {
+        panic!("the plan's return is kept");
+    };
+    assert_eq!(
+        protected_reasons["AGENTS.md"].why.as_deref(),
+        Some("The corrected reason.")
+    );
+    real.take(result);
+    let said = "`AGENTS.md` (+5 −0 words): The corrected reason.";
+    let shows = |c: &Call| c.of("Review") && c.stdin.contains(said);
+    real.until(|real| real.calls().iter().any(shows) || real.failures > 0 || real.holds > 0)
+        .await;
+    assert!(
+        real.calls().iter().any(shows),
+        "the review is given the corrected reason"
+    );
+}
+
+// The writer whose call held the head stops applying, and a round that only reads tells the head next. The reason the
+// plan gave has to reach the review with that head.
+#[tokio::test]
+async fn the_reason_reaches_the_review_where_the_waiting_writer_stops_applying() {
+    let fake = Fake {
+        plan_changes_expected: true,
+        build_then_asks: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::PlanExpectedSkipping, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Update the expected greeting.".to_string(),
+    };
+    let (_, result) = plan_while_waiting(&mut real, work, say).await;
+    let place = real.place(work);
+    let head = git_in(&place.dir, &["rev-parse", &place.reference()]);
+    let main = git_in(&real.repo, &["rev-parse", "main"]);
+    real.act(
+        work,
+        Act::Write {
+            block: "go".into(),
+            content: "no".to_string(),
+            value: Some("no".to_string()),
+            why: None,
+        },
+    );
+    real.take(result);
+    let command = format!("git diff {main} {head}");
+    let shows_head = |c: &Call| c.of("Review") && c.stdin.contains(&command);
+    real.until(|real| real.calls().iter().any(shows_head) || real.failures > 0 || real.holds > 0)
+        .await;
+    let review = (real.calls().into_iter().find(shows_head)).expect("the review is given the head");
+    assert!(
+        review.stdin.contains("The plan says the new value."),
+        "the head needs its reason: {}",
+        review.stdin
     );
 }
 

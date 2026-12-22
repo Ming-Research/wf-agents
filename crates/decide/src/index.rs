@@ -277,6 +277,7 @@ impl Copies for CellAt {
             unasked,
             held,
             wrote,
+            began,
         } = self;
         let_go.copies()
             + gathered.copies()
@@ -289,6 +290,7 @@ impl Copies for CellAt {
             + unasked.copies()
             + held.copies()
             + wrote.copies()
+            + began.copies()
     }
 }
 
@@ -387,6 +389,9 @@ struct CellAt {
     consumed: BTreeMap<BlockId, Rises>,
     /// Of each block, the latest version a run of it that finished and was not abandoned was told of.
     seen: BTreeMap<BlockId, Rises>,
+    /// Of each set of blocks a run of it began from, the latest start of such a run that finished and was not
+    /// abandoned: what a block it did not yet watch had by then, its work had passed.
+    began: BTreeMap<BTreeSet<BlockId>, Rises>,
     /// The calls whose results its runs that finished were given: what it is owed no longer.
     given: SharedMap<HaltId, ()>,
     /// The halts its runs asked for as their returns were taken that no run of it that finished was given, by their
@@ -466,6 +471,8 @@ impl CellAt {
             }
         }
         if run.abandoned.is_none() {
+            let watched: BTreeSet<BlockId> = start.basis.keys().cloned().collect();
+            self.began.entry(watched).or_default().raise(finish.at, start.at);
             let put_in = did.put_in.iter().map(|&i| &records.put_in.at(i).block);
             for block in start.basis.keys().chain(put_in) {
                 if let Some(version) = told(block) {
@@ -1875,6 +1882,22 @@ impl<'a> Indexed<'a> {
             told_of(self.records, s.start, put_in, block, None)
         });
         kept.max(supposed)
+    }
+
+    /// The latest version of the block written before the latest run of the cell began that finished, was not abandoned
+    /// and did not hold the block among its own.
+    pub(crate) fn passed_unwatched(&self, cell: &CellId, block: &BlockId) -> Option<Seq> {
+        self.note();
+        let kept = (self.cell(cell).into_iter())
+            .flat_map(|c| c.began.iter())
+            .filter(|(watched, _)| !watched.contains(block))
+            .filter_map(|(_, starts)| starts.before(self.before))
+            .max();
+        let supposed = (self.supposed_of(cell))
+            .filter(|s| !s.start.basis.contains_key(block))
+            .map(|s| s.start.at);
+        let began = kept.max(supposed)?;
+        self.index.version_places(block, Some(began)).last().map(|v| v.at)
     }
 
     /// The halts the cell's runs asked for as their returns were taken that no run of it that finished was given, in

@@ -2170,6 +2170,7 @@ mod tests {
             seen: Vec::new(),
             protected: BTreeMap::new(),
             expected: BTreeMap::new(),
+            protected_reasons: Default::default(),
         }
     }
 

@@ -25,7 +25,7 @@ not check is a point: say what must be shown. Write every point in `review` at o
 fixes nearly everything a review raises, so a wrong point makes good code worse. If `review_ok` is yes, leave `review`
 out of your return.
 '''
-watches = ["change", "review", "code_reviewer_agent_messages"]
+watches = ["change", "review", "code_reviewer_agent_messages", "protected_reasons"]
 reads = ["plan", "background", "tree", "tree_entries"]
 outputs = ["review", "review_ok"]
 must_write = ["review_ok"]
@@ -46,6 +46,7 @@ tree = "last_and_latest"
 # The entries of the design tree the plan was worked from, whole.
 tree_entries = "latest"
 review = "all"
+protected_reasons = "latest"
 code = "last_and_latest"
 title = "latest"
 evidence = "latest"

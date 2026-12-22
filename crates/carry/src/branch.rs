@@ -17,20 +17,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use decide::{BlockId, Cause, RunId, Seq};
+use engine::Came;
 use flow::{Compiled, InputKind};
 use service::Teller;
 use work::{Handed, Work};
 
 use crate::git::{self, Place};
+use crate::reasons::{Lists, Paths};
 use crate::settings::Project;
 use crate::{head, tree};
 
-/// What a datum of the branch is read with: the directory of the checkout that holds the design tree, and the reference
-/// that holds main's head as its host last gave it.
+/// What a datum of the branch is read with: the directory of the checkout that holds the design tree, the reference
+/// that holds main's head as its host last gave it, and the paths whose changes are listed with their reasons
+/// ([`crate::reasons`]).
 #[derive(Clone, Debug)]
 pub(crate) struct Reading {
     pub(crate) tree: String,
     pub(crate) main: String,
+    pub(crate) paths: Paths,
 }
 
 /// A datum the engine reads of the work's branch, by the source that writes its block.
@@ -124,6 +128,8 @@ struct Kept {
 pub(crate) struct Looking {
     reading: Reading,
     kept: Vec<Kept>,
+    /// The lists of the changed files with their reasons, compared wherever the head is read.
+    lists: Lists,
     /// Whether a cell that may change the work waits for the results of calls, other than those the round's own run was
     /// entered for: what the branch holds beyond the records is that cell's to hand in, and this round reads none of it.
     awaiting: bool,
@@ -167,9 +173,11 @@ impl Looking {
             .filter(|cell| flow.cells.iter().any(|c| &c.id == cell && !c.reads_only))
             .collect();
         let awaiting = waiting.iter().any(|cell| Some(cell) != entered_for_results);
+        let lists = Lists::of(flow, work, reading.paths.clone());
         Looking {
             reading,
             kept,
+            lists,
             awaiting,
             held: !waiting.is_empty(),
             follows: follows_main(flow),
@@ -182,7 +190,7 @@ impl Looking {
     /// Nothing is read where a cell that may change the work waits for results other than those its own run was entered
     /// for: what the branch holds then is that cell's.
     pub(crate) async fn read(&mut self, place: &Place) -> Result<Vec<(BlockId, String)>, String> {
-        self.read_of(place, self.awaiting).await
+        self.read_of(place, self.awaiting, true).await
     }
 
     /// Whether a read of the branch reads anything: one that hands in what the branch holds ([`Self::handed_in`]), or
@@ -192,16 +200,23 @@ impl Looking {
         !held && !self.kept.is_empty()
     }
 
-    /// Reads the branch as [`Self::read`] does, but nothing where `held`.
-    async fn read_of(&mut self, place: &Place, held: bool) -> Result<Vec<(BlockId, String)>, String> {
+    /// Reads the branch as [`Self::read`] does, but nothing where `held`, and the lists only where `listed`.
+    async fn read_of(&mut self, place: &Place, held: bool, listed: bool) -> Result<Vec<(BlockId, String)>, String> {
         if held || self.kept.is_empty() {
             return Ok(Vec::new());
         }
-        let new = self.look(place, &self.kept).await?;
+        let mut new = self.look(place, &self.kept).await?;
         for (block, content) in &new {
             // A new head is kept as it is read, so that what the work committed outlives its branch.
             if self.kept.iter().any(|k| &k.block == block && k.datum == Datum::Head) {
                 head::keep(place, content).await?;
+            }
+        }
+        if listed {
+            let head_new = self.head_in(&new).is_some();
+            if let Some(head) = self.head_in(&new).or(self.head()).map(str::to_string) {
+                let lists = self.lists.read(place, &self.reading.main, &head, head_new).await?;
+                new.extend(lists);
             }
         }
         for (block, content) in &new {
@@ -257,9 +272,10 @@ impl Looking {
     }
 
     /// Reads the branch, and gives each new version as what the round hands in, which its run writes as it finishes; or
-    /// why the branch could not be read, nothing being handed in then.
+    /// why the branch could not be read, nothing being handed in then. The lists are not read here: what the return
+    /// keeps of its files is not yet known ([`Self::lists_handed_in`]).
     pub(crate) async fn handed_in(&mut self, place: &Place) -> Result<Vec<Handed>, String> {
-        let new = self.read(place).await?;
+        let new = self.read_of(place, self.awaiting, false).await?;
         let handed = (new.into_iter())
             .map(|(block, content)| Handed {
                 block,
@@ -271,12 +287,43 @@ impl Looking {
         Ok(handed)
     }
 
+    /// Adds to what a round hands in the new version of each list, as the head stands with the reasons the return
+    /// keeps beside those of the records; nothing where another cell waits for the results of calls, or the return only
+    /// asks for calls, since what it hands in then describes no head. Nothing either for a round of a cell that only
+    /// reads, which has had the lists told with the branch it read ([`Self::tell`]), so that git is not started for them
+    /// a second time.
+    pub(crate) async fn lists_handed_in(
+        &mut self,
+        place: &Place,
+        reads_only: bool,
+        came: &mut Came,
+    ) -> Result<(), String> {
+        if reads_only || self.awaiting || !came.asks.is_empty() {
+            return Ok(());
+        }
+        let Some(head) = self.head().map(str::to_string) else {
+            return Ok(());
+        };
+        let of_head = self.kept.iter().find(|k| k.datum == Datum::Head);
+        let head_new = of_head.is_some_and(|k| came.read.iter().any(|h| h.block == k.block));
+        self.lists.add(&came.expected, &came.protected_reasons);
+        for (block, content) in self.lists.read(place, &self.reading.main, &head, head_new).await? {
+            came.read.push(Handed {
+                block,
+                content,
+                matters: true,
+                value: None,
+            });
+        }
+        Ok(())
+    }
+
     /// Reads the branch, and says each new version to the loop as written from outside while the round is under way:
     /// put into the round where `for_round`, as what the round's own act read, as it took main in. A read that fails is
     /// the error and makes no version. While a cell that may change the work waits for the results of its calls, the
     /// branch is left as it is: what it holds beyond the records is that cell's, not the outside's.
     pub(crate) async fn tell(&mut self, place: &Place, teller: &Teller, for_round: bool) -> Result<(), String> {
-        for (block, content) in self.read_of(place, self.held).await? {
+        for (block, content) in self.read_of(place, self.held, true).await? {
             if for_round {
                 teller.outside_wrote_for_round(block, content);
             } else {
@@ -284,6 +331,33 @@ impl Looking {
             }
         }
         Ok(())
+    }
+
+    /// Reads the head from the branch, whatever waits for results, for an act that has to leave the reviews what it
+    /// found, and where the head is new says it to the loop as written from outside, with the lists of its changed
+    /// files: whether it is. Nothing else of the branch is read.
+    pub(crate) async fn tell_head(&mut self, place: &Place, teller: &Teller) -> Result<bool, String> {
+        self.kept.retain(|k| k.datum == Datum::Head);
+        let mut new = self.read_of(place, false, false).await?;
+        let Some(head) = self.head_in(&new).map(str::to_string) else {
+            return Ok(false);
+        };
+        new.extend(self.lists.read(place, &self.reading.main, &head, true).await?);
+        for (block, content) in new {
+            teller.outside_wrote(block, content);
+        }
+        Ok(true)
+    }
+
+    /// Whether a list of changed files with their reasons, as the look holds it, is one a judge of the check's has not
+    /// dealt with, as the flow's graph finds the judges.
+    pub(crate) fn unreviewed_lists(&self, flow: &Compiled, work: &Work, check: &decide::CellId) -> bool {
+        self.lists.latest().any(|(block, content)| {
+            (decide::judges(&flow.flow, &work.records, check, &block).into_iter()).any(|judge| {
+                let seen = judge.consumed.and_then(|at| work.contents.get(&(block.clone(), at)));
+                seen.is_none_or(|seen| **seen != *content)
+            })
+        })
     }
 
     /// The work's head among these new versions, where one of them is of the head.
@@ -298,6 +372,7 @@ impl Looking {
     pub(crate) fn latest(&self) -> Vec<(BlockId, String)> {
         (self.kept.iter())
             .filter_map(|kept| Some((kept.block.clone(), kept.last.clone()?)))
+            .chain(self.lists.latest())
             .collect()
     }
 
@@ -307,9 +382,11 @@ impl Looking {
         let reading = Reading {
             tree: String::new(),
             main: String::new(),
+            paths: Paths::default(),
         };
         Looking {
             reading,
+            lists: Lists::default(),
             kept: Vec::new(),
             awaiting: false,
             held: false,
@@ -328,6 +405,7 @@ impl Looking {
         }];
         Looking {
             reading,
+            lists: Lists::default(),
             kept,
             awaiting: false,
             held: false,
@@ -360,6 +438,7 @@ impl Looking {
             .collect();
         Looking {
             reading,
+            lists: Lists::default(),
             kept,
             awaiting: false,
             held: false,

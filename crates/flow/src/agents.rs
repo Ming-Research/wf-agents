@@ -4176,6 +4176,9 @@ pub struct Merge {
     pub moved: String,
     /// The work's head moved since the check passed: the merge fails in passing, and the review and the check run first.
     pub unreviewed: String,
+    /// A list of changed files with their reasons is one a review has not seen: the merge fails in passing, and the
+    /// review and the check run first.
+    pub unreviewed_reasons: String,
     /// What the round says, as an observation, where the commit the merge landed has not the tree of the commit the check
     /// passed, so that what the check found of the one is kept as no reading of main: `{main}`, `{checked}` the commit
     /// the check passed, `{commit}` the commit the merge landed.
@@ -4456,6 +4459,9 @@ pub struct Found {
     pub protected_unreadable: String,
     /// The work's head is not one the review dealt with: the check fails in passing, and the review runs first.
     pub unreviewed: String,
+    /// A list of changed files with their reasons is one a review has not dealt with: the check fails in passing, and
+    /// the review runs first.
+    pub unreviewed_reasons: String,
     /// The commit checked changes nothing against main: there is nothing to merge.
     pub empty: String,
 }

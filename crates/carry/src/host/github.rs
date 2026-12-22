@@ -1422,12 +1422,17 @@ impl<A: Api> GitHub<A> {
         } else {
             None
         };
+        if let (Some(kept), Some(selected)) = (&kept, &named.lock_commit)
+            && kept != selected
+        {
+            return Err(format!("the test branch holds {kept}, but the lock step selected {selected}").into());
+        }
         let ToRun { commit, untracked } = match kept {
             Some(commit) => ToRun {
                 commit,
                 untracked: String::new(),
             },
-            None => match commit_to_run(&self.project, place, named.commit.as_deref()).await? {
+            None => match commit_to_run(&self.project, place, named.revision()).await? {
                 Ok(to_run) if pushed_by.is_some() => self.create_trial(&reference, to_run).await?,
                 Ok(to_run) => to_run,
                 Err(refused) => {

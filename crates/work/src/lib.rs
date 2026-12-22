@@ -1027,6 +1027,15 @@ pub struct Explained {
     pub told: String,
 }
 
+/// A file the work changes under the protected paths as a look at it found it: the file's change as the engine told it,
+/// and why the work said it is needed, none where nothing said so. A reason holds for the change it was given for alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reasoned {
+    pub why: Option<String>,
+    /// As [`Explained::told`].
+    pub told: String,
+}
+
 /// What came back at the end of a round.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Back {
@@ -1078,6 +1087,11 @@ pub enum Back {
         /// none.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         expected: BTreeMap<String, Explained>,
+        /// Each protected file that something said why of, or that no return and no question of the engine's had held a
+        /// change of before, with its change: kept, so that a corrected reason reaches the review. Returns kept before it
+        /// was kept have none.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        protected_reasons: Box<BTreeMap<String, Reasoned>>,
     },
     /// Nothing came back: the round failed, for this reason, as whatever carried it out says, with the kind of cause
     /// it told apart. The run's next round is given what this one was given, as the kind's handling lets it (crate
@@ -1137,6 +1151,20 @@ impl Question {
 }
 
 impl Work {
+    /// What the work keeps of its rounds' returns, the one that came back last first. Runs return in turns, so their
+    /// numbers do not give that order: the records of the returns do.
+    pub fn returns_latest_first(&self) -> impl Iterator<Item = &Back> {
+        let records = &self.records;
+        let returned = &records.returned;
+        (returned.held_from()..returned.len())
+            .rev()
+            .filter_map(|i| returned.get(i))
+            .filter_map(|ended| {
+                let number = records.returns_before(ended.run, ended.at) + 1;
+                self.back.get(&(ended.run, number)).map(|back| &**back)
+            })
+    }
+
     /// Whether the engine's pause that holds the work now was written as a round the provider's safety check refused
     /// failed: the last round to end before the pause, and after the owner last let the work on, failed so
     /// ([`decide::run::refused_for_safety`]). A pause of a person or of a batch, and one written for another cause, is

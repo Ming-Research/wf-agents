@@ -384,6 +384,7 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
             read: vec![],
             seen: vec![],
             protected: BTreeMap::new(),
+            protected_reasons: Default::default(),
             expected: BTreeMap::from([(
                 "data/a.txt".to_string(),
                 work::Explained {
@@ -446,6 +447,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             read: vec![],
             seen: vec![],
             protected: BTreeMap::new(),
+            protected_reasons: Default::default(),
             expected: BTreeMap::new(),
         }),
     );
@@ -682,7 +684,11 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
 
     let old: Back =
         serde_json::from_str(r#"{"Returned":{"dealt_with":[],"handed":[],"asks":[]}}"#).expect("a return kept before");
-    assert!(matches!(&old, Back::Returned { seen, read, .. } if seen.is_empty() && read.is_empty()));
+    assert!(matches!(
+        &old,
+        Back::Returned { seen, read, protected_reasons, .. }
+            if seen.is_empty() && read.is_empty() && protected_reasons.is_empty()
+    ));
     let seen = engine::Handed {
         block: "head".into(),
         content: "c2".to_string(),
@@ -700,6 +706,7 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
         read: Vec::new(),
         seen,
         protected: BTreeMap::new(),
+        protected_reasons: Default::default(),
         expected: BTreeMap::new(),
     };
     let saw = returned(vec![seen]);
@@ -709,6 +716,10 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
     assert!(
         !kept.contains("seen"),
         "a return that saw nothing keeps no field of it: {kept}"
+    );
+    assert!(
+        !kept.contains("protected_reasons"),
+        "a return that gave no reason keeps no field of it: {kept}"
     );
 }
 

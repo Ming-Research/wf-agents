@@ -274,12 +274,20 @@ pub(crate) const RUNNING_BLOCK_FILE: (&str, &str) = (
 /// Why each item an item is added under comes to depend on it, as the changes the add makes of them say.
 pub const ADDED_UNDER: &str = "It was added under this item.";
 
-/// The source of the block the engine writes as a round of a line that may change the work ends, where the work's branch
-/// changes a file of the project's expected values: each such file with the reason the work gave for it.
+/// The source of the block the engine writes where the work's head is read or a round hands one in: each file of the
+/// project's expected values the work's branch changes, with the reason the work gave for it.
 pub const EXPECTED_FILES: &str = "expected_files";
 
 /// The words the datum [`EXPECTED_FILES`]' definition gives in its `writes`, each a text the engine fills.
 pub const EXPECTED_WORDS: [&str; 2] = ["file", "none"];
+
+/// The source of the block the engine writes of the protected files a work's branch changes, each with why the work
+/// says the change is needed.
+pub const PROTECTED_REASONS: &str = "protected_reasons";
+
+/// The words the datum [`PROTECTED_REASONS`]' definition gives in its `writes`; `no_reason` stands for the reason of a
+/// file the owner let merge with none.
+pub const PROTECTED_WORDS: [&str; 3] = ["file", "none", "no_reason"];
 
 /// The source of the block the driver writes as a work comes to run: its item runs, in the running scope and not on
 /// hold, with nothing of the work started. The block has no content to speak of; its version is what runs the cell that
@@ -311,7 +319,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
     use engine::asked::{ANSWERED, ASKED, WAITING as UNANSWERED};
     use engine::handed_in::HANDED_IN;
     let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect::<Vec<_>>();
-    let sources: [(&str, Vec<String>); 18] = [
+    let sources: [(&str, Vec<String>); 19] = [
         (DEPENDENCIES, keys(&DEPENDENCIES_WORDS)),
         (RUNNING, keys(&[RUNNING_NOW, ON_HOLD, OUT])),
         (START, keys(&[TEXT])),
@@ -326,6 +334,7 @@ pub fn texts() -> BTreeMap<String, Vec<String>> {
         (timed::TEST_RUNS, keys(&timed::RUNS_WORDS)),
         (timed::FORK_RUNS, keys(&timed::FORK_RUNS_WORDS)),
         (EXPECTED_FILES, keys(&EXPECTED_WORDS)),
+        (PROTECTED_REASONS, keys(&PROTECTED_WORDS)),
         (entries::TALKS, keys(&entries::TALKS_WORDS)),
         (flow::CONVERSATION, keys(&[TEXT, engine::spoken::HEADER])),
         (entries::ARCHITECTS, keys(&entries::ARCHITECTS_WORDS)),

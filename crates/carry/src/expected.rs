@@ -1,21 +1,21 @@
 //! The data the project's tests expect (`[tests] expected` of its declaration), as a work's change touches it: the work
 //! says why under each such file's path (`expected_changes` of a return) the new value is what the code should give,
-//! and the test review is given each changed file with that reason (the datum `expected_files`), to judge it.
+//! and the test review is given each changed file with that reason (the datum `expected_files`, [`crate::reasons`]),
+//! to judge it.
 //!
 //! The work's own change under those paths is told as [`crate::file_changes`] tells it. As a round of a line that may
-//! change the work ends, a file of the change is explained where the return says why of it, or where the latest return
-//! of the work that did gave a reason for the file's change as it is now ([`Told::is`]): a file of neither is
-//! unexplained, and a return that does the cell's work is sent back for it. A return that asks for calls cannot say
+//! change the work ends, a file of the change is explained where the return says why of it, or where any earlier return
+//! of the work gave a reason for the file's change as it is now ([`Told::is`]), the latest such return's reason
+//! standing, so that a change taken back and made again has its earlier reason: a file of neither is unexplained, and a return that does the cell's work is sent back for it. A return that asks for calls cannot say
 //! why, and the round of its run that does the cell's work is held to it. The reasons are kept with the return that gave
 //! them, each with the change it was given for ([`work::Explained`]); what is judged is read from those records alone,
 //! never from the text of the datum, which is written for its reader and holds words an agent wrote.
 
 use std::collections::BTreeMap;
 
-use flow::{Texts, agents::fill};
 use work::{Back, Explained, Work};
 
-use crate::file_changes::{Change, File, Told, change};
+use crate::file_changes::{Change, File, change};
 use crate::git::Place;
 
 /// What the look finds of the work's change under the project's expected values as a round ends.
@@ -26,21 +26,21 @@ pub(crate) struct Looked {
     /// The path of each changed file that is not, which a return that does the cell's work is sent back for; none where
     /// the return only asks for calls.
     pub(crate) unexplained: Vec<String>,
-    /// The change as the datum says it: each explained file with how many words its change adds and removes and its
-    /// reason, in the words of the datum's definition.
-    pub(crate) text: String,
 }
 
-/// The reason the latest return of the work that gave one for this file gave, where it gave it for the file's change as
-/// it is: none where no return gave one, or the latest gave it for another change of the file, which holds no longer.
+/// The reason the latest return of the work that gave one for the file's change as it is gave: none where no return
+/// gave one for that change.
 fn standing(work: &Work, file: &File) -> Option<String> {
-    let latest = (work.back.values().rev()).find_map(|back| match &**back {
-        Back::Returned { expected, .. } => expected.get(&file.path),
-        _ => None,
-    })?;
-    // default: a reason kept in a form this cannot read stands for nothing, so the file is asked about again.
-    let told: Told = serde_json::from_str(&latest.told).ok()?;
-    told.is(&file.told).then(|| latest.why.clone())
+    work.returns_latest_first().find_map(|back| {
+        let Back::Returned { expected, .. } = back else {
+            return None;
+        };
+        let kept = expected.get(&file.path)?;
+        // default: a reason kept in a form this cannot read stands for nothing.
+        crate::reasons::told(&kept.told)?
+            .is(&file.told)
+            .then(|| kept.why.clone())
+    })
 }
 
 /// The files of a change that something says why of, each with what is kept of it, and the paths of those that nothing
@@ -71,51 +71,24 @@ fn explaining<'c>(
     Ok((explained, unexplained))
 }
 
-/// The datum's text of these files, in the words of its definition: each file as its `file` says, a blank line between
-/// two; its `none` where there is none.
-fn said(texts: &Texts, files: &[(&File, Explained)]) -> String {
-    if files.is_empty() {
-        return texts.must("none").to_string();
-    }
-    let shown: Vec<String> = (files.iter())
-        .map(|(file, explained)| {
-            let (added, removed) = (file.added.to_string(), file.removed.to_string());
-            let places = [
-                ("path", file.path.as_str()),
-                ("added", added.as_str()),
-                ("removed", removed.as_str()),
-                ("why", explained.why.as_str()),
-            ];
-            fill(texts.must("file"), &places)
-        })
-        .collect();
-    shown.join("\n\n")
-}
-
 /// What the engine finds of the work's change under the project's expected values at the head of its branch as a round
 /// ends, taken from `base`, where the work's branch left main, the return saying why of each file where it does the
-/// cell's work (`given`), none where it only asks for calls. `texts` are the words of the datum's definition, none
-/// where the flow has no such datum.
+/// cell's work (`given`), none where it only asks for calls.
 pub(crate) async fn look(
     place: &Place,
     base: &str,
     paths: &[String],
     work: &Work,
     given: Option<&BTreeMap<String, String>>,
-    texts: Option<&Texts>,
 ) -> Result<Looked, String> {
     let changed = change(place, base, &place.reference(), paths).await?;
     let (explained, unexplained) = explaining(work, &changed, given)?;
-    // default: a flow with no such datum has no words to say the files in and writes no version of it, so the text is
-    // read only where the datum is (`look_at_the_expected`).
-    let text = texts.map(|texts| said(texts, &explained)).unwrap_or_default();
     Ok(Looked {
         explained: (explained.into_iter())
             .map(|(file, explained)| (file.path.clone(), explained))
             .collect(),
         // default: no given reasons means the round only asks for calls, whose unexplained files are not held to it.
         unexplained: if given.is_some() { unexplained } else { Vec::new() },
-        text,
     })
 }
 
@@ -125,6 +98,7 @@ mod tests {
     use store::WorkNumber;
 
     use super::*;
+    use crate::file_changes::Told;
     use crate::git;
     use crate::git::tests::{Repo, commit, run};
     use crate::programs::Git;
@@ -134,15 +108,6 @@ mod tests {
     /// The paths the tests' project holds expected values in.
     fn paths() -> Vec<String> {
         vec!["data/".to_string()]
-    }
-
-    /// The words of the datum's definition, as the flow's file writes them.
-    fn texts() -> Texts {
-        let line = |name: &str, text: &str| (name.to_string(), text.to_string());
-        Texts(vec![
-            line("file", "`{path}` (+{added} -{removed} words): {why}"),
-            line("none", "The work changes no file of the expected values."),
-        ])
     }
 
     /// Why a return says the work changes each of these files, by its path.
@@ -186,7 +151,7 @@ mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(place, &base, &paths(), work, given, Some(&texts())).await
+        look(place, &base, &paths(), work, given).await
     }
 
     /// What the look finds where the return says nothing of why.
@@ -198,8 +163,9 @@ mod tests {
     /// The work as its records keep it after a round whose return was looked at, which kept what it explained.
     fn after(looked: &Looked) -> Work {
         let mut work = Work::default();
-        work.back.insert(
-            (RunId(1), 1),
+        crate::reasons::tests::came_back(
+            &mut work,
+            RunId(1),
             Back::Returned {
                 dealt_with: Vec::new(),
                 handed: Vec::new(),
@@ -212,8 +178,8 @@ mod tests {
                 seen: Vec::new(),
                 protected: Default::default(),
                 expected: looked.explained.clone(),
-            }
-            .into(),
+                protected_reasons: Default::default(),
+            },
         );
         work
     }
@@ -233,10 +199,10 @@ mod tests {
         assert_eq!(looked.unexplained, vec!["data/a.txt".to_string()]);
     }
 
-    // A reason in the return explains the file and is kept with the change it was given for; the datum says the file with
-    // the reason. Fails where the reason is dropped or the datum does not say it.
+    // A reason in the return explains the file and is kept with the change it was given for. Fails where the reason is
+    // dropped.
     #[tokio::test]
-    async fn a_reason_in_the_return_explains_the_file_and_the_datum_says_it() {
+    async fn a_reason_in_the_return_explains_the_file() {
         let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
         commits(&place.dir, "data/a.txt", "2\n");
         let said = because(&[("data/a.txt", " The plan says 2. ")]);
@@ -245,27 +211,20 @@ mod tests {
         let kept = &looked.explained["data/a.txt"];
         assert_eq!(kept.why, "The plan says 2.");
         assert!(serde_json::from_str::<Told>(&kept.told).is_ok(), "{kept:?}");
-        assert_eq!(looked.text, "`data/a.txt` (+1 -1 words): The plan says 2.");
     }
 
-    // A file of no change is no file of the datum, and says so; a file outside the paths asks nothing. Fails where either
-    // is listed.
+    // A file of no change is no file of the values, and a file outside the paths asks nothing. Fails where either is
+    // listed.
     #[tokio::test]
-    async fn no_change_under_the_paths_says_so_and_a_file_outside_them_asks_nothing() {
+    async fn a_file_outside_the_paths_asks_nothing() {
         let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
         commits(&place.dir, "other.txt", "x\n");
         let looked = found_saying_nothing(&repo, &place, &Work::default()).await;
-        assert_eq!(
-            looked,
-            Looked {
-                text: "The work changes no file of the expected values.".to_string(),
-                ..Looked::default()
-            }
-        );
+        assert_eq!(looked, Looked::default());
     }
 
     // A file of the expected values that the work deletes is a change like any other: it is unexplained until a
-    // reason is given, and the datum says it with the words it removes. Fails where a deleted file is left out.
+    // reason is given. Fails where a deleted file is left out.
     #[tokio::test]
     async fn a_deleted_file_of_the_expected_values_is_a_change_that_asks_for_a_reason() {
         let (repo, place) = started_on(&[("data/a.txt", "one two\n")]).await;
@@ -276,7 +235,6 @@ mod tests {
         let said = because(&[("data/a.txt", "The plan drops it.")]);
         let looked = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
         assert_eq!(looked.unexplained, Vec::<String>::new());
-        assert_eq!(looked.text, "`data/a.txt` (+0 -2 words): The plan drops it.");
     }
 
     // A later return that says nothing of a file left as it was is not sent back: the reason a return before it gave

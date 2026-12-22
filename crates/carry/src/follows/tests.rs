@@ -260,6 +260,7 @@ async fn the_design_tree_of_a_work_that_follows_main_is_read_where_its_directory
     let reading = crate::branch::Reading {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
+        paths: Default::default(),
     };
     let flow = following(FOLLOWS);
     let mut looking = crate::branch::Looking::of(&flow, &Work::default(), reading, None);

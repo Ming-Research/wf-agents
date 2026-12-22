@@ -1338,7 +1338,8 @@
         "name": "expected_files",
         "readBy": {
           "cells": [
-            "T2"
+            "T2",
+            "M3"
           ],
           "conditions": [],
           "shown": false,
@@ -2265,6 +2266,84 @@
           "cells": [],
           "note": false,
           "outside": "conversation",
+          "people": false
+        }
+      },
+      {
+        "default": null,
+        "name": "protected_reasons",
+        "readBy": {
+          "cells": [
+            "T1",
+            "M3"
+          ],
+          "conditions": [],
+          "shown": false,
+          "tests": []
+        },
+        "values": null,
+        "what": "Each protected file that the work changes, with how many words the change adds and removes and why the work says the change is needed. The change itself is in the whole change of `head`.",
+        "writes": [
+          [
+            "file",
+            [
+              {
+                "piece": "text",
+                "text": "`"
+              },
+              {
+                "name": "path",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": "` (+"
+              },
+              {
+                "name": "added",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " −"
+              },
+              {
+                "name": "removed",
+                "piece": "slot"
+              },
+              {
+                "piece": "text",
+                "text": " words): "
+              },
+              {
+                "name": "why",
+                "piece": "slot"
+              }
+            ]
+          ],
+          [
+            "none",
+            [
+              {
+                "piece": "text",
+                "text": "The work changes no protected file."
+              }
+            ]
+          ],
+          [
+            "no_reason",
+            [
+              {
+                "piece": "text",
+                "text": "No reason was given for this change."
+              }
+            ]
+          ]
+        ],
+        "writtenBy": {
+          "cells": [],
+          "note": false,
+          "outside": "protected_reasons",
           "people": false
         }
       },
@@ -6188,6 +6267,11 @@
               "newEntries": 3
             },
             "list": "watches"
+          },
+          {
+            "block": "protected_reasons",
+            "kind": "latest",
+            "list": "watches"
           }
         ],
         "id": "T1",
@@ -6275,6 +6359,13 @@
             ],
             "do": null,
             "name": "code_reviewer_agent_messages"
+          },
+          {
+            "blocks": [
+              "protected_reasons"
+            ],
+            "do": null,
+            "name": "protected_reasons"
           }
         ],
         "when": []
@@ -6357,11 +6448,6 @@
             "list": "reads"
           },
           {
-            "block": "expected_files",
-            "kind": "latest",
-            "list": "reads"
-          },
-          {
             "block": "needs_testing",
             "kind": "latest",
             "list": "reads"
@@ -6411,6 +6497,11 @@
             "kind": {
               "newEntries": 3
             },
+            "list": "watches"
+          },
+          {
+            "block": "expected_files",
+            "kind": "latest",
             "list": "watches"
           }
         ],
@@ -6479,12 +6570,6 @@
           },
           {
             "blocks": [
-              "expected_files"
-            ],
-            "name": "expected_files"
-          },
-          {
-            "blocks": [
               "needs_testing"
             ],
             "name": "needs_testing"
@@ -6531,6 +6616,13 @@
             ],
             "do": null,
             "name": "code_reviewer_agent_messages"
+          },
+          {
+            "blocks": [
+              "expected_files"
+            ],
+            "do": null,
+            "name": "expected_files"
           }
         ],
         "when": []
@@ -7557,6 +7649,20 @@
             ],
             "do": null,
             "name": "work_result"
+          },
+          {
+            "blocks": [
+              "expected_files"
+            ],
+            "do": null,
+            "name": "expected_files"
+          },
+          {
+            "blocks": [
+              "protected_reasons"
+            ],
+            "do": null,
+            "name": "protected_reasons"
           }
         ],
         "when": [

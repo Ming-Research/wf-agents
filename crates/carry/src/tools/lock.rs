@@ -108,9 +108,8 @@ impl Locking {
 pub(crate) enum Updated {
     /// It ended at once, nothing changed, in these words: a refusal, or a command that failed.
     Said(String),
-    /// The lock files are as the commands leave them at the work's head, said in these words, which the rest of the
-    /// request goes on from.
-    Standing(String),
+    /// The exact commit with the lock files as the commands left them, and the words reporting that commit.
+    Standing { commit: String, said: String },
     /// It was told to stop, and the worktree is as it was.
     Withdrawn,
 }
@@ -165,7 +164,7 @@ pub(crate) async fn update(
     let commit = match prepared {
         Prepared::Said(said) => return Ok(Updated::Said(said)),
         Prepared::Withdrawn => return Ok(Updated::Withdrawn),
-        // Nothing was committed: the worktree's head is as it was.
+        // Nothing was committed: the commit the commands ran on is the one with those lock files.
         Prepared::Nothing => head,
         // The worktree takes the commit once the checkout is away, which is the place the update is prepared in. A
         // refusal of the update, a file the worktree ignores in the way, and one that stopped where it cannot tell
@@ -184,7 +183,7 @@ pub(crate) async fn update(
     if !untracked.trim().is_empty() {
         said = format!("{said}\n\n{}", fill(&words.untracked, &[("files", &untracked)]));
     }
-    Ok(Updated::Standing(said))
+    Ok(Updated::Standing { commit, said })
 }
 
 /// Why the request is refused, in the tool's words, before anything is run; none where it is not.
@@ -515,7 +514,7 @@ mod tests {
 
         let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true).await;
 
-        assert!(matches!(said, Ok(Updated::Standing(_))), "{said:?}");
+        assert!(matches!(said, Ok(Updated::Standing { .. })), "{said:?}");
         // One commit after the branch's head, whose only parent that head is.
         let commits = run(&place.dir, &["rev-list", "--parents", &format!("{before}..HEAD")]);
         assert_eq!(commits.lines().count(), 1, "{commits}");
@@ -600,7 +599,7 @@ mod tests {
         let (said, starts) =
             crate::git::tests::starts::counted(&repo, updated(&repo, &place, &commands, &asking_for_the_lock(), true))
                 .await;
-        assert!(matches!(said, Ok(Updated::Standing(_))), "{said:?}");
+        assert!(matches!(said, Ok(Updated::Standing { .. })), "{said:?}");
         crate::git::tests::starts::made(
             &starts,
             &[
@@ -630,7 +629,13 @@ mod tests {
             .await
             .unwrap();
         let after = head(&place);
-        assert_eq!(said, Updated::Standing(format!("LOCK-STANDING {after}")));
+        assert_eq!(
+            said,
+            Updated::Standing {
+                commit: after.clone(),
+                said: format!("LOCK-STANDING {after}"),
+            }
+        );
         assert_eq!(commits_since(&place, &before), 1);
         let changed = run(&place.dir, &["show", "--name-only", "--format=", "HEAD"]);
         assert_eq!(changed.lines().collect::<Vec<_>>(), ["a.lock", "b.lock"]);
@@ -675,7 +680,13 @@ mod tests {
         let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
             .await
             .unwrap();
-        assert_eq!(said, Updated::Standing(format!("LOCK-STANDING {before}")));
+        assert_eq!(
+            said,
+            Updated::Standing {
+                commit: before.clone(),
+                said: format!("LOCK-STANDING {before}"),
+            }
+        );
         assert_eq!(head(&place), before);
     }
 
@@ -719,7 +730,7 @@ mod tests {
         let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
             .await
             .unwrap();
-        let Updated::Standing(said) = said else {
+        let Updated::Standing { said, .. } = said else {
             panic!("{said:?}");
         };
         assert!(said.contains("LOCK-UNTRACKED\nnew.txt"), "{said}");
@@ -1003,7 +1014,7 @@ mod tests {
             driver
         );
         for said in [first.unwrap(), second.unwrap()] {
-            assert!(matches!(said, Updated::Standing(_)), "{said:?}");
+            assert!(matches!(said, Updated::Standing { .. }), "{said:?}");
         }
         assert_eq!(commits_since(&place, &before), 1);
         assert!(!a_checkout_is_left(&repo, &place));
@@ -1071,11 +1082,11 @@ mod tests {
             (second_said, apart_said)
         };
         let (first_said, (second_said, apart_said)) = tokio::join!(running, others);
-        assert!(matches!(first_said.unwrap(), Updated::Standing(_)));
+        assert!(matches!(first_said.unwrap(), Updated::Standing { .. }));
         assert_eq!(second_said.unwrap(), Updated::Withdrawn);
         assert!(!marker.exists(), "the command of the request told to stop was run");
         assert_eq!(commits_since(&place, &before), 1);
-        assert!(matches!(apart_said.unwrap(), Updated::Standing(_)));
+        assert!(matches!(apart_said.unwrap(), Updated::Standing { .. }));
         assert_eq!(commits_since(&other_place, &other_before), 1);
         assert!(!a_checkout_is_left(&repo, &place));
         assert!(!a_checkout_is_left(&repo, &other_place));
@@ -1113,7 +1124,7 @@ mod tests {
         let said = updated(&repo, &place, &commands, &asking_for_the_lock(), true)
             .await
             .unwrap();
-        assert!(matches!(said, Updated::Standing(_)), "{said:?}");
+        assert!(matches!(said, Updated::Standing { .. }), "{said:?}");
         assert_eq!(commits_since(&place, &before), 1);
         assert!(!a_checkout_is_left(&repo, &place));
 
@@ -1145,7 +1156,13 @@ mod tests {
         let said = updated(&again, &place, &commands, &asking_for_the_lock(), true)
             .await
             .unwrap();
-        assert_eq!(said, Updated::Standing(format!("LOCK-STANDING {commit}")));
+        assert_eq!(
+            said,
+            Updated::Standing {
+                commit: commit.clone(),
+                said: format!("LOCK-STANDING {commit}"),
+            }
+        );
         assert_eq!(head(&place), commit);
         assert_eq!(commits_since(&place, &before), 1);
         assert!(!a_checkout_is_left(&again, &place));

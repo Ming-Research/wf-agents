@@ -39,7 +39,7 @@ point that says what must be shown. Report all points together in `test_review` 
 `test_review` if `test_ok` is yes. In `needs_testing`'s why, name the affected kind or say there is none. Keep a
 prior yes while the part that made it so remains.
 '''
-watches = ["change", "test_review", "code_reviewer_agent_messages"]
+watches = ["change", "test_review", "code_reviewer_agent_messages", "expected_files"]
 reads = [
   "plan",
   "background",
@@ -48,7 +48,6 @@ reads = [
   "test_times",
   "test_runs",
   "fork_runs",
-  "expected_files",
   "needs_testing",
 ]
 outputs = ["test_review", "test_ok", "needs_testing"]

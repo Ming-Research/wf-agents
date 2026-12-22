@@ -1427,6 +1427,7 @@ fn before_the_text_was_kept_in_the_row(minute: &str) -> Connection {
         seen: Vec::new(),
         protected: Default::default(),
         expected: Default::default(),
+        protected_reasons: Default::default(),
     };
     file.execute_batch(
         r#"INSERT INTO items (number, title, added, project) VALUES (1, 'The item', 1, 'one');

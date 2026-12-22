@@ -42,6 +42,7 @@ fn compiled(source: &flow::Source) -> Compiled {
             "head",
             "test_times",
             "expected_files",
+            "protected_reasons",
             "lot",
             "fork_runs",
             "test_runs",

@@ -617,7 +617,7 @@ async fn answer(
                 // still said.
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
-        Ok(named) => {
+        Ok(mut named) => {
             match host.refuse_tests(&named) {
                 Ok(Some(refused)) => return Answer::Result(refused),
                 Err(why) => return Answer::Result(fill(&told.said.could_not, &[("why", &why)])),
@@ -637,7 +637,10 @@ async fn answer(
                     Err(failed) => return Answer::Result(fill(&told.said.could_not, &[("why", &failed.why)])),
                     Ok(lock::Updated::Said(said)) => return Answer::Result(said),
                     Ok(lock::Updated::Withdrawn) => return Answer::Withdrawn,
-                    Ok(lock::Updated::Standing(said)) => standing = Some(said),
+                    Ok(lock::Updated::Standing { commit, said }) => {
+                        named.lock_commit = Some(commit);
+                        standing = Some(said);
+                    }
                 }
             }
             match standing {
@@ -784,6 +787,7 @@ fn asked(input: &str) -> Result<Named, String> {
         measure,
         workflows,
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
+        lock_commit: None,
         lock: request.lock,
     })
 }
@@ -2341,7 +2345,7 @@ pub(crate) mod tests {
     // tests on the commit that holds them. Here the host is the local repository, whose check reads the worktree.
     #[tokio::test]
     async fn the_tests_named_with_the_lock_files_run_after_them_on_the_commit_that_holds_them() {
-        let repo = Repo::new("cat a.lock b.lock");
+        let repo = Repo::new("git rev-parse HEAD && cat a.lock b.lock");
         git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
@@ -2363,6 +2367,59 @@ pub(crate) mod tests {
             .expect("the lock text, a blank line, the tests' result");
         assert_eq!(standing, format!("LOCK-STANDING {head}"));
         assert!(tests.contains("passed") && tests.contains("one\ntwo"), "{tests}");
+        assert!(tests.contains(&head), "{tests}");
+    }
+
+    // Pause at the host boundary by keeping the exact request the tool hands it. The local host takes that
+    // request after another writer commits. The check prints the id it actually ran on, even if both commits
+    // have the same lock files.
+    #[tokio::test]
+    async fn a_commit_between_the_lock_step_and_the_test_run_does_not_change_what_the_host_tests() {
+        let repo = Repo::new("git rev-parse HEAD");
+        let place = repo.place(WORK);
+        git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
+        let host = Fake::new("main").runs("The tests passed.");
+        let said = answered_locking(
+            &host,
+            &repo,
+            RUN_TESTS,
+            r#"{"lock": true, "checks": ["x"]}"#,
+            &two_lock_files(),
+            true,
+        )
+        .await;
+        let locked = git::tests::run(&place.dir, &["rev-parse", "HEAD"]);
+        assert!(said.starts_with(&format!("LOCK-STANDING {locked}\n\n")), "{said}");
+        let sent = host.asked();
+        let [Asked::RunTests(named)] = sent.as_slice() else {
+            panic!("the request to the host: {sent:?}");
+        };
+        let later = git::tests::commit(&place.dir, "another.txt", "After the lock step.\n");
+        assert_ne!(later, locked);
+        let branch = Branch {
+            work: WORK,
+            item: store::ItemNumber(36),
+            title: "Greet the user",
+            about: "",
+            place: &place,
+            continues: None,
+        };
+        let result = repo
+            .local()
+            .run_tests(
+                &branch,
+                named,
+                Asking::Call(HaltId(1)),
+                &Mutex::new(()),
+                &mut Stop::never(),
+            )
+            .await
+            .expect("the local command runs")
+            .expect("nothing stopped it");
+        assert!(
+            result.contains(&locked),
+            "the lock step reported {locked}, the branch moved to {later}, the check said {result}"
+        );
     }
 
     // On the other host the lock step is the same and asks the host nothing where nothing else is named; with tests it

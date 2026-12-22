@@ -18,7 +18,9 @@ the owner's pauses, when a work is at its end.
    owner answers, speaks or rules; the owner lets the work on, first or after the item was reopened (`start`); the
    items the work depends on end or are reopened (`dependencies`); the branch the works merge into moves (`main`);
    the works checked and merged together with it, in order, change (`lot`);
-   the design tree of the project changes (`tree`); a cell's specification changes (design document
+   the design tree of the project changes (`tree`); the files a work changes among the project's expected values or
+   its protected paths, or why it changes them, change (`expected_files`, `protected_reasons`);
+   a cell's specification changes (design document
    `changed-flow-walks-the-records`). Each of these says that something happened outside the work, and runs a cell
    only where a cell watches it. From a cell: what it hands in when a round of it ends. The code a round commits is
    handed in by that round, read from the branch as it ends (`head`). Two data are neither: `asked`, which the engine
@@ -37,7 +39,9 @@ the owner's pauses, when a work is at its end.
    watches runs it; a datum it only reads is given to it and runs nothing. Of each datum it watches the cell has
    consumed the versions up to one of them, and the datum is new to the cell while a later version is new to it: one
    the cell did not write, and none of those that are new to no cell (9, 30, 31, 39). At a cell's first round nothing
-   is consumed yet, and everything it watches is new.
+   is consumed yet, and everything it watches is new. A cell that starts to watch a datum, as a changed flow makes it,
+   has passed the versions written before its latest finished run: they are not new to it (principle
+   flow-change-spares-works). Messages to a line, questions and notes are not passed this way.
 
 6. The engine chooses by this. Going through the flow from its start, it takes the first cell that watches a datum new
    to it and that the flow lets run, whether a cell before it or after it wrote that datum, and runs it for one round.
@@ -558,15 +562,15 @@ new session lacks it.
     | I1 Implement | | plan, `plan_doubts`, `review`, `test_review`, `design_review`, `testing`, `check`, `mergeable_found` | `background`, `tree`, `tree_entries`, `test_times`, `code`, `title`, `evidence`, `main`, `work_result` | `code`, `title`, `evidence`, `head` by its commits; `work_result` for an evidence-only submission or a return to merging; answers in `review`, `test_review`, `design_review` and `testing`; doubts in `plan_doubts`; questions, which hold the engine's (34) |
     | I2 Look at whether the work merges | | `head`, `main` | | `mergeable_found`, only where the branch does not merge into main without a conflict, or the tree of the merge has files of the design tree that are not in the forms the tree's rules give; the check before the merge finds the same again at the commit it merges |
     | I3 Prepare the no-change submission | `work_result` is no change | result, plan, evidence, head and main | | the evidence round's main and the versions that identify the submission, or a finding asking I1 for fresh evidence |
-    | T1 Code review | | change, `review` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
-    | T2 Test review | | change, `test_review` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `expected_files`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
+    | T1 Code review | | change, `review`, `protected_reasons` | plan, `background`, `tree`, `tree_entries` | `review_ok` every time; points in `review` where it fails |
+    | T2 Test review | | change, `test_review`, `expected_files` | plan, `background`, `tree`, `tree_entries`, `test_times`, `test_runs`, `fork_runs`, `needs_testing` | `test_ok` and `needs_testing` every time; points in `test_review` where it fails |
     | T3 Design tree review of the change | | change, `design_review` | plan, `background`, `tree`, `tree_entries` | `design_ok` every time; points in `design_review` where it fails |
     | T4 Adversarial testing | `needs_testing` is yes | `needs_testing`, `acceptance`, `testing` | `code`, `evidence`, `plan_agent`, `background`, `tree`, `tree_entries`, `tests` | `tests`, `head` by its commits, `testing_ok` every time; points in `testing` where something stays red |
     | D3 Handle outstanding messages | the deep research line holds messages it accepted and none of its other cells applies | `deep_researcher_owner_messages`, `deep_researcher_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
     | T5 Handle outstanding messages | the tester line holds messages it accepted and none of its other cells applies | `tester_agent_messages` | | nothing: it replies with `conversation`, and changes no file (35) |
     | M1 Verify the no-change submission | no-change submission, reviews passed and questions answered | submission, review verdicts, Git data and completion authorization | | the verified commits and versions, or a finding |
     | M2 Complete without changes | the no-change check passed and the submission is still authorized | the verification and its inputs | | `completed` and the final `completion_proof` |
-    | M3 Check before the merge | merge path, no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot` | `code` | `checked`, `check` |
+    | M3 Check before the merge | merge path, no verdict stands at fail, `review_ok`, `test_ok` and `design_ok` are yes, and no question stands unanswered | `head`, `main`, `asked`, `not_landed`, `lot`, `expected_files`, `protected_reasons` | `code` | `checked`, `check` |
     | M4 Look at whether the commit lands | `checked` is yes | `checked`, `main` | | `not_landed`, only where main's head is not the parent of the commit the check passed, or of its lot's first, and main does not hold it; the check watches it and runs again |
     | M5 Merge | `checked` is yes | `checked` | `title` | `merged` |
 
@@ -580,6 +584,15 @@ new session lacks it.
     submodule directory. Files set aside during catch-up are still pending after a restart. A Git operation or
     index flags that would conceal worktree changes prevent completion and release. Git must report each checked
     directory as the root of the worktree it inspects.
+
+    A corrected reason runs its review even at the same head: the test review for a file of the expected values, the
+    code review for a protected file. The check takes that version after the review passes. The engine writes the two
+    lists wherever it publishes the head, from the reasons the records keep for the change of each file as it is now,
+    and writes no list while a changed file has none, except a protected file the owner let merge, which it lists as
+    having no reason. Repeating the reason for the same change writes no new version. A list is first written with a
+    new head, or once a return has kept something of its files, so that a work whose reviews passed before the list
+    was is not reviewed again for what did not change. The check ends without a verdict
+    while a review of a list has not dealt with its latest version, and the merge does not land then.
 
     The flow of a deliverable item has one cell, V1 Deliver, which runs where the items it depends on have ended,
     watches `dependencies` and writes `delivered`.

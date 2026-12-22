@@ -639,6 +639,9 @@ fn a_cell_held_for_leaving_a_version_is_found_held_through_a_thousand_runs_that_
 /// dealt with nothing and have the call's result, as many as `times`: written into the records directly, as
 /// [`runs_writing`] writes its runs.
 fn runs_asking(w: &mut World, cell: &str, times: usize) {
+    // As the walk does, a run keeps the version of what it ran on.
+    let waits: BlockId = "waits".into();
+    let version = decide::latest_version(&w.records, &waits, None).expect("the owner wrote it");
     for _ in 0..times {
         let run = RunId(w.id());
         let at = w.tick();
@@ -647,7 +650,7 @@ fn runs_asking(w: &mut World, cell: &str, times: usize) {
             cell: cell.into(),
             at,
             because: Vec::new(),
-            basis: BTreeMap::new(),
+            basis: BTreeMap::from([(waits.clone(), Some(version))]),
         });
         let at = w.tick();
         w.records.push_rounds(Round { run, at });

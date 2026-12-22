@@ -50,6 +50,7 @@ fn has() -> Has {
             "head",
             "test_times",
             "expected_files",
+            "protected_reasons",
             "lot",
             "fork_runs",
             "test_runs",
