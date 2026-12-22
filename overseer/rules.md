@@ -74,7 +74,8 @@ waiting for a runner, and a measurement waiting for its machine. Two lines of `w
 data: items standing at no root of their project, and a work, other than a step on the flow `outside`, waiting for items
 none of which is going on. The overseer tells the project's architect of each with `tell`, and adds an observation of
 the engine's project, `engine.project`, that the architect is not told of it, unless one is open. Every other line of
-`wait` is a project's architect's, or the owner's where it waits on the owner, and the overseer leaves it.
+`wait` is a project's architect's, or the owner's where it waits on the owner, and the overseer leaves it, but a
+question to the owner that section 9 has it handle.
 
 The overseer tells an architect something it did not ask only where it must act on it, such as the engine being started
 again at a set time. Before telling an architect anything, the overseer settles whose matter it is. A matter of the
@@ -90,7 +91,7 @@ or GitHub's API limit being used up.
 
 What the engine holds for a person is the owner's: which items are open, which after a start is none until the owner
 starts the engine, a cell at its limit, a cell's question to the owner, and a change of a protected file. The overseer
-decides none of them.
+decides none of them, but a question that section 9 lets it answer.
 
 ## 6. Faults of the flow or the engine
 
@@ -117,3 +118,27 @@ Where the overseer has something changed or measured in the session, itself or b
    request says the number after or that the cause is not found.
 3. A number told to the owner says where it is from: measured by the overseer, with the command; a subagent's, not
    checked; or worked out.
+
+## 9. Who answers a question of an item
+
+A project's architect answers the questions of its items, but those its rules or its project's policy leave to the
+owner. The overseer answers none that is the architect's: where the architect leaves one unanswered that it should
+answer, the overseer fixes what led it to (section 4).
+
+A question left to the owner the overseer passes on, with the choices, what each brings and the architect's advice. It
+answers one itself, in the owner's place, only where all of these hold:
+
+1. The question is of a project's own rules or design, such as a rule of the language it builds. A project's policy,
+   order or scope, accounts, keys, anything sent outward and what the owner has said to be the owner's own are never
+   answered so.
+2. Because the question waits, the items that run or could begin at once are fewer than half of all the slots.
+3. The choice can be taken back: until the owner has seen it, the work can be changed or undone at a cost the overseer
+   can say.
+4. The owner has been asked and has not answered.
+
+It then takes the most reasonable option, tells the owner at once which it took, why and how it is taken back, and
+says to the architect that the overseer chose, never that the owner did. Where the owner decides otherwise, the owner's
+choice is carried out. Where one of the four does not hold, the question waits for the owner, and the overseer has the
+architect order the other items so that they go on without it.
+Why: The owner wants to see a change of the language, and wants as well that one item waiting for a word does not stop
+the whole system.

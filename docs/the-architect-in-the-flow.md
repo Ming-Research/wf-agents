@@ -835,7 +835,8 @@ own outside the engine that the owner talks to, independent of every project's a
 (`overseer/AGENTS.md`, which `overseer/assemble.py` puts together from `overseer/rules.md`, the constitution, the
 principles, the tree's rules and the general rules). It also passes on to the owner what only the owner decides of the
 system as a whole, such as the installation's settings or accounts; a matter of a project's own items the
-architect asks the owner in the item's talk. It keeps no item, no policy and no notes.
+architect asks the owner in the item's talk. It answers such a question for the owner only in the case
+`overseer/rules.md` says in section 9. It keeps no item, no policy and no notes.
 
 An architect asks the overseer with the act `tell`, naming `overseer` in place of a project (`work::OVERSEER`, a name
 the settings let no project take). The batch keeps the request among the overseer's messages with the project's
