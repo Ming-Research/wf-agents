@@ -41,6 +41,17 @@ fn held() -> (Db, Store, WorkNumber, Work) {
         },
     });
     d.work.waited.insert((run, 1), 1_234);
+    // An answer to a query of one of its calls was taken.
+    let halt = d.work.records.halted.last().expect("a call").halt;
+    let at = d.work.tick();
+    d.work.query_outcomes.push(work::Queried {
+        at,
+        halt,
+        outcome: work::QueryOutcome {
+            failed: false,
+            reads: "{}".to_string(),
+        },
+    });
     // The engine found a cell's gathering long enough.
     let at = d.work.tick();
     d.work.records.push_gathered(decide::Gathered {
@@ -246,6 +257,11 @@ fn changes() -> Vec<Change> {
             ("results", Entry::Halt(call))
         },
         |w| {
+            let q = w.query_outcomes.last_mut().expect("an entry");
+            q.outcome.failed = !q.outcome.failed;
+            ("query_outcomes", Entry::At(q.at))
+        },
+        |w| {
             let (run, round) = change_last(&mut w.spent, |spent| spent.took.usd_micros += 1);
             ("spent", Entry::Round { run, round })
         },
@@ -406,6 +422,12 @@ fn removals() -> Vec<Change> {
             w.spent.remove(&(run, round));
             ("spent", Entry::Round { run, round })
         },
+        |w| {
+            (
+                "query_outcomes",
+                Entry::At(w.query_outcomes.pop().expect("an outcome").at),
+            )
+        },
         |w| ("moments", Entry::At(w.moments.pop().expect("a moment").from)),
         |w| ("sessions", Entry::At(w.sessions.pop().expect("a session").at)),
         |w| ("ran", Entry::At(w.ran.pop().expect("a try").at)),
@@ -469,7 +491,7 @@ fn a_work_changed_at_the_entry_a_table_ends_with_is_refused_for_every_table_and_
     let changes = changes();
     let tables: BTreeSet<&str> = changes.iter().map(|change| change(&mut kept.clone()).0).collect();
     // Every table of the records and of the work, but `released` (see [`changes`]).
-    assert_eq!(tables.len(), 32, "a table has no change: {tables:?}");
+    assert_eq!(tables.len(), 33, "a table has no change: {tables:?}");
     // Each save is refused and leaves the database as it was, so it is the same before every save.
     let before = dump(&db.path);
     for change in changes {

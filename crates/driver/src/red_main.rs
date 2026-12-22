@@ -1172,6 +1172,7 @@ mod tests {
                     machine: None,
                 })
                 .collect(),
+            measured_slice: None,
         }
     }
 

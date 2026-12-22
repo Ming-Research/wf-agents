@@ -102,6 +102,8 @@ pub(crate) struct Stop {
     measurement: Option<MeasurementWatch>,
     /// How long what is carried out has run, and how long of it it waited for others.
     clock: Clock,
+    /// What the host says of what it read, which the verdict of a check says among its notes, each once.
+    read_notes: Mutex<Vec<String>>,
 }
 
 /// How long what is carried out has run, less the time it waited for the other works of its lot or for the project's
@@ -215,7 +217,23 @@ impl Stop {
             ended_turns: Vec::new(),
             measurement: None,
             clock: Clock::new(),
+            read_notes: Mutex::default(),
         }
+    }
+
+    /// Keeps a note of something read, once however often it is read.
+    pub(crate) fn note_read(&self, note: String) {
+        // default: each change of the notes is one push, so they stay whole whatever panicked while they were held.
+        let mut notes = self.read_notes.lock().unwrap_or_else(PoisonError::into_inner);
+        if !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
+
+    /// The notes kept of what was read, which are then kept no longer.
+    pub(crate) fn take_read_notes(&self) -> Vec<String> {
+        // default: as in `note_read`.
+        std::mem::take(&mut *self.read_notes.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// The clock of what is carried out, shared with it.

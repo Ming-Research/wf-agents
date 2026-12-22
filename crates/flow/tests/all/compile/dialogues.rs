@@ -30,6 +30,7 @@ pub(super) fn has() -> Has {
             "head",
             "test_times",
             "expected_files",
+            "protected_reasons",
             "lot",
             "fork_runs",
             "test_runs",
@@ -188,6 +189,13 @@ fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_
     // judges the whole group.
     let change = r#"["code", "title", "evidence", "head", "work_result"]"#;
     let judged_change = r#"["code", "title", "evidence", "tests", "head", "work_result", "completion_submission"]"#;
+    // The code review judges the reasons of the protected files too, the test review those of the expected values.
+    let (reviewed, tested) = (
+        change.replace(']', r#", "protected_reasons"]"#),
+        change.replace(']', r#", "expected_files"]"#),
+    );
+    let judged_review = judged_change.replace(']', r#", "protected_reasons"]"#);
+    let judged_test = judged_change.replace(']', r#", "expected_files"]"#);
     let makes_plan = format!(
         r#"[("better_found", {plan}), ("plan_doubts", {plan}), ("plan_review", {plan}), ("tree_review", {plan})]"#
     );
@@ -198,11 +206,11 @@ fn each_cell_of_the_engineers_flow_makes_and_judges_in_the_dialogues_it_did_and_
          D2 makes [] judges [(\"better_found\", {plan})]\n\
          P1 makes [] judges [(\"plan_review\", {plan})]\n\
          P2 makes [] judges [(\"tree_review\", {plan})]\n\
-         I1 makes [(\"design_review\", {change}), (\"review\", {change}), (\"test_review\", {change}), \
+         I1 makes [(\"design_review\", {change}), (\"review\", {reviewed}), (\"test_review\", {tested}), \
          (\"testing\", [])] judges [(\"plan_doubts\", [\"plan_owner\", \"plan_agent\", \"acceptance\", \"review\", \
          \"test_review\", \"design_review\", \"testing\", \"check\", \"mergeable_found\", \"i1_questions\"])]\n\
-         T1 makes [] judges [(\"review\", {judged_change})]\n\
-         T2 makes [] judges [(\"test_review\", {judged_change})]\n\
+         T1 makes [] judges [(\"review\", {judged_review})]\n\
+         T2 makes [] judges [(\"test_review\", {judged_test})]\n\
          T3 makes [] judges [(\"design_review\", {judged_change})]\n\
          T4 makes [] judges [(\"testing\", [\"needs_testing\", \"acceptance\"])]\n"
     );

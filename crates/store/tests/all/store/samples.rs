@@ -1,9 +1,10 @@
 //! What the store keeps of the engine's own load: a sample for each minute with what each route was asked, read back by
 //! day and by route through a connection of its own, across an opening.
 
-use store::{LaunchRecord, RouteSample, Sample, Samples};
+use store::{KindSample, LaunchRecord, RouteSample, Sample, Samples};
 use work::LaunchId;
 
+use super::opening::{bring_in_one_transaction, first_schema_in, migrate_before};
 use super::*;
 
 /// A day in milliseconds.
@@ -49,6 +50,7 @@ fn sample(time: u64, cpu_ms: u64, busy: [u64; 2], routes: Vec<RouteSample>) -> S
         loop_busy_ms: busy[0],
         loop_longest_ms: busy[1],
         routes,
+        kinds: vec![],
     }
 }
 
@@ -248,4 +250,80 @@ fn a_sample_of_a_launch_not_kept_or_with_more_failures_than_requests_is_refused(
     let mut empty = sample(START, 1, [0, 0], vec![]);
     empty.span_ms = 0;
     assert!(store.keep_sample(&empty).is_err(), "a stretch of no time");
+}
+
+/// What the loop took one kind of thing in a sample.
+fn took(kind: &str, things: u64, total_ms: u64, max_ms: u64) -> KindSample {
+    KindSample {
+        kind: kind.to_string(),
+        things,
+        total_ms,
+        max_ms,
+    }
+}
+
+// The rows by kind are kept with their sample or not at all, and a kind is kept once however many samples name it.
+// Fails where the rows are lost, a kind is made again for each sample, or a refused sample leaves a kind or a row.
+#[test]
+fn the_kinds_of_a_sample_are_kept_with_it_or_not_at_all_and_a_kind_once() {
+    let db = Db::new();
+    let mut store = db.open();
+    launched(&mut store);
+    let mut first = sample(START, 1, [7, 5], vec![]);
+    first.kinds = vec![took("Read a", 2, 6, 5), took("Done run_tests", 1, 1, 1)];
+    store.keep_sample(&first).expect("the sample is kept");
+    let mut second = sample(START + 60_000, 1, [2, 2], vec![]);
+    second.kinds = vec![took("Read a", 1, 2, 2)];
+    store.keep_sample(&second).expect("the sample is kept");
+    let mut again = sample(START, 1, [1, 1], vec![]);
+    again.kinds = vec![took("Read b", 1, 1, 1)];
+    assert!(
+        store.keep_sample(&again).is_err(),
+        "a second sample at the time is refused"
+    );
+    // A row the table refuses, its longest over its sum, refuses the sample with it.
+    let mut wrong = sample(START + 120_000, 1, [1, 1], vec![]);
+    wrong.kinds = vec![took("Read a", 1, 1, 1), took("Read b", 1, 1, 2)];
+    assert!(store.keep_sample(&wrong).is_err(), "a longest over the sum");
+    assert_eq!(
+        rows(
+            &db.path,
+            "SELECT s.time, k.kind, s.things, s.total_ms, s.max_ms FROM loop_samples s \
+             JOIN loop_kinds k ON k.id = s.kind ORDER BY s.time, k.kind"
+        ),
+        [
+            (START, "Done run_tests", [1, 1, 1]),
+            (START, "Read a", [2, 6, 5]),
+            (START + 60_000, "Read a", [1, 2, 2]),
+        ]
+        .map(|(time, kind, [things, total, longest])| vec![
+            format!("Integer({time})"),
+            format!("Text({kind:?})"),
+            format!("Integer({things})"),
+            format!("Integer({total})"),
+            format!("Integer({longest})"),
+        ])
+    );
+    assert_eq!(rows(&db.path, "SELECT count(*) FROM loop_kinds"), [["Integer(2)"]]);
+    assert_eq!(rows(&db.path, "SELECT count(*) FROM load_samples"), [["Integer(2)"]]);
+}
+
+// A store made before the rows by kind opens with its samples, and they have no row by kind: what their time went to is
+// not recorded. Fails where the migration loses a sample, makes rows for it, or does not make the tables.
+#[test]
+fn a_store_made_before_the_kinds_keeps_its_samples_with_no_rows_by_kind() {
+    let file = Connection::open_in_memory().expect("the database opens");
+    first_schema_in(&file);
+    migrate_before(&file, "202612221300");
+    file.execute_batch(
+        "INSERT INTO launches (n, time, program) VALUES (1, 1, '0.1.0');
+         INSERT INTO load_samples (time, launch, span_ms, cpu_ms, loop_busy_ms, loop_longest_ms, requests, failures, \
+         aborted, total_ms) VALUES (2, 1, 60000, 1, 7, 5, 0, 0, 0, 0);",
+    )
+    .expect("the sample is kept");
+    bring_in_one_transaction(&file, None);
+    let count = |sql: &str| -> u64 { file.query_row(sql, [], |row| row.get(0)).expect("a count") };
+    assert_eq!(count("SELECT count(*) FROM load_samples WHERE loop_busy_ms = 7"), 1);
+    assert_eq!(count("SELECT count(*) FROM loop_samples"), 0);
+    assert_eq!(count("SELECT count(*) FROM loop_kinds"), 0);
 }

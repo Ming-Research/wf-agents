@@ -174,6 +174,33 @@ pub trait Rounds: Send + Sync {
         Box::pin(async { Took::not_known() })
     }
 
+    fn recover_fork(&self, left: ForkLeft) -> Pin<Box<dyn Future<Output = ForkRecovery> + Send + '_>> {
+        Box::pin(async move {
+            let reading = left.reading.as_deref().cloned().map(|mut reading| {
+                for start in &mut reading.starts {
+                    start.ended = work::fork_tree::End::Indeterminate;
+                }
+                reading
+            });
+            ForkRecovery {
+                took: self.fork_left(left).await,
+                reading,
+            }
+        })
+    }
+
+    fn trial_answer<'a>(
+        &'a self,
+        _reading: &'a work::fork_tree::Reading,
+    ) -> Pin<Box<dyn Future<Output = Result<String, ForkFailed>> + Send + 'a>> {
+        Box::pin(async {
+            Err(ForkFailed::before_start(
+                "The saved reading trial cannot be recovered.",
+                ForkPreparation::TreeReadUnavailable,
+            ))
+        })
+    }
+
     /// Sends the session a keep-warm ping, which only keeps its prompt cache from letting it go while its line waits:
     /// the reply says once what it took, or why it failed. Rounds carried out in no session are given none; by default
     /// a ping fails, saying so.
@@ -199,6 +226,7 @@ pub struct Fork {
     pub item: Item,
     pub origin: Option<driver::history::ForkOrigin>,
     pub results: Vec<ForkResultFile>,
+    pub tree_trial: Option<ForkTreeTrial>,
     pub run: RunId,
     pub round: usize,
     pub question: String,
@@ -212,6 +240,22 @@ pub struct Fork {
     /// Told, by being set, once whoever asked has given the fork up, or never where the way to tell it was dropped: the
     /// fork's program is stopped, and the fork ends having taken what its stream says.
     pub cut: watch::Receiver<bool>,
+}
+
+/// The authority and historical candidates for a trial requested through the fork tool.
+#[derive(Clone, Debug)]
+pub struct ForkTreeTrial {
+    pub caller: WorkNumber,
+    pub call: HaltId,
+    pub project: String,
+    pub tries: Vec<driver::history::ForkTry>,
+    pub entry_directories: Vec<String>,
+    pub previous: Option<Box<work::fork_tree::Reading>>,
+}
+
+pub struct ForkRecovery {
+    pub took: Took,
+    pub reading: Option<work::fork_tree::Reading>,
 }
 
 /// A tool result whose text the requested round may need to read again.
@@ -252,6 +296,7 @@ pub struct ForkTeller {
     /// Whether the loop recorded that the fork began, which every copy of this says: a fork it recorded is ended by
     /// an entry of what it took, whatever it took ([`ForkTeller::recorded`]).
     recorded: Arc<AtomicBool>,
+    reading: Arc<std::sync::OnceLock<work::fork_tree::Reading>>,
 }
 
 impl ForkTeller {
@@ -262,6 +307,7 @@ impl ForkTeller {
             to: Some(to),
             fixture_prices: driver::prices::ForkPrices::default(),
             recorded: Arc::default(),
+            reading: Arc::default(),
         }
     }
 
@@ -273,6 +319,7 @@ impl ForkTeller {
             to: None,
             fixture_prices: prices,
             recorded: Arc::default(),
+            reading: Arc::default(),
         }
     }
 
@@ -280,15 +327,46 @@ impl ForkTeller {
     /// waits for the loop to record it and give the price view at that point. The loop refuses it while the engine
     /// is to stop, and a closed channel also refuses it.
     pub async fn begins(&self, run: RunId, round: usize, n: usize) -> Result<driver::prices::ForkPrices, ForkFailed> {
+        self.begins_with(run, round, n, None).await
+    }
+
+    pub async fn begins_reading(
+        &self,
+        reading: &work::fork_tree::Reading,
+    ) -> Result<driver::prices::ForkPrices, ForkFailed> {
+        self.begins_with(reading.run, reading.round, reading.fork, Some(reading.clone()))
+            .await
+    }
+
+    pub(crate) fn reading(&self) -> Option<&work::fork_tree::Reading> {
+        self.reading.get()
+    }
+
+    async fn begins_with(
+        &self,
+        run: RunId,
+        round: usize,
+        n: usize,
+        reading: Option<work::fork_tree::Reading>,
+    ) -> Result<driver::prices::ForkPrices, ForkFailed> {
         let Some(to) = &self.to else {
             return Ok(self.fixture_prices.clone());
         };
+        if let Some(reading) = &reading {
+            self.reading.set(reading.clone()).map_err(|_| {
+                ForkFailed::before_start(
+                    "The isolated fork was already recorded.",
+                    ForkPreparation::BeginningNotRecorded,
+                )
+            })?;
+        }
         let (reply, answer) = oneshot::channel();
         let message = Message::ForkBegins {
             work: self.work,
             run,
             round,
             n,
+            reading: reading.map(Box::new),
             reply,
         };
         let ended = || ForkFailed::before_start("The engine has ended: no fork begins.", ForkPreparation::EngineEnded);
@@ -328,6 +406,7 @@ pub struct ForkLeft {
     pub n: usize,
     /// The first file of the next outstanding fork of this round, if any.
     pub next_file: Option<usize>,
+    pub reading: Option<Box<work::fork_tree::Reading>>,
 }
 
 /// Why a fork could not be asked or gave no answer, what its program took where it ran, and how many processes it
@@ -349,6 +428,7 @@ impl ForkFailed {
             diagnostic: Box::new(ForkDiagnostic {
                 attempt: ForkAttempt::NotStarted(problem),
                 earlier: None,
+                reading: None,
             }),
             took: None,
             left: 0,
@@ -389,6 +469,7 @@ pub struct ForkDiagnostic {
     pub attempt: ForkAttempt,
     /// The first attempt, where the existing account retry ran a second.
     pub earlier: Option<ForkAttempt>,
+    pub reading: Option<work::fork_tree::Reading>,
 }
 
 impl ForkDiagnostic {
@@ -396,6 +477,7 @@ impl ForkDiagnostic {
         Self {
             attempt: ForkAttempt::Started(progress),
             earlier: None,
+            reading: None,
         }
     }
 }
@@ -417,6 +499,10 @@ pub enum ForkPreparation {
     SessionUnavailable,
     RoundSessionUnreadable,
     RoundPermissionsUnavailable,
+    TreeProjectUnavailable,
+    TreeProjectMismatch,
+    TreeVersionUnavailable,
+    TreeReadUnavailable,
     SessionIdUnavailable,
     /// A later attempt was recorded for the session, and the program can fork only at its end.
     EarlierRoundUnsupported {
@@ -489,6 +575,7 @@ pub enum ForkEnd {
     Stopped,
     StoppedAsItBegan,
     ProcessIo,
+    Isolated(work::fork_tree::Stop),
     OutputIo(ForkIo),
 }
 
@@ -2090,6 +2177,18 @@ impl CallReply {
             halt: self.call,
             obstacle,
             retry,
+        };
+        // default: where the loop has ended, the process is stopping: the call is handed out again when it starts
+        // again.
+        let _ = self.to.send(Message::Happened { work: self.work, event });
+    }
+
+    /// The call of the tool `query` has this result, which came to this.
+    pub fn queried(self, result: String, outcome: work::QueryOutcome) {
+        let event = Event::Queried {
+            halt: self.call,
+            result,
+            outcome,
         };
         // default: where the loop has ended, the process is stopping: the call is handed out again when it starts
         // again.

@@ -26,7 +26,7 @@ const MAIN: &str = "refs/heads/main";
 /// A started work whose branch has a commit of its own, and that commit.
 async fn built() -> (Repo, Place, String) {
     let repo = Repo::new("true");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let built = commit(&started.place.dir, "farewell.txt", "Bye.\n");
@@ -82,7 +82,7 @@ fn resolve(place: &Place, file: &str, text: &str) {
 #[tokio::test]
 async fn a_branch_with_no_commit_of_its_own_makes_no_version_until_the_work_commits() {
     let repo = Repo::new("true");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let place = started.place;
@@ -118,7 +118,7 @@ async fn a_merge_of_main_is_judged_by_mains_attributes_not_the_worktrees() {
     let repo = Repo::new("true");
     commit(&repo.project.repo, "log.md", "Old.\n");
     commit(&repo.project.repo, ".gitattributes", "log.md merge=union\n");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let place = started.place;

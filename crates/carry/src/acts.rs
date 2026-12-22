@@ -24,13 +24,14 @@
 //! taken away, and the host closes what it holds open for a work that did not merge, its pull request; the branch
 //! stays, with the work's commits. What fails is tried again, waiting longer each time, until it is done.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use decide::{BlockId, End, Finished, RunId};
+use decide::{BlockId, CellId, End, Finished, RunId};
 use engine::Came;
 use flow::Compiled;
 use service::{
@@ -66,6 +67,7 @@ use crate::held::{Failing, Held, Stop};
 use crate::host::{Asking, Branch, Failed, Host, LotEntry, NotMerged, Readied, lot_verdict};
 use crate::programs::Git;
 use crate::protected;
+use crate::reasons;
 use crate::settings::Project;
 use service::Swap;
 
@@ -143,6 +145,9 @@ pub struct Checked {
     /// What the engine asks the owner of the work's change under the paths the project protects, where it asks
     /// anything ([`crate::protected`]).
     pub asks: Option<Question>,
+    /// What the check's return keeps of the protected files it asks about with no reason
+    /// (`work::Back::Returned::protected_reasons`).
+    pub reasons: BTreeMap<String, work::Reasoned>,
     /// The question the engine asks of the work whose item holds before its merge, where the check asks it: the check
     /// goes no further, and hands in nothing but this ([`crate::hold`]).
     pub hold: Option<Question>,
@@ -179,6 +184,19 @@ pub struct Protecting {
     pub tree: String,
     /// What says whether the engine can use the declaration a work's change leaves; none where the acts were not told.
     pub judging: Option<crate::refresh::Judging>,
+    /// The project's expected values (`[tests] expected` of its declaration).
+    pub expected: Vec<String>,
+}
+
+impl Protecting {
+    /// The paths whose changes are listed with their reasons ([`crate::reasons`]).
+    fn listed(&self) -> reasons::Paths {
+        reasons::Paths {
+            expected: self.expected.clone(),
+            protected: self.paths.clone(),
+            ask: self.words.clone(),
+        }
+    }
 }
 
 /// The acts, done in the project's repository with the works' worktrees in the data directory, on this host.
@@ -194,8 +212,8 @@ struct Inner<H> {
     data: PathBuf,
     /// The installation's part of the names of the works' branches and worktrees.
     tag: String,
-    /// Held while an act, the watch of main or a call of the tool `run_tests` works in the repository; the tools are
-    /// given it ([`Acts::repository`]).
+    /// Held while an act, the watch of main or a call of the tool `run_tests` works in the repository; the tools and the
+    /// forks of the agents are given it ([`Acts::repository`]).
     repository: Arc<Mutex<()>>,
     held: Held<(WorkNumber, RunId, usize), RoundReply>,
     /// Told after each merge, so that the watch of main looks at once.
@@ -246,7 +264,8 @@ impl<H: Host> Acts<H> {
     }
 
     /// The lock the acts hold while they work in the project's repository, which the tools take as they make and take
-    /// away a checkout there, so that only one of them works there at a time.
+    /// away a checkout there, and a fork of an ended work as it names and takes away what stands in for the work's
+    /// worktree, so that only one of them works there at a time.
     pub fn repository(&self) -> Arc<Mutex<()>> {
         self.inner.repository.clone()
     }
@@ -594,6 +613,7 @@ impl<H: Host> Inner<H> {
         let read_with = branch::Reading {
             tree: protecting.tree.clone(),
             main: self.host.kept_main(),
+            paths: protecting.listed(),
         };
         let looking = || Looking::of(&round.flow, &round.kept, read_with.clone(), Some(round.run));
         // The round is told once the host has answered a request of the act.
@@ -651,6 +671,7 @@ impl<H: Host> Inner<H> {
                     branch: &mut looking,
                     wrote: &wrote,
                     reviewed: reviewed.as_deref(),
+                    judged: Some((&round.flow, &round.cell.id)),
                     protecting: &protecting,
                     work: &round.kept,
                     holds: round.item.holds_before_merge,
@@ -712,6 +733,7 @@ impl<H: Host> Inner<H> {
                         };
                         Ok(Done::HandsIn(Box::new(Came {
                             engine: checked.asks.into_iter().collect(),
+                            protected_reasons: checked.reasons,
                             said: Box::new(Said {
                                 observations: checked.observations.into_iter().map(Into::into).collect(),
                                 ..Said::default()
@@ -755,6 +777,10 @@ impl<H: Host> Inner<H> {
                 }
                 if let Some(head) = moved {
                     return Err(Failed::passing(fill(&words.merge.unreviewed, &[("head", &head)])));
+                }
+                let check = round.flow.cells.iter().find(|c| c.act.as_deref() == Some("check"));
+                if check.is_some_and(|c| looking.unreviewed_lists(&round.flow, &round.kept, &c.id)) {
+                    return Err(Failed::passing(words.merge.unreviewed_reasons.clone()));
                 }
                 let checked = passed(&round.flow, &round.kept, &words.check)?;
                 // A work listed in a lot of more than one lands with the others, by one push.
@@ -1110,11 +1136,13 @@ pub(crate) async fn merge_in_lot(
     }
 }
 
-/// Makes the work's branch, and its worktree, holding the repository: from the head of main the host gives, or, where
+/// Makes the work's branch, and its worktree, holding the repository until git names the worktree and not while its
+/// files are written ([`git::start`]): from the head of main the host gives, or, where
 /// the work's item continues a branch or a pull request and the branch is not made yet, from the head of that
 /// ([`Host::continued`]), which is asked of the host only then, so that a start given again finds the branch it made
 /// whatever became of what it continued. Where the branch was there already, as a work's that was cancelled and
-/// reopened, what the host held for it that the cancel let go is taken up again ([`Host::reopen`]), on every start,
+/// reopened, what the host held for it that the cancel let go is taken up again ([`Host::reopen`]), after the files are
+/// written and without the repository, which it does not touch, on every start,
 /// worktree or not: a start that failed after the branch was made, or a cancel whose letting go failed after the pull
 /// request was closed, leaves it to the next. A worktree there already whose checkout was cut is taken away and made
 /// again ([`git::start`]).
@@ -1125,7 +1153,7 @@ pub(crate) async fn start(
     repository: &Mutex<()>,
     stop: &Stop,
 ) -> Result<Started, Failed> {
-    let _held = working_in(repository, stop).await;
+    let held = working_in(repository, stop).await;
     let place = branch.place;
     // The configuration is refused before the host's reads, a fetch on GitHub, and again by the start itself, just
     // before the worktree is made: making it runs the filters the configuration names, which another work's agent may
@@ -1136,14 +1164,15 @@ pub(crate) async fn start(
         Some(continues) if !git::branch_made(project, place).await? => host.continued(continues).await?,
         _ => main.clone(),
     };
-    let started = git::start(project, place, &at, &main).await?;
+    let started = git::start(project, place, &at, &main, held).await?;
     if started.kept {
         host.reopen(branch).await?;
     }
     Ok(started)
 }
 
-/// Makes the directory of a work that follows main, holding the repository: at the head of main the host gives, on no
+/// Makes the directory of a work that follows main, holding the repository as [`start`] does: at the head of main the
+/// host gives, on no
 /// branch ([`git::place_on_main`]); a finished directory there already, as one a `place` that stopped before it said so
 /// leaves, is taken as it is, at the commit it holds, and no second is made, and one whose checkout was cut is taken
 /// away and made again. The configuration is refused before the host's
@@ -1157,10 +1186,10 @@ pub(crate) async fn make_place(
     repository: &Mutex<()>,
     stop: &Stop,
 ) -> Result<git::OnMain, Failed> {
-    let _held = working_in(repository, stop).await;
+    let held = working_in(repository, stop).await;
     git::configuration(project, place).await?;
     let main = host.main().await?;
-    let placed = git::place_on_main(project, place, &main).await?;
+    let placed = git::place_on_main(project, place, &main, held).await?;
     crate::follows::keep(&placed.place, &placed.at).await?;
     Ok(placed)
 }
@@ -1192,6 +1221,9 @@ pub(crate) struct Gate<'a> {
     pub(crate) branch: &'a mut Looking,
     pub(crate) wrote: Wrote<'a>,
     pub(crate) reviewed: Option<&'a [Option<String>]>,
+    /// The flow and the check's cell, by which the judges of the lists of changed files are found; none where the check
+    /// holds the work to no list.
+    pub(crate) judged: Option<(&'a Compiled, &'a CellId)>,
     pub(crate) protecting: &'a Protecting,
     pub(crate) work: &'a Work,
     /// Whether the work's item holds before its merge, which the check waits for the owner's yes for ([`crate::hold`]).
@@ -1282,6 +1314,7 @@ pub(crate) async fn check(
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            reasons: Default::default(),
             lot: None,
             hold: None,
         };
@@ -1297,6 +1330,11 @@ pub(crate) async fn check(
         }
         if let Some(head) = unreviewed(gate) {
             return Err(Failed::passing(fill(&words.found.unreviewed, &[("head", head)])));
+        }
+        if let Some((flow, cell)) = gate.judged
+            && gate.branch.unreviewed_lists(flow, gate.work, cell)
+        {
+            return Err(Failed::passing(words.found.unreviewed_reasons.clone()));
         }
         if same_tree(&project.repo, &tree, &main).await? {
             let empty = fill(&words.found.empty, &[("main", &project.main), ("head", &main)]);
@@ -1318,6 +1356,7 @@ pub(crate) async fn check(
         notes: Vec::new(),
         observations: Vec::new(),
         asks: None,
+        reasons: Default::default(),
         lot: lot.map(|lot| Lotted {
             works: lot.works(&words.lot.between),
             ..Lotted::default()
@@ -1330,7 +1369,12 @@ pub(crate) async fn check(
         let paths = &gate.protecting.paths;
         let change = {
             let _held = repository.lock().await;
-            file_changes::change(place, &checked.main, &tree, paths).await
+            match file_changes::change(place, &checked.main, &tree, paths).await {
+                Ok(mut change) => protected::carry(place, gate.work, ask, &mut change)
+                    .await
+                    .map(|()| change),
+                Err(why) => Err(why),
+            }
         };
         let change = match change {
             Ok(change) => change,
@@ -1344,6 +1388,12 @@ pub(crate) async fn check(
         // The declaration is judged as the tree the merge makes holds it.
         let notes = protected::notes(gate.protecting.judging.as_ref(), ask, &held, &tree).await;
         checked.asks = protected::asking(gate.work, ask, &change, &Default::default(), &notes);
+        if let Some(Question::Asked { reasons, .. }) = &checked.asks {
+            let bare: Vec<&file_changes::File> = (held.iter().copied())
+                .filter(|file| !reasons.contains_key(&file.path))
+                .collect();
+            checked.reasons = protected::entries(gate.work, ask, &bare, &Default::default(), true)?;
+        }
         if !held.is_empty() {
             let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
             let failed = fill(
@@ -2058,6 +2108,7 @@ pub(crate) mod tests {
             notes: Vec::new(),
             observations: Vec::new(),
             asks: None,
+            reasons: Default::default(),
             lot: None,
             hold: None,
         }
@@ -2403,6 +2454,7 @@ pub(crate) mod tests {
             branch: &mut looking,
             wrote: &|_, _| {},
             reviewed: None,
+            judged: None,
             protecting: &protecting,
             work: &work,
             holds: false,
@@ -2436,6 +2488,7 @@ pub(crate) mod tests {
         let reading = branch::Reading {
             tree: "design/".to_string(),
             main: crate::host::kept_main(&repo.project),
+            paths: Default::default(),
         };
         let mut looking = Looking::head_only(reading, last);
         let told = std::sync::Mutex::new(Vec::new());
@@ -2444,6 +2497,7 @@ pub(crate) mod tests {
             branch: &mut looking,
             wrote: &wrote,
             reviewed: Some(reviewed),
+            judged: None,
             protecting: &protecting,
             work: &work,
             holds: false,
@@ -2567,6 +2621,7 @@ pub(crate) mod tests {
             completion_hold: asks.completion_hold,
             tree: "design/".to_string(),
             judging: None,
+            expected: Vec::new(),
         }
     }
 
@@ -2590,6 +2645,7 @@ pub(crate) mod tests {
             branch: &mut looking,
             wrote: &|_, _| {},
             reviewed: None,
+            judged: None,
             protecting,
             work,
             holds,
@@ -2693,6 +2749,38 @@ pub(crate) mod tests {
         let host = Fake::new(&main).judges(Ok(Some(passes())));
         let ask = said(&check_held(&repo, &host, &protecting, &Work::default()).await);
         assert!(!ask.contains(note), "{ask}");
+    }
+
+    // Main changing an approved file elsewhere keeps the check passing; the same lines then moved in the file are held.
+    #[tokio::test]
+    async fn the_check_keeps_a_yes_while_main_changes_the_file_elsewhere_and_holds_the_lines_moved() {
+        let repo = Repo::new("true");
+        let lines = |added: usize, last: &str| -> String {
+            (1..=12)
+                .map(|n| match n {
+                    12 => format!("{last}\n"),
+                    n if n == added => format!("{n}\nlimit = 5\n"),
+                    n => format!("{n}\n"),
+                })
+                .collect()
+        };
+        commit(&repo.project.repo, "AGENTS.md", &lines(0, "12"));
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&main)).await.unwrap();
+        commit(&started.place.dir, "AGENTS.md", &lines(3, "12"));
+        let protecting = protecting(&["AGENTS.md"]);
+        let words = protecting.words.clone().unwrap();
+        let first = check_held(&repo, &Fake::new(&main), &protecting, &Work::default()).await;
+        let work = crate::protected::tests::asked_with(first.asks.clone().unwrap(), Some(words.merges));
+        commit(&repo.project.repo, "AGENTS.md", &lines(0, "twelve"));
+        let moved = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Fake::new(&moved).judges(Ok(Some(passes())));
+        let kept = check_held(&repo, &host, &protecting, &work).await;
+        assert_eq!((kept.failed, kept.asks), (None, None));
+        commit(&started.place.dir, "AGENTS.md", &lines(9, "12"));
+        let host = Fake::new(&moved).judges(Ok(Some(passes())));
+        let held = check_held(&repo, &host, &protecting, &work).await;
+        assert!(held.failed.is_some() && held.asks.is_some(), "{held:?}");
     }
 
     #[tokio::test]
@@ -2835,15 +2923,26 @@ pub(crate) mod tests {
     }
 
     /// The fake host, which names a program under the key of the repository's configuration as it gives main's head,
-    /// or as it gives its verdict: as another work's agent may name it while an act waits for the host, after the act's
+    /// or as it gives its verdict or opens a pull request again: as another work's agent may name it while an act waits for the host, after the act's
     /// first look at the configuration.
     pub(super) struct WritesAProgram {
         pub(super) fake: Fake,
         pub(super) repo: std::path::PathBuf,
         pub(super) key: &'static str,
         pub(super) program: std::path::PathBuf,
-        /// Whether it names the program as it gives its verdict, and not as it gives main's head.
-        pub(super) judging: bool,
+        /// As which answer of the host's it names the program.
+        pub(super) at: NamesAt,
+    }
+
+    /// The answer of the host's as which [`WritesAProgram`] names its program.
+    #[derive(PartialEq, Eq)]
+    pub(super) enum NamesAt {
+        /// As it gives main's head.
+        Main,
+        /// As it gives its verdict.
+        Judging,
+        /// As it opens the work's pull request again.
+        Reopen,
     }
 
     impl WritesAProgram {
@@ -2858,7 +2957,7 @@ pub(crate) mod tests {
         fn check_settings(&self) -> Self::CheckSettings {}
 
         async fn main(&self) -> Result<String, String> {
-            if !self.judging {
+            if self.at == NamesAt::Main {
                 self.names();
             }
             self.fake.main().await
@@ -2884,7 +2983,7 @@ pub(crate) mod tests {
             repository: &Mutex<()>,
             stop: &mut Stop,
         ) -> Result<Option<crate::host::Verdict>, Failed> {
-            if self.judging {
+            if self.at == NamesAt::Judging {
                 self.names();
             }
             (self.fake)
@@ -2950,6 +3049,9 @@ pub(crate) mod tests {
         }
 
         async fn reopen(&self, branch: &Branch<'_>) -> Result<(), String> {
+            if self.at == NamesAt::Reopen {
+                self.names();
+            }
             self.fake.reopen(branch).await
         }
 
@@ -2996,7 +3098,7 @@ pub(crate) mod tests {
             repo: repo.project.repo.clone(),
             key: "filter.x.smudge",
             program,
-            judging: false,
+            at: NamesAt::Main,
         };
         let refused = start_with(&repo, &host).await.expect_err("the start is refused");
         assert!(refused.why.contains("filter.x.smudge"), "{refused}");
@@ -3022,13 +3124,103 @@ pub(crate) mod tests {
             repo: repo.project.repo.clone(),
             key: "merge.x.driver",
             program,
-            judging: false,
+            at: NamesAt::Main,
         };
         let refused = check_failing(&repo, &host, &mut Stop::never())
             .await
             .expect_err("the check is refused");
         assert!(refused.why.contains("merge.x.driver"), "{refused}");
         assert!(!marked.exists(), "the merge driver was run");
+    }
+
+    // A work's start holds the repository until git names its worktree, and not while the files are written: what waits
+    // for the repository behind it is given it before the worktree is whole, and the start ends while that holds it.
+    // Fails where the files are written holding the repository. The waiter's look is one synchronous call on the
+    // runtime's one thread, so the start cannot take the worktree's lock away while it is made.
+    #[tokio::test]
+    async fn a_start_writes_the_worktrees_files_without_the_repository() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let (place, host) = (repo.place(WORK), Fake::new(&main));
+        let (branched, lock, stop) = (branch(&place), Mutex::new(()), Stop::never());
+        let starting = start(&repo.project, &host, &branched, &lock, &stop);
+        let other = async {
+            let held = lock.lock().await;
+            (held, run(&repo.project.repo, &["worktree", "list", "--porcelain"]))
+        };
+        let (started, (_held, listed)) = tokio::join!(starting, other);
+        started.expect("the work starts");
+        assert!(listed.contains("locked initializing"), "{listed}");
+        assert_whole(&repo, &place.dir);
+    }
+
+    // As `a_start_writes_the_worktrees_files_without_the_repository`, for the directory of a work that follows main.
+    #[tokio::test]
+    async fn a_place_writes_the_directorys_files_without_the_repository() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let (place, host) = (repo.place(WORK), Fake::new(&main));
+        let (lock, stop) = (Mutex::new(()), Stop::never());
+        let placing = make_place(&repo.project, &host, &place, &lock, &stop);
+        let other = async {
+            let held = lock.lock().await;
+            (held, run(&repo.project.repo, &["worktree", "list", "--porcelain"]))
+        };
+        let (placed, (_held, listed)) = tokio::join!(placing, other);
+        placed.expect("the directory is made");
+        assert!(listed.contains("locked initializing"), "{listed}");
+        assert_whole(&repo, &place.dir);
+    }
+
+    // Works that start together, sharing the project's one lock, each get a whole worktree on their own branch.
+    #[tokio::test]
+    async fn works_that_start_together_each_get_a_whole_worktree() {
+        let repo = Repo::new("true");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let (host, lock, stop) = (Fake::new(&main), Mutex::new(()), Stop::never());
+        let places: Vec<Place> = (1..=4).map(|work| repo.place(WorkNumber(work))).collect();
+        let branches: Vec<Branch<'_>> = places.iter().map(branch).collect();
+        let starting = |at: usize| start(&repo.project, &host, &branches[at], &lock, &stop);
+        let (first, second, third, fourth) = tokio::join!(starting(0), starting(1), starting(2), starting(3));
+        for (started, place) in [first, second, third, fourth].into_iter().zip(&places) {
+            started.expect("the work starts");
+            assert_whole(&repo, &place.dir);
+            assert_eq!(run(&place.dir, &["symbolic-ref", "HEAD"]), place.reference());
+        }
+    }
+
+    // Reopening the work's pull request comes after the files are written, so a filter another work's agent names while
+    // the host is asked is not run by this start. Fails where the host is asked between the look at the configuration
+    // and the writing of the files.
+    #[tokio::test]
+    async fn a_filter_named_while_the_pull_request_is_reopened_is_not_run_by_the_start() {
+        let repo = Repo::new("true");
+        commit(&repo.project.repo, ".gitattributes", "* filter=x\n");
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let place = repo.place(WORK);
+        run(&repo.project.repo, &["branch", &place.branch, "main"]);
+        let (program, marked) = (repo.data.join("smudge"), repo.data.join("smudge-ran"));
+        marking(&program, &marked);
+        let host = WritesAProgram {
+            fake: Fake::new(&main),
+            repo: repo.project.repo.clone(),
+            key: "filter.x.smudge",
+            program,
+            at: NamesAt::Reopen,
+        };
+        start_with(&repo, &host).await.expect("the work starts");
+        let named = run(&repo.project.repo, &["config", "filter.x.smudge"]);
+        assert!(!named.is_empty(), "the host was asked to reopen, and named the filter");
+        assert!(!marked.exists(), "the filter program was run");
+        assert!(place.dir.join("greeting.txt").is_file(), "the files were written");
+    }
+
+    /// The worktree at `dir` holds what its commit has, and the repository names no worktree locked.
+    fn assert_whole(repo: &Repo, dir: &std::path::Path) {
+        assert!(dir.join("greeting.txt").is_file(), "no files in {}", dir.display());
+        assert_eq!(run(dir, &["status", "--porcelain"]), "");
+        let listed = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+        assert!(!listed.contains("locked"), "{listed}");
     }
 
     // `place` makes the directory of a work that follows main at the head of main its host gives, on no branch, makes
@@ -3101,7 +3293,7 @@ pub(crate) mod tests {
         let kept = std::fs::read_to_string(crate::follows::kept_at(&place)).expect("the commit is kept");
         assert_eq!(kept, main);
         let other = repo.place(WorkNumber(2));
-        git::start(&repo.project, &other, "main", "main")
+        git::start(&repo.project, &other, "main", "main", ())
             .await
             .expect("a work with a branch starts");
         let refused = make_place(
@@ -3287,6 +3479,7 @@ pub(crate) mod tests {
                 notes: Vec::new(),
                 observations: Vec::new(),
                 asks: None,
+                reasons: Default::default(),
                 lot: None,
                 hold: None,
             }
@@ -4156,6 +4349,7 @@ pub(crate) mod tests {
             picked: None,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         };
         assert_eq!(
             heard(),

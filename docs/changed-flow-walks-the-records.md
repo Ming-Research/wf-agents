@@ -9,7 +9,10 @@ or form begins a new one (4).
    wrote stays in the item. A work that ended stays on the version it ended on.
 
 2. A cell a work has already passed is not run again because its specification changed: the change applies to the
-   cells the work has not passed yet (principle flow-change-spares-works).
+   cells the work has not passed yet (principle flow-change-spares-works). So a cell that starts to watch a block is
+   not run for the versions written before its latest finished run that did not watch it; a version written after
+   that run is new to it. Messages to a line, questions and notes are each dealt with on their own, so one a new watch
+   brings still runs the cell.
 
 3. A record is found by its cell, and a datum made for a cell by the cell it is made for, through the table of
    earlier ids (principle cell-numbering).

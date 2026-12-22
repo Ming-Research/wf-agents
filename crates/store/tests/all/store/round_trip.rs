@@ -384,6 +384,7 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
             read: vec![],
             seen: vec![],
             protected: BTreeMap::new(),
+            protected_reasons: Default::default(),
             expected: BTreeMap::from([(
                 "data/a.txt".to_string(),
                 work::Explained {
@@ -446,6 +447,7 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             read: vec![],
             seen: vec![],
             protected: BTreeMap::new(),
+            protected_reasons: Default::default(),
             expected: BTreeMap::new(),
         }),
     );
@@ -682,7 +684,11 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
 
     let old: Back =
         serde_json::from_str(r#"{"Returned":{"dealt_with":[],"handed":[],"asks":[]}}"#).expect("a return kept before");
-    assert!(matches!(&old, Back::Returned { seen, read, .. } if seen.is_empty() && read.is_empty()));
+    assert!(matches!(
+        &old,
+        Back::Returned { seen, read, protected_reasons, .. }
+            if seen.is_empty() && read.is_empty() && protected_reasons.is_empty()
+    ));
     let seen = engine::Handed {
         block: "head".into(),
         content: "c2".to_string(),
@@ -700,6 +706,7 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
         read: Vec::new(),
         seen,
         protected: BTreeMap::new(),
+        protected_reasons: Default::default(),
         expected: BTreeMap::new(),
     };
     let saw = returned(vec![seen]);
@@ -709,6 +716,10 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
     assert!(
         !kept.contains("seen"),
         "a return that saw nothing keeps no field of it: {kept}"
+    );
+    assert!(
+        !kept.contains("protected_reasons"),
+        "a return that gave no reason keeps no field of it: {kept}"
     );
 }
 
@@ -871,6 +882,7 @@ fn the_commit_a_run_stood_on_and_the_seconds_of_its_steps_load_back_as_they_were
         tests: Vec::new(),
         run: None,
         picked: None,
+        measured_slice: None,
     };
     let base = |work| work::timed::Base {
         commit: "89abcde".to_string(),
@@ -973,6 +985,7 @@ fn the_machine_a_run_was_placed_on_and_why_load_back_as_they_were_kept() {
         tests: Vec::new(),
         picked,
         run: None,
+        measured_slice: None,
     };
     let reasons = ["build_here", "first", "queued", "only", "from_title"];
     for (n, why) in reasons.iter().enumerate() {
@@ -1018,6 +1031,7 @@ fn the_number_github_gave_a_run_loads_back_as_it_was_kept() {
         tests: Vec::new(),
         picked: None,
         run,
+        measured_slice: None,
     };
     for (n, run) in [Some(47_698_709_896), Some(47_698_709_896), None]
         .into_iter()
@@ -1189,6 +1203,7 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
             over_line,
             machine: None,
         }],
+        measured_slice: None,
     };
     d.on(Event::Timed {
         reading: reading(0, true),
@@ -1267,6 +1282,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
             test("tools::tests::a", false, None),
             test("tools::tests::b", true, Some(40)),
         ],
+        measured_slice: None,
     };
     d.on(Event::Timed { reading });
     let merged = || Event::Merged {
@@ -1454,4 +1470,88 @@ fn a_pushed_workflows_cancellation_intent_and_answer_load_back_once_each() {
         },
     });
     assert_eq!(d.work.workflow_cancellations.len(), 4);
+}
+
+// Reference: the schema's own words (db/schema.sql, `measurement_columns`, `measurement_slices`, `measurement_rows`): the
+// rows of each slice of a measurement load back as they were kept, a slice read again is kept once, a list of columns is
+// kept once however many slices and rows have it and no row holds a name, and the query the schema gives reads a column
+// of each row by its name, with the run it came from. Fails where a row is lost or kept twice, a name is kept with each
+// row, or the schema's query reads another value.
+#[test]
+fn the_rows_of_a_measurements_slices_are_kept_once_and_read_by_column_name() {
+    let mut d = Driver::saved();
+    let row = |side: &str, round: u32, cells: &str| work::timed::MeasuredRow {
+        side: side.to_string(),
+        round,
+        piece: "set".to_string(),
+        took: 0.25_f64.to_bits(),
+        cells: cells.to_string(),
+    };
+    let reading = |slice: u32, rows, rule| work::Reading {
+        asking: "call/7".to_string(),
+        source: work::Source::Measure,
+        commit: "0123abc".to_string(),
+        workflow: "measure.yml".to_string(),
+        again: 0,
+        slice,
+        measure: "cold-build".to_string(),
+        base: None,
+        steps: Vec::new(),
+        run: Some(900 + u64::from(slice)),
+        picked: None,
+        jobs: Vec::new(),
+        tests: Vec::new(),
+        measured_slice: Some(work::timed::MeasuredSlice {
+            columns: vec!["wall".to_string(), "c_lib_flow".to_string()],
+            rows,
+            rule,
+        }),
+    };
+    let rule = work::timed::MeasuredRule {
+        reference: "base".to_string(),
+        twin: "twin".to_string(),
+        too_long_ms: 3_600_000,
+        metrics: r#"{"wall":{"resolution":0.02,"unit":"s"}}"#.to_string(),
+    };
+    let first = reading(
+        0,
+        vec![row("base", 1, "[1.5,2]"), row("head", 1, "[1.25,3]")],
+        Some(rule),
+    );
+    d.on(Event::Timed { reading: first.clone() });
+    d.on(Event::Timed { reading: first });
+    d.on(Event::Timed {
+        reading: reading(1, vec![row("base", 2, "[1.0,4]")], None),
+    });
+    let path = &d.saving.as_ref().expect("saved").db.path;
+    let file = Connection::open(path).expect("the database opens");
+    let count = |sql: &str| -> u64 { file.query_row(sql, [], |r| r.get(0)).expect("counted") };
+    assert_eq!(count("SELECT count(*) FROM measurement_columns"), 1);
+    assert_eq!(count("SELECT count(*) FROM measurement_rows"), 3);
+    assert_eq!(
+        count("SELECT count(*) FROM measurement_rows WHERE cells LIKE '%wall%'"),
+        0
+    );
+    let mut statement = file
+        .prepare(
+            "SELECT t.slice, t.run_id, r.side, r.round, json_extract(r.cells, '$[' || c.key || ']') \
+             FROM timed t JOIN measurement_slices s USING (work, at) JOIN measurement_columns n ON n.list = s.columns \
+             JOIN measurement_rows r USING (work, at), json_each(n.names) c WHERE c.value = 'wall' \
+             ORDER BY t.slice, r.line",
+        )
+        .expect("the query is read");
+    let read: Vec<(u32, u64, String, u32, f64)> = statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .expect("asked")
+        .collect::<Result<_, _>>()
+        .expect("read");
+    let base = || "base".to_string();
+    assert_eq!(
+        read,
+        [
+            (0, 900, base(), 1, 1.5),
+            (0, 900, "head".to_string(), 1, 1.25),
+            (1, 901, base(), 2, 1.0),
+        ]
+    );
 }

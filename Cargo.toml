@@ -51,6 +51,7 @@ tower = "0.5.3"
 unicode-width = "0.2.3"
 uuid = { version = "1.26.1", features = ["v4", "v5"] }
 yaml-rust2 = { version = "0.13.2", default-features = false }
+zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
 
 # The profile CI builds the tests with (`cargo nextest run --cargo-profile ci`); no local build uses it. The
 # dependencies are optimized fully, because unoptimized they run the tests many times slower (SQLite, built from

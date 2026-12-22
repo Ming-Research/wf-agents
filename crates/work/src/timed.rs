@@ -346,6 +346,45 @@ pub struct Reading {
     /// was, which cannot read a run twice, as every round then asked for runs of its own.
     #[serde(default)]
     pub run: Option<u64>,
+    /// The rows of the slice of a measurement, where the engine took them to judge it: the run finished with every job
+    /// passed and its file read; none for every other run, and for a reading kept before it was.
+    #[serde(default)]
+    pub measured_slice: Option<MeasuredSlice>,
+}
+
+/// What a slice of a measurement measured, as the engine took it to judge it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasuredSlice {
+    /// The file's columns but `side`, `round`, `piece` and `took`, in the file's order.
+    pub columns: Vec<String>,
+    /// The file's rows, in its order.
+    pub rows: Vec<MeasuredRow>,
+    /// What the measurement is judged by, said by its first slice alone.
+    pub rule: Option<MeasuredRule>,
+}
+
+/// One row of a slice's file: one side's run of one piece in one round.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasuredRow {
+    pub side: String,
+    pub round: u32,
+    pub piece: String,
+    /// The bits of the `f64` seconds the run took by the clock, so that the reading stays `Eq`.
+    pub took: u64,
+    /// The values of `columns` as a JSON array: a number as the file writes it, else its text.
+    pub cells: String,
+}
+
+/// What a measurement's rows are judged by, as the request had it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasuredRule {
+    pub reference: String,
+    pub twin: String,
+    /// The time its slices may take together.
+    pub too_long_ms: u64,
+    /// Each metric's unit and resolution in force, as a JSON object by name; the resolution is null where it only
+    /// reports.
+    pub metrics: String,
 }
 
 /// Where the engine placed a run among the machines its workflow may run on, and why.
@@ -524,6 +563,7 @@ mod tests {
                 test("u2", "x", 9),
                 test("u1", "a", 3),
             ],
+            measured_slice: None,
         }
         .normalised();
         assert_eq!(
@@ -555,6 +595,7 @@ mod tests {
             run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         };
         assert!(run("ci.yml").same_run(&run("ci.yml")));
         assert!(!run("ci.yml").same_run(&run("other.yml")));
@@ -578,6 +619,7 @@ mod tests {
             run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         };
         assert!(run(1).same_run(&run(1)));
         assert!(!run(0).same_run(&run(1)));
@@ -603,6 +645,7 @@ mod tests {
             run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         };
         assert!(run("a", 0).same_run(&run("a", 0)));
         assert!(!run("a", 0).same_run(&run("b", 0)));
@@ -639,6 +682,7 @@ mod tests {
             run: None,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         };
         assert!(!run(Source::First).same_run(&run(Source::Fast)));
         assert!(run(Source::First).same_run(&run(Source::First)));
@@ -665,6 +709,7 @@ mod tests {
             run,
             jobs: Vec::new(),
             tests: Vec::new(),
+            measured_slice: None,
         };
         let all = [
             reading("run/1/round/1", "gate.yml", Some(7)),

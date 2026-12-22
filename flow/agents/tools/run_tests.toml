@@ -158,7 +158,8 @@ job_step = "    - {name}: {how}{time}"
 # What a result says of a measurement, which the engine runs in slices: its slices and rounds, what it held of its machine
 # and why it stopped, the resolution each deciding metric is judged by, a line for each comparison and its twin's, how
 # many ended as changed against what chance gives, each slice's jobs, said as [result] says jobs, and last what each
-# slice wrote, as the CSV file its run uploaded holds it. `{...}` are filled in a run.
+# slice wrote: the count of the rows the engine keeps, and where they are read, or, for a slice it judged nothing of, the
+# CSV file its run uploaded. `{...}` are filled in a run.
 [measurement]
 head = "The measurement {name} ran {workflow} on the commit {commit}, whose change began from {base}, in {slices} slice(s), to {rounds} rounds: {came}."
 came_passed = "every job of every slice passed"
@@ -221,6 +222,8 @@ measured_title = "What the slices wrote to {file}, whose metrics are {units}:"
 unit = "`{metric}` in {unit}"
 units_join = ", "
 measured = "Slice {slice}, {rows} rows:\n{table}"
+kept = "Slice {slice}, {rows} rows, kept in `measurement_rows`."
+kept_where = "Read kept rows with `query`: `timed` where work = {work}, asking = '{asking}', measure = '{measure}', again = {again}."
 unreadable = "What slice {slice} measured is not known: {why}."
 
 # What it says of a workflow the push of the call's branch started, which a request names in `workflows`. A job is said as

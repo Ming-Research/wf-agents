@@ -17,11 +17,14 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use work::observations::Observations;
 use work::talk::ItemAnswer;
-use work::timed::{Base, Job, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Status, Step, Test};
+use work::timed::{
+    Base, Job, MeasuredRow, MeasuredRule, MeasuredSlice, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Status,
+    Step, Test,
+};
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
-    LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Ran, RanOn, Remark,
-    SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
+    LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried, QueryOutcome,
+    Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -996,6 +999,39 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )?
     .into();
 
+    for (call, first) in rows(
+        db,
+        query!(
+            part,
+            "SELECT halt, first_asked FROM tool_calls WHERE work = ?1 AND first_asked IS NOT NULL ORDER BY rowid",
+            End::kept("tool_calls", Placed::Call),
+        ),
+        &values,
+        |row| Ok((HaltId(row.get(0)?), HaltId(row.get(1)?))),
+    )? {
+        out.first_asked.insert(call, first);
+    }
+    out.query_outcomes = rows(
+        db,
+        query!(
+            part,
+            "SELECT at, halt, failed, reads FROM query_outcomes WHERE work = ?1 ORDER BY at",
+            End::at("query_outcomes"),
+        ),
+        &values,
+        |row| {
+            Ok(Queried {
+                at: Seq(row.get(0)?),
+                halt: HaltId(row.get(1)?),
+                outcome: QueryOutcome {
+                    failed: row.get(2)?,
+                    reads: row.get(3)?,
+                },
+            })
+        },
+    )?
+    .into();
+
     out.spent = rows(
         db,
         query!(
@@ -1182,24 +1218,30 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?
     .into();
-    out.fork_began = rows(
+    for (mut fork, reading) in rows(
         db,
         query!(
             part,
-            "SELECT at, run, round, n FROM fork_began WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, round, n, reading FROM fork_began WHERE work = ?1 ORDER BY at",
             End::at("fork_began"),
         ),
         &values,
         |row| {
-            Ok(ForkBegan {
-                at: Seq(row.get(0)?),
-                run: RunId(row.get(1)?),
-                round: row.get(2)?,
-                n: row.get(3)?,
-            })
+            Ok((
+                ForkBegan {
+                    at: Seq(row.get(0)?),
+                    run: RunId(row.get(1)?),
+                    round: row.get(2)?,
+                    n: row.get(3)?,
+                    reading: None,
+                },
+                row.get::<_, Option<String>>(4)?,
+            ))
         },
-    )?
-    .into();
+    )? {
+        fork.reading = reading.as_deref().map(|text| parse("fork_began", text)).transpose()?;
+        out.fork_began.push(fork);
+    }
     out.began_on = rows(
         db,
         query!(
@@ -1241,28 +1283,34 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         out.workflow_cancellations
             .insert((key, state.answered()), work::WorkflowCancellation { at, state });
     }
-    out.forked = rows(
+    for (mut fork, reading) in rows(
         db,
         query!(
             part,
             concat!(
                 "SELECT at, run, round, ",
                 took_columns!(),
-                " FROM forked WHERE work = ?1 ORDER BY at"
+                ", reading FROM forked WHERE work = ?1 ORDER BY at"
             ),
             End::at("forked"),
         ),
         &values,
         |row| {
-            Ok(Forked {
-                at: Seq(row.get(0)?),
-                run: RunId(row.get(1)?),
-                round: row.get(2)?,
-                took: took_at(row, 3)?,
-            })
+            Ok((
+                Forked {
+                    at: Seq(row.get(0)?),
+                    run: RunId(row.get(1)?),
+                    round: row.get(2)?,
+                    took: took_at(row, 3)?,
+                    reading: None,
+                },
+                row.get::<_, Option<String>>(9)?,
+            ))
         },
-    )?
-    .into();
+    )? {
+        fork.reading = reading.as_deref().map(|text| parse("forked", text)).transpose()?;
+        out.forked.push(fork);
+    }
     out.merges = rows(
         db,
         query!(
@@ -1536,6 +1584,64 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )? {
         steps.entry(at).or_default().push(step);
     }
+    let mut slices: BTreeMap<Seq, MeasuredSlice> = BTreeMap::new();
+    for (at, slice) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, names, reference, twin, too_long_ms, metrics FROM measurement_slices \
+             CROSS JOIN measurement_columns ON list = columns WHERE work = ?1 ORDER BY at",
+            End::at("timed"),
+        ),
+        &values,
+        |row| {
+            let rule = match row.get::<_, Option<String>>(2)? {
+                Some(reference) => Some(MeasuredRule {
+                    reference,
+                    twin: row.get(3)?,
+                    too_long_ms: row.get(4)?,
+                    metrics: row.get(5)?,
+                }),
+                None => None,
+            };
+            Ok((Seq(row.get(0)?), (row.get::<_, String>(1)?, rule)))
+        },
+    )? {
+        let (names, rule) = slice;
+        let columns = serde_json::from_str(&names).map_err(|error| Fault::Value {
+            table: "measurement_columns",
+            message: format!("{names:?} is no list of names: {error}"),
+        })?;
+        let rows = Vec::new();
+        slices.insert(at, MeasuredSlice { columns, rows, rule });
+    }
+    for (at, measured_row) in rows(
+        db,
+        query!(
+            part,
+            "SELECT at, side, round, piece, took, cells FROM measurement_rows WHERE work = ?1 ORDER BY at, line",
+            End::at("timed"),
+        ),
+        &values,
+        |row| {
+            Ok((
+                Seq(row.get(0)?),
+                MeasuredRow {
+                    side: row.get(1)?,
+                    round: row.get(2)?,
+                    piece: row.get(3)?,
+                    took: row.get::<_, f64>(4)?.to_bits(),
+                    cells: row.get(5)?,
+                },
+            ))
+        },
+    )? {
+        let slice = slices.get_mut(&at).ok_or_else(|| Fault::Value {
+            table: "measurement_rows",
+            message: format!("a row at place {} has no slice", at.0),
+        })?;
+        slice.rows.push(measured_row);
+    }
     for (at, asking, source, commit, workflow, again, base, base_work, measure, picked, slice, run) in runs {
         let source = Source::named(&source).ok_or_else(|| Fault::Value {
             table: "timed",
@@ -1564,6 +1670,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                 tests: tests.remove(&at).unwrap_or_default(),
                 picked: picked.map(|(machine, why)| Picked { machine, why }),
                 run,
+                // default: a timed entry with no row of `measurement_slices` took no rows.
+                measured_slice: slices.remove(&at),
             },
         });
     }
@@ -1947,6 +2055,7 @@ pub(crate) fn save(
         |(key, _)| Entry::Halt(key.call),
     )?;
     let made_again = after("made_again", &held.made_again, &given.made_again, |m| m.at)?;
+    let query_outcomes = after("query_outcomes", &held.query_outcomes, &given.query_outcomes, |q| q.at)?;
     let spent = after_key("spent", &held.spent, &given.spent, round_entry)?;
     let waited = after_key("waited", &held.waited, &given.waited, round_entry)?;
     let moments = after("moments", &held.moments, &given.moments, |m| m.from)?;
@@ -2299,6 +2408,18 @@ pub(crate) fn save(
             "INSERT INTO halts (work, halt, what) VALUES (?1, ?2, ?3)",
             params![w, call.0, json("halts", what)?],
         )?;
+        if let Halt::Asked(Ask::Tool { name, .. }) = what {
+            execute(
+                db,
+                "INSERT INTO tool_calls (work, halt, tool, first_asked) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    w,
+                    call.0,
+                    tool_name(name),
+                    given.first_asked.get(call).map(|first| first.0)
+                ],
+            )?;
+        }
     }
     for (call, result) in results {
         execute(
@@ -2312,6 +2433,13 @@ pub(crate) fn save(
             db,
             "INSERT INTO made_again (work, at, halt) VALUES (?1, ?2, ?3)",
             params![w, m.at.0, m.halt.0],
+        )?;
+    }
+    for q in query_outcomes {
+        execute(
+            db,
+            "INSERT INTO query_outcomes (work, at, halt, failed, reads) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![w, q.at.0, q.halt.0, q.outcome.failed, q.outcome.reads],
         )?;
     }
     for ((run, round), s) in spent {
@@ -2430,10 +2558,15 @@ pub(crate) fn save(
         )?;
     }
     for f in fork_began {
+        let reading = f
+            .reading
+            .as_ref()
+            .map(|reading| json("fork_began", reading))
+            .transpose()?;
         execute(
             db,
-            "INSERT INTO fork_began (work, at, run, round, n) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, f.at.0, f.run.0, f.round, f.n],
+            "INSERT INTO fork_began (work, at, run, round, n, reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, f.at.0, f.run.0, f.round, f.n, reading],
         )?;
     }
     for b in began_on {
@@ -2444,17 +2577,19 @@ pub(crate) fn save(
         )?;
     }
     for f in forked {
+        let reading = f.reading.as_ref().map(|reading| json("forked", reading)).transpose()?;
         execute(
             db,
             concat!(
                 "INSERT INTO forked (work, at, run, round, ",
                 took_columns!(),
-                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                ", reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &f.at.0, &f.run.0, &f.round]
                     .into_iter()
-                    .chain(took_params(&f.took)),
+                    .chain(took_params(&f.took))
+                    .chain([&reading as &dyn ToSql]),
             ),
         )?;
     }
@@ -2599,6 +2734,9 @@ pub(crate) fn save(
                 ],
             )?;
         }
+        if let Some(slice) = &r.measured_slice {
+            keep_measured_slice(db, w, t.at.0, slice)?;
+        }
         for job in &r.jobs {
             execute(
                 db,
@@ -2619,37 +2757,7 @@ pub(crate) fn save(
                 ],
             )?;
         }
-        for test in &r.tests {
-            execute(
-                db,
-                "INSERT OR IGNORE INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
-                params![test.unit, test.name],
-            )?;
-            if let Some(machine) = &test.machine {
-                execute(
-                    db,
-                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
-                    params![machine],
-                )?;
-            }
-            // A test that a run reports twice (as a run that ran it again) keeps its first reading.
-            execute(
-                db,
-                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
-                 VALUES (?1, ?2, (SELECT test FROM tests_ever_reported WHERE unit = ?3 AND name = ?4), ?5, ?6, \
-                         (SELECT machine FROM machines WHERE name = ?7), ?8)",
-                params![
-                    w,
-                    t.at.0,
-                    test.unit,
-                    test.name,
-                    test.passed,
-                    test.millis,
-                    test.machine,
-                    test.over_line
-                ],
-            )?;
-        }
+        keep_tests(db, w, t.at.0, &r.tests)?;
     }
     for s in short_of_time {
         execute(
@@ -2736,6 +2844,102 @@ pub(crate) fn save(
         )?;
     }
     Ok(cancelled_or_reopened)
+}
+
+/// Keeps what a slice of a measurement measured: its list of column names, once however many slices have it, the slice
+/// beside its run at `at`, and then each row in the file's order.
+fn keep_measured_slice(db: &Connection, work: u64, at: u64, slice: &MeasuredSlice) -> Result<(), Fault> {
+    let names = serde_json::to_string(&slice.columns).map_err(|e| Fault::Value {
+        table: "measurement_columns",
+        message: e.to_string(),
+    })?;
+    execute(
+        db,
+        "INSERT OR IGNORE INTO measurement_columns (names) VALUES (?1)",
+        params![names],
+    )?;
+    let rule = slice.rule.as_ref();
+    execute(
+        db,
+        "INSERT INTO measurement_slices (work, at, columns, reference, twin, too_long_ms, metrics) \
+         VALUES (?1, ?2, (SELECT list FROM measurement_columns WHERE names = ?3), ?4, ?5, ?6, ?7)",
+        params![
+            work,
+            at,
+            names,
+            rule.map(|r| &r.reference),
+            rule.map(|r| &r.twin),
+            rule.map(|r| r.too_long_ms),
+            rule.map(|r| &r.metrics)
+        ],
+    )?;
+    for (line, row) in slice.rows.iter().enumerate() {
+        execute(
+            db,
+            "INSERT INTO measurement_rows (work, at, line, side, round, piece, took, cells) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                work,
+                at,
+                line as u64,
+                row.side,
+                row.round,
+                row.piece,
+                f64::from_bits(row.took),
+                row.cells
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Keeps the tests of one reading of a run. Their numbers are found first, the names not there yet added, and the rows
+/// are then written in the order of the numbers: the index by test is then written through once, page after page, where
+/// rows in the order of the names would come back to the same pages over and over. A test that a run reports twice (as a
+/// run that ran it again) keeps its first reading, which the sort, being stable, keeps first.
+fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(), Fault> {
+    let mut machines: BTreeMap<&str, i64> = BTreeMap::new();
+    let mut rows: Vec<(i64, Option<i64>, &Test)> = Vec::with_capacity(tests.len());
+    for test in tests {
+        let known = cached(db, "SELECT test FROM tests_ever_reported WHERE unit = ?1 AND name = ?2")?
+            .query_row(params![test.unit, test.name], |row| row.get(0))
+            .optional()?;
+        let number = match known {
+            Some(number) => number,
+            None => {
+                execute(
+                    db,
+                    "INSERT INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
+                    params![test.unit, test.name],
+                )?;
+                db.last_insert_rowid()
+            }
+        };
+        let machine = match test.machine.as_deref() {
+            None => None,
+            Some(name) => match machines.get(name) {
+                Some(&machine) => Some(machine),
+                None => {
+                    execute(db, "INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![name])?;
+                    let machine = cached(db, "SELECT machine FROM machines WHERE name = ?1")?
+                        .query_row(params![name], |row| row.get(0))?;
+                    machines.insert(name, machine);
+                    Some(machine)
+                }
+            },
+        };
+        rows.push((number, machine, test));
+    }
+    rows.sort_by_key(|(number, _, _)| *number);
+    for (number, machine, test) in rows {
+        execute(
+            db,
+            "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![work, at, number, test.passed, test.millis, machine, test.over_line],
+        )?;
+    }
+    Ok(())
 }
 
 /// The [`Took`] in the six columns of a row from this one on ([`took_columns`]).
@@ -2867,6 +3071,13 @@ fn contents_after<'a>(
             .map(|((block, _), _)| block.clone());
     }
     Ok(found)
+}
+
+/// The name of a tool as the records of the calls keep it: only what a tool is named, lowercase letters and `_`, at
+/// most 32 of them, so that no words an agent wrote are kept there as a name.
+fn tool_name(name: &str) -> Option<&str> {
+    let named = !name.is_empty() && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    named.then_some(name)
 }
 
 /// The entries of the given map, which keeps the order its keys came in ([`work::Keyed`]), after the key the store kept

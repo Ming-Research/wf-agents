@@ -15,6 +15,10 @@ One command installs CI's macOS arm64 build: it reads only the settings it needs
 - rejected: an agent proposed a deployment in which CI builds a package after a merge and the engine restarts on the new package when no round is running; the owner rejected it, because changing the engine by hand is fine once the system improves itself and passes acceptance on the test system.
 - rejected: an agent proposed that the engine install itself and restart on each green commit of main, as wf-board's deploy agent did; the owner rejected it, because a restart holds every work until the owner looks, so a redeploy at each merge would stop the night's works.
 
+### decision a-worktrees-files-are-written-without-the-repository-lock
+A work's worktree is named holding the project's repository lock, and its files are written without it, the worktree locked as `initializing` until they are.
+- replaced: Writing the files holding the lock was on main; the architect changed it for the owner, because works that start together then wrote their worktrees one after another, and merges waited behind them (data: `research/worktree-checkouts-queue-behind-the-repository-lock.md`).
+
 ### decision the-flows-are-the-programs-own
 The engine runs every flow its program carries, built in from its source, in the order of their names, taken out into the data directory at start; a flow in a directory runs only where one is given.
 - replaced: Running only the flows named by `--program-flow` in the start script was on main; the owner changed it, because each new flow needed a hand edit of the script and a restart, and a flow not named was refused for items.

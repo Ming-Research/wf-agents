@@ -31,7 +31,9 @@ async fn a_prepared_local_merge_refuses_a_main_that_moved_to_its_second_parent()
     let repo = Repo::new("true");
     let place = repo.place(WORK);
     let dir = &repo.project.repo;
-    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    crate::git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .unwrap();
     let work = commit(&place.dir, "addition", "From the work.\n");
     let prepared = prepared(&repo, &place, &work).await;
     run(dir, &["merge", "--ff-only", &work]);
@@ -102,7 +104,9 @@ fn application_of(prepared: &Prepared, place: &Place) -> Application {
 async fn mergeable() -> (Repo, Place, String, String) {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    crate::git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .unwrap();
     let work = commit(&place.dir, "addition", "From the work.\n");
     let main = commit(&repo.project.repo, "main.txt", "Only on main.\n");
     (repo, place, main, work)
@@ -178,7 +182,9 @@ async fn a_prepared_local_merge_refuses_a_checkout_switched_to_another_branch_at
 async fn conflicting() -> (Repo, Place, String, String) {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    crate::git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .unwrap();
     commit(&place.dir, "greeting.txt", "From the work.\n");
     let work = commit(&place.dir, "addition.txt", "An addition.\n");
     let main = commit(&repo.project.repo, "greeting.txt", "From main.\n");
@@ -287,7 +293,9 @@ async fn an_update_stopped_during_the_write_is_reported_and_neither_undone_finis
     repo.project.allowed.set(vec!["filter.*".to_string()]);
     let dir = repo.project.repo.clone();
     let place = repo.place(WORK);
-    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    crate::git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .unwrap();
     commit(&place.dir, "incoming.slow", "From the work.\n");
     let main = commit(&dir, "main.txt", "Only on main.\n");
     std::fs::write(dir.join(".git/info/attributes"), "*.slow filter=slow\n").unwrap();
@@ -378,7 +386,9 @@ async fn merged_while(
     repo.project.allowed.set(vec!["filter.*".to_string()]);
     let dir = repo.project.repo.clone();
     let place = repo.place(WORK);
-    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    crate::git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .unwrap();
     let work = commit(&place.dir, "incoming.slow", "From the work.\n");
     let main = commit(&dir, "main.txt", "Only on main.\n");
     std::fs::write(dir.join(".git/info/attributes"), "*.slow filter=slow\n").unwrap();
@@ -1208,7 +1218,9 @@ async fn workable(work: store::WorkNumber) -> (Repo, Place, String, String) {
 /// The same, in this repository.
 async fn work_in(repo: &Repo, work: store::WorkNumber) -> (Place, String, String) {
     let place = repo.place(work);
-    crate::git::start(&repo.project, &place, "main", "main").await.unwrap();
+    crate::git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .unwrap();
     let from = run(&place.dir, &["rev-parse", "HEAD"]);
     let side = repo.data.join(format!("side-{}", work.0));
     run(

@@ -168,6 +168,8 @@ fn a_run_kept_resting_at_the_owners_word_at_the_old_limit_of_calls_makes_what_it
         r.halted.retain(|c| c.run != write);
     });
     w.work.halts.clear();
+    // Nor did an engine of that day judge the calls of a return.
+    w.work.first_asked.clear();
     w.work.back.remove(&(write, 1));
     w.work.back.insert((write, 1), engine::Back::Asked(asks.clone()).into());
     let limit = HaltId(w.work.name());

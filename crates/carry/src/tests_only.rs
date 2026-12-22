@@ -194,7 +194,7 @@ mod tests {
     /// A started work, its place.
     async fn started() -> (Repo, Place) {
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         (repo, started.place)
@@ -381,6 +381,7 @@ mod tests {
             seen: Vec::new(),
             protected: std::collections::BTreeMap::new(),
             expected: std::collections::BTreeMap::new(),
+            protected_reasons: Default::default(),
         }
     }
 

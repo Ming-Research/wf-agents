@@ -142,6 +142,17 @@ pub(crate) struct With {
 }
 
 impl With {
+    fn original_objects() -> Self {
+        Self {
+            settings: Vec::new(),
+            env: ["GIT_NO_REPLACE_OBJECTS", "GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"]
+                .into_iter()
+                .zip(["1", "1", "none"])
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            config: Vec::new(),
+        }
+    }
     /// What has git make a commit by the identity, as author and as committer: git's own four variables, which stand
     /// above every configuration and every `-c`, as every round's git is given them
     /// ([`crate::commit_lines::environment`]).
@@ -293,6 +304,15 @@ pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> 
     bytes_with(dir, &With::default(), args).await
 }
 
+pub(crate) async fn original_listing(dir: &Path, commit: &str) -> Result<Vec<u8>, String> {
+    bytes_with(
+        dir,
+        &With::original_objects(),
+        &["ls-tree", "-r", "-t", "-l", "-z", "--full-tree", commit],
+    )
+    .await
+}
+
 /// Reads with git in the directory as [`bytes`] does, with what is given beside its arguments.
 pub(crate) async fn bytes_with(dir: &Path, with: &With, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = crate::process::output(command(Git::Read, dir, with, args), LIMIT).await?;
@@ -319,8 +339,16 @@ pub(crate) async fn contents<S: AsRef<str>>(dir: &Path, names: &[S]) -> Result<V
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let out = cat_file(dir, names, "--batch").await?;
+    let out = cat_file(dir, &With::default(), names, "--batch").await?;
     batch(&out, names.len())
+}
+
+pub(crate) async fn original_objects(dir: &Path, ids: &[&str]) -> Result<Vec<Option<Found>>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = cat_file(dir, &With::original_objects(), ids, "--batch").await?;
+    found(&out, ids.len())
 }
 
 /// Whether the commit holds each of these paths, a file or a directory, in their order, as one run of
@@ -346,7 +374,7 @@ pub(crate) async fn objects<S: AsRef<str>>(dir: &Path, names: &[S]) -> Result<Ve
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let out = cat_file(dir, names, "--batch-check").await?;
+    let out = cat_file(dir, &With::default(), names, "--batch-check").await?;
     let text = String::from_utf8_lossy(&out);
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() != names.len() {
@@ -394,14 +422,14 @@ pub(crate) async fn two(dir: &Path, one: &str, other: &str) -> Result<(String, S
 
 /// What one run of `git cat-file` in `mode` gives for each of these lines, which it is given on its input one to a
 /// line; a line git would read as another is refused.
-async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
+async fn cat_file<S: AsRef<str>>(dir: &Path, with: &With, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
     if let Some(line) = lines.iter().map(AsRef::as_ref).find(|line| unreadable(line)) {
         return Err(unreadable_said(line));
     }
     let input: String = lines.iter().map(|line| format!("{}\n", line.as_ref())).collect();
     // The input is written while the output is read: git answers each line as it reads it, and would wait for its
     // output to be read while its input waits to be written. It is closed once written, so that git ends.
-    let reading = command(Git::Read, dir, &With::default(), &["cat-file", mode]);
+    let reading = command(Git::Read, dir, with, &["cat-file", mode]);
     let output = crate::process::output_given(reading, input.as_bytes(), LIMIT)
         .await
         .map_err(|unrun| match unrun {
@@ -516,7 +544,10 @@ pub(crate) async fn branch_made(project: &Project, place: &Place) -> Result<bool
 /// item continues; and its worktree, keeping both where they are made already, a worktree whose checkout was cut
 /// excepted, which is taken away and made again. `main` is the head of main, by which the commit of main the branch
 /// started from is worked out.
-pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Result<Started, String> {
+///
+/// `held` is what the caller holds of the repository. It is let go once the branch is made and git names the worktree,
+/// and the worktree's files are written after that ([`fill`]), so that works that start together write theirs at once.
+pub async fn start(project: &Project, place: &Place, at: &str, main: &str, held: impl Send) -> Result<Started, String> {
     configuration(project, place).await?;
     let repo = &project.repo;
     let branch = place.reference();
@@ -529,7 +560,8 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
     // The commit of main the branch started from, where the branch is made here at `at`: the newest commit `at` and
     // main have in common, which is asked before the branch is made.
     let mut made_from = None;
-    if place.dir.exists() {
+    let made = !place.dir.exists();
+    if !made {
         let on = git(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"]).await?;
         if on != branch {
             return Err(format!(
@@ -548,7 +580,7 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
         let dir = text(&place.dir);
         // `worktree add` checks a branch out by its short name; given the full reference it would detach HEAD.
         if kept {
-            worktree_add(repo, &[&dir, &place.branch]).await?;
+            name_worktree(repo, &[&dir, &place.branch]).await?;
         } else {
             // A branch with no history in common with main could never be merged into it. It is refused before the
             // branch is made: a branch made is taken as it is by the next start, which reads nothing of what the item
@@ -570,7 +602,7 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
                     }
                 }
             };
-            worktree_add(repo, &["-b", &place.branch, &dir, at]).await?;
+            name_worktree(repo, &["-b", &place.branch, &dir, at]).await?;
             made_from = Some(shared);
         }
     }
@@ -578,6 +610,10 @@ pub async fn start(project: &Project, place: &Place, at: &str, main: &str) -> Re
         Some(from) => from,
         None => git(Git::Read, repo, &["merge-base", main, &branch]).await?,
     };
+    drop(held);
+    if made {
+        fill(repo, &place.dir).await?;
+    }
     Ok(Started {
         place: place.clone(),
         from,
@@ -603,8 +639,8 @@ pub struct OnMain {
 /// a-work-that-follows-main-has-no-branch). A finished directory there already, as one a `place` that stopped before it
 /// said so leaves, is taken as it is, at the commit it holds, and no second is made; one whose checkout was cut is taken
 /// away and made again ([`clear_unfinished`]); one that is on a branch is no directory of a work that follows main, and
-/// is refused.
-pub async fn place_on_main(project: &Project, place: &Place, at: &str) -> Result<OnMain, String> {
+/// is refused. `held` is let go before the files are written, as [`start`] lets it go.
+pub async fn place_on_main(project: &Project, place: &Place, at: &str, held: impl Send) -> Result<OnMain, String> {
     configuration(project, place).await?;
     clear_unfinished(project, &place.dir).await?;
     if place.dir.exists() {
@@ -641,11 +677,25 @@ pub async fn place_on_main(project: &Project, place: &Place, at: &str) -> Result
     // A worktree whose directory was taken away is still named by the repository until it is pruned.
     git(Git::Change, &project.repo, &["worktree", "prune"]).await?;
     let dir = text(&place.dir);
-    worktree_add(&project.repo, &["--detach", &dir, at]).await?;
+    name_worktree(&project.repo, &["--detach", &dir, at]).await?;
+    drop(held);
+    fill(&project.repo, &place.dir).await?;
     Ok(OnMain {
         place: place.clone(),
         at: at.to_string(),
     })
+}
+
+/// Makes the checkout that stands in for the worktree of an ended work at its place, on no branch, at the head of the
+/// work's branch; the caller has seen that nothing is there. `held` is let go before the files are written, as [`start`]
+/// lets it go.
+pub(crate) async fn stand_in(project: &Project, place: &Place, held: impl Send) -> Result<(), String> {
+    // A worktree whose directory was taken away is named by the repository until it is pruned.
+    git(Git::Change, &project.repo, &["worktree", "prune"]).await?;
+    let dir = text(&place.dir);
+    name_worktree(&project.repo, &["--detach", &dir, &place.reference()]).await?;
+    drop(held);
+    fill(&project.repo, &place.dir).await
 }
 
 /// Puts the directory of a work that follows main, which is on no branch, at `commit`, a commit of main named by its
@@ -719,38 +769,85 @@ pub(crate) struct Listed {
 }
 
 /// The reason git locks a worktree for while `git worktree add` checks its files out, and takes the lock away when it
-/// has: a worktree locked so is one an add began and did not end. Git writes it in the language of the locale it runs
-/// in, so the engine runs every add in English ([`worktree_add`]).
+/// has: a worktree locked so is one whose files are not all written. Git writes it in the language of the locale it runs
+/// in, so the engine runs every add in English ([`worktree_add`]). A worktree the engine names with no files is locked
+/// for the same reason until it has written them ([`name_worktree`], [`fill`]).
 const INITIALIZING: &str = "initializing";
 
 impl Listed {
-    /// Whether an add began this worktree and did not end.
+    /// Whether the files of this worktree are not all written: an add, or the writing after it, did not end.
     fn unfinished(&self) -> bool {
         self.locked.as_deref() == Some(INITIALIZING)
     }
 }
 
-/// The worktrees git names in the repository, one for each, as `git worktree list --porcelain -z` gives them: its
-/// records end each field with a NUL, so that a path holding a line break is read whole.
+/// The linked worktrees git names in the repository, one for each, read from the records git keeps of them in the
+/// repository's `worktrees` directory (gitrepository-layout): `gitdir` names the worktree's `.git`, and `locked`, where
+/// it is there, holds the reason. `git worktree list` is not run: it looks whether a lock file is there and then reads
+/// it, and exits where another process, as the unlock that ends the writing of another worktree's files, takes the file
+/// away in between. Here a lock file gone as it is read is no lock. An entry with no `gitdir`, as one that is being
+/// added or taken away, is left out, as git leaves it out. The main worktree is not among them.
 pub(crate) async fn listed(repo: &Path) -> Result<Vec<Listed>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     use std::os::unix::ffi::OsStrExt;
-    let said = bytes(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    let mut found: Vec<Listed> = Vec::new();
-    for field in said.split(|byte| *byte == 0) {
-        if let Some(path) = field.strip_prefix(b"worktree ") {
-            found.push(Listed {
-                path: PathBuf::from(std::ffi::OsStr::from_bytes(path)),
-                locked: None,
-            });
-        } else if let Some(last) = found.last_mut() {
-            if field == b"locked" {
-                last.locked = Some(String::new());
-            } else if let Some(reason) = field.strip_prefix(b"locked ") {
-                last.locked = Some(String::from_utf8_lossy(reason).into_owned());
-            }
+    let said = bytes(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
+    // default: a path given with no line break after it is the whole of what git said.
+    let said = said.strip_suffix(b"\n").unwrap_or(&said);
+    let common = Path::new(std::ffi::OsStr::from_bytes(said));
+    let records = common.join("worktrees");
+    let unread = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let entries = match std::fs::read_dir(&records) {
+        Ok(entries) => entries,
+        // Git takes the directory away with the last worktree it records.
+        Err(e) if e.kind() == NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(unread(&records, e)),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let admin = entry.map_err(|e| unread(&records, e))?.path();
+        let gitdir = admin.join("gitdir");
+        let named = match std::fs::read(&gitdir) {
+            Ok(named) => named,
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
+            Err(e) => return Err(unread(&gitdir, e)),
+        };
+        let named = named.trim_ascii_end();
+        if named.is_empty() {
+            continue;
         }
+        // default: git takes the `/.git` off where the path ends with it, and reads any other path as it is.
+        let named = named.strip_suffix(b"/.git").unwrap_or(named);
+        let lock = admin.join("locked");
+        let locked = match std::fs::read(&lock) {
+            Ok(reason) => Some(String::from_utf8_lossy(reason.trim_ascii()).into_owned()),
+            Err(e) if e.kind() == NotFound => None,
+            Err(e) => return Err(unread(&lock, e)),
+        };
+        found.push(Listed {
+            path: joined(&admin, Path::new(std::ffi::OsStr::from_bytes(named))),
+            locked,
+        });
     }
     Ok(found)
+}
+
+/// The path `named` says from the directory `from`: itself where it is absolute, and else, as git writes it where its
+/// worktrees are linked by relative paths, `from` with it, each `..` taking away the part before it.
+fn joined(from: &Path, named: &Path) -> PathBuf {
+    if named.is_absolute() {
+        return named.to_path_buf();
+    }
+    let mut path = from.to_path_buf();
+    for part in named.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                path.pop();
+            }
+            std::path::Component::CurDir => {}
+            part => path.push(part),
+        }
+    }
+    path
 }
 
 /// The directories git names as worktrees of the repository, one for each ([`listed`]).
@@ -774,10 +871,11 @@ fn resolved(dir: &Path) -> PathBuf {
     }
 }
 
-/// Whether the repository names a worktree at this directory that a `git worktree add` began and did not end, as one
-/// the engine stopped, or that it was cut off in, leaves: the directory holds part of the files and an empty index, or
-/// is gone, and git refuses to add a worktree there again. Read from git's own listing, which sees both. A link at the
-/// directory is no worktree of the engine's, as [`take_away`] holds, and is not looked through.
+/// Whether the repository names a worktree at this directory whose files are not all written: one a `git worktree add`,
+/// or the engine's writing after it, began and did not end, as one the engine stopped, or that it was cut off in,
+/// leaves: the directory holds part of the files and an empty index, or is gone, and git refuses to add a worktree there
+/// again. Read from git's own records ([`listed`]), which see both. A link at the directory is no worktree of the engine's, as
+/// [`take_away`] holds, and is not looked through.
 pub(crate) async fn unfinished(repo: &Path, dir: &Path) -> Result<bool, String> {
     if a_link(dir) {
         return Ok(false);
@@ -786,9 +884,9 @@ pub(crate) async fn unfinished(repo: &Path, dir: &Path) -> Result<bool, String> 
     Ok((listed(repo).await?.iter()).any(|worktree| worktree.unfinished() && resolved(&worktree.path) == wanted))
 }
 
-/// Takes away the worktree at `dir` where an add began it and did not end ([`unfinished`]), the directory and the
+/// Takes away the worktree at `dir` whose files are not all written ([`unfinished`]), the directory and the
 /// registration; any other, a finished one with changes in it included, is left as it is. One start of git to look, and
-/// one to take away. What it takes away held no work: no agent works in a worktree before its add has ended.
+/// one to take away. What it takes away held no work: no agent works in a worktree before its files are written.
 pub(crate) async fn clear_unfinished(project: &Project, dir: &Path) -> Result<(), String> {
     if unfinished(&project.repo, dir).await? {
         // Git refuses to take away a worktree locked while it is added unless it is told twice, which it is where the
@@ -812,6 +910,25 @@ pub(crate) async fn worktree_add(repo: &Path, args: &[&str]) -> Result<String, S
     git_with(Git::Change, repo, &added_in_english(), &all).await
 }
 
+/// Has git name a worktree as `git worktree add` does with these arguments, with none of its files, locked as one whose
+/// files are not all written: what an add does that needs the repository to itself. [`fill`] writes the files.
+async fn name_worktree(repo: &Path, args: &[&str]) -> Result<(), String> {
+    let mut all = vec!["--no-checkout", "--lock", "--reason", INITIALIZING];
+    all.extend_from_slice(args);
+    worktree_add(repo, &all).await?;
+    Ok(())
+}
+
+/// Writes the files of a worktree [`name_worktree`] named, as `git worktree add` writes them, and takes its lock away.
+/// It writes only the worktree's own files and index and its own branch, so it needs no hold of the repository. One cut
+/// off or failed stays locked, and the next look takes it away ([`clear_unfinished`]).
+async fn fill(repo: &Path, dir: &Path) -> Result<(), String> {
+    let args = ["reset", "--hard", "--quiet", "--no-recurse-submodules"];
+    git(Git::Change, dir, &args).await?;
+    git(Git::Change, repo, &["worktree", "unlock", &text(dir)]).await?;
+    Ok(())
+}
+
 /// What an add is given beside its arguments: the messages' language fixed, which the environment kept for git leaves
 /// to the locale ([`crate::programs::kept`]).
 fn added_in_english() -> With {
@@ -824,8 +941,8 @@ fn added_in_english() -> With {
 /// Takes away the worktree of the repository that is at this directory, as [`remove`] does, and prunes nothing but
 /// the name of one whose directories a command left unwritable, which it takes away itself. A directory that is the
 /// scratch of an unchecked local merge ([`local_merge::owned_scratch`]) is taken away as that is, with the checks it
-/// makes first. A worktree whose add did not end ([`unfinished`]) is locked, and is taken away as git asks it of a
-/// locked one, by the same listing.
+/// makes first. A worktree whose files are not all written ([`unfinished`]) is locked, and is taken away as git asks it
+/// of a locked one, by the same listing.
 async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
     let repo = &project.repo;
     if local_merge::owned_scratch(project, place_dir) {
@@ -835,7 +952,8 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
         let dir = tokio::fs::canonicalize(place_dir)
             .await
             .map_err(|e| format!("{}: {e}", place_dir.display()))?;
-        // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
+        // Asked of git's records rather than read from what git answers, which is in the language of the machine's
+        // locale.
         let (mut ours, mut cut) = (false, false);
         for named in listed(repo).await? {
             let here = match tokio::fs::canonicalize(&named.path).await {
@@ -1008,6 +1126,18 @@ pub fn worktree(place: &Place) -> Result<PathBuf, String> {
 /// A name with characters outside ASCII is listed as written, not as git's escape of its bytes.
 pub(crate) async fn uncommitted(dir: &Path) -> Result<String, String> {
     uncommitted_with(dir, &verbatim()).await
+}
+
+/// What a round left in the worktree: what [`uncommitted`] lists, and the files git neither tracks nor ignores,
+/// whatever the repository's own settings say of showing them.
+pub(crate) async fn left_in(dir: &Path) -> Result<String, String> {
+    git_with(
+        Git::Read,
+        dir,
+        &verbatim(),
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )
+    .await
 }
 
 /// What the worktree holds that is not committed, as [`uncommitted`] lists it, with what is given beside git's

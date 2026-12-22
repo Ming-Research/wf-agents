@@ -36,7 +36,7 @@ fn turn(work: WorkNumber, call: u64) -> TurnTaken {
 }
 
 /// The calls of the work the tool was asked by, in the order given.
-fn calls_of(trial: &Trial, work: WorkNumber, tool: &str) -> Vec<Called> {
+pub(crate) fn calls_of(trial: &Trial, work: WorkNumber, tool: &str) -> Vec<Called> {
     let called = trial.forks.called.lock().expect("the calls given").clone();
     (called.into_iter())
         .filter(|call| call.work == work && call.tool == tool)

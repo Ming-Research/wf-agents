@@ -72,6 +72,7 @@ pub mod outside;
 mod process;
 pub mod projects;
 mod protected;
+mod reasons;
 pub mod refresh;
 pub mod system;
 mod tests_only;
@@ -341,8 +342,18 @@ fn main_of<H: Host>(host: &Arc<H>) -> MainOf {
     Arc::new(move || host.kept_main())
 }
 
+/// What [`on`] gives: the rounds, the tools, the watches, what says main's head, and the lock of the repository.
+type On = (
+    Arc<dyn Rounds>,
+    Arc<dyn ToolsTrait>,
+    Watches,
+    MainOf,
+    Arc<tokio::sync::Mutex<()>>,
+);
+
 /// The acts, with their words and what their check holds to the owner's yes, the tools and the watch of main, on one
-/// host they share, and what says the reference that holds main's head as the host last gave it.
+/// host they share, what says the reference that holds main's head as the host last gave it, and the lock of the
+/// project's repository the acts hold.
 fn on<H: Host>(
     host: H,
     project: &Project,
@@ -351,9 +362,10 @@ fn on<H: Host>(
     given: (Words, Arc<Swap<acts::Protecting>>, Option<Arc<dyn service::Network>>),
     with: (Querying, tools::Said, Arc<Swap<tools::Locking>>),
     clock: Arc<dyn service::Clock>,
-) -> (Arc<dyn Rounds>, Arc<dyn ToolsTrait>, Watches, MainOf) {
+) -> On {
     let (acts, tools, watch, main) = parts(host, project, data, tag, given, with, clock);
-    (Arc::new(acts), Arc::new(tools), watch, main)
+    let repository = acts.repository();
+    (Arc::new(acts), Arc::new(tools), watch, main, repository)
 }
 
 /// What [`on`] makes, as the types they are: the tools are given the lock of the project's repository that the acts
@@ -640,11 +652,11 @@ mod tests {
         let lock = crate::tools::Locking::of(&declaration, &beside, &settings);
         assert_eq!(lock.named, ["WF_LOCK_TEST_KEPT"]);
         let repo = Repo::new("true");
-        crate::git::start(&repo.project, &repo.place(work), "main", "main")
+        crate::git::start(&repo.project, &repo.place(work), "main", "main", ())
             .await
             .unwrap();
         let protecting = service::Swap::new(crate::acts::Protecting::default());
-        let (_, answering, _, _) = super::on(
+        let (_, answering, _, _, _) = super::on(
             Fake::new("main"),
             &repo.project,
             &repo.data,

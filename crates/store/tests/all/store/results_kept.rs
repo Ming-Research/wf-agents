@@ -4,6 +4,7 @@
 //! its new answer was taken; and a call whose result brought in what the records hold nowhere else keeps it, whatever
 //! its tool, so that what is to be done for the work as the store keeps it gives the round given that result.
 
+use super::opening::all_migrations;
 use super::*;
 
 /// The tools whose results the stores of these tests do not keep, as the repository's files name them.
@@ -172,4 +173,135 @@ fn what_is_to_be_done_as_the_store_keeps_a_work_reads_whether_it_holds_each_resu
         let made_again = (to_do.iter()).any(|e| matches!(e, Effect::Halt { halt, .. } if *halt == call));
         assert_eq!(made_again, !brought, "brought: {brought}, {to_do:?}");
     }
+}
+
+// The calls of a tool are kept with their tools' names, a name no tool has left out, and the call that first asked each
+// one's request, and an answer to a query with whether it failed and what it named, a call made again adding its own:
+// all read back as the engine holds them. Fails where a row is lost or written otherwise, or where words that are no
+// tool's name are kept as one.
+#[test]
+fn the_calls_of_tools_and_what_came_of_each_query_are_kept_and_read_back() {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    let effects = d.end(Came::asks(vec![tool("query"), tool("query"), tool("/home/somebody")]));
+    let calls: Vec<HaltId> = (effects.iter())
+        .filter_map(|e| match e {
+            Effect::Halt { halt, .. } => Some(*halt),
+            _ => None,
+        })
+        .collect();
+    let outcome = |failed| work::QueryOutcome {
+        failed,
+        reads: r#"{"items":["number"]}"#.to_string(),
+    };
+    d.take(Event::Queried {
+        halt: calls[0],
+        result: "rows".to_string(),
+        outcome: outcome(true),
+    });
+    for call in &calls[1..] {
+        let result = "rows".to_string();
+        d.take(Event::Done { halt: *call, result });
+    }
+    let db = Db::new();
+    let mut store = db.open().not_keeping_results_of(reads());
+    let work = first_work(&mut store);
+    store.save(work, &d.work).expect("the work is saved");
+    let mut again = Driver {
+        work: db.open().load(work).expect("the work loads"),
+        clock: d.clock,
+        ..Driver::new()
+    };
+    assert_eq!(again.work.first_asked, d.work.first_asked);
+    assert_eq!(again.work.query_outcomes, d.work.query_outcomes);
+    // The call is made again after the work was read from the store, and its new answer is kept beside the first.
+    again.take(Event::Queried {
+        halt: calls[0],
+        result: "rows".to_string(),
+        outcome: outcome(false),
+    });
+    store.save(work, &again.work).expect("the work is saved");
+    let loaded = db.open().load(work).expect("the work loads");
+    assert_eq!(
+        loaded
+            .query_outcomes
+            .iter()
+            .map(|q| q.outcome.failed)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+    assert_eq!(loaded.query_outcomes[1].at, loaded.made_again[0].at);
+    let file = Connection::open(&db.path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT halt, tool, first_asked FROM tool_calls ORDER BY halt")
+        .expect("the calls are queried");
+    let rows: Vec<(u64, Option<String>, Option<u64>)> = query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("the calls are read")
+        .collect::<Result<_, _>>()
+        .expect("the calls are read");
+    assert_eq!(
+        rows,
+        [
+            (calls[0].0, Some("query".to_string()), Some(calls[0].0)),
+            (calls[1].0, Some("query".to_string()), Some(calls[0].0)),
+            (calls[2].0, None, Some(calls[2].0)),
+        ]
+    );
+}
+
+// Reference: the migration's own words (db/migrations/202612221500-keep-the-calls-of-tools-and-what-came-of-each-query.sql):
+// a file made before it is opened with the tool of each call read from its halt, the calls its new requests were kept of
+// as first asking themselves, the others not judged, and no outcome. Fails where a call is left out, a name that is no
+// tool's is kept, or a call not judged is kept as new.
+#[test]
+fn a_file_before_the_calls_were_kept_is_migrated_with_their_tools_and_its_new_requests() {
+    let mut d = Driver::new();
+    d.wrote("request", Outsider::Person, None);
+    let effects = d.end(Came::asks(vec![tool("query"), tool("query"), tool("/home/somebody")]));
+    let calls: Vec<HaltId> = (effects.iter())
+        .filter_map(|e| match e {
+            Effect::Halt { halt, .. } => Some(*halt),
+            _ => None,
+        })
+        .collect();
+    let at = d.work.tick();
+    d.work.records.push_call_progress(decide::records::CallProgress {
+        at,
+        evidence: decide::records::CallEvidence::NewRequests {
+            run: d.work.records.halted[0].run,
+            halts: vec![calls[0]],
+        },
+    });
+    let db = Db::new();
+    let mut store = db.open();
+    let work = first_work(&mut store);
+    store.save(work, &d.work).expect("the work is saved");
+    drop(store);
+    let name = (all_migrations().into_iter())
+        .find(|name| name.starts_with("202612221500"))
+        .expect("the migration is there");
+    Connection::open(&db.path)
+        .expect("the database opens")
+        .execute_batch(&format!(
+            "DROP TABLE tool_calls; DROP TABLE query_outcomes; DELETE FROM migrations WHERE name = '{name}'"
+        ))
+        .expect("the file is as it was before");
+    let loaded = db.open().load(work).expect("the work loads");
+    assert_eq!(
+        loaded.first_asked.in_order().collect::<Vec<_>>(),
+        [(&calls[0], &calls[0])]
+    );
+    assert!(loaded.query_outcomes.is_empty());
+    let file = Connection::open(&db.path).expect("the database opens");
+    let mut query = file
+        .prepare("SELECT tool FROM tool_calls ORDER BY halt")
+        .expect("the calls are queried");
+    let tools: Vec<Option<String>> = query
+        .query_map([], |row| row.get(0))
+        .expect("the calls are read")
+        .collect::<Result<_, _>>()
+        .expect("the calls are read");
+    let query_tool = Some("query".to_string());
+    assert_eq!(tools, [query_tool.clone(), query_tool, None]);
 }

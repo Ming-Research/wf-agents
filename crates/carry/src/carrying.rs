@@ -671,6 +671,7 @@ fn build(
         completion_hold: beside.asks.completion_hold.clone(),
         tree: declaration.tree.clone(),
         judging: None,
+        expected: declaration.expected().to_vec(),
     });
     let lock = Swap::new(tools::Locking::of(&declaration, &beside, settings));
     let clock = fixed.clock.clone();
@@ -678,90 +679,93 @@ fn build(
     let query = fixed.query.clone();
     let data = &fixed.data;
     let project_cell = Swap::new(project.clone());
-    let (rounds, answers, watch, main, nightly, host_cells, swapped, live_host, activate) = match &project.github {
-        None => {
-            let check = (declaration.local.as_ref())
-                .map(|local| local.check.clone())
-                .ok_or_else(|| format!("projects.{name}: {} has no [local] check", flow::agents::DECLARATION))?;
-            let check = Swap::new(check);
-            let env = Swap::new(settings.agents.env.clone());
-            let host = host::Local::new(project.clone(), check.get().to_string())
-                .checking(check.clone())
-                .giving(env.clone())
-                .saying(tool.as_ref());
-            let (rounds, answers, watch, main) = crate::on(
-                host,
-                &project,
-                data,
-                &fixed.tag,
-                (words.clone(), protecting.clone(), None),
-                (query, said, lock.clone()),
-                clock.clone(),
-            );
-            let swapped: Box<dyn Fn() + Send + Sync> = Box::new(|| {});
-            let activate: Box<dyn FnOnce() + Send> = Box::new(|| {});
-            (
-                rounds,
-                answers,
-                watch,
-                main,
-                None,
-                refresh::HostCells::Local(check),
-                swapped,
-                LiveHost::Local(env),
-                activate,
-            )
-        }
-        Some(github) => {
-            let gh_dir = data.join("gh");
-            let ids = (fixed.installation, fixed.machines.clone());
-            let app = crate::shared_app(github_app, settings.github_app.as_ref(), &clock)
-                .map_err(|why| format!("projects.{name}: {why}"))?;
-            let at = (&project, &declaration, &beside);
-            let host = crate::github_host(name, (github, app), at, &words.check, (data, &gh_dir), ids)?;
-            // The reading the host goes on with, which a refusal that comes of the declaration says.
-            let given = host.given_cell();
-            let mut first = (*given.get()).clone();
-            first.read = Some(host::github::Read {
-                commit: text.commit.clone(),
-                at: (clock.now())
-                    .map(|time| engine_log::utc(time.0))
-                    // default: a clock that cannot tell the time at the start says so in the reading's words.
-                    .unwrap_or_else(|why| format!("a time the clock could not tell ({why})")),
-                behind: None,
-            });
-            given.set(first);
-            let host = Arc::new(host);
-            // The machines a new declaration names are told of this project as it is read.
-            let swapped = GitHub::resharing(&host);
-            let look = (host_look
-                .get_or_insert_with(|| Arc::new(crate::failure::LookAt(host::github::LOOK.to_string()))))
-            .clone();
-            let nightly = GitHub::nightly(&host, name, clock.clone(), host::github::NIGHTLY_EVERY);
-            let (rounds, answers, watch, main) = crate::on(
-                host.clone(),
-                &project,
-                data,
-                &fixed.tag,
-                (words.clone(), protecting.clone(), Some(look)),
-                (query, said, lock.clone()),
-                clock.clone(),
-            );
-            let shared = host.clone();
-            let activate: Box<dyn FnOnce() + Send> = Box::new(move || GitHub::share_machines(&shared));
-            (
-                rounds,
-                answers,
-                watch,
-                main,
-                Some(nightly),
-                refresh::HostCells::GitHub(given),
-                swapped,
-                LiveHost::GitHub(host),
-                activate,
-            )
-        }
-    };
+    let (rounds, answers, watch, main, repository, nightly, host_cells, swapped, live_host, activate) =
+        match &project.github {
+            None => {
+                let check = (declaration.local.as_ref())
+                    .map(|local| local.check.clone())
+                    .ok_or_else(|| format!("projects.{name}: {} has no [local] check", flow::agents::DECLARATION))?;
+                let check = Swap::new(check);
+                let env = Swap::new(settings.agents.env.clone());
+                let host = host::Local::new(project.clone(), check.get().to_string())
+                    .checking(check.clone())
+                    .giving(env.clone())
+                    .saying(tool.as_ref());
+                let (rounds, answers, watch, main, repository) = crate::on(
+                    host,
+                    &project,
+                    data,
+                    &fixed.tag,
+                    (words.clone(), protecting.clone(), None),
+                    (query, said, lock.clone()),
+                    clock.clone(),
+                );
+                let swapped: Box<dyn Fn() + Send + Sync> = Box::new(|| {});
+                let activate: Box<dyn FnOnce() + Send> = Box::new(|| {});
+                (
+                    rounds,
+                    answers,
+                    watch,
+                    main,
+                    repository,
+                    None,
+                    refresh::HostCells::Local(check),
+                    swapped,
+                    LiveHost::Local(env),
+                    activate,
+                )
+            }
+            Some(github) => {
+                let gh_dir = data.join("gh");
+                let ids = (fixed.installation, fixed.machines.clone());
+                let app = crate::shared_app(github_app, settings.github_app.as_ref(), &clock)
+                    .map_err(|why| format!("projects.{name}: {why}"))?;
+                let at = (&project, &declaration, &beside);
+                let host = crate::github_host(name, (github, app), at, &words.check, (data, &gh_dir), ids)?;
+                // The reading the host goes on with, which a refusal that comes of the declaration says.
+                let given = host.given_cell();
+                let mut first = (*given.get()).clone();
+                first.read = Some(host::github::Read {
+                    commit: text.commit.clone(),
+                    at: (clock.now())
+                        .map(|time| engine_log::utc(time.0))
+                        // default: a clock that cannot tell the time at the start says so in the reading's words.
+                        .unwrap_or_else(|why| format!("a time the clock could not tell ({why})")),
+                    behind: None,
+                });
+                given.set(first);
+                let host = Arc::new(host);
+                // The machines a new declaration names are told of this project as it is read.
+                let swapped = GitHub::resharing(&host);
+                let look = (host_look
+                    .get_or_insert_with(|| Arc::new(crate::failure::LookAt(host::github::LOOK.to_string()))))
+                .clone();
+                let nightly = GitHub::nightly(&host, name, clock.clone(), host::github::NIGHTLY_EVERY);
+                let (rounds, answers, watch, main, repository) = crate::on(
+                    host.clone(),
+                    &project,
+                    data,
+                    &fixed.tag,
+                    (words.clone(), protecting.clone(), Some(look)),
+                    (query, said, lock.clone()),
+                    clock.clone(),
+                );
+                let shared = host.clone();
+                let activate: Box<dyn FnOnce() + Send> = Box::new(move || GitHub::share_machines(&shared));
+                (
+                    rounds,
+                    answers,
+                    watch,
+                    main,
+                    repository,
+                    Some(nightly),
+                    refresh::HostCells::GitHub(given),
+                    swapped,
+                    LiveHost::GitHub(host),
+                    activate,
+                )
+            }
+        };
     let cells = refresh::Cells {
         of: of_cell.clone(),
         project: project_cell.clone(),
@@ -783,7 +787,7 @@ fn build(
         name: name.to_string(),
         rounds,
         answers,
-        of: Of::following(project_cell, beside, of_cell, main),
+        of: Of::following(project_cell, beside, of_cell, main, repository),
         watch: ProjectWatch {
             project: name.to_string(),
             main: project.main.clone(),

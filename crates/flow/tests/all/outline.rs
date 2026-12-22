@@ -28,6 +28,7 @@ fn engineer() -> Compiled {
             "head",
             "test_times",
             "expected_files",
+            "protected_reasons",
             "lot",
             "fork_runs",
             "test_runs",
@@ -140,7 +141,12 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     assert_eq!(t2.given.len(), spec.given.len());
     assert_eq!(
         t2.watches.iter().map(|w| w.name.as_str()).collect::<Vec<_>>(),
-        ["change", "test_review", "code_reviewer_agent_messages"]
+        [
+            "change",
+            "test_review",
+            "code_reviewer_agent_messages",
+            "expected_files"
+        ]
     );
     assert_eq!(
         t2.reads.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
@@ -152,7 +158,6 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
             "test_times",
             "test_runs",
             "fork_runs",
-            "expected_files",
             "needs_testing"
         ]
     );
@@ -168,13 +173,14 @@ fn the_engineer_s_outline_holds_each_cell_in_order_with_what_reading_a_work_on_i
     // them as a call ends runs none.
     let reads_runs = |id: &str| cell(id).reads.iter().any(|r| r.name == "test_runs");
     assert!(reads_runs("T2"));
-    // The changed files of the project's expected values are read by the test review alone, and watched by no cell: what
-    // the engine writes of them as a round ends runs none.
-    let reads_expected = |id: &str| cell(id).reads.iter().any(|r| r.name == "expected_files");
-    assert!(reads_expected("T2") && !reads_expected("T1") && !reads_expected("T3"));
+    // The changed files of the project's expected values run the test review alone, and no cell reads them without
+    // watching them.
+    let watches = |id: &str, block: &str| cell(id).watches.iter().any(|w| w.name == block);
+    assert!(watches("T2", "expected_files") && !watches("T1", "expected_files") && !watches("T3", "expected_files"));
+    assert!(watches("T1", "protected_reasons") && !watches("T2", "protected_reasons"));
     assert!(
-        (outline.cells.iter()).all(|c| c.watches.iter().all(|w| w.name != "expected_files")),
-        "no cell watches the changed expected files"
+        (outline.cells.iter()).all(|c| c.reads.iter().all(|r| r.name != "expected_files")),
+        "no cell reads the changed expected files without watching them"
     );
     // A version for each call, of which the latest five are given, so that a work of many calls does not give the
     // review more than an agent's program takes; the earlier ones are read by `version` or `query`. Fails where a datum

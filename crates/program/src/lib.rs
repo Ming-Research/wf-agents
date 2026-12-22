@@ -239,6 +239,24 @@ pub struct Start {
     pub messages: usize,
 }
 
+/// Information an isolated fork's program reports separately from its ordinary usage stream.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ForkExchange {
+    Ready,
+    Unsafe(ForkIsolation),
+    Receipt(String),
+    ModelCall,
+    Return(Option<String>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkIsolation {
+    Version,
+    Tools,
+    Connectors,
+    Protocol,
+}
+
 /// The tokens of one call to the model, as its program reports them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tokens {
@@ -547,6 +565,29 @@ pub trait Program: Send + Sync {
     /// `question`. A program that takes one message sends `question` alone.
     /// The program's own return is the fork's answer, and every other tool is refused.
     fn fork(&self, round: &RoundStart, begins: Option<&str>, first: &str, question: &str) -> Start;
+
+    /// Start a fork at a proved message and accept later messages over its input stream. Unsupported by default.
+    fn isolated_fork(&self, _round: &RoundStart, _message: &str, _opening: &str) -> Option<Start> {
+        None
+    }
+
+    /// Variables required to disable implicit access in the isolated fork.
+    fn isolated_environment(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn fork_message(&self, _text: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn fork_exchange(&self, _line: &[u8]) -> Option<ForkExchange> {
+        None
+    }
+
+    /// The message boundary for isolated reading, where the whole stream proves it.
+    fn last_isolated_message(&self, _stream: &[u8]) -> Result<Option<String>, String> {
+        Err("The program cannot prove the isolated fork's message boundary.".into())
+    }
     /// A keep-warm ping of the session of `round`, gone on in in place with every tool but the return refused, so that
     /// it changes nothing in the worktree, its message `round.message`.
     fn ping(&self, round: &RoundStart) -> Start;

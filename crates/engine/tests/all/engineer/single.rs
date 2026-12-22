@@ -134,6 +134,17 @@ impl W {
         blocks: &[(&str, Option<&str>)],
         read: &[(&str, &str)],
     ) -> Vec<Effect> {
+        self.commits_and_asks(cell, blocks, read, Vec::new())
+    }
+
+    /// As [`W::commits`], the return also asking the owner these questions.
+    pub(super) fn commits_and_asks(
+        &mut self,
+        cell: &str,
+        blocks: &[(&str, Option<&str>)],
+        read: &[(&str, &str)],
+        questions: Vec<Question>,
+    ) -> Vec<Effect> {
         let (run, under_way) = self.round();
         assert_eq!(under_way, cell, "the round under way is another cell's");
         let names = self.told(run, cell);
@@ -147,6 +158,7 @@ impl W {
                 value: None,
             })
             .collect();
+        came.said.questions = questions;
         let effects = self.on(Event::Returned {
             run,
             came,

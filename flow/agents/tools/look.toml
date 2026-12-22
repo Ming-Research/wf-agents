@@ -86,7 +86,8 @@ line_chars = 160
 
 # What the result says, each text filled where it is said. `{item}` and `{items}` are filled with numbers written as
 # items' are (#721), `{work}` with one written as a work's (W12); `{at}`, `{since}` and `{until}` with a moment as
-# `moment` says it, but in `moment` and `worked_out`, where `{at}` is the time alone, `{ago}` how long ago it was;
+# `moment` says it, but in `moment`, `moment_ahead` and `worked_out`, where `{at}` is the time alone, `{ago}` how long
+# ago it was, and `{ahead}`, of a time still to come, how long until it;
 # `{named}` with an item as `named` says it, and `{by}` with who did a thing, as `owner`, `session`, `architect` or
 # `engine` says it. A cause or a reason someone wrote, `{why}`, stands after a colon.
 #
@@ -140,6 +141,7 @@ left = "(Lines left out past the view's bound: {count}.)"
 cut = "(Cut here, {left} more bytes: ask `{ask}`.)"
 past_end = "Nothing is left from byte {from}: it is {size} bytes."
 moment = "{at} ({ago} ago)"
+moment_ahead = "{at} (in {ahead})"
 unknown = "not known"
 # Who can give what a work waits for, where the flow names no one.
 makers_none = "someone the flow does not name"

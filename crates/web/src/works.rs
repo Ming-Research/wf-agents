@@ -1561,11 +1561,12 @@ pub struct QuestionPage {
     pub waits: bool,
     /// The latest version withdraws it, for this reason; none while it stands.
     pub withdrawn: Option<String>,
-    /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, none.
+    /// What it asks, its options and the one it recommends, counted from one; of a question withdrawn, what it last
+    /// asked, none where no version that asked is kept.
     pub ask: Option<String>,
     pub options: Vec<WayPage>,
     pub recommends: Option<u64>,
-    /// The owner's answer to the latest version.
+    /// The owner's answer to the version `ask` is of: the latest, or of a question withdrawn the last that asked.
     pub answer: Option<AnswerPage>,
     /// The architect's remark on it, the latest, on whichever of its versions; none while it has none.
     pub remark: Option<RemarkPage>,
@@ -1651,30 +1652,50 @@ impl QuestionPage {
         let skipped = decide::skipped(&kept.flow.flow, &work.records);
         (decide::questions::questions(&work.records).into_iter())
             .map(|(name, q)| {
-                let (ask, options, recommends, withdrawn) = match work.question(q.latest) {
-                    Some(work::Question::Asked {
-                        ask,
-                        options,
-                        recommends,
-                        ..
-                    }) => {
+                // A question the work names and does not keep is no question with nothing to ask: the work's page
+                // cannot be worked out.
+                let kept_of = |version: &decide::Questioned| {
+                    work.question(version).ok_or_else(|| {
+                        Broken(format!(
+                            "the work keeps no question {name} at place {}, which its records name",
+                            version.at.0
+                        ))
+                    })
+                };
+                let latest = kept_of(q.latest)?;
+                let why = match latest {
+                    work::Question::Withdrawn { why, .. } => Some(why.clone()),
+                    work::Question::Asked { .. } => None,
+                };
+                let withdrawn = why.or_else(|| q.latest.withdrawn.then(String::new));
+                // What a withdrawn question shows is what it last asked, with the answer to that asking: an answer to a
+                // version before it answered something else.
+                let (asked, answer) = match withdrawn {
+                    None => (Some((q.latest, latest)), q.answer),
+                    Some(_) => match decide::questions::last_asked(&work.records, name) {
+                        Some((version, answer)) => (Some((version, kept_of(version)?)), answer),
+                        None => (None, None),
+                    },
+                };
+                let (ask, options, recommends) = match asked {
+                    Some((
+                        _,
+                        work::Question::Asked {
+                            ask,
+                            options,
+                            recommends,
+                            ..
+                        },
+                    )) => {
                         let options = (options.iter())
                             .map(|o| WayPage {
                                 does: o.does.clone(),
                                 follows: o.follows.clone(),
                             })
                             .collect();
-                        (Some(ask.clone()), options, *recommends, None)
+                        (Some(ask.clone()), options, *recommends)
                     }
-                    Some(work::Question::Withdrawn { why, .. }) => (None, Vec::new(), None, Some(why.clone())),
-                    // A question the work names and does not keep is no question with nothing to ask: the work's page
-                    // cannot be worked out.
-                    None => {
-                        return Err(Broken(format!(
-                            "the work keeps no question {name} at place {}, which its records name",
-                            q.latest.at.0
-                        )));
-                    }
+                    Some((_, work::Question::Withdrawn { .. })) | None => (None, Vec::new(), None),
                 };
                 // Why its cell does not run says why a question that stands holds nothing: one answered or withdrawn
                 // holds nothing and has nothing to be answered, so it says none.
@@ -1714,11 +1735,11 @@ impl QuestionPage {
                     version: kept.question_version(&q.latest.cell, q.latest.at),
                     engine: q.latest.engine,
                     waits: q.latest.waits,
-                    withdrawn: withdrawn.or_else(|| q.latest.withdrawn.then(String::new)),
+                    withdrawn,
                     ask,
                     options,
                     recommends,
-                    answer: q.answer.map(|a| AnswerPage {
+                    answer: answer.map(|a| AnswerPage {
                         option: a.option,
                         at: a.at.0,
                         time: work.time_of(a.at).map(|time| time.0),
@@ -7586,6 +7607,7 @@ pub(crate) mod tests {
             failed: None,
         });
         work.forked.push(work::Forked {
+            reading: None,
             at: Seq(at.0 + 1),
             run,
             round: 1,
@@ -8586,6 +8608,7 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 protected: BTreeMap::new(),
                 expected: BTreeMap::new(),
+                protected_reasons: Default::default(),
             }
             .into(),
         );
@@ -8671,6 +8694,128 @@ pub(crate) mod tests {
         // The owner turns the design on: its cell applies, and its question says nothing of why it does not run.
         work.records.push_written(wrote("deep", Some("yes"), 13));
         assert_eq!(said(&work)["how"], None);
+    }
+
+    /// The work keeps what the return of the first round of the run said of a question.
+    fn keeps_said(work: &mut Work, run: u64, question: work::Question) {
+        work.back.insert(
+            (RunId(run), 1),
+            work::Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: Box::new(work::Said {
+                    questions: vec![question],
+                    observations: Vec::new(),
+                }),
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                seen: Vec::new(),
+                protected: BTreeMap::new(),
+                protected_reasons: Default::default(),
+                expected: BTreeMap::new(),
+            }
+            .into(),
+        );
+    }
+
+    // Reference: the words of `QuestionPage` of a question withdrawn: what it last asked, with the answer to that asking,
+    // and neither open to be answered. Fails where a withdrawn question is drawn with no ask, loses the answer to what it
+    // last asked, or takes an answer to an earlier asking as that of the latest.
+    #[test]
+    fn a_withdrawn_question_is_drawn_with_what_it_last_asked_and_the_answer_to_that_asking() {
+        use decide::{Answered, Questioned, Returned, Started};
+
+        let flow = skipping();
+        // One asking for each word given, each answered where its answer is given, then the question withdrawn.
+        let drawn = |asks: &[(&str, Option<&str>)]| -> QuestionPage {
+            let mut work = Work::default();
+            let mut at = 0;
+            let mut next = || {
+                at += 1;
+                Seq(at)
+            };
+            for (i, asked) in asks.iter().map(Some).chain([None]).enumerate() {
+                let run = i as u64 + 1;
+                work.records.push_started(Started {
+                    run: RunId(run),
+                    cell: "design".into(),
+                    at: next(),
+                    because: Vec::new(),
+                    basis: BTreeMap::new(),
+                });
+                work.records.push_returned(Returned {
+                    run: RunId(run),
+                    at: next(),
+                    ended: decide::Ending::CameBack,
+                    calls_line: None,
+                });
+                let version = next();
+                work.records.push_questions(Questioned {
+                    name: "how".to_string(),
+                    cell: "design".into(),
+                    run: RunId(run),
+                    engine: false,
+                    waits: true,
+                    withdrawn: asked.is_none(),
+                    at: version,
+                });
+                let said = match asked {
+                    Some((ask, _)) => work::Question::Asked {
+                        name: "how".to_string(),
+                        waits: true,
+                        recommends: Some(1),
+                        ask: ask.to_string(),
+                        options: vec![work::Way {
+                            does: "All".to_string(),
+                            follows: "Slow.".to_string(),
+                        }],
+                        about: None,
+                        reasons: BTreeMap::new(),
+                    },
+                    None => work::Question::Withdrawn {
+                        name: "how".to_string(),
+                        why: "Not needed.".to_string(),
+                    },
+                };
+                keeps_said(&mut work, run, said);
+                if let Some((_, Some(why))) = asked {
+                    work.records.push_answers(Answered {
+                        question: "how".to_string(),
+                        version,
+                        option: 1,
+                        why: Some(why.to_string()),
+                        at: next(),
+                    });
+                }
+            }
+            let stored = Stored::new("skipping");
+            let on = driver::On::installed_flow(&flow);
+            let kept = stored.kept(&flow, &on, &work);
+            let mut pages = QuestionPage::all(&kept).expect("the question is drawn");
+            assert_eq!(pages.len(), 1);
+            pages.remove(0)
+        };
+        let why = |page: &QuestionPage| page.answer.as_ref().and_then(|answer| answer.why.clone());
+
+        let answered = drawn(&[("Which?", Some("It is all."))]);
+        assert_eq!(answered.withdrawn.as_deref(), Some("Not needed."));
+        assert_eq!(answered.ask.as_deref(), Some("Which?"));
+        assert_eq!(answered.options.len(), 1);
+        assert_eq!(answered.recommends, Some(1));
+        assert_eq!(why(&answered).as_deref(), Some("It is all."));
+        assert!(!answered.open());
+
+        let unanswered = drawn(&[("Which?", None)]);
+        assert_eq!(unanswered.ask.as_deref(), Some("Which?"));
+        assert!(unanswered.answer.is_none());
+        assert!(!unanswered.open());
+
+        let asked_again = drawn(&[("Which?", Some("It is all.")), ("Which now?", None)]);
+        assert_eq!(asked_again.ask.as_deref(), Some("Which now?"));
+        assert!(asked_again.answer.is_none());
     }
 
     // A question the work's records name and the work does not keep is no question with nothing to ask: the page of the
@@ -11200,6 +11345,7 @@ pub(crate) mod tests {
             failed: None,
         });
         work.forked.push(work::Forked {
+            reading: None,
             at: decide::Seq(11),
             run: decide::RunId(1),
             round: 1,

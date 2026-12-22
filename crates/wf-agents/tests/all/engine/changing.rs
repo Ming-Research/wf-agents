@@ -243,7 +243,7 @@ fn a_dependency_is_made_the_main_one_from_the_command_line_and_show_and_graph_sa
     );
     assert_eq!(
         engine.refuses(&["set-main", "3", "5", "--why", "Turned round."]),
-        "#3 does not depend on #5.\n"
+        "#3 does not depend on #5; #5 depends on #3, so `main` is set on #5, to #3.\n"
     );
     let shown = engine.says(&["show", "3"]);
     assert!(

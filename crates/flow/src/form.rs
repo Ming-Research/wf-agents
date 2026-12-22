@@ -11,6 +11,93 @@ use crate::agents::{Agents, OUTPUTS, ReturnKind};
 use crate::compile::{Block, Compiled, Shape};
 use crate::source::Kind;
 use decide::BlockId;
+use serde_json::Value;
+
+/// Checks a value against the form's schema. Unknown constraints cannot prove that the value fits.
+pub fn accepts(form: &Value, value: &Value) -> bool {
+    match form {
+        Value::Bool(yes) => *yes,
+        Value::Object(rules) => rules.iter().all(|(key, rule)| match key.as_str() {
+            "title" | "description" | "default" | "examples" => true,
+            "type" => match rule {
+                Value::Array(types) => types.iter().any(|kind| matches_type(kind, value)),
+                _ => matches_type(rule, value),
+            },
+            "const" => value == rule,
+            "enum" => rule.as_array().is_some_and(|choices| choices.contains(value)),
+            "anyOf" => rule
+                .as_array()
+                .is_some_and(|shapes| shapes.iter().any(|shape| accepts(shape, value))),
+            "allOf" => rule
+                .as_array()
+                .is_some_and(|shapes| shapes.iter().all(|shape| accepts(shape, value))),
+            "oneOf" => rule
+                .as_array()
+                .is_some_and(|shapes| shapes.iter().filter(|shape| accepts(shape, value)).count() == 1),
+            "properties" => rule.as_object().is_some_and(|defined| {
+                value.as_object().is_none_or(|fields| {
+                    fields
+                        .iter()
+                        .all(|(name, value)| defined.get(name).is_none_or(|shape| accepts(shape, value)))
+                })
+            }),
+            "additionalProperties" => value.as_object().is_none_or(|fields| {
+                fields
+                    .iter()
+                    .all(|(name, value)| form["properties"].get(name).is_some() || accepts(rule, value))
+            }),
+            "required" => rule.as_array().is_some_and(|required| {
+                value.as_object().is_none_or(|fields| {
+                    required
+                        .iter()
+                        .all(|name| name.as_str().is_some_and(|name| fields.contains_key(name)))
+                })
+            }),
+            "items" => value
+                .as_array()
+                .is_none_or(|items| items.iter().all(|item| accepts(rule, item))),
+            "minItems" => length_fits(rule, value.as_array().map(Vec::len), true),
+            "maxItems" => length_fits(rule, value.as_array().map(Vec::len), false),
+            "minProperties" => length_fits(rule, value.as_object().map(serde_json::Map::len), true),
+            "maxProperties" => length_fits(rule, value.as_object().map(serde_json::Map::len), false),
+            "minLength" => length_fits(rule, value.as_str().map(|text| text.chars().count()), true),
+            "maxLength" => length_fits(rule, value.as_str().map(|text| text.chars().count()), false),
+            "minimum" => rule
+                .as_f64()
+                .is_some_and(|bound| value.as_f64().is_none_or(|n| n >= bound)),
+            "maximum" => rule
+                .as_f64()
+                .is_some_and(|bound| value.as_f64().is_none_or(|n| n <= bound)),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+fn matches_type(kind: &Value, value: &Value) -> bool {
+    match kind.as_str() {
+        Some("null") => value.is_null(),
+        Some("boolean") => value.is_boolean(),
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("number") => value.is_number(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        _ => false,
+    }
+}
+
+fn length_fits(rule: &Value, length: Option<usize>, minimum: bool) -> bool {
+    rule.as_u64().is_some_and(|bound| {
+        length.is_none_or(|length| {
+            if minimum {
+                length as u64 >= bound
+            } else {
+                length as u64 <= bound
+            }
+        })
+    })
+}
 
 /// The engine's tools the flow's agent cells may ask for, each once, in the order the cells name them: the tools the
 /// flow names, which every agent cell of it has.
@@ -47,11 +134,11 @@ pub fn blocks<'f>(flow: &'f Compiled, line: &str) -> Vec<&'f BlockId> {
 /// The form of a return of the line's cells, as JSON, its members in the order the files give them and two spaces to
 /// a level: one of two kinds, never both nor neither. The kind that does the cell's work holds the fields
 /// `agents/return/return.toml` gives it, in its order, with `outputs` holding each block of the line ([`blocks`]) in its
-/// own shape; the kind that asks for tools holds each tool of the flow as a list of its requests, and is left out where
-/// the flow names no tool. Or why it cannot be made: the flow names a tool that `agents/tools/` does not define.
+/// own shape; the kind that asks for tools holds each tool of the flow as a list of its requests and the fields
+/// `return.toml` puts beside them, and is left out where the flow names no tool. Or why it cannot be made: the flow names a tool that `agents/tools/` does not define.
 pub fn form(flow: &Compiled, agents: &Agents, line: &str) -> Result<String, String> {
     let made = made(flow, agents, line)?;
-    let tools = made.tools.as_ref().map(|tools| kind(tools.clone(), Vec::new()));
+    let tools = made.tools.as_ref().map(|tools| made.asking(tools.clone()));
     let outcome = made.outcome(Some(&made.blocks));
     Ok(json(&top(tools, outcome), 0))
 }
@@ -61,7 +148,7 @@ pub fn form(flow: &Compiled, agents: &Agents, line: &str) -> Result<String, Stri
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parts {
     /// The engine's fields: the form with `outputs` as its own file shapes it, holding no block, and the kind that asks
-    /// for tools, where the flow names any, holding no tool.
+    /// for tools, where the flow names any, holding no tool, only the fields it holds beside them.
     pub fields: String,
     /// The blocks of the line, as `outputs` holds them; none where the form has no `outputs`.
     pub blocks: Option<String>,
@@ -72,7 +159,7 @@ pub struct Parts {
 /// The form of a return of the line's cells in its three parts, or why it cannot be made, as [`form`] says.
 pub fn parts(flow: &Compiled, agents: &Agents, line: &str) -> Result<Parts, String> {
     let made = made(flow, agents, line)?;
-    let empty = made.tools.as_ref().map(|_| kind(toml::Table::new(), Vec::new()));
+    let empty = made.tools.as_ref().map(|_| made.asking(toml::Table::new()));
     let has_outputs = made.fields.iter().any(|(name, _)| name == OUTPUTS);
     Ok(Parts {
         fields: json(&top(empty, made.outcome(None)), 0),
@@ -89,9 +176,19 @@ struct Made {
     required: Vec<toml::Value>,
     blocks: toml::Table,
     tools: Option<toml::Table>,
+    /// The engine's fields the kind that asks for tools holds beside them.
+    beside_tools: Vec<(String, toml::Value)>,
 }
 
 impl Made {
+    /// The kind that asks for tools, holding these and, after them, the fields it holds beside them.
+    fn asking(&self, mut tools: toml::Table) -> toml::Value {
+        for (name, shape) in &self.beside_tools {
+            tools.insert(name.clone(), shape.clone());
+        }
+        kind(tools, Vec::new())
+    }
+
     /// The kind that does the cell's work, `outputs` holding these blocks, or none where it is to hold none.
     fn outcome(&self, blocks: Option<&toml::Table>) -> toml::Value {
         let mut properties = toml::Table::new();
@@ -163,6 +260,9 @@ fn made(flow: &Compiled, agents: &Agents, line: &str) -> Result<Made, String> {
             required.push(toml::Value::String(name.clone()));
         }
     }
+    let beside_tools = (agents.returns.form.tools.iter())
+        .filter_map(|name| Some((name.clone(), agents.fields.get(name)?.shape.clone())))
+        .collect();
     let mut blocks = toml::Table::new();
     for block in self::blocks(flow, line) {
         if let Some(declared) = flow.blocks.get(block) {
@@ -174,6 +274,7 @@ fn made(flow: &Compiled, agents: &Agents, line: &str) -> Result<Made, String> {
         required,
         blocks,
         tools: (!names.is_empty()).then_some(tools),
+        beside_tools,
     })
 }
 

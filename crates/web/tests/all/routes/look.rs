@@ -1108,3 +1108,34 @@ fn an_items_course_gives_a_page_of_its_lines_and_the_view_that_gives_the_page_be
         );
     }
 }
+
+// A time still to come is said as one, not as one already past: the engine's wait before a round that failed in passing
+// is tried again. Fails where the view says of it that it was no time ago.
+#[test]
+fn the_view_of_an_item_says_a_wait_still_to_come_as_a_time_to_come() {
+    let (_dir, mut driver) = opened();
+    let root = home(&mut driver, "trial");
+    let (item, work) = add(&mut driver, ("Write the greeting", "trial", "Say hello."), &[root], &[]);
+    crate::routes::open_work(&mut driver, work::Time(START), work);
+    let run = (driver.pending().into_iter())
+        .find_map(|todo| match todo.effect {
+            engine::Effect::Round { run, .. } if todo.work == work => Some(run),
+            _ => None,
+        })
+        .expect("a round of the plan is given");
+    let failed = engine::Event::Failed {
+        run,
+        why: "The answer was cut off.".to_string(),
+        failure: decide::run::Failure::Passing,
+        resets: None,
+        hindrance: None,
+        spent: engine::Spent::NOTHING,
+    };
+    happened(&mut driver, START, work, failed);
+    let request = format!(r#"[{{"item": {}}}]"#, item.0);
+    let result = look(&driver, &looking(|_| {}), START, "trial", &request);
+    let line = (result.lines())
+        .find(|line| line.contains("the engine's wait until"))
+        .unwrap_or_else(|| panic!("no wait is said: {result}"));
+    assert!(line.contains("(in "), "{line}");
+}

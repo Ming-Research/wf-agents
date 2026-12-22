@@ -1771,6 +1771,7 @@ mod tests {
             let at = self.next();
             match fork {
                 Some(run) => self.work.forked.push(work::Forked {
+                    reading: None,
                     at,
                     run: RunId(run),
                     round: 1,
@@ -1819,6 +1820,7 @@ mod tests {
                     picked: None,
                     jobs: vec![job],
                     tests: Vec::new(),
+                    measured_slice: None,
                 },
             });
         }
@@ -2142,6 +2144,7 @@ mod tests {
                     failed_step: None,
                 }],
                 tests: Vec::new(),
+                measured_slice: None,
             },
         };
         work.timed = vec![

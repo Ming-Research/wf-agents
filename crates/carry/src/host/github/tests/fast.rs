@@ -1259,15 +1259,20 @@ async fn tests_named_after_the_lock_files_run_on_the_commit_the_lock_step_made()
     let made = update(&locking, &request, &lock, &mut Stop::never())
         .await
         .expect("the lock step is carried out");
-    assert!(matches!(made, Updated::Standing(_)), "{made:?}");
+    let Updated::Standing { commit, .. } = made else {
+        panic!("the lock step did not select a commit: {made:?}");
+    };
     let after = run(&place.dir, &["rev-parse", "HEAD"]);
     assert_ne!(after, before, "the lock step made a commit");
+    assert_eq!(commit, after);
+    let later = crate::git::tests::commit(&place.dir, "after-lock.txt", "After the lock step.\n");
+    assert_ne!(later, after);
     hub.github().fast(&after, vec![], Some(("test-results", junit())));
-    let said = hub
-        .named_check(&named(&["tools::tests::a"], &[]))
-        .await
-        .unwrap()
-        .expect("run");
+    let check = Named {
+        lock_commit: Some(commit),
+        ..named(&["tools::tests::a"], &[])
+    };
+    let said = hub.named_check(&check).await.unwrap().expect("run");
     assert!(
         said.contains(&format!("The fast workflow ran on the commit {after}")),
         "{said}"
@@ -1922,8 +1927,9 @@ async fn a_measurement_named_runs_its_workflow_with_the_inputs_declared_and_set_
              The jobs of slice 1, rounds 1 to 6 (https://github.example/actions/runs/1000):\n\
              - bench: passed in 60 s https://github.example/checks/bench\n\n\
              What the slices wrote to bench.csv, whose metrics are `p99_ms` in ms, `rps` in requests/s:\n\
-             Slice 1, 18 rows:\n```\n{}\n```",
-            first_slice().trim_end()
+             Slice 1, 18 rows, kept in `measurement_rows`.\n\
+             Read kept rows with `query`: `timed` where work = {}, asking = 'call/1', measure = 'compare', again = 0.",
+            WORK.0
         )
     );
     assert_eq!(
@@ -2535,7 +2541,11 @@ async fn a_failed_measurement_is_said_with_its_step_and_a_file_not_as_declared_i
         said.contains(&format!("\n  What it said:\n```\n{CLIPPY_STEP}\n```")),
         "{said}"
     );
-    assert!(said.contains("Slice 1, 18 rows:"), "{said}");
+    let table = format!("Slice 1, 18 rows:\n```\n{}\n```", first_slice().trim_end());
+    assert!(
+        said.contains(&table),
+        "a slice not judged is said with its rows: {said}"
+    );
     assert!(
         !said.contains("The comparisons"),
         "a failed slice judges nothing: {said}"
@@ -2634,7 +2644,12 @@ async fn a_measurement_waits_while_another_project_measures_on_the_same_machine_
             .expect("read")
             .contains("every job of every slice passed")
     );
-    assert!(whitefoot_said.unwrap().expect("read").contains("Slice 1, 18 rows:"));
+    assert!(
+        whitefoot_said
+            .unwrap()
+            .expect("read")
+            .contains("Slice 1, 18 rows, kept")
+    );
     assert_eq!(whitefoot.dispatched().len(), 1);
     while let Ok(message) = came.try_recv() {
         if let service::Message::Along { along, .. } = message {

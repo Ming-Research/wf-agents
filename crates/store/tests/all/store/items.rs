@@ -4,6 +4,7 @@
 use decide::{Pause, Seq};
 use store::{Change, Continues, Fault, First, Item, ItemChange, ItemNumber, Pin, WorkHead};
 
+use super::opening::all_migrations;
 use super::*;
 
 fn item(number: u64, title: &str, added: u64, depends_on: &[u64]) -> Item {
@@ -512,4 +513,93 @@ fn an_items_pin_at_a_time_is_the_latest_pin_change_made_by_then() {
         [at(5), at(10), at(19), at(20), at(29), at(30), at(99)],
         [None, Some("a"), Some("a"), None, None, Some("b"), Some("b")]
     );
+}
+
+const CURRENT_MIGRATION: &str = "202612221200";
+
+/// Items whose dependencies were made and ended after each was added: the third, added on the first, came to depend on
+/// the second, then not on the first and then on it again; the fourth no longer depends on the one it was added on; the
+/// second came to depend on the fourth, added after it.
+fn keep_items_whose_dependencies_changed(store: &mut Store) {
+    for (title, on) in [("first", &[][..]), ("second", &[]), ("third", &[1]), ("fourth", &[1])] {
+        let on: Vec<ItemNumber> = on.iter().map(|n| ItemNumber(*n)).collect();
+        store
+            .add(
+                &first(title, "2", &on),
+                "judged",
+                Time(10),
+                &Work::default(),
+                Dependents::default(),
+            )
+            .expect("the item is added");
+    }
+    let changes = [
+        (3, ItemChange::DependsOn(ItemNumber(2))),
+        (3, ItemChange::NoLongerDependsOn(ItemNumber(1))),
+        (3, ItemChange::DependsOn(ItemNumber(1))),
+        (4, ItemChange::NoLongerDependsOn(ItemNumber(1))),
+        (2, ItemChange::DependsOn(ItemNumber(4))),
+    ];
+    for (item, change) in changes {
+        store
+            .change(Time(20), Some("why"), &[(ItemNumber(item), change)], &[], None)
+            .expect("the change is kept");
+    }
+}
+
+/// The pairs a query of the file gives, of the columns `item` and `on_item` of this table or view.
+fn pairs(path: &Path, from: &str) -> Vec<(u64, u64)> {
+    let db = Connection::open(path).expect("the database opens");
+    let mut query = db
+        .prepare(&format!("SELECT item, on_item FROM {from} ORDER BY item, on_item"))
+        .expect("the pairs are queried");
+    query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("the pairs are read")
+        .collect::<Result<_, _>>()
+        .expect("the pairs are read")
+}
+
+/// The dependencies each item has now, as the store reads its items, which does not use the view.
+fn current(store: &Store) -> Vec<(u64, u64)> {
+    let items = store.items().expect("the items are read");
+    (items.iter())
+        .flat_map(|item| item.depends_on.iter().map(|on| (item.number.0, on.0)))
+        .collect()
+}
+
+// Reference: the schema's own words (the comment of the view `depends`): it holds the dependencies that hold now. Fails
+// where the view leaves out a dependency made after its item was added, keeps one that was ended, or loses one made
+// again after it was ended.
+#[test]
+fn the_view_of_dependencies_gives_what_each_item_depends_on_now() {
+    let db = Db::new();
+    let mut store = db.open();
+    keep_items_whose_dependencies_changed(&mut store);
+    assert_eq!(current(&store), [(2, 4), (3, 1), (3, 2)]);
+    assert_eq!(pairs(&db.path, "depends"), current(&store));
+}
+
+// Reference: the migration's own words (db/migrations/202612221200-name-the-dependencies-that-hold-now.sql): a file
+// made before it holds every row of the table under its new name, and opened it gives the current dependencies under
+// the old one. Fails where a row is lost or where the view is left out or gives other pairs.
+#[test]
+fn a_file_before_the_current_dependencies_were_a_view_is_migrated_with_what_it_held() {
+    let db = Db::new();
+    keep_items_whose_dependencies_changed(&mut db.open());
+    let added = pairs(&db.path, "depends_when_added");
+    assert_eq!(added, [(3, 1), (4, 1)]);
+    let name = (all_migrations().into_iter())
+        .find(|name| name.starts_with(CURRENT_MIGRATION))
+        .expect("the migration is there");
+    Connection::open(&db.path)
+        .expect("the database opens")
+        .execute_batch(&format!(
+            "DROP VIEW depends; ALTER TABLE depends_when_added RENAME TO depends; \
+             DELETE FROM migrations WHERE name = '{name}'"
+        ))
+        .expect("the migration is taken back");
+    let store = db.open();
+    assert_eq!(pairs(&db.path, "depends_when_added"), added);
+    assert_eq!(pairs(&db.path, "depends"), current(&store));
 }

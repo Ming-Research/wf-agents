@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::api::{
     Api, Artifact, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, One, Past, Pull, Pushed, RateLimit,
-    Run, Runners, State, WINDOW, Window,
+    Run, Runners, State, Taken, WINDOW, Window,
 };
 use crate::host::Failed;
 
@@ -97,6 +97,8 @@ struct Kept {
     refuses_workflow: BTreeMap<String, String>,
     /// Why reading what a run uploaded is refused, where it is.
     refuses_artifact: Option<String>,
+    /// How many artifacts of each name a run is said to hold; none is one.
+    copies: usize,
     /// Why reading the log of a job is refused, where it is.
     refuses_log: Option<String>,
     /// Whether GitHub lists none of the runs by hand, though it took them.
@@ -538,6 +540,11 @@ impl Fake {
     /// Stops refusing the runs by hand of this workflow that [`Fake::refuse_dispatch_of`] refused.
     pub(crate) fn allow_dispatch_of(&self, workflow: &str) {
         self.kept().refuses_workflow.remove(workflow);
+    }
+
+    /// Says each run held this many artifacts of each name, as a job run again in its run leaves.
+    pub(crate) fn artifact_copies(&self, copies: usize) {
+        self.kept().copies = copies;
     }
 
     /// Refuses to give what a run uploaded, with these words, until it is told otherwise.
@@ -1833,10 +1840,16 @@ impl Api for Fake {
                 .find(|s| s.past.id == run)
                 .and_then(|s| s.artifact.clone()),
         };
+        let copies = kept.copies.max(1);
         Ok(artifact.filter(|(n, _)| n == name).map(|(name, files)| {
             vec![Artifact {
-                name: Some(name),
+                name,
                 files,
+                taken: Taken {
+                    id: 700 + run,
+                    created: "2026-12-16T13:28:19Z".to_string(),
+                    copies,
+                },
             }]
         }))
     }

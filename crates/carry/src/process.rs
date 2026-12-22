@@ -38,7 +38,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::held::Stop;
 use crate::programs::Purpose;
@@ -132,6 +132,12 @@ pub(crate) enum RunFailure {
 /// What is done with each line of a program's standard output, without its newline, as it comes.
 pub(crate) type Lines<'a> = &'a mut (dyn FnMut(&[u8]) + Send);
 
+/// A complete input message, with the result of writing every byte returned to its sender.
+pub(crate) struct Frame {
+    pub bytes: Vec<u8>,
+    pub written: oneshot::Sender<std::io::Result<()>>,
+}
+
 /// Runs the program, with this on its standard input where something is given, until it ends or is told to stop; or
 /// says why it could not be started, or was stopped at once as no group stopper of it could be. Where `group_file` is
 /// given, the program's process group is written there while it runs, and the file taken away once it has ended.
@@ -141,7 +147,7 @@ pub(crate) async fn run(
     group_file: Option<&Path>,
     stop: &mut Stop,
 ) -> Result<Ran, String> {
-    run_with(command, stdin, group_file, stop, None, None, PACE)
+    run_with(command, stdin.map(Given::Bytes), group_file, stop, None, None, PACE)
         .await
         .map_err(|failed| failed.why)
 }
@@ -157,13 +163,41 @@ pub(crate) async fn streamed(
     enough: Option<oneshot::Receiver<()>>,
     lines: Lines<'_>,
 ) -> Result<Ran, RunFailed> {
-    run_with(command, stdin, group_file, stop, enough, Some(lines), PACE).await
+    run_with(
+        command,
+        stdin.map(Given::Bytes),
+        group_file,
+        stop,
+        enough,
+        Some(lines),
+        PACE,
+    )
+    .await
+}
+
+pub(crate) async fn exchanging(
+    command: Command,
+    input: mpsc::Receiver<Frame>,
+    stop: &mut Stop,
+    enough: oneshot::Receiver<()>,
+    lines: Lines<'_>,
+) -> Result<Ran, RunFailed> {
+    run_with(
+        command,
+        Some(Given::Frames(input)),
+        None,
+        stop,
+        Some(enough),
+        Some(lines),
+        PACE,
+    )
+    .await
 }
 
 /// Runs the program as [`run`] and [`streamed`] do, keeping the times `pace` gives.
 async fn run_with(
     mut command: Command,
-    stdin: Option<Vec<u8>>,
+    stdin: Option<Given>,
     group_file: Option<&Path>,
     stop: &mut Stop,
     enough: Option<oneshot::Receiver<()>>,
@@ -384,6 +418,8 @@ fn drain(pipe: &impl AsFd, taken: &mut Taken<'_>) {
 enum Given {
     Bytes(Vec<u8>),
     File(tokio::fs::File),
+    /// Messages that come one at a time while the program runs.
+    Frames(mpsc::Receiver<Frame>),
 }
 
 /// Writes what the program is given on its standard input, and closes the pipe once written, which tells the program
@@ -410,6 +446,18 @@ async fn push(stdin: &mut Option<(tokio::process::ChildStdin, Given)>, keep: boo
                             *unread = Some(e.to_string());
                             break;
                         }
+                    }
+                }
+            }
+            Given::Frames(frames) => {
+                while let Some(frame) = frames.recv().await {
+                    let result = pipe.write_all(&frame.bytes).await;
+                    let ended = result.is_err();
+                    // The sender can already have stopped the exchange.
+                    // default: A sender that stopped its exchange no longer waits for this report.
+                    let _ = frame.written.send(result);
+                    if ended {
+                        break;
                     }
                 }
             }
@@ -532,7 +580,7 @@ async fn left_in(group: Option<u32>, program: &str, pace: Pace) -> Result<usize,
 #[allow(clippy::too_many_arguments)]
 async fn wait(
     mut child: tokio::process::Child,
-    stdin: Option<Vec<u8>>,
+    stdin: Option<Given>,
     group: Option<u32>,
     stopper: Option<GroupStopper>,
     program: &str,
@@ -555,7 +603,7 @@ async fn wait(
     // The input is written beside the reading of the output, so that a child that writes before it has read all does
     // not wait on a pipe nobody empties; the standard error is read beside, so that neither pipe fills while the
     // other is read.
-    let mut pipes = Pipes::of(&mut child, stdin.map(Given::Bytes), lines);
+    let mut pipes = Pipes::of(&mut child, stdin, lines);
     // Once the program has ended and what it left is stopped, its group holds nothing, and its number may be another's:
     // a stop told then signals nothing.
     let left_stopped = AtomicBool::new(false);

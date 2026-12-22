@@ -11,6 +11,7 @@ mod advance;
 mod cut;
 mod follow;
 mod local_host;
+mod protected_changes;
 mod short;
 pub(crate) mod starts;
 
@@ -110,7 +111,7 @@ pub(crate) async fn sparse_repo(mode: &str) -> (Repo, Place) {
     run(dir, &["add", "-A"]);
     run(dir, &["commit", "-q", "-m", "Two directories"]);
     let place = repo.place(WORK);
-    start(&repo.project, &place, "main", "main").await.unwrap();
+    start(&repo.project, &place, "main", "main", ()).await.unwrap();
     for file in ["show/new.txt", "hide/new.txt"] {
         std::fs::write(place.dir.join(file), "From the work.\n").unwrap();
     }
@@ -640,13 +641,13 @@ async fn a_mailmap_that_maps_another_to_the_identity_does_not_hide_a_commit_by_a
 async fn start_twice_gives_one_worktree() {
     let repo = Repo::new("true");
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
-    let first = start(&repo.project, &repo.place(WORK), "main", "main")
+    let first = start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect("the work starts");
     assert_eq!(first.place, repo.place(WORK));
     assert_eq!(first.from, main);
     assert!(first.place.dir.join("greeting.txt").is_file());
-    let again = start(&repo.project, &repo.place(WORK), "main", "main")
+    let again = start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect("the work starts again");
     assert_eq!((&again.place, &again.from), (&first.place, &first.from));
@@ -666,7 +667,7 @@ async fn a_branch_made_at_another_commit_still_says_the_commit_of_main_it_starte
     commit(dir, "old.txt", "Old.\n");
     let old = commit(dir, "older.txt", "Older.\n");
     run(dir, &["switch", "-q", "main"]);
-    let started = start(&repo.project, &repo.place(WORK), &old, &main)
+    let started = start(&repo.project, &repo.place(WORK), &old, &main, ())
         .await
         .expect("the work starts");
     assert_eq!(run(dir, &["rev-parse", &started.place.reference()]), old);
@@ -681,7 +682,7 @@ async fn a_branch_made_at_another_commit_still_says_the_commit_of_main_it_starte
         "the branch it continues is let be"
     );
     // Given again with the head of main to start at, the branch is the one made, and says the same.
-    let again = start(&repo.project, &repo.place(WORK), &main, &main)
+    let again = start(&repo.project, &repo.place(WORK), &main, &main, ())
         .await
         .expect("the work starts again");
     assert!(again.kept);
@@ -699,7 +700,7 @@ async fn a_start_at_a_commit_that_shares_no_history_with_main_leaves_no_branch_b
     let lone = commit(dir, "lone.txt", "Alone.\n");
     run(dir, &["switch", "-q", "main"]);
     let place = repo.place(WORK);
-    let refused = start(&repo.project, &place, &lone, &main)
+    let refused = start(&repo.project, &place, &lone, &main, ())
         .await
         .expect_err("the start is refused");
     assert!(refused.contains("no history in common with main"), "{refused}");
@@ -712,7 +713,7 @@ async fn a_start_at_a_commit_that_shares_no_history_with_main_leaves_no_branch_b
     );
     assert!(!place.dir.exists(), "no worktree is made");
     // Corrected to a commit that shares history with main, the same work starts.
-    let started = start(&repo.project, &place, &main, &main)
+    let started = start(&repo.project, &place, &main, &main, ())
         .await
         .expect("it starts from main");
     assert_eq!(started.from, main);
@@ -723,7 +724,7 @@ async fn a_branch_is_made_already_where_a_start_made_it() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
     assert!(!branch_made(&repo.project, &place).await.unwrap());
-    start(&repo.project, &place, "main", "main").await.unwrap();
+    start(&repo.project, &place, "main", "main", ()).await.unwrap();
     assert!(branch_made(&repo.project, &place).await.unwrap());
 }
 
@@ -885,7 +886,9 @@ fn a_git_read_in_a_thread_is_given_safe_over_the_repositorys_configuration() {
 async fn a_worktree_with_directories_that_cannot_be_written_or_read_is_taken_away() {
     use std::os::unix::fs::PermissionsExt;
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let (outer, inner) = (started.place.dir.join("sealed"), started.place.dir.join("sealed/inner"));
     std::fs::create_dir_all(&inner).unwrap();
     std::fs::write(inner.join("entry"), "x").unwrap();
@@ -907,7 +910,9 @@ async fn a_worktree_with_directories_that_cannot_be_written_or_read_is_taken_awa
 async fn a_worktree_the_repository_names_whose_directory_cannot_be_looked_at_refuses_the_take_away_naming_it() {
     use std::os::unix::fs::PermissionsExt;
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let sealed = repo.data.join("sealed");
     std::fs::create_dir_all(&sealed).unwrap();
     let other = sealed.join("other");
@@ -961,7 +966,9 @@ pub(crate) async fn landing(repo: &Repo) -> String {
 #[tokio::test]
 async fn the_merge_lands_the_checked_commit_itself_once() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let head = commit(&started.place.dir, "farewell.txt", "Bye.\n");
     let before = run(&repo.project.repo, &["rev-parse", "main"]);
     let checked = landing(&repo).await;
@@ -1001,7 +1008,7 @@ async fn the_merge_lands_the_checked_commit_itself_once() {
 async fn a_checked_merge_that_would_overwrite_an_ignored_file_leaves_main_and_the_file() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    let started = start(&repo.project, &place, "main", "main").await.unwrap();
+    let started = start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&started.place.dir, "farewell.txt", "Bye.\n");
     let checked = landing(&repo).await;
     let dir = &repo.project.repo;
@@ -1024,7 +1031,9 @@ async fn a_checked_merge_that_would_overwrite_an_ignored_file_leaves_main_and_th
 #[tokio::test]
 async fn the_merge_lands_no_commit_whose_first_parent_is_not_mains_head() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let dir = &started.place.dir;
     commit(dir, "farewell.txt", "Bye.\n");
     let checked = landing(&repo).await;
@@ -1062,7 +1071,9 @@ async fn the_merge_lands_no_commit_whose_first_parent_is_not_mains_head() {
 #[tokio::test]
 async fn the_merge_runs_no_hook_of_the_repository() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     commit(&started.place.dir, "farewell.txt", "Bye.\n");
     let hooks = repo.project.repo.join(".git/hooks");
     std::fs::create_dir_all(&hooks).unwrap();
@@ -1081,7 +1092,9 @@ async fn the_merge_runs_no_hook_of_the_repository() {
 #[tokio::test]
 async fn the_commit_made_to_be_landed_is_kept_until_the_work_is_taken_away() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     commit(&started.place.dir, "farewell.txt", "Bye.\n");
     let checked = landing(&repo).await;
     let reference = checked_reference(&repo.place(WORK));
@@ -1099,7 +1112,9 @@ async fn the_commit_made_to_be_landed_is_kept_until_the_work_is_taken_away() {
 #[tokio::test]
 async fn the_merge_needs_the_checkout_on_main() {
     let repo = Repo::new("true");
-    start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     run(&repo.project.repo, &["switch", "-q", "-c", "elsewhere"]);
     let refused = merge(&repo.project, &repo.place(WORK), NAME, WHOSE, None)
         .await
@@ -1126,7 +1141,7 @@ async fn the_start_runs_no_hook_of_the_repository() {
     std::fs::create_dir_all(&hooks).unwrap();
     let marked = repo.data.join("hook-ran");
     marking(&hooks.join("post-checkout"), &marked);
-    start(&repo.project, &repo.place(WORK), "main", "main")
+    start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect("the work starts");
     assert!(!marked.exists(), "the repository's hook was run");
@@ -1150,7 +1165,9 @@ pub(crate) fn filtering(repo: &Path, program: &Path, file: &Path) {
 #[tokio::test]
 async fn the_merge_refuses_a_filter_before_it_looks_at_the_owners_checkout() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     commit(&started.place.dir, "farewell.txt", "Bye.\n");
     let checked = landing(&repo).await;
     let (program, marked) = (repo.data.join("clean"), repo.data.join("clean-ran"));
@@ -1172,7 +1189,9 @@ async fn the_merge_refuses_a_repository_whose_configuration_names_a_program() {
         ("filter.lfs.clean", "cat"),
     ] {
         let repo = Repo::new("true");
-        let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+        let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+            .await
+            .unwrap();
         commit(&started.place.dir, "farewell.txt", "Bye.\n");
         let checked = landing(&repo).await;
         run(&repo.project.repo, &["config", key, value]);
@@ -1192,7 +1211,7 @@ async fn the_merge_refuses_a_repository_whose_configuration_names_a_program() {
 async fn the_start_refuses_a_repository_whose_local_configuration_could_run_a_program() {
     let repo = Repo::new("true");
     run(&repo.project.repo, &["config", "core.pager", "less"]);
-    let refused = start(&repo.project, &repo.place(WORK), "main", "main")
+    let refused = start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect_err("refused");
     assert!(refused.contains("core.pager (local)"), "{refused}");
@@ -1209,12 +1228,12 @@ async fn what_an_included_file_names_is_refused() {
         &repo.project.repo,
         &["config", "include.path", &included.display().to_string()],
     );
-    let refused = start(&repo.project, &repo.place(WORK), "main", "main")
+    let refused = start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect_err("refused");
     assert!(refused.contains("include.path"), "{refused}");
     repo.project.allowed.set(vec!["include.path".to_string()]);
-    let refused = start(&repo.project, &repo.place(WORK), "main", "main")
+    let refused = start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect_err("refused");
     assert!(refused.contains("diff.word.textconv"), "{refused}");
@@ -1235,7 +1254,7 @@ async fn a_multiline_git_configuration_value_is_not_read_as_a_key() {
 async fn configuration_names_included_local_and_worktree_keys_without_values() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    start(&repo.project, &place, "main", "main").await.unwrap();
+    start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let dir = &repo.project.repo;
     let included = repo.data.join("included.config");
     std::fs::write(&included, "[diff \"word\"]\n\ttextconv = first private value\n").unwrap();
@@ -1297,7 +1316,7 @@ async fn an_allowed_key_lets_the_work_start_and_merge() {
     run(&repo.project.repo, &["config", "filter.lfs.clean", "cat"]);
     run(&repo.project.repo, &["config", "filter.lfs.smudge", "cat"]);
     repo.project.allowed.set(vec!["filter.lfs.*".to_string()]);
-    let started = start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .expect("allowed");
     commit(&started.place.dir, "farewell.txt", "Bye.\n");
@@ -1505,7 +1524,9 @@ async fn a_merge_that_is_clean_gives_the_tree_it_makes_and_changes_nothing() {
 #[tokio::test]
 async fn the_works_end_takes_away_the_checkouts_of_calls_a_stopped_engine_left() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let (one, two) = (
         checking_of(&started.place, "call-1"),
         checking_of(&started.place, "call-2"),
@@ -1539,7 +1560,9 @@ async fn the_works_end_takes_away_the_checkouts_of_calls_a_stopped_engine_left()
 #[tokio::test]
 async fn the_works_messages_are_those_of_its_own_commits_oldest_first_without_the_merges() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let dir = &started.place.dir;
     commit(dir, "first.txt", "1\n");
     let main = commit(&repo.project.repo, "other.txt", "Other.\n");
@@ -1557,7 +1580,9 @@ async fn the_works_messages_are_those_of_its_own_commits_oldest_first_without_th
 
 /// A started work whose branch holds one commit of its own, so that main merges as a commit; its worktree.
 async fn work_with_a_commit(repo: &Repo) -> PathBuf {
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     commit(&started.place.dir, "farewell.txt", "Bye.\n");
     started.place.dir
 }
@@ -1831,7 +1856,9 @@ async fn contents_gives_each_name_its_content_in_order_and_none_for_a_name_that_
 #[tokio::test]
 async fn a_worktree_made_a_repository_of_its_own_is_refused_for_what_its_configuration_names() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let dir = &started.place.dir;
     std::fs::remove_file(dir.join(".git")).unwrap();
     run(dir, &["init", "-q"]);
@@ -1846,7 +1873,9 @@ async fn a_worktree_made_a_repository_of_its_own_is_refused_for_what_its_configu
 #[tokio::test]
 async fn a_worktree_is_off_the_works_branch_by_where_it_is_and_where_it_should_be() {
     let repo = Repo::new("true");
-    let started = start(&repo.project, &repo.place(WORK), "main", "main").await.unwrap();
+    let started = start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap();
     let place = &started.place;
     assert_eq!(on_branch(place).await, Ok(None));
     let (dir, branch) = (place.dir.display().to_string(), place.reference());

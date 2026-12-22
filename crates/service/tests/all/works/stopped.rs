@@ -37,6 +37,8 @@ struct Failing {
     /// The contents a save of a work that holds one of them is refused for, as the store refuses a work that differs
     /// from the rows it keeps, every time.
     refuse: Arc<Mutex<Vec<String>>>,
+    /// Whether a save with a fork end is always refused.
+    refuse_fork_ends: Arc<AtomicBool>,
     /// The work that is read from the store without the times of what happened to it, as no store that checks what it
     /// keeps gives it: the engine cannot place its rounds.
     untimed: Arc<Mutex<Option<WorkNumber>>>,
@@ -52,6 +54,7 @@ struct Rigs {
     commit: Arc<AtomicBool>,
     ceiling_refusals: Arc<AtomicBool>,
     refuse: Arc<Mutex<Vec<String>>>,
+    refuse_fork_ends: Arc<AtomicBool>,
     untimed: Arc<Mutex<Option<WorkNumber>>>,
 }
 
@@ -412,6 +415,10 @@ impl Storage for Failing {
         self.store.outlines()
     }
 
+    fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, store::Fault> {
+        self.store.flow_file(version, path)
+    }
+
     fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), store::Fault> {
         self.store.keep_pull_closing(closing)
     }
@@ -452,6 +459,9 @@ impl Storage for Failing {
     }
 
     fn save(&mut self, work: WorkNumber, given: &Work) -> Result<(), store::Fault> {
+        if self.refuse_fork_ends.load(Ordering::SeqCst) && !given.forked.is_empty() {
+            return Err(divergence());
+        }
         let refused = self.refuse.lock().expect("the contents refused");
         if given
             .contents
@@ -506,6 +516,7 @@ fn rigged_with_rounds(rounds: Option<Arc<dyn service::Rounds>>) -> (Service, Inb
         commit: Arc::new(AtomicBool::new(false)),
         ceiling_refusals: Arc::new(AtomicBool::new(false)),
         refuse: Arc::default(),
+        refuse_fork_ends: Arc::default(),
         untimed: Arc::default(),
     };
     let (service, inbox) = opened_with_rounds(&dir, &rigs, rounds).expect("the loop opens");
@@ -532,6 +543,7 @@ fn opened_with_rounds(
         commit: rigs.commit.clone(),
         ceiling_refusals: rigs.ceiling_refusals.clone(),
         refuse: rigs.refuse.clone(),
+        refuse_fork_ends: rigs.refuse_fork_ends.clone(),
         untimed: rigs.untimed.clone(),
     };
     let mut carriers = Scripted::new(crate::works::trial_script()).carriers(&crate::works::projects());
@@ -1162,6 +1174,7 @@ async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_sto
     };
     let (reply, mut answer) = oneshot::channel();
     let begins = Message::ForkBegins {
+        reading: None,
         work,
         run,
         round: 1,
@@ -1203,6 +1216,7 @@ async fn a_refused_recovery_save_stops_before_recording_the_next_fork() {
         let (reply, mut answer) = oneshot::channel();
         service
             .take(Message::ForkBegins {
+                reading: None,
                 work,
                 run,
                 round: 1,
@@ -1526,6 +1540,7 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
     let begins = |service: &mut Service, n: usize| {
         let (reply, mut answer) = oneshot::channel();
         let message = Message::ForkBegins {
+            reading: None,
             work,
             run,
             round: 1,
@@ -1557,4 +1572,210 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
     let kept = service.driver().work(work).expect("the work");
     assert_eq!((kept.work.fork_began.len(), kept.work.forked.len()), (1, 1));
     assert!(work::unended_forks(kept.work).is_empty());
+}
+
+async fn first_started(service: &mut Service, inbox: &mut Inbox, work: WorkNumber) -> decide::RunId {
+    loop {
+        if let Some(round) = service.driver().work(work).unwrap().work.records.rounds.first() {
+            return round.run;
+        }
+        let message = tokio::time::timeout(Duration::from_secs(3600), inbox.recv())
+            .await
+            .expect("something comes")
+            .expect("the loop's channel stays open");
+        service.take(message).expect("the loop takes it");
+    }
+}
+
+async fn begin_isolated_fork(
+    service: &mut Service,
+    inbox: &mut Inbox,
+    work: WorkNumber,
+    caller: WorkNumber,
+) -> work::fork_tree::Reading {
+    assert!(let_on(service, work).0.is_ok());
+    let run = first_started(service, inbox, work).await;
+    let reading: work::fork_tree::Reading = serde_json::from_value(serde_json::json!({
+        "caller":caller.0,"call":2,"target":work.0,"project":"trial","run":run,"round":1,"attempt":1,
+        "message":"m-1","program":"claude","model":"sonnet","commit":"commit","tree":"tree",
+        "fork":1,"into":"found","form_digest":"form","starts":[]
+    }))
+    .unwrap();
+    let (reply, mut began) = oneshot::channel();
+    service
+        .take(Message::ForkBegins {
+            work,
+            run,
+            round: 1,
+            n: 1,
+            reading: Some(Box::new(reading.clone())),
+            reply,
+        })
+        .unwrap();
+    began.try_recv().unwrap().unwrap();
+    reading
+}
+
+fn end_isolated_fork(reading: &work::fork_tree::Reading, took: Took) -> (Message, oneshot::Receiver<bool>) {
+    let (kept, end) = oneshot::channel();
+    (
+        Message::HappenedAndKept {
+            work: WorkNumber(reading.target),
+            event: Event::ForkRead {
+                run: reading.run,
+                round: reading.round,
+                took,
+                reading: Box::new(reading.clone()),
+            },
+            kept,
+        },
+        end,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unsaved_isolated_fork_end_waits_for_its_work_to_resume() {
+    let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("The original work", &[]));
+    let (_, caller) = add_to(&mut service, new_item("Another work", &[]));
+    let reading = begin_isolated_fork(&mut service, &mut inbox, work, caller).await;
+    let took = Took {
+        usd_micros: 42,
+        ..Took::NOTHING
+    };
+    let (message, mut end) = end_isolated_fork(&reading, took);
+    rigs.diverge.store(true, Ordering::SeqCst);
+    service.take(message).unwrap();
+    assert!(matches!(end.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    assert!(service.driver().work(work).unwrap().work.forked.is_empty());
+    let (answer, taken) = let_on(&mut service, caller);
+    assert!(answer.is_ok() && taken.is_ok());
+    assert_eq!(pause_of(&service, caller), None);
+
+    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    assert!(answer.is_ok() && taken.is_ok());
+    assert!(end.try_recv().expect("the end was kept"));
+    let work = service.driver().work(work).unwrap().work;
+    assert_eq!(work.forked.len(), 1);
+    let end = &work.forked[0];
+    assert_eq!((end.took, end.reading.as_deref()), (took, Some(&reading)));
+    assert!(work::unended_forks(work).is_empty());
+    assert!(service.driver().fault().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unsaved_isolated_fork_end_is_retried_when_its_target_can_no_longer_resume() {
+    for already_stopped in [true, false] {
+        let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
+        let (_, work) = add_to(&mut service, new_item("The original work", &[]));
+        let (_, caller) = add_to(&mut service, new_item("The asking work", &[]));
+        let reading = begin_isolated_fork(&mut service, &mut inbox, work, caller).await;
+        let took = Took {
+            usd_micros: 42,
+            ..Took::NOTHING
+        };
+        let (message, mut end) = end_isolated_fork(&reading, took);
+
+        if already_stopped {
+            let (answer, taken) = act_on(&mut service, work, Act::Cancel { why: None });
+            assert!(answer.is_ok() && taken.is_ok());
+        }
+        rigs.diverge.store(true, Ordering::SeqCst);
+        service.take(message).unwrap();
+        if !already_stopped {
+            assert!(matches!(end.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+            let (answer, taken) = act_on(&mut service, work, Act::Cancel { why: None });
+            assert!(answer.is_ok() && taken.is_ok());
+        }
+
+        assert!(end.try_recv().expect("the stopped target's end was kept"));
+        let original = service.driver().work(work).unwrap().work;
+        assert_eq!(original.forked.len(), 1);
+        assert_eq!(
+            (original.forked[0].took, original.forked[0].reading.as_deref()),
+            (took, Some(&reading))
+        );
+        assert!(work::unended_forks(original).is_empty());
+        assert!(service.driver().fault().is_none());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_isolated_end_the_stopped_target_cannot_save_releases_its_waiter() {
+    let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
+    let (_, work) = add_to(&mut service, new_item("The original work", &[]));
+    let (_, caller) = add_to(&mut service, new_item("The asking work", &[]));
+    let reading = begin_isolated_fork(&mut service, &mut inbox, work, caller).await;
+    let (answer, taken) = act_on(&mut service, work, Act::Cancel { why: None });
+    assert!(answer.is_ok() && taken.is_ok());
+    let (message, mut end) = end_isolated_fork(&reading, Took::NOTHING);
+
+    rigs.refuse_fork_ends.store(true, Ordering::SeqCst);
+    service.take(message).unwrap();
+    assert!(!end.try_recv().expect("the task is told its end was not saved"));
+    let original = service.driver().work(work).unwrap().work;
+    assert!(original.forked.is_empty());
+    assert_eq!(work::unended_forks(original).len(), 1);
+    assert!(service.driver().fault().is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unsaved_isolated_result_is_given_again_when_its_caller_resumes() {
+    let (mut service, mut inbox, rigs, _dir) = rigged_with_inbox();
+    let (_, target) = add_to(&mut service, new_item("The original work", &[]));
+    let (_, work) = add_to(&mut service, new_item("The asking work", &[]));
+    assert!(let_on(&mut service, work).0.is_ok());
+    let run = first_started(&mut service, &mut inbox, work).await;
+    service
+        .take(Message::Happened {
+            work,
+            event: Event::Returned {
+                run,
+                came: engine::Came::asks(vec![work::Ask::Tool {
+                    name: "ci".into(),
+                    input: "the work's branch".into(),
+                }]),
+                spent: work::Spent::NOTHING,
+            },
+        })
+        .unwrap();
+    let call = service
+        .driver()
+        .work(work)
+        .unwrap()
+        .work
+        .records
+        .halted
+        .last()
+        .expect("the pending call")
+        .halt;
+    let result = "The original isolated answer";
+    rigs.diverge.store(true, Ordering::SeqCst);
+    service
+        .take(Message::TrialResult {
+            work,
+            call,
+            target,
+            result: result.into(),
+        })
+        .unwrap();
+    assert!(
+        service
+            .driver()
+            .work(work)
+            .unwrap()
+            .work
+            .records
+            .done_at(call)
+            .is_none()
+    );
+    assert_eq!(pause_of(&service, work).map(|(by, _)| by), Some(decide::Pauser::Engine));
+    assert!(service.driver().fault().is_none());
+
+    let (answer, taken) = act_on(&mut service, work, Act::Resume { why: None });
+    assert!(answer.is_ok() && taken.is_ok());
+    let work = service.driver().work(work).unwrap().work;
+    assert_eq!(work.results[&call].as_ref(), result);
+    assert_eq!(work.records.done.iter().filter(|done| done.halt == call).count(), 1);
 }

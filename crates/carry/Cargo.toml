@@ -41,6 +41,8 @@ tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "r
 toml.workspace = true
 uuid.workspace = true
 work = { path = "../work" }
+# The archives GitHub gives of a run's artifacts, unpacked in memory.
+zip.workspace = true
 
 [dev-dependencies]
 # The tests of the rounds that `claude` runs, which the binary registers.

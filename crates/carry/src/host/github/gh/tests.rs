@@ -1845,10 +1845,18 @@ async fn a_layer_that_is_refused_is_unread_in_githubs_words_and_the_other_is_sti
     );
 }
 
-/// A `gh` in this directory that fails `gh run download` with this on its standard error, as `gh` does where GitHub
-/// refuses or does not answer, and exits with 1.
+/// A `gh` in this directory that answers a run's list of artifacts with one, and fails the download of its zip with
+/// this on its standard error, as `gh` does where GitHub refuses or does not answer, and exits with 1.
 fn gh_whose_download_fails(dir: &std::path::Path, said: &str) -> Gh {
-    let text = format!("#!/bin/sh\nprintf '%s\\n' '{said}' >&2\nexit 1\n");
+    let listed = json!({ "total_count": 1, "artifacts": [
+        artifact_listed(1, "test-results", "2026-12-16T13:00:00Z", false),
+    ] });
+    std::fs::write(dir.join("listed"), answer("200 OK", &listed.to_string())).unwrap();
+    let text = format!(
+        "#!/bin/sh\ncase \"$*\" in\n*artifacts/1/zip*) printf '%s\\n' '{said}' >&2; exit 1 ;;\n\
+         *) cat '{}' ;;\nesac\n",
+        dir.join("listed").display()
+    );
     let script = dir.join("gh");
     std::fs::write(&script, text).unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -1862,73 +1870,75 @@ fn gh_whose_download_fails(dir: &std::path::Path, said: &str) -> Gh {
 }
 
 // A run's results are in the artifact of the declared name and in the artifacts its other jobs upload under it, such as
-// the lint job's `test-results-lint`. Where several match, `gh run download` puts each artifact in a directory of its own,
-// and each file is given as its path under its artifact's directory, as in an artifact downloaded alone.
+// the lint job's `test-results-lint`: each artifact is given by its name, with each file's path under it, whichever
+// escape sequences the bytes of the zip hold.
 #[tokio::test]
-async fn the_artifacts_of_a_name_and_of_the_jobs_under_it_are_read_each_by_its_path_under_its_own_directory() {
+async fn the_artifacts_of_a_name_and_of_the_jobs_under_it_are_read_each_by_its_path_under_its_own_artifact() {
     let dir = tempfile::tempdir().unwrap();
-    let asked = dir.path().join("asked");
-    let text = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
-         mkdir -p \"$out/test-results/test\" \"$out/test-results-lint/lint\"\n\
-         printf tests > \"$out/test-results/test/rust.xml\"\nprintf seconds > \"$out/test-results-lint/lint/lint.seconds.csv\"\n",
-        asked.display()
-    );
-    let script = dir.path().join("gh");
-    std::fs::write(&script, text).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let gh = Gh::new(
-        &script.display().to_string(),
-        "o/r",
-        Credential::Given("the-token".to_string()),
-        dir.path(),
-    );
+    let listed = json!({ "total_count": 2, "artifacts": [
+        artifact_listed(2, "test-results-lint", "2026-12-16T13:00:00Z", false),
+        artifact_listed(1, "test-results", "2026-12-16T13:00:00Z", false),
+    ] });
+    let zips = [
+        (1, zipped(&[("test/rust.xml", "tests \u{1b}[31mred")])),
+        (2, zipped(&[("lint/lint.seconds.csv", "seconds")])),
+    ];
+    let gh = gh_with_artifacts(dir.path(), listed, &zips);
     let artifacts = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    let read: Vec<(&str, &Vec<File>, usize)> = (artifacts.iter())
+        .map(|artifact| (artifact.name.as_str(), &artifact.files, artifact.taken.copies))
+        .collect();
     assert_eq!(
-        artifacts,
-        vec![
-            Artifact {
-                name: Some("test-results".to_string()),
-                files: vec![("test/rust.xml".to_string(), b"tests".to_vec())],
-            },
-            Artifact {
-                name: Some("test-results-lint".to_string()),
-                files: vec![("lint/lint.seconds.csv".to_string(), b"seconds".to_vec())],
-            },
+        read,
+        [
+            (
+                "test-results",
+                &vec![("test/rust.xml".to_string(), "tests \u{1b}[31mred".as_bytes().to_vec())],
+                1
+            ),
+            (
+                "test-results-lint",
+                &vec![("lint/lint.seconds.csv".to_string(), b"seconds".to_vec())],
+                1
+            ),
         ]
     );
-    let asked = std::fs::read_to_string(asked).unwrap();
-    let asked: Vec<&str> = asked.lines().collect();
-    for pair in [["-p", "test-results"], ["-p", "test-results-*"]] {
-        assert!(asked.windows(2).any(|w| w == pair), "{pair:?} not asked: {asked:?}");
-    }
-    assert!(!asked.contains(&"-n"), "{asked:?}");
+    let asked = std::fs::read_to_string(dir.path().join("asked")).unwrap();
+    let zip_asked = "api repos/o/r/actions/artifacts/1/zip --allow-escape-sequences";
+    assert!(asked.lines().any(|line| line == zip_asked), "{asked}");
 }
 
 #[tokio::test]
 async fn a_machine_report_in_another_artifact_cannot_name_a_jobs_timed_steps() {
     let dir = tempfile::tempdir().unwrap();
-    let script = dir.path().join("gh");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
-         mkdir -p \"$out/test-results/test\" \"$out/test-results/lint\" \"$out/test-results-lint/lint\" \"$out/test-results-lint/test\"\n\
-         printf 'command,step,unit,seconds\\nrust,cargo,,0.5\\n' > \"$out/test-results/test/rust.seconds.csv\"\n\
-         printf 'command,step,unit,seconds\\nlint,clippy,,1\\n' > \"$out/test-results-lint/lint/lint.seconds.csv\"\n\
-         printf 'command,step,unit,seconds\\npage,build,,1.5\\n' > \"$out/test-results-lint/test/page.seconds.csv\"\n\
-         printf 'cpu,architecture,vcpus,image,version\\nAMD EPYC,X64,4,ubuntu24,20261129.29.1\\n' > \"$out/test-results/lint/machine.csv\"\n\
-         printf 'cpu,architecture,vcpus,image,version\\nIntel Xeon,X64,4,ubuntu24,20261129.29.2\\n' > \"$out/test-results/test/machine.csv\"\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let gh = Gh::new(
-        &script.display().to_string(),
-        "o/r",
-        Credential::Given("the-token".to_string()),
-        dir.path(),
-    );
+    let listed = json!({ "total_count": 2, "artifacts": [
+        artifact_listed(1, "test-results", "2026-12-16T13:00:00Z", false),
+        artifact_listed(2, "test-results-lint", "2026-12-16T13:00:00Z", false),
+    ] });
+    let zips = [
+        (
+            1,
+            zipped(&[
+                ("test/rust.seconds.csv", "command,step,unit,seconds\nrust,cargo,,0.5\n"),
+                (
+                    "lint/machine.csv",
+                    "cpu,architecture,vcpus,image,version\nAMD EPYC,X64,4,ubuntu24,20261129.29.1\n",
+                ),
+                (
+                    "test/machine.csv",
+                    "cpu,architecture,vcpus,image,version\nIntel Xeon,X64,4,ubuntu24,20261129.29.2\n",
+                ),
+            ]),
+        ),
+        (
+            2,
+            zipped(&[
+                ("lint/lint.seconds.csv", "command,step,unit,seconds\nlint,clippy,,1\n"),
+                ("test/page.seconds.csv", "command,step,unit,seconds\npage,build,,1.5\n"),
+            ]),
+        ),
+    ];
+    let gh = gh_with_artifacts(dir.path(), listed, &zips);
     let mut artifacts = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
     let mut read = super::super::results::seconds(&artifacts).unwrap();
     let jobs = ["test", "lint"]
@@ -1975,7 +1985,7 @@ async fn a_machine_report_in_another_artifact_cannot_name_a_jobs_timed_steps() {
         );
     }
     artifacts.push(Artifact {
-        name: Some("test-results-extra".to_string()),
+        name: "test-results-extra".to_string(),
         files: vec![
             (
                 "test/page.seconds.csv".to_string(),
@@ -1986,6 +1996,11 @@ async fn a_machine_report_in_another_artifact_cannot_name_a_jobs_timed_steps() {
                 b"cpu,architecture,vcpus,image,version\nIntel Xeon,X64,4,ubuntu24,20261129.29.1\n".to_vec(),
             ),
         ],
+        taken: super::super::api::Taken {
+            id: 3,
+            created: String::new(),
+            copies: 1,
+        },
     });
     let mut read = super::super::results::seconds(&artifacts).unwrap();
     let reasons = super::super::fast::assign_step_machines(&mut read.artifacts, &jobs, "github");
@@ -2003,42 +2018,7 @@ async fn a_machine_report_in_another_artifact_cannot_name_a_jobs_timed_steps() {
     );
 }
 
-// Where only one artifact matches, `gh run download` may put its files in the directory itself, not in a directory of its
-// own: each file is then given as its path under the directory, which is its path under its artifact, and a job's
-// directory is not taken for an artifact's.
-#[tokio::test]
-async fn the_files_of_the_one_artifact_that_matches_are_read_by_their_path_under_the_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let text = "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -D ] && out=\"$2\"; shift; done\n\
-                mkdir -p \"$out/test\" \"$out/lint\"\nprintf tests > \"$out/test/rust.xml\"\n\
-                printf seconds > \"$out/lint/lint.seconds.csv\"\n";
-    let script = dir.path().join("gh");
-    std::fs::write(&script, text).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let gh = Gh::new(
-        &script.display().to_string(),
-        "o/r",
-        Credential::Given("the-token".to_string()),
-        dir.path(),
-    );
-    let artifacts = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
-    let [artifact] = artifacts.as_slice() else {
-        panic!("one artifact: {artifacts:?}");
-    };
-    assert_eq!(artifact.name, None);
-    let mut files = Artifact::into_files(artifacts);
-    files.sort();
-    assert_eq!(
-        files,
-        vec![
-            ("lint/lint.seconds.csv".to_string(), b"seconds".to_vec()),
-            ("test/rust.xml".to_string(), b"tests".to_vec()),
-        ]
-    );
-}
-
-// What a run uploaded is fetched by `gh run download`, which says what GitHub refused in words on its standard error and
+// What a run uploaded is fetched by `gh api`, which says what GitHub refused in words on its standard error and
 // no headers. GitHub's limit and its 5xx pass by themselves (GitHub's guide to its rate limits, and RFC 9110 on 5xx), so
 // a fetch they keep from being done is held, as the same refusal to any other request is, and not a failure of the
 // fetch: the run's results are then read by asking again. A refusal no wait mends is not held.
@@ -3114,4 +3094,150 @@ fn a_workflow_step_keeps_the_utc_seconds_of_its_reported_time() {
     assert!(step(&given).unwrap().reported_time.is_none());
     given["completed_at"] = Value::Null;
     assert!(step(&given).unwrap().reported_time.is_none());
+}
+
+/// A zip of these files, each by its path, as GitHub gives an artifact.
+fn zipped(files: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (path, text) in files {
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file(*path, options).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// A `gh` in this directory that answers a run's list of artifacts and the zip of each of them by its id, writing
+/// each call's arguments to the file `asked`.
+fn gh_with_artifacts(dir: &std::path::Path, listed: Value, zips: &[(u64, Vec<u8>)]) -> Gh {
+    std::fs::write(dir.join("listed"), answer("200 OK", &listed.to_string())).unwrap();
+    for (id, bytes) in zips {
+        std::fs::write(dir.join(format!("{id}.zip")), bytes).unwrap();
+    }
+    let text = r#"#!/bin/sh
+echo "$*" >> '{dir}/asked'
+case "$*" in
+*actions/runs/9/artifacts*) cat '{dir}/listed' ;;
+*actions/artifacts/*/zip*) id=$(echo "$*" | sed 's|.*actions/artifacts/\([0-9]*\)/zip.*|\1|'); cat '{dir}/'"$id".zip ;;
+esac
+"#
+    .replace("{dir}", &dir.display().to_string());
+    let script = dir.join("gh");
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir,
+    )
+}
+
+fn artifact_listed(id: u64, name: &str, created: &str, expired: bool) -> Value {
+    json!({ "id": id, "name": name, "created_at": created, "expired": expired })
+}
+
+/// The files read of the artifacts of `test-results` of run 9, sorted.
+async fn read_of(gh: &Gh) -> Vec<(String, Vec<u8>)> {
+    let artifacts = gh.artifact(9, "test-results").await.unwrap().expect("downloaded");
+    let mut files = Artifact::into_files(artifacts);
+    files.sort();
+    files
+}
+
+// A run again of a job in its run leaves two artifacts of a name, and ids do not follow the time each was made
+// (GitHub lists the higher id first, research/rerun-in-the-same-run-read.md): the one made later is read. An expired
+// copy made later still is not there to read, and an artifact of another job's name is read beside it, one of an
+// unrelated name is not.
+#[tokio::test]
+async fn of_two_artifacts_of_one_name_the_one_made_later_is_read_whatever_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let listed = json!({ "total_count": 5, "artifacts": [
+        artifact_listed(40, "other", "2026-12-16T13:30:00Z", false),
+        artifact_listed(30, "test-results", "2026-12-16T13:29:00Z", true),
+        artifact_listed(20, "test-results", "2026-12-16T13:27:45Z", false),
+        artifact_listed(10, "test-results", "2026-12-16T13:28:19Z", false),
+        artifact_listed(5, "test-results-lint", "2026-12-16T13:20:00Z", false),
+    ] });
+    let zips = [
+        (20, zipped(&[("test/rust.xml", "earlier")])),
+        (10, zipped(&[("test/rust.xml", "later")])),
+        (5, zipped(&[("lint/lint.seconds.csv", "seconds")])),
+    ];
+    let gh = gh_with_artifacts(dir.path(), listed, &zips);
+    assert_eq!(
+        read_of(&gh).await,
+        [
+            ("lint/lint.seconds.csv".to_string(), b"seconds".to_vec()),
+            ("test/rust.xml".to_string(), b"later".to_vec()),
+        ]
+    );
+}
+
+// A list or a download of a run's artifacts that passes its limit is the network's failure, which the engine waits
+// out, not one it pauses the work for. The runtime's clock is stopped, so the limit passes at once.
+#[tokio::test(start_paused = true)]
+async fn a_run_artifact_that_passes_its_limit_is_held_as_the_networks() {
+    use decide::run::Failure;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("gh");
+    std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    )
+    .within(std::time::Duration::from_millis(200));
+    let failed = gh.artifact(9, "test-results").await.expect_err("given up");
+    let (kind, _) = crate::acts::failing::kind(&failed, async || Some(true)).await;
+    assert_eq!(kind, Failure::Held, "{failed:?}");
+}
+
+// The download of a listed artifact that passes its limit is the network's failure too; its failure is told apart on a
+// path of its own. The limit is long, so that the list is answered within it however busy the machine is, and the
+// runtime's clock is stopped once the download is under way, so that the limit then passes at once.
+#[tokio::test]
+async fn a_download_of_an_artifact_that_passes_its_limit_is_held_as_the_networks() {
+    use decide::run::Failure;
+    let dir = tempfile::tempdir().unwrap();
+    let listed = json!({ "total_count": 1, "artifacts": [
+        artifact_listed(10, "test-results", "2026-12-16T13:28:19Z", false),
+    ] });
+    std::fs::write(dir.path().join("listed"), answer("200 OK", &listed.to_string())).unwrap();
+    let script = dir.path().join("gh");
+    let text = r#"#!/bin/sh
+case "$*" in
+*actions/runs/9/artifacts*) cat '{dir}/listed' ;;
+*) : > '{dir}/downloading'; exec sleep 30 ;;
+esac
+"#
+    .replace("{dir}", &dir.path().display().to_string());
+    std::fs::write(&script, text).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let gh = Gh::new(
+        &script.display().to_string(),
+        "o/r",
+        Credential::Given("the-token".to_string()),
+        dir.path(),
+    )
+    .within(std::time::Duration::from_secs(20));
+    let call = gh.artifact(9, "test-results");
+    tokio::pin!(call);
+    while !dir.path().join("downloading").exists() {
+        tokio::select! {
+            done = &mut call => panic!("ended before its download began: {:?}", done.map(|_| ())),
+            () = tokio::time::sleep(std::time::Duration::from_millis(1)) => {}
+        }
+    }
+    tokio::time::pause();
+    let failed = call.await.expect_err("given up");
+    assert!(failed.why.contains("/zip did not end within"), "{failed}");
+    let (kind, _) = crate::acts::failing::kind(&failed, async || Some(true)).await;
+    assert_eq!(kind, Failure::Held, "{failed:?}");
 }

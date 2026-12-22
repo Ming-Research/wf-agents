@@ -219,6 +219,46 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "session_unavailable",
             "round_session_unreadable",
             "round_permissions_unavailable",
+            "tree_project_unavailable",
+            "tree_project_mismatch",
+            "tree_version_unavailable",
+            "tree_read_unavailable",
+            "tree_read_words",
+            "tree_directory",
+            "tree_read_form",
+            "tree_file",
+            "tree_range",
+            "tree_empty",
+            "tree_complete",
+            "tree_cut",
+            "tree_path_refused",
+            "tree_size_refused",
+            "tree_batch_refused",
+            "tree_object_refused",
+            "tree_encoding_refused",
+            "tree_range_refused",
+            "tree_stopped",
+            "tree_stage_opening",
+            "tree_stage_question",
+            "tree_stage_read",
+            "tree_stage_reply",
+            "tree_stage_final",
+            "tree_stage_evidence",
+            "tree_stop_version",
+            "tree_stop_tools",
+            "tree_stop_connectors",
+            "tree_stop_protocol",
+            "tree_stop_receipt",
+            "tree_stop_invalid_request",
+            "tree_stop_invalid_answer",
+            "tree_stop_limit",
+            "tree_stop_repeated",
+            "tree_stop_input",
+            "tree_stop_stopped",
+            "tree_stop_program",
+            "tree_stop_evidence",
+            "tree_history",
+            "tree_start",
             "session_id_unavailable",
             "earlier_round_unsupported",
             "session_busy",
@@ -298,6 +338,7 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "cut",
             "past_end",
             "moment",
+            "moment_ahead",
             "unknown",
             "makers_none",
             "none",
@@ -2734,6 +2775,9 @@ pub struct AskProtected {
     /// Said after the text of the project's declaration among the files, where the engine that is running cannot use it
     /// as the change leaves it: `{why}` why.
     pub declaration_unusable: String,
+    /// Said after the text of a file whose change was turned down before and is asked about again: `{why}` why it was
+    /// asked then.
+    pub refused_before: String,
     pub options: Vec<AskOption>,
     /// The number of the option, counted from 1, by which the owner lets the change of each file asked about merge: the
     /// check before the merge passes a change under the protected paths only where each of its files was let merge so.
@@ -2751,11 +2795,15 @@ pub struct AskOption {
 
 /// The form: the fields of the kind of return that does the cell's work, in their order, the same for every cell of
 /// a line; the blocks of the line's cells go in the field [`OUTPUTS`]. The kind that asks for tools holds each tool
-/// the flow names, and nothing else.
+/// the flow names and the fields of `tools`, and nothing else.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Form {
     /// The engine's fields a return that does the cell's work holds, by name, in order.
     pub outcome: Vec<String>,
+    /// The engine's fields a return that asks for tools may hold beside them, by name, in order.
+    // default: a flow kept from before the kind held any has no such list, and its form holds none.
+    #[serde(default)]
+    pub tools: Vec<String>,
 }
 
 /// What holds together the part on returning of a line's system prompt, the same for every cell of the flow.
@@ -2941,13 +2989,16 @@ pub struct SentBackFaults {
     pub unexplained: String,
     /// `{path}` a file of the project's expected values that the work changes, and of which it says not why.
     pub unexplained_expected: String,
+    /// `{path}` a file the project protects whose change was turned down and that the work left as it was, with no new
+    /// reason.
+    pub refused: String,
     /// `{path}` a file that the run of a line that changes only the project's tests changed, and that is none of them.
     pub not_a_test: String,
     /// `{commit}` a commit of the work's branch, not on main, whose author, `{author}`, or committer, `{committer}`,
     /// is not the installation's identity, `{identity}`, each as git writes it.
     pub not_by_identity: String,
-    /// `{changes}` what git says the worktree holds of files it tracks that are not committed, where the round of a
-    /// line that may change the work ended with a return that asks for no call.
+    /// `{changes}` what git says the worktree holds that is not committed, files it neither tracks nor ignores among
+    /// them, where the round of a line that may change the work ended.
     pub uncommitted: String,
     /// `{changes}` the same, where a merge is under way in the worktree, begun and not committed.
     pub merging: String,
@@ -2959,8 +3010,8 @@ pub struct SentBackFaults {
     /// lacks.
     pub not_an_entry: String,
     /// `{faults}` each fault found in the forms of the design tree's files on the work's branch, a line to a fault, as
-    /// `agents/tree.toml` words it, where the round's line may change the work, its return asks for no call, and the
-    /// work's change against main changes the tree.
+    /// `agents/tree.toml` words it, where the round's line may change the work and not only its tests, and the work's
+    /// change against main changes the tree.
     pub tree_form: String,
     /// `{block}` what an act of the engine's wrote, dealt with by a return that leaves nothing new that runs the act,
     /// and `{runs}` the blocks that run the act, each between backticks, joined by `between`.
@@ -3394,7 +3445,8 @@ fn at_a_line_start(text: &str, words: &str) -> Option<usize> {
 /// What a result of `run_tests` says of a measurement it ran in slices: its slices and rounds, what it held of its
 /// machine and why it stopped, the resolution each deciding metric is judged by, each comparison and each twin's line,
 /// how many comparisons ended as changed against what chance gives, each slice's jobs, as `[result]` says jobs, and
-/// what each slice measured, as the file it uploaded holds it. `{...}` are filled in a run.
+/// what each slice measured, the count of the rows kept or, for a slice not judged, the file it uploaded. `{...}` are
+/// filled in a run.
 #[derive(Clone, Debug, Deserialize)]
 pub struct MeasurementWords {
     /// What opens it: `{name}` the measurement, `{workflow}` its workflow, `{commit}` the commit measured, `{base}` the
@@ -3497,6 +3549,11 @@ pub struct MeasurementWords {
     pub units_join: String,
     /// What a slice wrote: `{slice}`, `{rows}` how many rows its file holds, `{table}` its lines as it holds them.
     pub measured: String,
+    /// A slice whose rows the engine keeps, in place of its table: `{slice}`, `{rows}` how many rows its file holds.
+    pub kept: String,
+    /// Where the kept rows are read, said once after the slices: `{work}`, `{asking}`, `{measure}` and `{again}` what the
+    /// runs of the measurement are kept under.
+    pub kept_where: String,
     /// What a slice measured is not known: `{slice}`, `{why}`.
     pub unreadable: String,
 }
@@ -4103,6 +4160,9 @@ pub struct Merge {
     pub moved: String,
     /// The work's head moved since the check passed: the merge fails in passing, and the review and the check run first.
     pub unreviewed: String,
+    /// A list of changed files with their reasons is one a review has not seen: the merge fails in passing, and the
+    /// review and the check run first.
+    pub unreviewed_reasons: String,
     /// What the round says, as an observation, where the commit the merge landed has not the tree of the commit the check
     /// passed, so that what the check found of the one is kept as no reading of main: `{main}`, `{checked}` the commit
     /// the check passed, `{commit}` the commit the merge landed.
@@ -4224,6 +4284,9 @@ pub struct Check {
     pub flaky_job: String,
     /// The step of a job that failed, as `{step}` of `flaky_job` has it: `{step}` its name.
     pub step_named: String,
+    /// That a run held more than one artifact of a name and which the check read: `{url}` the run's, `{copies}` how
+    /// many, `{name}` the artifacts' name, `{created}` and `{id}` of the one made last.
+    pub copy_taken: String,
     /// What the check says of the budgets the project gives the steps its commands took, in files ending `.budgets.csv`
     /// beside their files of seconds, as an observation of the last work of the lot the full workflows judged. Steps that
     /// took longer than their budget: `over_budget`, `{commit}` the commit checked and `{steps}` each as
@@ -4380,6 +4443,9 @@ pub struct Found {
     pub protected_unreadable: String,
     /// The work's head is not one the review dealt with: the check fails in passing, and the review runs first.
     pub unreviewed: String,
+    /// A list of changed files with their reasons is one a review has not dealt with: the check fails in passing, and
+    /// the review runs first.
+    pub unreviewed_reasons: String,
     /// The commit checked changes nothing against main: there is nothing to merge.
     pub empty: String,
 }
@@ -4668,6 +4734,7 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
     let returns: Return = from.file(&return_file, unknown)?;
     let fields: BTreeMap<String, Field> = from.each(&at.join("return").join("fields"), None, unknown)?;
     let named = (returns.form.outcome.iter())
+        .chain(&returns.form.tools)
         .chain(&returns.how_you_return.listed)
         .chain(&returns.how_you_return.reads);
     for name in named {

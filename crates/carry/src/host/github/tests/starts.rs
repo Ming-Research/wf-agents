@@ -48,7 +48,8 @@ async fn the_start_of_a_new_work_on_github() {
     )
     .await;
     started.expect("the work starts");
-    made(&starts, &[("git read", 6), ("git change", 2), ("git remote", 1)]);
+    // The writing of the files and the unlocking after it are the engine's own starts, as on the local host.
+    made(&starts, &[("git read", 6), ("git change", 4), ("git remote", 1)]);
 }
 
 /// What the check asks the host before it judges: who made the commits the work's head brings, the repository's

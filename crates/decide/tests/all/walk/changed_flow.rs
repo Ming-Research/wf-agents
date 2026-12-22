@@ -91,3 +91,61 @@ fn a_hurry_recorded_before_a_move_reads_by_the_name_the_move_gave_its_block_and_
     assert_eq!(records.hurried[0].block, BlockId::from("new"));
     assert_eq!(records.hurried[1].block, BlockId::from("old"));
 }
+
+// A cell of an earlier flow watched only `brief`; the later one watches `note` as well.
+fn watches_note_too() -> (World, Seq) {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    let note = w.person_writes("note");
+    w.run("a", &[]);
+    w.install(vec![cell("a", &["brief", "note"], &[]), gate()]);
+    (w, note)
+}
+
+#[test]
+fn a_new_watch_runs_no_cell_for_a_version_written_before_its_last_finished_run() {
+    let (w, _) = watches_note_too();
+    assert_eq!(w.decide(), resting());
+}
+
+#[test]
+fn a_new_watch_runs_its_cell_for_a_version_written_after_its_last_finished_run() {
+    let (mut w, _) = watches_note_too();
+    let later = w.person_writes("note");
+    let Decision::Run { cell, basis, .. } = w.decide() else {
+        panic!("{:?}", w.decide());
+    };
+    assert_eq!((cell.as_str(), basis[&BlockId::from("note")]), ("a", Some(later)));
+}
+
+#[test]
+fn a_run_abandoned_before_a_new_watch_covers_nothing() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.person_writes("brief");
+    let note = w.person_writes("note");
+    w.start("a");
+    w.returns("a");
+    w.install(vec![cell("b", &["brief"], &[]), gate()]);
+    w.abandon();
+    w.install(vec![cell("a", &["brief", "note"], &[]), gate()]);
+    let Decision::Run { cell, basis, .. } = w.decide() else {
+        panic!("{:?}", w.decide());
+    };
+    assert_eq!((cell.as_str(), basis[&BlockId::from("note")]), ("a", Some(note)));
+}
+
+// Each entry of a dialogue is dealt with on its own: one nobody has dealt with is not covered by a run that did not
+// watch the block.
+#[test]
+fn a_new_watch_leaves_an_entry_of_a_dialogue_to_be_dealt_with() {
+    let mut w = World::with_gate(vec![cell("a", &["brief"], &[])]);
+    w.dialogue("talk");
+    w.person_writes("brief");
+    let entry = w.person_writes("talk");
+    w.run("a", &[]);
+    w.install(vec![cell("a", &["brief", "talk"], &[]), gate()]);
+    let Decision::Run { cell, basis, .. } = w.decide() else {
+        panic!("{:?}", w.decide());
+    };
+    assert_eq!((cell.as_str(), basis[&BlockId::from("talk")]), ("a", Some(entry)));
+}

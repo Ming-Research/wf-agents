@@ -61,6 +61,7 @@ extern crate test_support;
 mod account_ceilings;
 mod backups;
 pub mod before_migration;
+mod checkpoints;
 mod declarations;
 mod flows;
 mod guarded;
@@ -92,12 +93,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use decide::{BlockId, HaltId, Pauser, RunId, Seq};
+use decide::{BlockId, HaltId, RunId, Seq};
 use rusqlite::config::DbConfig;
 use rusqlite::{CachedStatement, Connection, OptionalExtension, Params, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use work::{Actor, LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
+pub use checkpoints::Checkpoints;
 pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{
@@ -121,7 +124,7 @@ pub use observations::{
 pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
 };
-pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
+pub use samples::{KindSample, RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
 /// How a measurement's turn on a machine ended, as the table `machine_holds` says it.
@@ -310,12 +313,19 @@ impl Switch {
     }
 }
 
+/// Who turned a switch: the owner, or the engine itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TurnedBy {
+    Owner,
+    Engine,
+}
+
 /// A pause of everything, which the installation kept before Pause all became a batch of pauses of the works, set or
-/// lifted at this time by this pauser: what the store keeps of it, every one in order. Nothing sets it now.
+/// lifted at this time by this one: what the store keeps of it, every one in order. Nothing sets it now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetiredPause {
     pub paused: bool,
-    pub by: Pauser,
+    pub by: TurnedBy,
     pub at: Time,
 }
 
@@ -730,6 +740,9 @@ pub trait Storage {
     /// Every version of a flow kept, with its outline, in the order of their digests.
     fn outlines(&self) -> Result<Vec<KeptOutline>, Fault>;
 
+    /// One file of a kept flow version, if both the version and the path were recorded.
+    fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, Fault>;
+
     /// Keeps changes of items made together, at one time and for one reason, each after its item's earlier changes and
     /// in the order given, with what each of these works has that the store does not hold yet, in one transaction: all
     /// of it or none, with the main dependencies as they leave them ([`Storage::mains`]), each main one chosen among
@@ -1079,6 +1092,14 @@ pub trait Storage {
 /// How long a connection of the store's waits for another that holds the file before it gives up.
 pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
+/// How many KiB of pages the store's own connection keeps in memory: a full run of the tests touches some 38 MiB of the
+/// index by test (data: `research/engine-loop-stalls-measured.md`).
+const CACHE_KIB: i64 = 64 * 1024;
+
+/// How large the log may grow, in pages, before a commit of the store's own connection checkpoints it: 256 MiB of pages
+/// of 4 KiB.
+const AUTOCHECKPOINT_PAGES: i64 = 65_536;
+
 /// How many statements a connection of the store's keeps prepared ([`cached`]): several times the statements the store
 /// has, which are fixed text. Past it the one used longest ago is dropped and compiled again when next run.
 const KEPT: usize = 512;
@@ -1177,7 +1198,7 @@ impl Store {
     }
 
     /// The latest row of a switch: whether it is on, who turned it so and when; none where it has no row.
-    fn latest(&self, switch: Switch) -> Result<Option<(bool, Pauser, Time)>, Fault> {
+    fn latest(&self, switch: Switch) -> Result<Option<(bool, TurnedBy, Time)>, Fault> {
         let latest = cached(
             &self.db,
             "SELECT is_on, by, time FROM switches WHERE switch = ?1 ORDER BY n DESC LIMIT 1",
@@ -1191,22 +1212,13 @@ impl Store {
             .transpose()
     }
 
-    /// Keeps a switch as turned on or off by this person at this time.
-    fn keep_switch(&mut self, switch: Switch, on: bool, by: Pauser, at: Time) -> Result<(), Fault> {
+    /// Keeps a switch as turned on or off by this one at this time.
+    fn keep_switch(&mut self, switch: Switch, on: bool, by: TurnedBy, at: Time) -> Result<(), Fault> {
         self.write(|db| {
             execute(
                 db,
                 "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, ?2, ?3, ?4)",
-                // A switch row names the owner, who turns it, as `Owner`: the table's own check allows nothing else.
-                rusqlite::params![
-                    switch.name(),
-                    on,
-                    match by {
-                        Pauser::Person => "Owner",
-                        Pauser::Engine => "Engine",
-                    },
-                    at.0
-                ],
+                rusqlite::params![switch.name(), on, tables::name("switches", &by)?, at.0],
             )?;
             Ok(())
         })
@@ -1272,6 +1284,14 @@ impl Store {
         store
             .db
             .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+        // A negative size is in KiB.
+        store.db.pragma_update(None, "cache_size", -CACHE_KIB)?;
+        // The engine checkpoints the log beside its loop ([`Checkpoints`]), so that a commit of the loop's does not
+        // stop to do it. A commit still does where the log reaches this many pages, so that the log stays bounded where
+        // the other falls behind; a command that opens the store on its own checkpoints as it closes.
+        store
+            .db
+            .pragma_update(None, "wal_autocheckpoint", AUTOCHECKPOINT_PAGES)?;
         Ok(store)
     }
 
@@ -1484,6 +1504,10 @@ impl Storage for Store {
         flows::outlines(&self.db)
     }
 
+    fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, Fault> {
+        flows::file(&self.db, version, path)
+    }
+
     fn change(
         &mut self,
         at: Time,
@@ -1610,7 +1634,7 @@ impl Storage for Store {
             execute(
                 db,
                 "INSERT INTO switches (switch, is_on, by, time) VALUES (?1, 0, ?2, ?3)",
-                rusqlite::params![RETIRED_PAUSE, tables::name("switches", &Pauser::Engine)?, at.0],
+                rusqlite::params![RETIRED_PAUSE, tables::name("switches", &TurnedBy::Engine)?, at.0],
             )?;
             Ok(())
         })
@@ -1624,7 +1648,7 @@ impl Storage for Store {
     }
 
     fn keep_warm(&mut self, warm: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::KeepWarm, warm, Pauser::Person, at)
+        self.keep_switch(Switch::KeepWarm, warm, TurnedBy::Owner, at)
     }
 
     fn moving_on(&self) -> Result<bool, Fault> {
@@ -1635,7 +1659,7 @@ impl Storage for Store {
     }
 
     fn set_moving_on(&mut self, moving: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::MovingOn, moving, Pauser::Person, at)
+        self.keep_switch(Switch::MovingOn, moving, TurnedBy::Owner, at)
     }
 
     fn architect_answers(&self) -> Result<bool, Fault> {
@@ -1646,7 +1670,7 @@ impl Storage for Store {
     }
 
     fn set_architect_answers(&mut self, answering: bool, at: Time) -> Result<(), Fault> {
-        self.keep_switch(Switch::ArchitectAnswers, answering, Pauser::Person, at)
+        self.keep_switch(Switch::ArchitectAnswers, answering, TurnedBy::Owner, at)
     }
 
     fn accounts(&self) -> Result<Vec<AccountRecord>, Fault> {

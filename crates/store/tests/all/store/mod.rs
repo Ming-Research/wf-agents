@@ -7,6 +7,7 @@ mod actors;
 mod asked_at_finish;
 mod cache_written;
 mod changes;
+mod checkpoints;
 mod declarations;
 mod diverged;
 mod everything;
@@ -417,6 +418,8 @@ impl Driver {
         // is inserted once.
         self.work.halts.remove(&call);
         self.work.halts.insert(call, engine::Halt::Asked(question.clone()));
+        // A question is no call of a tool, so nothing is judged of it.
+        self.work.first_asked.remove(&call);
         let round = *(self.work.back.keys())
             .rfind(|(of, _)| *of == run)
             .expect("what came back of the round");
@@ -692,6 +695,7 @@ fn history(d: &mut Driver) {
                 machine: None,
             },
         ],
+        measured_slice: None,
     };
     // The check before the merge asked for another full workflow under the same asking: its run is another reading,
     // kept beside the first.

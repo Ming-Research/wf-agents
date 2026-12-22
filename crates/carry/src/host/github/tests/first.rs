@@ -151,7 +151,7 @@ async fn a_first_check_that_fails_cancels_the_full_run_before_its_own_run_ends_a
     );
     assert!(failed.starts_with(&opening), "{failed}");
     assert!(
-        failed.ends_with("These failed again on the commit, but not on the head of main: `lint`."),
+        failed.ends_with("These failed on the commit, but not on the head of main: `lint`."),
         "{failed}"
     );
     let fast = |commit: &str| ("fast".to_string(), "fast.yml".to_string(), commit.to_string());
@@ -179,7 +179,7 @@ async fn a_first_check_that_fails_on_mains_head_as_well_holds_the_commit_and_can
     assert_eq!(verdict.failed, None, "{verdict:?}");
     let held = verdict.held.expect("held");
     let says = format!(
-        "These failed on the commit, failed again when they were run again, and also failed on the head of main, \
+        "These failed on the commit, and also failed on the head of main, \
          {main}: `lint`.\n\nThe checks the project runs first, `lint`, did not pass on the commit {head}"
     );
     assert!(held.starts_with(&says), "{held}");
@@ -684,7 +684,7 @@ async fn a_first_check_that_fails_after_the_full_workflows_passed_still_fails_th
         "{failed}"
     );
     assert!(
-        failed.ends_with("These failed again on the commit, but not on the head of main: `lint`."),
+        failed.ends_with("These failed on the commit, but not on the head of main: `lint`."),
         "{failed}"
     );
 }
@@ -960,4 +960,79 @@ async fn a_flaky_first_check_asks_anew_only_for_the_full_workflow_cancelled_besi
         link(numbers_of(&hub, "slow.yml")[1]),
     );
     assert!(by.contains(&ci_run) && by.contains(&slow_anew), "{by}");
+}
+
+// A first check whose results mark its failure `type="recurs"` is not run again on the commit: the run that found it
+// stands as the run on the commit, and main's head is still read, so that a lint main fails as well holds the commit.
+#[tokio::test]
+async fn a_first_check_that_recurs_is_not_run_again_on_the_commit_and_holds_where_main_fails_it() {
+    let hub = Hub::new().with(lint_first);
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    let xml =
+        r#"<testsuites><testsuite name="lint"><error type="recurs">Type mismatch</error></testsuite></testsuites>"#;
+    let marked = vec![("lint.xml".to_string(), xml.as_bytes().to_vec())];
+    let green = Some(("test-results", fast::junit_green()));
+    hub.github()
+        .of_workflow("ci.yml", &head, vec![passed("lint"), passed("test")], green);
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &head,
+        vec![(vec![check("lint", red())], Some(("test-results", marked)))],
+    );
+    hub.github()
+        .of_workflow("fast.yml", &main, vec![check("lint", red())], None);
+    hub.github().runs_go_on();
+    let (verdict, _, _) = hub.red_first(&head).await;
+    assert_eq!(verdict.failed, None, "{verdict:?}");
+    assert!(verdict.held.is_some(), "{verdict:?}");
+    let on_commit = (runs(&hub).iter())
+        .filter(|(workflow, commit, ..)| workflow == "fast.yml" && *commit == head)
+        .count();
+    assert_eq!(on_commit, 1, "{:?}", runs(&hub));
+}
+
+// Of two first checks that fail, only the one whose results mark its failure `type="recurs"` is not run again: the other
+// is run again on the commit, where it passes and is said flaky, and main failing the marked one holds the commit.
+#[tokio::test]
+async fn a_first_check_that_does_not_recur_is_run_again_beside_one_that_does() {
+    let hub = Hub::new().with(lint_first).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.checks.push("proof".to_string());
+        ci.full.first_checks.push("proof".to_string());
+    });
+    let head = hub.committed().await;
+    let main = hub.main_on_github();
+    let xml =
+        r#"<testsuites><testsuite name="proof"><error type="recurs">Type mismatch</error></testsuite></testsuites>"#;
+    let marked = vec![("proof.xml".to_string(), xml.as_bytes().to_vec())];
+    let green = Some(("test-results", fast::junit_green()));
+    hub.github()
+        .of_workflow("ci.yml", &head, vec![passed("lint"), passed("test")], green);
+    hub.github().of_workflow_in_turn(
+        "fast.yml",
+        &head,
+        vec![
+            (
+                vec![check("lint", red()), check("proof", red())],
+                Some(("test-results", marked)),
+            ),
+            (vec![passed("lint")], None),
+        ],
+    );
+    hub.github()
+        .of_workflow("fast.yml", &main, vec![check("proof", red())], None);
+    hub.github().runs_go_on();
+    let (verdict, _, _) = hub.red_first(&head).await;
+    assert_eq!(verdict.failed, None, "{verdict:?}");
+    assert!(verdict.held.is_some(), "{verdict:?}");
+    let on_commit: Vec<String> = (runs(&hub).into_iter())
+        .filter(|(workflow, commit, ..)| workflow == "fast.yml" && *commit == head)
+        .map(|(.., checks)| checks)
+        .collect();
+    assert_eq!(on_commit, ["[\"lint\",\"proof\"]", "[\"lint\"]"]);
+    assert!(
+        (verdict.observations.iter()).any(|said| said.contains("The check `lint`")),
+        "{verdict:?}"
+    );
 }

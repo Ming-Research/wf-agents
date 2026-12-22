@@ -89,6 +89,7 @@ fn engineer() -> flow::Compiled {
                 "head",
                 "test_times",
                 "expected_files",
+                "protected_reasons",
                 "fork_runs",
                 "test_runs",
                 "tree",

@@ -208,23 +208,6 @@ async fn head(place: &git::Place, repo: &Path) -> Result<String, String> {
     git::git(Git::Read, repo, &["rev-parse", &place.reference()]).await
 }
 
-async fn tell_changed_head(
-    round: &Round,
-    place: &git::Place,
-    block: &BlockId,
-    raw: &str,
-    main: &str,
-    teller: &Teller,
-) -> Result<bool, String> {
-    let last = latest(&round.kept, block).and_then(|at| round.kept.contents.get(&(block.clone(), at)));
-    let Some(head) = crate::head::read(&place.dir, raw.to_string(), main, last.map(AsRef::as_ref)).await? else {
-        return Ok(false);
-    };
-    crate::head::keep(place, &head).await?;
-    teller.outside_wrote(block.clone(), head);
-    Ok(true)
-}
-
 async fn workspace(
     project: &Project,
     place: &git::Place,
@@ -505,7 +488,7 @@ impl<H: Host> Inner<H> {
         }
         let head = head(place, &project.repo).await?;
         let main = &submission.main;
-        if tell_changed_head(round, place, block(round, 4)?, &head, main, teller).await? {
+        if self.tell_changed_head(round, place, main, teller).await? {
             return Err(Failed::passing(words.reviews_stale.clone()));
         }
         if let Some(why) = branch_problem(project, main, &head, &self.words).await? {
@@ -559,7 +542,7 @@ impl<H: Host> Inner<H> {
         }
         let head = head(place, &project.repo).await?;
         if head != proof.head {
-            if tell_changed_head(round, place, block(round, 5)?, &head, &main, teller).await? {
+            if self.tell_changed_head(round, place, &main, teller).await? {
                 return Err(Failed::passing(words.proof_changed.clone()));
             }
             // The reviews still cover the normalized head. Repeat the branch check on the new raw tip.
@@ -575,6 +558,25 @@ impl<H: Host> Inner<H> {
             handed(completed, conclusion, None),
             handed(saved, snapshot, None),
         ]))
+    }
+
+    /// Reads the branch for a head the records do not hold, main being `main`, and tells what it finds with the lists
+    /// of the head's changed files: whether the head is another.
+    pub(super) async fn tell_changed_head(
+        &self,
+        round: &Round,
+        place: &git::Place,
+        main: &str,
+        teller: &Teller,
+    ) -> Result<bool, String> {
+        let protecting = self.protecting.get();
+        let reading = branch::Reading {
+            tree: protecting.tree.clone(),
+            main: main.to_string(),
+            paths: protecting.listed(),
+        };
+        let mut looking = Looking::of(&round.flow, &round.kept, reading, Some(round.run));
+        looking.tell_head(place, teller).await
     }
 
     pub(super) async fn check_completion_release(&self, release: &Release, place: &git::Place) -> Result<(), String> {
@@ -628,6 +630,7 @@ mod tests {
                         "conversation",
                         "dependencies",
                         "expected_files",
+                        "protected_reasons",
                         "fork_runs",
                         "handed_in",
                         "head",
@@ -711,7 +714,7 @@ mod tests {
     async fn a_clean_checkout_with_an_unreported_aside_file_cannot_complete() {
         let repo = Repo::new("true");
         let place = repo.place(WorkNumber(7));
-        git::start(&repo.project, &place, "main", "main").await.unwrap();
+        git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
         std::fs::write(place.dir.join("weather.txt"), "The work's notes.\n").unwrap();
         let main = commit(&repo.project.repo, "weather.txt", "Main's weather.\n");
         git::set_aside(&place.dir, &main).await.unwrap();
@@ -733,7 +736,7 @@ mod tests {
         let (repo, _, _) = Repo::with_a_submodule("true");
         let place = repo.place(WorkNumber(7));
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
-        git::start(&repo.project, &place, &main, &main).await.unwrap();
+        git::start(&repo.project, &place, &main, &main, ()).await.unwrap();
         let lib = place.dir.join("lib");
         std::fs::create_dir_all(&lib).unwrap();
         assert!(lib.read_dir().unwrap().next().is_none());
@@ -805,7 +808,7 @@ mod tests {
         let repo = Repo::new("true");
         let place = repo.place(WorkNumber(7));
         let start = run(&repo.project.repo, &["rev-parse", "main"]);
-        git::start(&repo.project, &place, &start, &start).await.unwrap();
+        git::start(&repo.project, &place, &start, &start, ()).await.unwrap();
         let main = commit(&repo.project.repo, "greeting.txt", "Hello, from main.\n");
         let words = super::super::words();
         assert_eq!(branch_problem(&repo.project, &main, &start, &words).await, Ok(None));
@@ -828,7 +831,7 @@ mod tests {
     async fn a_staged_change_and_an_unfinished_git_operation_block_completion() {
         let repo = Repo::new("true");
         let place = repo.place(WorkNumber(7));
-        git::start(&repo.project, &place, "main", "main").await.unwrap();
+        git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
         let words = super::super::words().completion.unwrap();
         std::fs::write(place.dir.join("weather.txt"), "The work's notes.\n").unwrap();
         run(&place.dir, &["add", "weather.txt"]);
@@ -848,7 +851,7 @@ mod tests {
     async fn a_bisect_and_a_tracked_edit_hidden_from_status_block_completion() {
         let repo = Repo::new("true");
         let place = repo.place(WorkNumber(7));
-        git::start(&repo.project, &place, "main", "main").await.unwrap();
+        git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
         let words = super::super::words().completion.unwrap();
         run(&place.dir, &["bisect", "start"]);
         assert!(run(&place.dir, &["status", "--porcelain"]).is_empty());
@@ -877,7 +880,7 @@ mod tests {
         let place = repo.place(WorkNumber(7));
         let head = run(&repo.project.repo, &["rev-parse", "main"]);
         let main = commit(&repo.project.repo, "weather.txt", "Main's weather.\n");
-        git::start(&repo.project, &place, &head, &main).await.unwrap();
+        git::start(&repo.project, &place, &head, &main, ()).await.unwrap();
         let round = ending(&Proof {
             head: head.clone(),
             main: main.clone(),
@@ -940,7 +943,7 @@ mod tests {
         let place = repo.place(WorkNumber(7));
         let raw = run(&repo.project.repo, &["rev-parse", "main"]);
         let main = commit(&repo.project.repo, "main.txt", "An unrelated change on main.\n");
-        git::start(&repo.project, &place, &raw, &main).await.unwrap();
+        git::start(&repo.project, &place, &raw, &main, ()).await.unwrap();
 
         let mut round = ending(&Proof {
             head: raw.clone(),
@@ -1215,7 +1218,7 @@ mod tests {
         let repo = Repo::new("true");
         let place = repo.place(WorkNumber(7));
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
-        git::start(&repo.project, &place, &main, &main).await.unwrap();
+        git::start(&repo.project, &place, &main, &main, ()).await.unwrap();
         let proof = Proof {
             head: main.clone(),
             main: main.clone(),

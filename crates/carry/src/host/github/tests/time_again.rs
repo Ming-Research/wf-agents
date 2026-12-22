@@ -369,7 +369,7 @@ async fn a_run_again_for_time_with_a_failed_test_is_judged_by_that_and_asks_for_
         "the run again's test is what failed: {failed}"
     );
     assert!(
-        failed.ends_with("These failed again on the commit, but not on the head of main: `tools::tests::a`."),
+        failed.ends_with("These failed on the commit, but not on the head of main: `tools::tests::a`."),
         "{failed}"
     );
     let ran = [

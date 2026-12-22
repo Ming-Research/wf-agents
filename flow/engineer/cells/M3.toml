@@ -4,7 +4,7 @@ act = "check"
 when = { work_result = "merge" }
 requires = { test = "settled", asked = "answered", review_ok = "yes", test_ok = "yes", design_ok = "yes" }
 # `not_landed`: the look at whether the commit it passed lands says it cannot, and the check makes it again.
-watches = ["head", "main", "asked", "not_landed", "lot", "work_result"]
+watches = ["head", "main", "asked", "not_landed", "lot", "work_result", "expected_files", "protected_reasons"]
 outputs = ["checked", "check"]
 describes = ["code"]
 # The works of a project check and merge a lot at a time, the works `lot` lists: this cell and the merge take the

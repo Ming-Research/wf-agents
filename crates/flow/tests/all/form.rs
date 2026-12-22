@@ -172,6 +172,7 @@ fn engineer() -> Compiled {
             "head",
             "test_times",
             "expected_files",
+            "protected_reasons",
             "lot",
             "fork_runs",
             "test_runs",
@@ -240,7 +241,7 @@ fn the_engineer_s_lines_each_list_their_cells_blocks_and_only_those_that_write_q
 }
 
 #[test]
-fn the_tools_a_flow_names_are_each_a_list_of_requests_in_the_kind_that_asks_for_tools_and_nothing_else() {
+fn the_tools_a_flow_names_are_each_a_list_of_requests_in_the_kind_that_asks_for_tools_beside_the_two_reasons() {
     let form = form::form(&small_with_tools("[\"query\"]"), &beside(), "engineer").expect("the form is made");
     let form_value = parsed(&form);
     let tools = &form_value["properties"]["tools"];
@@ -260,6 +261,8 @@ fn the_tools_a_flow_names_are_each_a_list_of_requests_in_the_kind_that_asks_for_
                     },
                     "maxItems": most,
                 },
+                "protected_changes": { "type": "object", "additionalProperties": { "type": "string" } },
+                "expected_changes": { "type": "object", "additionalProperties": { "type": "string" } },
             },
             "additionalProperties": false,
         })
@@ -299,8 +302,8 @@ fn a_line_s_form_is_the_same_whatever_the_cells_of_other_lines_write() {
 }
 
 // The form is made in three parts, which together are the form as it is sent: the engine's fields, with the kind that
-// asks for tools holding none and `outputs` no block; the line's blocks, as `outputs` holds them; and the flow's tools,
-// as that kind holds them. Nothing is in two of them.
+// asks for tools holding no tool, only the fields beside them, and `outputs` no block; the line's blocks, as `outputs`
+// holds them; and the flow's tools, as that kind holds them. Nothing is in two of them.
 #[test]
 fn the_three_parts_of_a_line_s_form_together_are_the_form_and_none_holds_what_another_does() {
     let flow = small_with_tools("[\"query\"]");
@@ -310,13 +313,18 @@ fn the_three_parts_of_a_line_s_form_together_are_the_form_and_none_holds_what_an
         let fields = parsed(&parts.fields);
         let blocks = parsed(parts.blocks.as_deref().expect("the form has outputs"));
         let tools = parsed(parts.tools.as_deref().expect("the flow names a tool"));
-        assert_eq!(fields["properties"]["tools"]["properties"], json!({}), "{line}");
+        let reasons = fields["properties"]["tools"]["properties"].clone();
+        let named: Vec<&String> = reasons.as_object().expect("an object").keys().collect();
+        assert_eq!(named, ["expected_changes", "protected_changes"], "{line}");
         let outputs = &fields["properties"]["outcome"]["properties"]["outputs"];
         assert!(outputs.get("properties").is_none(), "{line}: {outputs}");
-        assert_eq!(tools, form["properties"]["tools"], "{line}");
+        let mut asking = tools.clone();
+        let properties = asking["properties"].as_object_mut().expect("an object");
+        properties.extend(reasons.as_object().expect("an object").clone());
+        assert_eq!(asking, form["properties"]["tools"], "{line}");
         assert_eq!(blocks, form["properties"]["outcome"]["properties"]["outputs"], "{line}");
         let mut whole = fields.clone();
-        whole["properties"]["tools"] = tools;
+        whole["properties"]["tools"] = asking;
         whole["properties"]["outcome"]["properties"]["outputs"] = blocks;
         assert_eq!(whole, form, "{line}");
     }
@@ -355,7 +363,16 @@ fn the_engineer_s_form_is_made_of_the_files_beside_the_repository_s_flows() {
     let tools = &value["properties"]["tools"]["properties"];
     assert_eq!(
         in_order(&form, "\"tools\": {", tools),
-        ["fork", "query", "run_tests", "version", "conversation", "item_text"]
+        [
+            "fork",
+            "query",
+            "run_tests",
+            "version",
+            "conversation",
+            "item_text",
+            "protected_changes",
+            "expected_changes"
+        ]
     );
     let outcome = &value["properties"]["outcome"];
     assert_eq!(outcome["required"], json!(["dealt_with"]));

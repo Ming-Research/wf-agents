@@ -50,7 +50,7 @@ mod tests {
     /// it started; gives the repository and main's new head.
     async fn moved(file: &str) -> (Repo, String) {
         let repo = Repo::new("true");
-        let started = crate::git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = crate::git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         commit(&started.place.dir, "greeting.txt", "Hello, you.\n");

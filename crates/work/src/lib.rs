@@ -19,12 +19,14 @@ pub mod began_on;
 pub mod conversation;
 pub mod filled;
 pub mod flows;
+pub mod fork_tree;
 pub mod gave;
 pub mod keyed;
 pub mod lots;
 pub mod made_again;
 pub mod measured;
 pub mod observations;
+pub mod queried;
 pub mod remark;
 pub mod sessions;
 pub mod talk;
@@ -40,6 +42,7 @@ pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
 pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
+pub use queried::{Queried, QueryOutcome};
 pub use remark::Remark;
 pub use sessions::{Left, LeftBehind, Ran, RanOn, SaidSession, Session, Why};
 pub use talk::Talked;
@@ -90,6 +93,12 @@ pub struct Work {
     /// Each call that had its result and was made again, because the work did not hold its result, in order (module
     /// [`made_again`]).
     pub made_again: List<MadeAgain>,
+    /// What came of each answer to a `query` call that was taken, in order (module [`queried`]).
+    pub query_outcomes: List<Queried>,
+    /// Of each call of a tool judged as its return was taken, the call that first asked the same request among the
+    /// calls of its cell's row and of its return: itself where the request is new. A call taken before this was judged
+    /// has none, unless the records of new requests named it as new.
+    pub first_asked: Keyed<HaltId, HaltId>,
     /// The calls whose results brought in what the records hold nowhere else, as a read of the project's host does: the
     /// records keep their text, whatever the files of their tools say of keeping results. Held in memory from the
     /// answer on, until the text is kept; a work read from the store again holds the text itself, and none of these.
@@ -299,7 +308,8 @@ macro_rules! own_lists {
             $w.talked,
             $w.item_answers,
             $w.remarks,
-            $w.made_again
+            $w.made_again,
+            $w.query_outcomes
         )
     };
 }
@@ -345,6 +355,8 @@ impl Work {
             halts,
             results,
             made_again,
+            query_outcomes,
+            first_asked,
             brought,
             spent,
             waited,
@@ -387,6 +399,8 @@ impl Work {
             halts: halts.clone(),
             results: results.clone(),
             made_again: made_again.clone(),
+            query_outcomes: query_outcomes.clone(),
+            first_asked: first_asked.clone(),
             brought: brought.clone(),
             spent: spent.clone(),
             waited: waited.clone(),
@@ -448,6 +462,7 @@ impl Work {
         self.moments.hold_from(covering);
         hold(&mut self.filled, place, |e| e.at);
         hold(&mut self.made_again, place, |e| e.at);
+        hold(&mut self.query_outcomes, place, |e| e.at);
         hold(&mut self.sessions, place, |e| e.at);
         hold(&mut self.ran, place, |e| e.at);
         hold(&mut self.measured, place, |e| e.at);
@@ -485,6 +500,7 @@ impl Work {
             && self.moments.held_from() == 0
             && self.filled.held_from() == 0
             && self.made_again.held_from() == 0
+            && self.query_outcomes.held_from() == 0
             && self.sessions.held_from() == 0
             && self.ran.held_from() == 0
             && self.measured.held_from() == 0
@@ -1026,6 +1042,15 @@ pub struct Explained {
     pub told: String,
 }
 
+/// A file the work changes under the protected paths as a look at it found it: the file's change as the engine told it,
+/// and why the work said it is needed, none where nothing said so. A reason holds for the change it was given for alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reasoned {
+    pub why: Option<String>,
+    /// As [`Explained::told`].
+    pub told: String,
+}
+
 /// What came back at the end of a round.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Back {
@@ -1077,6 +1102,11 @@ pub enum Back {
         /// none.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         expected: BTreeMap<String, Explained>,
+        /// Each protected file that something said why of, or that no return and no question of the engine's had held a
+        /// change of before, with its change: kept, so that a corrected reason reaches the review. Returns kept before it
+        /// was kept have none.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        protected_reasons: Box<BTreeMap<String, Reasoned>>,
     },
     /// Nothing came back: the round failed, for this reason, as whatever carried it out says, with the kind of cause
     /// it told apart. The run's next round is given what this one was given, as the kind's handling lets it (crate
@@ -1136,6 +1166,20 @@ impl Question {
 }
 
 impl Work {
+    /// What the work keeps of its rounds' returns, the one that came back last first. Runs return in turns, so their
+    /// numbers do not give that order: the records of the returns do.
+    pub fn returns_latest_first(&self) -> impl Iterator<Item = &Back> {
+        let records = &self.records;
+        let returned = &records.returned;
+        (returned.held_from()..returned.len())
+            .rev()
+            .filter_map(|i| returned.get(i))
+            .filter_map(|ended| {
+                let number = records.returns_before(ended.run, ended.at) + 1;
+                self.back.get(&(ended.run, number)).map(|back| &**back)
+            })
+    }
+
     /// Whether the engine's pause that holds the work now was written as a round the provider's safety check refused
     /// failed: the last round to end before the pause, and after the owner last let the work on, failed so
     /// ([`decide::run::refused_for_safety`]). A pause of a person or of a batch, and one written for another cause, is
@@ -1391,6 +1435,7 @@ mod tests {
             failed: None,
         };
         let fork = |at, usd| Forked {
+            reading: None,
             at: Seq(at),
             run: RunId(1),
             round: 1,
@@ -1494,12 +1539,14 @@ mod tests {
     fn a_fork_that_began_is_unended_until_a_fork_of_its_round_is_kept_after_it() {
         let mut work = Work::default();
         let began = |at, run, round, n| ForkBegan {
+            reading: None,
             at: Seq(at),
             run: RunId(run),
             round,
             n,
         };
         let ended = |at, run, round| Forked {
+            reading: None,
             at: Seq(at),
             run: RunId(run),
             round,

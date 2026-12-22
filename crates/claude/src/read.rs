@@ -721,24 +721,111 @@ fn without_quote(said: &str) -> String {
     said.trim().to_string()
 }
 
+/// Reads the messages used by the isolated fork in the form proved by the CLI receipt trial.
+pub(crate) fn fork_exchange(line: &[u8]) -> Option<program::ForkExchange> {
+    use program::{ForkExchange, ForkIsolation};
+    let value: Value = match serde_json::from_slice(line) {
+        Ok(value) => value,
+        // default: an unreadable exchange event stops the isolated fork.
+        Err(_) => return Some(ForkExchange::Unsafe(ForkIsolation::Protocol)),
+    };
+    if !value["parent_tool_use_id"].is_null() {
+        return Some(ForkExchange::Unsafe(ForkIsolation::Protocol));
+    }
+    match value["type"].as_str()? {
+        "system" if value["subtype"] == "init" => {
+            // The recorded CLI trial establishes the receipt protocol for this version.
+            if value["claude_code_version"] != "2.1.334" {
+                return Some(ForkExchange::Unsafe(ForkIsolation::Version));
+            }
+            if !matches!(value["tools"].as_array().map(Vec::as_slice), Some([only]) if only == STRUCTURED_OUTPUT) {
+                return Some(ForkExchange::Unsafe(ForkIsolation::Tools));
+            }
+            if !value["mcp_servers"].as_array().is_some_and(Vec::is_empty) {
+                return Some(ForkExchange::Unsafe(ForkIsolation::Connectors));
+            }
+            Some(ForkExchange::Ready)
+        }
+        "user" => {
+            let message = &value["message"];
+            let content = &message["content"];
+            if message["role"] != "user" {
+                return Some(ForkExchange::Unsafe(ForkIsolation::Protocol));
+            }
+            if let Some(text) = content.as_str() {
+                return Some(ForkExchange::Receipt(text.to_owned()));
+            }
+            let blocks = content.as_array()?;
+            match blocks.as_slice() {
+                [text] if text["type"] == "text" => {
+                    text["text"].as_str().map(|text| ForkExchange::Receipt(text.to_owned()))
+                }
+                blocks if !blocks.is_empty() && blocks.iter().all(|block| block["type"] == "tool_result") => None,
+                _ => Some(ForkExchange::Unsafe(ForkIsolation::Protocol)),
+            }
+        }
+        "stream_event" if value["event"]["type"] == "message_start" => Some(ForkExchange::ModelCall),
+        "assistant"
+            if value["message"]["content"].as_array().is_some_and(|blocks| {
+                blocks
+                    .iter()
+                    .any(|b| b["type"] == "tool_use" && b["name"] != STRUCTURED_OUTPUT)
+            }) =>
+        {
+            Some(ForkExchange::Unsafe(ForkIsolation::Tools))
+        }
+        "result" => Some(ForkExchange::Return(
+            // default: A result that does not establish success carries no trusted answer.
+            (!value["is_error"].as_bool().unwrap_or(true))
+                .then(|| value.get("structured_output"))
+                .flatten()
+                .filter(|value| !value.is_null())
+                .map(Value::to_string),
+        )),
+        _ => None,
+    }
+}
+
 /// The last message of a round in its session, as the round's stream names it: the id of the last message the program
 /// said it wrote to the session, of the session's own agent or given to it; a subagent's, which is not of the session's
 /// own thread, is passed over, as [`Read`] passes it over. None where the stream names none; why, where a line after
 /// the last that names one cannot be read, which may have named a later message, so that a fork begun at the one before
 /// it would hold less of the session than it is taken to.
 pub fn last_message(stream: &[u8]) -> std::result::Result<Option<String>, String> {
+    message_boundary(stream, false)
+}
+
+pub(crate) fn message_boundary(stream: &[u8], prove: bool) -> std::result::Result<Option<String>, String> {
+    let stream = if prove {
+        std::borrow::Cow::Borrowed(std::str::from_utf8(stream).map_err(|_| "The source stream is not UTF-8.")?)
+    } else {
+        String::from_utf8_lossy(stream)
+    };
     let mut last = None;
     let mut unreadable = 0;
-    for line in String::from_utf8_lossy(stream).lines() {
+    for line in stream.lines() {
         // default: a line that is no JSON is counted in `unreadable`, which is why where it follows the last message.
         let Ok(value) = serde_json::from_str::<Value>(line) else {
             unreadable += 1;
             continue;
         };
         let own = (value["type"] == "assistant" || value["type"] == "user") && value["parent_tool_use_id"].is_null();
-        if let (true, Some(uuid)) = (own, value["uuid"].as_str()) {
-            last = Some(uuid.to_string());
-            unreadable = 0;
+        if own {
+            match value["uuid"].as_str() {
+                Some(id)
+                    if !prove
+                        || (!id.is_empty()
+                            && id.len() <= 128
+                            && id
+                                .bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))) =>
+                {
+                    last = Some(id.to_string());
+                    unreadable = 0;
+                }
+                _ if prove => unreadable += 1,
+                _ => {}
+            }
         }
     }
     match unreadable {
@@ -759,6 +846,49 @@ mod tests {
     /// A stream the command line printed for a session's first round, what named the machine and the account replaced:
     /// a tool used, then the return written in pieces and taken, the result, and a `task_summary` after it.
     const STREAM: &str = include_str!("../../carry/tests/fixtures/stream.jsonl");
+
+    #[test]
+    fn an_isolated_fork_requires_a_supported_cli_with_only_the_structured_return() {
+        use program::{
+            ForkExchange::{Ready, Unsafe},
+            ForkIsolation,
+        };
+        let mut init = json!({
+            "type": "system", "subtype": "init", "claude_code_version": "2.1.334",
+            "tools": [STRUCTURED_OUTPUT], "mcp_servers": []
+        });
+        let exchange = |value: &Value| fork_exchange(value.to_string().as_bytes());
+        assert_eq!(exchange(&init), Some(Ready));
+        init["tools"] = json!([STRUCTURED_OUTPUT, "Read"]);
+        assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Tools)));
+        init["tools"] = json!([]);
+        assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Tools)));
+        init["tools"] = json!([STRUCTURED_OUTPUT]);
+        init["mcp_servers"] = json!([{"name": "external"}]);
+        assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Connectors)));
+        init["mcp_servers"] = json!([]);
+        init["claude_code_version"] = json!("2.1.333");
+        assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Version)));
+        init["claude_code_version"] = json!("2.1.335");
+        assert_eq!(exchange(&init), Some(Unsafe(ForkIsolation::Version)));
+        assert_eq!(
+            exchange(&json!({
+                "type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read"}]}
+            })),
+            Some(Unsafe(ForkIsolation::Tools))
+        );
+    }
+
+    #[test]
+    fn an_isolated_fork_refuses_a_later_message_without_an_id() {
+        let valid = r#"{"type":"assistant","uuid":"old-id"}"#;
+        let later = r#"{"type":"assistant","message":{"content":[]}}"#;
+        assert_eq!(message_boundary(valid.as_bytes(), true), Ok(Some("old-id".into())));
+        assert!(message_boundary(later.as_bytes(), true).is_err());
+        let stream = format!("{valid}\n{later}");
+        assert!(message_boundary(stream.as_bytes(), true).is_err());
+        assert_eq!(last_message(stream.as_bytes()), Ok(Some("old-id".into())));
+    }
 
     // A list of the first line that is not a list of names is no list: it says nothing, not a shorter list.
     #[test]

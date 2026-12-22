@@ -135,6 +135,13 @@ pub enum Event {
     /// host does: it is taken as [`Event::Done`] is, and its text is kept with the work's records whatever the file of
     /// its tool says of keeping its results (`Work::brought`).
     Brought { halt: HaltId, result: String },
+    /// The halt, a call of the tool `query`, has its result: it is taken as [`Event::Done`] is, and what came of the
+    /// answer is kept beside it ([`work::Queried`]).
+    Queried {
+        halt: HaltId,
+        result: String,
+        outcome: work::QueryOutcome,
+    },
     /// The host could not carry the call out for now, for this reason, and says when it may be asked for again where it
     /// knows: the call has no result yet, and the engine holds it until a wait of its own has (crate `decide`, `Held`).
     Held {
@@ -214,10 +221,21 @@ pub enum Event {
     /// A fork of the session the round of this number of the run ran in began, being the fork of this number of that
     /// round, before its program was started: kept with the work, so that what the fork takes is recorded once it ends,
     /// or, where the engine ended first, as the next one starts ([`work::unended_forks`]).
-    ForkBegan { run: RunId, round: usize, n: usize },
+    ForkBegan {
+        run: RunId,
+        round: usize,
+        n: usize,
+        reading: Option<Box<work::fork_tree::Reading>>,
+    },
     /// A fork of the session the round of this number of the run ran in, asked a question, ended, having taken this,
     /// whether it answered or not. It is taken of a work that has ended too, and in whatever place the run's round is.
     Forked { run: RunId, round: usize, took: Took },
+    ForkRead {
+        run: RunId,
+        round: usize,
+        took: Took,
+        reading: Box<work::fork_tree::Reading>,
+    },
     /// The host of the work's repository found the work checked through the pull request of this number, at this
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.
     Pulled { number: u64, url: String },
@@ -347,6 +365,9 @@ pub struct Came {
     /// or an earlier return of the work for the file's change as it was then, says why, kept with the return so that a
     /// later one need not say it again while the file's change is the same.
     pub expected: BTreeMap<String, work::Explained>,
+    /// Each protected file of which this return records a reason, or records that it has none, with its change: kept with
+    /// the return (`work::Back::Returned`).
+    pub protected_reasons: BTreeMap<String, work::Reasoned>,
     /// The line the history of the run's cell gives, as the round ends, for how many of its runs in a row may each ask
     /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
     /// gives none.

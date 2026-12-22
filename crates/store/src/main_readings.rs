@@ -206,6 +206,7 @@ pub(crate) fn newest(db: &Connection, commits: usize) -> Result<Vec<OfProject>, 
                 steps: steps.remove(&number).unwrap_or_default(),
                 run: None,
                 picked: None,
+                measured_slice: None,
             }
             .normalised(),
         ));

@@ -66,20 +66,21 @@
 //! after that process ended takes what such a try took, as its stream says (its result's spend where it printed one,
 //! else its calls at their prices), and tells what the records do not hold of it, but takes no return from it.
 //!
-//! As a round of a line that may change the work ends with a return, the engine looks at what the work's branch changes
-//! under the paths the project protects, and asks the owner by itself where it is a change not asked of yet, beside
-//! the return, each file with why the work says it is needed; where a file of it has no reason, it asks nothing, and a
-//! return that does the cell's work is found wanting for each such file, and so sent back
-//! ([`protected`](crate::protected)). As a round of a line that changes only the project's tests ends with a return of
+//! As a round of a line that may change the work ends with a return of either kind, the engine looks at what the work's
+//! branch changes under the paths the project protects, and asks the owner by itself where it is a change not asked of
+//! yet, beside the return, each file with why the work says it is needed; where a file of it, or of the expected values,
+//! has no reason, the return is found wanting for each such file, and so sent back, and nothing is asked
+//! ([`protected`](crate::protected), [`expected`](crate::expected)). As a round of a line that changes only the project's tests ends with a return of
 //! either kind, what the work itself changed from the head the round began on, which the engine kept before the
 //! round's program was started, to its head as the round ended is held to the tests, and the return is found wanting
 //! for each file that is none of them; a look that cannot be made, a read of the branch that failed among them, fails
 //! the round ([`tests_only`](crate::tests_only)). As a
-//! round of a line that may change the work ends with a return that asks for no call, the return is found wanting where
-//! the worktree holds changes to files git tracks that are not committed, or a merge begun and not committed; a file
-//! git does not track is none. As a round of a line that may change more than the project's tests ends with a return
-//! that asks for no call, the return is found wanting for each fault in the forms of the design tree's files, where the
-//! work's change against main changes the tree; a look that cannot be made fails the round ([`tree`](crate::tree)).
+//! round of a line that may change the work ends with a return of either kind, the return is found wanting where the
+//! worktree holds anything not committed that git does not ignore, a file git does not track among it, or a merge begun
+//! and not committed: a cell that waits for its results leaves the worktree to whichever cell runs next. As a round of a
+//! line that may change more than the project's tests ends with a return of either kind, the return is found wanting for
+//! each fault in the forms of the design tree's files, where the work's change against main changes the tree; a look
+//! that cannot be made fails the round ([`tree`](crate::tree)).
 //!
 //! Before the first round of each run of a cell that takes main in, the work's branch takes in main's head as the host
 //! last gave it ([`catch_up`](crate::catch_up)), and what came of it is kept beside the run's rounds before the round
@@ -149,6 +150,8 @@ use crate::{
 use program::{Begin, NoReturnKind, Program, Registry, RoundStart};
 use service::Swap;
 
+mod tree_trial;
+
 /// What is written beside the flows, which every flow shares: the words the agents are sent, and the definitions the
 /// form of a return is made of.
 type Beside = flow::agents::Agents;
@@ -200,6 +203,8 @@ struct Inner {
     /// A lock for each line of a work that the forks of its sessions hold, each for its whole run, so that the forks
     /// of one line run one after another: the first of a round's forks writes the session into the prompt cache for
     /// those after it to read, and the number each takes is free while it holds it. No round and no ping takes it.
+    /// Beside them, under the empty name, which no line has, is each work's lock of the place of its worktree
+    /// ([`Inner::place_lock`]).
     forks: std::sync::Mutex<Locks>,
     /// What the owner said to each round given and not yet ended that its hook is to give it, by the round; one
     /// telling of a round, or its end, at a time, so that what waits for its hook is known.
@@ -389,6 +394,9 @@ pub struct Of {
     /// in takes in. It is asked of the host each time, so that a name the settings give the clone for the repository on
     /// GitHub, which the host takes in place, is the name the rounds use.
     main: Arc<dyn Fn() -> String + Send + Sync>,
+    /// The lock of the project's repository that its acts hold ([`crate::acts::Acts::repository`]), held while a
+    /// worktree is named or taken away there.
+    repository: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Of {
@@ -403,22 +411,31 @@ impl Of {
     /// As [`Of::new`], reading the declaration from a cell the project's refresh of the declaration replaces, and
     /// holding the reference of main as it was given.
     pub fn sharing(project: Project, beside: Beside, declared: Arc<Swap<OfDeclaration>>, main: String) -> Of {
-        Of::following(Swap::new(project), beside, declared, Arc::new(move || main.clone()))
+        let repository = Arc::default();
+        Of::following(
+            Swap::new(project),
+            beside,
+            declared,
+            Arc::new(move || main.clone()),
+            repository,
+        )
     }
 
     /// As [`Of::sharing`], reading the project from a cell the settings put in force replace, and the reference of main
-    /// from what the host says it is now.
+    /// from what the host says it is now; and the lock of the project's repository that its acts hold.
     pub fn following(
         project: Arc<Swap<Project>>,
         beside: Beside,
         declared: Arc<Swap<OfDeclaration>>,
         main: Arc<dyn Fn() -> String + Send + Sync>,
+        repository: Arc<tokio::sync::Mutex<()>>,
     ) -> Of {
         Of {
             project,
             beside: Arc::new(beside),
             declared,
             main,
+            repository,
         }
     }
 
@@ -441,6 +458,7 @@ impl Of {
             beside: self.beside.clone(),
             declared: Swap::pinned(self.declared()),
             main: Arc::new(move || main.clone()),
+            repository: self.repository.clone(),
         })
     }
 
@@ -760,6 +778,28 @@ impl Rounds for Agents {
         Box::pin(async move { self.inner.fork_spent(&left).await })
     }
 
+    fn recover_fork(
+        &self,
+        left: ForkLeft,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = service::ForkRecovery> + Send + '_>> {
+        Box::pin(async move {
+            if let Some(recovered) = self.inner.recover_tree_trial(&left).await {
+                return recovered;
+            }
+            service::ForkRecovery {
+                took: self.inner.fork_spent(&left).await,
+                reading: None,
+            }
+        })
+    }
+
+    fn trial_answer<'a>(
+        &'a self,
+        reading: &'a work::fork_tree::Reading,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, ForkFailed>> + Send + 'a>> {
+        Box::pin(async move { self.inner.saved_trial_answer(reading).await })
+    }
+
     fn ping(&self, ping: Ping, reply: PingReply) {
         let inner = self.inner.clone();
         tokio::spawn(async move {
@@ -1042,9 +1082,15 @@ impl Inner {
         // The branch may have new data where the round took main in, which only the run's first round does: a later
         // round of the run would find what an earlier one committed, which is that run's. The directory of a work that
         // follows main has them where it was moved, the configuration refused just before the move.
+        let declared = of.declared();
         let read_with = branch::Reading {
-            tree: of.declared().declaration.tree.clone(),
+            tree: declared.declaration.tree.clone(),
             main: of.main(),
+            paths: crate::reasons::Paths {
+                expected: declared.declaration.expected().to_vec(),
+                protected: declared.declaration.protected.paths.clone(),
+                ask: Some(of.beside.asks.protected.clone()),
+            },
         };
         let mut looking = branch::Looking::of(flow, work, read_with.clone(), Some(round.run));
         let read_now = (main.is_some() && round.number == 1) || moved;
@@ -1461,14 +1507,16 @@ impl Inner {
                 came.read = committed;
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths holds what it says to as well as what it says itself
-                // (`decide::run::carried`). A return that asks for calls completes nothing and is held to none of it:
-                // what stood before it is kept by the deciding code, without what the faults name
-                // (`decide::run::together`).
-                let carried = if came.asks.is_empty() {
-                    engine::carried(flow, work, round.run)
-                } else {
-                    Default::default()
-                };
+                // (`decide::run::carried`). A return that asks for calls completes nothing and takes only the reasons
+                // those returns gave for protected files, which count beside its own: what else stood before it is kept
+                // by the deciding code, without what the faults name (`decide::run::together`).
+                let mut carried = engine::carried(flow, work, round.run);
+                if !came.asks.is_empty() {
+                    carried = decide::run::Together {
+                        protected: carried.protected,
+                        ..Default::default()
+                    };
+                }
                 // While another cell that may change the work waits for results, nothing of the branch is taken, but a
                 // return that deals with what an act of the engine's after the cell wrote, itself or in the returns it
                 // completes, is told whether the branch holds what the act reads (decision
@@ -1486,10 +1534,8 @@ impl Inner {
                     return Ok(branch_unreadable(&why, read.spent));
                 }
                 let mut said_why = reading.protected.clone();
-                if let Some(said) = said_why.as_mut() {
-                    for (path, why) in &carried.protected {
-                        said.entry(path.clone()).or_insert_with(|| why.clone());
-                    }
+                for (path, why) in &carried.protected {
+                    said_why.entry(path.clone()).or_insert_with(|| why.clone());
                 }
                 let counted = match round.cell.tests_only {
                     true => tests_only::Counted::of(work, (round.run, round.number), round_start),
@@ -1501,7 +1547,7 @@ impl Inner {
                     &place,
                     (flow, &round.cell, round.kept.as_ref()),
                     &mut came,
-                    (said_why.as_ref(), reading.expected.as_ref()),
+                    (&said_why, &reading.expected),
                     ends,
                 )
                 .await
@@ -1512,6 +1558,9 @@ impl Inner {
                         program::Fields::default(),
                         read.spent,
                     ));
+                }
+                if let Err(why) = looking.lists_handed_in(&place, round.cell.reads_only, &mut came).await {
+                    return Ok(branch_unreadable(&why, read.spent));
                 }
                 Ok(Carried::Came(Box::new(came), read.spent))
             }
@@ -2057,6 +2106,13 @@ impl Inner {
         locks.entry((work, line.to_string())).or_default().clone()
     }
 
+    /// The lock of the place of the work's worktree, which the forks of an ended work hold beside their line's, whatever
+    /// their lines, from their look there until what stands in is taken away: they share that one place. Kept among the
+    /// forks' locks under the empty name, which no line has.
+    fn place_lock(&self, work: WorkNumber) -> Arc<tokio::sync::Mutex<()>> {
+        self.fork_lock(work, "")
+    }
+
     /// The lock the forks of the line of the work hold, made where it has none.
     fn fork_lock(&self, work: WorkNumber, line: &str) -> Arc<tokio::sync::Mutex<()>> {
         // default: recovers the map of fork locks from a poisoned lock, whose data is still sound.
@@ -2362,6 +2418,12 @@ impl Inner {
             .last
             .as_ref()
             .ok_or_else(|| no_session("No round of the session ran.".to_string()))?;
+        let mut trial = match &fork.tree_trial {
+            Some(trial) => Some(self.tree_trial_source(fork, trial, origin, last, &of).await?),
+            None => None,
+        };
+        // default: an ordinary fork keeps the session's recorded last attempt.
+        let last = trial.as_ref().map_or(last, |trial| &trial.ran);
         let session = session::session(self.installation, fork.work, line, origin.session);
         let made = self
             .session_command(fork.reads_only, fork.work, session, last, &of, || {
@@ -2381,8 +2443,10 @@ impl Inner {
         }
         // The round's message named the files that hold its results whole. Restore the cut results the work held
         // when the fork was requested. A result of `version` needs the compiled flow, which the fork is not given.
-        let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
-        tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
+        if trial.is_none() {
+            let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
+            tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
+        }
         let using = self.using(&made.on.program).map_err(no_session)?;
         // The account the session's last try ran under, whose cache holds it; else the one in use, which it says: that
         // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
@@ -2433,48 +2497,52 @@ impl Inner {
         // change; what keeps it from that is found before anything is written. Where nothing went on, the work has
         // ended and the program can name no earlier message or the round names none, it begins at the session's end.
         let forks_early = using.program.forks_at_earlier_round();
-        let begins = match (until, forks_early, fork.ended) {
-            (None, false, _) | (None, true, true) => None,
-            (Some(_), false, _) => {
-                let (run, round, program) = (fork.run, fork.round, using.program.name());
-                return Err(ForkFailed::before_start(
-                    format!(
-                        "The engine recorded a later attempt for the same session after run {} round {round}. \
+        let begins = if let Some(trial) = &trial {
+            Some(trial.message.clone())
+        } else {
+            match (until, forks_early, fork.ended) {
+                (None, false, _) | (None, true, true) => None,
+                (Some(_), false, _) => {
+                    let (run, round, program) = (fork.run, fork.round, using.program.name());
+                    return Err(ForkFailed::before_start(
+                        format!(
+                            "The engine recorded a later attempt for the same session after run {} round {round}. \
                          The agents' program {program} can fork only at the session's end.",
-                        run.0,
-                    ),
-                    ForkPreparation::EarlierRoundUnsupported {
-                        program: program.to_string(),
-                        run,
-                        round,
-                    },
-                ));
-            }
-            (until, true, _) => {
-                // Compaction keeps the earlier messages, but a session the program lost holds none of them.
-                if origin.lost {
-                    let (run, round) = (fork.run.0, fork.round);
-                    return Err(no_session(format!(
-                        "The session was begun again after run {run} round {round}, the agents' program having lost \
-                         it: no fork can begin at that round's end."
-                    )));
+                            run.0,
+                        ),
+                        ForkPreparation::EarlierRoundUnsupported {
+                            program: program.to_string(),
+                            run,
+                            round,
+                        },
+                    ));
                 }
-                let base = kept::base(&self.data, fork.work, fork.run, fork.round);
-                match (
-                    last_message_of(&base, using.program.as_ref())
-                        .await
-                        .map_err(no_session)?,
-                    until,
-                ) {
-                    (Some(message), _) => Some(message),
-                    (None, Some(_)) => {
-                        return Err(no_session(
-                            "The session went on past the round, and no stream of the round's tries names a \
-                             message of it: no fork can begin at its end."
-                                .to_string(),
-                        ));
+                (until, true, _) => {
+                    // Compaction keeps the earlier messages, but a session the program lost holds none of them.
+                    if origin.lost {
+                        let (run, round) = (fork.run.0, fork.round);
+                        return Err(no_session(format!(
+                            "The session was begun again after run {run} round {round}, the agents' program having lost \
+                         it: no fork can begin at that round's end."
+                        )));
                     }
-                    (None, None) => None,
+                    let base = kept::base(&self.data, fork.work, fork.run, fork.round);
+                    match (
+                        last_message_of(&base, using.program.as_ref())
+                            .await
+                            .map_err(no_session)?,
+                        until,
+                    ) {
+                        (Some(message), _) => Some(message),
+                        (None, Some(_)) => {
+                            return Err(no_session(
+                                "The session went on past the round, and no stream of the round's tries names a \
+                             message of it: no fork can begin at its end."
+                                    .to_string(),
+                            ));
+                        }
+                        (None, None) => None,
+                    }
                 }
             }
         };
@@ -2499,7 +2567,7 @@ impl Inner {
             .await
             .map_err(|why| ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable))?;
         let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
-        if !place.dir.exists() && !fork.ended {
+        if trial.is_none() && !place.dir.exists() && !fork.ended {
             return Err(ForkFailed::before_start(
                 format!("{} has not ended, and its worktree is not there.", fork.work),
                 ForkPreparation::WorktreeUnavailable,
@@ -2509,40 +2577,67 @@ impl Inner {
         // with no branch, taken away after: one made now, or one an earlier fork could not take away. The work's own
         // worktree, on its branch, is left to the work's end.
         let checkout = |why| ForkFailed::before_start(why, ForkPreparation::WorktreeUnavailable);
-        let standing = if fork.ended {
+        // The forks of an ended work stand in at the one place of its worktree, whatever their lines, so that one at a
+        // time looks there, makes what stands in, runs in it and takes it away. Taken after the line's turn, and by no
+        // one who then waits for a turn.
+        let mut stand_in = None;
+        if trial.is_none() && fork.ended {
+            let at_place = {
+                let waiting = self.place_lock(fork.work).lock_owned();
+                tokio::select! {
+                    at_place = waiting => at_place,
+                    () = given_up(fork.cut.clone()) => return Err(ForkFailed::before_start(
+                        "The fork was given up before its turn.", ForkPreparation::GivenUp,
+                    )),
+                }
+            };
+            let held = tokio::select! {
+                held = of.repository.lock() => held,
+                () = given_up(fork.cut.clone()) => return Err(ForkFailed::before_start(
+                    "The fork was given up before its turn.", ForkPreparation::GivenUp,
+                )),
+            };
             git::configuration(&of.project(), &place).await.map_err(checkout)?;
             // A worktree of an ended work whose checkout was cut is no worktree to run in: it is taken away, and a
             // checkout is made in its place. The worktree of a work that goes on was made whole by its start.
             git::clear_unfinished(&of.project(), &place.dir)
                 .await
                 .map_err(checkout)?;
-            !place.dir.exists()
+            let standing = !place.dir.exists()
                 || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"])
                     .await
                     .map_err(checkout)?
-                    .ok
-        } else {
-            false
+                    .ok;
+            stand_in = standing.then(|| StandIn {
+                project: (*of.project()).clone(),
+                repository: of.repository.clone(),
+                place: place.clone(),
+                work: fork.work,
+                holding: Some((holding.take(), at_place)),
+                gone: false,
+            });
+            if !place.dir.exists() {
+                git::stand_in(&of.project(), &place, held).await.map_err(|why| {
+                    checkout(format!(
+                        "The work's worktree is gone, and its branch could not stand in: {why}"
+                    ))
+                })?;
+            }
+        }
+        // At the session's end the last return or successful ping refreshed the cache. At an earlier round the
+        // next call could read that prompt only if the cache still held it.
+        let life = using.program.cache_ms();
+        let when = match (origin.cache_end, origin.cache_next, life) {
+            (Some(end), Some(next), Some(life)) if next.0.saturating_sub(end.0) <= life => Some(next.0),
+            (end, _, _) => end.map(|time| time.0),
         };
-        let mut stand_in = standing.then(|| StandIn {
-            project: (*of.project()).clone(),
-            place: place.clone(),
-            work: fork.work,
-            holding: holding.take(),
-            gone: false,
-        });
-        if !place.dir.exists() {
-            // A worktree whose directory was taken away is named by the repository until it is pruned.
-            git::git(Git::Change, &of.project().repo, &["worktree", "prune"])
-                .await
-                .map_err(checkout)?;
-            let dir = place.dir.to_string_lossy().to_string();
-            let added = git::worktree_add(&of.project().repo, &["--detach", &dir, &place.reference()]).await;
-            added.map_err(|why| {
-                checkout(format!(
-                    "The work's worktree is gone, and its branch could not stand in: {why}"
-                ))
-            })?;
+        // As the session stood when the fork began, by the time read before it ran.
+        let expired = match (when, life) {
+            (Some(when), Some(life)) if now.0.saturating_sub(when) > life => Some((now.0 - when - life) / 60_000),
+            _ => None,
+        };
+        if let Some(source) = trial.as_mut() {
+            source.expired = expired;
         }
         let mut prices = None;
         let mut asked = self
@@ -2551,6 +2646,7 @@ impl Inner {
                 &made,
                 begins.as_deref(),
                 (&place.dir, &credential, account::named(account)),
+                trial.as_ref(),
                 &mut prices,
             )
             .await;
@@ -2574,6 +2670,7 @@ impl Inner {
                         &made,
                         begins.as_deref(),
                         (&place.dir, &credential, account::named(account)),
+                        trial.as_ref(),
                         &mut prices,
                     )
                     .await
@@ -2595,21 +2692,6 @@ impl Inner {
             usage,
             left,
         } = asked.map_err(|unforked| unforked.failed)?;
-        // At the session's end the last return or successful ping refreshed the cache. At an earlier round the
-        // next call could read that prompt only if the cache still held it.
-        let life = using.program.cache_ms();
-        let when = match (origin.cache_end, origin.cache_next, life) {
-            (Some(end), Some(next), Some(life)) if next.0.saturating_sub(end.0) <= life => Some(next.0),
-            (end, _, _) => end.map(|time| time.0),
-        };
-        // As the session stood when the fork began, by the time read before it ran.
-        let now = Some(now.0);
-        let expired = match (when, now, life) {
-            (Some(when), Some(now), Some(life)) if now.saturating_sub(when) > life => {
-                Some((now - when - life) / 60_000)
-            }
-            _ => None,
-        };
         Ok(Forked {
             into: fork.into.clone(),
             answer,
@@ -2644,8 +2726,12 @@ impl Inner {
         made: &SessionLine,
         begins: Option<&str>,
         (dir, credential, under): (&Path, &Credential, Option<&str>),
+        trial: Option<&tree_trial::Source>,
         prices: &mut Option<driver::prices::ForkPrices>,
     ) -> Result<Forking, Unforked> {
+        if let Some(trial) = trial {
+            return self.run_tree_trial(fork, made, trial, credential, prices).await;
+        }
         let using = self.using(&made.on.program)?;
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
@@ -3018,8 +3104,17 @@ impl From<ForkFailed> for Unforked {
 
 /// Add the first attempt's facts and accounting to the retry, which has its own stage and outcome.
 fn after_failed_fork(first: ForkFailed, second: Result<Forking, Unforked>) -> Result<Forking, Unforked> {
+    fn starts(first: Option<work::fork_tree::Reading>, last: &mut Option<work::fork_tree::Reading>) {
+        if let Some(mut first) = first {
+            if let Some(last) = last.take() {
+                first.starts.extend(last.starts);
+            }
+            *last = Some(first);
+        }
+    }
     match second {
         Ok(mut second) => {
+            starts(first.diagnostic.reading, &mut second.diagnostic.reading);
             second.diagnostic.earlier = Some(first.diagnostic.attempt);
             if let Some(took) = first.took {
                 second.took = plus(took, second.took);
@@ -3028,6 +3123,7 @@ fn after_failed_fork(first: ForkFailed, second: Result<Forking, Unforked>) -> Re
             Ok(second)
         }
         Err(mut second) => {
+            starts(first.diagnostic.reading, &mut second.failed.diagnostic.reading);
             second.failed.diagnostic.earlier = Some(first.diagnostic.attempt);
             second.failed.took = match (first.took, second.failed.took) {
                 (Some(a), Some(b)) => Some(plus(a, b)),
@@ -3083,16 +3179,23 @@ struct Forking {
 /// where the fork is given up before, as it is dropped; the work held until it is.
 struct StandIn {
     project: Project,
+    repository: Arc<tokio::sync::Mutex<()>>,
     place: git::Place,
     work: WorkNumber,
-    holding: Option<tokio::sync::OwnedMutexGuard<()>>,
+    /// The fork's turn in its line, and at the work's place.
+    holding: Option<Holding>,
     gone: bool,
 }
+
+type Holding = (
+    Option<tokio::sync::OwnedMutexGuard<()>>,
+    tokio::sync::OwnedMutexGuard<()>,
+);
 
 impl StandIn {
     /// Takes the checkout away, then lets the work go; given up halfway, its drop takes it away again.
     async fn take_away(&mut self) {
-        removed(&self.project, &self.place, self.work).await;
+        removed(&self.project, &self.repository, &self.place, self.work).await;
         self.gone = true;
         self.holding = None;
     }
@@ -3108,10 +3211,15 @@ impl Drop for StandIn {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let (project, place, work, holding) =
-            (self.project.clone(), self.place.clone(), self.work, self.holding.take());
+        let (project, repository, place, work, holding) = (
+            self.project.clone(),
+            self.repository.clone(),
+            self.place.clone(),
+            self.work,
+            self.holding.take(),
+        );
         runtime.spawn(async move {
-            removed(&project, &place, work).await;
+            removed(&project, &repository, &place, work).await;
             drop(holding);
         });
     }
@@ -3156,8 +3264,8 @@ pub(crate) async fn read_at_the_end(
     }
 }
 
-/// Why a return says the work changes each file of a kind, by the file's path, where it does the cell's work.
-type Reasons<'r> = Option<&'r BTreeMap<String, String>>;
+/// Why a return says the work changes each file of a kind, by the file's path.
+type Reasons<'r> = &'r BTreeMap<String, String>;
 
 /// A round that ended where its branch could not be read: it fails, since what the branch holds is not nothing, and a
 /// return taken with nothing handed in would lose what the round committed.
@@ -3243,12 +3351,12 @@ async fn kept_start(
 
 /// What a round's end finds of the work in git once its return is read, added to what the round came back with
 /// (`came`), after [`read_at_the_end`]: the work's change under the paths the project protects, the return saying why
-/// the work changes each file where it does the cell's work (`given`); the names of the design tree's entries the
+/// the work changes each file (`given`); the names of the design tree's entries the
 /// return's blocks give; the forms of the design tree's files; what a line of tests changed outside the tests, from the
 /// head the round began on (`counted`) to the one it `ended` on; the commits of the branch not on main that are not by
 /// the installation's identity; and what the worktree holds uncommitted. `of` is the
 /// round's cell in its flow, with the work as it is kept. `given` is what the return says why the work changes each file the
-/// project protects, and each file of its expected values, where it does the cell's work. Why where a look could not be
+/// project protects, and each file of its expected values. Why where a look could not be
 /// made, which fails the round.
 pub(crate) async fn looks_at_the_end(
     of: &Frozen,
@@ -3266,7 +3374,7 @@ pub(crate) async fn looks_at_the_end(
     let protecting = !cell.reads_only && !paths.is_empty();
     let expected_paths = declared.declaration.expected();
     let expecting = !cell.reads_only && !expected_paths.is_empty();
-    let forming = !cell.reads_only && !cell.tests_only && came.asks.is_empty();
+    let forming = !cell.reads_only && !cell.tests_only;
     let unread = |why: String| format!("the change under the protected paths could not be looked at: {why}");
     let base = match protecting || expecting || forming {
         true => {
@@ -3278,15 +3386,22 @@ pub(crate) async fn looks_at_the_end(
     if !cell.reads_only {
         let words = &of.beside.asks.protected;
         let judging = declared.judging.clone();
-        let looked = (protected::look(place, base.as_deref(), (paths, judging.as_ref()), words, kept, given).await)
-            .map_err(unread)?;
+        // The cell the answer to the question runs is the one the flow names for it, else the round's own. A return
+        // that asks for calls is not sent back for a refused change left as it was: its run may yet change it.
+        let answers_here =
+            came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
+        let of_paths = (paths.as_slice(), judging.as_ref());
+        let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
+        let looked = looked.map_err(unread)?;
         came.engine.extend(looked.asks);
+        came.protected_reasons = looked.reasons;
         let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
         came.found.extend(unexplained);
+        (came.found).extend(looked.refused.into_iter().map(|path| Unmet::Refused { path }));
     }
     if let (true, Some(base)) = (expecting, &base) {
         let at = (base.as_str(), expected_paths);
-        look_at_the_expected(place, (flow, kept), came, given_expected, at).await?;
+        look_at_the_expected(place, kept, came, given_expected, at).await?;
     }
     // A return that writes a block whose lines name entries of the design tree is held to lines that each name an
     // entry the tree holds at the head of the work's branch, as the tree's format finds it.
@@ -3305,10 +3420,10 @@ pub(crate) async fn looks_at_the_end(
             line,
         }));
     }
-    // A return that does the cell's work, of a line that may change the work and not only its tests, leaves the files
-    // of the design tree in their forms where the work's change against main changes the tree: its agent is here to put
-    // them right, which a line of tests cannot, the tree being no test of the project's. A return that asks for calls
-    // is held to nothing, as it is for the worktree.
+    // Every return of a line that may change the work and not only its tests, one that asks for calls as well, leaves
+    // the files of the design tree in their forms where the work's change against main changes the tree: its agent is
+    // here to put them right, which a line of tests cannot, the tree being no test of the project's, and which no other
+    // cell that runs while this one waits for its results is asked to.
     if let (true, Some(base)) = (forming, &base) {
         let lines = crate::tree::unformed(place, base, tree, &of.beside.acts.tree, &head).await?;
         if !lines.is_empty() {
@@ -3335,66 +3450,44 @@ pub(crate) async fn looks_at_the_end(
             identity: identity.written(),
         }));
     }
-    // A return that does the cell's work, of a line that may change the work, leaves nothing of the work uncommitted:
-    // its agent is here to put it right, which nothing later can, since nothing runs a cell for the worktree. A return
-    // that asks for calls is held to nothing: the run entered for the results goes on in the same worktree.
-    if !cell.reads_only && came.asks.is_empty() {
+    // Every return of a line that may change the work, one that asks for calls as well, leaves nothing uncommitted in
+    // the worktree but what git ignores: its agent is here to put it right, which nothing later can, since nothing runs
+    // a cell for the worktree, and another cell may run in it while this one waits for its results, which would be
+    // held to what it left and could commit it as its own.
+    if !cell.reads_only {
         came.found.extend(uncommitted_in(place).await?);
     }
     Ok(())
 }
 
 /// The look at the work's change under the project's expected values as a round of a line that may change the work
-/// ends ([`expected`]), from `base`, where the branch left main, under these `paths`: a return that does the cell's work
+/// ends ([`expected`]), from `base`, where the branch left main, under these `paths`: the return
 /// is sent back for each file of the change that nothing says why; the reasons, each with the change it was given for,
-/// are kept with the return; and the datum `expected_files`, where the flow has it, is handed in when the change as it is
-/// says another text than the datum's latest version does, where the return does the cell's work.
+/// are kept with the return.
 async fn look_at_the_expected(
     place: &git::Place,
-    (flow, kept): (&flow::Compiled, &Work),
+    kept: &Work,
     came: &mut Came,
-    given: Option<&BTreeMap<String, String>>,
+    given: &BTreeMap<String, String>,
     (base, paths): (&str, &[String]),
 ) -> Result<(), String> {
-    let source = Some(driver::EXPECTED_FILES);
-    let datum = (flow.blocks.iter()).find(|(_, b)| b.writers.outside.as_deref() == source);
-    let texts = datum.map(|(_, declared)| &declared.writes);
     let unread = |why: String| format!("the change under the project's expected values could not be looked at: {why}");
-    let looked = (expected::look(place, base, paths, kept, given, texts).await).map_err(unread)?;
+    let looked = (expected::look(place, base, paths, kept, given).await).map_err(unread)?;
     let unexplained = looked
         .unexplained
         .into_iter()
         .map(|path| Unmet::UnexplainedExpected { path });
     came.found.extend(unexplained);
-    let (Some((block, _)), true) = (datum, came.asks.is_empty()) else {
-        came.expected = looked.explained;
-        return Ok(());
-    };
-    // A first version says something only where a file is changed: a work that never changes one has none.
-    let latest =
-        decide::latest_version(&kept.records, block, None).and_then(|at| kept.contents.get(&(block.clone(), at)));
-    let says_another = match latest {
-        Some(latest) => **latest != *looked.text,
-        None => !looked.explained.is_empty(),
-    };
-    if says_another {
-        came.read.push(work::Handed {
-            block: block.clone(),
-            content: looked.text,
-            matters: true,
-            value: None,
-        });
-    }
     came.expected = looked.explained;
     Ok(())
 }
 
-/// What of the work the worktree holds uncommitted as a round of a line that may change the work ends: a merge begun
-/// and not committed, with what git says of it, or else the files git tracks that are changed and not committed. A
-/// file git does not track is no change of the work: it is in no commit, whoever left it, and holds nothing back.
+/// What the worktree holds uncommitted as a round of a line that may change the work ends: a merge begun and not
+/// committed, with what git says of it, or else the files git tracks that are changed and not committed and the files
+/// it neither tracks nor ignores, which another cell's commit of everything would take.
 pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, String> {
     let dir = git::worktree(place)?;
-    let changes = git::uncommitted(&dir).await?;
+    let changes = git::left_in(&dir).await?;
     if git::merging(&dir).await? {
         return Ok(vec![Unmet::Merging { changes }]);
     }
@@ -3404,8 +3497,10 @@ pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, Str
     Ok(vec![Unmet::Uncommitted { changes }])
 }
 
-/// Takes away the checkout at the place a fork of the work ran in, saying where it cannot; one already gone is passed.
-async fn removed(project: &Project, place: &git::Place, work: WorkNumber) {
+/// Takes away the checkout at the place a fork of the work ran in, holding the repository, saying where it cannot; one
+/// already gone is passed.
+async fn removed(project: &Project, repository: &tokio::sync::Mutex<()>, place: &git::Place, work: WorkNumber) {
+    let _held = repository.lock().await;
     if let Err(why) = git::remove(project, place).await {
         engine_log::say!("The checkout {work} was forked in could not be taken away: {why}");
     }
@@ -3610,13 +3705,16 @@ impl Lines {
     /// Takes the line, whole, in memory and in the file, so that a fork the engine ends on has its stream as far as it
     /// came.
     fn push(&mut self, line: &[u8]) {
+        // default: an ordinary fork writes its in-memory stream whole as it ends.
+        let _ = self.push_kept(line);
+    }
+
+    fn push_kept(&mut self, line: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let before = self.bytes.len();
         self.bytes.extend_from_slice(line);
         self.bytes.push(b'\n');
-        // default: a line the file did not take is in memory, and the file is written whole as the fork ends; only a
-        // fork the engine ends first has the file short, and what it took is then read from what the file holds.
-        let _ = self.file.write_all(&self.bytes[before..]);
+        self.file.write_all(&self.bytes[before..])
     }
 }
 
@@ -4371,6 +4469,7 @@ mod tests {
                 "head",
                 "test_times",
                 "expected_files",
+                "protected_reasons",
                 "lot",
                 "fork_runs",
                 "test_runs",
@@ -4515,7 +4614,7 @@ mod tests {
             Arc::new(move || remote.get().to_string())
         };
         let declared = Swap::new(OfDeclaration::of(&settings, &beside, declaration));
-        let of = Of::following(project.clone(), beside, declared, main);
+        let of = Of::following(project.clone(), beside, declared, main, Arc::default());
         let begun = of.frozen();
         remote.set("refs/remotes/upstream/main".to_string());
         let mut changed = repo.project.clone();
@@ -4634,7 +4733,7 @@ mod tests {
     async fn a_first_round_of_a_line_of_tests_begins_on_the_branch_as_it_stands_and_waits_for_the_work_to_keep_it() {
         use crate::git::tests::{commit, starts};
         let repo = crate::git::tests::Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
         let on_the_branch = head::now(&place, "main").await.expect("the head is read");
@@ -4704,7 +4803,7 @@ mod tests {
     async fn a_round_of_a_run_that_began_before_heads_were_kept_begins_on_the_branch_as_it_stands() {
         use crate::git::tests::commit;
         let repo = crate::git::tests::Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "lib.rs", "pub fn greet() {}\n");
         let on_the_branch = head::now(&place, "main").await.expect("the head is read");
@@ -4769,6 +4868,7 @@ mod tests {
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
+            paths: Default::default(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
         let read = read_at_the_end(&of.project(), &place, &mut looking, false, &teller()).await;
@@ -4828,12 +4928,89 @@ mod tests {
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
+            paths: Default::default(),
         };
         let mut looking = branch::Looking::of(&flow, &Work::default(), reading, None);
         let read = read_at_the_start(&of.project(), &place, &mut looking, refused_now, &teller()).await;
         assert!(!marked.exists(), "the merge driver was run");
         let refused = read.expect_err("the read is refused");
         assert!(refused.contains("merge.x.driver"), "{refused}");
+    }
+
+    // The check before the merge holds the work to the lists of changed files: a list its judge has not dealt with,
+    // written by the check's own read of the branch, holds it, and a change with no reason writes no list to hold it to.
+    // Fails where the check would pass over a list that no review has seen.
+    #[tokio::test]
+    async fn a_list_no_review_has_dealt_with_holds_the_check() {
+        use crate::git::tests::{Repo, commit, run};
+        let repo = Repo::new("true");
+        std::fs::create_dir_all(repo.project.repo.join("data")).unwrap();
+        commit(&repo.project.repo, "data/a.txt", "one\n");
+        let place = crate::git::start(&repo.project, &repo.place(store::WorkNumber(1)), "main", "main", ())
+            .await
+            .unwrap()
+            .place;
+        let head = commit(&place.dir, "data/a.txt", "two\n");
+        let base = run(&repo.project.repo, &["rev-parse", "main"]);
+        let change = crate::file_changes::change(&place, &base, &head, &["data/".to_string()])
+            .await
+            .unwrap();
+        let (of, flow) = of_repo(&repo);
+        let reading = || branch::Reading {
+            tree: of.declared().declaration.tree.clone(),
+            main: of.main(),
+            paths: crate::reasons::Paths {
+                expected: vec!["data/".to_string()],
+                ..Default::default()
+            },
+        };
+        let check = decide::CellId::from("M3");
+        let mut looking = branch::Looking::of(&flow, &Work::default(), reading(), None);
+        looking.read(&place).await.unwrap();
+        assert!(
+            !looking.unreviewed_lists(&flow, &Work::default(), &check),
+            "no list is written"
+        );
+
+        let explained = work::Explained {
+            why: "The plan says two.".to_string(),
+            told: serde_json::to_string(&change.files[0].told).unwrap(),
+        };
+        let mut work = Work::default();
+        crate::reasons::tests::came_back(
+            &mut work,
+            decide::RunId(1),
+            work::Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: Default::default(),
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                seen: Vec::new(),
+                protected: Default::default(),
+                expected: [("data/a.txt".to_string(), explained)].into(),
+                protected_reasons: Default::default(),
+            },
+        );
+        let mut looking = branch::Looking::of(&flow, &work, reading(), None);
+        looking.read(&place).await.unwrap();
+        assert!(looking.unreviewed_lists(&flow, &work, &check));
+
+        // A round that only reads was told the lists with its read, so its end starts git for nothing; a writing round's
+        // end compares them again, from the main the head holds and one raw diff of the expected values.
+        let mut came = Came::default();
+        let end = looking.lists_handed_in(&place, true, &mut came);
+        let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
+        ended.unwrap();
+        crate::git::tests::starts::made(&starts, &[]);
+        let end = looking.lists_handed_in(&place, false, &mut came);
+        let (ended, starts) = crate::git::tests::starts::counted(&repo, end).await;
+        ended.unwrap();
+        crate::git::tests::starts::made(&starts, &[("git read", 2)]);
+        assert!(came.read.is_empty(), "the list says what it said");
     }
 
     // How often a writing round's end starts git, in the order it asks: the configuration, then the branch read for the
@@ -4854,10 +5031,13 @@ mod tests {
         let reading = branch::Reading {
             tree: of.declared().declaration.tree.clone(),
             main: of.main(),
+            paths: Default::default(),
         };
         let kept = Work::default();
         let mut looking = branch::Looking::of(&flow, &kept, reading, None);
         let mut came = Came::default();
+        // The return says why of the protected file it changes, so that the round's end finds nothing wrong with it.
+        let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
         let end = async {
             read_at_the_end(&of.project(), &place, &mut looking, false, &teller()).await?;
             looks_at_the_end(
@@ -4865,7 +5045,7 @@ mod tests {
                 &place,
                 (&flow, &cell, &kept),
                 &mut came,
-                (None, None),
+                (&reasons, &BTreeMap::new()),
                 (&tests_only::Counted::default(), None),
             )
             .await
@@ -4885,7 +5065,7 @@ mod tests {
     async fn a_rounds_end_asks_the_owner_of_a_change_to_the_declaration_the_running_engine_cannot_use_with_why() {
         use crate::git::tests::{Repo, commit};
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         let (of, flow) = of_repo(&repo);
         let settings = Settings::read(include_str!("../install.sample.toml"), &programs()).expect("the sample reads");
@@ -4906,17 +5086,11 @@ mod tests {
             .clone();
         let reasons = BTreeMap::from([(flow::agents::DECLARATION.to_string(), "A table.".to_string())]);
         let kept = Work::default();
+        let nothing = BTreeMap::new();
         let asked = async |of: &Frozen| {
             let mut came = Came::default();
             let ends = (&tests_only::Counted::default(), None);
-            let looked = looks_at_the_end(
-                of,
-                &place,
-                (&flow, &cell, &kept),
-                &mut came,
-                (Some(&reasons), None),
-                ends,
-            );
+            let looked = looks_at_the_end(of, &place, (&flow, &cell, &kept), &mut came, (&reasons, &nothing), ends);
             looked.await.expect("the round's end looks");
             match came.engine.as_slice() {
                 [work::Question::Asked { ask, .. }] => ask.clone(),
@@ -4943,6 +5117,55 @@ mod tests {
         assert!(!ask.contains(&lead), "{ask}");
     }
 
+    // A change to a protected file the owner turned down, left as it was, sends back the return of the cell the flow
+    // names for what the engine asks, and asks nothing; another cell that may change the work is not sent back. Fails
+    // where the round's end does not tell the look which cell it is, or drops what the look finds.
+    #[tokio::test]
+    async fn a_rounds_end_sends_back_the_cell_the_answer_runs_for_a_change_turned_down_and_another_cell_not() {
+        use crate::git::tests::{Repo, commit};
+        let repo = Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
+        let place = started.expect("the work starts").place;
+        commit(&place.dir, "AGENTS.md", "Rules.\n");
+        let (of, flow) = of_repo(&repo);
+        let asks_in = flow.engine_asks_in.clone().expect("the flow names the cell");
+        let cell = |answers: bool| {
+            (flow.cells.iter())
+                .find(|c| !c.reads_only && !c.tests_only && (c.id == asks_in) == answers)
+                .expect("the flow has a cell that writes besides the one asked in")
+                .clone()
+        };
+        let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
+        let nothing = BTreeMap::new();
+        let found = async |cell: &flow::CellSpec, kept: &Work, mut came: Came| {
+            let ends = (&tests_only::Counted::default(), None);
+            let frozen = of.frozen();
+            let looked = looks_at_the_end(
+                &frozen,
+                &place,
+                (&flow, cell, kept),
+                &mut came,
+                (&reasons, &nothing),
+                ends,
+            );
+            looked.await.expect("the round's end looks");
+            (came.engine, came.found)
+        };
+        let (asked, _) = found(&cell(true), &Work::default(), Came::default()).await;
+        let take_back = 2;
+        assert_ne!(take_back, of.beside.asks.protected.merges);
+        let kept = crate::protected::tests::asked_with(asked[0].clone(), Some(take_back));
+        let refused = Unmet::Refused {
+            path: "AGENTS.md".to_string(),
+        };
+        let hands_in = found(&cell(true), &kept, Came::default()).await;
+        assert_eq!(hands_in, (Vec::new(), vec![refused]));
+        let asks = found(&cell(true), &kept, Came::asks(asking())).await;
+        assert_eq!(asks, (Vec::new(), Vec::new()), "a return that asks for calls");
+        let other = found(&cell(false), &kept, Came::default()).await;
+        assert_eq!(other, (Vec::new(), Vec::new()));
+    }
+
     // A round's end of a line that may change the work names each commit of the branch that main does not hold and that
     // another made, with who wrote and who committed it, whether its return hands in or asks for calls, which could
     // push it; a commit by another on main is not named, and a line that only reads is not looked at. Fails where the
@@ -4954,7 +5177,7 @@ mod tests {
         let as_other = ["-c", "user.name=Other", "-c", "user.email=other@example.com"];
         let empty = ["commit", "-q", "--allow-empty", "-m"];
         run(&repo.project.repo, &[&as_other[..], &empty[..], &["Main's"]].concat());
-        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main").await;
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
         let place = started.expect("the work starts").place;
         commit(&place.dir, "mine.txt", "Mine.\n");
         run(&place.dir, &[&as_other[..], &empty[..], &["Another's"]].concat());
@@ -4970,7 +5193,9 @@ mod tests {
         let found = async |cell: &flow::CellSpec, mut came: Came| {
             let ends = (&tests_only::Counted::default(), None);
             let frozen = of.frozen();
-            let looked = looks_at_the_end(&frozen, &place, (&flow, cell, &kept), &mut came, (None, None), ends).await;
+            let nothing = BTreeMap::new();
+            let given = (&nothing, &nothing);
+            let looked = looks_at_the_end(&frozen, &place, (&flow, cell, &kept), &mut came, given, ends).await;
             looked.expect("the round's end looks");
             came.found
         };
@@ -5024,7 +5249,7 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
             commit(&repo.project.repo, VALUES, "1\n");
             let work = repo.place(WorkNumber(1));
-            let started = git::start(&repo.project, &work, "main", "main").await.unwrap();
+            let started = git::start(&repo.project, &work, "main", "main", ()).await.unwrap();
             let place = started.place;
             let branch = place.reference();
             let args = ["merge-base", "main", branch.as_str()];
@@ -5045,20 +5270,32 @@ mod tests {
         }
 
         /// What the look at the expected values finds and hands in as a round ends, the work being as `kept` has it:
-        /// the return says `given` of why, none where it only asks for calls, and `asks` are the calls it asks for.
-        async fn look(&self, kept: &Work, given: Option<&[(&str, &str)]>, asks: Vec<work::Ask>) -> Came {
+        /// the return says `given` of why, and `asks` are the calls it asks for.
+        async fn look(&self, kept: &Work, given: &[(&str, &str)], asks: Vec<work::Ask>) -> Came {
             let said = |said: &[(&str, &str)]| -> BTreeMap<String, String> {
                 (said.iter())
                     .map(|(path, why)| (path.to_string(), why.to_string()))
                     .collect()
             };
-            let given = given.map(said);
+            let given = said(given);
             let mut came = Came::asks(asks);
             let declared = self.of.declared();
-            let at = (self.base.as_str(), declared.declaration.expected());
-            let flow = (&self.flow, kept);
-            let looked = look_at_the_expected(&self.place, flow, &mut came, given.as_ref(), at).await;
+            let paths = declared.declaration.expected();
+            let reading = branch::Reading {
+                tree: declared.declaration.tree.clone(),
+                main: self.of.frozen().main(),
+                paths: crate::reasons::Paths {
+                    expected: paths.to_vec(),
+                    ..Default::default()
+                },
+            };
+            let mut looking = branch::Looking::of(&self.flow, kept, reading, None);
+            came.read = looking.handed_in(&self.place).await.expect("the branch is read");
+            let at = (self.base.as_str(), paths);
+            let looked = look_at_the_expected(&self.place, kept, &mut came, &given, at).await;
             looked.expect("the look is made");
+            let listed = looking.lists_handed_in(&self.place, false, &mut came).await;
+            listed.expect("the lists are made");
             came
         }
 
@@ -5091,8 +5328,9 @@ mod tests {
             });
         }
         if let Some(came) = came {
-            work.back.insert(
-                (RunId(1), 1),
+            crate::reasons::tests::came_back(
+                &mut work,
+                RunId(1),
                 Back::Returned {
                     dealt_with: Vec::new(),
                     handed: Vec::new(),
@@ -5105,8 +5343,8 @@ mod tests {
                     seen: Vec::new(),
                     protected: Default::default(),
                     expected: came.expected.clone(),
-                }
-                .into(),
+                    protected_reasons: Default::default(),
+                },
             );
         }
         work
@@ -5135,53 +5373,72 @@ mod tests {
     #[tokio::test]
     async fn the_datum_of_the_expected_files_is_written_where_its_text_is_another_and_a_change_taken_back_says_so() {
         let at = Expecting::start().await;
-        let nothing = at.look(&Work::default(), Some(&[]), Vec::new()).await;
+        let nothing = at.look(&Work::default(), &[], Vec::new()).await;
         assert_eq!(handed(&nothing), Vec::<&str>::new(), "{nothing:?}");
         at.change_to("2\n");
-        let first = at.look(&Work::default(), Some(SAID), Vec::new()).await;
+        let first = at.look(&Work::default(), SAID, Vec::new()).await;
         let [text] = handed(&first)[..] else {
             panic!("the first change is said once: {first:?}");
         };
         assert!(text.contains(VALUES) && text.ends_with("The plan says 2."), "{text}");
         // With that version kept, the same change is said by the reason that stands in the records: no version.
         let kept = keeping(&[text], Some(&first));
-        let same = at.look(&kept, Some(&[]), Vec::new()).await;
+        let same = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&same), Vec::<&str>::new(), "{same:?}");
         assert_eq!(same.expected, first.expected);
+        // Correcting the reason alone writes a version. Giving that reason again writes none.
+        let correction = &[(VALUES, "Example 2 specifies 2.")];
+        let corrected = at.look(&kept, correction, Vec::new()).await;
+        let [new_text] = handed(&corrected)[..] else {
+            panic!("the new reason is said once: {corrected:?}");
+        };
+        assert!(
+            new_text.contains(VALUES) && new_text.ends_with(correction[0].1),
+            "{new_text}"
+        );
+        let kept = keeping(&[text, new_text], Some(&corrected));
+        let repeated = at.look(&kept, correction, Vec::new()).await;
+        assert_eq!(handed(&repeated), Vec::<&str>::new(), "{repeated:?}");
+        assert_eq!(repeated.expected, corrected.expected);
         // The change is taken back: the datum says no file is changed.
         at.change_to("1\n");
         let none = at.none();
-        let back = at.look(&kept, Some(&[]), Vec::new()).await;
+        let back = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&back), [none.as_str()], "{back:?}");
         assert!(back.expected.is_empty() && back.found.is_empty(), "{back:?}");
         // Said, it is not said again.
-        let kept = keeping(&[text, none.as_str()], Some(&back));
-        let again = at.look(&kept, Some(&[]), Vec::new()).await;
+        let kept = keeping(&[text, new_text, none.as_str()], Some(&back));
+        let again = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&again), Vec::<&str>::new(), "{again:?}");
     }
 
-    // A return that only asks for calls writes no version of the datum, whatever the change says now, and is held to
-    // nothing, and the reasons it keeps are those of the records for the change as it is. Fails where such a return
-    // writes a version, where it is sent back for a file, or where it keeps no reason of the records.
+    // A return that only asks for calls writes no version of the datum, whatever the change says now, keeps the reasons
+    // of the records for the change as it is, and is held to the reasons it owes as a return that hands in is. Fails
+    // where such a return writes a version, is sent back for a file the records explain, or is not sent back for one
+    // that nothing explains.
     #[tokio::test]
-    async fn a_return_that_asks_for_calls_writes_no_version_of_the_datum_and_keeps_the_reasons_the_records_hold() {
+    async fn a_return_that_asks_for_calls_writes_no_version_of_the_datum_and_owes_the_reasons_the_records_lack() {
         let at = Expecting::start().await;
         at.change_to("2\n");
-        let first = at.look(&Work::default(), Some(SAID), Vec::new()).await;
+        let first = at.look(&Work::default(), SAID, Vec::new()).await;
         // The datum's latest version says no file is changed, the change being as the records explain it.
         let none = at.none();
         let kept = keeping(&[none.as_str()], Some(&first));
-        let asked = at.look(&kept, None, asking()).await;
+        let asked = at.look(&kept, &[], asking()).await;
         assert_eq!(handed(&asked), Vec::<&str>::new(), "{asked:?}");
         assert!(asked.found.is_empty(), "{asked:?}");
         assert_eq!(asked.expected, first.expected);
         // The same round, were it to do the cell's work, would write the version.
-        let doing = at.look(&kept, Some(&[]), Vec::new()).await;
+        let doing = at.look(&kept, &[], Vec::new()).await;
         assert_eq!(handed(&doing).len(), 1, "{doing:?}");
-        // A file changed again, of which no reason stands, asks nothing either.
+        // A file changed again, of which no reason stands, is owed one by the return that asks.
         at.change_to("3\n");
-        let more = at.look(&Work::default(), None, asking()).await;
-        assert!(more.found.is_empty() && more.expected.is_empty(), "{more:?}");
+        let more = at.look(&Work::default(), &[], asking()).await;
+        let owed = Unmet::UnexplainedExpected {
+            path: VALUES.to_string(),
+        };
+        assert_eq!(more.found, [owed], "{more:?}");
+        assert!(more.expected.is_empty(), "{more:?}");
         assert_eq!(handed(&more), Vec::<&str>::new(), "{more:?}");
     }
 
@@ -5410,6 +5667,7 @@ mod tests {
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             origin: None,
             results: Vec::new(),
+            tree_trial: None,
             run: RunId(7),
             round: 1,
             question: "Which words can be read two ways?".to_string(),
@@ -5428,7 +5686,11 @@ mod tests {
     }
 
     fn keep_fork_session(data: &Path, work: WorkNumber) {
-        let session = session::session(Uuid::nil(), work, "engineer", 0);
+        keep_fork_session_of(data, work, "engineer");
+    }
+
+    fn keep_fork_session_of(data: &Path, work: WorkNumber, line: &str) {
+        let session = session::session(Uuid::nil(), work, line, 0);
         for (what, text) in [
             (system::Begun::System, "THE SYSTEM PROMPT"),
             (system::Begun::Form, FORK_FORM),
@@ -5493,6 +5755,419 @@ mod tests {
         ])
     }
 
+    /// A trial of a round whose first attempt wrote the message `old-message` on a tree with these lines, and whose
+    /// second attempt wrote no message and held a later tree.
+    fn isolated(data: &Path) -> (Agents, git::tests::Repo, Fork, work::Ran) {
+        let (agents, repo, mut fork) = forking(data);
+        let repository = &repo.project.repo;
+        let file = "design/decisions/a.md";
+        std::fs::create_dir_all(repository.join("design/decisions")).expect("the design directory");
+        let original = [
+            "old-first",
+            &"x".repeat(6000),
+            "old-second",
+            &"y".repeat(7000),
+            "last 正文",
+        ]
+        .join("\n");
+        let commit = git::tests::commit(repository, file, &original);
+        let tree = git::tests::run(repository, &["rev-parse", &format!("{commit}:design")]);
+        let earlier = std::sync::Arc::<str>::from(format!("{commit} {tree}"));
+        let commit = git::tests::commit(repository, file, "the new tree has no original lines");
+        let tree = git::tests::run(repository, &["rev-parse", &format!("{commit}:design")]);
+        let later = std::sync::Arc::<str>::from(format!("{commit} {tree}"));
+        let base = kept::base(data, fork.work, fork.run, fork.round);
+        std::fs::create_dir_all(base.parent().expect("the stream directory")).expect("the stream directory is made");
+        std::fs::write(
+            kept::stream_at(&base, 1),
+            r#"{"type":"assistant","uuid":"old-message"}"#,
+        )
+        .unwrap();
+        std::fs::write(kept::stream_at(&base, 2), r#"{"type":"result","uuid":"later-result"}"#).unwrap();
+        let mut original = fork_records().ran[0].clone();
+        original.on.account = Some("home".into());
+        let mut later_try = original.clone();
+        later_try.at = Seq(100);
+        later_try.attempt = 2;
+        later_try.on.model = "different-model".into();
+        fork.origin.as_mut().expect("the origin").last = Some(later_try.clone());
+        fork = with_fork_accounts(fork, default_fork_accounts(), None);
+        fork.tree_trial = Some(service::ForkTreeTrial {
+            caller: WorkNumber(4),
+            call: HaltId(5),
+            project: "example".into(),
+            tries: vec![
+                driver::history::ForkTry {
+                    ran: original.clone(),
+                    tree: Some(earlier),
+                },
+                driver::history::ForkTry {
+                    ran: later_try,
+                    tree: Some(later),
+                },
+            ],
+            entry_directories: vec!["decisions/".into()],
+            previous: None,
+        });
+        (agents, repo, fork, original)
+    }
+
+    /// The controlled program's opening, the helpers it speaks by, and what it does after.
+    fn controlled(data: &Path, tools: &str, then: &str) {
+        let program = format!("#!/bin/sh\nset -eu\ntools='{tools}'\n{CONTROLLED}{then}\n");
+        std::fs::write(data.join("program.sh"), program).expect("the controlled program");
+    }
+
+    // As the command line does, the program reports how it started with every message it takes.
+    const CONTROLLED: &str = r#"receive() {
+    IFS= read -r frame
+    printf '{"type":"system","subtype":"init","claude_code_version":"2.1.334","mcp_servers":[],"tools":%s}\n' "$tools"
+    printf '%s\n' "$frame"
+    printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100}}},"parent_tool_use_id":null}'
+}
+result() {
+    printf '{"type":"result","subtype":"success","is_error":false,"model_usage_since_last_result":{"model":{"costUSD":0.1}},"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100,"output_tokens":2},"structured_output":%s}\n' "$1"
+}
+"#;
+
+    /// Runs the trial against this program and gives how it stopped, with the replies it kept.
+    async fn stopped_trial(tools: &str, then: &str) -> (work::fork_tree::Stop, Vec<work::fork_tree::Reply>) {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        controlled(data.path(), tools, then);
+        let failed = agents.inner.fork(&fork).await.expect_err("the trial stops");
+        let service::ForkAttempt::Started(progress) = &failed.diagnostic.attempt else {
+            panic!("the trial started: {}", failed.why);
+        };
+        let service::ForkEnd::Isolated(stop) = progress.end else {
+            panic!("an isolated stop: {}", failed.why);
+        };
+        let reading = failed.diagnostic.reading.expect("the partial record is kept");
+        assert!(reading.starts[0].answer_digest.is_none());
+        (stop, reading.starts[0].replies.clone())
+    }
+
+    const ONLY_RETURN: &str = r#"["StructuredOutput"]"#;
+    const UNTIL_QUESTION: &str = "receive\nresult null\nreceive\n";
+    const ASKS_A: &str = r#"result '{"tools":{"read":[{"path":"design/decisions/a.md"}]}}'"#;
+
+    // A program that reports one more tool is never sent the question. Fails where the question goes out before the
+    // start report is judged.
+    #[tokio::test]
+    async fn an_isolated_trial_with_an_extra_tool_never_sends_the_question() {
+        let marker = tempfile::tempdir().expect("a directory");
+        let marker = marker.path().join("asked");
+        let then = format!(
+            "receive\nresult null\nif IFS= read -r more; then : > '{}'; fi",
+            marker.display()
+        );
+        let (stop, replies) = stopped_trial(r#"["StructuredOutput","Read"]"#, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Tools);
+        assert!(replies.is_empty() && !marker.exists());
+    }
+
+    // No fixed time bounds the model's turn (principle judged-by-own-history): once the program has the question, the
+    // clock is moved past any such bound before the program answers. Git runs before that, on the real clock.
+    #[tokio::test]
+    async fn an_isolated_trial_waits_out_a_turn_however_long_it_takes() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let asked = data.path().join("asked");
+        let go = data.path().join("go");
+        let then = format!(
+            "{UNTIL_QUESTION}: > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.01; done\nresult '{{\"outcome\":{{\"dealt_with\":[],\"outputs\":{{\"found\":\"late\"}}}}}}'",
+            asked.display(),
+            go.display()
+        );
+        controlled(data.path(), ONLY_RETURN, &then);
+        let pass_time = async {
+            while !asked.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::pause();
+            tokio::time::advance(std::time::Duration::from_secs(3600)).await;
+            tokio::time::resume();
+            std::fs::write(&go, "").expect("the program is let go on");
+            std::future::pending::<()>().await
+        };
+        let forked = tokio::select! {
+            forked = agents.inner.fork(&fork) => forked.expect("the slow answer is taken"),
+            () = pass_time => unreachable!("the wait does not end"),
+        };
+        assert!(forked.answer.is_some_and(|answer| answer.contains("late")));
+    }
+
+    // With no time bound on a turn, a program that neither writes nor ends is ended by the withdrawal alone. The fork
+    // returns only once its program has ended, so a signal that does not reach the program leaves it running and fails.
+    #[tokio::test]
+    async fn an_isolated_trial_of_a_silent_program_ends_when_its_request_is_given_up() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let asked = data.path().join("asked");
+        let then = format!("{UNTIL_QUESTION}: > '{}'\nexec sleep 600", asked.display());
+        controlled(data.path(), ONLY_RETURN, &then);
+        let (cut_by, cut) = tokio::sync::watch::channel(false);
+        let fork = Fork { cut, ..fork };
+        let give_up = async {
+            while !asked.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            cut_by.send(true).expect("the fork listens");
+            std::future::pending::<()>().await
+        };
+        let ended = async {
+            tokio::select! {
+                forked = agents.inner.fork(&fork) => forked,
+                () = give_up => unreachable!("the wait does not end"),
+            }
+        };
+        let failed = tokio::time::timeout(std::time::Duration::from_secs(10), ended)
+            .await
+            .expect("the trial ends")
+            .expect_err("the trial is stopped");
+        let service::ForkAttempt::Started(progress) = &failed.diagnostic.attempt else {
+            panic!("the trial started: {}", failed.why);
+        };
+        let service::ForkEnd::Isolated(stop) = progress.end else {
+            panic!("an isolated stop: {}", failed.why);
+        };
+        assert_eq!(stop.reason, work::fork_tree::Reason::Stopped);
+        assert_eq!(failed.took.expect("the cost is recorded").usd_micros, 100_000);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_trial_stops_on_an_acknowledgement_of_other_text() {
+        let then = format!(
+            "{UNTIL_QUESTION}{ASKS_A}\nIFS= read -r frame\nprintf '%s\\n' \"$frame\" | sed 's/old-first/old-fist/'\nresult '{{\"outcome\":{{\"outputs\":{{\"found\":\"x\"}}}}}}'"
+        );
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Receipt);
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].written && !replies[0].acknowledged);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_reply_the_program_does_not_take_is_not_recorded_as_written() {
+        let then = format!("{UNTIL_QUESTION}exec 0<&-\n{ASKS_A}\nsleep 5");
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Input);
+        assert_eq!(replies.len(), 1);
+        assert!(!replies[0].written && !replies[0].acknowledged);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_trial_stops_a_range_asked_again_and_again() {
+        let then = format!("{UNTIL_QUESTION}while :; do\n{ASKS_A}\nreceive\ndone");
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Repeated);
+        assert_eq!(replies.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_trial_stops_at_its_limit_of_replies() {
+        let then = format!(
+            "{UNTIL_QUESTION}i=1\nwhile :; do\nresult \"{{\\\"tools\\\":{{\\\"read\\\":[{{\\\"path\\\":\\\"elsewhere.md\\\",\\\"from\\\":$i}}]}}}}\"\nreceive\ni=$((i+1))\ndone"
+        );
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Limit);
+        assert_eq!(replies.len(), 24);
+    }
+
+    // A later attempt whose stream is gone or empty does not show that it wrote no message, so the trial is refused:
+    // falling back to the earlier attempt would give its tree as the original one.
+    #[tokio::test]
+    async fn an_isolated_trial_does_not_fall_back_past_a_missing_or_empty_later_stream() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let marker = data.path().join("ran");
+        controlled(data.path(), ONLY_RETURN, &format!(": > '{}'", marker.display()));
+        let later = kept::stream_at(&kept::base(data.path(), fork.work, fork.run, fork.round), 2);
+        for empty in [true, false] {
+            if empty {
+                std::fs::write(&later, "").unwrap();
+            } else {
+                std::fs::remove_file(&later).unwrap();
+            }
+            let failed = agents
+                .inner
+                .fork(&fork)
+                .await
+                .expect_err("the source cannot be verified");
+            assert!(
+                failed.took.is_none() && failed.diagnostic.reading.is_none(),
+                "{}",
+                failed.why
+            );
+        }
+        assert!(!marker.exists(), "no program started");
+    }
+
+    #[tokio::test]
+    async fn an_isolated_fork_discovers_reads_and_recovers_the_historical_answer() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let data = data.path();
+        let (agents, _repo, fork, original) = isolated(data);
+        let program = r#"#!/bin/sh
+set -eu
+[ "${CLAUDE_CODE_DISABLE_FILE_MENTIONS}" = 1 ]
+[ -z "$(ls -A)" ]
+model=
+message=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --model) shift; model="$1" ;;
+        --resume-session-at) shift; message="$1" ;;
+    esac
+    shift
+done
+[ "$model" != different-model ]
+[ "$message" = old-message ]
+receive() {
+    IFS= read -r frame
+    printf '%s\n' '{"type":"system","subtype":"init","claude_code_version":"2.1.334","mcp_servers":[],"tools":["StructuredOutput"]}'
+    printf '%s\n' "$frame"
+    printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100}}},"parent_tool_use_id":null}'
+}
+result() {
+    printf '{"type":"result","subtype":"success","is_error":false,"model_usage_since_last_result":{"model":{"costUSD":0.1}},"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100,"output_tokens":2},"structured_output":%s}\n' "$1"
+}
+receive
+result null
+receive
+case "$frame" in *old-first*|*old-second*) exit 2 ;; esac
+result '{"tools":{"read":[{"path":"design/decisions/"}]}}'
+receive
+case "$frame" in *design/decisions/a.md*) ;; *) exit 3 ;; esac
+case "$frame" in *old-first*|*old-second*) exit 4 ;; esac
+if [ "$CLAUDE_CODE_OAUTH_TOKEN" = 'sk-ant-oat01-home' ]; then
+    printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795129200,"rateLimitType":"seven_day"}}'
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","model_usage_since_last_result":{"model":{"costUSD":0.1}},"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100,"output_tokens":2}}'
+    exit 1
+fi
+result '{"tools":{"read":[{"path":"design/decisions/a.md"},{"path":"outside.md"}]}}'
+receive
+case "$frame" in *old-first*old-second*'cut · next 4'*) ;; *) exit 5 ;; esac
+case "$frame" in *'last 正文'*|*outside.md*) exit 6 ;; esac
+result '{"tools":{"read":[{"path":"design/decisions/a.md","from":4}]}}'
+receive
+case "$frame" in *'last 正文'*end*) ;; *) exit 7 ;; esac
+case "$frame" in *'the new tree'*) exit 8 ;; esac
+result '{"outcome":{"outputs":{"found":"I read the original."}}}'
+"#;
+        std::fs::write(data.join("program.sh"), program).expect("the controlled program");
+        let result = agents.inner.fork(&fork).await.expect("the controlled fork answered");
+        let reading = result.diagnostic.reading.expect("reading evidence");
+        assert_eq!(reading.attempt, 1);
+        assert_eq!(reading.model, original.on.model);
+        assert_eq!(reading.project, "example");
+        assert_eq!(result.account, "work");
+        assert_eq!(result.instead, Some(driver::Instead::AtLimit("home".into())));
+        let [limited, start] = reading.starts.as_slice() else {
+            panic!("the account at its limit and the fallback each started once");
+        };
+        assert_eq!((limited.number, start.number), (1, 2));
+        assert_eq!(limited.ended, work::fork_tree::End::Interrupted);
+        assert_eq!(limited.replies.len(), 1);
+        assert!(limited.replies[0].acknowledged);
+        assert_eq!(start.ended, work::fork_tree::End::Answered);
+        assert!(
+            start
+                .replies
+                .iter()
+                .all(|r| r.written && r.acknowledged && r.model_called)
+        );
+        assert_eq!(
+            (start.replies[1].parts[0].last, start.replies[1].parts[0].next),
+            (Some(3), Some(4))
+        );
+        assert_eq!(start.replies[1].parts[1].path, None);
+        assert_eq!(result.took.usd_micros, 800_000);
+
+        let recorded = serde_json::to_string(&reading).unwrap();
+        assert!(recorded.contains("design/decisions/a.md"), "{recorded}");
+        for hidden in ["old-first", "old-second", "outside.md", "I read the original."] {
+            assert!(!recorded.contains(hidden), "{hidden}: {recorded}");
+        }
+        std::fs::remove_file(&result.kept).expect("simulate an answer file that did not survive restart");
+        let mut left = fork_left_from(&fork, reading.fork, Default::default());
+        let mut beginning = reading.clone();
+        beginning.starts.truncate(1);
+        beginning.starts[0].replies.clear();
+        left.reading = Some(Box::new(beginning));
+        let base = kept::base(data, fork.work, fork.run, fork.round);
+        let journal = tree_trial::trial_file(&base, reading.fork, 2, "json");
+        let mut before_terminal = reading.clone();
+        before_terminal.starts.remove(0);
+        before_terminal.starts[0].ended = work::fork_tree::End::Interrupted;
+        before_terminal.starts[0].answer_digest = None;
+        std::fs::write(&journal, serde_json::to_vec(&before_terminal).unwrap()).unwrap();
+        let recovered = agents
+            .inner
+            .recover_tree_trial(&left)
+            .await
+            .expect("the trial is found");
+        assert_eq!(recovered.took, result.took);
+        let recovered = recovered.reading.expect("reading evidence");
+        assert_eq!(recovered, reading);
+        assert_eq!(
+            agents.inner.saved_trial_answer(&recovered).await.unwrap(),
+            result.answer.unwrap()
+        );
+        std::fs::write(&result.kept, r#"{"outcome":{"outputs":{"found":"Another answer"}}}"#).unwrap();
+        assert!(agents.inner.saved_trial_answer(&recovered).await.is_err());
+        std::fs::remove_file(&result.kept).unwrap();
+        let mut other_call = recovered;
+        other_call.call = HaltId(6);
+        assert!(agents.inner.saved_trial_answer(&other_call).await.is_err());
+
+        use work::fork_tree::{End, Reason, Stage, Stop as TrialStop};
+        for (ended, stop) in [
+            (
+                End::Refused,
+                TrialStop {
+                    stage: Stage::Final,
+                    reason: Reason::Limit,
+                },
+            ),
+            (
+                End::Indeterminate,
+                TrialStop {
+                    stage: Stage::Evidence,
+                    reason: Reason::Evidence,
+                },
+            ),
+        ] {
+            let start = &mut before_terminal.starts[0];
+            start.ended = ended;
+            start.stop = Some(stop);
+            std::fs::write(&journal, serde_json::to_vec(&before_terminal).unwrap()).unwrap();
+            let stopped = agents.inner.recover_tree_trial(&left).await.unwrap();
+            assert_eq!(stopped.took, result.took);
+            let stopped = stopped.reading.unwrap();
+            assert_eq!((stopped.starts[1].ended, stopped.starts[1].stop), (ended, Some(stop)));
+            assert!(agents.inner.saved_trial_answer(&reading).await.is_err());
+        }
+
+        std::fs::remove_file(journal).expect("simulate a lost exchange journal");
+        let damaged = agents.inner.recover_tree_trial(&left).await.unwrap();
+        assert_eq!(damaged.took, result.took);
+        let damaged = damaged.reading.unwrap();
+        assert_eq!(damaged.call, reading.call);
+        assert_eq!(damaged.starts[1].ended, work::fork_tree::End::Indeterminate);
+        assert!(agents.inner.saved_trial_answer(&damaged).await.is_err());
+
+        // With no stream left to tell it, what the trial cost is kept as not known.
+        for start in 1..=2 {
+            std::fs::write(tree_trial::trial_file(&base, reading.fork, start, "stream.jsonl"), "").unwrap();
+        }
+        let untold = agents
+            .inner
+            .recover_tree_trial(&left)
+            .await
+            .expect("the trial is found");
+        assert_eq!(untold.took, Took::not_known());
+    }
+
     fn with_fork_accounts(mut fork: Fork, records: Vec<store::AccountRecord>, resets: Option<work::Time>) -> Fork {
         let original = fork.origin.as_ref().and_then(|origin| origin.last.as_ref());
         fork.accounts = driver::Accounts::new(records, &["claude", "codex"]).for_session(
@@ -5506,6 +6181,7 @@ mod tests {
 
     fn fork_left_from(fork: &Fork, n: usize, prices: driver::prices::ForkPrices) -> ForkLeft {
         ForkLeft {
+            reading: None,
             work: fork.work,
             program: fork
                 .origin
@@ -6646,6 +7322,174 @@ mod tests {
             ForkAttempt::NotStarted(ForkPreparation::WorktreeUnavailable)
         );
         assert!(failed.took.is_none());
+    }
+
+    /// An ended work's fork with the branch there and no worktree: what stands in is made for it.
+    fn ended_with_its_branch(data: &Path) -> (Agents, git::tests::Repo, Fork, git::Place) {
+        let (agents, repo, mut fork) = forking(data);
+        fork.ended = true;
+        let place = git::place(data, &git::tag(&Uuid::nil()), fork.work);
+        std::fs::remove_dir(&place.dir).expect("removed the empty checkout");
+        git::tests::run(&repo.project.repo, &["branch", &place.branch, "main"]);
+        (agents, repo, fork, place)
+    }
+
+    fn repository_of(agents: &Agents, fork: &Fork) -> Arc<tokio::sync::Mutex<()>> {
+        agents.inner.of(&fork.item).expect("the project").repository.clone()
+    }
+
+    // A fork of an ended work names its checkout holding the repository: none is made while another holds it. Fails
+    // where the fork adds the worktree without the lock. About a hundred milliseconds, 50 of them the wait that shows
+    // that nothing is made.
+    #[tokio::test]
+    async fn a_fork_of_an_ended_work_makes_no_checkout_while_the_repository_is_held() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork, place) = ended_with_its_branch(&data);
+        let repository = repository_of(&agents, &fork);
+        let held = repository.lock().await;
+        let asked = agents.inner.fork(&fork);
+        tokio::pin!(asked);
+        tokio::select! {
+            _ = &mut asked => panic!("the fork ran while the repository was held"),
+            () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+        }
+        assert!(!place.dir.exists(), "a checkout was made while the repository was held");
+        drop(held);
+        asked.await.expect("the fork answers");
+        assert!(!place.dir.exists(), "what stood in was taken away");
+    }
+
+    // A fork of an ended work that its asker gives up while it waits, for the turn at the work's place or for the
+    // repository, ends then, while the other still holds what it waited for, and makes no checkout. Fails where either
+    // wait does not give way, as the two seconds it is given run out. Tens of milliseconds.
+    #[tokio::test]
+    async fn a_fork_of_an_ended_work_given_up_while_it_waits_ends_and_makes_no_checkout() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, mut fork, place) = ended_with_its_branch(&data);
+        let ends = std::time::Duration::from_secs(2);
+        let soon = std::time::Duration::from_millis(1);
+
+        let at_place = agents.inner.place_lock(fork.work);
+        let held = at_place.clone().lock_owned().await;
+        let (cut, told) = tokio::sync::watch::channel(false);
+        fork.cut = told;
+        {
+            let asked = agents.inner.fork(&fork);
+            tokio::pin!(asked);
+            // The map of turns, this clone and the guard above hold the turn; a fourth holder is the fork, waiting.
+            while Arc::strong_count(&at_place) < 4 {
+                tokio::select! {
+                    _ = &mut asked => panic!("the fork did not wait for the turn at the place"),
+                    () = tokio::time::sleep(soon) => {}
+                }
+            }
+            cut.send(true).expect("the fork listens");
+            let ended = tokio::time::timeout(ends, asked)
+                .await
+                .expect("it ends waiting for the turn");
+            let failed = ended.expect_err("given up");
+            assert_eq!(
+                failed.diagnostic.attempt,
+                ForkAttempt::NotStarted(ForkPreparation::GivenUp)
+            );
+        }
+        drop(held);
+
+        let repository = repository_of(&agents, &fork);
+        let _held = repository.lock().await;
+        let (cut, told) = tokio::sync::watch::channel(false);
+        fork.cut = told;
+        let asked = agents.inner.fork(&fork);
+        tokio::pin!(asked);
+        // With the turn at the place taken, the fork waits for the repository.
+        while agents.inner.place_lock(fork.work).try_lock().is_ok() {
+            tokio::select! {
+                _ = &mut asked => panic!("the fork did not wait for the repository"),
+                () = tokio::time::sleep(soon) => {}
+            }
+        }
+        cut.send(true).expect("the fork listens");
+        let ended = tokio::time::timeout(ends, asked)
+            .await
+            .expect("it ends waiting for the repository");
+        let failed = ended.expect_err("given up");
+        assert_eq!(
+            failed.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::GivenUp)
+        );
+        assert!(!place.dir.exists(), "a checkout was made");
+    }
+
+    // The files of what stands in are written without the repository: what waits for it behind the fork is given it
+    // while the checkout is still named as one being added. Fails where they are written holding it. Tens of
+    // milliseconds.
+    #[tokio::test]
+    async fn a_fork_of_an_ended_work_writes_its_checkouts_files_without_the_repository() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, repo, fork, place) = ended_with_its_branch(&data);
+        let repository = repository_of(&agents, &fork);
+        let asked = agents.inner.fork(&fork);
+        let waiter = async {
+            loop {
+                let held = repository.lock().await;
+                let listed = git::tests::run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+                if listed.contains(place.dir.file_name().and_then(|n| n.to_str()).expect("a name")) {
+                    return listed;
+                }
+                drop(held);
+                tokio::task::yield_now().await;
+            }
+        };
+        let (forked, listed) = tokio::join!(asked, waiter);
+        forked.expect("the fork answers");
+        assert!(listed.contains("locked initializing"), "{listed}");
+    }
+
+    // Two forks of one ended work, on two lines, use one place: the second begins only once the first has taken what
+    // stood in away, and each runs in a whole checkout. Fails where the forks take turns by line, and the second runs
+    // beside the first in its checkout. Under two hundred milliseconds.
+    #[tokio::test]
+    async fn the_forks_of_an_ended_work_stand_in_at_its_place_one_at_a_time_whatever_their_lines() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork, place) = ended_with_its_branch(&data);
+        let mut other = fork.clone();
+        let origin = other.origin.as_mut().expect("the origin");
+        assert_eq!(origin.session, 0, "the line's first session");
+        origin.line = "plan_reviewer".to_string();
+        keep_fork_session_of(&data, other.work, "plan_reviewer");
+        std::fs::write(data.join("hold"), "").expect("the gate is shut");
+        let first = agents.inner.fork(&fork);
+        let second = async {
+            until_started(&data).await;
+            std::fs::remove_file(data.join("args")).expect("the first one's arguments");
+            let second = agents.inner.fork(&other);
+            tokio::pin!(second);
+            // Until the second waits for the turn at the work's place: the map of turns, this clone and the first's
+            // guard hold it, and a fourth holder is one that waits.
+            let at_place = agents.inner.place_lock(other.work);
+            while Arc::strong_count(&at_place) < 4 {
+                tokio::select! {
+                    _ = &mut second => panic!("the second fork ran beside the first"),
+                    () = tokio::time::sleep(std::time::Duration::from_millis(1)) => {}
+                }
+                assert!(
+                    !data.join("args").exists(),
+                    "the second fork's program ran beside the first's"
+                );
+            }
+            std::fs::remove_file(data.join("hold")).expect("the gate is opened");
+            second.await
+        };
+        let (first, second) = tokio::join!(first, second);
+        first.expect("the first fork answers");
+        second.expect("the second fork answers");
+        let listed = std::fs::read_to_string(data.join("listed")).expect("what the program saw");
+        assert!(listed.contains("greeting.txt"), "{listed}");
+        assert!(!place.dir.exists(), "what stood in was taken away");
     }
 
     // A fork that ran and made no return says what it cost: what its two results say they spent, and the tokens of both
@@ -8213,6 +9057,7 @@ mod tests {
         assert_eq!(agents.inner.over_budget(&round, &spent), None);
         let mut kept = Work::default();
         kept.forked.push(work::Forked {
+            reading: None,
             at: Seq(3),
             run: RunId(7),
             round: 1,

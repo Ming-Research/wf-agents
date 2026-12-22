@@ -13,6 +13,7 @@ use std::path::Path;
 use decide::run::{Failure, Unmet};
 use decide::{BlockId, CellId, Decision, End, Outsider, Pauser, Room, TestName, TurnWait, Waited};
 use engine::{Came, Effect, Event, Given, Halt, Question, Spent, Way, pending};
+use flow::Compiled;
 use flow::agents::{AskProtected, fill};
 
 use super::asking::{answers, choice};
@@ -40,11 +41,20 @@ fn all_saw(head: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// What the check before the merge runs on, and so what a return that deals with `check` of a work that merges must
-/// leave new: the work's head, main, the questions' standing, the look at whether its commit lands, the list of its lot
-/// and the work's result. The cells of a completion without changes also write `check`, but the work does not reach
-/// them.
+/// leave new: the work's head, main, the questions' standing, the look at whether its commit lands, the list of its lot,
+/// the work's result and the reasons for expected values. The cells of a completion without changes also write `check`,
+/// but the work does not reach them.
 fn check_runs_on() -> Vec<&'static str> {
-    vec!["head", "main", "asked", "not_landed", "lot", "work_result"]
+    vec![
+        "head",
+        "main",
+        "asked",
+        "not_landed",
+        "lot",
+        "work_result",
+        "expected_files",
+        "protected_reasons",
+    ]
 }
 
 /// What a return that deals with the check and leaves new nothing that runs it is sent back for ([`check_runs_on`]).
@@ -225,7 +235,10 @@ fn a_return_that_answers_the_check_with_nothing_new_is_sent_back_though_a_questi
 /// The work from its start to the check's yes on the head `c1`, handed in while the owner had paused the work: the merge
 /// waits for the owner to let the work on.
 fn checked_under_a_pause() -> W {
-    let mut w = reviewed_at_c1();
+    pass_under_a_pause(reviewed_at_c1())
+}
+
+fn pass_under_a_pause(mut w: W) -> W {
     assert_eq!(w.round().1, "M3");
     w.on(Event::Paused {
         by: Pauser::Engine,
@@ -236,6 +249,299 @@ fn checked_under_a_pause() -> W {
     w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
     assert_eq!(w.decision(), Decision::Paused { cell: "M4".into() });
     w
+}
+
+// Only the reason changes after a passing check: the owner takes another option of the implementation's question, and
+// its return gives a better reason and commits nothing. The test review still says yes. Neither a new head nor a change
+// to what the questions stand at runs the check again, and the earlier pass would otherwise let the work merge.
+#[test]
+fn a_corrected_reason_for_an_expected_value_runs_the_test_review_and_the_check_again_at_the_same_head() {
+    let mut w = W::planned();
+    w.commits_and_asks(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[
+            ("head", "c1"),
+            ("expected_files", "greeting.txt: The plan specifies Pat."),
+        ],
+        vec![choice("naming", false)],
+    );
+    answers(&mut w, "naming", 1);
+    w.reviews_pass();
+    let mut w = pass_under_a_pause(w);
+    answers(&mut w, "naming", 2);
+    w.on(Event::Resumed);
+
+    let (_, cell) = w.round();
+    assert_eq!(cell, "I1", "the other option runs the implementation");
+    w.commits(
+        "I1",
+        &[],
+        &[("expected_files", "greeting.txt: Example 2 specifies Hello, Pat.")],
+    );
+    let (review, cell) = w.round();
+    assert_eq!(cell, "T2");
+    assert_eq!(w.told(review, "T2"), ["expected_files"]);
+    w.hands_in(
+        "T2",
+        &[("test_ok", Some("yes")), ("needs_testing", Some("no"))],
+        Vec::new(),
+    );
+    assert_eq!(seen(&w), all_saw("c1"));
+    let (check, cell) = w.round();
+    assert_eq!(cell, "M3", "the earlier pass cannot cover the corrected reason");
+    assert_eq!(w.told(check, "M3"), ["expected_files"]);
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    assert_eq!(runs(&w, "M3"), 2);
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged));
+}
+
+// The same of a protected file, whose reason the code review judges: the corrected reason runs that review and then the
+// check, and no other review.
+#[test]
+fn a_corrected_reason_for_a_protected_file_runs_the_code_review_and_the_check_again_at_the_same_head() {
+    let mut w = W::planned();
+    w.commits_and_asks(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1"), ("protected_reasons", "AGENTS.md: The rule is new.")],
+        vec![choice("naming", false)],
+    );
+    answers(&mut w, "naming", 1);
+    w.reviews_pass();
+    let mut w = pass_under_a_pause(w);
+    answers(&mut w, "naming", 2);
+    w.on(Event::Resumed);
+
+    let (_, cell) = w.round();
+    assert_eq!(cell, "I1", "the other option runs the implementation");
+    w.commits(
+        "I1",
+        &[],
+        &[("protected_reasons", "AGENTS.md: The rule is what the owner answered.")],
+    );
+    let (review, cell) = w.round();
+    assert_eq!(cell, "T1");
+    assert_eq!(w.told(review, "T1"), ["protected_reasons"]);
+    w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
+    assert_eq!(seen(&w), all_saw("c1"));
+    let (check, cell) = w.round();
+    assert_eq!(cell, "M3", "the earlier pass cannot cover the corrected reason");
+    assert_eq!(w.told(check, "M3"), ["protected_reasons"]);
+}
+
+// The owner's message to the implementation after a passing check brings a corrected reason and no commit: the message
+// is dealt with, and the test review and the check run for the reason at the same head.
+#[test]
+fn a_reason_corrected_on_the_owners_message_runs_the_test_review_and_the_check_again_at_the_same_head() {
+    let mut w = W::planned();
+    w.commits(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[
+            ("head", "c1"),
+            ("expected_files", "greeting.txt: The plan specifies Pat."),
+        ],
+    );
+    w.reviews_pass();
+    let mut w = pass_under_a_pause(w);
+    w.on(Event::Said {
+        to: engine::spoken::To::Cell("I1".into()),
+        words: "The reason for greeting.txt is wrong.".to_string(),
+    });
+    w.on(Event::Resumed);
+    assert_eq!(w.round().1, "I1", "the message runs the implementation");
+    w.commits(
+        "I1",
+        &[],
+        &[("expected_files", "greeting.txt: Example 2 specifies Hello, Pat.")],
+    );
+    assert_eq!(w.round().1, "T2");
+    w.hands_in(
+        "T2",
+        &[("test_ok", Some("yes")), ("needs_testing", Some("no"))],
+        Vec::new(),
+    );
+    assert_eq!(w.round().1, "M3", "the earlier pass cannot cover the corrected reason");
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged));
+    assert_eq!((runs(&w, "I1"), runs(&w, "T2"), runs(&w, "M3")), (2, 2, 2));
+}
+
+// A protected reason corrected after a passing check: a review that fails, or a fresh check that fails, keeps the old
+// pass from merging the work.
+fn keeps_the_old_pass_from_merging(review_passes: bool) {
+    let mut w = W::planned();
+    w.commits_and_asks(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[("head", "c1"), ("protected_reasons", "AGENTS.md: The rule is new.")],
+        vec![choice("naming", false)],
+    );
+    answers(&mut w, "naming", 1);
+    w.reviews_pass();
+    let mut w = pass_under_a_pause(w);
+    answers(&mut w, "naming", 2);
+    w.on(Event::Resumed);
+    w.commits(
+        "I1",
+        &[],
+        &[("protected_reasons", "AGENTS.md: The rule is what the owner answered.")],
+    );
+    assert_eq!(w.round().1, "T1");
+    if review_passes {
+        w.hands_in("T1", &[("review_ok", Some("yes"))], Vec::new());
+        w.hands_in("M3", &[("checked", Some("no")), ("check", None)], Vec::new());
+    } else {
+        w.hands_in("T1", &[("review_ok", Some("no")), ("review", None)], Vec::new());
+    }
+    assert_eq!(w.round().1, "I1", "the work goes back to the implementation");
+    assert_eq!(runs(&w, "M4"), 0, "no look at landing follows the old pass");
+    assert_eq!(runs(&w, "M5"), 0);
+}
+
+#[test]
+fn a_failed_review_of_a_corrected_reason_keeps_the_old_pass_from_merging() {
+    keeps_the_old_pass_from_merging(false);
+}
+
+#[test]
+fn a_failed_check_of_a_corrected_reason_keeps_the_old_pass_from_merging() {
+    keeps_the_old_pass_from_merging(true);
+}
+
+/// The engineer's flow before the reasons of changed files ran a review or the check: the test review only read the
+/// expected values' list, and there was no list of protected files.
+fn flow_before_the_reasons_ran_cells() -> Compiled {
+    let mut source = super::engineer_source();
+    let replace = |text: &mut String, from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        *text = text.replace(from, to);
+    };
+    replace(&mut source.flow, ", \"protected_reasons\"", "");
+    let review = source.cells.get_mut("T1").expect("the code review");
+    replace(review, ", \"protected_reasons\"]", "]");
+    replace(review, "protected_reasons = \"latest\"\n", "");
+    let tests = source.cells.get_mut("T2").expect("the test review");
+    replace(tests, ", \"expected_files\"]\nreads", "]\nreads");
+    replace(
+        tests,
+        "  \"needs_testing\",\n]",
+        "  \"expected_files\",\n  \"needs_testing\",\n]",
+    );
+    let check = source.cells.get_mut("M3").expect("the check");
+    replace(check, ", \"expected_files\", \"protected_reasons\"]", "]");
+    super::compiled(&source)
+}
+
+/// What a work of the earlier flow kept of its changed files.
+#[derive(Clone, Copy, Debug)]
+enum Kept {
+    Expected,
+    Protected,
+    Neither,
+}
+
+// A work whose reviews and check passed on the earlier flow goes on to its merge on this one with no cell run again,
+// whether it listed an expected value, the owner let a protected change merge, or neither.
+fn merges_with_no_cell_run_again(kept: Kept) {
+    let mut w = W::planned_on(flow_before_the_reasons_ran_cells());
+    let blocks = &[("code", None), ("title", None), ("evidence", None)];
+    match kept {
+        Kept::Expected => {
+            let read = [("head", "c1"), ("expected_files", "greeting.txt: The plan says so.")];
+            w.commits("I1", blocks, &read);
+        }
+        Kept::Protected => {
+            w.hands_in("I1", blocks, vec![protected(false)]);
+            let words = protected_words();
+            let answer = Event::Answer {
+                question: words.name.clone(),
+                version: version(&w, &words.name),
+                option: words.merges,
+                why: None,
+            };
+            w.on(answer);
+        }
+        Kept::Neither => w.hands_in("I1", blocks, Vec::new()),
+    }
+    w.reviews_pass();
+    let mut w = pass_under_a_pause(w);
+    w.flow = super::engineer();
+    w.on(Event::Resumed);
+    assert_eq!(w.round().1, "M4", "{kept:?}");
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged), "{kept:?}");
+    for cell in ["T1", "T2", "M3"] {
+        assert_eq!(runs(&w, cell), 1, "{kept:?}: {cell}");
+    }
+}
+
+#[test]
+fn a_work_that_listed_an_expected_value_on_the_earlier_flow_merges_with_no_cell_run_again() {
+    merges_with_no_cell_run_again(Kept::Expected);
+}
+
+#[test]
+fn a_work_the_owner_let_merge_on_the_earlier_flow_merges_with_no_cell_run_again() {
+    merges_with_no_cell_run_again(Kept::Protected);
+}
+
+#[test]
+fn a_work_with_no_reason_to_list_on_the_earlier_flow_merges_with_no_cell_run_again() {
+    merges_with_no_cell_run_again(Kept::Neither);
+}
+
+// An expected value's reason corrected after the pass and before the move is one the earlier flow ran nothing for: this
+// flow runs the test review and the check once each.
+#[test]
+fn a_reason_corrected_before_the_move_runs_the_test_review_and_the_check_once() {
+    let mut w = W::planned_on(flow_before_the_reasons_ran_cells());
+    w.commits_and_asks(
+        "I1",
+        &[("code", None), ("title", None), ("evidence", None)],
+        &[
+            ("head", "c1"),
+            ("expected_files", "greeting.txt: The plan specifies Pat."),
+        ],
+        vec![choice("naming", false)],
+    );
+    answers(&mut w, "naming", 1);
+    w.reviews_pass();
+    let mut w = pass_under_a_pause(w);
+    answers(&mut w, "naming", 2);
+    w.on(Event::Resumed);
+    assert_eq!(w.round().1, "I1");
+    w.on(Event::Paused {
+        by: Pauser::Engine,
+        why: None,
+        waits_for: Vec::new(),
+        batch: None,
+    });
+    w.commits(
+        "I1",
+        &[],
+        &[("expected_files", "greeting.txt: Example 2 specifies Hello, Pat.")],
+    );
+    w.flow = super::engineer();
+    w.on(Event::Resumed);
+    assert_eq!(w.round().1, "T2");
+    w.hands_in(
+        "T2",
+        &[("test_ok", Some("yes")), ("needs_testing", Some("no"))],
+        Vec::new(),
+    );
+    assert_eq!(w.round().1, "M3");
+    w.hands_in("M3", &[("checked", Some("yes"))], Vec::new());
+    w.hands_in("M4", &[], Vec::new());
+    w.hands_in("M5", &[("merged", None)], Vec::new());
+    assert_eq!(w.decision(), Decision::Ended(End::Merged));
+    assert_eq!((runs(&w, "T2"), runs(&w, "M3")), (2, 2));
 }
 
 // A verdict the owner writes as no after the check passed stands, as the owner's ruling, whichever verdict it is: the

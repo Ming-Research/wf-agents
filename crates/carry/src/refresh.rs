@@ -432,6 +432,7 @@ impl Refresh {
             completion_hold: beside.asks.completion_hold.clone(),
             tree: declaration.tree.clone(),
             judging: Some(Judging(self.inputs.clone())),
+            expected: declaration.expected().to_vec(),
         });
         // The lock of the repository and the turns of the works' steps are the project's, and stay.
         let old = cells.locking.get();
@@ -714,6 +715,7 @@ mod tests {
                 completion_hold: None,
                 tree: "old-tree/".to_string(),
                 judging: None,
+                expected: Vec::new(),
             }),
             locking: Swap::new(Locking::none()),
             host: HostCells::GitHub(given.clone()),

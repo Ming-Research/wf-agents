@@ -1365,6 +1365,7 @@ reasons! {
     NotAnswered { name: "x".into() } => "not_answered",
     NotReplied { block: BlockId::from("b"), reference: "#4/3".into() } => "not_replied",
     Unexplained { path: "x".into() } => "unexplained",
+    Refused { path: "x".into() } => "refused",
     UnexplainedExpected { path: "x".into() } => "unexplained_expected",
     NotATest { path: "x".into() } => "not_a_test",
     NotByIdentity { commit: "c".into(), author: "a".into(), committer: "a".into(), identity: "i".into() } => "not_by_identity",

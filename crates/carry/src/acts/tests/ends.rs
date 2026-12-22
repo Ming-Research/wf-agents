@@ -142,7 +142,7 @@ async fn completion_release_preserves_an_ignored_draft() {
     let repo = Repo::new("true");
     let main = commit(&repo.project.repo, ".gitignore", "notes.local\n");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, &main, &main).await.unwrap();
+    git::start(&repo.project, &place, &main, &main, ()).await.unwrap();
 
     let draft = place.dir.join("notes.local");
     std::fs::write(&draft, "Notes that have not been handed in.\n").unwrap();
@@ -226,7 +226,7 @@ async fn completion_submodule() -> (Repo, git::Place, String) {
     let (repo, _, _) = Repo::with_a_submodule("true");
     let main = run(&repo.project.repo, &["rev-parse", "HEAD"]);
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, &main, &main).await.unwrap();
+    git::start(&repo.project, &place, &main, &main, ()).await.unwrap();
 
     // Install the fixture's checkout at the gitlink and give it a gitfile, as an initialized submodule has.
     let lib = place.dir.join("lib");
@@ -989,6 +989,7 @@ fn what_the_host_says_beside_its_verdict_is_written_with_the_check() {
         asks: None,
         lot: None,
         hold: None,
+        reasons: Default::default(),
     };
     let outputs = vec![
         ("passed".into(), Some(vec!["yes".to_string(), "no".to_string()])),
@@ -1353,7 +1354,7 @@ async fn a_merge_driver_named_while_the_host_judges_refuses_the_checks_last_read
         repo: repo.project.repo.clone(),
         key: "merge.x.driver",
         program,
-        judging: true,
+        at: super::tests::NamesAt::Judging,
     };
     let acts = Acts::new(
         Arc::new(host),
@@ -1672,4 +1673,517 @@ async fn the_checks_round_is_not_stopped_at_the_line_of_its_cells_history() {
             _ => {}
         }
     }
+}
+
+// A work cancelled and reopened has its branch, with a commit of its own, and no worktree. Its start writes that
+// branch's files without the repository, as a new work's does, and asks the host to take up its pull request without
+// taking the repository again: what waits behind it is given the repository before the files are written, and the start
+// ends while that still holds it. Fails where the files of a branch there already are written holding the repository,
+// and, by not ending, where the start takes the repository again after letting it go.
+#[tokio::test]
+async fn a_start_of_a_reopened_work_writes_and_reopens_without_the_repository() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let place = repo.place(WORK);
+    git::start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("the work starts");
+    let own = commit(&place.dir, "farewell.txt", "Bye.\n");
+    git::remove(&repo.project, &place)
+        .await
+        .expect("the worktree is taken away");
+    let (host, lock, stop) = (Fake::new(&main), Mutex::new(()), Stop::never());
+    let branched = Branch {
+        work: WORK,
+        item: ItemNumber(36),
+        title: "Greet the user",
+        about: "",
+        place: &place,
+        continues: None,
+    };
+    let starting = start(&repo.project, &host, &branched, &lock, &stop);
+    let other = async {
+        let held = lock.lock().await;
+        (held, run(&repo.project.repo, &["worktree", "list", "--porcelain"]))
+    };
+    let both = async { tokio::join!(starting, other) };
+    let (started, (_held, listed)) = tokio::time::timeout(std::time::Duration::from_secs(20), both)
+        .await
+        .expect("the start ends while another holds the repository");
+    assert!(started.expect("the work starts").kept);
+    assert!(listed.contains("locked initializing"), "{listed}");
+    assert!(host.asked().contains(&Asked::Reopen(place.branch.clone())));
+    assert_eq!(run(&place.dir, &["rev-parse", "HEAD"]), own);
+    assert!(
+        place.dir.join("farewell.txt").is_file(),
+        "the branch's file is not written"
+    );
+    assert_eq!(run(&place.dir, &["status", "--porcelain"]), "");
+}
+
+/// The flow of the acts with the work's head and both lists of changed files, a review that watches the lists and a
+/// check that watches them too and waits for the review's yes.
+fn acts_flow_with_lists() -> Compiled {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow");
+    let mut source = flow::read(&dir).unwrap();
+    let head = "from = \"head\"\nshown = true\n".to_string();
+    source.files.insert("blocks/head.toml".to_string(), head);
+    for name in ["expected_files", "protected_reasons"] {
+        let data = std::fs::read_to_string(crate::acts::flows().join(format!("data/{name}.toml"))).unwrap();
+        source.files.insert(format!("blocks/{name}.toml"), data);
+    }
+    let verdict = "values = [\"yes\", \"no\"]\n".to_string();
+    source.files.insert("blocks/review_ok.toml".to_string(), verdict);
+    let lot = std::fs::read_to_string(crate::acts::flows().join("data/lot.toml")).unwrap();
+    source.files.insert("blocks/lot.toml".to_string(), lot);
+    let order = "\"build\", \"check\"";
+    assert!(
+        source.flow.contains(order),
+        "the flow's order is the one the test changes"
+    );
+    source.flow = source.flow.replace(order, "\"build\", \"review\", \"check\"");
+    let review = concat!(
+        "title = \"Review\"\nkind = \"agent\"\nline = \"engineer\"\ntask = \"Judge the reasons.\"\n",
+        "watches = [\"expected_files\", \"protected_reasons\"]\noutputs = [\"review_ok\"]\n\n",
+        "[kinds]\nexpected_files = \"latest\"\nprotected_reasons = \"latest\"\n",
+    );
+    source.cells.insert("review".to_string(), review.to_string());
+    let check = source.cells.get_mut("check").expect("the flow has a check");
+    let watches = "watches = [\"code\", \"main\"]";
+    assert!(check.contains(watches));
+    let listed = "watches = [\"code\", \"main\", \"expected_files\", \"protected_reasons\"]";
+    *check = format!(
+        "requires = {{ review_ok = \"yes\" }}\n{}",
+        check.replacen(watches, listed, 1)
+    );
+    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+    let has = flow::Has {
+        sources: names(&[
+            "tree",
+            "main",
+            "head",
+            "running",
+            "lot",
+            "expected_files",
+            "protected_reasons",
+        ]),
+        acts: names(&["start", "check", "merge"]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).unwrap()
+}
+
+/// The declaration that names a protected file and a directory of expected values.
+fn listing() -> Arc<service::Swap<super::Protecting>> {
+    service::Swap::new(super::Protecting {
+        tree: "design/".to_string(),
+        paths: vec!["AGENTS.md".to_string()],
+        expected: vec!["data/".to_string()],
+        words: Some(crate::acts::asks().protected),
+        ..Default::default()
+    })
+}
+
+/// A started work whose main holds an expected value and a protected file, and whose branch changes this one of them:
+/// its repository and its head.
+async fn changing(file: &str) -> (Repo, String) {
+    let repo = Repo::new("true");
+    std::fs::create_dir_all(repo.project.repo.join("data")).unwrap();
+    commit(&repo.project.repo, "data/a.txt", "one\n");
+    commit(&repo.project.repo, "AGENTS.md", "one\n");
+    started(&repo).await;
+    let head = commit(&repo.place(WORK).dir, file, "two\n");
+    (repo, head)
+}
+
+/// An entry of the outside's write of the block at the next place of the work, with what it says.
+fn write_outside(kept: &mut Work, block: &str, content: &str) -> decide::Seq {
+    let at = kept.tick();
+    kept.records.push_written(Written {
+        block: block.into(),
+        by: Outsider::Outside,
+        matters: true,
+        value: None,
+        said_to: None,
+        exchange: None,
+        empty: false,
+        at,
+    });
+    kept.contents.insert((block.into(), at), content.into());
+    at
+}
+
+/// The first round of run 5 of the cell of this act, of the work as it is kept with the head written to it.
+fn listed_round(act: &str, mut kept: Work, head: &str) -> Round {
+    write_outside(&mut kept, "head", head);
+    let at = kept.tick();
+    kept.records.push_rounds(decide::Round { run: RunId(5), at });
+    kept.moments.push(work::Moment {
+        from: at,
+        at: Time(1_765_000_000_000),
+        launch: None,
+        applied: None,
+    });
+    let flow = Arc::new(acts_flow_with_lists());
+    let cell = (flow.cells.iter()).find(|cell| cell.act.as_deref() == Some(act));
+    Round {
+        work: WORK,
+        flow: flow.clone(),
+        cell: cell.expect("the flow has the cell of the act").clone(),
+        run: RunId(5),
+        number: 1,
+        given: work::Given::Task,
+        item: item("Greet the user"),
+        kept: Arc::new(kept),
+        lines: Default::default(),
+        known_tests: Default::default(),
+        account: None,
+        named_items: Default::default(),
+    }
+}
+
+/// The lists a round said were written while it was under way, each block and its content.
+fn lists_told(told: &mut tokio::sync::mpsc::UnboundedReceiver<service::Message>) -> Vec<(String, String)> {
+    let mut lists = Vec::new();
+    while let Ok(message) = told.try_recv() {
+        let service::Message::Happened { event, .. } = message else {
+            continue;
+        };
+        let (block, content) = match event {
+            engine::Event::Wrote { block, content, .. } => (block, content),
+            engine::Event::WroteForRound { block, content, .. } => (block, content),
+            _ => continue,
+        };
+        let block = block.to_string();
+        if ["expected_files", "protected_reasons"].contains(&block.as_str()) {
+            lists.push((block, content));
+        }
+    }
+    lists
+}
+
+/// The work with a run of the review that was told each of these lists as it now says and dealt with it.
+fn reviewed_lists(mut kept: Work, lists: &[(String, String)]) -> Work {
+    let mut basis = std::collections::BTreeMap::new();
+    for (block, content) in lists {
+        let at = write_outside(&mut kept, block, content);
+        basis.insert(BlockId::from(block.as_str()), Some(at));
+    }
+    let at = kept.tick();
+    let dealt_with = basis.keys().cloned().collect();
+    kept.records.push_started(decide::Started {
+        run: RunId(6),
+        cell: "review".into(),
+        at,
+        because: Vec::new(),
+        basis,
+    });
+    let at = kept.tick();
+    kept.records.push_finished(decide::Finished {
+        run: RunId(6),
+        at,
+        writes: Vec::new(),
+        dealt_with: Some(dealt_with),
+        waits_for: None,
+    });
+    kept
+}
+
+/// What the check or merge of the round comes to with the fake host, the lists it told and what it asked the host.
+async fn act_on(repo: &Repo, round: &Round) -> (Result<Done, Failed>, Vec<(String, String)>, Vec<Asked>) {
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(repo, Fake::new(&main).judges(Ok(Some(Verdict::default())))).declared_by(listing());
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(5), to).teller();
+    let done = acts.inner.act(round, &teller, &mut Stop::never()).await;
+    (done, lists_told(&mut told), acts.inner.host.asked())
+}
+
+/// Whether the host was asked for a verdict or a merge; a read of the head of main it answers either way.
+fn judged_by_host(asked: &[Asked]) -> bool {
+    (asked.iter()).any(|a| matches!(a, Asked::Verdict(_) | Asked::Merge(_)))
+}
+
+/// Holds the check and the merge to the list the check's own read writes: neither asks the host anything while the
+/// review has not dealt with it, and the check runs in full once it has. Gives what the last check came to.
+async fn held_until_reviewed(repo: &Repo, kept: impl Fn() -> Work, head: &str, list: (&str, &str)) -> Done {
+    let words = super::words();
+    let written = vec![(list.0.to_string(), list.1.to_string())];
+    let (checked, told, asked) = act_on(repo, &listed_round("check", kept(), head)).await;
+    assert_eq!(told, written);
+    let why = words.check.found.unreviewed_reasons.clone();
+    assert_eq!(checked.err(), Some(Failed::passing(why)));
+    assert!(
+        !judged_by_host(&asked),
+        "the check asks the host for no verdict: {asked:?}"
+    );
+    let (merged, told, asked) = act_on(repo, &listed_round("merge", kept(), head)).await;
+    assert_eq!(told, written);
+    let why = words.merge.unreviewed_reasons.clone();
+    assert_eq!(merged.err(), Some(Failed::passing(why)));
+    assert!(!judged_by_host(&asked), "the host is asked to merge nothing: {asked:?}");
+    let seen = reviewed_lists(kept(), &written);
+    let (checked, told, asked) = act_on(repo, &listed_round("check", seen, head)).await;
+    assert_eq!(
+        told, written,
+        "each read tells the list as it says; the engine makes no version of the same"
+    );
+    assert!(judged_by_host(&asked), "the check runs: {asked:?}");
+    checked.expect("the check hands in")
+}
+
+/// What a return keeps that gave this reason for the change of `data/a.txt` at the head.
+async fn explaining(repo: &Repo, head: &str) -> work::Back {
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let change = crate::file_changes::change(&repo.place(WORK), &main, head, &["data/".to_string()])
+        .await
+        .unwrap();
+    let explained = work::Explained {
+        why: "The plan says two.".to_string(),
+        told: serde_json::to_string(&change.files[0].told).unwrap(),
+    };
+    work::Back::Returned {
+        dealt_with: Vec::new(),
+        handed: Vec::new(),
+        asks: Vec::new(),
+        found: Vec::new(),
+        said: Default::default(),
+        engine: Vec::new(),
+        waits_for: None,
+        read: Vec::new(),
+        seen: Vec::new(),
+        protected: Default::default(),
+        expected: [("data/a.txt".to_string(), explained)].into(),
+        protected_reasons: Default::default(),
+    }
+}
+
+const LISTED_EXPECTED: &str = "`data/a.txt` (+1 −1 words): The plan says two.";
+
+// The reason of an expected value, listed by the check's own first read: the check and the merge wait for the review.
+// Fails where only the head is compared with what the judges consumed.
+#[tokio::test]
+async fn the_check_and_the_merge_wait_for_the_review_of_a_reason_of_an_expected_value() {
+    let (repo, head) = changing("data/a.txt").await;
+    let back = Arc::new(explaining(&repo, &head).await);
+    let kept = || {
+        let mut kept = written(&[("code", "Says two.")]);
+        crate::reasons::tests::came_back(&mut kept, RunId(3), back.clone());
+        kept
+    };
+    held_until_reviewed(&repo, kept, &head, ("expected_files", LISTED_EXPECTED)).await;
+}
+
+// A writer that stopped applying left a protected change with no reason: no list is written and the check asks the
+// owner. Once the owner lets it merge, the list says no reason was given, the check and the merge wait for the review,
+// and the check that follows asks the owner nothing again.
+#[tokio::test]
+async fn a_protected_change_with_no_reason_is_listed_and_reviewed_once_the_owner_lets_it_merge() {
+    let (repo, head) = changing("AGENTS.md").await;
+    let unasked = listed_round("check", written(&[("code", "Says two.")]), &head);
+    let (first, told, asked) = act_on(&repo, &unasked).await;
+    assert_eq!(told, [], "a change not let merge and with no reason is not listed");
+    assert!(!judged_by_host(&asked), "the owner is asked before the host: {asked:?}");
+    let Ok(Done::HandsIn(came)) = first else {
+        panic!("the check does not ask: {:?}", first.err());
+    };
+    let question = came.engine.first().expect("the owner is asked").clone();
+    let merges = crate::acts::asks().protected.merges;
+    // The check's return keeps that the change has no reason, beside the question, as the engine keeps it.
+    let unreasoned = work::Back::Returned {
+        dealt_with: Vec::new(),
+        handed: Vec::new(),
+        asks: Vec::new(),
+        found: Vec::new(),
+        said: Default::default(),
+        engine: Vec::new(),
+        waits_for: None,
+        read: Vec::new(),
+        seen: Vec::new(),
+        protected: Default::default(),
+        expected: Default::default(),
+        protected_reasons: Box::new(came.protected_reasons),
+    };
+    let unreasoned = Arc::new(unreasoned);
+    let kept = || {
+        let mut kept = crate::protected::tests::asked_with(question.clone(), Some(merges));
+        crate::reasons::tests::came_back(&mut kept, RunId(3), unreasoned.clone());
+        write_outside(&mut kept, "code", "Says two.");
+        kept
+    };
+    let list = (
+        "protected_reasons",
+        "`AGENTS.md` (+1 −1 words): No reason was given for this change.",
+    );
+    let Done::HandsIn(came) = held_until_reviewed(&repo, kept, &head, list).await else {
+        panic!("the check hands nothing in");
+    };
+    assert!(
+        came.engine.is_empty(),
+        "the owner is not asked again: {:?}",
+        came.engine
+    );
+}
+
+/// Writes into the work a run of the check that passed this commit.
+fn passed_check(kept: &mut Work, commit: &str, main: &str) {
+    let words = super::words().check;
+    let run = RunId(2);
+    let at = kept.tick();
+    kept.records.push_started(decide::Started {
+        run,
+        cell: "check".into(),
+        at,
+        because: Vec::new(),
+        basis: Default::default(),
+    });
+    let at = kept.tick();
+    kept.records.push_finished(decide::Finished {
+        run,
+        at,
+        writes: vec![decide::Write {
+            block: "passed".into(),
+            meaning_unchanged: false,
+            value: Some(words.values.passed.clone()),
+            empty: false,
+        }],
+        dealt_with: None,
+        waits_for: None,
+    });
+    let places = [("commit", commit), ("main", main), ("head", commit)];
+    kept.contents
+        .insert(("passed".into(), at), flow::agents::fill(&words.first, &places).into());
+}
+
+/// A round of the merge of this work of a lot of the two, its check passed on this commit, the head it holds.
+fn lot_round(work: WorkNumber, mut kept: Work, commit: &str, main: &str) -> Round {
+    write_outside(&mut kept, "lot", "Checked and merged together, in this order: W1, W2.");
+    passed_check(&mut kept, commit, main);
+    let mut round = listed_round("merge", kept, commit);
+    round.work = work;
+    round
+}
+
+// In a lot, a later work's commit is made on an earlier one's. While the earlier work has a reason the review has not
+// dealt with, its round is refused before it joins the lot, so that nothing of the lot is pushed; once the review has
+// seen it, both land by one push.
+#[tokio::test]
+async fn a_lot_does_not_land_while_an_earlier_work_of_it_has_a_reason_the_review_has_not_seen() {
+    let (repo, first) = changing("data/a.txt").await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let second = {
+        let place = repo.place(WorkNumber(2));
+        let branch = Branch {
+            work: WorkNumber(2),
+            item: store::ItemNumber(37),
+            title: "Say goodbye",
+            about: "",
+            place: &place,
+            continues: None,
+        };
+        let host = Fake::new(&main);
+        start(&repo.project, &host, &branch, &Mutex::new(()), &Stop::never())
+            .await
+            .expect("the work starts");
+        run(&place.dir, &["reset", "-q", "--hard", &first]);
+        commit(&place.dir, "second.txt", "Two.\n")
+    };
+    let mut kept = Work::default();
+    let back = explaining(&repo, &first).await;
+    crate::reasons::tests::came_back(&mut kept, RunId(1), back);
+    let acts = acts(&repo, Fake::new(&main)).declared_by(listing());
+    let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+    let answering = tokio::spawn(async move {
+        while let Some(message) = said.recv().await {
+            if let service::Message::HappenedAndKept { kept, .. } = message {
+                // default: a stop that no longer waits has nothing to be told.
+                let _ = kept.send(true);
+            }
+        }
+    });
+    let merge = async |round: Round| {
+        let reply = RoundReply::new(round.work, RunId(5), to.clone());
+        let mut stop = Stop::never().hosting(reply.hosting());
+        acts.inner.act(&round, &reply.teller(), &mut stop).await
+    };
+    let later = merge(lot_round(WorkNumber(2), Work::default(), &second, &main));
+    let earlier = async {
+        let refused = merge(lot_round(WORK, kept.clone(), &first, &main)).await;
+        let why = super::words().merge.unreviewed_reasons.clone();
+        assert_eq!(refused.err(), Some(Failed::passing(why)));
+        let landed = |asked: &Asked| matches!(asked, Asked::Land(_));
+        assert!(
+            !acts.inner.host.asked().iter().any(landed),
+            "nothing of the lot is pushed"
+        );
+        let list = [(
+            "expected_files".to_string(),
+            "`data/a.txt` (+1 −1 words): The plan says two.".to_string(),
+        )];
+        merge(lot_round(WORK, reviewed_lists(kept.clone(), &list), &first, &main)).await
+    };
+    let (later, earlier) = tokio::join!(later, earlier);
+    later.expect("the later work lands");
+    earlier.expect("the earlier work lands");
+    let pushes: Vec<_> = (acts.inner.host.asked().into_iter())
+        .filter(|asked| matches!(asked, Asked::Land(_)))
+        .collect();
+    assert_eq!(
+        pushes,
+        [Asked::Land(vec![first.clone(), second.clone()])],
+        "one push of both"
+    );
+    drop(to);
+    drop(answering);
+}
+
+// A work of before the protected files had a list: the owner let its protected change merge, its expected values are
+// listed and reviewed, and its check passed. Its merge reads the branch with nothing changed since, so it writes no
+// first list of the protected files for the review to judge, and lands.
+#[tokio::test]
+async fn a_work_that_passed_before_the_protected_list_gets_none_at_a_head_that_is_not_new() {
+    let (repo, _) = changing("data/a.txt").await;
+    let head = commit(&repo.place(WORK).dir, "AGENTS.md", "two\n");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let unasked = listed_round("check", written(&[("code", "Says two.")]), &head);
+    let (first, _, _) = act_on(&repo, &unasked).await;
+    let Ok(Done::HandsIn(came)) = first else {
+        panic!("the check does not ask: {:?}", first.err());
+    };
+    let question = came.engine.first().expect("the owner is asked").clone();
+    let merges = crate::acts::asks().protected.merges;
+    let mut kept = crate::protected::tests::asked_with(question, Some(merges));
+    crate::reasons::tests::came_back(&mut kept, RunId(8), Arc::new(explaining(&repo, &head).await));
+    let list = [(
+        "expected_files".to_string(),
+        "`data/a.txt` (+1 −1 words): The plan says two.".to_string(),
+    )];
+    let mut kept = reviewed_lists(kept, &list);
+    passed_check(&mut kept, &head, &main);
+    let (merged, told, _) = act_on(&repo, &listed_round("merge", kept, &head)).await;
+    assert_eq!(told, [], "no list is written");
+    merged.expect("the merge lands");
+}
+
+// A read an act makes next of a head nothing has read publishes the reasons with it, as a completion's does.
+#[tokio::test]
+async fn a_head_an_act_reads_next_comes_with_the_reasons_of_its_files() {
+    let (repo, head) = changing("data/a.txt").await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let stale = run(&repo.place(WORK).dir, &["rev-parse", "HEAD~1"]);
+    let mut kept = Work::default();
+    crate::reasons::tests::came_back(&mut kept, RunId(3), Arc::new(explaining(&repo, &head).await));
+    let round = listed_round("merge", kept, &stale);
+    let acts = acts(&repo, Fake::new(&main)).declared_by(listing());
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let teller = RoundReply::new(WORK, RunId(5), to).teller();
+    let moved = acts
+        .inner
+        .tell_changed_head(&round, &repo.place(WORK), &main, &teller)
+        .await;
+    assert_eq!(moved, Ok(true));
+    let mut written = written_from_outside(&mut told);
+    written.sort();
+    let listed = ("expected_files".to_string(), LISTED_EXPECTED.to_string());
+    assert_eq!(written, [listed, ("head".to_string(), head)]);
 }

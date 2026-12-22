@@ -13,7 +13,7 @@ use store::WorkNumber;
 use work::{Ask, Halt, Work};
 
 use crate::works::forking::{answered, took};
-use crate::works::{ACCOUNT, Forks, Pings, Trial, trial_script_text};
+use crate::works::{ACCOUNT, Forks, Pings, Trial, add_home, new_item, trial_script_text};
 
 /// The request the build of each work asks the fork by: of the first work's first run.
 const REQUEST: &str = r#"{"work": 3, "run": 1, "into": "found", "question": "Which words can be read two ways?"}"#;
@@ -25,6 +25,22 @@ fn script_asking(request: &str) -> Script {
     assert!(text.contains(ci), "the trial's build asks the CI");
     Script::read(&text.replace(ci, &format!("asks = [{{ tool = \"fork\", input = '{request}' }}]")))
         .expect("the script reads")
+}
+
+fn plan_asking(request: &str) -> Script {
+    let mut script = script_asking(request);
+    let rounds = &mut script.flows.get_mut("trial").unwrap().rounds;
+    let asks = rounds
+        .iter_mut()
+        .find(|round| round.cell == "build")
+        .unwrap()
+        .asks
+        .take();
+    let plan = rounds.iter_mut().find(|round| round.cell == "plan").unwrap();
+    plan.hands_in = None;
+    plan.dealt_with = None;
+    plan.asks = asks;
+    script
 }
 
 /// The words of the tool `fork` as the repository's file gives them.
@@ -44,12 +60,16 @@ impl Trial {
 
     /// The loop as [`Trial::warm`] has it, with the tool `fork` carried out by the loop, whose build asks this request.
     fn asking_forks(request: &str) -> Trial {
+        Self::with_fork_script(script_asking(request))
+    }
+
+    fn with_fork_script(script: Script) -> Trial {
         let forks = Forks {
             tool: Some(fork_tool()),
             ..Forks::default()
         };
         let carried = (Some(Pings::default()), None);
-        let mut trial = Trial::opened_by(script_asking(request), carried, Scripted::halts(), forks);
+        let mut trial = Trial::opened_by(script, carried, Scripted::halts(), forks);
         trial.take_account(ACCOUNT);
         trial
     }
@@ -222,6 +242,556 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
         );
         assert!(trial.work(work).fork_began.is_empty(), "{request}");
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fork_asked_to_read_the_original_tree_is_refused_when_the_round_has_no_tree_version() {
+    let request = r#"{"work": 3, "run": 1, "round": 1, "into": "found", "question": "Read the relevant design files.", "read_tree": true}"#;
+    let mut trial = Trial::with_fork_script(plan_asking(request));
+    let (_, work) = trial.add("Greet the user", &[]);
+    // If the request falls through to an ordinary fork, let it finish so the result shows the error.
+    trial.will_answer(Ok(wrote("An ordinary fork ran.")));
+    trial.let_on(work);
+    while trial.work(work).results.is_empty() {
+        trial.step().await.expect("the fork call receives its refusal");
+    }
+
+    let kept = trial.work(work);
+    let (_, result) = fork_call(&kept);
+    let result = result.expect("the call has its result");
+    assert!(result.starts_with("The fork's program did not start."), "{result}");
+    assert!(result.contains("design tree") && result.contains("version"), "{result}");
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert!(kept.fork_began.is_empty() && kept.forked.is_empty());
+}
+
+/// The tree version the plan of each work commits, which its build is then given.
+const TREE_VERSION: &str = "1111111111111111111111111111111111111111 2222222222222222222222222222222222222222";
+
+/// The trial's script with a tree: the plan hands in at once and commits the tree, the review is content, and the
+/// build asks the CI and then, in its second run, a fork of the first round of its first run in the first work.
+fn tree_script() -> Script {
+    let text = trial_script_text();
+    let from = text.find("[[flows.trial.rounds]]").expect("the plan's first round");
+    let to = text.find("# The build runs the CI").expect("the build's rounds");
+    let plan = format!(
+        "[[flows.trial.rounds]]\ncell = \"plan\"\nhands_in = [{{ block = \"plan\" }}]\n\
+         commits = [{{ block = \"tree\", content = \"{TREE_VERSION}\" }}]\n\n"
+    );
+    let request = r#"{"work": 3, "run": 2, "round": 1, "into": "found", "question": "Read.", "read_tree": true}"#;
+    let asks = format!(
+        "\n[[flows.trial.rounds]]\ncell = \"build\"\nrun = 2\nasks = [{{ tool = \"fork\", input = '{request}' }}]\n"
+    );
+    let text = format!("{}{plan}{}{asks}", &text[..from], &text[to..]).replace("value = \"no\"", "value = \"yes\"");
+    Script::read(&text).expect("the script reads")
+}
+
+/// The loop with the tool `fork` and a flow that keeps the tree, and its first work, whose own build asks the fork.
+fn tree_trial(files: bool) -> (Trial, store::ItemNumber, WorkNumber) {
+    let forks = Forks {
+        tool: Some(fork_tool()),
+        tree: Some(files),
+        ..Forks::default()
+    };
+    let carried = (Some(Pings::default()), None);
+    let mut trial = Trial::opened_by(tree_script(), carried, Scripted::halts(), forks);
+    trial.take_account(ACCOUNT);
+    let (item, work) = trial.add("The round to fork", &[]);
+    assert_eq!(work, WorkNumber(3), "the request names the first work");
+    trial.let_on(work);
+    (trial, item, work)
+}
+
+/// Takes what comes until the work's call of the fork has its result.
+async fn until_forked(trial: &mut Trial, work: WorkNumber) -> String {
+    loop {
+        let kept = trial.work(work);
+        let asked = (kept.halts.values())
+            .any(|halt| matches!(halt, Halt::Asked(Ask::Tool { name, .. }) if name == driver::timed::FORK));
+        if asked && let (_, Some(result)) = fork_call(&kept) {
+            return result;
+        }
+        assert!(trial.step().await.is_some(), "no answer: {:?}", trial.decision(work));
+    }
+}
+
+/// What a trial started for `caller` of the first work's build was handed, and that its answer reached the call once.
+fn assert_started_from_the_round(trial: &Trial, fork: &service::Fork, caller: WorkNumber) {
+    let target = WorkNumber(3);
+    let source = fork.tree_trial.as_ref().expect("an isolated fork");
+    assert_eq!((fork.work, fork.run.0, fork.round), (target, 2, 1));
+    assert_eq!((source.caller, source.project.as_str()), (caller, "trial"));
+    assert_eq!(source.tries.len(), 1);
+    assert_eq!(source.tries[0].tree.as_deref(), Some(TREE_VERSION));
+    assert!(source.entry_directories.iter().any(|dir| dir == "decisions/"));
+    let (call, _) = fork_call(&trial.work(caller));
+    let kept = trial.work(caller);
+    assert_eq!(kept.records.done.iter().filter(|done| done.halt == call).count(), 1);
+    let target = trial.work(target);
+    assert_eq!((target.fork_began.len(), target.forked.len()), (1, 1));
+    assert!(target.forked[0].took == took() && target.forked[0].reading.is_some());
+}
+
+// The whole path from the tool's call to the answer, asked by the forked work itself: it starts once with the source
+// the original round held, is answered once, and keeps its record and cost.
+#[tokio::test(start_paused = true)]
+async fn an_isolated_fork_starts_from_the_recorded_round_and_answers_its_own_work_once() {
+    let (mut trial, _, target) = tree_trial(true);
+    trial.will_answer(Ok(wrote("The work read its own tree.")));
+    let answered = until_forked(&mut trial, target).await;
+    assert!(answered.contains("The work read its own tree."), "{answered}");
+    let asked = trial.forks.asked.lock().expect("the forks asked").clone();
+    let [fork] = asked.as_slice() else {
+        panic!("started {} times", asked.len());
+    };
+    assert_started_from_the_round(&trial, fork, target);
+}
+
+// The same, asked by another work of the project. The forked work is closed once its build's first round is recorded,
+// so that it asks nothing itself.
+#[tokio::test(start_paused = true)]
+async fn an_isolated_fork_answers_another_work_of_its_project_once() {
+    let (mut trial, item, target) = tree_trial(true);
+    while !trial.work(target).records.returned.iter().any(|r| r.run.0 == 2) {
+        assert!(trial.step().await.is_some(), "no round: {:?}", trial.decision(target));
+    }
+    trial.scope(service::ScopeAct::Close(item));
+    trial.will_answer(Ok(wrote("Another work read it.")));
+    let (_, other) = trial.add("The work asking", &[]);
+    trial.let_on(other);
+    let answered = until_forked(&mut trial, other).await;
+    assert!(answered.contains("Another work read it."), "{answered}");
+    let asked = trial.forks.asked.lock().expect("the forks asked").clone();
+    let [fork] = asked.as_slice() else {
+        panic!("started {} times", asked.len());
+    };
+    assert_started_from_the_round(&trial, fork, other);
+}
+
+// A trial the engine stopped under before it answered starts once more for the call still waiting, from the same
+// source, and the first start's record and cost stay.
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_isolated_fork_starts_once_more_from_the_same_source() {
+    let (mut trial, _, target) = tree_trial(true);
+    trial.forks.script.lock().expect("the forks").waits = true;
+    while trial.work(target).fork_began.is_empty() {
+        assert!(trial.step().await.is_some(), "no trial: {:?}", trial.decision(target));
+    }
+    // The carrier saves its exchange once the start is recorded: the stop comes after that.
+    while trial.forks.saved.lock().expect("the saved answers").is_empty() {
+        tokio::task::yield_now().await;
+    }
+    trial.restart();
+    trial.service.recover_forks().await.unwrap();
+    trial.will_answer(Ok(wrote("Read again.")));
+    assert!(until_forked(&mut trial, target).await.contains("Read again."));
+
+    let asked = trial.forks.asked.lock().expect("the forks asked").clone();
+    let [first, second] = asked.as_slice() else {
+        panic!("started {} times", asked.len());
+    };
+    let (first, second) = (first.tree_trial.as_ref().unwrap(), second.tree_trial.as_ref().unwrap());
+    assert_eq!((second.call, &second.tries[0].tree), (first.call, &first.tries[0].tree));
+    assert!(first.previous.is_none() && second.previous.is_some());
+    let kept = trial.work(target);
+    let forks: Vec<_> = kept
+        .forked
+        .iter()
+        .map(|end| end.reading.as_ref().expect("its record").fork)
+        .collect();
+    assert_eq!(forks, [1, 2]);
+    assert_eq!(kept.forked[1].took, took());
+    assert_ne!(kept.forked[0].took, kept.forked[1].took);
+}
+
+// A flow whose agents may not read files lets no trial read the tree.
+#[tokio::test(start_paused = true)]
+async fn an_isolated_fork_is_refused_where_the_original_flow_let_agents_read_no_file() {
+    let (mut trial, _, target) = tree_trial(false);
+    let result = until_forked(&mut trial, target).await;
+    assert!(result.contains("permission to read"), "{result}");
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert!(trial.work(target).fork_began.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_isolated_fork_checks_both_projects_before_looking_for_the_tree() {
+    let request = r#"{"work": 3, "run": 1, "round": 1, "into": "found", "question": "Read the relevant design files.", "read_tree": true}"#;
+    let mut trial = Trial::with_fork_script(plan_asking(request));
+    let (_, target) = trial.add("Original work", &[]);
+    assert_eq!(target, WorkNumber(3));
+    let home = add_home(&mut trial.service, "two");
+    let (_, other) = trial.add_placed(driver::NewItem {
+        project: "two".to_string(),
+        under: vec![home],
+        ..new_item("Work in another project", &[])
+    });
+
+    trial.let_on(other);
+    while trial.work(other).results.is_empty() {
+        trial.step().await.expect("the fork call receives its refusal");
+    }
+
+    let (_, result) = fork_call(&trial.work(other));
+    let result = result.expect("the call has its result");
+    assert!(result.starts_with("The fork's program did not start."), "{result}");
+    assert!(result.contains("same recorded project"), "{result}");
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert!(trial.work(target).fork_began.is_empty());
+}
+
+/// The restart fixture stops the caller at its outstanding request and keeps the start and terminal exchange.
+async fn saved_isolated_fork(same_project: bool) -> (Trial, work::fork_tree::Reading) {
+    let request = r#"{"work": 3, "run": 1, "into": "found", "question": "Read the design files.", "read_tree": true}"#;
+    let mut trial = Trial::with_fork_script(plan_asking(request));
+    let (item, target) = trial.add("The round to fork", &[]);
+    trial.let_on(target);
+    let run = trial.first_round_back(target).await;
+    assert_eq!(run.0, 1);
+    trial.scope(service::ScopeAct::Close(item));
+
+    let (_, caller) = if same_project {
+        trial.add("The work asking for evidence", &[])
+    } else {
+        let home = add_home(&mut trial.service, "two");
+        trial.add_placed(driver::NewItem {
+            project: "two".into(),
+            under: vec![home],
+            ..new_item("The work asking from another project", &[])
+        })
+    };
+    trial.let_on(caller);
+    while trial
+        .work(caller)
+        .halts
+        .values()
+        .all(|halt| !matches!(halt, Halt::Asked(Ask::Tool { name, .. }) if name == driver::timed::FORK))
+    {
+        if trial.owners_call(caller).is_some() {
+            trial.let_go_on(caller);
+        }
+        if trial.step().await.is_none() {
+            panic!(
+                "the caller reached {:?} before asking for a fork",
+                trial.decision(caller)
+            );
+        }
+    }
+    let (call, _) = fork_call(&trial.work(caller));
+    let answer = wrote("The saved answer.").answer.unwrap();
+    let reading = work::fork_tree::Reading {
+        caller: caller.0,
+        call,
+        target: target.0,
+        project: "trial".into(),
+        run,
+        round: 1,
+        attempt: 1,
+        message: "original-message".into(),
+        program: "claude".into(),
+        model: "model".into(),
+        effort: None,
+        commit: "commit".into(),
+        tree: "tree".into(),
+        fork: 1,
+        into: "found".into(),
+        form_digest: "form".into(),
+        starts: vec![work::fork_tree::Start {
+            number: 1,
+            opening: "opening".into(),
+            question: "question".into(),
+            replies: Vec::new(),
+            ended: work::fork_tree::End::Answered,
+            answer_digest: Some("verified".into()),
+            stop: None,
+            cache: work::fork_tree::Cache {
+                read: Some(47),
+                first_context: Some(60),
+                compacted: true,
+                held: Some(100),
+                expired: None,
+            },
+        }],
+    };
+    trial
+        .forks
+        .saved
+        .lock()
+        .expect("the saved answers")
+        .push((reading.clone(), answer));
+    let mut beginning = reading.clone();
+    beginning.starts[0].ended = work::fork_tree::End::Interrupted;
+    beginning.starts[0].answer_digest = None;
+    trial.take(service::Message::Happened {
+        work: target,
+        event: engine::Event::ForkBegan {
+            reading: Some(Box::new(beginning)),
+            run,
+            round: 1,
+            n: 1,
+        },
+    });
+    (trial, reading)
+}
+
+fn keep_isolated_answer(trial: &mut Trial, reading: work::fork_tree::Reading) {
+    trial.take(service::Message::Happened {
+        work: WorkNumber(reading.target),
+        event: engine::Event::ForkRead {
+            run: reading.run,
+            round: reading.round,
+            took: took(),
+            reading: Box::new(reading),
+        },
+    });
+}
+
+// The caller can be interrupted before its saved result is taken any number of times. The target's prior answer
+// and cost are enough to complete the call, even when the target has no tree from which another trial could start.
+#[tokio::test(start_paused = true)]
+async fn an_isolated_fork_replies_after_two_restarts_without_another_start_or_charge() {
+    let (mut trial, reading) = saved_isolated_fork(true).await;
+    let (target, caller, call) = (WorkNumber(reading.target), WorkNumber(reading.caller), reading.call);
+    keep_isolated_answer(&mut trial, reading);
+    let before = trial.work(target);
+
+    for stop_again in [true, false] {
+        trial.restart();
+        trial.service.recover_forks().await.unwrap();
+        loop {
+            let message = trial.next_message().await.expect("the saved answer returns");
+            if matches!(&message, service::Message::TrialResult { work, call: halt, .. }
+             if *work == caller && *halt == call)
+            {
+                if !stop_again {
+                    trial.taken(message);
+                }
+                break;
+            }
+            trial.taken(message);
+        }
+    }
+    let result = fork_call(&trial.work(caller)).1.expect("the caller kept the result");
+    assert!(result.contains("The saved answer."), "{result}");
+    assert!(result.contains("47%") && result.contains("compacted"), "{result}");
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    let after = trial.work(target);
+    assert_eq!(after.fork_began, before.fork_began);
+    assert_eq!(after.forked, before.forked);
+}
+
+// The saved transcript and its cost must be available to a queued caller before the first driver read after opening.
+#[tokio::test(start_paused = true)]
+async fn an_isolated_fork_recovers_its_answer_and_cost_before_redelivering_the_call() {
+    let (mut trial, reading) = saved_isolated_fork(true).await;
+    let (target, caller, call) = (WorkNumber(reading.target), WorkNumber(reading.caller), reading.call);
+    assert!(trial.work(target).forked.is_empty());
+
+    trial.restart();
+    trial.service.recover_forks().await.unwrap();
+    while !trial.work(caller).results.contains_key(&call) {
+        trial.step().await.expect("the recovered call is answered");
+    }
+
+    let result = &trial.work(caller).results[&call];
+    assert!(result.contains("The saved answer."), "{result}");
+    let target = trial.work(target);
+    assert_eq!(target.fork_began.len(), 1);
+    assert_eq!(target.forked.len(), 1);
+    assert_eq!(target.forked[0].took, crate::works::what_a_left_fork_took());
+    assert_eq!(target.forked[0].reading.as_deref(), Some(&reading));
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restarted_call_keeps_the_isolated_forks_recorded_refusal() {
+    use work::fork_tree::{End, Reason, Stage, Stop};
+    let (mut trial, mut reading) = saved_isolated_fork(true).await;
+    let (target, caller, call) = (WorkNumber(reading.target), WorkNumber(reading.caller), reading.call);
+    let start = &mut reading.starts[0];
+    start.ended = End::Refused;
+    start.answer_digest = None;
+    start.stop = Some(Stop {
+        stage: Stage::Final,
+        reason: Reason::Limit,
+    });
+    keep_isolated_answer(&mut trial, reading);
+
+    trial.restart();
+    trial.service.recover_forks().await.unwrap();
+    while !trial.work(caller).results.contains_key(&call) {
+        trial.step().await.expect("the recovered call is refused");
+    }
+    let result = &trial.work(caller).results[&call];
+    assert!(result.contains("final answer validation"), "{result}");
+    assert!(result.contains("The read or evidence limit was reached."), "{result}");
+    let history = format!(
+        "Query `forked.reading` on {target} for the trial of {caller}, call {}.",
+        call.0
+    );
+    assert!(result.contains(&history), "{result}");
+    assert_eq!(trial.work(target).forked.len(), 1);
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert_eq!(trial.forks.script.lock().expect("the forks").trial_answers_read, 0);
+}
+
+// Recovery accounts for a start even when its caller has no authority to use its saved answer.
+#[tokio::test(start_paused = true)]
+async fn recovery_keeps_the_charge_without_reading_another_projects_answer() {
+    let (mut trial, reading) = saved_isolated_fork(false).await;
+    let (target, caller, call) = (WorkNumber(reading.target), WorkNumber(reading.caller), reading.call);
+
+    trial.restart();
+    trial.service.recover_forks().await.unwrap();
+    while !trial.work(caller).results.contains_key(&call) {
+        trial.step().await.expect("the recovered call is refused");
+    }
+
+    let result = &trial.work(caller).results[&call];
+    assert!(result.contains("same recorded project"), "{result}");
+    let target = trial.work(target);
+    assert_eq!(target.fork_began.len(), 1);
+    assert_eq!(target.forked.len(), 1);
+    assert_eq!(target.forked[0].took, crate::works::what_a_left_fork_took());
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert_eq!(trial.forks.script.lock().expect("the forks").trial_answers_read, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_keeps_the_charge_after_the_asking_work_is_cancelled() {
+    let (mut trial, reading) = saved_isolated_fork(true).await;
+    let (target, caller, call) = (WorkNumber(reading.target), WorkNumber(reading.caller), reading.call);
+    trial.act(caller, Act::Cancel { why: None }).unwrap();
+
+    trial.restart();
+    trial.service.recover_forks().await.unwrap();
+    while !trial.work(caller).results.contains_key(&call) {
+        trial.step().await.expect("the withdrawn call is recorded");
+    }
+
+    assert_eq!(*trial.work(caller).results[&call], *Scripted::halts().withdrawn);
+    let target = trial.work(target);
+    assert_eq!(target.fork_began.len(), 1);
+    assert_eq!(target.forked.len(), 1);
+    assert_eq!(target.forked[0].reading.as_deref(), Some(&reading));
+    assert_eq!(target.forked[0].took, crate::works::what_a_left_fork_took());
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert_eq!(trial.forks.script.lock().expect("the forks").trial_answers_read, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saved_isolated_answer_is_withdrawn_when_cancel_is_taken_before_its_delivery() {
+    let (mut trial, reading) = saved_isolated_fork(true).await;
+    let (caller, call) = (WorkNumber(reading.caller), reading.call);
+    keep_isolated_answer(&mut trial, reading.clone());
+    trial.restart();
+    trial.service.recover_forks().await.unwrap();
+    loop {
+        let message = trial
+            .next_message()
+            .await
+            .expect("the recovered answer reaches the loop");
+        if matches!(&message, service::Message::TrialResult { work, call: halt, .. } if *work == caller && *halt == call)
+        {
+            trial.act(caller, Act::Cancel { why: None }).unwrap();
+            assert_eq!(
+                *trial.work(caller).results[&call],
+                *Scripted::halts().withdrawn,
+                "withdrawal does not wait for the isolated task's reply"
+            );
+            trial.taken(message);
+            break;
+        }
+        trial.taken(message);
+    }
+    assert_eq!(*trial.work(caller).results[&call], *Scripted::halts().withdrawn);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_isolated_end_does_not_close_an_earlier_unrecorded_end() {
+    let (mut trial, first) = saved_isolated_fork(true).await;
+    let target = WorkNumber(first.target);
+    let mut later = first.clone();
+    later.fork = 2;
+    trial.take(service::Message::Happened {
+        work: target,
+        event: engine::Event::ForkBegan {
+            run: later.run,
+            round: later.round,
+            n: later.fork,
+            reading: Some(Box::new(later.clone())),
+        },
+    });
+    keep_isolated_answer(&mut trial, later);
+    let record = trial.work(target);
+    let unended = work::unended_forks(&record);
+    assert_eq!(unended.iter().map(|began| began.n).collect::<Vec<_>>(), [first.fork]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupted_isolated_fork_keeps_its_reads_and_rechecks_its_original_tree() {
+    let (mut trial, mut reading) = saved_isolated_fork(true).await;
+    let (target, caller, call) = (WorkNumber(reading.target), WorkNumber(reading.caller), reading.call);
+    let start = &mut reading.starts[0];
+    start.ended = work::fork_tree::End::Interrupted;
+    start.answer_digest = None;
+    start.replies.push(work::fork_tree::Reply {
+        parts: vec![work::fork_tree::Part {
+            path: Some("design/decisions/first.md".into()),
+            from: 1,
+            last: Some(20),
+            next: Some(21),
+            refusal: None,
+        }],
+        request: "request".into(),
+        digest: "reply".into(),
+        written: true,
+        acknowledged: false,
+        model_called: false,
+    });
+    trial.forks.saved.lock().expect("the saved exchanges")[0] = (reading.clone(), String::new());
+    trial.restart();
+    trial.service.recover_forks().await.unwrap();
+    while !trial.work(caller).results.contains_key(&call) {
+        trial.step().await.expect("the waiting call is retried");
+    }
+    let result = &trial.work(caller).results[&call];
+    assert!(result.contains("design tree version could not be verified"), "{result}");
+    let target = trial.work(target);
+    assert_eq!(target.forked.len(), 1);
+    assert_eq!(target.forked[0].reading.as_deref(), Some(&reading));
+    assert_eq!(target.forked[0].took, crate::works::what_a_left_fork_took());
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert_eq!(trial.forks.script.lock().expect("the forks").trial_answers_read, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_fork_can_still_be_asked_from_another_project() {
+    let mut trial = Trial::with_fork_script(plan_asking(REQUEST));
+    answer_the_first_works_own_call(&trial);
+    trial.will_answer(Ok(wrote("The ordinary cross-project answer.")));
+    let (_, target) = trial.add("Original work", &[]);
+    trial.let_on(target);
+    trial.first_round_back(target).await;
+    let home = add_home(&mut trial.service, "two");
+    let (_, caller) = trial.add_placed(driver::NewItem {
+        project: "two".into(),
+        under: vec![home],
+        ..new_item("The work asking from another project", &[])
+    });
+    trial.let_on(caller);
+    while trial.work(caller).results.is_empty() {
+        trial.step().await.expect("the ordinary fork answers");
+    }
+    let result = fork_call(&trial.work(caller)).1.unwrap();
+    assert!(result.contains("The ordinary cross-project answer."), "{result}");
+    let asked = trial.forks.asked.lock().expect("the forks asked");
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked
+            .iter()
+            .all(|fork| fork.work == target && fork.tree_trial.is_none())
+    );
 }
 
 // Reads: the work that asked gives the call up (it is cancelled) while its fork runs: the fork is cut, the call has the

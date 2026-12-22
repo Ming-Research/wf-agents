@@ -8,6 +8,7 @@
 //! never as an argument, and nothing `gh` is given is said where it fails.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 use super::Credential;
 use super::api::{
     Api, Artifact, COMMITS, CancelReply, Check, CheckRun, File, Jobs, Latest, Layer, Listed, NewCheckRun, OPEN_PULLS,
-    One, Outcome, Past, Pull, Pushed, RateLimit, Run, RunAt, Runner, Runners, State, Step, WINDOW, Window,
+    One, Outcome, Past, Pull, Pushed, RateLimit, Run, RunAt, Runner, Runners, State, Step, Taken, WINDOW, Window,
 };
 use crate::acts::failing::told_by_its_words;
 use crate::host::Failed;
@@ -149,11 +150,7 @@ impl Gh {
         let output = crate::process::output_given(command, &input, self.limit)
             .await
             .map_err(|unrun| match unrun {
-                Unrun::Timeout(_) => format!(
-                    "{} api {method} {path} did not end within {} seconds, and was stopped",
-                    gh,
-                    self.limit.as_secs()
-                ),
+                Unrun::Timeout(_) => timed_out(&format!("{gh} api {method} {path}"), self.limit),
                 Unrun::Cannot(why) => why,
             })?;
         let out = String::from_utf8_lossy(&output.stdout);
@@ -168,14 +165,15 @@ impl Gh {
         }
     }
 
-    /// Runs `gh` with these arguments, other than `api`, given up as an ask is; says what it said where it failed.
-    async fn run(&self, args: &[&str]) -> Result<(), Failed> {
-        self.output(args, self.limit).await.map(|_| ())
+    /// Runs `gh` with these arguments, given up after `limit`; gives what it printed, or what it said where it failed,
+    /// or why the credential gave no token, in which case `gh` is not run.
+    async fn output(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
+        let bytes = self.output_bytes(args, limit).await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// Runs `gh` with these arguments, other than `api`, given up after `limit`; gives what it printed, or what it said
-    /// where it failed, or why the credential gave no token, in which case `gh` is not run.
-    async fn output(&self, args: &[&str], limit: Duration) -> Result<String, Failed> {
+    /// As [`Gh::output`], what it printed given as the bytes it is, as the zip of an artifact is.
+    async fn output_bytes(&self, args: &[&str], limit: Duration) -> Result<Vec<u8>, Failed> {
         let token = self.credential.token().await?;
         let gh = self.command.get();
         let mut command = crate::programs::command(Purpose::GitHub(&gh));
@@ -187,11 +185,11 @@ impl Gh {
         let output = crate::process::output(command, limit)
             .await
             .map_err(|unrun| match unrun {
-                Unrun::Timeout(_) => format!("{} {} did not end in time, and was stopped", gh, args[..2].join(" ")),
+                Unrun::Timeout(_) => timed_out(&format!("{gh} {}", args[..2].join(" ")), limit),
                 Unrun::Cannot(why) => why,
             })?;
         if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+            return Ok(output.stdout);
         }
         Err(Failed::from(format!(
             "{} {} failed: {}",
@@ -621,38 +619,24 @@ impl Api for Gh {
     }
 
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<Artifact>>, Failed> {
-        // A stop or a failed jobs lookup can drop the download at any await. Drop its files with it.
-        let dir = tempfile::Builder::new()
-            .prefix("wf-agents-artifact-")
-            .tempdir()
-            .map_err(|why| format!("cannot create a directory for the artifact of run {run}: {why}"))?;
-        let (run, dir_text) = (run.to_string(), dir.path().to_string_lossy().into_owned());
-        // The artifact of this name and the artifacts the run's other jobs upload under it, `<name>-<job>`. Where the
-        // download is of several, `gh` puts each in a directory of its own, named by the artifact, and where it is of
-        // one, in the directory itself: [`artifact_files`] reads either.
-        let more = format!("{name}-*");
-        let args = [
-            "run",
-            "download",
-            run.as_str(),
-            "-R",
-            self.repository.as_str(),
-            "-p",
-            name,
-            "-p",
-            more.as_str(),
-            "-D",
-            &dir_text,
-        ];
-        let ran = self.run(&args).await;
-        let artifacts = match ran {
-            Ok(()) => artifact_files(dir.path(), name).map_err(Failed::from),
-            Err(why) if why.why.contains("no artifact") || why.why.contains("no valid artifact") => Ok(Vec::new()),
-            // The credential gave no token, and said of what kind its failure is.
-            Err(why) if why.kind.is_some() => Err(why),
-            Err(why) => Err(told_by_the_command(why.why)),
-        };
-        let artifacts = artifacts?;
+        let path = format!("repos/{}/actions/runs/{run}/artifacts?per_page=100", self.repository);
+        let first = self.json("GET", &path, None, &[200]).await?;
+        let listed = self.listed(&path, "artifacts", first, 100).await?;
+        let mut artifacts = Vec::new();
+        for (name, taken) in newest_of_each_name(&listed, name)? {
+            let zip = format!("repos/{}/actions/artifacts/{}/zip", self.repository, taken.id);
+            // The bytes of a zip hold escape sequences as any others, which `gh` refuses unless told to allow them.
+            let args = ["api", zip.as_str(), "--allow-escape-sequences"];
+            let bytes = match self.output_bytes(&args, self.limit).await {
+                Ok(bytes) => bytes,
+                // The credential gave no token, and said of what kind its failure is.
+                Err(why) if why.kind.is_some() => return Err(why),
+                Err(why) => return Err(told_by_the_command(why.why)),
+            };
+            let files = unzipped(&bytes)
+                .map_err(|why| format!("the zip of the artifact {name} of run {run} cannot be unpacked: {why}"))?;
+            artifacts.push(Artifact { name, files, taken });
+        }
         Ok(artifacts
             .iter()
             .any(|artifact| !artifact.files.is_empty())
@@ -1401,51 +1385,61 @@ pub(super) fn epoch(stamp: &str) -> Option<i64> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
-/// Keep each artifact's directory under the download root, with its files named by their paths within that artifact.
-/// Older gh versions can put a single match directly under the root, where its files still belong to one artifact.
-fn artifact_files(dir: &Path, name: &str) -> Result<Vec<Artifact>, String> {
-    let mine = format!("{name}-");
-    let mut artifacts = Vec::new();
-    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
-        let named = entry.file_name().to_string_lossy().into_owned();
-        if entry.path().is_dir() && (named == name || named.starts_with(&mine)) {
-            artifacts.push((named, entry.path()));
-        }
-    }
-    if artifacts.is_empty() {
-        return Ok(vec![Artifact {
-            name: None,
-            files: files_under(dir, "")?,
-        }]);
-    }
-    artifacts.sort();
-    artifacts
-        .into_iter()
-        .map(|(name, path)| {
-            Ok(Artifact {
-                name: Some(name),
-                files: files_under(&path, "")?,
-            })
-        })
-        .collect()
+/// What the engine says of a `gh` it stopped at its limit, in the words the connection's failures are told by
+/// ([`crate::acts::failing`]).
+fn timed_out(what: &str, limit: Duration) -> String {
+    format!("{what} did not end within {} seconds, and was stopped", limit.as_secs())
 }
 
-/// Every file under a directory, each as its path under it with `/` between its parts, after `prefix`, and its bytes.
-fn files_under(dir: &Path, prefix: &str) -> Result<Vec<File>, String> {
-    let mut out = Vec::new();
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
-        let path = format!("{prefix}{}", entry.file_name().to_string_lossy());
-        if entry.path().is_dir() {
-            out.extend(files_under(&entry.path(), &format!("{path}/"))?);
-        } else {
-            let bytes = std::fs::read(entry.path()).map_err(|e| format!("{path}: {e}"))?;
-            out.push((path, bytes));
+/// Of the artifacts GitHub lists for a run, those of this name or named for jobs under it, one for each name: the one
+/// made last, then of the highest id. GitHub's ids do not follow the time an artifact was made
+/// (research/rerun-in-the-same-run-read.md), and a job run again in its run leaves an artifact of its name beside the
+/// one of the attempt before; an expired one is not there to read. A workflow that merges its jobs' artifacts into one
+/// can still put an earlier attempt's results into the newest merged one, as the merge takes the highest id; the engine's
+/// own run again of the job that sums up the others is not touched, each other job's artifact having one copy.
+fn newest_of_each_name(listed: &[Value], name: &str) -> Result<BTreeMap<String, Taken>, String> {
+    let mine = format!("{name}-");
+    let mut newest: BTreeMap<String, Taken> = BTreeMap::new();
+    for entry in listed {
+        let missing = |what: &str| format!("an artifact GitHub lists has no `{what}`");
+        let named = entry["name"].as_str().ok_or_else(|| missing("name"))?;
+        if !(named == name || named.starts_with(&mine)) {
+            continue;
+        }
+        if entry["expired"].as_bool().ok_or_else(|| missing("expired"))? {
+            continue;
+        }
+        let id = entry["id"].as_u64().ok_or_else(|| missing("id"))?;
+        let created = entry["created_at"].as_str().ok_or_else(|| missing("created_at"))?;
+        let held = newest.entry(named.to_string()).or_insert_with(|| Taken {
+            id,
+            created: created.to_string(),
+            copies: 0,
+        });
+        held.copies += 1;
+        // GitHub words each time alike, `2026-12-16T13:27:45Z`, so that the texts order as the times do.
+        if (created, id) > (held.created.as_str(), held.id) {
+            (held.id, held.created) = (id, created.to_string());
         }
     }
-    Ok(out)
+    Ok(newest)
+}
+
+/// The files of a zip, each by its path in it.
+fn unzipped(bytes: &[u8]) -> Result<Vec<File>, String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    for at in 0..archive.len() {
+        let mut entry = archive.by_index(at).map_err(|e| e.to_string())?;
+        if entry.is_dir() {
+            continue;
+        }
+        let path = entry.name().map_err(|e| e.to_string())?.into_owned();
+        let mut held = Vec::new();
+        entry.read_to_end(&mut held).map_err(|e| format!("{path}: {e}"))?;
+        files.push((path, held));
+    }
+    Ok(files)
 }
 
 mod release;

@@ -43,20 +43,36 @@ pub(super) async fn ask_text(
     Ok(text_said(item, &page, &texts, whole, block.is_some()))
 }
 
+/// What of a work [`ask_show`] gives: the whole work, or one part of it from a place or a time, or one question.
+#[derive(Default)]
+pub(super) struct Of {
+    pub part: Option<Part>,
+    /// The place in the questions to give them from.
+    pub from: Option<usize>,
+    /// The place of the history to give the runs or the sessions back from.
+    pub before: Option<u64>,
+    /// The time to give what happened to the item back from.
+    pub before_time: Option<u64>,
+    /// The name of the one question to give whole.
+    pub name: Option<String>,
+}
+
 /// One work, or one part of it. The work's history is read from the engine a part at a time: as far back as the latest
 /// [`SHOWN`] runs, or, for its runs or its sessions alone, the [`LISTED`] before the place asked for or the latest, each
 /// read stopping after [`PARTS_READ`] parts; and its item's record a page at a time: the latest [`SHOWN`] entries, or,
 /// for what happened to the item alone, the [`LISTED`] before the time asked for (`before_time`) or the latest.
-pub(super) async fn ask_show(
-    address: SocketAddr,
-    work: u64,
-    part: Option<Part>,
-    from: Option<usize>,
-    before: Option<u64>,
-    before_time: Option<u64>,
-    whole: bool,
-) -> Result<String, String> {
+pub(super) async fn ask_show(address: SocketAddr, work: u64, of: Of, whole: bool) -> Result<String, String> {
+    let Of {
+        part,
+        from,
+        before,
+        before_time,
+        name,
+    } = of;
     match (part, from, before.or(before_time)) {
+        (part, _, _) if name.is_some() && part != Some(Part::Questions) => {
+            return Err("`--name` gives one question whole: use it with the part `questions` alone.".to_string());
+        }
         (Some(Part::Runs | Part::Sessions), Some(_), _) => {
             return Err(
                 "The runs and the sessions of a work are given back from a place, the latest first: use `--before \
@@ -108,7 +124,10 @@ pub(super) async fn ask_show(
         }
         Some(Part::Questions) => {
             let page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
-            Ok(show_part(work, Part::Questions, &question_entries(&page), from))
+            match name {
+                Some(name) => show_question(work, &page, &name),
+                None => Ok(show_part(work, Part::Questions, &question_entries(&page), from)),
+            }
         }
         None => {
             let mut page: WorkPage = send(address, Method::GET, &path, None::<&()>).await?;
@@ -290,57 +309,92 @@ pub(super) async fn ask_cancel(address: SocketAddr, work: u64, why: String) -> R
     }
 }
 
-/// A question as it stands, in lines: its name, cell and version, by its number, the first line of what it asks, its
-/// options, the owner's answer and the architect's remark, whole or its first line alone; of one withdrawn, why. Where
-/// `ask_above` says the work's waits give what it asks already, with who can answer, it says only that, and the ask is
-/// not given twice.
-fn question(q: &QuestionPage, whole: bool, ask_above: bool) -> Vec<String> {
+/// The first lines of a question: its name, cell and version, by its number, who asked it where the engine did, and
+/// whether the work waits for it.
+fn question_head(q: &QuestionPage) -> String {
     let by = if q.engine { ", asked by the engine" } else { "" };
     let waits = if q.waits { ", waits" } else { "" };
+    // default: a question with no version is said as "none".
+    let version = q.version.map_or_else(|| "none".to_string(), |n| n.to_string());
+    format!("  {} (of {}, version {version}{by}{waits}", q.name, q.cell)
+}
+
+/// Where a question's ask has more than its first line, the command that gives the question whole.
+fn ask_cut(q: &QuestionPage) -> String {
+    format!(" (cut: wf-agents show <work> questions --name {})", q.name)
+}
+
+/// The options of a question, a line each, the recommended one said.
+fn ways_said(q: &QuestionPage) -> impl Iterator<Item = String> {
+    (q.options.iter()).enumerate().map(|(i, way)| {
+        let n = i as u64 + 1;
+        let recommended = if q.recommends == Some(n) { " (recommended)" } else { "" };
+        format!("    {n}. {}: {}{recommended}", way.does, way.follows)
+    })
+}
+
+/// The line of the answer a question has, or of how to give one.
+fn answer_said(q: &QuestionPage) -> String {
+    match &q.answer {
+        Some(a) => {
+            // default: an answer's reason is optional and is left out where none was said.
+            let why = a.why.as_deref().map_or_else(String::new, |why| format!(": \"{why}\""));
+            format!("    answered {}{why}, by {}", a.option, who(a.actor.as_ref()))
+        }
+        None if q.withdrawn.is_some() => "    withdrawn unanswered".to_string(),
+        None => match q.version {
+            Some(number) => format!("    unanswered: wf-agents answer <work> {} {number} <option>", q.name),
+            None => "    unanswered, and no version of its cell's questions names it to answer by".to_string(),
+        },
+    }
+}
+
+/// A question as it stands, in lines: its head, the first line of what it asks, its options, the owner's answer and the
+/// architect's remark, whole or its first line alone; of one withdrawn, why alone. Where the ask has more than what is
+/// shown, the command that gives the question whole is said. Where `ask_above` says the work's waits give what it asks
+/// already, with who can answer, it says only that, and the ask is not given twice.
+fn question(q: &QuestionPage, whole: bool, ask_above: bool) -> Vec<String> {
     let above = if ask_above && q.withdrawn.is_none() {
         ", its ask is above"
     } else {
         ""
     };
-    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
-    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
-    // for a withdrawn question, which returns earlier.
-    let version = q.version.map_or_else(|| "none".to_string(), |n| n.to_string());
-    let head = format!("  {} (of {}, version {version}{by}{waits}{above})", q.name, q.cell);
+    let head = format!("{}{above})", question_head(q));
     if let Some(why) = &q.withdrawn {
-        return vec![format!("{head}: withdrawn: {why}")];
+        // default: a question of which no version that asked is kept has no ask to give whole, so no command is said.
+        let cut = q.ask.as_ref().map_or_else(String::new, |_| ask_cut(q));
+        return vec![format!("{head}: withdrawn: {why}{cut}")];
     }
-    let first = q
-        .ask
-        .as_deref()
-        .and_then(|ask| ask.lines().find(|l| !l.trim().is_empty()));
-    // default: a question with no version is said as "none" and, unanswered, as having no version to answer by, an
-    // answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is none only
-    // for a withdrawn question, which returns earlier.
-    let ask = first.unwrap_or_default();
+    // default: the empty first line is only of a blank ask, a question that stands always asking.
+    let ask = q.ask.as_deref().unwrap_or_default().trim();
+    // default: a blank ask has no first line, and the empty line is what it says.
+    let first = ask.lines().next().unwrap_or_default();
+    let cut = if first == ask { String::new() } else { ask_cut(q) };
     let mut lines = vec![match above {
-        "" => format!("{head}: {ask}"),
+        "" => format!("{head}: {first}{cut}"),
         _ => head,
     }];
-    for (i, way) in q.options.iter().enumerate() {
-        let n = i as u64 + 1;
-        let recommended = if q.recommends == Some(n) { " (recommended)" } else { "" };
-        lines.push(format!("    {n}. {}: {}{recommended}", way.does, way.follows));
-    }
-    lines.push(match &q.answer {
-        Some(a) => {
-            // default: a question with no version is said as "none" and, unanswered, as having no version to answer by,
-            // an answer's optional reason is left out, and the empty first line is only of a blank ask since `ask` is
-            // none only for a withdrawn question, which returns earlier.
-            let why = a.why.as_deref().map_or_else(String::new, |why| format!(": \"{why}\""));
-            format!("    answered {}{why}, by {}", a.option, who(a.actor.as_ref()))
-        }
-        None => match q.version {
-            Some(number) => format!("    unanswered: wf-agents answer <work> {} {number} <option>", q.name),
-            None => "    unanswered, and no version of its cell's questions names it to answer by".to_string(),
-        },
-    });
+    lines.extend(ways_said(q));
+    lines.push(answer_said(q));
     lines.extend(remark(q, whole));
+    lines
+}
+
+/// One question whole, in lines: its head, why it was withdrawn where it was, every line of what it asks or last asked,
+/// its options, the answer to that asking with its reason, or that it was withdrawn unanswered, and the architect's
+/// remark.
+fn question_whole(q: &QuestionPage) -> Vec<String> {
+    let head = format!("{})", question_head(q));
+    let mut lines = vec![match &q.withdrawn {
+        Some(why) => format!("{head}: withdrawn: {why}"),
+        None => format!("{head}:"),
+    }];
+    // default: a question withdrawn of which no version that asked is kept has no ask to give.
+    let ask = q.ask.as_deref().unwrap_or_default();
+    lines.extend(ask.lines().map(|line| format!("    {line}")));
+    lines.extend(ways_said(q));
+    lines.push(answer_said(q));
+    lines.extend(remark(q, true));
     lines
 }
 
@@ -1027,6 +1081,15 @@ fn show_record(number: u64, record: &RecordPart, before: Option<u64>) -> String 
     }
     lines.extend(entries.into_iter().flatten());
     lines.join("\n")
+}
+
+/// The question of a work of this name, whole.
+fn show_question(number: u64, page: &WorkPage, name: &str) -> Result<String, String> {
+    let q = (page.questions.iter()).find(|q| q.name == name).ok_or_else(|| {
+        let work = work_number(number);
+        format!("Work {work} has no question named {name}: `wf-agents show {number} questions` lists them.")
+    })?;
+    Ok(question_whole(q).join("\n"))
 }
 
 /// The entries of a work's questions, in the order of their names, each its lines.
@@ -1739,6 +1802,136 @@ mod tests {
         assert!(show(&page, &record(0, &[], SHOWN), 0).contains(": Take 1. (cut: wf-agents show <work> questions)\n"));
     }
 
+    /// The question `scope` asking these lines, with two options.
+    fn asking(ask: &str) -> QuestionPage {
+        QuestionPage {
+            ask: Some(ask.to_string()),
+            options: vec![
+                web::works::WayPage {
+                    does: "All".to_string(),
+                    follows: "Slow.".to_string(),
+                },
+                web::works::WayPage {
+                    does: "Part".to_string(),
+                    follows: "Fast.".to_string(),
+                },
+            ],
+            recommends: Some(2),
+            ..scope(None)
+        }
+    }
+
+    /// The same question answered with option 1 for this reason.
+    fn answered_why(q: QuestionPage, why: &str) -> QuestionPage {
+        QuestionPage {
+            answer: Some(web::works::AnswerPage {
+                option: 1,
+                at: 5,
+                time: None,
+                why: Some(why.to_string()),
+                actor: Some(service::Actor::Owner),
+                wrote: None,
+            }),
+            ..q
+        }
+    }
+
+    // Reference: `help show`: the list gives the first line of what each asks, and where the ask has more, or the
+    // question is withdrawn, the command that gives it whole. Fails where a second line is in the list, or where the
+    // command is missing or given for an ask that is one line.
+    #[test]
+    fn the_list_of_questions_gives_the_first_line_of_an_ask_and_the_command_for_the_rest() {
+        let long = question(&asking("Which scope?\nSay why."), false, false);
+        assert_eq!(
+            long[0],
+            "  scope (of plan, version 2, waits): Which scope? (cut: wf-agents show <work> questions --name scope)"
+        );
+        assert!(!long.concat().contains("Say why."), "{long:?}");
+        // The work's waits give an ask that is above whole, or say how to read the rest of it.
+        let above = question(&asking("Which scope?\nSay why."), false, true);
+        assert_eq!(above[0], "  scope (of plan, version 2, waits, its ask is above)");
+        let short = question(&asking("Which scope?"), false, false);
+        assert_eq!(short[0], "  scope (of plan, version 2, waits): Which scope?");
+        let withdrawn = QuestionPage {
+            withdrawn: Some("Not needed.".to_string()),
+            ..asking("Which scope?")
+        };
+        assert_eq!(
+            question(&withdrawn, false, false),
+            [
+                "  scope (of plan, version 2, waits): withdrawn: Not needed. (cut: wf-agents show <work> questions --name scope)"
+            ]
+        );
+    }
+
+    // Reference: `help show`, of `--name`: one question whole, every line of its ask, its options, the answer and its
+    // reason; of one withdrawn what it last asked, saying it was not answered where it was not. Fails where a line or the
+    // reason is left out, where an unanswered withdrawn question is given a command to answer it, or a name the work does
+    // not have is not refused.
+    #[test]
+    fn one_question_is_given_whole_by_its_name_withdrawn_or_not() {
+        let mut page = work(0, 0, 0, 1, 1);
+        let ask = "Which scope?\nSay why.";
+        let withdrawn = |q: QuestionPage| QuestionPage {
+            withdrawn: Some("Not needed.".to_string()),
+            ..q
+        };
+        let ways = ["    1. All: Slow.", "    2. Part: Fast. (recommended)"];
+        page.questions = vec![answered_why(asking(ask), "It is all.")];
+        let said = show_question(7, &page, "scope").expect("the question is given");
+        let whole =
+            |head: &str, last: &str| [head, "    Which scope?", "    Say why.", ways[0], ways[1], last].join("\n");
+        assert_eq!(
+            said,
+            whole(
+                "  scope (of plan, version 2, waits):",
+                "    answered 1: \"It is all.\", by the owner"
+            )
+        );
+        page.questions = vec![withdrawn(answered_why(asking(ask), "It is all."))];
+        assert_eq!(
+            show_question(7, &page, "scope").expect("the question is given"),
+            whole(
+                "  scope (of plan, version 2, waits): withdrawn: Not needed.",
+                "    answered 1: \"It is all.\", by the owner"
+            )
+        );
+        page.questions = vec![withdrawn(asking(ask))];
+        let said = show_question(7, &page, "scope").expect("the question is given");
+        assert_eq!(
+            said,
+            whole(
+                "  scope (of plan, version 2, waits): withdrawn: Not needed.",
+                "    withdrawn unanswered"
+            )
+        );
+        assert!(!said.contains("wf-agents answer"), "{said}");
+        let refused = show_question(7, &page, "nothing").expect_err("no question has the name");
+        assert!(refused.contains("`wf-agents show 7 questions`"), "{refused}");
+    }
+
+    // `--name` gives a question of the part `questions` alone, and is not given with `--from`. Fails where it is read with
+    // another part, with no part or with a place.
+    #[tokio::test]
+    async fn a_question_is_named_only_with_the_part_questions_and_no_place() {
+        use clap::Parser;
+        let parsed = |args: &[&str]| {
+            crate::Cli::try_parse_from(["wf-agents", "show", "7"].into_iter().chain(args.iter().copied()))
+        };
+        assert!(parsed(&["questions", "--name", "scope"]).is_ok());
+        assert!(parsed(&["--name", "scope"]).is_err());
+        assert!(parsed(&["questions", "--name", "scope", "--from", "2"]).is_err());
+        // Nothing listens at this address: a command that reads anything fails to reach the engine instead.
+        let nowhere = SocketAddr::from(([127, 0, 0, 1], 9));
+        let of = Of {
+            part: Some(Part::Runs),
+            name: Some("scope".to_string()),
+            ..Of::default()
+        };
+        let runs = ask_show(nowhere, 7, of, false).await;
+        assert!(runs.is_err_and(|why| why.contains("the part `questions` alone")));
+    }
+
     // A remark that is kept is said with what it is on.
     #[test]
     fn a_remark_that_is_kept_is_said_with_the_version_and_the_question_it_is_on() {
@@ -2149,7 +2342,14 @@ mod tests {
     async fn the_flag_of_the_other_kind_of_part_is_refused_before_anything_is_read() {
         // Nothing listens at this address: a command that reads anything fails to reach the engine instead.
         let nowhere = SocketAddr::from(([127, 0, 0, 1], 9));
-        let runs = ask_show(nowhere, 1, Some(Part::Runs), Some(1), None, None, false).await;
+        let of = |part, from, before, before_time| Of {
+            part: Some(part),
+            from,
+            before,
+            before_time,
+            name: None,
+        };
+        let runs = ask_show(nowhere, 1, of(Part::Runs, Some(1), None, None), false).await;
         assert_eq!(
             runs,
             Err("The runs and the sessions of a work are given back from a place, the latest first: use `--before PLACE`, \
@@ -2159,12 +2359,12 @@ mod tests {
         let from_time =
             "What happened to a work's item is given back from a time, the latest first: use `--before-time TIME`.";
         for (from, before) in [(Some(1), None), (None, Some(5))] {
-            let history = ask_show(nowhere, 1, Some(Part::History), from, before, None, false).await;
+            let history = ask_show(nowhere, 1, of(Part::History, from, before, None), false).await;
             assert_eq!(history, Err(from_time.to_string()));
         }
-        let sessions = ask_show(nowhere, 1, Some(Part::Sessions), None, None, Some(5), false).await;
+        let sessions = ask_show(nowhere, 1, of(Part::Sessions, None, None, Some(5)), false).await;
         assert!(sessions.is_err_and(|why| why.ends_with("use `--before PLACE`, not `--before-time`.")));
-        let questions = ask_show(nowhere, 1, Some(Part::Questions), None, Some(5), None, false).await;
+        let questions = ask_show(nowhere, 1, of(Part::Questions, None, Some(5), None), false).await;
         assert_eq!(
             questions,
             Err("The questions of a work are given from a place counted from the first: use `--from N`, not `--before`."

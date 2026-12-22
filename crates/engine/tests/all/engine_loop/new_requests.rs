@@ -187,3 +187,68 @@ fn a_view_asked_again_to_check_an_act_in_the_next_run_is_a_repeat_and_counts_tow
         }
     );
 }
+
+/// The call that first asked each call's request, as the work keeps it.
+fn first_of(w: &W, calls: &[HaltId]) -> Vec<Option<HaltId>> {
+    calls.iter().map(|call| w.work.first_asked.get(call).copied()).collect()
+}
+
+// Every call of a tool keeps the call that first asked its request, of its tool, in its cell's row and its return:
+// itself where new, whatever the flow says of progress. Fails where a repeat is kept as new or names a later call, a
+// tool the flow says nothing of is not judged, or the row is not ended by handing something in.
+#[test]
+fn every_call_keeps_the_call_that_first_asked_its_request_in_the_row() {
+    let (mut w, write, _) = requested();
+    w.flow.progress_tools.clear();
+    let query = r#"{"sql": "select 1", "rows": 3}"#;
+    let first = halts_of(&w.returns(
+        write,
+        Came::asks(vec![
+            asking("query", query),
+            asking("query", r#"{"rows":3,"sql":"select 1"}"#),
+            asking("run_tests", query),
+        ]),
+    ));
+    assert_eq!(first_of(&w, &first), [Some(first[0]), Some(first[0]), Some(first[2])]);
+    let again = answered(&mut w, &first);
+    let second = halts_of(&w.returns(again, Came::asks(vec![asking("query", query)])));
+    assert_eq!(first_of(&w, &second), [Some(first[0])]);
+    let write = answered(&mut w, &second);
+    let judge = round(&w.returns(write, hands_in(&[("text", None)]))).0;
+    let (write, ..) = round(&w.returns(judge, hands_in(&[("opinions", None)])));
+    let after = halts_of(&w.returns(write, Came::asks(vec![asking("query", query)])));
+    assert_eq!(
+        first_of(&w, &after),
+        [Some(after[0])],
+        "handing something in ends the row"
+    );
+    assert_eq!(new_requests(&w), vec![], "no tool says a new request is progress");
+}
+
+// What came of an answer to a query is kept at the place its answer was taken, and of no other result. Fails where it
+// is dropped, kept at another place, or kept for a result that says nothing of what came of it.
+#[test]
+fn what_came_of_an_answer_to_a_query_is_kept_where_the_answer_was_taken() {
+    let (mut w, write, _) = requested();
+    let calls = halts_of(&w.returns(write, Came::asks(vec![asking("query", "a"), asking("version", "b")])));
+    let outcome = work::QueryOutcome {
+        failed: true,
+        reads: "{}".to_string(),
+    };
+    w.on(Event::Queried {
+        halt: calls[0],
+        result: "The query failed.".to_string(),
+        outcome: outcome.clone(),
+    });
+    w.done(calls[1]);
+    let done = w.work.records.done_at(calls[0]).expect("answered");
+    let kept: Vec<_> = w.work.query_outcomes.iter().cloned().collect();
+    assert_eq!(
+        kept,
+        [work::Queried {
+            at: done,
+            halt: calls[0],
+            outcome
+        }]
+    );
+}

@@ -157,6 +157,25 @@ pub fn question<'a>(records: &'a Records, name: &str, before: Option<Seq>) -> Op
     })
 }
 
+/// The latest version of the question of this name that asked it, and the last answer to that version, where it has one:
+/// what a question its latest version withdraws last asked. None where no version of it asked. Read through the index
+/// kept of the records, of this question's entries alone.
+pub fn last_asked<'a>(records: &'a Records, name: &str) -> Option<(&'a Questioned, Option<&'a Answered>)> {
+    records.with_index(|index, _, _| {
+        let entries = index.question_of(name)?;
+        crate::index::count_entries((entries.versions.len() + entries.answers.len()) as u64);
+        let asked = (entries.versions.iter())
+            .map(|&i| records.questions.at(i))
+            .filter(|version| !version.withdrawn)
+            .max_by_key(|version| version.at)?;
+        let answer = (entries.answers.iter())
+            .map(|&i| records.answers.at(i))
+            .filter(|answer| answer.version == asked.at)
+            .max_by_key(|answer| answer.at);
+        Some((asked, answer))
+    })
+}
+
 /// The version of the question of this name from which it has asked what its latest version asks: back from the latest,
 /// the earliest of the versions before it that each asks as the one after it does (`alike`, which reads what a version
 /// asks), with none of them withdrawn or answered; the latest where the one before it is not such. A version answered

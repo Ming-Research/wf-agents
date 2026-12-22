@@ -21,6 +21,7 @@ mod fork_streams;
 mod forms;
 mod going;
 mod head;
+mod isolated_reading;
 mod item_text;
 mod left;
 mod levels;
@@ -101,6 +102,15 @@ pub struct Fake {
     /// the run entered for the answer, before it hands in; with `lose_session`, its last run is the one told the
     /// session is not found.
     pub question_first: bool,
+    /// The plan asks without waiting, then commits the chosen greeting when the owner changes the choice.
+    pub plan_asks: bool,
+    /// The plan commits and explains an expected value when the owner speaks to it.
+    pub plan_changes_expected: bool,
+    /// The plan gives another reason for its change of the guide when the owner speaks to it, and commits nothing.
+    pub plan_corrects_guide: bool,
+    /// The plan, once, commits a change of the guide with its reply to the owner, saying why only in a round told its
+    /// return was sent back for it.
+    pub plan_rewrites_guide: bool,
     /// How many seconds the plan's first call sleeps before it answers.
     pub plan_sleeps: u32,
     /// How many seconds the plan's first call sleeps once it has said, as its stream begins, that it took its message
@@ -162,6 +172,11 @@ pub struct Fake {
     /// Whether the build commits its file and then asks for the query of the check, in each round of its runs until one
     /// is given the result, and the run entered for the result hands in what was committed, committing nothing.
     pub build_then_asks: bool,
+    /// Whether the build asks for the query of the check once it is told its return was sent back for a missing reason.
+    pub build_asks_once_sent_back: bool,
+    /// Whether the build, once, changes the guide, says why, and leaves the change uncommitted; once sent back for that
+    /// it commits it and says nothing of why.
+    pub build_holds_back_the_guide: bool,
     /// Whether the run of the build entered for the result of its call commits a file beside the project's tests,
     /// `results.txt`, in its first round, which commits nothing otherwise.
     pub results_beside_tests: bool,
@@ -270,6 +285,10 @@ impl Default for Fake {
             lose_session: false,
             lose_in_result: false,
             question_first: false,
+            plan_asks: false,
+            plan_changes_expected: false,
+            plan_corrects_guide: false,
+            plan_rewrites_guide: false,
             plan_sleeps: 0,
             plan_sleeps_once_begun: 0,
             plan_holds_once_returned: false,
@@ -291,6 +310,8 @@ impl Default for Fake {
             moves_main_into_a_conflict: false,
             build_beside_tests: false,
             build_then_asks: false,
+            build_asks_once_sent_back: false,
+            build_holds_back_the_guide: false,
             results_beside_tests: false,
             build_leaves_an_edit: false,
             build_leaves_a_file: false,
@@ -369,6 +390,14 @@ pub enum On {
     ItemText,
     /// The trial flow, which has no start and no check: the test makes the work's place.
     Trial,
+    /// The trial flow with an owner dialogue on the plan.
+    PlanWords,
+    /// A review before the waiting build watches both the committed head and the reasons for expected values.
+    PlanExpected,
+    /// [`On::PlanExpected`], where the build runs only while the owner leaves `go` at `yes`, and the review watches it.
+    PlanExpectedSkipping,
+    /// [`On::PlanExpected`], where the review is given the list of the protected files with their reasons too.
+    PlanProtected,
     /// The flow here, with a start, a check and a merge.
     Acts,
     /// The deliver flow, whose one cell delivers the item once the items it is made of have merged.
@@ -502,15 +531,34 @@ pub fn beside() -> flow::agents::Agents {
     repo_flows::beside()
 }
 
+/// The block of a cell's own questions, as the repository's flows write it, without what names the cell.
+fn cells_questions() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/of_a_cell/questions.toml");
+    let text = std::fs::read_to_string(path).expect("the file of a cell's own datum is read");
+    let mut table: toml::Table = toml::from_str(&text).expect("the file is TOML");
+    table.remove("name");
+    table.remove("what");
+    table.remove("words");
+    toml::to_string(&table).expect("the block is TOML")
+}
+
 /// The flow, compiled with what the real carriers have, its build, where it has one, asking for `query`.
 fn compiled(on: On) -> Compiled {
     if let On::Deliver = on {
         return repo_flows::deliver();
     }
     let dir = match on {
-        On::Trial | On::Testing | On::Entries | On::Head | On::Expected | On::AnewAtLimit | On::ItemText => {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow")
-        }
+        On::Trial
+        | On::PlanWords
+        | On::PlanExpected
+        | On::PlanExpectedSkipping
+        | On::PlanProtected
+        | On::Testing
+        | On::Entries
+        | On::Head
+        | On::Expected
+        | On::AnewAtLimit
+        | On::ItemText => Path::new(env!("CARGO_MANIFEST_DIR")).join("../service/tests/trial/flow"),
         On::Acts | On::Looking => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/flow"),
         On::Follows => Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/real/follows"),
         On::Deliver => unreachable!("the deliver flow is the one of `repo_flows`"),
@@ -567,7 +615,8 @@ fn compiled(on: On) -> Compiled {
         );
         source.files.insert(line.to_string(), "tests_only = true\n".to_string());
     }
-    if let On::Testing | On::Head | On::Expected = on {
+    if let On::Testing | On::Head | On::Expected | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on
+    {
         source.files.insert(
             "blocks/head.toml".to_string(),
             format!("from = \"{}\"\nshown = true\n", carry::head::HEAD),
@@ -583,7 +632,7 @@ fn compiled(on: On) -> Compiled {
         );
         *review = format!("reads = [\"head\"]\n{review}").replacen(kinds, "[kinds]\nhead = \"last_and_latest\"\n", 1);
     }
-    if let On::Expected = on {
+    if let On::Expected | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
         let words = "file = \"{path} (+{added} -{removed} words): {why}\"\nnone = \"none\"\n";
         source.files.insert(
             "blocks/expected_files.toml".to_string(),
@@ -624,6 +673,65 @@ fn compiled(on: On) -> Compiled {
     if let Some(build) = source.cells.get_mut("build") {
         *build = format!("tools = [\"query\"]\n{build}");
     }
+    if let On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
+        let order = r#"order = ["plan", "build", "review", "merge"]"#;
+        assert!(source.flow.contains(order));
+        source.flow = source
+            .flow
+            .replace(order, r#"order = ["plan", "review", "build", "merge"]"#);
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(watches, r#"watches = ["code", "head", "expected_files"]"#);
+        review.push_str("head = \"last_and_latest\"\nexpected_files = \"latest\"\n");
+    }
+    // The plan is on a line of its own, as the research of the repository's flow is, so that a message to it is its own
+    // and not the next round's of the build, which shares a line with no other cell of these tests.
+    if let On::PlanWords | On::PlanExpected | On::PlanExpectedSkipping | On::PlanProtected = on {
+        let plan = source.cells.get_mut("plan").expect("the trial flow has a plan");
+        let line = "line = \"engineer\"";
+        assert!(plan.contains(line), "the plan is on the engineer's line");
+        *plan = plan
+            .replace(line, "line = \"planner\"")
+            .replace(
+                "watches = [\"request\"]",
+                "watches = [\"request\", \"plan_questions\", \"planner_owner_messages\"]",
+            )
+            .replace("outputs = [\"plan\"]", "outputs = [\"plan\", \"plan_questions\"]");
+        plan.push_str("plan_questions = \"all\"\nplanner_owner_messages = { new_entries = 3 }\n");
+        // It replies to the owner with `conversation`.
+        *plan = format!("tools = [\"conversation\"]\n{plan}");
+        source.files.insert("lines/planner.toml".to_string(), String::new());
+        source
+            .files
+            .insert("blocks/plan_questions.toml".to_string(), cells_questions());
+    }
+    if let On::PlanProtected = on {
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data/protected_reasons.toml");
+        let block = std::fs::read_to_string(data).expect("the file of a datum is read");
+        source.files.insert("blocks/protected_reasons.toml".to_string(), block);
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code", "head", "expected_files"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(
+            watches,
+            r#"watches = ["code", "head", "expected_files", "protected_reasons"]"#,
+        );
+        review.push_str("protected_reasons = \"latest\"\n");
+    }
+    if let On::PlanExpectedSkipping = on {
+        source.files.insert(
+            "blocks/go.toml".to_string(),
+            "values = [\"yes\", \"no\"]\ndefault = \"yes\"\nfrom = \"owner\"\nshown = true\n".to_string(),
+        );
+        let build = source.cells.get_mut("build").expect("the trial flow has a build");
+        *build = format!("when = {{ go = \"yes\" }}\n{build}");
+        let review = source.cells.get_mut("review").expect("the trial flow has a review");
+        let watches = r#"watches = ["code", "head", "expected_files"]"#;
+        assert!(review.contains(watches));
+        *review = review.replace(watches, r#"watches = ["code", "head", "expected_files", "go"]"#);
+        review.push_str("go = \"latest\"\n");
+    }
     // A build of the trial flows may ask the owner: its own questions, which the engine's source of answers writes, are
     // among its outputs and run it, and so do the owner's messages to its line, `engineer`, as they run every cell that
     // may ask; each in the words the repository's flows write them in, and of the kind every agent cell of the engineer's
@@ -642,14 +750,9 @@ fn compiled(on: On) -> Compiled {
         build.push_str("build_questions = \"all\"\nengineer_owner_messages = { new_entries = 3 }\n");
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/data");
         let read = |file: &str| std::fs::read_to_string(data.join(file)).expect("the file of a datum is read");
-        let mut questions: toml::Table = toml::from_str(&read("of_a_cell/questions.toml")).expect("the file is TOML");
-        questions.remove("name");
-        questions.remove("what");
-        questions.remove("words");
-        source.files.insert(
-            "blocks/build_questions.toml".to_string(),
-            toml::to_string(&questions).expect("the block is TOML"),
-        );
+        source
+            .files
+            .insert("blocks/build_questions.toml".to_string(), cells_questions());
         source.files.insert(
             "../data/of_a_line/owner_messages.toml".to_string(),
             read("of_a_line/owner_messages.toml"),
@@ -665,6 +768,7 @@ fn compiled(on: On) -> Compiled {
             carry::tree::TREE,
             carry::head::HEAD,
             driver::EXPECTED_FILES,
+            driver::PROTECTED_REASONS,
             flow::ANSWER,
             flow::CONVERSATION,
             flow::WORDS,
@@ -728,7 +832,7 @@ END {
     print "answered=" answered
     print "titled=" titled
     print "only_tests=" has("the only files your line changes")
-    print "uncommitted=" has("changes to tracked files that are not committed")
+    print "uncommitted=" has("holds what is not committed")
     print "merging=" has("A merge is under way in the worktree and is not committed")
     print "unformed=" has("not in the forms the tree")
     print "results=" has("The results of what you asked for")
@@ -841,10 +945,15 @@ built() {{
     git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the greeting'
 }}
 # What the build leaves of its work out of its commit, and takes back, before it commits, once the round is told its
-# return was sent back for it. A file git does not track is left every round, and nothing sends it back for that.
+# return was sent back for it.
 takes_back() {{
     if [ "$uncommitted" = yes ]; then
         git checkout -q -- greeting.txt
+        rm -f cache.txt
+        if [ '{holds_back}' = yes ]; then
+            git add '{guide}'
+            git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The guide held back'
+        fi
     fi
     if [ "$merging" = yes ]; then
         git merge --abort
@@ -853,7 +962,8 @@ takes_back() {{
 # What the build writes of the design tree where its tree is ill-formed: a decision with no line of an approach turned
 # down, and the decision put right once the round is told its return was sent back for that.
 ill_formed_tree() {{
-    if [ '{ill_formed}' = yes ]; then
+    # The run entered for the results of a call leaves the tree as the round that asked committed it.
+    if [ '{ill_formed}' = yes ] && [ "$results" = no ]; then
         mkdir -p design/decisions
         if [ "$unformed" = yes ]; then
             printf '# Formed\n\nWhat it covers.\n\n### decision formed-right\nA first line.\n- rejected: an agent proposed a second line; the owner rejected it, because one is enough.\n' > '{formed_file}'
@@ -864,15 +974,16 @@ ill_formed_tree() {{
     fi
 }}
 leaves() {{
-    if [ '{leaves_edit}' = yes ] && [ "$uncommitted" = no ]; then
+    # The round with the result must find the edit the asking round left. Writing it again would hide its loss.
+    if [ '{leaves_edit}' = yes ] && [ "$uncommitted" = no ] && [ "$results" = no ]; then
         echo "$n" >> greeting.txt
     fi
-    if [ '{leaves_merge}' = yes ] && [ "$merging" = no ]; then
+    if [ '{leaves_merge}' = yes ] && [ "$merging" = no ] && [ "$results" = no ]; then
         # A commit of the same tree whose parent is not in the branch's history: merged with no commit made.
         other=$(git -c user.name=Fake -c user.email=fake@example.com commit-tree "$(git rev-parse 'HEAD^{{tree}}')" -p "$(git rev-parse HEAD~1)" -m 'A side')
         git -c user.name=Fake -c user.email=fake@example.com merge --no-commit --no-ff "$other" > /dev/null
     fi
-    if [ '{leaves_file}' = yes ]; then
+    if [ '{leaves_file}' = yes ] && [ "$uncommitted" = no ] && [ "$results" = no ]; then
         echo "$n" > cache.txt
     fi
 }}
@@ -916,6 +1027,36 @@ case "$first" in
             protected='"protected_changes":{{"{guide}":"The plan needs the line."}},'
         fi
         out='"plan":"Greet by name."'
+        case "$dealt" in
+            # The owner's message: the reply is sent first, and the return with its result deals with the message.
+            *'"planner_owner_messages"'*)
+                if [ "$results" = no ]; then
+                    calls='"conversation":[{{"to":"owner","text":"The plan still holds."}}]'
+                elif [ '{plan_changes_expected}' = yes ]; then
+                    mkdir -p "$(dirname '{expected_file}')"
+                    printf 'The new value.\n' > '{expected_file}'
+                    git add '{expected_file}' && git commit -q -m 'Change the expected greeting' || exit 1
+                    said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+                elif [ '{plan_rewrites_guide}' = yes ] && [ ! -f "$log/plan_rewrote" ]; then
+                    : > "$log/plan_rewrote"
+                    printf 'A line the plan added.\n' >> '{guide}'
+                    git add '{guide}' && git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The plan changes the guide' || exit 1
+                elif [ '{plan_corrects_guide}' = yes ]; then
+                    protected='"protected_changes":{{"{guide}":"The corrected reason."}},'
+                fi
+                out='' ;;
+            *'"plan_questions"'*)
+                echo 'Use the first name.' > plan.txt
+                git add --all && git commit -q -m 'Choose the greeting' || exit 1
+                out='"plan":"Greet by first name."' ;;
+            *)
+                if [ '{plan_asks}' = yes ]; then
+                    out="$out"',"plan_questions":[{{"name":"which_name","waits":false,"recommends":2,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
+                fi ;;
+        esac
+        if [ '{plan_rewrites_guide}' = yes ] && [ "$protects" = yes ]; then
+            protected='"protected_changes":{{"{guide}":"The plan needs the line."}},'
+        fi
         if [ '{names_entries}' = yes ] && [ "$no_entry" = yes ]; then
             out="$out"',"entries":"{entry}"'
         elif [ '{names_entries}' = yes ]; then
@@ -950,15 +1091,43 @@ case "$first" in
             git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Build the design'
             sleep '{committed_sleeps}'
         fi
-        # A round told its return was sent back for a change not committed has nothing more to ask for.
-        sent_back=$uncommitted
-        # The same where the return was sent back for the tree's forms.
-        [ "$unformed" = yes ] && sent_back=yes
+        # These changes go into the build's first commit, even where it then asks for a tool.
+        if [ '{changes_guide}' = yes ] && [ ! -f "$log/guided" ]; then
+            : > "$log/guided"
+            printf 'A line the build added.\n' >> '{guide}'
+            git add '{guide}'
+        fi
+        if [ '{changes_expected}' = yes ] && [ ! -f "$log/expected_changed" ]; then
+            : > "$log/expected_changed"
+            mkdir -p "$(dirname '{expected_file}')"
+            printf 'The new value.\n' > '{expected_file}'
+            git add '{expected_file}'
+        fi
+        if [ '{holds_back}' = yes ] && [ ! -f "$log/held_back" ]; then
+            : > "$log/held_back"
+            printf 'A line the build held back.\n' >> '{guide}'
+            protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
+        fi
+        # Why the build changes each file, said once it is told its return was sent back for saying none.
+        if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
+            protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
+        fi
+        if [ '{changes_expected}' = yes ] && [ "$expects" = yes ]; then
+            said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+        fi
+        if [ '{explains_expected}' = yes ] && [ ! -f "$log/expected_explained" ]; then
+            : > "$log/expected_explained"
+            said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
+        fi
+        if [ '{explains}' = yes ] && [ ! -f "$log/explained" ]; then
+            : > "$log/explained"
+            protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
+        fi
         if [ "$results" = no ] && [ "$answered" = no ] && [ '{question}' = yes ]; then
             # It leaves all that ran it for after the answer.
             dealt=''
             out='"build_questions":[{{"name":"which_name","waits":true,"recommends":1,"ask":"Which name?","options":[{{"does":"the first name","follows":"a warmer greeting"}},{{"does":"the full name","follows":"a formal one"}}]}}]'
-        elif [ "$results" = no ] && [ "$sent_back" = no ] && [ '{then_asks}' = yes ]; then
+        elif [ "$results" = no ] && {{ [ '{then_asks}' = yes ] || {{ [ '{asks_once_sent_back}' = yes ] && [ "$protects$expects" != nono ]; }}; }}; then
             ill_formed_tree
             built
             calls='"query":[{{"sql":"select the check"}}]'
@@ -992,42 +1161,12 @@ case "$first" in
                 git -C "$r" add built.txt
                 git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main built it first'
             fi
-            if [ '{changes_guide}' = yes ] && [ ! -f "$log/guided" ]; then
-                : > "$log/guided"
-                printf 'A line the build added.\n' >> '{guide}'
-                git add '{guide}'
-            fi
-            if [ '{changes_guide}' = yes ] && [ "$protects" = yes ]; then
-                protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
-            fi
-            if [ '{changes_expected}' = yes ] && [ ! -f "$log/expected_changed" ]; then
-                : > "$log/expected_changed"
-                mkdir -p "$(dirname '{expected_file}')"
-                printf 'The new value.\n' > '{expected_file}'
-                git add '{expected_file}'
-            fi
-            if [ '{changes_expected}' = yes ] && [ "$expects" = yes ]; then
-                said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
-            fi
-            if [ '{explains_expected}' = yes ] && [ ! -f "$log/expected_explained" ]; then
-                : > "$log/expected_explained"
-                said_expected='"expected_changes":{{"{expected_file}":"The plan says the new value."}},'
-            fi
-            if [ '{explains}' = yes ] && [ ! -f "$log/explained" ]; then
-                : > "$log/explained"
-                protected='"protected_changes":{{"{guide}":"The build needs the line."}},'
-            fi
             [ '{then_asks}' = yes ] || built
             # The run entered for the result of the call commits its own file beside the tests.
             if [ '{results_beside}' = yes ] && [ "$results" = yes ]; then
                 echo "$n" > results.txt
                 git add results.txt
                 git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The results file'
-            fi
-            # A build that asked for calls committed in the round that asked: what it puts right of the tree now is its own
-            # commit.
-            if [ '{then_asks}' = yes ] && [ '{ill_formed}' = yes ] && ! git diff --cached --quiet; then
-                git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'Put the tree right'
             fi
             head=$(git rev-parse HEAD)
             if [ '{loses_branch}' = yes ]; then
@@ -1071,7 +1210,7 @@ case "$first" in
         out='"verdict":{{"value":"yes","why":"Fine."}}' ;;
 esac
 if [ -n "$calls" ]; then
-    structured="{{\"tools\":{{$calls}}}}"
+    structured="{{\"tools\":{{$protected$said_expected$calls}}}}"
 else
     structured="{{\"outcome\":{{\"dealt_with\":[$dealt],\"meaning_unchanged\":[],$protected$said_expected\"outputs\":{{$out}}}}}}"
 fi
@@ -1110,6 +1249,8 @@ fi
         lose = yes(fake.lose_session),
         lose_in_result = yes(fake.lose_in_result),
         question = yes(fake.question_first),
+        plan_asks = yes(fake.plan_asks),
+        plan_changes_expected = yes(fake.plan_changes_expected),
         sleeps = fake.plan_sleeps,
         begun_sleeps = fake.plan_sleeps_once_begun,
         holds = yes(fake.plan_holds_once_returned),
@@ -1126,6 +1267,8 @@ fi
         compacts = yes(fake.compacts),
         refuses = yes(fake.refuses_first),
         edits_guide = yes(fake.plan_edits_guide),
+        plan_corrects_guide = yes(fake.plan_corrects_guide),
+        plan_rewrites_guide = yes(fake.plan_rewrites_guide),
         guide = PROJECT_FILES[0].0,
         design = yes(fake.design),
         changes_guide = yes(fake.build_changes_guide),
@@ -1136,6 +1279,8 @@ fi
         conflicts = yes(fake.moves_main_into_a_conflict),
         beside_tests = yes(fake.build_beside_tests),
         then_asks = yes(fake.build_then_asks),
+        asks_once_sent_back = yes(fake.build_asks_once_sent_back),
+        holds_back = yes(fake.build_holds_back_the_guide),
         results_beside = yes(fake.results_beside_tests),
         leaves_edit = yes(fake.build_leaves_an_edit),
         leaves_file = yes(fake.build_leaves_a_file),
@@ -1701,7 +1846,7 @@ impl Real {
         if !starts && agents {
             let project = self.settings.projects[&self.project].clone();
             let place = self.place(work);
-            git::start(&project, &place, &project.main, &project.main)
+            git::start(&project, &place, &project.main, &project.main, ())
                 .await
                 .expect("the work's place is made");
         }
@@ -1847,12 +1992,12 @@ impl Real {
             .join("\n")
     }
 
-    /// Everything kept of the work.
     /// Where the fake keeps what it was given.
     pub fn calls_dir(&self) -> &Path {
         &self.calls
     }
 
+    /// Everything kept of the work.
     pub fn work(&self, work: WorkNumber) -> Work {
         self.service.driver().work(work).expect("the work").work.clone()
     }

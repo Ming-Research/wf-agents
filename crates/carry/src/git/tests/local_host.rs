@@ -35,7 +35,7 @@ async fn merge_unchecked(repo: &Repo, place: &Place) -> Result<String, NotMerged
 async fn refuses_ignored_path(incoming: &str, ignored: &str, strategy: Option<&str>, by_tracked_rule: bool) {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&place.dir, "greeting.txt", "The work changed the greeting.\n");
     std::fs::create_dir_all(place.dir.join(incoming).parent().unwrap()).unwrap();
     let work = commit(&place.dir, incoming, "From the work.\n");
@@ -116,7 +116,7 @@ async fn an_unchecked_subtree_merge_preserves_an_ignored_file() {
 async fn a_conflicting_unchecked_merge_preserves_an_ignored_file_and_cleans_up() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&place.dir, "greeting.txt", "From the work.\n");
     let work = commit(&place.dir, "notes", "From the work.\n");
     let dir = &repo.project.repo;
@@ -151,7 +151,7 @@ async fn a_conflicting_unchecked_merge_preserves_an_ignored_file_and_cleans_up()
 async fn conflicting_greeting() -> (Repo, Place, String, String) {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&place.dir, "greeting.txt", "From the work.\n");
     let work = commit(&place.dir, "addition.txt", "An addition.\n");
     let main = commit(&repo.project.repo, "greeting.txt", "From main.\n");
@@ -304,7 +304,7 @@ async fn an_unchecked_merge_uses_the_main_two_head_strategy() {
 async fn an_unchecked_merge_uses_the_main_rename_setting_to_report_a_conflict() {
     let mut repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, "greeting.txt", "From the work.\n");
     let dir = &repo.project.repo;
     run(dir, &["mv", "greeting.txt", "renamed.txt"]);
@@ -334,7 +334,7 @@ async fn an_unchecked_merge_uses_the_main_directory_rename_setting() {
     std::fs::create_dir(dir.join("old")).unwrap();
     commit(dir, "old/base", "A directory to move.\n");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, "old/addition", "From the work.\n");
     run(dir, &["mv", "old", "new"]);
     run(dir, &["commit", "-qm", "Move the directory"]);
@@ -361,7 +361,7 @@ async fn an_unchecked_merge_uses_the_main_normalization_setting() {
     let dir = &repo.project.repo;
     commit(dir, "line-endings.txt", "First\r\nSecond\r\n");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, "line-endings.txt", "First\r\nFrom the work\r\n");
     commit(dir, ".gitattributes", "line-endings.txt text eol=lf\n");
     let main = commit(dir, "line-endings.txt", "First\nSecond\n");
@@ -501,7 +501,7 @@ async fn an_unchecked_merge_uses_ignored_root_and_nested_attributes_without_comm
     std::fs::create_dir(dir.join(nested)).unwrap();
     commit(dir, &file, "Base.\n");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&place.dir, "greeting.txt", "From the work.\n");
     let work = commit(&place.dir, &file, "From the work.\n");
     commit(dir, "greeting.txt", "From main.\n");
@@ -569,7 +569,7 @@ async fn an_unchecked_merge_refuses_an_ignored_attributes_collision() {
     let repo = Repo::new("true");
     let dir = &repo.project.repo;
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&place.dir, ".gitattributes", "addition.txt text\n");
     let main = run(dir, &["rev-parse", "HEAD"]);
     write_ignored(dir, ".gitattributes", "greeting.txt merge=union\n");
@@ -606,7 +606,7 @@ async fn an_unchecked_merge_lands_once_an_ignored_attributes_file_is_moved_away(
     let repo = Repo::new("true");
     let dir = &repo.project.repo;
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, ".gitattributes", "addition.txt text\n");
     let main = run(dir, &["rev-parse", "HEAD"]);
     write_ignored(dir, ".gitattributes", "greeting.txt merge=union\n");
@@ -671,7 +671,7 @@ async fn an_unchecked_merge_refuses_a_locked_spare_checkout() {
 async fn an_unchecked_merge_sets_orig_head_to_the_old_main_as_a_merge_does() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, "addition.txt", "From the work.\n");
     let dir = &repo.project.repo;
     let main = commit(dir, "main.txt", "Only on main.\n");
@@ -696,7 +696,7 @@ async fn an_unchecked_merge_sets_orig_head_to_the_old_main_as_a_merge_does() {
 async fn an_unchecked_merge_refuses_while_a_cherry_pick_is_under_way_with_a_clean_index() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, "addition.txt", "From the work.\n");
     let dir = &repo.project.repo;
     let main = commit(dir, "main.txt", "Only on main.\n");
@@ -866,7 +866,7 @@ async fn split_repo(configured: bool) -> (Repo, git::Place, String, String) {
     run(dir, &["add", "-A"]);
     run(dir, &["commit", "-q", "-m", "Forty files"]);
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     for number in 0..15 {
         std::fs::write(place.dir.join(format!("f{number}.txt")), "Two.\n").unwrap();
     }
@@ -964,7 +964,7 @@ async fn an_unchecked_merge_refused_by_an_obstruction_leaves_a_split_index_as_it
 /// A work and main, each a commit on from where they met, the work's commit adding `notes`; the work's and main's
 /// commits.
 async fn diverged(repo: &Repo, place: &Place) -> (String, String) {
-    git::start(&repo.project, place, "main", "main").await.unwrap();
+    git::start(&repo.project, place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, "notes", "From the work.\n");
     let main = commit(&repo.project.repo, "main.txt", "Only on main.\n");
     run(&repo.project.repo, &["update-ref", "ORIG_HEAD", &work]);
@@ -1075,7 +1075,7 @@ fn on(commit: &str) -> Named {
 async fn a_filter_refuses_the_call_before_the_worktree_is_looked_at() {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&place.dir, "farewell.txt", "Bye.\n");
     commit(&repo.project.repo, "weather.txt", "Sunny.\n");
     run(&place.dir, &["merge", "-q", "--no-commit", "--no-ff", "main"]);
@@ -1093,7 +1093,7 @@ async fn a_filter_refuses_the_call_before_the_worktree_is_looked_at() {
 #[tokio::test]
 async fn a_command_that_fails_is_said_and_its_checkout_is_taken_away() {
     let repo = Repo::new("echo said-by-the-command; exit 3");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     commit(&started.place.dir, "first.txt", "One.\n");
@@ -1115,7 +1115,7 @@ async fn a_name_that_is_no_commit_refuses_the_call_and_runs_nothing_and_leaves_n
     let marks = tempfile::tempdir().unwrap();
     let ran = marks.path().join("ran");
     let repo = Repo::new(&format!("touch {}", ran.display()));
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     commit(&started.place.dir, "first.txt", "One.\n");
@@ -1140,7 +1140,7 @@ async fn a_merge_not_committed_refuses_the_call_unless_a_commit_is_named() {
     let marks = tempfile::tempdir().unwrap();
     let ran = marks.path().join("ran");
     let repo = Repo::new(&format!("touch {}", ran.display()));
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let dir = &started.place.dir;
@@ -1169,7 +1169,7 @@ async fn a_merge_not_committed_refuses_the_call_unless_a_commit_is_named() {
 #[tokio::test]
 async fn names_outside_ascii_are_said_as_written_in_what_a_call_tells_of_the_worktree() {
     let repo = Repo::new("true");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let dir = &started.place.dir;
@@ -1193,7 +1193,7 @@ async fn a_call_withdrawn_while_its_command_runs_takes_its_checkout_away() {
     let marks = tempfile::tempdir().unwrap();
     let began = marks.path().join("began");
     let repo = Repo::new(&format!("touch {}; sleep 30", began.display()));
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     commit(&started.place.dir, "first.txt", "One.\n");
@@ -1229,7 +1229,7 @@ async fn a_call_withdrawn_while_its_command_runs_takes_its_checkout_away() {
 #[tokio::test]
 async fn a_call_asked_again_does_not_see_what_the_stopped_one_left_in_its_checkout() {
     let repo = Repo::new("ls");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let first = commit(&started.place.dir, "first.txt", "One.\n");
@@ -1253,7 +1253,7 @@ async fn a_call_asked_again_does_not_see_what_the_stopped_one_left_in_its_checko
 #[tokio::test]
 async fn an_annotated_tag_named_runs_the_commit_it_points_to() {
     let repo = Repo::new("ls");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let dir = &started.place.dir;
@@ -1292,7 +1292,7 @@ async fn an_annotated_tag_named_runs_the_commit_it_points_to() {
 #[tokio::test]
 async fn the_works_end_leaves_what_is_beside_the_worktree_and_is_no_checkout_of_a_call() {
     let repo = Repo::new("true");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     let made = git::checking_of(&started.place, "call-9");
@@ -1350,7 +1350,7 @@ async fn an_unchecked_merge_that_moves_a_submodule_commit_lands_as_a_direct_merg
     run(dir, &["commit", "-q", "-m", "Add the submodule"]);
     let second = commit(&origin, "inside.txt", "Two.\n");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     run(
         &place.dir,
         &["update-index", "--cacheinfo", &format!("160000,{second},sub")],
@@ -1388,7 +1388,7 @@ async fn an_unchecked_merge_lands_in_a_project_checkout_that_is_a_linked_worktre
     run(&original, &["worktree", "add", "-q", owner.to_str().unwrap(), "main"]);
     repo.project.repo = owner.clone();
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     let work = commit(&place.dir, "addition.txt", "An addition.\n");
     let main = commit(&owner, "main.txt", "Only on main.\n");
     run(&owner, &["update-ref", "ORIG_HEAD", &work]);
@@ -1432,7 +1432,7 @@ async fn an_unchecked_merge_removes_links_and_modes_and_keeps_an_ignored_leftove
     std::fs::create_dir(dir.join("docs")).unwrap();
     commit(dir, "docs/a.txt", "Removed by the work.\n");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     run(&place.dir, &["rm", "-q", "docs/a.txt"]);
     std::os::unix::fs::symlink("greeting.txt", place.dir.join("link")).unwrap();
     let script = place.dir.join("run.sh");
@@ -1475,7 +1475,7 @@ async fn merge_checked(
 ) -> (Repo, String, String, Result<String, NotMerged>, String) {
     let repo = Repo::new("true");
     let place = repo.place(WORK);
-    git::start(&repo.project, &place, "main", "main").await.unwrap();
+    git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
     commit(&place.dir, "farewell.txt", "Bye.\n");
     let dir = &repo.project.repo;
     let checked = landing(&repo).await;

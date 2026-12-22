@@ -177,6 +177,7 @@ fn reading(asking: &str, source: Source, workflow: &str, commit: &str, tests: Ve
         picked: None,
         jobs: Vec::new(),
         tests,
+        measured_slice: None,
     }
 }
 

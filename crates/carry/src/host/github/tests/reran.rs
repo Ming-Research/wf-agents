@@ -418,7 +418,7 @@ async fn a_workflow_red_again_with_nothing_to_explain_it_and_green_on_main_fails
     assert_eq!(verdict.part, Some(Part::Workflows(vec!["ci.yml".to_string()])));
     let failed = verdict.failed.expect("failed: main passes the workflow");
     assert!(
-        failed.contains(&format!("What failed again was run on the head of main, {main}:")),
+        failed.contains(&format!("What failed was run on the head of main, {main}:")),
         "{failed}"
     );
     let both = std::collections::BTreeMap::from([(key("ci.yml", &head), 2), (key("ci.yml", &main), 1)]);
@@ -850,4 +850,25 @@ async fn a_job_run_again_that_goes_over_the_time_a_run_may_take_is_cancelled_and
         "the attempt that went on is cancelled once"
     );
     assert_eq!(runs(&hub), ci_runs(&head, 1), "nothing else is asked for");
+}
+
+// A unit the results mark `type="recurs"` says the same commit fails this way again: the workflow is not run again and
+// the commit fails at once, as it does after the run again today.
+#[tokio::test]
+async fn a_unit_not_built_that_its_results_mark_as_recurring_is_not_run_again() {
+    let hub = Hub::new();
+    let head = hub.committed().await;
+    let suite =
+        r#"<testsuites><testsuite name="docs"><error type="recurs">Type mismatch</error></testsuite></testsuites>"#;
+    let mut results = ci_results();
+    results.push(file("docs", suite));
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        ci_jobs(vec![check("docs", red())]),
+        Some(("test-results", results)),
+    );
+    let verdict = hub.verdict(&head).await.unwrap().expect("judged");
+    assert!(verdict.failed.is_some() && verdict.held.is_none(), "{verdict:?}");
+    assert_eq!(runs(&hub), ci_runs(&head, 1), "the workflow is not run again");
 }

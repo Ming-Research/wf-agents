@@ -38,6 +38,7 @@ fn run() -> Reading {
             test("c", Some("AMD EPYC 7763, ubuntu-24.04 20261101.1")),
             test("d", None),
         ],
+        measured_slice: None,
     }
     .normalised()
 }
@@ -646,4 +647,71 @@ fn a_file_before_the_complete_runner_checks_were_counted_is_migrated_and_then_ke
         [],
     );
     assert!(refused.is_err(), "a count below 0 is refused");
+}
+
+// Reference: `keep_tests`'s own words and the schema's (db/schema.sql, `timed_tests`): a run's rows are written in the
+// order of the numbers of its tests, a name seen before keeps its number and a new one takes the next, and a test a run
+// reports twice keeps its first reading. The engine hands the store no test twice, so this one is given to it directly.
+// Fails where the rows are written in another order, a later reading of a test stands, or a test or its machine is lost.
+#[test]
+fn a_runs_tests_are_written_in_the_order_of_their_numbers_and_the_first_reading_of_one_twice_stands() {
+    let db = Db::new();
+    let mut d = Driver::new();
+    let reading = |asking: &str, tests: Vec<Test>| Reading {
+        asking: asking.to_string(),
+        tests,
+        ..run()
+    };
+    d.on(Event::Timed {
+        reading: reading("run/1/round/1", vec![test("b", None), test("c", None)]),
+    });
+    d.on(Event::Timed {
+        reading: reading("run/2/round/1", vec![test("x", None)]),
+    });
+    let at = d.work.timed.last().expect("the second reading").at;
+    let slower = Test {
+        millis: Some(900),
+        ..test("b", Some("other"))
+    };
+    let tests = vec![
+        test("a", Some("14900k")),
+        test("b", Some("14900k")),
+        test("c", None),
+        slower,
+    ];
+    let first = d.work.timed[0].clone();
+    d.work.timed = vec![
+        first,
+        work::Timed {
+            at,
+            reading: reading("run/2/round/1", tests),
+        },
+    ]
+    .into();
+    let mut store = db.open();
+    let number = first_work(&mut store);
+    store.save(number, &d.work).expect("the work is saved");
+
+    let read = Connection::open(&db.path).expect("the database opens");
+    let mut query = read
+        .prepare(
+            "SELECT e.name, t.millis FROM timed_tests t JOIN tests_ever_reported e USING (test) WHERE t.at = ?1 \
+             ORDER BY t.rowid",
+        )
+        .expect("the query is made");
+    let rows: Vec<(String, u64)> = query
+        .query_map([at.0], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("the rows are read")
+        .collect::<Result<_, _>>()
+        .expect("the rows are read");
+    // `b` and `c` were named first, and `a` is new: numbers 1, 2 and 4, `x` having taken 3.
+    assert_eq!(
+        rows,
+        [("b".to_string(), 120), ("c".to_string(), 120), ("a".to_string(), 120)]
+    );
+    let kept = db.open().load(number).expect("the work loads");
+    let machines: Vec<(&str, Option<&str>)> = (kept.timed[1].reading.tests.iter())
+        .map(|t| (t.name.as_str(), t.machine.as_deref()))
+        .collect();
+    assert_eq!(machines, [("a", Some("14900k")), ("b", Some("14900k")), ("c", None)]);
 }

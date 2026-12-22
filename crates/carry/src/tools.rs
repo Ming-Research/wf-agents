@@ -228,6 +228,8 @@ impl<H: Host> ToolsTrait for Tools<H> {
             .began(began(&call));
         let inner = self.inner.clone();
         tokio::spawn(async move {
+            // What came of the answer to a `query`, which the records keep beside it.
+            let mut outcome = None;
             let answered = if call.name == QUERY {
                 // The query runs in a thread of its own, within its time limit; withdrawn, it is interrupted.
                 let asked = inner.clone();
@@ -236,9 +238,13 @@ impl<H: Host> ToolsTrait for Tools<H> {
                 let told = cancel.clone();
                 let mut running = tokio::task::spawn_blocking(move || asked.query.answer(&input, &told));
                 tokio::select! {
-                    // default: a query thread that fails to join is answered with the tool's own "unavailable" words,
-                    // which the agent reads.
-                    said = &mut running => Answer::Result(said.unwrap_or_else(|_| inner.query.unavailable())),
+                    said = &mut running => {
+                        // default: a query thread that fails to join is answered with the tool's own "unavailable" words,
+                        // which the agent reads and the records keep as failed.
+                        let said = said.unwrap_or_else(|_| inner.query.unavailable());
+                        outcome = Some(said.outcome);
+                        Answer::Result(said.text)
+                    }
                     () = stop.told() => {
                         cancel.tell();
                         Answer::Withdrawn
@@ -297,7 +303,10 @@ impl<H: Host> ToolsTrait for Tools<H> {
                 }
             };
             if let Some(reply) = inner.held.take(key) {
-                reply.done(result);
+                match outcome {
+                    Some(outcome) => reply.queried(result, outcome),
+                    None => reply.done(result),
+                }
             }
         });
     }
@@ -617,7 +626,7 @@ async fn answer(
                 // still said.
                 .map_or(why.clone(), |words| fill(words, &[("error", &why)])),
         )),
-        Ok(named) => {
+        Ok(mut named) => {
             match host.refuse_tests(&named) {
                 Ok(Some(refused)) => return Answer::Result(refused),
                 Err(why) => return Answer::Result(fill(&told.said.could_not, &[("why", &why)])),
@@ -637,7 +646,10 @@ async fn answer(
                     Err(failed) => return Answer::Result(fill(&told.said.could_not, &[("why", &failed.why)])),
                     Ok(lock::Updated::Said(said)) => return Answer::Result(said),
                     Ok(lock::Updated::Withdrawn) => return Answer::Withdrawn,
-                    Ok(lock::Updated::Standing(said)) => standing = Some(said),
+                    Ok(lock::Updated::Standing { commit, said }) => {
+                        named.lock_commit = Some(commit);
+                        standing = Some(said);
+                    }
                 }
             }
             match standing {
@@ -784,6 +796,7 @@ fn asked(input: &str) -> Result<Named, String> {
         measure,
         workflows,
         commit: (request.commit.map(|c| c.trim().to_string())).filter(|c| !c.is_empty()),
+        lock_commit: None,
         lock: request.lock,
     })
 }
@@ -1082,7 +1095,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn what_a_local_check_printed_is_given_cut_as_a_test_s_output_is_and_its_file_holds_it_whole() {
         let repo = Repo::new("seq 1 4000; printf 'error: \\033[91mthe last line\\033[0m\\n'; exit 1");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let said = answered(&repo, RUN_TESTS).await;
@@ -1462,7 +1475,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_tests_say_whether_they_passed_with_what_they_said() {
         let repo = Repo::new("echo all is well");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         assert_eq!(
@@ -1470,7 +1483,7 @@ pub(crate) mod tests {
             "The check `echo all is well` passed.\n  What it said:\n```\nall is well\n```"
         );
         let failing = Repo::new("echo it broke; exit 2");
-        git::start(&failing.project, &failing.place(WORK), "main", "main")
+        git::start(&failing.project, &failing.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let said = answered(&failing, RUN_TESTS).await;
@@ -1481,7 +1494,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn what_the_tests_said_is_given_whole_to_be_kept_whole() {
         let repo = Repo::new("seq 1 3000");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let said = answered(&repo, RUN_TESTS).await;
@@ -1497,7 +1510,7 @@ pub(crate) mod tests {
         // token for GitHub is one such.
         assert!(std::env::var("CARGO_PKG_NAME").is_ok(), "cargo runs the tests");
         let repo = Repo::new("env");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let said = answered(&repo, RUN_TESTS).await;
@@ -1533,7 +1546,7 @@ pub(crate) mod tests {
         // The tests are withdrawn once their command runs, which the command says by a file.
         let runs = repo.data.join("runs");
         repo.check = format!("touch '{}'; exec sleep 30", runs.display());
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let held: Held<u8, ()> = Held::new();
@@ -1619,7 +1632,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_host_is_asked_by_the_call_and_given_the_name_of_the_works_merge_never_its_items_title() {
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let host = Fake::new("unused").runs("The tests passed.");
@@ -1640,6 +1653,58 @@ pub(crate) mod tests {
         assert_eq!(tools.inner.host.askings(), [Asking::Call(HaltId(2))]);
     }
 
+    // The records keep what came of each `query`, which only the call of the tool knows: its answer is handed to the loop
+    // with it. Fails where a call of `query` hands back its words alone, or says a failed query answered, or keeps no
+    // table it read. A store on disk and two queries, well under a second.
+    #[tokio::test]
+    async fn a_call_of_query_hands_back_whether_it_failed_and_what_it_read_with_its_answer() {
+        let repo = Repo::new("true");
+        let _store = store::Store::open(repo.data.join(store::FILE)).unwrap();
+        let words = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../flow/agents/tools/query.toml"
+        ));
+        let tool: Tool = toml::from_str(words).expect("the file of query reads");
+        let tools = Tools::new(
+            Fake::new("unused"),
+            repo.project.clone(),
+            repo.data.clone(),
+            TAG.to_string(),
+            Arc::new(Mutex::new(())),
+            Querying::new(Limits::FIXED, Some(&tool), &repo.data, store::SCHEMA),
+            said(),
+        );
+        // Each query is a call of its own: a call already answered is not carried out again.
+        for (id, sql, failed, reads) in [
+            (HaltId(2), "SELECT number FROM items", false, r#"{"items":["number"]}"#),
+            (HaltId(3), "SELECT FROM", true, "{}"),
+        ] {
+            let mut call = run_tests_call();
+            call.call = id;
+            call.name = QUERY.to_string();
+            call.input = serde_json::json!({ "sql": sql }).to_string();
+            let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
+            tools.call(call, CallReply::new(WORK, id, to));
+            let message = said.recv().await.expect("the call is answered");
+            let service::Message::Happened {
+                event: engine::Event::Queried { halt, outcome, .. },
+                ..
+            } = message
+            else {
+                panic!("{sql}: the call did not hand back an answer to a query");
+            };
+            assert_eq!(halt, id);
+            assert_eq!(
+                outcome,
+                work::QueryOutcome {
+                    failed,
+                    reads: reads.to_string()
+                },
+                "{sql}"
+            );
+        }
+    }
+
     // The tests and the named checks the call says are red on main, the machine of the work's build it says, and the turns
     // that measurements of the call took and no end was kept for, reach the host's request to run tests, as the host
     // reads them to say a failure of the agent's request also fails on main, to place the run by the build and to take the
@@ -1652,7 +1717,7 @@ pub(crate) mod tests {
         use crate::host::fake::Told;
         use driver::red_main::{RedCheck, RedTest};
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let tools = Tools::new(
@@ -1712,7 +1777,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_host_is_given_the_time_the_works_records_say_the_call_began() {
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let host = Fake::new("unused").runs("The tests passed.");
@@ -1774,7 +1839,7 @@ pub(crate) mod tests {
     async fn a_call_the_host_could_not_carry_out_for_now_is_held_and_carried_out_again_when_given_again() {
         use decide::{Held, Obstacle, Retry};
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let limit = Failed::held(
@@ -1843,7 +1908,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_local_host_says_it_gives_no_time_of_any_test_for_a_call_that_runs_the_check() {
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let place = repo.place(WORK);
@@ -1897,6 +1962,7 @@ pub(crate) mod tests {
                 picked: None,
                 jobs: Vec::new(),
                 tests: Vec::new(),
+                measured_slice: None,
             }]
         );
     }
@@ -1910,7 +1976,7 @@ pub(crate) mod tests {
     async fn a_call_of_the_local_host_waits_for_the_lock_the_acts_of_its_project_hold() {
         use std::time::Duration;
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let (acts, tools, _watch, _main) = crate::parts(
@@ -2182,7 +2248,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn the_host_is_asked_for_what_the_request_names_and_what_it_says_is_the_result() {
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         crate::git::tests::commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
@@ -2204,7 +2270,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn tests_whose_project_runs_whole_say_the_names_are_not_run_apart() {
         let repo = Repo::new("echo all is well");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let said = answered_with(&repo, RUN_TESTS, r#"{"tests": ["tools::tests::a"]}"#, &[]).await;
@@ -2224,7 +2290,7 @@ pub(crate) mod tests {
     async fn a_commit_named_where_the_check_runs_on_a_checkout_is_the_commit_that_runs_and_what_is_not_in_it_is_not_seen()
      {
         let repo = Repo::new("ls");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let first = crate::git::tests::commit(&started.place.dir, "first.txt", "one\n");
@@ -2246,7 +2312,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_measurement_named_where_the_check_runs_the_tests_alone_is_refused_and_the_command_is_not_run() {
         let repo = Repo::new("echo all is well");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let said = answered_with(
@@ -2274,7 +2340,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_workflow_named_where_the_check_runs_the_tests_alone_is_refused_and_the_command_is_not_run() {
         let repo = Repo::new("echo all is well");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let said = answered_locking(
@@ -2341,8 +2407,8 @@ pub(crate) mod tests {
     // tests on the commit that holds them. Here the host is the local repository, whose check reads the worktree.
     #[tokio::test]
     async fn the_tests_named_with_the_lock_files_run_after_them_on_the_commit_that_holds_them() {
-        let repo = Repo::new("cat a.lock b.lock");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let repo = Repo::new("git rev-parse HEAD && cat a.lock b.lock");
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let host = repo.local();
@@ -2363,6 +2429,59 @@ pub(crate) mod tests {
             .expect("the lock text, a blank line, the tests' result");
         assert_eq!(standing, format!("LOCK-STANDING {head}"));
         assert!(tests.contains("passed") && tests.contains("one\ntwo"), "{tests}");
+        assert!(tests.contains(&head), "{tests}");
+    }
+
+    // Pause at the host boundary by keeping the exact request the tool hands it. The local host takes that
+    // request after another writer commits. The check prints the id it actually ran on, even if both commits
+    // have the same lock files.
+    #[tokio::test]
+    async fn a_commit_between_the_lock_step_and_the_test_run_does_not_change_what_the_host_tests() {
+        let repo = Repo::new("git rev-parse HEAD");
+        let place = repo.place(WORK);
+        git::start(&repo.project, &place, "main", "main", ()).await.unwrap();
+        let host = Fake::new("main").runs("The tests passed.");
+        let said = answered_locking(
+            &host,
+            &repo,
+            RUN_TESTS,
+            r#"{"lock": true, "checks": ["x"]}"#,
+            &two_lock_files(),
+            true,
+        )
+        .await;
+        let locked = git::tests::run(&place.dir, &["rev-parse", "HEAD"]);
+        assert!(said.starts_with(&format!("LOCK-STANDING {locked}\n\n")), "{said}");
+        let sent = host.asked();
+        let [Asked::RunTests(named)] = sent.as_slice() else {
+            panic!("the request to the host: {sent:?}");
+        };
+        let later = git::tests::commit(&place.dir, "another.txt", "After the lock step.\n");
+        assert_ne!(later, locked);
+        let branch = Branch {
+            work: WORK,
+            item: store::ItemNumber(36),
+            title: "Greet the user",
+            about: "",
+            place: &place,
+            continues: None,
+        };
+        let result = repo
+            .local()
+            .run_tests(
+                &branch,
+                named,
+                Asking::Call(HaltId(1)),
+                &Mutex::new(()),
+                &mut Stop::never(),
+            )
+            .await
+            .expect("the local command runs")
+            .expect("nothing stopped it");
+        assert!(
+            result.contains(&locked),
+            "the lock step reported {locked}, the branch moved to {later}, the check said {result}"
+        );
     }
 
     // On the other host the lock step is the same and asks the host nothing where nothing else is named; with tests it
@@ -2371,7 +2490,7 @@ pub(crate) mod tests {
     async fn the_lock_step_is_the_same_on_a_host_that_runs_the_tests_elsewhere_and_asks_it_only_for_what_else_is_named()
     {
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let host = Fake::new("main").runs("The tests passed.");
@@ -2402,7 +2521,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_request_whose_lock_command_fails_runs_no_test() {
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let host = Fake::new("main").runs("The tests passed.");
@@ -2431,7 +2550,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_request_from_a_cell_that_may_not_change_the_branch_is_refused_and_runs_nothing() {
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let host = Fake::new("main").runs("The tests passed.");
@@ -2521,7 +2640,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_request_for_the_lock_files_is_refused_through_the_tools_to_a_cell_that_may_not_change_the_branch() {
         let repo = Repo::new("true");
-        git::start(&repo.project, &repo.place(WORK), "main", "main")
+        git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let writing = flow::agents::Lock {

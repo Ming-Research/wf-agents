@@ -112,6 +112,7 @@ pub(super) fn reading(asking: &str) -> Reading {
             over_line: false,
             machine: None,
         }],
+        measured_slice: None,
     }
 }
 
@@ -254,6 +255,7 @@ fn a_host_that_gives_no_time_is_said_so_and_a_call_that_read_none_says_none_read
         picked: None,
         jobs: Vec::new(),
         tests: Vec::new(),
+        measured_slice: None,
     };
     h.on(work, Event::Timed { reading: none });
     runs_tests(&mut h, work);
@@ -428,6 +430,7 @@ fn nightly(run: u64, from: u64, groups: u64, merged: Option<u64>, steps: &[(&str
         tests: Vec::new(),
         run: None,
         picked: None,
+        measured_slice: None,
     };
     store::MainReadings {
         project: PROJECT.to_string(),
@@ -543,4 +546,85 @@ fn the_list_of_the_tests_a_nightly_run_ran_is_kept_once_however_often_it_is_said
             std::collections::BTreeSet::from([7u64])
         )])
     );
+}
+
+/// The policy where a history of this many values gives a line.
+fn judging_by<const SAMPLES: usize>() -> driver::Policy {
+    driver::Policy {
+        samples: SAMPLES,
+        program: Some("claude".to_string()),
+        model_of: Box::new(|_, model| model.to_string()),
+        new_session_at: Box::new(|_, _, _| None),
+        model: Box::new(|_, _, _| Some("opus".to_string())),
+        changed: None,
+        warm: Default::default(),
+    }
+}
+
+// The number of values the installation judges by can change while the engine runs, and what is kept of the merged
+// checks was built for the old one: once settings with another number are put in force, what the driver gives follows
+// the new number. Reference: the line of the latest slowest tests, as `driver::history::line` draws it from the times
+// given here, and the number of checks a suite and a standing take. Fails where the checks, their suites or what they
+// say stay as they were made for the number before.
+#[test]
+fn a_changed_number_of_values_judges_the_kept_checks_by_the_new_one() {
+    let mut h = H::with_policy(vec![timed()], SLOTS, Some(judging_by::<2>));
+    let mut latest_first = Vec::new();
+    for n in 1..=3u64 {
+        let (_, work) = h.add_let_on(new_item(&format!("Merged {n}"), &[], "timed"));
+        let mut full = reading(&format!("run/{n}"));
+        full.source = work::Source::Full;
+        full.tests[0].millis = Some(100 * n);
+        full.tests[0].machine = Some("m".to_string());
+        h.on(work, Event::Timed { reading: full });
+        h.hands_in(work, &[("text", None)]);
+        h.hands_in(work, &[("merged", None)]);
+        latest_first.insert(0, (100 * n) as f64);
+    }
+    let (_, going) = h.add_let_on(new_item("Going", &[], "timed"));
+    let pick: [fn() -> driver::Policy; 6] = [
+        judging_by::<2>,
+        judging_by::<3>,
+        judging_by::<1>,
+        judging_by::<4>,
+        judging_by::<0>,
+        judging_by::<2>,
+    ];
+    for policy in pick {
+        let samples = policy().samples;
+        let now = h.now();
+        let applied = driver::Applied {
+            text: format!("samples = {samples}"),
+            policy: Some(policy()),
+            slots: slots_of(SLOTS),
+            children: None,
+            root_level: None,
+        };
+        h.dm()
+            .apply_settings(now, applied)
+            .expect("the settings are put in force");
+
+        let line = (samples > 0 && samples <= latest_first.len())
+            .then(|| driver::history::line(&latest_first[..samples]))
+            .flatten();
+        assert_eq!(h.d().test_time(going), line, "judged by {samples}");
+        let suites = h.d().suites(going);
+        assert_eq!(suites.samples, samples, "judged by {samples}");
+        assert_eq!(
+            suites.of.iter().map(|suite| suite.checks).collect::<Vec<_>>(),
+            // The latest samples + 1 of the three, and no suite where no number is asked for.
+            (samples > 0)
+                .then(|| latest_first.len().min(samples + 1))
+                .into_iter()
+                .collect::<Vec<_>>(),
+            "judged by {samples}"
+        );
+        let standing = h.d().tested()[0].machines[0].standing.clone();
+        assert_eq!(
+            standing != driver::timed::LatestStanding::TooFew,
+            // The latest check is judged against those before it, of which there are two.
+            samples > 0 && samples <= 2,
+            "judged by {samples}: {standing:?}"
+        );
+    }
 }

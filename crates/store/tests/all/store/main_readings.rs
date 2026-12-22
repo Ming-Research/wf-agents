@@ -44,6 +44,7 @@ fn reading(run: u64, n: u64, steps: Vec<Step>) -> Reading {
         steps,
         run: None,
         picked: None,
+        measured_slice: None,
     }
     .normalised()
 }
@@ -381,6 +382,7 @@ fn a_file_before_the_readings_of_main_were_kept_is_migrated_keeping_each_run_wit
                 ],
                 run: None,
                 picked: None,
+                measured_slice: None,
             }
             .normalised(),
         });
@@ -424,6 +426,7 @@ fn a_file_before_the_readings_of_main_were_kept_is_migrated_keeping_each_run_wit
         shape(&new.path),
         "the migrated file has other tables than a new one"
     );
+    let work = super::opening::before_calls_were_judged(work);
     assert_eq!(
         store.load(WorkNumber(1)),
         Ok(work.clone()),

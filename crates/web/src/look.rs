@@ -716,10 +716,16 @@ impl Said<'_> {
         self.text("exact_wait_unknown", &[("wait", reference), ("why", &why)])
     }
 
-    /// A time, in milliseconds since 1970, as a moment with how long ago it was.
+    /// A time, in milliseconds since 1970, as a moment with how long ago it was, or how long until it where it is
+    /// still to come.
     fn moment(&self, ms: u64) -> String {
-        let ago = ago(self.now.0.saturating_sub(ms));
-        self.text("moment", &[("at", &engine_log::utc(ms)), ("ago", &ago)])
+        let at = engine_log::utc(ms);
+        if ms > self.now.0 {
+            let ahead = ago(ms - self.now.0);
+            return self.text("moment_ahead", &[("at", &at), ("ahead", &ahead)]);
+        }
+        let ago = ago(self.now.0 - ms);
+        self.text("moment", &[("at", &at), ("ago", &ago)])
     }
 
     /// A time as [`Said::moment`] writes it, or not known.

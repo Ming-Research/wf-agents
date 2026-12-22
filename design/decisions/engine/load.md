@@ -3,7 +3,7 @@
 What the engine measures of itself and keeps, and what of its load is worked out of the works' records instead.
 
 ### decision the-engines-own-load-is-sampled-each-minute-and-what-records-hold-is-not
-Each minute the engine keeps a sample of the pages' requests, its processor use and how long its loop was busy; slots held and works under way are worked out of the works' records and slot holds.
+Each minute the engine samples page requests, processor use and its loop's busy time by kind of thing; slots held and works under way are worked out of the works' records.
 - rejected: the owner proposed keeping the slots held and the rounds under way in each sample; the owner rejected it, because it keeps again what the records give, as an instant of one minute where they give the time-weighted figure and the days before the sampling (principle state-from-records).
 
 ### decision a-days-load-counts-works-under-way-not-rounds

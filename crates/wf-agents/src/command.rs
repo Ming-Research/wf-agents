@@ -117,7 +117,8 @@ pub(super) enum Command {
     },
     /// Makes several changes of items at once, for one reason: in the order given, each judged against what those
     /// before it make, all of them or none. Each is ITEM:KIND or ITEM:KIND=VALUE, the kind one of title=TEXT,
-    /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM, tag=TAG, untag=TAG, continue-branch=BRANCH,
+    /// level=LEVEL, depends-on=ITEM, no-longer-depends-on=ITEM, main=ITEM (`ITEM:main=ON` makes ITEM the one ON is
+    /// drawn under, and ITEM must already depend on ON), tag=TAG, untag=TAG, continue-branch=BRANCH,
     /// continue-pull=PULL, no-longer-continues, account=ACCOUNT (every round of the item's work runs under that
     /// account, of whichever agents' program it was added for, with that program's model of the item's level; where
     /// its usage limit stands the work waits for it and takes no other account), no-account, hold-before-merge (the work
@@ -505,7 +506,8 @@ pub(super) enum Command {
     /// characters, saying how many were left out; with --whole, each is given whole. Its history and its item's record
     /// are read from the engine a part at a time.
     /// With a part, that part alone, a hundred at a time: its questions from the first; what happened to its item, its
-    /// runs and its sessions the latest first, back from a time or a place of its history.
+    /// runs and its sessions the latest first, back from a time or a place of its history. Its questions give the first
+    /// line of what each asks; `show <work> questions --name NAME` gives one whole.
     Show {
         work: u64,
         /// The part to give alone.
@@ -521,6 +523,10 @@ pub(super) enum Command {
         /// before it; the latest where none is given. Each answer says the time to give the earlier ones from.
         #[arg(long, requires = "part", conflicts_with_all = ["from", "before"], value_name = "TIME")]
         before_time: Option<u64>,
+        /// With the part `questions`, the one question of this name, whole: every line of what it asks, its options,
+        /// the answer and its reason, and the remark; of one withdrawn, what it last asked.
+        #[arg(long, requires = "part", conflicts_with = "from", value_name = "NAME")]
+        name: Option<String>,
         /// Give each free text of the work whole.
         #[arg(long, conflicts_with = "part")]
         whole: bool,

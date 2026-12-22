@@ -35,8 +35,8 @@ CREATE TABLE items (
 
 -- An item depends on another as it is added, one added before it, of its own project or another. Only those it was added
 -- depending on are here: what it came to depend on or no longer depends on since is in `item_changes`, and what it
--- depends on now is these rows with each such change made in turn.
-CREATE TABLE depends (
+-- depends on now is in `depends`.
+CREATE TABLE depends_when_added (
     item INTEGER NOT NULL REFERENCES items (number),
     on_item INTEGER NOT NULL REFERENCES items (number),
     PRIMARY KEY (item, on_item),
@@ -80,6 +80,27 @@ CREATE TABLE item_changes (
     by TEXT,
     PRIMARY KEY (item, n)
 );
+
+-- The dependencies that hold now, one row for each: `item` depends on `on_item`, of its own project or another. They
+-- are what each item was added depending on with what it came to depend on since, but those it no longer depends on;
+-- those on an item whose work was merged or cancelled are among them.
+CREATE VIEW depends (
+    item, -- The item that depends.
+    on_item -- The item it depends on.
+) AS
+-- What was said of each pair of items, in turn: the rows as each item was added as change 0, then each change that
+-- made or ended a dependency. SQLite takes `holds` from the row that holds the single `max` of the pair.
+WITH said AS (
+    SELECT item, on_item, 0 AS n, 1 AS holds FROM depends_when_added
+    UNION ALL
+    SELECT item, coalesce(json_extract(change, '$.DependsOn'), json_extract(change, '$.NoLongerDependsOn')), n,
+        json_extract(change, '$.DependsOn') IS NOT NULL
+    FROM item_changes
+    WHERE change LIKE '{"DependsOn":%' OR change LIKE '{"NoLongerDependsOn":%'
+), latest AS (
+    SELECT item, on_item, max(n) AS n, holds FROM said GROUP BY item, on_item
+)
+SELECT item, on_item FROM latest WHERE holds;
 
 -- The work done for an item, on a flow: an item is added together with its one work. Its number is given by the
 -- store, counting from one. `flow` is the flow's name; the versions of it the work ran on are in `on_flow`.
@@ -799,7 +820,8 @@ CREATE TABLE released (
     PRIMARY KEY (work, at)
 );
 
--- The content of a version of a block, the version named by the place of the entry that wrote it.
+-- The content of a version of a block, the version named by the place of the entry that wrote it. The bytes it takes are
+-- `sum(octet_length(content))`, one sum for each block asked about: a `GROUP BY` of the blocks fails.
 CREATE TABLE contents (
     work INTEGER NOT NULL REFERENCES works (number),
     block TEXT NOT NULL,
@@ -868,6 +890,26 @@ CREATE TABLE halts (
 -- found as one row (`work::Keyed`).
 CREATE INDEX halts_in_order ON halts (work);
 
+-- Each call of a tool an agent asked for, a row for each halt that is one; the halt itself holds the request, which a
+-- query may not read. The run that asked is in `halted` (join on `work` and `halt`), its cell in `started`.
+CREATE TABLE tool_calls (
+    work INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    tool TEXT, -- The tool asked for, as `query` or `run_tests`; NULL where the name is no tool's name.
+    -- The earliest call of the same tool and request among those compared: this return's, and those of the cell's latest
+    -- runs in a row that each dealt with nothing and asked for calls (a run that dealt with something, or asked for no
+    -- call, ends the row). The call itself (`halt`) where none of them asked it, else the earlier call it repeats. Of
+    -- the calls made before this was kept, only those then recorded as new requests have a value, their own `halt`; the
+    -- others are NULL, not judged, which says neither that they were new nor that they repeated.
+    first_asked INTEGER,
+    PRIMARY KEY (work, halt),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- The rows of a work in the order the store kept them, the order of their row numbers, so that the one kept last is
+-- found as one row (`work::Keyed`).
+CREATE INDEX tool_calls_in_order ON tool_calls (work);
+
 -- The result of a halt. A call of a tool whose file says its results are not kept (`kept = false`), as a query of these
 -- records, has none here: `done` keeps that it was answered and when, and the round given its result holds it in its
 -- message. A result kept before such calls kept none is here as it was.
@@ -889,6 +931,22 @@ CREATE TABLE made_again (
     work INTEGER NOT NULL,
     at INTEGER NOT NULL,
     halt INTEGER NOT NULL,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
+);
+
+-- What came of each answer to a `query` call that was taken, the first of a call or one of the call made again, at the
+-- place of the entry that took it (its `done` or `made_again`). No row: not kept, as of a call of another tool, one
+-- withdrawn, and an answer taken before these were kept.
+CREATE TABLE query_outcomes (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    halt INTEGER NOT NULL,
+    failed INTEGER NOT NULL CHECK (failed IN (0, 1)), -- 1 where the answer is an error in place of rows.
+    -- The tables and views the query named, each with the columns it named of it, as JSON `{"table": ["column", ...]}`
+    -- (read with `json_each`): what the statement names, not the rows it touched, a view by its own name and not by what
+    -- it reads inside. Of a failed query, what was seen before it failed, which may be part or nothing.
+    reads TEXT NOT NULL,
     PRIMARY KEY (work, at),
     FOREIGN KEY (work, halt) REFERENCES halted (work, halt)
 );
@@ -1100,6 +1158,7 @@ CREATE TABLE fork_began (
     run INTEGER NOT NULL,
     round INTEGER NOT NULL,
     n INTEGER NOT NULL,
+    reading TEXT, -- Hidden from agents. The isolated call and source before its program starts.
     PRIMARY KEY (work, at)
 );
 
@@ -1116,6 +1175,9 @@ CREATE TABLE forked (
     cache_written_tokens INTEGER,
     cached_tokens INTEGER NOT NULL,
     output_tokens INTEGER NOT NULL,
+    -- The isolated reading trial, as JSON: source, caller, approved paths, ranges and delivery status by start.
+    -- Ordinary forks name none. This summary contains no file text or raw answers.
+    reading TEXT,
     PRIMARY KEY (work, at)
 );
 
@@ -1277,6 +1339,50 @@ CREATE TABLE timed_tests (
     FOREIGN KEY (work, at) REFERENCES timed (work, at)
 );
 CREATE INDEX timed_tests_by_test ON timed_tests (test, work, at);
+
+-- Each list of column names a measurement's file has had besides `side`, `round`, `piece` and `took`, kept once for every
+-- slice that has it: `names` is a JSON array, in the file's order.
+CREATE TABLE measurement_columns (
+    list INTEGER PRIMARY KEY,
+    names TEXT NOT NULL UNIQUE
+);
+
+-- Each slice of a measurement whose rows the engine took to judge it (its run finished with every job passed and its file
+-- was read), with the run of `timed` it is (`work` and `at`, which say the call, the measurement, the slice, the commit and
+-- the run). `columns` is the list of its file's columns (`measurement_columns`). The slice 0 of a measurement says what it
+-- is judged by, the others NULL: the `reference` and `twin` sides, the time its slices may take together (`too_long_ms`)
+-- and `metrics`, a JSON object of each metric's `unit` and the `resolution` in force, null where it only reports. A slice
+-- has the rule of the slice 0 of the same work, asking, measure and again.
+CREATE TABLE measurement_slices (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    columns INTEGER NOT NULL REFERENCES measurement_columns (list),
+    reference TEXT,
+    twin TEXT,
+    too_long_ms INTEGER,
+    metrics TEXT,
+    PRIMARY KEY (work, at),
+    FOREIGN KEY (work, at) REFERENCES timed (work, at)
+);
+
+-- Each row of the file of a slice of `measurement_slices`, in its order (`line`, from 0): one side's run of one piece in
+-- one round, how many seconds it took by the clock (`took`), and `cells`, the values of the slice's columns as a JSON
+-- array. The value of the column `wall` of each row of a work's runs is
+-- `json_extract(r.cells, '$[' || c.key || ']')` in `timed t JOIN measurement_slices s USING (work, at) JOIN
+-- measurement_columns n ON n.list = s.columns JOIN measurement_rows r USING (work, at), json_each(n.names) c WHERE
+-- t.work = ? AND c.value = 'wall'`.
+CREATE TABLE measurement_rows (
+    work INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    line INTEGER NOT NULL,
+    side TEXT NOT NULL,
+    round INTEGER NOT NULL,
+    piece TEXT NOT NULL,
+    took REAL NOT NULL,
+    cells TEXT NOT NULL,
+    PRIMARY KEY (work, at, line),
+    FOREIGN KEY (work, at) REFERENCES measurement_slices (work, at)
+);
 
 -- Each step of a run kept in `timed` that its commands reported the seconds of: the run (`reading`), the command (`rust`,
 -- `page`, `lint` or, for a nightly run, `whole-rebuild`), the step, the unit the step worked on (empty for a step that
@@ -1957,6 +2063,29 @@ CREATE TABLE request_samples (
     total_ms INTEGER NOT NULL,
     max_ms INTEGER NOT NULL,
     PRIMARY KEY (time, route)
+);
+
+-- A kind of thing the engine's loop takes, once for each: what happened to a work, by the name of the event, with the
+-- tool a result is of (`Done run_tests`) or the kind of run a record of the CI is of (`Timed Fast`); a read of the
+-- works, by the name the compiler gave the function that read; and anything else by its own name.
+CREATE TABLE loop_kinds (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL UNIQUE
+);
+
+-- What the engine's loop spent on one kind of thing in the stretch of the sample at `time`: `things` is how many it
+-- took, `total_ms` how long they took in all and `max_ms` the longest of them. The row of a sample with the largest
+-- `max_ms` is of the thing that took the loop longest in the stretch (`load_samples.loop_longest_ms`), and `total_ms`
+-- over the sample's rows adds to `loop_busy_ms`, short of it by under a millisecond a row, as each is cut to whole
+-- milliseconds. Which work a thing was of is found by the sample's time in `moments`. A kind the loop took nothing of
+-- has no row. A sample kept before this table has none either: what its time went to is not recorded, and is not zero.
+CREATE TABLE loop_samples (
+    time INTEGER NOT NULL REFERENCES load_samples (time),
+    kind INTEGER NOT NULL REFERENCES loop_kinds (id),
+    things INTEGER NOT NULL CHECK (things > 0),
+    total_ms INTEGER NOT NULL,
+    max_ms INTEGER NOT NULL CHECK (max_ms <= total_ms),
+    PRIMARY KEY (time, kind)
 );
 
 -- The startup checks that protect machines from measurements dispatched before the engine stopped, and their clearance.

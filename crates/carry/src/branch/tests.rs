@@ -80,13 +80,14 @@ fn reading() -> Reading {
     Reading {
         tree: "design/".to_string(),
         main: "refs/heads/main".to_string(),
+        paths: Default::default(),
     }
 }
 
 /// A started work.
 async fn started() -> (Repo, Place) {
     let repo = Repo::new("true");
-    let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+    let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
         .await
         .unwrap();
     (repo, started.place)
@@ -557,7 +558,7 @@ async fn while_a_cell_that_may_change_the_work_waits_for_its_calls_no_read_takes
     let waiting = asked_for_a_call(false);
     let mut looking = Looking::of(&reading_the_branch(), &waiting, reading(), None);
     assert!(looking.awaiting && looking.held);
-    assert_eq!(looking.read_of(&place, looking.held).await.unwrap(), Vec::new());
+    assert_eq!(looking.read_of(&place, looking.held, true).await.unwrap(), Vec::new());
     // A round of a line that may change the work, on the work of another cell, hands in nothing; and neither does the
     // waiting cell's own round, entered for the owner's words.
     let for_words = entered(waiting, 3, "read", &[]);
@@ -580,7 +581,7 @@ async fn while_a_cell_that_may_change_the_work_waits_for_its_calls_no_read_takes
     );
     assert!(!run.awaiting, "the run entered for the results is not held back");
     assert!(run.held, "but a read that writes from outside still reads nothing");
-    assert_eq!(run.read_of(&place, run.held).await.unwrap(), Vec::new());
+    assert_eq!(run.read_of(&place, run.held, true).await.unwrap(), Vec::new());
     let handed = run.handed_in(&place).await.unwrap();
     let handed: Vec<_> = handed
         .into_iter()
@@ -598,11 +599,14 @@ async fn a_tree_change_committed_before_the_call_is_not_told_as_the_outsides_mea
     let (_repo, place) = started().await;
     write(&place.dir, "design/a.md", "One.\n");
     let mut meanwhile = Looking::of(&reading_the_branch(), &asked_for_a_call(false), reading(), None);
-    assert_eq!(meanwhile.read_of(&place, meanwhile.held).await.unwrap(), Vec::new());
+    assert_eq!(
+        meanwhile.read_of(&place, meanwhile.held, true).await.unwrap(),
+        Vec::new()
+    );
     let mut ending = Looking::of(&reading_the_branch(), &asked_for_a_call(true), reading(), None);
     assert!(!ending.awaiting && !ending.held);
     assert_eq!(
-        blocks(&ending.read_of(&place, ending.held).await.unwrap()),
+        blocks(&ending.read_of(&place, ending.held, true).await.unwrap()),
         ["head", "tree"]
     );
 }
@@ -807,4 +811,86 @@ async fn a_merge_of_main_that_resolved_a_conflict_is_seen_as_the_works_own_commi
     let seen = looking.seen(&place, &head).await.unwrap();
     assert_eq!(seen.len(), 1, "the resolved merge is new");
     assert_eq!(seen[0].content, merged);
+}
+
+/// The reason listed after three returns came in this order: run 1's first round, run 2's round while run 1 was at rest
+/// with its return sent back, and run 1's second round. Each gave a reason for the same change of `file`; `back` makes
+/// the return that keeps a reason with that change. Gives the text of the list `block`.
+async fn listed_after_interleaved_returns(
+    file: &str,
+    block: &str,
+    back: impl Fn(&str, String) -> work::Back,
+) -> String {
+    let repo = Repo::new("true");
+    std::fs::create_dir_all(repo.project.repo.join("data")).expect("the directory is made");
+    commit(&repo.project.repo, file, "one\n");
+    let place = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
+        .await
+        .unwrap()
+        .place;
+    let head = commit(&place.dir, file, "two\n");
+    let base = run(&repo.project.repo, &["rev-parse", "main"]);
+    let change = crate::file_changes::change(&place, &base, &head, &[file.to_string()])
+        .await
+        .unwrap();
+    let told = serde_json::to_string(&change.files[0].told).unwrap();
+    let mut work = Work::default();
+    for (key, why) in [(RunId(1), "First."), (RunId(2), "Second."), (RunId(1), "Third.")] {
+        crate::reasons::tests::came_back(&mut work, key, back(why, told.clone()));
+    }
+    let mut lists = crate::reasons::Lists::of(&crate::reasons::tests::flow(), &work, crate::reasons::tests::paths());
+    let new = lists.read(&place, "refs/heads/main", &head, true).await.unwrap();
+    let text = new.into_iter().find(|(b, _)| *b == BlockId::from(block));
+    text.expect("the list is written").1
+}
+
+/// A return that keeps these reasons and nothing else.
+fn kept(
+    expected: BTreeMap<String, work::Explained>,
+    protected_reasons: BTreeMap<String, work::Reasoned>,
+) -> work::Back {
+    work::Back::Returned {
+        dealt_with: Vec::new(),
+        handed: Vec::new(),
+        asks: Vec::new(),
+        found: Vec::new(),
+        said: Default::default(),
+        engine: Vec::new(),
+        waits_for: None,
+        read: Vec::new(),
+        seen: Vec::new(),
+        protected: Default::default(),
+        expected,
+        protected_reasons: Box::new(protected_reasons),
+    }
+}
+
+// Reference: the item's aim that a corrected reason reaches the review. The correction is the reason given last, also
+// where the run that gives it is older than the run that gave the reason before it. Fails where the latest reason is
+// taken by the runs' numbers, so that the next read of the branch puts the older reason back in the list.
+#[tokio::test]
+async fn the_reason_of_an_expected_value_given_last_is_listed_where_runs_returned_in_turns() {
+    let text = listed_after_interleaved_returns("data/a.txt", "expected_files", |why, told| {
+        let explained = work::Explained {
+            why: why.to_string(),
+            told,
+        };
+        kept([("data/a.txt".to_string(), explained)].into(), BTreeMap::new())
+    })
+    .await;
+    assert_eq!(text, "`data/a.txt` (+1 −1 words): Third.");
+}
+
+// The same of a protected file's reason.
+#[tokio::test]
+async fn the_reason_of_a_protected_file_given_last_is_listed_where_runs_returned_in_turns() {
+    let text = listed_after_interleaved_returns("AGENTS.md", "protected_reasons", |why, told| {
+        let reasoned = work::Reasoned {
+            why: Some(why.to_string()),
+            told,
+        };
+        kept(BTreeMap::new(), [("AGENTS.md".to_string(), reasoned)].into())
+    })
+    .await;
+    assert_eq!(text, "`AGENTS.md` (+1 −1 words): Third.");
 }

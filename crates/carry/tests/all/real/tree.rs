@@ -5,9 +5,11 @@
 
 use decide::run::Unmet;
 use decide::{RunId, Writer};
+use service::Act;
 use store::WorkNumber;
 use work::Given;
 
+use crate::real::uncommitted::plan_while_waiting;
 use crate::real::{FORMED_FILE, Fake, GREETING_ENTRY, GREETING_FILE, NO_SUCH_ENTRY, On, Real, ended, git_in};
 
 /// Each version of the tree block of the work, as its content, the commit and the id of the tree, with whether a run
@@ -89,22 +91,39 @@ async fn a_change_that_leaves_the_design_tree_out_of_its_forms_is_sent_back_unti
     assert_eq!(told.count(), 1, "the build is told once what is wrong with the tree");
 }
 
-// A return that asks for a call asks for nothing else, and the run entered for the results goes on in the same
-// worktree: the tree the build committed as it asked is held to its forms in the return that hands in, which is the
-// run's second, and not before. Well under a second alone, on the fake agent; it catches a look at the tree made on a
-// return that asks for calls, which sends the run that asked back and asks of it what it cannot do yet.
+// The run entered for the results goes on in the same worktree, and another cell may run in it while the call is out:
+// the tree the build committed as it asked is held to its forms in that return, before the call runs, and the plan that
+// replies meanwhile is not held for it. About a second alone, on the fake agent; it catches a look at the tree left out
+// of a return that asks for calls.
 #[tokio::test]
-async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_held_to_them_only_in_the_return_that_hands_in()
-{
+async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_sent_back_before_its_call_runs() {
     let fake = Fake {
         ill_formed_tree: true,
         build_then_asks: true,
         ..Fake::default()
     };
-    let mut real = Real::trial(fake);
+    let mut real = Real::open(On::PlanWords, fake, None, "true");
     let work = real.add().await;
     real.let_on(work);
-    real.until(|real| ended(&real.decision(work))).await;
+    real.until(|real| !real.work(work).records.halted.is_empty()).await;
+    assert_eq!(
+        real.work(work).records.halted.len(),
+        1,
+        "one call ran, after the send-back"
+    );
+    let say = Act::Say {
+        to: engine::spoken::To::Cell("plan".into()),
+        words: "Does the plan still hold?".to_string(),
+    };
+    let (reply, result) = plan_while_waiting(&mut real, work, say).await;
+    assert_eq!(
+        real.work(work).given.get(&(reply, 2)),
+        None,
+        "the reply was taken at once"
+    );
+    real.take(result);
+    real.until(|real| ended(&real.decision(work)) || real.failures > 0 || real.holds > 0)
+        .await;
     let kept = real.work(work);
     let runs: Vec<RunId> = (kept.records.started.iter())
         .filter(|started| started.cell.as_str() == "build")
@@ -113,17 +132,21 @@ async fn a_build_that_asks_for_a_call_with_the_tree_out_of_its_forms_is_held_to_
     let [asked, results] = runs[..] else {
         panic!("the build ran twice: {runs:?}");
     };
-    assert_eq!(kept.given.get(&(asked, 2)), None, "the return that asked was not held");
     let line = format!(
         "{FORMED_FILE}:6: decision formed-wrong: a decision has a `rejected` or a `replaced` line, or more, under its \
          first line"
     );
     let unformed = Unmet::TreeForm { lines: vec![line] };
-    assert_eq!(kept.given.get(&(results, 2)), Some(&Given::SentBack(vec![unformed])));
+    assert_eq!(kept.given.get(&(asked, 2)), Some(&Given::SentBack(vec![unformed])));
     assert_eq!(
-        kept.given.get(&(results, 3)),
+        kept.given.get(&(asked, 3)),
         None,
         "the round that put the tree right left it in its forms"
+    );
+    assert_eq!(
+        kept.given.get(&(results, 2)),
+        None,
+        "the return that handed in was not held"
     );
 }
 

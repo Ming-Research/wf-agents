@@ -288,8 +288,9 @@ jobs:
         run: npm run build
       # What became of the job, in a file named by it, so that the engine tells what each job reported: a step of the
       # job's own that failed is said in it as a testsuite of the job's name with an error naming the step, as a unit
-      # not built is; a job red with no failed test of its own is then not run again by the check before a merge. The
-      # job runs no tests, so it writes results only where a step failed.
+      # not built is; the check before a merge still runs such a job again once, as it does any red with no failed test,
+      # unless the results mark the failure as `type="recurs"`. The job runs no tests, so it writes results only where a
+      # step failed.
       - name: Name the results
         if: ${{ !cancelled() }}
         env:
@@ -511,7 +512,8 @@ jobs:
       # What became of each test of the job, in a file named by the job, so that the engine tells what each job
       # reported: a step of the job's own that failed, or its tests' where they wrote nothing, is said in it as a
       # testsuite of the job's name with an error naming the step, as a unit not built is, whatever became of the steps
-      # before; a job red with no failed test of its own is then not run again by the check before a merge.
+      # before; the check before a merge still runs a job red with no failed test of its own again once, unless the
+      # results mark the failure as `type="recurs"`.
       #
       # They are the results of this run and of no earlier one. The file is in the runner's temporary directory, which
       # the runner empties as a job begins, while `target/` stays between runs; nextest's own `junit.xml`, the one

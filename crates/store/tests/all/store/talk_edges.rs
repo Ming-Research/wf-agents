@@ -330,7 +330,8 @@ fn a_file_before_the_merges_outside_or_the_places_of_messages_is_migrated_with_e
             super::opening::shape(&new.path),
             "the migrated file made before {minute} has other tables than a new one"
         );
-        assert_eq!(store.load(WorkNumber(1)), Ok(first.work.clone()), "before {minute}");
+        let read = super::opening::before_calls_were_judged(first.work.clone());
+        assert_eq!(store.load(WorkNumber(1)), Ok(read), "before {minute}");
         let pause = second.work.records.pauses.last().expect("the pause").at;
         let mut placed = second.work.clone();
         placed.talked[0].at = Seq(pause.0 + 1);

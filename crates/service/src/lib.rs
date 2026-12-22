@@ -56,6 +56,7 @@ extern crate test_support;
 
 pub mod act_tool;
 mod carriers;
+pub mod checkpointing;
 mod clock;
 mod conversation;
 mod fork_tool;
@@ -87,11 +88,11 @@ pub use act_tool::Acting;
 pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
     FileChanged, Fork, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation,
-    ForkProblem, ForkProgress, ForkResultFile, ForkTeller, Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens,
-    LOOK, Login, Mark, MeasurementStatus, MeasurementWatch, Network, OfWork, OpenPull, Outside, Ping, PingReply, Pull,
-    PullClosed, PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead,
-    RecoveryReply, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token,
-    Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
+    ForkProblem, ForkProgress, ForkRecovery, ForkResultFile, ForkTeller, ForkTreeTrial, Forked, Heard, HostBranch,
+    HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasurementStatus, MeasurementWatch, Network, OfWork, OpenPull,
+    Outside, Ping, PingReply, Pull, PullClosed, PullClosedSaid, PullMerged, PullMergedSaid, PullUnasked, PullsSaid,
+    RecoveryCall, RecoveryRead, RecoveryReply, Release, ReleaseReply, Returned, Round, RoundReply, Rounds, Saying,
+    Seen, Teller, Telling, Token, Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::{
@@ -152,7 +153,7 @@ pub struct Service {
     /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner, or a batch
     /// of the tool `act`, lets the work on, so that a round that ended is not left under way for ever. Lost in a stop,
     /// when the driver gives what is to be done again.
-    held_events: BTreeMap<WorkNumber, Vec<Event>>,
+    held_events: BTreeMap<WorkNumber, Vec<HeldEvent>>,
     /// Whether the loop added or changed an observation while taking what it takes now, which whoever listens is told.
     observed: bool,
     /// Whether a batch of the tool `act` changed the items while the loop took what it takes now, which whoever listens
@@ -186,26 +187,258 @@ struct MeasurementProgress {
 
 /// Where a call of the tool `fork` stands.
 enum Forking {
-    /// The fork is under way; set, the way tells it to stop, and the call is answered as withdrawn.
-    Running(watch::Sender<bool>),
+    /// The fork is under way. Withdrawal tells it to stop, and the loop answers an isolated call immediately.
+    Running { cut: watch::Sender<bool>, isolated: bool },
+    /// The isolated task returned, and the loop has yet to keep its result.
+    TrialResultPending { cut: bool },
     /// The call was answered.
     Replied,
 }
 
-/// How long the loop took what came to it, in nanoseconds, since the last sample was kept.
-#[derive(Clone, Copy, Debug, Default)]
+enum HeldEvent {
+    Happened(Event),
+    TrialEnd {
+        event: Event,
+        kept: oneshot::Sender<bool>,
+    },
+    TrialResult {
+        call: HaltId,
+        target: WorkNumber,
+        result: String,
+    },
+}
+
+enum TrialNext {
+    Answered,
+    Withdrawn,
+    Refused(ForkFailed),
+    Reuse(work::Took, Box<work::fork_tree::Reading>),
+    Start(Box<Fork>),
+}
+
+enum TrialCall {
+    Answered,
+    Withdrawn,
+    Wanted,
+}
+
+fn trial_call(driver: &Driver, caller: WorkNumber, call: HaltId) -> TrialCall {
+    let Some(kept) = driver.work(caller) else {
+        return TrialCall::Answered;
+    };
+    let records = &kept.work.records;
+    let Some(halted) = records.halted_of(call) else {
+        return TrialCall::Answered;
+    };
+    if records.done_at(call).is_some() {
+        return TrialCall::Answered;
+    }
+    if records.run_abandoned(halted.run) || matches!(kept.decision(), decide::Decision::Ended(_)) {
+        return TrialCall::Withdrawn;
+    }
+    TrialCall::Wanted
+}
+
+/// How long the loop took what came to it, in all and by kind of thing, in nanoseconds, since the last sample was kept.
+#[derive(Debug, Default)]
 struct Busy {
     /// How long it took in all.
     all: u64,
     /// How long it took the one thing that took it longest.
     longest: u64,
+    /// What it took each kind of thing, with the kind's two words, the second empty where the first says it all. The
+    /// words are what the code fixes, and none a work, an item or a person said. A kind stays once named, so that a
+    /// thing of it allocates no text again.
+    kinds: Vec<(&'static str, String, Spent)>,
+}
+
+/// What the loop took the things of one kind, in nanoseconds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Spent {
+    things: u64,
+    all: u64,
+    longest: u64,
 }
 
 impl Busy {
-    /// One thing that took this long.
-    fn add(&mut self, nanos: u64) {
+    /// The place of the kind of these words, for [`Busy::add`].
+    fn kind(&mut self, first: &'static str, second: &str) -> usize {
+        match (self.kinds.iter()).position(|(one, other, _)| *one == first && other == second) {
+            Some(place) => place,
+            None => {
+                self.kinds.push((first, second.to_string(), Spent::default()));
+                self.kinds.len() - 1
+            }
+        }
+    }
+
+    /// One thing of the kind at this place that took this long.
+    fn add(&mut self, kind: usize, nanos: u64) {
         self.all = self.all.saturating_add(nanos);
         self.longest = self.longest.max(nanos);
+        let spent = &mut self.kinds[kind].2;
+        spent.things += 1;
+        spent.all = spent.all.saturating_add(nanos);
+        spent.longest = spent.longest.max(nanos);
+    }
+
+    /// The loop's busy and longest milliseconds and what the sample keeps of each kind it took a thing of, the counting
+    /// begun again.
+    fn take(&mut self) -> (u64, u64, Vec<store::KindSample>) {
+        let kinds = (self.kinds.iter_mut())
+            .filter(|(_, _, spent)| spent.things > 0)
+            .map(|(first, second, spent)| {
+                let spent = std::mem::take(spent);
+                store::KindSample {
+                    kind: match second.is_empty() {
+                        true => (*first).to_string(),
+                        false => format!("{first} {second}"),
+                    },
+                    things: spent.things,
+                    total_ms: spent.all / 1_000_000,
+                    max_ms: spent.longest / 1_000_000,
+                }
+            })
+            .collect();
+        let all = std::mem::take(&mut self.all);
+        let longest = std::mem::take(&mut self.longest);
+        (all / 1_000_000, longest / 1_000_000, kinds)
+    }
+}
+
+/// The words of the kind of this thing, by which the loop's time is summed: of what happened to a work, the name of the
+/// event, with the tool a result is of or the kind of run a record of the CI is of; of a read, the name the compiler gives
+/// what reads; of anything else, its own name. The names are written out here, since they are kept and asked for by.
+fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a str) {
+    match message {
+        Message::Happened { work, event } | Message::HappenedAndKept { work, event, .. } => {
+            let second = match event {
+                Event::Done { halt, .. } | Event::Brought { halt, .. } | Event::Queried { halt, .. } => {
+                    match driver.work(*work).and_then(|kept| kept.work.halts.get(halt)) {
+                        Some(Halt::Asked(Ask::Tool { name, .. })) => name,
+                        Some(Halt::Asked(Ask::Person { .. })) => "person",
+                        Some(Halt::AtLimit(_)) => "limit",
+                        Some(Halt::Wait { .. }) => "wait",
+                        None => "unknown",
+                    }
+                }
+                Event::Timed { reading } => source_name(reading.source),
+                _ => "",
+            };
+            (event_name(event), second)
+        }
+        Message::Read(reader) => (reader.of, ""),
+        Message::ForkBegins { .. } => ("ForkBegins", ""),
+        Message::TrialResult { .. } => ("TrialResult", ""),
+        Message::Act { .. } => ("Act", ""),
+        Message::Sampled { .. } => ("Sampled", ""),
+        Message::Nightly { .. } => ("Nightly", ""),
+        Message::MainReadings { .. } => ("MainReadings", ""),
+        Message::NightlyList { .. } => ("NightlyList", ""),
+        Message::MainLine { .. } => ("MainLine", ""),
+        Message::NightlyDeclared { .. } => ("NightlyDeclared", ""),
+        Message::DeclarationRead { .. } => ("DeclarationRead", ""),
+        Message::Scope { .. } => ("Scope", ""),
+        Message::Ending { .. } => ("Ending", ""),
+        Message::Stop { .. } => ("Stop", ""),
+        Message::KeepWarm { .. } => ("KeepWarm", ""),
+        Message::SetMovingOn { .. } => ("SetMovingOn", ""),
+        Message::SetArchitectAnswers { .. } => ("SetArchitectAnswers", ""),
+        Message::Settings { .. } => ("Settings", ""),
+        Message::Account { .. } => ("Account", ""),
+        Message::Add { .. } => ("Add", ""),
+        Message::Change { .. } => ("Change", ""),
+        Message::OrderLayer { .. } => ("OrderLayer", ""),
+        Message::Tell { .. } => ("Tell", ""),
+        Message::Outside { .. } => ("Outside", ""),
+        Message::MainUnreadable { .. } => ("MainUnreadable", ""),
+        Message::Due { .. } => ("Due", ""),
+        Message::HostRead { .. } => ("HostRead", ""),
+        Message::PullsClosed { .. } => ("PullsClosed", ""),
+        Message::Tick { .. } => ("Tick", ""),
+        Message::UsageExpired { .. } => ("UsageExpired", ""),
+        Message::Usage { .. } => ("Usage", ""),
+        Message::UsageObserved { .. } => ("UsageObserved", ""),
+        Message::UsageDue { .. } => ("UsageDue", ""),
+        Message::UsageRead { .. } => ("UsageRead", ""),
+        Message::Look { .. } => ("Look", ""),
+        Message::Looked { .. } => ("Looked", ""),
+        Message::Answered { .. } => ("Answered", ""),
+        Message::Along { .. } => ("Along", ""),
+        Message::Machine { .. } => ("Machine", ""),
+        Message::MeasurementsRecovered { .. } => ("MeasurementsRecovered", ""),
+        Message::MeasurementRecoveryFailed { .. } => ("MeasurementRecoveryFailed", ""),
+    }
+}
+
+/// The name of the kind of this event.
+fn event_name(event: &Event) -> &'static str {
+    match event {
+        Event::Look => "Look",
+        Event::Wrote { .. } => "Wrote",
+        Event::WroteForRound { .. } => "WroteForRound",
+        Event::LetGo { .. } => "LetGo",
+        Event::ReleaseExchange { .. } => "ReleaseExchange",
+        Event::Paused { .. } => "Paused",
+        Event::SlotHeld { .. } => "SlotHeld",
+        Event::Followed { .. } => "Followed",
+        Event::Unfollowed { .. } => "Unfollowed",
+        Event::Cleared { .. } => "Cleared",
+        Event::Marked { .. } => "Marked",
+        Event::Talked { .. } => "Talked",
+        Event::AskedInTalk { .. } => "AskedInTalk",
+        Event::AnsweredInTalk { .. } => "AnsweredInTalk",
+        Event::Resumed => "Resumed",
+        Event::Cancelled { .. } => "Cancelled",
+        Event::MergedOutside { .. } => "MergedOutside",
+        Event::Reopened { .. } => "Reopened",
+        Event::Returned { .. } => "Returned",
+        Event::Failed { .. } => "Failed",
+        Event::Done { .. } => "Done",
+        Event::Verified { .. } => "Verified",
+        Event::Brought { .. } => "Brought",
+        Event::Queried { .. } => "Queried",
+        Event::Held { .. } => "Held",
+        Event::Said { .. } => "Said",
+        Event::SaidToRound { .. } => "SaidToRound",
+        Event::Answer { .. } => "Answer",
+        Event::Remarked { .. } => "Remarked",
+        Event::Anew { .. } => "Anew",
+        Event::Ran { .. } => "Ran",
+        Event::Filled { .. } => "Filled",
+        Event::Measured { .. } => "Measured",
+        Event::LeftBehind { .. } => "LeftBehind",
+        Event::SaidSession { .. } => "SaidSession",
+        Event::BeganOn { .. } => "BeganOn",
+        Event::Pinged { .. } => "Pinged",
+        Event::ForkBegan { .. } => "ForkBegan",
+        Event::Forked { .. } => "Forked",
+        Event::ForkRead { .. } => "ForkRead",
+        Event::Pulled { .. } => "Pulled",
+        Event::Merged { .. } => "Merged",
+        Event::LotChecked { .. } => "LotChecked",
+        Event::MergeSent { .. } => "MergeSent",
+        Event::WorkflowCancel { .. } => "WorkflowCancel",
+        Event::MergeSettled { .. } => "MergeSettled",
+        Event::MergesNotLanded { .. } => "MergesNotLanded",
+        Event::Timed { .. } => "Timed",
+        Event::ShortOfTime { .. } => "ShortOfTime",
+        Event::Released => "Released",
+        Event::NotReleased { .. } => "NotReleased",
+    }
+}
+
+/// The name of the kind of run of the CI.
+fn source_name(source: work::Source) -> &'static str {
+    match source {
+        work::Source::Fast => "Fast",
+        work::Source::First => "First",
+        work::Source::Full => "Full",
+        work::Source::Command => "Command",
+        work::Source::Nightly => "Nightly",
+        work::Source::Measure => "Measure",
+        work::Source::Search => "Search",
+        work::Source::MainFull => "MainFull",
     }
 }
 
@@ -220,8 +453,15 @@ fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
     }
 }
 
+/// What a read runs, given the works and the time of the loop's clock.
+type Run = dyn FnOnce(&Driver, Time) + Send;
+
 /// A read of the works as the driver holds them, at the time the loop's clock gives.
-pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
+pub struct Reader {
+    /// The name the compiler gives the function that reads, by which the loop counts what reads take it.
+    of: &'static str,
+    run: Box<Run>,
+}
 
 /// What the owner does to an account: adds it, with what its credential is and the agents' program it is added for,
 /// removes it, takes it as the one the agents run under, or marks it open to moves (the engine may take it at a usage
@@ -281,7 +521,15 @@ pub enum Message {
         run: RunId,
         round: usize,
         n: usize,
+        reading: Option<Box<work::fork_tree::Reading>>,
         reply: oneshot::Sender<Result<driver::prices::ForkPrices, ForkFailed>>,
+    },
+    /// The isolated trial's result, whose caller and project are checked as the result is kept.
+    TrialResult {
+        work: WorkNumber,
+        call: HaltId,
+        target: WorkNumber,
+        result: String,
     },
     /// The owner, a session or the architect of a project acts on a work.
     Act {
@@ -657,7 +905,7 @@ pub enum Fault {
     /// the engine pauses that work alone.
     Answer { work: WorkNumber, failed: Failed },
     /// The driver returned from a recovery step with no new charge for the fork.
-    RecoveredForkNotKept {
+    ForkEndNotKept {
         work: WorkNumber,
         run: RunId,
         round: usize,
@@ -1086,17 +1334,18 @@ impl Service {
                 round,
                 n,
                 next_file: fork.next_file,
+                reading: fork.start.reading,
             };
-            let took = self.carriers.agents.fork_left(left).await;
+            let ForkRecovery { took, reading } = self.carriers.agents.recover_fork(left).await;
             let now = self.now()?;
-            let not_kept = || Fault::RecoveredForkNotKept {
+            let not_kept = || Fault::ForkEndNotKept {
                 work: number,
                 run,
                 round,
                 n,
             };
             let first_new = self.driver.work(number).ok_or_else(not_kept)?.work.forked.len();
-            let event = Event::Forked { run, round, took };
+            let event = fork_end(run, round, took, reading.clone());
             let given = match self.driver.happened(now, number, event.clone()) {
                 given @ (Ok(_) | Err(Failed::Refused { .. })) => given,
                 Err(failed) => return Err(answer(number, failed)),
@@ -1107,7 +1356,9 @@ impl Service {
                 .driver
                 .work(number)
                 .and_then(|kept| kept.work.forked.get(first_new));
-            if !saved.is_some_and(|fork| (fork.run, fork.round, fork.took) == (run, round, took)) {
+            if !saved.is_some_and(|fork| {
+                (fork.run, fork.round, fork.took, fork.reading.as_deref()) == (run, round, took, reading.as_ref())
+            }) {
                 return Err(match given {
                     Ok(_) => not_kept(),
                     Err(failed) => answer(number, failed),
@@ -1121,9 +1372,12 @@ impl Service {
 
     /// Takes one thing as [`Service::take_it`] does, and counts how long it took.
     pub fn take(&mut self, message: Message) -> Result<(), Fault> {
+        // Named before it is handled, as handling it can end the wait that says which tool a result is of.
+        let (first, second) = thing_of(&self.driver, &message);
+        let kind = self.busy.kind(first, second);
         let began = self.stopwatch.nanos();
         let taken = self.take_it(message);
-        self.busy.add(self.stopwatch.nanos().saturating_sub(began));
+        self.busy.add(kind, self.stopwatch.nanos().saturating_sub(began));
         taken
     }
 
@@ -1144,9 +1398,9 @@ impl Service {
         // Whether the engine's own state changed, which no record of a work holds.
         let mut engine = false;
         match message {
-            Message::Read(read) => {
+            Message::Read(reader) => {
                 let now = self.now()?;
-                read(&self.driver, now);
+                (reader.run)(&self.driver, now);
                 return Ok(());
             }
             Message::Happened { work, event } => {
@@ -1197,12 +1451,25 @@ impl Service {
             }
             Message::HappenedAndKept { work, event, kept } => {
                 let now = self.now()?;
-                // The work keeps what it was told where the list of its kind grew ([`kept_count`]): a work that
-                // refused it or a store that did not take it leaves it as it was.
-                let count = kept_count(&event);
-                let (said, todos) = self.give_event_asked_if_kept(now, work, event, count)?;
-                // default: the carrier that asked has gone where its channel is closed, and the work has its record.
-                let _ = kept.send(said);
+                let todos = if matches!(event, Event::ForkRead { .. }) {
+                    self.give_trial_end(now, work, event, kept)?
+                } else {
+                    let count = kept_count(&event);
+                    let (said, todos) = self.give_event_asked_if_kept(now, work, event, count)?;
+                    // default: The asker has gone where its channel is closed.
+                    let _ = kept.send(said);
+                    todos
+                };
+                self.hand(now, todos)?;
+            }
+            Message::TrialResult {
+                work,
+                call,
+                target,
+                result,
+            } => {
+                let now = self.now()?;
+                let todos = self.give_trial_result(now, work, call, target, result)?;
                 self.hand(now, todos)?;
             }
             Message::ForkBegins {
@@ -1210,6 +1477,7 @@ impl Service {
                 run,
                 round,
                 n,
+                reading,
                 reply,
             } => {
                 // No fork begins once the engine is to stop: what it would take may go unrecorded.
@@ -1226,13 +1494,20 @@ impl Service {
                 // told only what the work holds, so that no program starts whose cost no record would hold. What the
                 // store did not keep is not held to be given again, since no fork begins, and a fork asked after it
                 // takes its number.
+                let program = reading.as_ref().map(|reading| reading.program.clone());
                 let (begun, todos) =
-                    self.give_event_asked_if_kept(now, work, Event::ForkBegan { run, round, n }, |work| {
+                    self.give_event_asked_if_kept(now, work, Event::ForkBegan { run, round, n, reading }, |work| {
                         work.fork_began.len()
                     })?;
-                let said = match begun {
-                    true => Ok(self.driver.fork_prices(work, run, round)),
-                    false => Err(ForkFailed::before_start(
+                let said = match (begun, program) {
+                    (true, Some(program)) => Ok(self
+                        .driver
+                        .tally(work)
+                        .map(|tally| tally.fork_prices(&program))
+                        // default: without a tally there are no known price reports for the trial.
+                        .unwrap_or_default()),
+                    (true, None) => Ok(self.driver.fork_prices(work, run, round)),
+                    (false, _) => Err(ForkFailed::before_start(
                         "The engine did not keep that the fork begins.",
                         ForkPreparation::BeginningNotRecorded,
                     )),
@@ -1254,15 +1529,16 @@ impl Service {
             }
             Message::Sampled { stretch } => {
                 let now = self.now()?;
-                let busy = std::mem::take(&mut self.busy);
+                let (loop_busy_ms, loop_longest_ms, kinds) = self.busy.take();
                 let sample = store::Sample {
                     time: now,
                     launch: self.driver.launched().id,
                     span_ms: stretch.span_ms,
                     cpu_ms: stretch.cpu_ms,
-                    loop_busy_ms: busy.all / 1_000_000,
-                    loop_longest_ms: busy.longest / 1_000_000,
+                    loop_busy_ms,
+                    loop_longest_ms,
                     routes: stretch.routes,
+                    kinds,
                 };
                 self.driver.keep_sample(&sample).map_err(Fault::Driver)?;
             }
@@ -2074,6 +2350,7 @@ impl Service {
                 }
             }
         }
+        self.finish_held_trial_ends()?;
         self.set_wake();
         self.note_looped(&before)?;
         self.tell(
@@ -2632,16 +2909,205 @@ impl Service {
         Ok((kept, todos))
     }
 
-    /// Gives again what the store did not take of a work, now that the owner has let it on, in the order it came. What
-    /// the store does not take again is held again, and what came after it with it, so that none is given before one
-    /// that came earlier.
-    fn give_held(&mut self, now: Time, work: WorkNumber, events: Vec<Event>) -> Result<(), Fault> {
+    /// Confirms an isolated end only after the target kept it. A held end retains the waiting sender.
+    fn give_trial_end(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        event: Event,
+        kept: oneshot::Sender<bool>,
+    ) -> Result<Vec<Todo>, Fault> {
+        if self.held_events.contains_key(&work) && self.trial_end_waits_for_resume(work) {
+            let events = self.held_events.get_mut(&work).expect("the work holds events");
+            events.push(HeldEvent::TrialEnd { event, kept });
+            return Ok(Vec::new());
+        }
+        let Event::ForkRead {
+            run,
+            round,
+            took,
+            reading,
+        } = &event
+        else {
+            unreachable!("an isolated fork end");
+        };
+        let from = Source::of_carrier(&event);
+        let mut retried = false;
+        loop {
+            let before = self.driver.work(work).map(|held| held.work.forked.len());
+            let given = self.driver.happened(now, work, event.clone());
+            let saved = before.and_then(|before| self.driver.work(work)?.work.forked.get(before));
+            if saved.is_some_and(|end| {
+                (end.run, end.round, end.took, end.reading.as_deref()) == (*run, *round, *took, Some(reading.as_ref()))
+            }) {
+                // default: A task that stopped waiting still has its durable end.
+                let _ = kept.send(true);
+                return self.carried(now, work, &from, event, given);
+            }
+            let wait = self.trial_end_waits_for_resume(work);
+            if !wait && !retried && matches!(given, Err(Failed::Unsaved(_))) {
+                // The driver reloaded the work after this failure. A stopped target gets one more attempt on it.
+                retried = true;
+                continue;
+            }
+            let todos = self.pause_trial(now, work, &from, given)?;
+            if wait {
+                self.held_events
+                    .entry(work)
+                    .or_default()
+                    .push(HeldEvent::TrialEnd { event, kept });
+            } else {
+                // default: A caller that left needs no failure reply. The durable start can still be recovered.
+                let _ = kept.send(false);
+            }
+            return Ok(todos);
+        }
+    }
+
+    fn trial_end_waits_for_resume(&self, work: WorkNumber) -> bool {
+        self.driver.work(work).is_some_and(|held| {
+            !matches!(held.decision(), decide::Decision::Ended(_)) && decide::stopping(&held.work.records).is_none()
+        })
+    }
+
+    /// A target can stop after its end was held. Give its fork ends again without waiting for a resume.
+    fn finish_held_trial_ends(&mut self) -> Result<(), Fault> {
+        let works: Vec<_> = self
+            .held_events
+            .iter()
+            .filter_map(|(work, events)| {
+                (events.iter().any(|event| matches!(event, HeldEvent::TrialEnd { .. }))
+                    && !self.trial_end_waits_for_resume(*work))
+                .then_some(*work)
+            })
+            .collect();
+        for work in works {
+            let Some(events) = self.held_events.get_mut(&work) else {
+                continue;
+            };
+            let ends: Vec<_> = events
+                .extract_if(.., |event| matches!(event, HeldEvent::TrialEnd { .. }))
+                .collect();
+            if events.is_empty() {
+                self.held_events.remove(&work);
+            }
+            for end in ends {
+                let HeldEvent::TrialEnd { event, kept } = end else {
+                    unreachable!("only isolated fork ends were taken");
+                };
+                let now = self.now()?;
+                let todos = self.give_trial_end(now, work, event, kept)?;
+                self.hand(now, todos)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Rechecks the calling halt and its project every time the result is given, including after a failed save.
+    fn give_trial_result(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        call: HaltId,
+        target: WorkNumber,
+        result: String,
+    ) -> Result<Vec<Todo>, Fault> {
+        let cut = {
+            // default: Each registration is whole even if a task panicked while holding the lock.
+            let mut forks = self.forking.lock().unwrap_or_else(PoisonError::into_inner);
+            let cut = match forks.get(&(work, call)) {
+                Some(Forking::Running { cut, .. }) => *cut.borrow(),
+                Some(Forking::TrialResultPending { cut }) => *cut,
+                _ => false,
+            };
+            forks.insert((work, call), Forking::TrialResultPending { cut });
+            cut
+        };
+        let forget = |this: &Self| {
+            this.forking
+                .lock()
+                // default: Each registration is whole even if a task panicked while holding the lock.
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&(work, call));
+        };
+        let ready = match trial_call(&self.driver, work, call) {
+            TrialCall::Answered => {
+                forget(self);
+                return Ok(Vec::new());
+            }
+            TrialCall::Withdrawn => self.carriers.halts.withdrawn.clone(),
+            TrialCall::Wanted if cut => self.carriers.halts.withdrawn.clone(),
+            TrialCall::Wanted => match trial_project(&self.driver, work, target) {
+                Ok(_) => result.clone(),
+                Err(problem) => {
+                    let Some(tool) = &self.carriers.fork_tool else {
+                        return Ok(Vec::new());
+                    };
+                    fork_tool::failure(
+                        tool,
+                        "",
+                        &ForkFailed::before_start("The recorded project could not authorize the trial.", problem),
+                    )
+                }
+            },
+        };
+        let held = HeldEvent::TrialResult { call, target, result };
+        if let Some(events) = self.held_events.get_mut(&work) {
+            events.push(held);
+            return Ok(Vec::new());
+        }
+        let event = Event::Done {
+            halt: call,
+            result: ready,
+        };
+        let given = self.driver.happened(now, work, event.clone());
+        if matches!(trial_call(&self.driver, work, call), TrialCall::Answered) {
+            forget(self);
+            return self.carried(now, work, &Source::of_carrier(&event), event, given);
+        }
+        let todos = self.pause_trial(now, work, &Source::of_carrier(&event), given)?;
+        self.held_events.entry(work).or_default().push(held);
+        Ok(todos)
+    }
+
+    /// Give the usual work-local account of a trial event the driver did not keep.
+    fn pause_trial(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        from: &Source,
+        given: Result<Vec<Todo>, Failed>,
+    ) -> Result<Vec<Todo>, Fault> {
+        match given {
+            Err(Failed::Unsaved(fault)) => self.unsaved(now, work, &fault, None),
+            Err(Failed::Refused { refused, .. }) => {
+                let paused = self
+                    .driver
+                    .pause_refused(now, work, from, &refused, &self.carriers.engine_project)
+                    .map_err(Fault::Driver)?;
+                self.observed |= paused.observed;
+                Ok(paused.todos)
+            }
+            Err(failed) => Err(answer(work, failed)),
+            Ok(todos) => Ok(todos),
+        }
+    }
+
+    /// Gives again what the store did not take of a work, in the order it came. If one is held again, the rest
+    /// goes back with it.
+    fn give_held(&mut self, now: Time, work: WorkNumber, events: Vec<HeldEvent>) -> Result<(), Fault> {
         for event in events {
             if let Some(held) = self.held_events.get_mut(&work) {
                 held.push(event);
                 continue;
             }
-            let todos = self.give_event(now, work, event)?;
+            let todos = match event {
+                HeldEvent::Happened(event) => self.give_event(now, work, event)?,
+                HeldEvent::TrialEnd { event, kept } => self.give_trial_end(now, work, event, kept)?,
+                HeldEvent::TrialResult { call, target, result } => {
+                    self.give_trial_result(now, work, call, target, result)?
+                }
+            };
             self.hand(now, todos)?;
         }
         Ok(())
@@ -2690,7 +3156,10 @@ impl Service {
         if let Some(event) = event
             && !paused.observed
         {
-            self.held_events.entry(work).or_default().push(event);
+            self.held_events
+                .entry(work)
+                .or_default()
+                .push(HeldEvent::Happened(event));
         }
         Ok(paused.todos)
     }
@@ -2904,24 +3373,26 @@ impl Service {
             // A run at its limit waits for the owner's answer.
             Effect::Halt { .. } => {}
             Effect::Withdraw { halt: call } => match kept.work.halts.get(call) {
-                // A fork under way is told to stop, and its task answers the halt as withdrawn; one that answered has
-                // nothing to withdraw; one this process never began is answered as withdrawn here.
+                // A fork under way is told to stop. An isolated fork's charge is saved separately from this reply.
                 Some(Halt::Asked(Ask::Tool { name, .. }))
                     if name == driver::timed::FORK && self.carriers.fork_tool.is_some() =>
                 {
                     // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
                     let forks = self.forking.lock().unwrap_or_else(PoisonError::into_inner);
-                    return Ok(match forks.get(&(work, *call)) {
-                        Some(Forking::Running(cut)) => {
+                    match forks.get(&(work, *call)) {
+                        Some(Forking::Running { cut, isolated }) => {
                             cut.send_replace(true);
-                            None
+                            if !isolated {
+                                return Ok(None);
+                            }
                         }
-                        Some(Forking::Replied) => None,
-                        None => (!kept.work.results.contains_key(call)).then(|| Event::Done {
-                            halt: *call,
-                            result: self.carriers.halts.withdrawn.clone(),
-                        }),
-                    });
+                        Some(Forking::Replied) => return Ok(None),
+                        Some(Forking::TrialResultPending { .. }) | None => {}
+                    }
+                    return Ok(records.done_at(*call).is_none().then(|| Event::Done {
+                        halt: *call,
+                        result: self.carriers.halts.withdrawn.clone(),
+                    }));
                 }
                 // A call of the views is answered as it is handed out, or once the host it reads was read: one not
                 // answered was never handed out in this process, or waits for the host, and is answered as withdrawn
@@ -3136,6 +3607,10 @@ impl Service {
         if let Some(error) = request.unknown() {
             return done(fork_tool::said(&words, "unreadable", &[("error", &error)]));
         }
+        if request.read_tree {
+            self.ask_tree_trial(work, call, request, words);
+            return None;
+        }
         let target = WorkNumber(request.work);
         let (cut_by, cut) = watch::channel(false);
         let cut_seen = cut.clone();
@@ -3154,7 +3629,13 @@ impl Service {
         };
         let key = (work, call);
         // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
-        (self.forking.lock().unwrap_or_else(PoisonError::into_inner)).insert(key, Forking::Running(cut_by));
+        (self.forking.lock().unwrap_or_else(PoisonError::into_inner)).insert(
+            key,
+            Forking::Running {
+                cut: cut_by,
+                isolated: false,
+            },
+        );
         let (agents, to, forks) = (self.carriers.agents.clone(), self.to.clone(), self.forking.clone());
         let (reply, withdrawn) = (
             CallReply::new(work, call, self.to.clone()),
@@ -3171,6 +3652,148 @@ impl Service {
             reply.done(result);
         });
         None
+    }
+
+    fn ask_tree_trial(&self, work: WorkNumber, call: HaltId, request: fork_tool::Request, words: flow::agents::Tool) {
+        let key = (work, call);
+        let (sender, cut) = watch::channel(false);
+        {
+            // default: Each registration is whole once inserted, even if another task panicked with the lock.
+            let mut forks = self.forking.lock().unwrap_or_else(PoisonError::into_inner);
+            if forks.contains_key(&key) {
+                return;
+            }
+            forks.insert(
+                key,
+                Forking::Running {
+                    cut: sender,
+                    isolated: true,
+                },
+            );
+        }
+        let handle = self.handle();
+        let agents = self.carriers.agents.clone();
+        let withdrawn = self.carriers.halts.withdrawn.clone();
+        tokio::spawn(async move {
+            let target = WorkNumber(request.work);
+            let into = request.into.clone();
+            let began = ForkTeller::new(target, handle.to.clone());
+            let cut_seen = cut.clone();
+            let next = handle
+                .read(move |driver| {
+                    match trial_call(driver, work, call) {
+                        TrialCall::Answered => return TrialNext::Answered,
+                        TrialCall::Withdrawn => return TrialNext::Withdrawn,
+                        TrialCall::Wanted => {}
+                    }
+                    let project = match trial_project(driver, work, target) {
+                        Ok(project) => project,
+                        Err(problem) => {
+                            return TrialNext::Refused(ForkFailed::before_start(
+                                "The works must belong to the same recorded project.",
+                                problem,
+                            ));
+                        }
+                    };
+                    let previous = driver
+                        .work(target)
+                        .zip(driver.tally(target))
+                        .and_then(|(kept, tally)| tally.fork_trial(kept.work, work.0, call));
+                    let mut round = request.round;
+                    let mut previous_reading = None;
+                    if let Some(previous) = previous
+                        && let Some(reading) = &previous.reading
+                    {
+                        if reading.project != project
+                            || reading.target != target.0
+                            || reading.caller != work.0
+                            || reading.call != call
+                            || reading.run != RunId(request.run)
+                            || reading.run != previous.run
+                            || reading.round != previous.round
+                            || reading.into != request.into
+                            || round.is_some_and(|asked| asked != reading.round)
+                        {
+                            return TrialNext::Refused(ForkFailed::before_start(
+                                "The saved trial does not match this call.",
+                                ForkPreparation::TreeReadUnavailable,
+                            ));
+                        }
+                        use work::fork_tree::End;
+                        let uncertain = reading.starts.iter().find(|start| start.ended == End::Indeterminate);
+                        if uncertain.is_none() && reading.starts.iter().any(|start| start.ended == End::Answered) {
+                            return TrialNext::Reuse(previous.took, reading.clone());
+                        }
+                        if let Some(stopped) =
+                            uncertain.or_else(|| reading.starts.last().filter(|start| start.ended == End::Refused))
+                        {
+                            if let Some(stop) = stopped.stop {
+                                let mut diagnostic = ForkDiagnostic::started(ForkProgress {
+                                    end: ForkEnd::Isolated(stop),
+                                    question_calls: None,
+                                    problem: None,
+                                });
+                                diagnostic.reading = Some((**reading).clone());
+                                return TrialNext::Refused(ForkFailed {
+                                    why: "The prior isolated fork stopped before its answer could be verified.".into(),
+                                    diagnostic: Box::new(diagnostic),
+                                    took: Some(previous.took),
+                                    left: 0,
+                                });
+                            }
+                            return TrialNext::Refused(ForkFailed::before_start(
+                                "The prior trial's saved exchange could not be verified.",
+                                ForkPreparation::TreeReadUnavailable,
+                            ));
+                        }
+                        round = Some(reading.round);
+                        previous_reading = Some(reading.clone());
+                    }
+                    let prepared = prepare_fork_with_trial(
+                        driver,
+                        (target, RunId(request.run), round),
+                        (request.question, request.into),
+                        (began, cut),
+                        Some((work, call)),
+                    );
+                    match prepared {
+                        Some(Ok((mut fork, _))) => {
+                            fork.tree_trial.as_mut().expect("isolated request").previous = previous_reading;
+                            TrialNext::Start(Box::new(fork))
+                        }
+                        Some(Err(failed)) => TrialNext::Refused(failed),
+                        None => TrialNext::Refused(ForkFailed::before_start(
+                            "The target's recorded project is unavailable.",
+                            ForkPreparation::TreeProjectUnavailable,
+                        )),
+                    }
+                })
+                .await;
+            let result = match next {
+                Ok(TrialNext::Answered | TrialNext::Withdrawn) => withdrawn.clone(),
+                Ok(TrialNext::Refused(failed)) => fork_tool::failure(&words, &into, &failed),
+                Ok(TrialNext::Start(fork)) if !*cut_seen.borrow() => {
+                    let asked = run_fork(agents, handle.to.clone(), *fork).await;
+                    fork_tool_result(&words, &into, &asked)
+                }
+                Ok(TrialNext::Reuse(took, reading)) if !*cut_seen.borrow() => {
+                    match agents.trial_answer(&reading).await {
+                        Ok(answer) => fork_tool::recovered(&words, &into, &answer, took, &reading),
+                        Err(failed) => fork_tool::failure(&words, &into, &failed),
+                    }
+                }
+                Ok(TrialNext::Start(_) | TrialNext::Reuse(..)) => withdrawn,
+                // default: The driver read failed. Report an indeterminate trial and start no program.
+                Err(_) => fork_tool::said(&words, "task_failed", &[]),
+            };
+            // default: If the service has stopped, startup recovery still sees the outstanding call.
+            let _ = handle.to.send(Message::TrialResult {
+                work,
+                call,
+                target,
+                result,
+            });
+        });
     }
 
     /// The result of a call of the tool [`LOOK`] the work `asking` made, whose item is of the project it names: the
@@ -3471,7 +4094,8 @@ impl Handle {
         &self,
         read: impl FnOnce(&Driver) -> T + Send + 'static,
     ) -> Result<T, Refusal> {
-        self.read_at(move |driver, _| read(driver)).await
+        let of = std::any::type_name_of_val(&read);
+        self.read_named(of, move |driver, _| read(driver)).await
     }
 
     /// Reads the works as the driver holds them, between two things the loop takes, at the time the loop's clock
@@ -3480,11 +4104,24 @@ impl Handle {
         &self,
         read: impl FnOnce(&Driver, Time) -> T + Send + 'static,
     ) -> Result<T, Refusal> {
+        let of = std::any::type_name_of_val(&read);
+        self.read_named(of, read).await
+    }
+
+    /// Reads as [`Handle::read_at`] does, the loop counting the time under the name `of`.
+    async fn read_named<T: Send + 'static>(
+        &self,
+        of: &'static str,
+        read: impl FnOnce(&Driver, Time) -> T + Send + 'static,
+    ) -> Result<T, Refusal> {
         let (reply, answer) = oneshot::channel();
-        let read = Box::new(move |driver: &Driver, now: Time| {
-            // default: the reply fails only where the asker stopped waiting, so there is no one to give the read to.
-            let _ = reply.send(read(driver, now));
-        });
+        let read = Reader {
+            of,
+            run: Box::new(move |driver: &Driver, now: Time| {
+                // default: the reply fails only where the asker stopped waiting, so there is no one to give the read to.
+                let _ = reply.send(read(driver, now));
+            }),
+        };
         self.to.send(Message::Read(read)).map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)
     }
@@ -4375,10 +5012,15 @@ fn is_batch(todo: &Todo) -> bool {
 /// having run: the processes its program left running, which were stopped before its end was given, where it left
 /// any, then what it took; nothing for one refused before its program ran, which took nothing and left nothing,
 /// unless the work recorded that it began, which only an entry of what it took ends.
-fn fork_events(run: RunId, round: usize, asked: &Result<Forked, ForkFailed>, began: bool) -> Vec<Event> {
-    let (took, left) = match asked {
-        Ok(forked) => (Some(forked.took), forked.left),
-        Err(failed) => (failed.took, failed.left),
+fn fork_events(
+    run: RunId,
+    round: usize,
+    asked: &Result<Forked, ForkFailed>,
+    (began, beginning): (bool, Option<&work::fork_tree::Reading>),
+) -> Vec<Event> {
+    let (took, left, reading) = match asked {
+        Ok(forked) => (Some(forked.took), forked.left, &forked.diagnostic.reading),
+        Err(failed) => (failed.took, failed.left, &failed.diagnostic.reading),
     };
     let left = (left > 0).then_some(Event::LeftBehind {
         of: work::Left::Fork { run, round },
@@ -4386,8 +5028,21 @@ fn fork_events(run: RunId, round: usize, asked: &Result<Forked, ForkFailed>, beg
     });
     // A fork whose beginning was recorded is ended by an entry of what it took: nothing, where it made no call.
     let took = took.or(began.then_some(work::Took::NOTHING));
-    let took = took.map(|took| Event::Forked { run, round, took });
+    let reading = reading.as_ref().or(beginning);
+    let took = took.map(|took| fork_end(run, round, took, reading.cloned()));
     left.into_iter().chain(took).collect()
+}
+
+fn fork_end(run: RunId, round: usize, took: work::Took, reading: Option<work::fork_tree::Reading>) -> Event {
+    match reading {
+        Some(reading) => Event::ForkRead {
+            run,
+            round,
+            took,
+            reading: Box::new(reading),
+        },
+        None => Event::Forked { run, round, took },
+    }
 }
 
 /// What cuts a fork when whoever asked it gives the request up: dropped, it sets the way the fork's carrier is told to
@@ -4471,9 +5126,12 @@ async fn run_fork(
         if let Ok(forked) = &forked {
             carriers::send_usage(&sent, &forked.account, forked.account_addition, forked.usage.clone());
         }
-        for event in fork_events(run, round, &forked, teller.recorded()) {
-            // default: the send fails only where the loop has ended, so no one is left to tell.
-            let _ = sent.send(Message::Happened { work, event });
+        let recorded = teller.recorded();
+        let beginning = teller.reading().filter(|_| recorded);
+        for event in fork_events(run, round, &forked, (recorded, beginning)) {
+            if let Err(why) = keep_fork_event(&sent, work, event).await {
+                return Err(fork_end_not_saved(why));
+            }
         }
         // The tool's reply gives only the facts known of the fork's failure; the text the failure gave, a path in it, is
         // kept here.
@@ -4489,16 +5147,52 @@ async fn run_fork(
             // that, as it keeps the end of every fork it recorded the beginning of.
             if teller_after.recorded() {
                 let took = work::Took::not_known();
-                // default: the send fails only where the loop has ended, so no one is left to tell.
-                let _ = to.send(Message::Happened {
-                    work,
-                    event: Event::Forked { run, round, took },
+                let reading = teller_after.reading().cloned().map(|mut reading| {
+                    for start in &mut reading.starts {
+                        start.ended = work::fork_tree::End::Indeterminate;
+                    }
+                    reading
                 });
+                if let Err(why) = keep_fork_event(&to, work, fork_end(run, round, took, reading)).await {
+                    return Ok(Err(fork_end_not_saved(why)));
+                }
             }
             engine_log::say!("{work}: the fork's task failed: {e}");
             Err(format!("The fork's task failed: {e}"))
         }
     }
+}
+
+fn fork_end_not_saved(why: String) -> ForkFailed {
+    use work::fork_tree::{Reason, Stage, Stop};
+    ForkFailed {
+        why,
+        diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
+            end: ForkEnd::Isolated(Stop {
+                stage: Stage::Evidence,
+                reason: Reason::Evidence,
+            }),
+            question_calls: None,
+            problem: None,
+        })),
+        took: None,
+        left: 0,
+    }
+}
+
+async fn keep_fork_event(to: &mpsc::UnboundedSender<Message>, work: WorkNumber, event: Event) -> Result<(), String> {
+    if matches!(event, Event::ForkRead { .. }) {
+        let (kept, answer) = oneshot::channel();
+        to.send(Message::HappenedAndKept { work, event, kept })
+            .map_err(|_| "The engine stopped before recording the isolated fork.")?;
+        if answer.await != Ok(true) {
+            return Err("The isolated fork's end was not kept.".into());
+        }
+    } else {
+        // default: An ordinary fork can still give its answer after the engine loop ends.
+        let _ = to.send(Message::Happened { work, event });
+    }
+    Ok(())
 }
 
 /// A fork of a round of a work, read from the driver as the work is kept: none where there is no such work, and inside,
@@ -4517,9 +5211,19 @@ pub fn fork_of(
 
 fn prepare_fork(
     driver: &Driver,
+    target: (WorkNumber, RunId, Option<usize>),
+    asked: (String, String),
+    start: (ForkTeller, watch::Receiver<bool>),
+) -> Option<Result<(Fork, LaterRounds), ForkFailed>> {
+    prepare_fork_with_trial(driver, target, asked, start, None)
+}
+
+fn prepare_fork_with_trial(
+    driver: &Driver,
     (work, run, round): (WorkNumber, RunId, Option<usize>),
     (question, into): (String, String),
     (teller, cut): (ForkTeller, watch::Receiver<bool>),
+    reading: Option<(WorkNumber, HaltId)>,
 ) -> Option<Result<(Fork, LaterRounds), ForkFailed>> {
     let refuse = |why, problem| Some(Err(ForkFailed::before_start(why, problem)));
     if question.trim().is_empty() {
@@ -4532,6 +5236,13 @@ fn prepare_fork(
         );
     }
     let kept = driver.work(work)?;
+    let authorized = match reading {
+        Some((caller, call)) => match trial_project(driver, caller, work) {
+            Ok(project) => Some((caller, call, project.to_owned())),
+            Err(problem) => return refuse("The works must belong to the same recorded project.".into(), problem),
+        },
+        None => None,
+    };
     let tally = driver.tally(work)?;
     let ended = matches!(kept.decision(), decide::Decision::Ended(_));
     let ran = tally.last_tried_round(run);
@@ -4606,6 +5317,31 @@ fn prepare_fork(
             ForkPreparation::RoundPermissionsUnavailable,
         );
     };
+    let tree_trial = match authorized {
+        None => None,
+        Some((caller, call, project)) => match driver.fork_tree(work, run, round) {
+            Ok((tries, entry_directories)) => Some(ForkTreeTrial {
+                caller,
+                call,
+                project,
+                tries,
+                entry_directories,
+                previous: None,
+            }),
+            Err(driver::ForkTreeError::NoVersion) => {
+                return refuse(
+                    "The requested round has no verifiable design tree version.".into(),
+                    ForkPreparation::TreeVersionUnavailable,
+                );
+            }
+            Err(error) => {
+                return refuse(
+                    format!("The original design tree's permissions or format could not be read: {error:?}"),
+                    ForkPreparation::TreeReadUnavailable,
+                );
+            }
+        },
+    };
     let accounts = match origin.last.as_ref() {
         Some(last) => driver.fork_accounts(
             &last.on.program,
@@ -4620,7 +5356,12 @@ fn prepare_fork(
         reads_only,
         item: kept.item.clone(),
         origin: Some(origin),
-        results: carriers::ForkResultFile::of_round(tally, kept.work, run, round),
+        results: if tree_trial.is_none() {
+            carriers::ForkResultFile::of_round(tally, kept.work, run, round)
+        } else {
+            Vec::new()
+        },
+        tree_trial,
         run,
         round,
         question,
@@ -4631,6 +5372,22 @@ fn prepare_fork(
         cut,
     };
     Some(Ok((fork, later)))
+}
+
+fn trial_project(driver: &Driver, caller: WorkNumber, target: WorkNumber) -> Result<&str, ForkPreparation> {
+    let project = |work| {
+        driver
+            .work(work)?
+            .item
+            .project
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+    };
+    match (project(caller), project(target)) {
+        (Some(asking), Some(original)) if asking == original => Ok(original),
+        (Some(_), Some(_)) => Err(ForkPreparation::TreeProjectMismatch),
+        _ => Err(ForkPreparation::TreeProjectUnavailable),
+    }
 }
 
 /// The fault of an answer that stops the loop. A refusal or a recoverable save failure normally pauses only its work
@@ -4740,10 +5497,13 @@ mod tests {
             processes,
         };
         assert_eq!(
-            fork_events(RunId(7), 1, &Ok(forked(0)), false),
+            fork_events(RunId(7), 1, &Ok(forked(0)), (false, None)),
             std::slice::from_ref(&took)
         );
-        assert_eq!(fork_events(RunId(7), 1, &Ok(forked(2)), false), [left(2), took.clone()]);
+        assert_eq!(
+            fork_events(RunId(7), 1, &Ok(forked(2)), (false, None)),
+            [left(2), took.clone()]
+        );
         let failed = |left| ForkFailed {
             why: "The fork wrote no answer.".to_string(),
             diagnostic: Box::new(ForkDiagnostic::started(ForkProgress {
@@ -4755,25 +5515,25 @@ mod tests {
             left,
         };
         assert_eq!(
-            fork_events(RunId(7), 1, &Err(failed(0)), false),
+            fork_events(RunId(7), 1, &Err(failed(0)), (false, None)),
             std::slice::from_ref(&took)
         );
         assert_eq!(
-            fork_events(RunId(7), 1, &Err(failed(1)), false),
+            fork_events(RunId(7), 1, &Err(failed(1)), (false, None)),
             [left(1), took.clone()]
         );
         let refused = ForkFailed::from("No account is in use.");
-        assert!(fork_events(RunId(7), 1, &Err(refused.clone()), false).is_empty());
+        assert!(fork_events(RunId(7), 1, &Err(refused.clone()), (false, None)).is_empty());
         // The same, of a fork whose beginning the work recorded, is ended by an entry of nothing taken.
         let nothing = Event::Forked {
             run: RunId(7),
             round: 1,
             took: work::Took::NOTHING,
         };
-        assert_eq!(fork_events(RunId(7), 1, &Err(refused), true), [nothing]);
+        assert_eq!(fork_events(RunId(7), 1, &Err(refused), (true, None)), [nothing]);
         // One that took something is ended by that, begun or not.
         assert_eq!(
-            fork_events(RunId(7), 1, &Err(failed(0)), true),
+            fork_events(RunId(7), 1, &Err(failed(0)), (true, None)),
             std::slice::from_ref(&took)
         );
     }
@@ -4899,6 +5659,49 @@ mod tests {
             failed.diagnostic.attempt,
             ForkAttempt::NotStarted(ForkPreparation::RoundSessionUnreadable)
         );
+    }
+
+    #[test]
+    fn an_isolated_fork_needs_a_recorded_project_even_when_a_work_asks_it_of_itself() {
+        let (driver, number) = open_fork_history(fork_history_records(1, false, 1), None);
+        assert_eq!(
+            trial_project(&driver, number, number),
+            Err(ForkPreparation::TreeProjectUnavailable)
+        );
+        let (_stop, cut) = watch::channel(false);
+        let failed = prepare_fork_with_trial(
+            &driver,
+            (number, RunId(1), Some(1)),
+            ("Read the tree".into(), "found".into()),
+            (ForkTeller::to_none(number, Default::default()), cut),
+            Some((number, HaltId(5))),
+        )
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(
+            failed.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::TreeProjectUnavailable)
+        );
+        assert!(failed.took.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_isolated_fork_end_must_be_saved_before_its_task_can_reply() {
+        let (to, mut inbox) = mpsc::unbounded_channel();
+        let reading: work::fork_tree::Reading = serde_json::from_value(serde_json::json!({
+            "caller":1,"call":2,"target":3,"project":"project","run":2,"round":1,"attempt":1,
+            "message":"m-1","program":"claude","model":"sonnet","commit":"commit","tree":"tree",
+            "fork":1,"into":"found","form_digest":"form","starts":[]
+        }))
+        .unwrap();
+        let event = fork_end(RunId(2), 1, work::Took::NOTHING, Some(reading));
+        let task = tokio::spawn(async move { keep_fork_event(&to, WorkNumber(3), event).await });
+        let Some(Message::HappenedAndKept { kept, .. }) = inbox.recv().await else {
+            panic!("the task must request confirmation of the isolated end");
+        };
+        assert!(!task.is_finished());
+        kept.send(false).expect("the task waits for the store");
+        assert!(task.await.unwrap().is_err());
     }
 
     /// A completed work with one growing session, or with the first two attempts in an earlier session.
@@ -5906,6 +6709,7 @@ mod tests {
                 tests: Vec::new(),
                 run: None,
                 picked: None,
+                measured_slice: None,
             },
         }
     }

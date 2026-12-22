@@ -124,6 +124,9 @@ pub enum Unchangeable {
     Circle(Vec<ItemNumber>),
     /// It does not depend on the item it was to no longer depend on.
     NotDependent(ItemNumber),
+    /// Its dependency on the item `on` was to be made that item's main one, and it does not depend on it; `reversed`
+    /// where `on` depends on it, so that the two were written the wrong way round.
+    MainNotDependent { on: ItemNumber, reversed: bool },
     /// It does not carry the tag it was to no longer carry.
     NotTagged(String),
     /// It is to be reopened, and these items, which have merged, depend on it: a merged item would depend on one that
@@ -657,7 +660,13 @@ fn judge_one(items: &BTreeMap<ItemNumber, Planned>, number: ItemNumber, asked: &
                 refused(Unchangeable::NotDependent(*on))
             }
             ItemChange::NoLongerDependsOn(_) => Ok(true),
-            ItemChange::Main(on) if !item.depends_on.contains(on) => refused(Unchangeable::NotDependent(*on)),
+            ItemChange::Main(on) if !item.depends_on.contains(on) => refused(Unchangeable::MainNotDependent {
+                on: *on,
+                // default: an item that is not in the graph depends on nothing.
+                reversed: items
+                    .get(on)
+                    .is_some_and(|other| other.item.depends_on.contains(&number)),
+            }),
             ItemChange::Main(on) => Ok(items.get(on).and_then(|p| p.main_dependent) != Some(number)),
             ItemChange::Continues(continues) => {
                 if let Some(fault) = continues.as_ref().and_then(continues_fault) {

@@ -124,6 +124,27 @@ impl program::Program for Claude {
         }
     }
 
+    fn isolated_fork(&self, round: &RoundStart, message: &str, opening: &str) -> Option<Start> {
+        Some(Start {
+            args: start::isolated(round, message),
+            stdin: start::stdin(opening),
+            files: Vec::new(),
+            messages: 1,
+        })
+    }
+
+    fn isolated_environment(&self) -> Vec<(String, String)> {
+        vec![("CLAUDE_CODE_DISABLE_FILE_MENTIONS".into(), "1".into())]
+    }
+
+    fn fork_message(&self, text: &str) -> Option<Vec<u8>> {
+        Some(start::stdin(text))
+    }
+
+    fn fork_exchange(&self, line: &[u8]) -> Option<program::ForkExchange> {
+        read::fork_exchange(line)
+    }
+
     fn ping(&self, round: &RoundStart) -> Start {
         Start {
             args: start::refusing(start::arguments(round)),
@@ -143,6 +164,10 @@ impl program::Program for Claude {
 
     fn last_message(&self, stream: &[u8]) -> Result<Option<String>, String> {
         read::last_message(stream)
+    }
+
+    fn last_isolated_message(&self, stream: &[u8]) -> Result<Option<String>, String> {
+        read::message_boundary(stream, true)
     }
 
     fn ending(&self, line: &[u8]) -> Ending {

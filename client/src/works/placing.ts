@@ -240,10 +240,10 @@ export function standingRun(page: Pick<WorkPage, 'summary' | 'steps'>): number |
   return run;
 }
 
-/// The question each answer of the owner's was written for, by the place of the write: the owner's latest answer to
-/// each question that has one, which the engine writes into the questions of the question's cell as it takes it, at the
-/// place the engine gives (`wrote`), whether the part read holds that write or not. An earlier answer the page is not
-/// given, and its write is named as any other.
+/// The question each answer of the owner's was written for, by the place of the write. These are the owner's latest
+/// answers to each question that has one, withdrawn questions among them. The engine writes each into the questions of
+/// the question's cell as it takes it, at the place it gives (`wrote`), whether the part read holds that write or not.
+/// The page is not given an earlier answer, and names its write as any other.
 function answers(page: Pick<WorkPage, 'questions'>): Map<number, { question: string; option: number }> {
   const out = new Map<number, { question: string; option: number }>();
   // default: `questions` is a field the wire leaves out where the engine gives none.

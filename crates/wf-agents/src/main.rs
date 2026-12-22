@@ -472,6 +472,7 @@ fn main() -> ExitCode {
             from,
             before,
             before_time,
+            name,
             whole,
             at,
         } => talk::ask(
@@ -482,6 +483,7 @@ fn main() -> ExitCode {
                 from,
                 before,
                 before_time,
+                name,
                 whole,
             },
         ),
@@ -694,8 +696,9 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// `handed_in`, written by the engine's loop as the first run of a cell that dealt with something finishes; `main`,
 /// written by the acts' watch of main on the host; `tree` and `head`, read by the carriers of the design tree and of the
 /// work's head on a work's branch, written from outside or handed in with the round that committed them;
-/// `expected_files`, handed in by the round of a line that may change the work as it ends, where the work's branch changes
-/// a file of the project's expected values; `test_times`,
+/// `expected_files`, written where the work's head is read or a round hands one in, of each file of the project's
+/// expected values the work's branch changes; `protected_reasons`, the same of the protected files with why the work
+/// says each change is needed; `test_times`,
 /// written by the engine's driver as a call of `run_tests` of the work ends, from what the work's runs of the project's
 /// CI said of how long its tests took, `test_runs`, written by it as each of those calls ends, what the call asked
 /// for and gave, and `fork_runs`, written by it as each call of `fork` ends, the same; and `conversation`, written by the
@@ -705,7 +708,7 @@ fn one(at: At, why: Why, change: ChangeAsked) -> ExitCode {
 /// other projects said to it; and `answering`, whether the architects answer the owner's questions, written as the
 /// owner turns the switch of it. `overseer` is written by the overseer, the session outside the engine, with
 /// `wf-agents write` ([`work::OVERSEER`]); the engine writes nothing of it.
-const SOURCES: [&str; 23] = [
+const SOURCES: [&str; 24] = [
     "answer",
     "answering",
     "architects",
@@ -719,6 +722,7 @@ const SOURCES: [&str; 23] = [
     "main",
     "overseer",
     "owner_waits",
+    "protected_reasons",
     "running",
     "session",
     "start",

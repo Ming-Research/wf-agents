@@ -207,7 +207,7 @@ mod tests {
     /// repository, the work's place and main's new head.
     async fn moved(file: &str) -> (Repo, Place, String) {
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
@@ -243,7 +243,7 @@ mod tests {
     #[tokio::test]
     async fn main_taken_in_by_a_branch_with_no_commit_of_its_own_is_a_merge_commit_and_not_a_move_forward() {
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let main = commit(&repo.project.repo, "other.txt", "Good day.\n");
@@ -415,6 +415,7 @@ mod tests {
         let reading = crate::branch::Reading {
             tree: "design/".to_string(),
             main: "refs/heads/main".to_string(),
+            paths: Default::default(),
         };
         let mut looking = crate::branch::Looking::head_only(reading, Some(&built));
         let seen = [Some(built.clone())];
@@ -423,6 +424,7 @@ mod tests {
             branch: &mut looking,
             wrote: &|_, _| {},
             reviewed: Some(&seen),
+            judged: None,
             protecting: &protecting,
             work: &work,
             holds: false,
@@ -510,7 +512,7 @@ mod tests {
         let repo = Repo::new("true");
         let checkout = repo.project.repo.clone();
         let before = commit(&checkout, "log.md", "Old.\n");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         let dir = started.place.dir.clone();
@@ -577,7 +579,7 @@ mod tests {
     #[tokio::test]
     async fn a_branch_that_holds_main_takes_nothing_in() {
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         commit(&started.place.dir, "greeting.txt", "Hello, you.\n");
@@ -591,7 +593,7 @@ mod tests {
     #[tokio::test]
     async fn a_worktree_off_the_works_branch_could_not_take_main_in_and_says_where_it_is() {
         let repo = Repo::new("true");
-        let started = git::start(&repo.project, &repo.place(WORK), "main", "main")
+        let started = git::start(&repo.project, &repo.place(WORK), "main", "main", ())
             .await
             .unwrap();
         run(&started.place.dir, &["switch", "-q", "-c", "elsewhere"]);
