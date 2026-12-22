@@ -452,6 +452,17 @@ pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> Exit
                 return ExitCode::FAILURE;
             }
         };
+        // The store's log is checkpointed beside the loop, on a connection of its own.
+        let checkpoints = match store::Checkpoints::open(data.join(store::FILE)) {
+            Ok(checkpoints) => checkpoints,
+            Err(fault) => {
+                let words = service::store_fault_words(&fault);
+                engine_log::say!("The store's log cannot be checkpointed: {words}.");
+                service.fail_launch(format!("the store's log cannot be checkpointed: {words}"));
+                return ExitCode::FAILURE;
+            }
+        };
+        tokio::spawn(service::checkpointing::run(checkpoints, service::checkpointing::EVERY));
         let router = web::load::measuring(
             router,
             samples,

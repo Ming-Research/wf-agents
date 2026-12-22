@@ -2608,7 +2608,7 @@ pub struct Lines {
     /// How long it takes, in milliseconds.
     pub time: Option<Line>,
     /// For the engine's own rounds: how long one test of the project's CI may run before it is stopped, in
-    /// milliseconds, as the history of the project's merged checks says it ([`crate::timed::test_time`]).
+    /// milliseconds, as the history of the project's merged checks says it ([`crate::timed::History::test_time`]).
     pub test_time: Option<f64>,
     /// For the engine's own rounds of an act that waits for no CI run: how long the round may run before it is stopped,
     /// in milliseconds, as the history of the cell's own rounds says it ([`act_line`]).

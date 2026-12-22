@@ -42,3 +42,8 @@ The engine keeps a row of `lot_checks` for each work of each verdict on a lot: t
 ### decision a-step-keeps-the-job-that-reported-it-and-the-jobs-result-is-read-from-the-readings-jobs
 A step keeps the name of the job that reported it, and that job's result is read from its reading's jobs; only a reading of main, which has none, keeps the result on the step.
 - rejected: an agent proposed keeping the job's result on every step, for a fast reading as for a nightly one; the architect rejected it for the owner, because a fast reading's job result would be kept twice, once on its jobs and once on each step.
+
+### decision a-save-is-checkpointed-beside-the-loop-and-test-times-keep-their-index-by-test
+A connection beside the engine's loop checkpoints what saves leave in the log; a run's tests are written in order of their numbers, and test times keep their index by test.
+- rejected: an agent proposed dropping the index by test; the architect rejected it for the owner, because one test's history then reads the whole table (44 ms at 1.5 million rows for 0.05), and a query of many tests may pass 5 s (data: `research/timed-tests-index-measured.md`).
+- replaced: The loop's own commit checkpointing the log was on main; the architect changed it for the owner, because a full run's save stalled the loop while the index's pages were moved (data: `research/engine-loop-stalls-measured.md`).

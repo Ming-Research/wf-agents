@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use driver::history::line;
-use driver::timed::{Merge, test_time};
+use driver::timed::{History, Merge};
 use store::WorkNumber;
 
 /// `n` values, none negative, the same each time they are asked for: from a fixed linear congruential generator.
@@ -99,6 +99,11 @@ fn a_line_of_three_values_or_more_stands_at_the_median_or_past_it() {
             );
         }
     }
+}
+
+/// The line of the slowest test of each of the latest `samples` of these merged checks.
+fn test_time(checks: &[Merge], samples: usize) -> Option<f64> {
+    History::of(samples, checks.to_vec()).test_time()
 }
 
 fn merge(work: u64, tests: &[u64]) -> Merge {

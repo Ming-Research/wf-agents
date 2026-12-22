@@ -10,9 +10,9 @@
 //!   runs the full workflows again once, on the same commit and machine, before it fails a work by it, and judges the
 //!   run again (decision `a-check-is-sent-back-where-the-tests-main-has-took-longer-on-their-machine`).
 //! - The series of the merges: for each, what its check took, job by job and tests in all, and the tests it added with
-//!   what they take ([`series`]).
+//!   what they take ([`History::series`]).
 //! - What each machine's merged checks say now: how many there are, and where the latest stands against the rest
-//!   ([`machines`]).
+//!   ([`History::machines`]).
 //! - What the work's own runs say of the tests it added, for the work's reviewers: the facts of the datum `test_times`
 //!   ([`facts`], [`render`]). A new test that takes longer than the project's limit for one test is judged by the check
 //!   before the merge, which runs it again before it fails the work (decision
@@ -21,7 +21,7 @@
 //!   longer than a run of the whole suite, so it sets no time of the merged checks beside them and says no standing
 //!   among the project's tests; the merged checks only tell which tests are new, and the check before the merge judges
 //!   the tests a merged check has, by machine.
-//! - Which tests are new to the project: those no merged check has, by unit and name ([`known_tests`]).
+//! - Which tests are new to the project: those no merged check has, by unit and name ([`History::names`]).
 //! - What each call of `run_tests` asked for and gave, for the work's test review: the datum `test_runs`, one version to
 //!   a call ([`runs`]). The engine reads nothing of a result.
 //! - What each call of `fork` asked for and gave, for the same review: the datum `fork_runs`, one version to a call
@@ -125,6 +125,8 @@ impl Merge {
     /// are on no commit that merged. A work with no merge kept, as one merged before merges were kept, is read by its
     /// latest check.
     pub fn of(number: WorkNumber, work: &Work) -> Option<Merge> {
+        #[cfg(test)]
+        MERGES_MADE.with(|made| made.set(made.get() + 1));
         let checked = work.merges.last().map(|merged| merged.checked.as_str());
         let latest = (work.timed.iter().rev())
             .filter(|t| t.reading.source == Source::Full)
@@ -184,11 +186,157 @@ impl Merge {
     }
 }
 
-/// The merged checks of the works that merged, in the order they were read: by their time, then by the work's number.
-pub fn history<'a>(merged: impl Iterator<Item = (WorkNumber, &'a Work)>) -> Vec<Merge> {
-    let mut checks: Vec<Merge> = merged.filter_map(|(number, work)| Merge::of(number, work)).collect();
-    checks.sort_by_key(|m| (m.time, m.work));
-    checks
+#[cfg(test)]
+thread_local! {
+    /// How many merged checks were made from a work's records on this thread ([`Merge::of`]).
+    pub(crate) static MERGES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many merged checks were read for the names of their tests on this thread ([`History`]).
+    pub(crate) static NAMES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The merged checks of a project as they are kept, in the order they were read (by their time, then by the work's
+/// number), and brought up by one check at a time ([`History::add`]) as works merge. Every check keeps what is said of
+/// it whole; the time and machine of each of its tests are kept only while a reader can compare them: the latest
+/// [`SERIES_ROWS`] + 1 checks, which the series reads, and each machine's latest `samples + 2`, which its suite and the
+/// standing of its latest check read. A check that left these never comes back into them by another check added, so
+/// what was let go of is never read again. The names of every test of every check are kept whatever the check's age.
+#[derive(Debug, Default)]
+pub struct History {
+    samples: usize,
+    checks: Vec<Past>,
+    names: Arc<BTreeSet<Key>>,
+}
+
+/// A merged check as [`History`] keeps it.
+#[derive(Debug)]
+struct Past {
+    work: WorkNumber,
+    time: Option<Time>,
+    jobs: BTreeMap<String, u64>,
+    /// The machines its tests ran on.
+    machines: BTreeSet<String>,
+    /// What its slowest test took, and what all its tests took together.
+    slowest: Option<u64>,
+    millis: u64,
+    /// The time and machine of each of its tests, while a comparison can read them.
+    read: Option<Times>,
+}
+
+/// The time of each test of a merged check, and the machine it ran on where its run said.
+#[derive(Debug)]
+struct Times {
+    tests: BTreeMap<Key, u64>,
+    machines: BTreeMap<Key, String>,
+}
+
+impl Past {
+    fn of(merge: Merge) -> Past {
+        Past {
+            work: merge.work,
+            time: merge.time,
+            jobs: merge.jobs,
+            machines: merge.machines.values().cloned().collect(),
+            slowest: merge.tests.values().max().copied(),
+            millis: merge.tests.values().sum(),
+            read: Some(Times {
+                tests: merge.tests,
+                machines: merge.machines,
+            }),
+        }
+    }
+
+    /// The times of a check that a comparison reads, which [`History`] keeps for as long as one can.
+    fn times(&self) -> &Times {
+        self.read
+            .as_ref()
+            .expect("a check a comparison reads keeps the times of its tests")
+    }
+}
+
+impl History {
+    /// The history of these merged checks, in any order, judged by at least `samples` values.
+    pub fn of(samples: usize, merges: Vec<Merge>) -> History {
+        let mut names = BTreeSet::new();
+        let mut checks: Vec<Past> = (merges.into_iter())
+            .map(|merge| {
+                learn(&mut names, &merge);
+                Past::of(merge)
+            })
+            .collect();
+        checks.sort_by_key(|p| (p.time, p.work));
+        let mut history = History {
+            samples,
+            checks,
+            names: Arc::new(names),
+        };
+        history.let_go();
+        history
+    }
+
+    /// Takes one more merged check into the history, in its place by its time.
+    pub fn add(&mut self, merge: Merge) {
+        learn(Arc::make_mut(&mut self.names), &merge);
+        let place = (self.checks).partition_point(|p| (p.time, p.work) <= (merge.time, merge.work));
+        self.checks.insert(place, Past::of(merge));
+        self.let_go();
+    }
+
+    /// Lets go of the times of the tests of the checks no comparison can read.
+    fn let_go(&mut self) {
+        let wanted = self.samples.saturating_add(2);
+        let mut later: BTreeMap<&String, usize> = BTreeMap::new();
+        for (after, past) in self.checks.iter_mut().rev().enumerate() {
+            let mut read = after <= SERIES_ROWS;
+            for machine in &past.machines {
+                // The borrow of `past.machines` is apart from that of `past.read`, set below.
+                let count = later.entry(machine).or_default();
+                read |= *count < wanted;
+                *count += 1;
+            }
+            if !read {
+                past.read = None;
+            }
+        }
+    }
+
+    /// How many values a history is judged from at least.
+    pub fn samples(&self) -> usize {
+        self.samples
+    }
+
+    /// How many merged checks there are.
+    pub fn len(&self) -> usize {
+        self.checks.len()
+    }
+
+    /// Whether there is no merged check.
+    pub fn is_empty(&self) -> bool {
+        self.checks.is_empty()
+    }
+
+    /// Every test the merged checks have, by its unit and its name: a test of a check before a merge that is not among
+    /// them is new to the project, whether it was added, renamed or moved to another unit. A test of a merged check that
+    /// failed is not in it, since a merged check holds the tests that passed.
+    pub fn names(&self) -> &Arc<BTreeSet<Key>> {
+        &self.names
+    }
+
+    /// How many of the checks keep the times of their tests.
+    #[cfg(test)]
+    pub(crate) fn keeping_times(&self) -> usize {
+        self.checks.iter().filter(|p| p.read.is_some()).count()
+    }
+}
+
+/// Adds the names of the tests of one merged check to the names known.
+fn learn(names: &mut BTreeSet<Key>, merge: &Merge) {
+    #[cfg(test)]
+    NAMES_READ.with(|read| read.set(read.get() + 1));
+    for key in merge.tests.keys() {
+        if !names.contains(key) {
+            names.insert(key.clone());
+        }
+    }
 }
 
 /// What one merged check said, as a row of the series.
@@ -205,27 +353,30 @@ pub struct Row {
     pub added_millis: u64,
 }
 
-/// The latest `rows` merges, in order, each with what its check took and what it added to the check before it.
-pub fn series(history: &[Merge], rows: usize) -> Vec<Row> {
-    let from = history.len().saturating_sub(rows);
-    (from..history.len())
-        .map(|i| {
-            let merge = &history[i];
-            let before = i.checked_sub(1).map(|b| &history[b]);
-            let new: Vec<u64> = (merge.tests.iter())
-                .filter(|(key, _)| before.is_some_and(|b| !b.tests.contains_key(*key)))
-                .map(|(_, millis)| *millis)
-                .collect();
-            Row {
-                work: merge.work,
-                time: merge.time,
-                jobs: merge.jobs.iter().map(|(n, m)| (n.clone(), *m)).collect(),
-                tests_millis: merge.tests.values().sum(),
-                added: new.len(),
-                added_millis: new.iter().sum(),
-            }
-        })
-        .collect()
+impl History {
+    /// The latest `rows` merges, in order, each with what its check took and what it added to the check before it; at
+    /// most [`SERIES_ROWS`], which the history keeps the times for.
+    pub fn series(&self, rows: usize) -> Vec<Row> {
+        let from = self.checks.len().saturating_sub(rows.min(SERIES_ROWS));
+        (from..self.checks.len())
+            .map(|i| {
+                let past = &self.checks[i];
+                let before = i.checked_sub(1).map(|b| &self.checks[b].times().tests);
+                let new: Vec<u64> = (past.times().tests.iter())
+                    .filter(|(key, _)| before.is_some_and(|b| !b.contains_key(*key)))
+                    .map(|(_, millis)| *millis)
+                    .collect();
+                Row {
+                    work: past.work,
+                    time: past.time,
+                    jobs: past.jobs.iter().map(|(n, m)| (n.clone(), *m)).collect(),
+                    tests_millis: past.millis,
+                    added: new.len(),
+                    added_millis: new.iter().sum(),
+                }
+            })
+            .collect()
+    }
 }
 
 /// How many times the median of what a machine's earlier checks took, a work's check may take before it is past the line
@@ -253,14 +404,15 @@ pub struct Suites {
 }
 
 /// The suite of a machine from these of its merged checks, the earliest first.
-fn suite_of(machine: &str, merges: &[&Merge]) -> Suite {
+fn suite_of(machine: &str, merges: &[&Past]) -> Suite {
     let mut tests: BTreeMap<Key, Vec<u64>> = BTreeMap::new();
     for merge in merges {
-        for (key, on) in &merge.machines {
+        let times = merge.times();
+        for (key, on) in &times.machines {
             if on != machine {
                 continue;
             }
-            if let Some(millis) = merge.tests.get(key) {
+            if let Some(millis) = times.tests.get(key) {
                 tests.entry(key.clone()).or_default().push(*millis);
             }
         }
@@ -272,31 +424,39 @@ fn suite_of(machine: &str, merges: &[&Merge]) -> Suite {
     }
 }
 
-/// The merged checks of each machine, the earliest first: each check once for every machine one of its tests ran on.
-fn by_machine(history: &[Merge]) -> BTreeMap<String, Vec<&Merge>> {
-    let mut by: BTreeMap<String, Vec<&Merge>> = BTreeMap::new();
-    for merge in history {
-        let machines: BTreeSet<&String> = merge.machines.values().collect();
-        for machine in machines {
-            by.entry(machine.clone()).or_default().push(merge);
+impl History {
+    /// The merged checks of each machine, the earliest first: each check once for every machine one of its tests ran
+    /// on.
+    fn by_machine(&self) -> BTreeMap<&str, Vec<&Past>> {
+        let mut by: BTreeMap<&str, Vec<&Past>> = BTreeMap::new();
+        for past in &self.checks {
+            for machine in &past.machines {
+                by.entry(machine).or_default().push(past);
+            }
+        }
+        by
+    }
+
+    /// The suite of each machine of the merged checks, from its latest `samples + 1` checks; none for a history judged
+    /// by no number of values.
+    pub fn suites(&self) -> Suites {
+        let samples = self.samples;
+        if samples == 0 {
+            return Suites::default();
+        }
+        let of = (self.by_machine().into_iter())
+            .map(|(machine, merges)| suite_of(machine, &merges[merges.len().saturating_sub(samples + 1)..]))
+            .collect();
+        Suites {
+            samples,
+            of: Arc::new(of),
         }
     }
-    by
 }
 
-/// The suite of each machine of the merged checks, from its latest `samples + 1` checks; none for a history judged by
-/// no number of values.
+/// The suite of each machine of these merged checks ([`History::suites`]).
 pub fn suites(history: &[Merge], samples: usize) -> Suites {
-    if samples == 0 {
-        return Suites::default();
-    }
-    let of = (by_machine(history).into_iter())
-        .map(|(machine, merges)| suite_of(&machine, &merges[merges.len().saturating_sub(samples + 1)..]))
-        .collect();
-    Suites {
-        samples,
-        of: Arc::new(of),
-    }
+    History::of(samples, history.to_vec()).suites()
 }
 
 /// A test of a check that took longer than its own median in the machine's last merged checks, the most by that.
@@ -493,39 +653,43 @@ pub struct MachineTimes {
     pub standing: LatestStanding,
 }
 
-/// What each machine's merged checks say: how many there are, and where the latest stands against the `samples + 1`
-/// before it where there are `samples`.
-pub fn machines(history: &[Merge], samples: usize) -> Vec<MachineTimes> {
-    (by_machine(history).into_iter())
-        .map(|(machine, merges)| {
-            let standing = match merges.split_last() {
-                Some((last, earlier)) if samples > 0 && earlier.len() >= samples => {
-                    let suite = suite_of(&machine, &earlier[earlier.len().saturating_sub(samples + 1)..]);
-                    let tests: Vec<(&Key, u64)> = (last.machines.iter())
-                        .filter(|(_, on)| **on == machine)
-                        .filter_map(|(key, _)| last.tests.get(key).map(|millis| (key, *millis)))
-                        .collect();
-                    match against(&suite, &tests) {
-                        Some(found) => LatestStanding::Judged(Latest {
-                            work: last.work,
-                            sum: found.sum.round() as u64,
-                            median: found.median.round() as u64,
-                            line: (found.median * SLOWER_BY).round() as u64,
-                            tests: found.tests,
-                            slower: found.sum > found.median * SLOWER_BY,
-                        }),
-                        None => LatestStanding::Unshared,
+impl History {
+    /// What each machine's merged checks say: how many there are, and where the latest stands against the
+    /// `samples + 1` before it where there are `samples`.
+    pub fn machines(&self) -> Vec<MachineTimes> {
+        let samples = self.samples;
+        (self.by_machine().into_iter())
+            .map(|(machine, merges)| {
+                let standing = match merges.split_last() {
+                    Some((last, earlier)) if samples > 0 && earlier.len() >= samples => {
+                        let suite = suite_of(machine, &earlier[earlier.len().saturating_sub(samples + 1)..]);
+                        let times = last.times();
+                        let tests: Vec<(&Key, u64)> = (times.machines.iter())
+                            .filter(|(_, on)| *on == machine)
+                            .filter_map(|(key, _)| times.tests.get(key).map(|millis| (key, *millis)))
+                            .collect();
+                        match against(&suite, &tests) {
+                            Some(found) => LatestStanding::Judged(Latest {
+                                work: last.work,
+                                sum: found.sum.round() as u64,
+                                median: found.median.round() as u64,
+                                line: (found.median * SLOWER_BY).round() as u64,
+                                tests: found.tests,
+                                slower: found.sum > found.median * SLOWER_BY,
+                            }),
+                            None => LatestStanding::Unshared,
+                        }
                     }
+                    _ => LatestStanding::TooFew,
+                };
+                MachineTimes {
+                    machine: machine.to_string(),
+                    checks: merges.len(),
+                    standing,
                 }
-                _ => LatestStanding::TooFew,
-            };
-            MachineTimes {
-                machine,
-                checks: merges.len(),
-                standing,
-            }
-        })
-        .collect()
+            })
+            .collect()
+    }
 }
 
 /// What the merged checks of a project say: how many there are, what each machine's say, and the series of the merges.
@@ -537,41 +701,37 @@ pub struct Tested {
     pub series: Vec<Row>,
 }
 
-/// What the merged checks of the project say, judged by the history where at least `samples` of them tell it: with
-/// none, only the series.
-pub fn tested(project: Option<String>, history: &[Merge], samples: usize) -> Tested {
-    Tested {
-        project,
-        checks: history.len(),
-        machines: machines(history, samples),
-        series: series(history, SERIES_ROWS),
+impl History {
+    /// What the merged checks of the project say, judged by the history where at least `samples` of them tell it: with
+    /// none, only the series.
+    pub fn tested(&self, project: Option<String>) -> Tested {
+        Tested {
+            project,
+            checks: self.len(),
+            machines: self.machines(),
+            series: self.series(SERIES_ROWS),
+        }
     }
-}
 
-/// How long one test of the project's CI may run before it is stopped, in milliseconds: the line of the slowest passed
-/// test of each of the latest `samples` merged checks, one value to a check, since what is judged is how slow the
-/// slowest test of a check may be, not how slow a test is among the thousands each check runs. A merged check that read
-/// no passed test's time has no value and is passed over: the history is the latest `samples` checks that have one, and
-/// there is no line from fewer.
-pub fn test_time(history: &[Merge], samples: usize) -> Option<f64> {
-    if samples == 0 {
-        return None;
+    /// How long one test of the project's CI may run before it is stopped, in milliseconds: the line of the slowest
+    /// passed test of each of the latest `samples` merged checks, one value to a check, since what is judged is how slow
+    /// the slowest test of a check may be, not how slow a test is among the thousands each check runs. A merged check
+    /// that read no passed test's time has no value and is passed over: the history is the latest `samples` checks that
+    /// have one, and there is no line from fewer.
+    pub fn test_time(&self) -> Option<f64> {
+        let samples = self.samples;
+        if samples == 0 {
+            return None;
+        }
+        let values: Vec<f64> = (self.checks.iter().rev())
+            .filter_map(|past| past.slowest.map(|millis| millis as f64))
+            .take(samples)
+            .collect();
+        if values.len() < samples {
+            return None;
+        }
+        line(&values).filter(|line| *line > 0.0)
     }
-    let values: Vec<f64> = (history.iter().rev())
-        .filter_map(|merge| merge.tests.values().max().map(|millis| *millis as f64))
-        .take(samples)
-        .collect();
-    if values.len() < samples {
-        return None;
-    }
-    line(&values).filter(|line| *line > 0.0)
-}
-
-/// Every test the merged checks have, by its unit and its name: a test of a check before a merge that is not among them
-/// is new to the project, whether it was added, renamed or moved to another unit. A test of a merged check that failed
-/// is not in it, since a merged check holds the tests that passed.
-pub fn known_tests(history: &[Merge]) -> BTreeSet<Key> {
-    history.iter().flat_map(|merge| merge.tests.keys().cloned()).collect()
 }
 
 /// The median of the times of each test the fast runs of these works read gave a time for, in milliseconds, by its name,
@@ -1085,7 +1245,7 @@ pub enum Facts {
 /// history of the project's merged checks is long enough to tell which they are. A fast run runs only the tests asked
 /// for, so its readings are longer than a run of the whole suite gives and are set against no time of the merged checks;
 /// a run of the full workflows, which only the check before the merge asks for, is not read here.
-pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
+pub fn facts(work: &Work, history: &History) -> Facts {
     let mut readings: BTreeMap<Key, Vec<u64>> = BTreeMap::new();
     let runs = each_run_once(work.timed.iter().map(|t| &t.reading));
     for reading in runs.filter(|r| r.source == Source::Fast) {
@@ -1103,8 +1263,9 @@ pub fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
         let none = work.timed.iter().any(|t| t.reading.source == Source::Command);
         return if none { Facts::NoTimes } else { Facts::NoneRead };
     }
+    let samples = history.samples();
     let compared = samples > 0 && history.len() >= samples;
-    let known = known_tests(history);
+    let known = history.names();
     let mut new = Vec::new();
     for (key, millis) in &readings {
         // A test a merged check has is not listed: its time is judged by the check before the merge, by machine.
@@ -1246,6 +1407,26 @@ fn slots_ref<'a>(slots: &'a [(&'static str, String)]) -> Vec<(&'static str, &'a 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn series(history: &[Merge], rows: usize) -> Vec<Row> {
+        History::of(0, history.to_vec()).series(rows)
+    }
+
+    fn machines(history: &[Merge], samples: usize) -> Vec<MachineTimes> {
+        History::of(samples, history.to_vec()).machines()
+    }
+
+    fn test_time(history: &[Merge], samples: usize) -> Option<f64> {
+        History::of(samples, history.to_vec()).test_time()
+    }
+
+    fn known_tests(history: &[Merge]) -> BTreeSet<Key> {
+        History::of(0, history.to_vec()).names().as_ref().clone()
+    }
+
+    fn facts(work: &Work, history: &[Merge], samples: usize) -> Facts {
+        super::facts(work, &History::of(samples, history.to_vec()))
+    }
     use decide::Seq;
     use work::Timed;
     use work::timed::{Job, Reading, Test};
@@ -2646,6 +2827,170 @@ mod tests {
             medians,
             BTreeMap::from([("t".to_string(), 20.0), ("stopped".to_string(), 4.0)]),
             "t failed in the second run; `stopped` counts in the first run, which the budget stopped it in, alone"
+        );
+    }
+
+    /// The check of the work, merged at this time, of one test on each of two machines, the second on every third check
+    /// alone, and a test only this check has.
+    fn numbered(work: u64) -> Merge {
+        let alone = format!("only-{work}");
+        let mut tests = vec![("a", 100 + work), (alone.as_str(), 7)];
+        if work % 3 == 0 {
+            tests.push(("c", 1_000 + work * work));
+        }
+        let mut merge = on("m", work, &tests);
+        if let Some(machine) = merge.machines.get_mut(&("unit".to_string(), "c".to_string())) {
+            *machine = "n".to_string();
+        }
+        merge.time = Some(Time(work));
+        merge
+    }
+
+    /// The check of this work as [`numbered`] makes it, but that machine `n` has one in every tenth, so that the checks
+    /// its comparison reads go back past those the series reads.
+    fn spread(work: u64) -> Merge {
+        let alone = format!("only-{work}");
+        let mut tests = vec![("a", 100 + work), (alone.as_str(), 7)];
+        if work % 10 == 0 {
+            tests.push(("c", 1_000 + work * work));
+        }
+        let mut merge = on("m", work, &tests);
+        if let Some(machine) = merge.machines.get_mut(&("unit".to_string(), "c".to_string())) {
+            *machine = "n".to_string();
+        }
+        merge.time = Some(Time(work));
+        merge
+    }
+
+    /// Where a machine's latest check stands, read plainly from all the machine's checks, the earliest first: the sum of
+    /// the tests it shares with each of the `samples + 1` before it, against the median of those checks' sums.
+    fn plain_standing(of: &[&Merge], machine: &str, samples: usize) -> LatestStanding {
+        let (last, earlier) = of.split_last().expect("a check");
+        if earlier.len() < samples {
+            return LatestStanding::TooFew;
+        }
+        let suite = &earlier[earlier.len().saturating_sub(samples + 1)..];
+        let common: Vec<(&Key, u64)> = (last.tests.iter())
+            .filter(|(key, _)| last.machines.get(*key).is_some_and(|on| on == machine))
+            .filter(|(key, _)| (suite.iter()).all(|m| m.machines.get(*key).is_some_and(|on| on == machine)))
+            .map(|(key, millis)| (key, *millis))
+            .collect();
+        if common.is_empty() {
+            return LatestStanding::Unshared;
+        }
+        let mut sums: Vec<u64> = (suite.iter())
+            .map(|m| common.iter().map(|(key, _)| m.tests[*key]).sum())
+            .collect();
+        sums.sort_unstable();
+        let median = (sums[(sums.len() - 1) / 2] + sums[sums.len() / 2]) as f64 / 2.0;
+        let sum: u64 = common.iter().map(|(_, millis)| millis).sum();
+        LatestStanding::Judged(Latest {
+            work: last.work,
+            sum,
+            median: median.round() as u64,
+            line: (median * SLOWER_BY).round() as u64,
+            tests: common.len(),
+            slower: sum as f64 > median * SLOWER_BY,
+        })
+    }
+
+    // A history brought up one merged check at a time, checks read out of the order of their times among them, says what
+    // one made of them all says: the names, each machine's suite, the longest one test may take, the series and where
+    // each machine's latest check stands. What it says is also read plainly here from the whole list. Fails where the
+    // times of a check a comparison reads were let go of, or a check was put out of its place.
+    #[test]
+    fn a_history_brought_up_one_check_at_a_time_says_what_all_the_checks_say() {
+        let samples = 3;
+        let all: Vec<Merge> = (1..=60).map(spread).collect();
+        let mut history = History::of(samples, all[..5].to_vec());
+        // Each pair is read in the other order, and the last is read early.
+        for pair in all[5..].chunks(2) {
+            for merge in pair.iter().rev() {
+                history.add(merge.clone());
+            }
+        }
+        history.add({
+            let mut early = spread(61);
+            early.time = Some(Time(2));
+            early
+        });
+        let mut all = all;
+        all.insert(2, {
+            let mut early = spread(61);
+            early.time = Some(Time(2));
+            early
+        });
+        let names: BTreeSet<Key> = all.iter().flat_map(|m| m.tests.keys().cloned()).collect();
+        assert_eq!(history.names().as_ref(), &names);
+        assert_eq!(history.len(), all.len());
+        let slowest: Vec<f64> = (all.iter().rev())
+            .take(samples)
+            .map(|m| *m.tests.values().max().expect("a test") as f64)
+            .collect();
+        assert_eq!(history.test_time(), line(&slowest));
+        let added: Vec<(WorkNumber, u64, usize)> = (all.windows(2).skip(all.len() - 1 - SERIES_ROWS))
+            .map(|two| {
+                let new = two[1].tests.keys().filter(|k| !two[0].tests.contains_key(*k)).count();
+                (two[1].work, two[1].tests.values().sum(), new)
+            })
+            .collect();
+        let series: Vec<(WorkNumber, u64, usize)> = (history.series(SERIES_ROWS).iter())
+            .map(|row| (row.work, row.tests_millis, row.added))
+            .collect();
+        assert_eq!(series, added);
+        for suite in history.suites().of.iter() {
+            let of: Vec<&Merge> = (all.iter())
+                .filter(|m| m.machines.values().any(|on| *on == suite.machine))
+                .collect();
+            let latest = &of[of.len() - (samples + 1)..];
+            let mut tests: BTreeMap<Key, Vec<u64>> = BTreeMap::new();
+            for merge in latest {
+                for (key, on) in &merge.machines {
+                    if *on == suite.machine {
+                        tests.entry(key.clone()).or_default().push(merge.tests[key]);
+                    }
+                }
+            }
+            assert_eq!(
+                (suite.checks, &suite.tests),
+                (latest.len(), &tests),
+                "{}",
+                suite.machine
+            );
+        }
+        let machines: Vec<MachineTimes> = (["m", "n"].iter())
+            .map(|machine| {
+                let of: Vec<&Merge> = (all.iter())
+                    .filter(|m| m.machines.values().any(|on| on == machine))
+                    .collect();
+                MachineTimes {
+                    machine: machine.to_string(),
+                    checks: of.len(),
+                    standing: plain_standing(&of, machine, samples),
+                }
+            })
+            .collect();
+        assert_eq!(history.machines(), machines);
+        let whole = History::of(samples, all);
+        assert_eq!(history.tested(None), whole.tested(None));
+        assert_eq!(history.suites(), whole.suites());
+    }
+
+    // The times of the tests are kept only of the checks a comparison can read: the series' latest and each machine's
+    // latest samples + 2. Fails where every check keeps them, or one that is read let them go.
+    #[test]
+    fn the_times_of_the_tests_are_kept_only_for_the_checks_a_comparison_reads() {
+        let mut history = History::of(3, (1..=60).map(numbered).collect());
+        // The latest SERIES_ROWS + 1 = 21 checks, among which are machine m's latest 5 and machine n's (every third).
+        assert_eq!((history.len(), history.keeping_times()), (60, 21));
+        history.add(numbered(61));
+        assert_eq!((history.len(), history.keeping_times()), (61, 21));
+        // A machine whose checks are further back keeps them: the last five of machine n reach past the series' 21.
+        let far = History::of(9, (1..=60).map(numbered).collect());
+        assert_eq!(
+            far.keeping_times(),
+            21 + 4,
+            "machine n's eleven latest reach back to check 30"
         );
     }
 }
