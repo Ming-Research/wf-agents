@@ -55,6 +55,10 @@ impl Storage for Unreadable {
         self.store.outlines()
     }
 
+    fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, Fault> {
+        self.store.flow_file(version, path)
+    }
+
     fn change(
         &mut self,
         at: Time,

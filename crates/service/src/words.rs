@@ -21,10 +21,10 @@ impl fmt::Display for Fault {
                     "what was said to have come of something to be done for {work}: {failed}"
                 )
             }
-            Fault::RecoveredForkNotKept { work, run, round, n } => {
+            Fault::ForkEndNotKept { work, run, round, n } => {
                 write!(
                     f,
-                    "the charge for recovered fork {n} of round {round} of run {} of {work} was not saved",
+                    "the end of fork {n} of round {round} of run {} of {work} was not saved",
                     run.0
                 )
             }

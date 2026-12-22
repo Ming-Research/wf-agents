@@ -8,6 +8,7 @@ use flow::agents::{Tool, fill};
 use serde::Deserialize;
 
 use decide::run::Failure;
+use store::WorkNumber;
 
 use crate::{ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkPreparation, ForkProblem, Forked};
 
@@ -21,6 +22,8 @@ pub struct Request {
     pub round: Option<usize>,
     pub into: String,
     pub question: String,
+    #[serde(default)]
+    pub read_tree: bool,
     /// The keys the request holds that the tool's shape has none of.
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
@@ -63,37 +66,17 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         String::new()
     };
     let cost = format!("{:.4}{more}", forked.took.usd_micros as f64 / 1e6);
-    // What was measured of how the fork began, each said where it holds and with no cause beside it: the program
-    // compacted the session before the fork's first call, and the first request held under half of what the round ended
-    // with.
-    let mut start = String::new();
-    if forked.compacted_first {
-        start.push_str(&said(tool, "compacted", &[]));
-        start.push(' ');
-    }
-    if let (Some(first), Some(held)) = (forked.first_context, forked.held)
-        && driver::cache::began_short(first, held)
-    {
-        start.push_str(&said(
-            tool,
-            "shorter",
-            &[("first", &first.to_string()), ("held", &held.to_string())],
-        ));
-        start.push(' ');
-    }
-    let cache = match (forked.read, forked.first_context, forked.held) {
-        (Some(read), Some(_), Some(held)) if held > 0 => {
-            let share = (read.min(held) * 100 / held).to_string();
-            match forked.expired {
-                Some(minutes) if driver::cache::missed(read, held) => {
-                    said(tool, "expired", &[("share", &share), ("minutes", &minutes.to_string())])
-                }
-                _ => said(tool, "read", &[("share", &share)]),
-            }
-        }
-        _ => said(tool, "unknown_cache", &[]),
-    };
-    match block(forked.answer.as_deref(), into) {
+    let (start, cache) = cache_words(
+        tool,
+        work::fork_tree::Cache {
+            read: forked.read,
+            first_context: forked.first_context,
+            compacted: forked.compacted_first,
+            held: forked.held,
+            expired: forked.expired,
+        },
+    );
+    let result = match block(forked.answer.as_deref(), into) {
         Block::Text(text) => said(
             tool,
             "answered",
@@ -126,13 +109,48 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
                 ],
             )
         }
+    };
+    with_reading(tool, forked.diagnostic.reading.as_ref(), result)
+}
+
+fn cache_words(tool: &Tool, facts: work::fork_tree::Cache) -> (String, String) {
+    // What was measured of how the fork began, each said where it holds and with no cause beside it: the program
+    // compacted the session before the fork's first call, and the first request held under half of what the round ended
+    // with.
+    let mut start = String::new();
+    if facts.compacted {
+        start.push_str(&said(tool, "compacted", &[]));
+        start.push(' ');
     }
+    if let (Some(first), Some(held)) = (facts.first_context, facts.held)
+        && driver::cache::began_short(first, held)
+    {
+        start.push_str(&said(
+            tool,
+            "shorter",
+            &[("first", &first.to_string()), ("held", &held.to_string())],
+        ));
+        start.push(' ');
+    }
+    let cache = match (facts.read, facts.first_context, facts.held) {
+        (Some(read), Some(_), Some(held)) if held > 0 => {
+            let share = (read.min(held) * 100 / held).to_string();
+            match facts.expired {
+                Some(minutes) if driver::cache::missed(read, held) => {
+                    said(tool, "expired", &[("share", &share), ("minutes", &minutes.to_string())])
+                }
+                _ => said(tool, "read", &[("share", &share)]),
+            }
+        }
+        _ => said(tool, "unknown_cache", &[]),
+    };
+    (start, cache)
 }
 
 /// The tool uses only the facts in the diagnostic. The internal failure text is for the command line.
 pub fn failure(tool: &Tool, into: &str, failed: &ForkFailed) -> String {
     let reply = describe(tool, into, &failed.diagnostic, None);
-    if let Some(took) = failed.took {
+    let result = if let Some(took) = failed.took {
         let more = if took.unpriced {
             said(tool, "unpriced", &[])
         } else {
@@ -142,7 +160,80 @@ pub fn failure(tool: &Tool, into: &str, failed: &ForkFailed) -> String {
         said(tool, "failed_cost", &[("reason", &reply), ("cost", &cost)])
     } else {
         reply
-    }
+    };
+    with_reading(tool, failed.diagnostic.reading.as_ref(), result)
+}
+
+fn with_reading(tool: &Tool, reading: Option<&work::fork_tree::Reading>, result: String) -> String {
+    let Some(reading) = reading else {
+        return result;
+    };
+    let starts = reading
+        .starts
+        .iter()
+        .map(|start| {
+            let confirmed = start.replies.iter().filter(|reply| reply.acknowledged).count();
+            said(
+                tool,
+                "tree_start",
+                &[
+                    ("start", &start.number.to_string()),
+                    ("acknowledged", &confirmed.to_string()),
+                    ("replies", &start.replies.len().to_string()),
+                ],
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let summary = said(
+        tool,
+        "tree_history",
+        &[
+            ("work", &WorkNumber(reading.target).to_string()),
+            ("caller", &WorkNumber(reading.caller).to_string()),
+            ("call", &reading.call.0.to_string()),
+            ("starts", &starts),
+        ],
+    );
+    format!("{summary}\n\n{result}")
+}
+
+pub(crate) fn recovered(
+    tool: &Tool,
+    into: &str,
+    answer: &str,
+    took: work::Took,
+    reading: &work::fork_tree::Reading,
+) -> String {
+    let Block::Text(text) = block(Some(answer), into) else {
+        return said(tool, "tree_read_unavailable", &[]);
+    };
+    let extra = if took.unpriced {
+        said(tool, "unpriced", &[])
+    } else {
+        String::new()
+    };
+    let cost = format!("{:.4}{extra}", took.usd_micros as f64 / 1e6);
+    let cache = reading
+        .starts
+        .iter()
+        .find(|start| start.ended == work::fork_tree::End::Answered)
+        .map(|start| start.cache)
+        // default: A record without an answered start gives no cache facts.
+        .unwrap_or_default();
+    let (start, cache) = cache_words(tool, cache);
+    let answer = said(
+        tool,
+        "answered",
+        &[
+            ("into", into),
+            ("text", &text),
+            ("cost", &cost),
+            ("start", &start),
+            ("cache", &cache),
+        ],
+    );
+    with_reading(tool, Some(reading), answer)
 }
 
 fn describe(tool: &Tool, into: &str, diagnostic: &ForkDiagnostic, returned: Option<String>) -> String {
@@ -181,6 +272,7 @@ fn attempt(tool: &Tool, into: &str, attempt: &ForkAttempt, returned: Option<Stri
         ForkEnd::Stopped => said(tool, "stopped", &[]),
         ForkEnd::StoppedAsItBegan => said(tool, "stopped_as_it_began", &[]),
         ForkEnd::ProcessIo => said(tool, "process_io", &[]),
+        ForkEnd::Isolated(stop) => trial_stopped(tool, stop),
         ForkEnd::OutputIo(io) => {
             let (file, kind) = io_words(tool, io);
             let action = match io.file {
@@ -243,6 +335,38 @@ fn attempt(tool: &Tool, into: &str, attempt: &ForkAttempt, returned: Option<Stri
     }
 }
 
+fn trial_stopped(tool: &Tool, stop: work::fork_tree::Stop) -> String {
+    use work::fork_tree::{Reason, Stage};
+    let stage = match stop.stage {
+        Stage::Opening => "tree_stage_opening",
+        Stage::Question => "tree_stage_question",
+        Stage::Read => "tree_stage_read",
+        Stage::Reply => "tree_stage_reply",
+        Stage::Final => "tree_stage_final",
+        Stage::Evidence => "tree_stage_evidence",
+    };
+    let reason = match stop.reason {
+        Reason::Version => "tree_stop_version",
+        Reason::Tools => "tree_stop_tools",
+        Reason::Connectors => "tree_stop_connectors",
+        Reason::Protocol => "tree_stop_protocol",
+        Reason::Receipt => "tree_stop_receipt",
+        Reason::InvalidRequest => "tree_stop_invalid_request",
+        Reason::InvalidAnswer => "tree_stop_invalid_answer",
+        Reason::Limit => "tree_stop_limit",
+        Reason::Repeated => "tree_stop_repeated",
+        Reason::Input => "tree_stop_input",
+        Reason::Stopped => "tree_stop_stopped",
+        Reason::ProgramEnded => "tree_stop_program",
+        Reason::Evidence => "tree_stop_evidence",
+    };
+    said(
+        tool,
+        "tree_stopped",
+        &[("stage", &said(tool, stage, &[])), ("reason", &said(tool, reason, &[]))],
+    )
+}
+
 fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
     let name = match problem {
         ForkPreparation::Unknown => "unknown_cause",
@@ -254,6 +378,10 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
         ForkPreparation::SessionUnavailable => "session_unavailable",
         ForkPreparation::RoundSessionUnreadable => "round_session_unreadable",
         ForkPreparation::RoundPermissionsUnavailable => "round_permissions_unavailable",
+        ForkPreparation::TreeProjectUnavailable => "tree_project_unavailable",
+        ForkPreparation::TreeProjectMismatch => "tree_project_mismatch",
+        ForkPreparation::TreeVersionUnavailable => "tree_version_unavailable",
+        ForkPreparation::TreeReadUnavailable => "tree_read_unavailable",
         ForkPreparation::SessionIdUnavailable => "session_id_unavailable",
         ForkPreparation::EarlierRoundUnsupported { program, run, round } => {
             return said(

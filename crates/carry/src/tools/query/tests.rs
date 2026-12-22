@@ -1183,6 +1183,27 @@ fn the_store_is_always_open_to_the_tool_and_described_without_what_the_schema_hi
 }
 
 #[test]
+fn an_isolated_forks_summary_is_queryable_and_its_start_is_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let _store = store::Store::open(dir.path().join(store::FILE)).unwrap();
+    let querying = Querying::new(on(), Some(&tool("Words. {store}")), dir.path(), store::SCHEMA);
+    let said = ask(&querying, "SELECT reading FROM forked");
+    assert!(rows(&said).is_empty(), "{said}");
+    let kept = r#"{"starts":[{"ended":"answered","replies":[{"parts":[{"path":"design/decisions/a.md","from":1,"last":3,"next":4}]}]}]}"#;
+    let writer = rusqlite::Connection::open(dir.path().join(store::FILE)).unwrap();
+    writer.pragma_update(None, "foreign_keys", false).unwrap();
+    let sql = "INSERT INTO forked (work, at, run, round, usd_micros, unpriced, uncached_tokens, cache_written_tokens, \
+               cached_tokens, output_tokens, reading) VALUES (1, 1, 1, 1, 0, 1, 0, 0, 0, 0, ?1)";
+    writer.execute(sql, [kept]).unwrap();
+    let said = ask(&querying, "SELECT unpriced, reading FROM forked");
+    assert_eq!(rows(&said), [json!({"unpriced": 1, "reading": kept})], "{said}");
+    let said = ask(&querying, "SELECT reading FROM fork_began");
+    assert!(said.starts_with("The query failed: "), "{said}");
+    let said = ask(&querying, "SELECT part('fork_began','reading',1,1,10)");
+    assert!(said.contains("is no column that can be read"), "{said}");
+}
+
+#[test]
 fn a_query_of_the_real_store_naming_a_column_its_schema_hides_is_refused_and_one_of_the_others_is_answered() {
     let dir = tempfile::tempdir().unwrap();
     let store = store::Store::open(dir.path().join(store::FILE)).unwrap();

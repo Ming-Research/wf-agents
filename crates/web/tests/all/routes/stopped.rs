@@ -341,6 +341,10 @@ impl Storage for Failing {
     fn outlines(&self) -> Result<Vec<store::KeptOutline>, store::Fault> {
         self.store.outlines()
     }
+
+    fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, store::Fault> {
+        self.store.flow_file(version, path)
+    }
     fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), store::Fault> {
         self.store.keep_pull_closing(closing)
     }

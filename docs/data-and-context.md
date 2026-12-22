@@ -273,6 +273,10 @@ new session lacks it.
     the work's directory decides what a review reads (decision the-reviews-take-the-head-and-the-head-runs-the-check).
     The entries of the tree that a datum names are data, and are filled in as any datum is (25).
 
+    An isolated fork reading design files takes the tree version that the attempt at its starting message held.
+    It asks for paths and line ranges through its return. The engine checks them against the recorded Git tree and
+    sends the reply to the same fork. That exchange belongs to the fork, leaving the source round's fills as recorded.
+
 24. `AGENTS.md` is not data. It is in the system prompt of every session (decision
     the-projects-files-as-the-work-has-them): no cell watches or reads it, and none runs because of it. A session that
     was open when it changed does not receive the change: its line begins a new session at its next round, which begins

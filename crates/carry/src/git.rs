@@ -142,6 +142,17 @@ pub(crate) struct With {
 }
 
 impl With {
+    fn original_objects() -> Self {
+        Self {
+            settings: Vec::new(),
+            env: ["GIT_NO_REPLACE_OBJECTS", "GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"]
+                .into_iter()
+                .zip(["1", "1", "none"])
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            config: Vec::new(),
+        }
+    }
     /// What has git make a commit by the identity, as author and as committer: git's own four variables, which stand
     /// above every configuration and every `-c`, as every round's git is given them
     /// ([`crate::commit_lines::environment`]).
@@ -293,6 +304,15 @@ pub(crate) async fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> 
     bytes_with(dir, &With::default(), args).await
 }
 
+pub(crate) async fn original_listing(dir: &Path, commit: &str) -> Result<Vec<u8>, String> {
+    bytes_with(
+        dir,
+        &With::original_objects(),
+        &["ls-tree", "-r", "-t", "-l", "-z", "--full-tree", commit],
+    )
+    .await
+}
+
 /// Reads with git in the directory as [`bytes`] does, with what is given beside its arguments.
 pub(crate) async fn bytes_with(dir: &Path, with: &With, args: &[&str]) -> Result<Vec<u8>, String> {
     let output = crate::process::output(command(Git::Read, dir, with, args), LIMIT).await?;
@@ -319,8 +339,16 @@ pub(crate) async fn contents<S: AsRef<str>>(dir: &Path, names: &[S]) -> Result<V
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let out = cat_file(dir, names, "--batch").await?;
+    let out = cat_file(dir, &With::default(), names, "--batch").await?;
     batch(&out, names.len())
+}
+
+pub(crate) async fn original_objects(dir: &Path, ids: &[&str]) -> Result<Vec<Option<Found>>, String> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let out = cat_file(dir, &With::original_objects(), ids, "--batch").await?;
+    found(&out, ids.len())
 }
 
 /// Whether the commit holds each of these paths, a file or a directory, in their order, as one run of
@@ -346,7 +374,7 @@ pub(crate) async fn objects<S: AsRef<str>>(dir: &Path, names: &[S]) -> Result<Ve
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let out = cat_file(dir, names, "--batch-check").await?;
+    let out = cat_file(dir, &With::default(), names, "--batch-check").await?;
     let text = String::from_utf8_lossy(&out);
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() != names.len() {
@@ -394,14 +422,14 @@ pub(crate) async fn two(dir: &Path, one: &str, other: &str) -> Result<(String, S
 
 /// What one run of `git cat-file` in `mode` gives for each of these lines, which it is given on its input one to a
 /// line; a line git would read as another is refused.
-async fn cat_file<S: AsRef<str>>(dir: &Path, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
+async fn cat_file<S: AsRef<str>>(dir: &Path, with: &With, lines: &[S], mode: &str) -> Result<Vec<u8>, String> {
     if let Some(line) = lines.iter().map(AsRef::as_ref).find(|line| unreadable(line)) {
         return Err(unreadable_said(line));
     }
     let input: String = lines.iter().map(|line| format!("{}\n", line.as_ref())).collect();
     // The input is written while the output is read: git answers each line as it reads it, and would wait for its
     // output to be read while its input waits to be written. It is closed once written, so that git ends.
-    let reading = command(Git::Read, dir, &With::default(), &["cat-file", mode]);
+    let reading = command(Git::Read, dir, with, &["cat-file", mode]);
     let output = crate::process::output_given(reading, input.as_bytes(), LIMIT)
         .await
         .map_err(|unrun| match unrun {

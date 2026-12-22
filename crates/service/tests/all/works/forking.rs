@@ -513,6 +513,7 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
     let run = trial.first_run(work).await;
     let (reply, answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
+        reading: None,
         work,
         run,
         round: 1,
@@ -816,6 +817,7 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
     }
     for (at, round, n) in [(7, 1, 1), (17, 2, 2), (18, 1, 3)] {
         kept.fork_began.push(work::ForkBegan {
+            reading: None,
             at: Seq(at),
             run,
             round,
@@ -948,6 +950,7 @@ async fn recovery_keeps_both_fork_charges_when_a_later_rounds_line_is_unreadable
     }
     for (at, n) in [(6, 1), (7, 3)] {
         kept.fork_began.push(work::ForkBegan {
+            reading: None,
             at: Seq(at),
             run,
             round: 1,
@@ -1053,6 +1056,7 @@ async fn a_beginning_the_work_does_not_take_is_refused_in_the_reply_and_kept_now
     let run = trial.first_run(work).await;
     let (reply, mut answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
+        reading: None,
         work,
         run,
         round: 99,
@@ -1084,6 +1088,7 @@ async fn a_fork_asked_once_the_engine_is_to_stop_at_once_is_refused_too() {
     });
     let (reply, mut answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
+        reading: None,
         work,
         run,
         round: 1,
@@ -1115,6 +1120,7 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
     for (work, run, n) in [(ended, ended_run, 2), (going, going_run, 5)] {
         let (reply, answer) = tokio::sync::oneshot::channel();
         trial.take(Message::ForkBegins {
+            reading: None,
             work,
             run,
             round: 1,

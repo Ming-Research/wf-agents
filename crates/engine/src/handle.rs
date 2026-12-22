@@ -439,6 +439,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::BeganOn { .. }
         | Event::ForkBegan { .. }
         | Event::Forked { .. }
+        | Event::ForkRead { .. }
         | Event::Pulled { .. }
         | Event::Merged { .. }
         | Event::LotChecked { .. }
@@ -1204,22 +1205,38 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.began_on.push(BeganOn { at, run, round, head });
         }
-        Event::ForkBegan { run, round, n } => {
+        Event::ForkBegan { run, round, n, reading } => {
             // A round that began, as a fork's cost is kept: a fork is asked of a round that ran, of a work that has
             // ended too.
             if round == 0 || round > began(work, run) {
                 return Err(Refused::NoSuchRound { run, round });
             }
             let at = work.tick();
-            work.fork_began.push(ForkBegan { at, run, round, n });
+            work.fork_began.push(ForkBegan {
+                at,
+                run,
+                round,
+                n,
+                reading,
+            });
         }
-        Event::Forked { run, round, took } => {
+        Event::Forked { run, round, took } | Event::ForkRead { run, round, took, .. } => {
             // A round that began, at the place its run's entry says; a work that has ended has its fork's cost too.
             if round == 0 || round > began(work, run) {
                 return Err(Refused::NoSuchRound { run, round });
             }
             let at = work.tick();
-            work.forked.push(Forked { at, run, round, took });
+            let reading = match event {
+                Event::ForkRead { reading, .. } => Some(reading),
+                _ => None,
+            };
+            work.forked.push(Forked {
+                at,
+                run,
+                round,
+                took,
+                reading,
+            });
         }
         Event::Pulled { number, url } => {
             // Found again at each check, the same pull request is kept once.

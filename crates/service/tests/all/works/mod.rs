@@ -233,6 +233,55 @@ pub fn trial_flow() -> Compiled {
     TRIAL_FLOW.clone()
 }
 
+/// The trial flow with the design tree as a block the build reads, and the files beside the flows that say what a tree
+/// is and what agents may do, the last without reading files where `files` is not set; each compiled once.
+fn tree_flow(files: bool) -> Compiled {
+    static WITH_FILES: LazyLock<Compiled> = LazyLock::new(|| compile_tree_flow(true));
+    static WITHOUT_FILES: LazyLock<Compiled> = LazyLock::new(|| compile_tree_flow(false));
+    if files { &*WITH_FILES } else { &*WITHOUT_FILES }.clone()
+}
+
+fn compile_tree_flow(files: bool) -> Compiled {
+    let mut source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
+    let build = source.cells.get_mut("build").expect("the trial flow has a build");
+    let kinds = "[kinds]\n";
+    assert!(build.contains(kinds), "the build says how it is given its data");
+    *build = format!(
+        "reads = [\"tree\"]\n{}",
+        build.replace(kinds, "[kinds]\ntree = \"last_and_latest\"\n")
+    );
+    let mut allowed = include_str!("../../../../../flow/agents/allowed.toml").to_string();
+    if !files {
+        assert!(allowed.contains("\"files\", "), "agents may read files");
+        allowed = allowed.replace("\"files\", ", "");
+    }
+    source.files.extend(
+        [
+            (
+                "blocks/tree.toml",
+                include_str!("../../../../../flow/data/tree.toml").to_string(),
+            ),
+            ("../agents/allowed.toml", allowed),
+            (
+                "../agents/tree.toml",
+                include_str!("../../../../../flow/agents/tree.toml").to_string(),
+            ),
+        ]
+        .map(|(path, text)| (path.to_string(), text)),
+    );
+    let has = flow::Has {
+        sources: BTreeSet::from([
+            driver::DEPENDENCIES.to_string(),
+            driver::RUNNING.to_string(),
+            flow::ANSWER.to_string(),
+            flow::TREE.to_string(),
+        ]),
+        acts: BTreeSet::from(["merge".to_string()]),
+        ..Default::default()
+    };
+    flow::compile(&source, &has).expect("the flow with a tree compiles")
+}
+
 /// The name of the flow of a project's root in the tests ([`keeper_flow`]).
 pub const KEEPER: &str = "keeper";
 
@@ -324,6 +373,7 @@ struct Forks {
     tool: Option<flow::agents::Tool>,
     answers: Arc<Mutex<std::collections::VecDeque<Result<service::Forked, service::ForkFailed>>>>,
     asked: Arc<Mutex<Vec<service::Fork>>>,
+    saved: Arc<Mutex<Vec<(work::fork_tree::Reading, String)>>>,
     script: Arc<Mutex<ForkScript>>,
     /// What works out the views of the tool `look`, which the loop answers a call of itself, where a cell may ask it.
     views: Option<Arc<dyn service::Views>>,
@@ -336,6 +386,9 @@ struct Forks {
     /// The calls of tools the loop gave the tools' carrier, in the order given, as they were given.
     called: Arc<Mutex<Vec<Called>>>,
     recoveries: Option<RecoveryStarts>,
+    /// Set, the trial flow keeps the design tree ([`tree_flow`]), whose agents may or may not read files as it says,
+    /// and each round of the build says it was filled with the tree's latest version.
+    tree: Option<bool>,
 }
 
 type RecoveryStarts = Arc<Mutex<Vec<(usize, Vec<store::Recovery>)>>>;
@@ -362,6 +415,7 @@ struct ForkScript {
     panics: bool,
     /// The forks the engine was found to have ended on, as the loop asked it what they took.
     lefts: Vec<service::ForkLeft>,
+    trial_answers_read: usize,
 }
 
 /// What a fork the engine ended on took, as the carrier says where the loop asks it.
@@ -664,6 +718,9 @@ impl Trial {
             | Message::UsageRead { .. }
             | Message::UsageObserved { .. }
             | Message::ForkBegins { .. }
+            | Message::HappenedAndKept { .. }
+            | Message::TrialResult { .. }
+            | Message::Read(_)
             | Message::HostRead { .. }
             | Message::PullsClosed { .. }) => {
                 self.service.take(message).expect("the loop takes it");
@@ -994,7 +1051,8 @@ fn open(
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     // A project's root that keeps the items, where the loop has the tool it keeps them by.
-    let mut flows = vec![trial_flow(), repo_flows::home(), repo_flows::deliver()];
+    let trial = forks.tree.map_or_else(trial_flow, tree_flow);
+    let mut flows = vec![trial, repo_flows::home(), repo_flows::deliver()];
     if forks.acting.is_some() {
         flows.push(keeper_flow());
     }
@@ -1038,6 +1096,16 @@ struct Warm {
 impl Rounds for Warm {
     fn give(&self, round: Round, reply: RoundReply) {
         reply.teller().ran_on(1, ran_on(round.account.as_ref()));
+        if self.forks.tree.is_some() && round.cell.id.as_str() == "build" {
+            let versions = round.kept.contents.keys().filter(|(block, _)| block.0 == "tree");
+            if let Some((block, version)) = versions.max_by_key(|(_, version)| *version) {
+                let fill = work::Fill::Whole {
+                    block: block.clone(),
+                    version: *version,
+                };
+                reply.teller().filled(1, vec![fill]);
+            }
+        }
         self.recording.give(round, reply);
     }
 
@@ -1088,6 +1156,9 @@ impl Rounds for Warm {
     {
         self.forks.asked.lock().expect("the forks asked").push(fork.clone());
         let forks = self.forks.clone();
+        if fork.tree_trial.is_some() {
+            return Box::pin(isolated(fork, forks));
+        }
         Box::pin(async move {
             let (waits, panics) = {
                 let mut script = forks.script.lock().expect("the forks");
@@ -1138,6 +1209,105 @@ impl Rounds for Warm {
         self.forks.script.lock().expect("the forks").lefts.push(left);
         Box::pin(async { what_a_left_fork_took() })
     }
+
+    fn recover_fork(
+        &self,
+        left: service::ForkLeft,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = service::ForkRecovery> + Send + '_>> {
+        Box::pin(async move {
+            let reading = left.reading.as_deref().and_then(|begin| {
+                self.forks
+                    .saved
+                    .lock()
+                    .expect("the saved answers")
+                    .iter()
+                    .find_map(|(saved, _)| {
+                        (saved.target == begin.target && saved.fork == begin.fork && saved.call == begin.call)
+                            .then(|| saved.clone())
+                    })
+            });
+            let took = self.fork_left(left).await;
+            service::ForkRecovery { took, reading }
+        })
+    }
+
+    fn trial_answer<'a>(
+        &'a self,
+        reading: &'a work::fork_tree::Reading,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, service::ForkFailed>> + Send + 'a>> {
+        Box::pin(async move {
+            self.forks.script.lock().expect("the forks").trial_answers_read += 1;
+            self.forks
+                .saved
+                .lock()
+                .expect("the saved answers")
+                .iter()
+                .find(|(recorded, _)| recorded == reading)
+                .map(|(_, answer)| answer.clone())
+                .ok_or_else(|| {
+                    service::ForkFailed::before_start(
+                        "No matching test answer.",
+                        service::ForkPreparation::TreeReadUnavailable,
+                    )
+                })
+        })
+    }
+}
+
+/// The test carrier's isolated fork: it records the beginning with the source it was handed, then answers as the test
+/// says, or runs until it is given up, leaving an interrupted record to be recovered.
+async fn isolated(fork: service::Fork, forks: Forks) -> Result<service::Forked, service::ForkFailed> {
+    use work::fork_tree::{End, Reading, Start};
+    let trial = fork.tree_trial.clone().expect("an isolated fork");
+    let tried = trial.tries.last().expect("an attempt of the round");
+    let (commit, tree) = (tried.tree.as_deref())
+        .and_then(|version| version.split_once(' '))
+        .expect("the original tree");
+    let mut reading = Reading {
+        caller: trial.caller.0,
+        call: trial.call,
+        target: fork.work.0,
+        project: trial.project.clone(),
+        run: fork.run,
+        round: fork.round,
+        attempt: tried.ran.attempt,
+        message: "original-message".into(),
+        program: tried.ran.on.program.clone(),
+        model: tried.ran.on.model.clone(),
+        effort: tried.ran.on.effort.clone(),
+        commit: commit.into(),
+        tree: tree.into(),
+        fork: trial.previous.as_ref().map_or(1, |previous| previous.fork + 1),
+        into: fork.into.clone(),
+        form_digest: "form".into(),
+        starts: vec![Start {
+            number: 1,
+            opening: "opening".into(),
+            question: "question".into(),
+            replies: Vec::new(),
+            ended: End::Interrupted,
+            answer_digest: None,
+            stop: None,
+            cache: Default::default(),
+        }],
+    };
+    fork.teller.begins_reading(&reading).await?;
+    if std::mem::take(&mut forks.script.lock().expect("the forks").waits) {
+        (forks.saved.lock().expect("the saved answers")).push((reading, String::new()));
+        let mut cut = fork.cut.clone();
+        // default: The engine stopping drops the way to cut the fork, which ends its program as a cut does.
+        let _ = cut.wait_for(|cut| *cut).await;
+        return Err(service::ForkFailed::before_start(
+            "The fork's program was stopped.",
+            service::ForkPreparation::GivenUp,
+        ));
+    }
+    let answer = forks.answers.lock().expect("the forks").pop_front();
+    let mut answer = answer.expect("a fork is asked that the test gave no answer for")?;
+    reading.starts[0].ended = End::Answered;
+    reading.starts[0].answer_digest = Some("verified".into());
+    answer.diagnostic.reading = Some(reading);
+    Ok(answer)
 }
 
 /// The scripted carriers, recording what they are handed after checking that the store holds it as to be done.

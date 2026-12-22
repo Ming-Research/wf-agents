@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Fault;
 
@@ -60,4 +60,15 @@ pub(crate) fn outlines(db: &Connection) -> Result<Vec<KeptOutline>, Fault> {
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn file(db: &Connection, version: &str, path: &str) -> Result<Option<String>, Fault> {
+    Ok(db
+        .query_row(
+            "SELECT flow_files.text FROM flows JOIN json_each(flows.files) AS file
+               JOIN flow_files ON flow_files.digest = file.value WHERE flows.version = ?1 AND file.key = ?2",
+            params![version, path],
+            |row| row.get(0),
+        )
+        .optional()?)
 }

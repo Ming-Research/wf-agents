@@ -29,7 +29,7 @@ use crate::versions::RoundLine;
 
 mod forks;
 use forks::PriceChange;
-pub use forks::{FORK_LATER_LIMIT, ForkOrigin, ForkRecovery, LaterRounds, LaterRoundsPage};
+pub use forks::{FORK_LATER_LIMIT, ForkOrigin, ForkRecovery, ForkTry, LaterRounds, LaterRoundsPage};
 
 /// How many values a history needs at least before it gives a line: 19, of which a value of the same kind is the largest
 /// one time in twenty, so that a line from fewer would stand on too little. It is the same for every installation, and
@@ -1629,6 +1629,9 @@ impl Tally {
         for (j, f) in filled.iter().enumerate() {
             let at = (f.run, f.round, f.attempt);
             self.detail.fills.entry(at).or_default().push(m.filled.len + j);
+            if indexes_forks {
+                self.fork_filled(f);
+            }
             for fill in &f.fills {
                 if let work::Fill::Results(given) = fill {
                     for halt in given {
@@ -1745,7 +1748,10 @@ impl Tally {
                 );
             }
         }
-        for fork in forked {
+        for (index, fork) in forked.iter().enumerate() {
+            if indexes_forks {
+                self.fork_reading(fork, m.forked.len + index);
+            }
             self.spent += fork.took.usd_micros;
             let (forked, broken) = self.took.forked.and(&fork.took);
             self.took.forked = forked;
@@ -3133,6 +3139,7 @@ mod tests {
         });
         assert_eq!(totals(&work).0, 1_020_000.0);
         work.forked.push(work::Forked {
+            reading: None,
             at: decide::Seq(6),
             run: decide::RunId(1),
             round: 1,
@@ -3936,6 +3943,7 @@ mod tests {
         fn fork(&mut self, run: u64, usd_micros: u64) {
             let at = self.next();
             self.work.forked.push(work::Forked {
+                reading: None,
                 at,
                 run: RunId(run),
                 round: 1,
@@ -4783,6 +4791,193 @@ mod tests {
     }
 
     #[test]
+    fn a_fork_reads_the_tree_held_by_each_attempt_in_its_own_session() {
+        let outline = outline_with_agent();
+        let cell = &outline.cells[0];
+        let mut grown = Grown::default();
+        let tree = decide::BlockId::from("tree");
+        grown.wrote("tree", decide::Outsider::Outside);
+        let first = decide::Seq(grown.place);
+        grown.work.contents.insert((tree.clone(), first), "first".into());
+        grown.start(1, cell.id.as_str());
+        grown.round(1, "sonnet", None);
+        let mut earlier = grown.work.ran[0].clone();
+        let at = grown.next();
+        grown.work.filled.push(work::Filled {
+            at,
+            run: earlier.run,
+            round: 1,
+            attempt: 1,
+            fills: vec![work::Fill::Whole {
+                block: tree.clone(),
+                version: first,
+            }],
+        });
+        grown.wrote("tree", decide::Outsider::Outside);
+        let next = decide::Seq(grown.place);
+        grown.work.contents.insert((tree.clone(), next), "next".into());
+        earlier.at = grown.next();
+        earlier.attempt = 2;
+        earlier.on.model = "opus".into();
+        earlier.on.effort = Some("high".into());
+        grown.work.ran.push(earlier.clone());
+        let at = grown.next();
+        grown.work.filled.push(work::Filled {
+            at,
+            run: earlier.run,
+            round: 1,
+            attempt: 2,
+            fills: vec![work::Fill::Change {
+                block: tree.clone(),
+                version: next,
+                since: first,
+            }],
+        });
+        grown.back(1, None, None);
+        grown.round(1, "other", None);
+        grown.back(1, None, None);
+        let mut incremental = Tally::of_outline(&outline, &grown.work, &as_named);
+
+        grown.session(cell.line.as_deref().expect("an agent line"), work::Why::Lost);
+        grown.start(2, cell.id.as_str());
+        grown.round(2, "sonnet", None);
+        let mut name = tree.clone();
+        for number in 0..64 {
+            let renamed = decide::BlockId::from(format!("tree-{number}").as_str());
+            let at = grown.next();
+            grown.work.read(
+                at,
+                decide::Reading {
+                    blocks: [(name, renamed.clone())].into(),
+                    ..Default::default()
+                },
+            );
+            name = renamed;
+        }
+        incremental.catch_up_outline(&outline, &grown.work, &as_named);
+        let rebuilt = Tally::of_outline(&outline, &grown.work, &as_named);
+        for tally in [&incremental, &rebuilt] {
+            let read = decide::entries_read();
+            let original = tally.fork_tries(&grown.work, (RunId(1), 1), &tree).unwrap();
+            assert!(
+                decide::entries_read() - read < 32,
+                "the lookup must not read the later moves"
+            );
+            let [first, second] = original.as_slice() else {
+                panic!("two attempts")
+            };
+            assert_eq!(first.tree.as_deref(), Some("first"));
+            assert_eq!(first.ran.on.model, "sonnet");
+            assert_eq!(second.tree.as_deref(), Some("next"));
+            assert_eq!(second.ran.on.model, "opus");
+            assert_eq!(second.ran.on.effort.as_deref(), Some("high"));
+            assert_eq!(
+                tally.fork_tries(&grown.work, (RunId(1), 2), &tree).unwrap()[0]
+                    .tree
+                    .as_deref(),
+                Some("next")
+            );
+            assert!(
+                tally.fork_tries(&grown.work, (RunId(2), 1), &tree).unwrap()[0]
+                    .tree
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn a_fork_reads_a_tree_version_a_run_committed_through_a_flow_move() {
+        let outline = outline_with_agent();
+        let cell = &outline.cells[0];
+        let mut grown = Grown::default();
+        let tree = decide::BlockId::from("tree");
+        // A run's commit is a write of that run, at the run's own place, with no written entry.
+        let committed = grown.next();
+        grown
+            .work
+            .contents
+            .insert((tree.clone(), committed), "committed".into());
+        grown.start(1, cell.id.as_str());
+        grown.round(1, "sonnet", None);
+        let at = grown.next();
+        grown.work.filled.push(work::Filled {
+            at,
+            run: RunId(1),
+            round: 1,
+            attempt: 1,
+            fills: vec![work::Fill::Whole {
+                block: tree.clone(),
+                version: committed,
+            }],
+        });
+        grown.back(1, None, None);
+        let found = |grown: &Grown| {
+            let tally = Tally::of_outline(&outline, &grown.work, &as_named);
+            tally.fork_tries(&grown.work, (RunId(1), 1), &tree).unwrap()[0]
+                .tree
+                .clone()
+        };
+        assert_eq!(found(&grown).as_deref(), Some("committed"));
+        let at = grown.next();
+        grown.work.read(
+            at,
+            decide::Reading {
+                blocks: [(tree.clone(), decide::BlockId::from("design"))].into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(found(&grown).as_deref(), Some("committed"));
+    }
+
+    #[test]
+    fn an_isolated_fork_completion_is_indexed_by_the_asking_work_and_call() {
+        let outline = outline_with_agent();
+        let mut grown = Grown::default();
+        grown.start(1, outline.cells[0].id.as_str());
+        grown.round(1, "sonnet", None);
+        grown.back(1, None, None);
+        let add = |grown: &mut Grown, caller, charge| {
+            grown.fork(1, charge);
+            let fork = grown.work.forked.last_mut().unwrap();
+            fork.reading = Some(Box::new(work::fork_tree::Reading {
+                caller,
+                call: decide::HaltId(5),
+                target: 3,
+                project: "project".into(),
+                run: RunId(1),
+                round: 1,
+                attempt: 1,
+                message: "original-message".into(),
+                program: "claude".into(),
+                model: "sonnet".into(),
+                effort: None,
+                commit: "commit".into(),
+                tree: "tree".into(),
+                fork: fork.at.0 as usize,
+                into: "found".into(),
+                form_digest: "form".into(),
+                starts: Vec::new(),
+            }));
+        };
+        add(&mut grown, 4, 100);
+        let mut tally = Tally::of_outline(&outline, &grown.work, &as_named);
+        for caller in 5..1_029 {
+            add(&mut grown, caller, caller);
+        }
+        add(&mut grown, 4, 200);
+        tally.catch_up_outline(&outline, &grown.work, &as_named);
+        let rebuilt = Tally::of_outline(&outline, &grown.work, &as_named);
+        for tally in [&tally, &rebuilt] {
+            let read = |caller| tally.fork_trial(&grown.work, caller, decide::HaltId(5));
+            let before = decide::entries_read();
+            assert_eq!(read(4).unwrap().took.usd_micros, 200);
+            assert_eq!(read(17).unwrap().took.usd_micros, 17);
+            assert!(read(2).is_none());
+            assert!(decide::entries_read() - before <= 4);
+        }
+    }
+
+    #[test]
     fn a_fork_reads_attempts_cache_and_ping_prices_by_the_rounds_line_after_a_flow_move() {
         let mut outline = outline_with_agent();
         let mut still_old = outline.cells[0].clone();
@@ -5038,6 +5233,7 @@ mod tests {
 
             let early = grown.next();
             grown.work.fork_began.push(work::ForkBegan {
+                reading: None,
                 at: early,
                 run: RunId(1),
                 round: 1,
@@ -5072,6 +5268,7 @@ mod tests {
 
             let late = grown.next();
             grown.work.fork_began.push(work::ForkBegan {
+                reading: None,
                 at: late,
                 run: RunId(1),
                 round: 1,

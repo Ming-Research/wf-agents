@@ -186,6 +186,33 @@ pub fn forked(args: Vec<String>, begins: Option<&str>) -> Vec<String> {
     args
 }
 
+pub fn isolated(round: &RoundStart, message: &str) -> Vec<String> {
+    // Refuse tools also at the hook, before an unexpected tool could run.
+    let permissions = program::Permissions::of(false, &[], round.dir, round.dir, &[]);
+    let mut args = forked(
+        arguments(&RoundStart {
+            permissions: &permissions,
+            ..round.clone()
+        }),
+        Some(message),
+    );
+    if let Some(sources) = args.iter().position(|arg| arg == "--setting-sources") {
+        args[sources + 1].clear();
+    }
+    args.extend(
+        [
+            "--disallowedTools",
+            "mcp__*",
+            "--permission-mode",
+            "dontAsk",
+            "--no-session-persistence",
+            "--replay-user-messages",
+        ]
+        .map(str::to_owned),
+    );
+    args
+}
+
 /// The arguments of a call that only reads its session, as a keep-warm ping makes: those of the session's round, but
 /// for its settings' hooks, which gain one that refuses every use of a tool before it runs ([`refusal`]), so that
 /// the call changes nothing in the worktree the work's other lines run in. The tools stay in the request, as for a
@@ -481,6 +508,49 @@ mod tests {
         assert_eq!(is["autoMemoryEnabled"], false);
         assert_eq!(is["hooks"]["PreToolUse"][0]["matcher"], "*");
         assert_eq!(is["hooks"]["PreToolUse"][0]["hooks"][0]["command"], refusal());
+    }
+
+    #[test]
+    fn an_isolated_fork_keeps_its_source_and_disables_cli_tools_and_persistence() {
+        let dir = Path::new("isolated");
+        let files = Files::of("isolated/compacted");
+        let permissions =
+            program::Permissions::of(false, &[flow::agents::Ability::Files], Path::new("worktree"), dir, &[]);
+        let args = isolated(
+            &RoundStart {
+                model: "claude-sonnet-5-5",
+                effort: Some("high"),
+                system: "SYSTEM",
+                form: "SCHEMA",
+                permissions: &permissions,
+                hooks: &files.hooks(),
+                dir,
+                compact_at: None,
+                session: Some("session"),
+                begin: Begin::Resume,
+                message: "",
+            },
+            "original-message",
+        );
+        let value = |flag| args.iter().position(|arg| arg == flag).map(|i| args[i + 1].as_str());
+        assert_eq!(value("--resume"), Some("session"));
+        assert_eq!(value("--resume-session-at"), Some("original-message"));
+        assert_eq!(value("--model"), Some("claude-sonnet-5-5"));
+        assert_eq!(value("--effort"), Some("high"));
+        assert_eq!(value("--setting-sources"), Some(""));
+        assert_eq!(value("--tools"), Some(""));
+        assert_eq!(value("--disallowedTools"), Some("mcp__*"));
+        assert_eq!(args.iter().filter(|arg| *arg == "--tools").count(), 1);
+        assert_eq!(value("--add-dir"), None);
+        for flag in [
+            "--fork-session",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--replay-user-messages",
+        ] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}");
+        }
     }
 
     // A call that only reads its session, as a keep-warm ping is, gains the hook that refuses every tool and nothing

@@ -1182,24 +1182,30 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         },
     )?
     .into();
-    out.fork_began = rows(
+    for (mut fork, reading) in rows(
         db,
         query!(
             part,
-            "SELECT at, run, round, n FROM fork_began WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, round, n, reading FROM fork_began WHERE work = ?1 ORDER BY at",
             End::at("fork_began"),
         ),
         &values,
         |row| {
-            Ok(ForkBegan {
-                at: Seq(row.get(0)?),
-                run: RunId(row.get(1)?),
-                round: row.get(2)?,
-                n: row.get(3)?,
-            })
+            Ok((
+                ForkBegan {
+                    at: Seq(row.get(0)?),
+                    run: RunId(row.get(1)?),
+                    round: row.get(2)?,
+                    n: row.get(3)?,
+                    reading: None,
+                },
+                row.get::<_, Option<String>>(4)?,
+            ))
         },
-    )?
-    .into();
+    )? {
+        fork.reading = reading.as_deref().map(|text| parse("fork_began", text)).transpose()?;
+        out.fork_began.push(fork);
+    }
     out.began_on = rows(
         db,
         query!(
@@ -1241,28 +1247,34 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         out.workflow_cancellations
             .insert((key, state.answered()), work::WorkflowCancellation { at, state });
     }
-    out.forked = rows(
+    for (mut fork, reading) in rows(
         db,
         query!(
             part,
             concat!(
                 "SELECT at, run, round, ",
                 took_columns!(),
-                " FROM forked WHERE work = ?1 ORDER BY at"
+                ", reading FROM forked WHERE work = ?1 ORDER BY at"
             ),
             End::at("forked"),
         ),
         &values,
         |row| {
-            Ok(Forked {
-                at: Seq(row.get(0)?),
-                run: RunId(row.get(1)?),
-                round: row.get(2)?,
-                took: took_at(row, 3)?,
-            })
+            Ok((
+                Forked {
+                    at: Seq(row.get(0)?),
+                    run: RunId(row.get(1)?),
+                    round: row.get(2)?,
+                    took: took_at(row, 3)?,
+                    reading: None,
+                },
+                row.get::<_, Option<String>>(9)?,
+            ))
         },
-    )?
-    .into();
+    )? {
+        fork.reading = reading.as_deref().map(|text| parse("forked", text)).transpose()?;
+        out.forked.push(fork);
+    }
     out.merges = rows(
         db,
         query!(
@@ -2430,10 +2442,15 @@ pub(crate) fn save(
         )?;
     }
     for f in fork_began {
+        let reading = f
+            .reading
+            .as_ref()
+            .map(|reading| json("fork_began", reading))
+            .transpose()?;
         execute(
             db,
-            "INSERT INTO fork_began (work, at, run, round, n) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![w, f.at.0, f.run.0, f.round, f.n],
+            "INSERT INTO fork_began (work, at, run, round, n, reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![w, f.at.0, f.run.0, f.round, f.n, reading],
         )?;
     }
     for b in began_on {
@@ -2444,17 +2461,19 @@ pub(crate) fn save(
         )?;
     }
     for f in forked {
+        let reading = f.reading.as_ref().map(|reading| json("forked", reading)).transpose()?;
         execute(
             db,
             concat!(
                 "INSERT INTO forked (work, at, run, round, ",
                 took_columns!(),
-                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+                ", reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &f.at.0, &f.run.0, &f.round]
                     .into_iter()
-                    .chain(took_params(&f.took)),
+                    .chain(took_params(&f.took))
+                    .chain([&reading as &dyn ToSql]),
             ),
         )?;
     }

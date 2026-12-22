@@ -272,6 +272,13 @@ mod tests {
     // The settings are told which variables are a credential above an account's key and which the program reads itself:
     // an API key and an access token of its own, and every variable of its two prefixes. Fails where a settings file
     // could give the program a credential of no account's.
+    // Isolated reading is offered only to a program that can begin at a proved message, which this one cannot.
+    #[test]
+    fn codex_offers_no_isolated_fork() {
+        assert!(!Codex.forks_at_earlier_round());
+        assert!(Codex.last_isolated_message(b"{}\n").is_err());
+    }
+
     #[test]
     fn the_credentials_above_an_accounts_key_and_the_variables_it_reads_are_told_to_the_settings() {
         for name in ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"] {

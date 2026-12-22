@@ -713,6 +713,13 @@ pub struct Launched {
     pub program: String,
 }
 
+#[derive(Debug)]
+pub enum ForkTreeError {
+    NoVersion,
+    NoAuthority,
+    Store(store::Fault),
+}
+
 /// Drives the engine for every work the store holds.
 pub struct Driver {
     /// The launch of the engine this driver runs on: what takes each thing that happens to a work names it.
@@ -4976,6 +4983,61 @@ impl Driver {
     pub fn fork_accounts(&self, program: &str, original: Option<&str>, pin: Option<&str>) -> accounts::SessionAccounts {
         self.accounts
             .for_session(program, original, pin, |name| self.limit_reset(name))
+    }
+
+    /// The recorded attempts and entry directories for a historical design-tree trial.
+    pub fn fork_tree(
+        &self,
+        work: WorkNumber,
+        run: decide::RunId,
+        round: usize,
+    ) -> Result<(Vec<history::ForkTry>, Vec<String>), ForkTreeError> {
+        use flow::agents::{AGENTS_DIR, ALLOWED_FILE, Ability, Allowed, TREE_FILE, Tree};
+        let kept = self.work(work).ok_or(ForkTreeError::NoVersion)?;
+        let tally = self.tally(work).ok_or(ForkTreeError::NoVersion)?;
+        let began = tally.began_at(run, round).ok_or(ForkTreeError::NoVersion)?;
+        let flows = &kept.work.flows;
+        let index = flows.partition_point(|on| on.at < began);
+        let on = flows
+            .get(index.checked_sub(1).ok_or(ForkTreeError::NoVersion)?)
+            .ok_or(ForkTreeError::NoVersion)?;
+        let version = on.version.as_deref().ok_or(ForkTreeError::NoVersion)?;
+        let outline = if index == flows.len() {
+            kept.on.outline()
+        } else {
+            if kept.passed.len() + 1 != flows.len() {
+                return Err(ForkTreeError::NoVersion);
+            }
+            kept.passed.get(index - 1).map(Arc::as_ref)
+        }
+        .ok_or(ForkTreeError::NoVersion)?;
+        let mut sources = outline.from.iter().filter(|(_, source)| source.as_str() == flow::TREE);
+        let (tree, _) = sources.next().ok_or(ForkTreeError::NoVersion)?;
+        if sources.next().is_some() {
+            return Err(ForkTreeError::NoVersion);
+        }
+        let tries = tally
+            .fork_tries(kept.work, (run, round), tree)
+            .ok_or(ForkTreeError::NoVersion)?;
+        if !tries.iter().any(|trial| trial.tree.is_some()) {
+            return Err(ForkTreeError::NoVersion);
+        }
+        let file = |name| {
+            self.store
+                .flow_file(version, &format!("../{AGENTS_DIR}/{name}"))
+                .map_err(ForkTreeError::Store)?
+                .ok_or(ForkTreeError::NoAuthority)
+        };
+        let allowed: Allowed = flow::strict::text(&file(ALLOWED_FILE)?)
+            .whole(ALLOWED_FILE)
+            .map_err(|_| ForkTreeError::NoAuthority)?;
+        if !allowed.may.contains(&Ability::Files) {
+            return Err(ForkTreeError::NoAuthority);
+        }
+        let rules: Tree = flow::strict::text(&file(TREE_FILE)?)
+            .whole(TREE_FILE)
+            .map_err(|_| ForkTreeError::NoAuthority)?;
+        Ok((tries, rules.format.kinds.into_iter().map(|kind| kind.dir).collect()))
     }
 
     /// What is said in each words block of the work of this number, as the driver keeps it ([`news::Words`]); none for

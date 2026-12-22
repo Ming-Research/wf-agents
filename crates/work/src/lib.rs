@@ -19,6 +19,7 @@ pub mod began_on;
 pub mod conversation;
 pub mod filled;
 pub mod flows;
+pub mod fork_tree;
 pub mod gave;
 pub mod keyed;
 pub mod lots;
@@ -1391,6 +1392,7 @@ mod tests {
             failed: None,
         };
         let fork = |at, usd| Forked {
+            reading: None,
             at: Seq(at),
             run: RunId(1),
             round: 1,
@@ -1494,12 +1496,14 @@ mod tests {
     fn a_fork_that_began_is_unended_until_a_fork_of_its_round_is_kept_after_it() {
         let mut work = Work::default();
         let began = |at, run, round, n| ForkBegan {
+            reading: None,
             at: Seq(at),
             run: RunId(run),
             round,
             n,
         };
         let ended = |at, run, round| Forked {
+            reading: None,
             at: Seq(at),
             run: RunId(run),
             round,

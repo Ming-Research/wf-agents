@@ -214,10 +214,21 @@ pub enum Event {
     /// A fork of the session the round of this number of the run ran in began, being the fork of this number of that
     /// round, before its program was started: kept with the work, so that what the fork takes is recorded once it ends,
     /// or, where the engine ended first, as the next one starts ([`work::unended_forks`]).
-    ForkBegan { run: RunId, round: usize, n: usize },
+    ForkBegan {
+        run: RunId,
+        round: usize,
+        n: usize,
+        reading: Option<Box<work::fork_tree::Reading>>,
+    },
     /// A fork of the session the round of this number of the run ran in, asked a question, ended, having taken this,
     /// whether it answered or not. It is taken of a work that has ended too, and in whatever place the run's round is.
     Forked { run: RunId, round: usize, took: Took },
+    ForkRead {
+        run: RunId,
+        round: usize,
+        took: Took,
+        reading: Box<work::fork_tree::Reading>,
+    },
     /// The host of the work's repository found the work checked through the pull request of this number, at this
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.
     Pulled { number: u64, url: String },

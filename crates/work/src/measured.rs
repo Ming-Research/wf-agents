@@ -103,6 +103,8 @@ pub struct Forked {
     /// Which round of the run, the first being one.
     pub round: usize,
     pub took: Took,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<Box<crate::fork_tree::Reading>>,
 }
 
 /// A fork of a round's session that began, at a place of its own in the order of what happened to the work, before its
@@ -119,15 +121,18 @@ pub struct ForkBegan {
     /// Which fork of the round it is: the first number its files were free at, the first being one. A fork the engine
     /// asked again under another account has the files of each of its starts at this number and those after it.
     pub n: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<Box<crate::fork_tree::Reading>>,
 }
 
 /// The forks of the work that began and were not recorded as ended, in the order they began: each [`ForkBegan`] that no
-/// [`Forked`] of its run and round follows, a [`Forked`] ending the earliest begun fork of its round that is not
-/// ended. Forks of one round are asked one after another (a fork holds its line), and a fork kept before beginning was
-/// recorded has no entry to end, so that a fork has the one entry that ends it whatever came before.
+/// [`Forked`] follows for the same run and round. An isolated end names its beginning by fork number. An ordinary end
+/// closes the earliest open ordinary beginning of its round. Older forks that began before starts were kept end none.
 pub fn unended_forks(work: &Work) -> Vec<&ForkBegan> {
     let mut open: Vec<&ForkBegan> = Vec::new();
-    let mut ends: Vec<(Seq, RunId, usize)> = (work.forked.iter()).map(|f| (f.at, f.run, f.round)).collect();
+    let mut ends: Vec<_> = (work.forked.iter())
+        .map(|f| (f.at, f.run, f.round, f.reading.as_ref().map(|reading| reading.fork)))
+        .collect();
     ends.sort();
     let mut began: Vec<&ForkBegan> = work.fork_began.iter().collect();
     began.sort_by_key(|b| b.at);
@@ -140,8 +145,10 @@ pub fn unended_forks(work: &Work) -> Vec<&ForkBegan> {
             open.push(began[b]);
             b += 1;
         } else {
-            let (_, run, round) = ends[e];
-            if let Some(i) = open.iter().position(|o| o.run == run && o.round == round) {
+            let (_, run, round, trial) = ends[e];
+            if let Some(i) = open.iter().position(|o| {
+                o.run == run && o.round == round && o.reading.as_ref().map(|reading| reading.fork) == trial
+            }) {
                 open.remove(i);
             }
             e += 1;

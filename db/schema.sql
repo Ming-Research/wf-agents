@@ -1100,6 +1100,7 @@ CREATE TABLE fork_began (
     run INTEGER NOT NULL,
     round INTEGER NOT NULL,
     n INTEGER NOT NULL,
+    reading TEXT, -- Hidden from agents. The isolated call and source before its program starts.
     PRIMARY KEY (work, at)
 );
 
@@ -1116,6 +1117,9 @@ CREATE TABLE forked (
     cache_written_tokens INTEGER,
     cached_tokens INTEGER NOT NULL,
     output_tokens INTEGER NOT NULL,
+    -- The isolated reading trial, as JSON: source, caller, approved paths, ranges and delivery status by start.
+    -- Ordinary forks name none. This summary contains no file text or raw answers.
+    reading TEXT,
     PRIMARY KEY (work, at)
 );
 

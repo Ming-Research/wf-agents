@@ -47,6 +47,13 @@ A cell of the engineer or the study flow asks a fork of a past round by the tool
 A fork tool result with no answer gives what it knows: start, stage, recognized error, a file the engine could not keep and why, model calls, what the block lacks; says what is unknown; no raw output.
 - rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.
 
+### decision isolated-forks-read-the-design-tree-through-the-engine
+A same-project fork may ask the engine for ranges of original design files and lists of eligible paths, and its reading summary is available through query.
+- rejected: an agent proposed using the program's native file reader in a separate checkout; the architect rejected it for the owner, because the engine can verify the exact scope and text of each reply through its own reader (data: `research/fork-design-reads.md`).
+- rejected: an agent proposed asking for file names only from the original session; the architect rejected it for the owner, because the trial must let the agent discover which files bear on the task.
+- rejected: an agent proposed permitting an isolated trial across projects; the architect rejected it for the owner, because the recorded project gives the needed file access boundary.
+- rejected: an agent proposed keeping reading details for recovery alone; the architect rejected it for the owner, because an engineer must be able to verify the reads after a withdrawal or restart.
+
 ### decision tests-run-where-the-host-checks
 `run_tests` runs named tests and says other failures, on the commit named, else the branch's last: on GitHub by the fast workflow on a branch of its own; locally by the check command on a checkout.
 - rejected: an agent proposed letting an agent's tests run on the machine the agents run on; the owner rejected it, because the old system ran them only in CI.

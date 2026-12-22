@@ -730,6 +730,9 @@ pub trait Storage {
     /// Every version of a flow kept, with its outline, in the order of their digests.
     fn outlines(&self) -> Result<Vec<KeptOutline>, Fault>;
 
+    /// One file of a kept flow version, if both the version and the path were recorded.
+    fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, Fault>;
+
     /// Keeps changes of items made together, at one time and for one reason, each after its item's earlier changes and
     /// in the order given, with what each of these works has that the store does not hold yet, in one transaction: all
     /// of it or none, with the main dependencies as they leave them ([`Storage::mains`]), each main one chosen among
@@ -1482,6 +1485,10 @@ impl Storage for Store {
 
     fn outlines(&self) -> Result<Vec<KeptOutline>, Fault> {
         flows::outlines(&self.db)
+    }
+
+    fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, Fault> {
+        flows::file(&self.db, version, path)
     }
 
     fn change(

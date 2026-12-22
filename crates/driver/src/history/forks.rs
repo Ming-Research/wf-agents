@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use decide::shared::Part;
-use decide::{RunId, Seq, SharedMap, SharedVec, count_read};
+use decide::{BlockId, HaltId, RunId, Seq, SharedMap, SharedVec, count_read};
 use work::{Back, Given, Ran, SaidSession, Session, Took, Why, Work};
 
 use super::Tally;
@@ -113,6 +113,13 @@ pub struct ForkOrigin {
     pub held: Option<u64>,
 }
 
+/// A recorded attempt of the requested round and the design tree its session held at that point.
+#[derive(Clone, Debug)]
+pub struct ForkTry {
+    pub ran: Ran,
+    pub tree: Option<std::sync::Arc<str>>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Forks {
     tries: BTreeMap<(String, u32), SessionTries>,
@@ -122,6 +129,9 @@ pub(super) struct Forks {
     pending_pings: BTreeMap<(String, u32), ModelReports>,
     /// The rounds of each run given results that came back without a recorded failure, in round order.
     result_rounds: SharedMap<RunId, SharedVec<usize>>,
+    /// Each session's filled versions by block and position, for a fork of a round that held an earlier fill.
+    filled: BTreeMap<(String, u32, BlockId), BTreeMap<Seq, Seq>>,
+    trials: BTreeMap<(u64, HaltId), usize>,
 }
 
 pub(super) enum PriceChange<'w> {
@@ -171,6 +181,101 @@ fn of_round(tally: &Tally, round: Round) -> Option<(&str, Seq)> {
 }
 
 impl Tally {
+    pub(super) fn fork_reading(&mut self, fork: &work::Forked, index: usize) {
+        if let Some(reading) = &fork.reading {
+            self.forks.trials.insert((reading.caller, reading.call), index);
+        }
+    }
+
+    pub fn fork_trial<'a>(&self, work: &'a Work, caller: u64, call: HaltId) -> Option<&'a work::Forked> {
+        let &index = self.forks.trials.get(&(caller, call))?;
+        count_read(1);
+        work.forked.get(index)
+    }
+
+    pub(super) fn fork_filled(&mut self, filled: &work::Filled) {
+        let Some((line, began)) = of_round(self, (filled.run, filled.round)) else {
+            return;
+        };
+        let session = self.fork_number_at(line, began);
+        let line = line.to_owned();
+        for fill in &filled.fills {
+            if let work::Fill::Whole { block, version } | work::Fill::Change { block, version, .. } = fill {
+                self.forks
+                    .filled
+                    .entry((line.clone(), session, block.clone()))
+                    .or_default()
+                    .insert(filled.at, *version);
+            }
+        }
+    }
+
+    pub(crate) fn fork_tries(&self, work: &Work, (run, round): Round, tree: &BlockId) -> Option<Vec<ForkTry>> {
+        let ((line, session), _) = self.fork_session((run, round))?;
+        let (_, began) = of_round(self, (run, round))?;
+        let held = self.forks.filled.get(&(line.clone(), session, tree.clone()));
+        let tries = self.detail().tries.get(&(run, round))?;
+        let mut found = Vec::with_capacity(tries.len());
+        for (index, &position) in tries.iter().enumerate() {
+            count_read(1);
+            let ran = work.ran.get(position)?;
+            if ran.attempt != index + 1 || self.fork_number_at(&line, ran.at) != session {
+                return None;
+            }
+            let mut versions = self
+                .detail()
+                .fills
+                .get(&(run, round, ran.attempt))
+                .into_iter()
+                .flatten()
+                .filter_map(|&index| work.filled.get(index))
+                .flat_map(|filled| &filled.fills)
+                .filter_map(|fill| match fill {
+                    work::Fill::Whole { block, version } | work::Fill::Change { block, version, .. }
+                        if block == tree =>
+                    {
+                        Some(*version)
+                    }
+                    _ => None,
+                });
+            let version = versions.next().or_else(|| {
+                let (at, version) = held?.range(..ran.at).next_back()?;
+                let lost = self.forks.lost.get(&line).is_some_and(|losses| {
+                    let next = losses.partition_point(|loss| {
+                        count_read(1);
+                        *loss <= *at
+                    });
+                    losses.get(next).is_some_and(|loss| {
+                        count_read(1);
+                        *loss < ran.at
+                    })
+                });
+                (!lost).then_some(*version)
+            });
+            if versions.any(|other| Some(other) != version) {
+                return None;
+            }
+            let text = version.and_then(|version| {
+                // A version from outside has a written entry, renamed with its content on a flow move. A version a run
+                // committed has none: its content is under the name the moves since the round began give the tree.
+                let written = &work.records.written;
+                let index = written.partition_point(|entry| entry.at < version);
+                let block = match written.get(index).filter(|entry| entry.at == version) {
+                    Some(entry) => entry.block.clone(),
+                    None => (work.readings.iter())
+                        .filter(|read| read.at > began)
+                        .fold(tree.clone(), |name, read| read.reading.block(&name)),
+                };
+                work.contents.get(&(block, version)).cloned()
+            });
+            found.push(ForkTry {
+                ran: ran.clone(),
+                tree: text,
+            });
+        }
+        Some(found)
+    }
+
     pub(super) fn keep_fork_result_round(&mut self, work: &Work, run: RunId, round: usize, back: Option<&Back>) {
         if !matches!(back, Some(Back::Failed { .. }))
             && matches!(work.given.get(&(run, round)), Some(Given::Results(_)))
@@ -343,6 +448,11 @@ impl Tally {
 
     fn capture_fork_prices(&self, work: &Work, snapshot: &mut ForkRecovery) {
         let start = &snapshot.start;
+        if let Some(reading) = &start.reading {
+            snapshot.program = Some(reading.program.clone());
+            snapshot.prices = self.fork_prices(&reading.program);
+            return;
+        }
         let tried = self.detail.tries.get(&(start.run, start.round)).and_then(|tries| {
             let before = tries.partition_point(|&i| {
                 count_read(1);

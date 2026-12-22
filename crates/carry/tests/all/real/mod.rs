@@ -21,6 +21,7 @@ mod fork_streams;
 mod forms;
 mod going;
 mod head;
+mod isolated_reading;
 mod item_text;
 mod left;
 mod levels;

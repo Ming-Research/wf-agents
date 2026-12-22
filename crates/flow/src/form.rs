@@ -11,6 +11,93 @@ use crate::agents::{Agents, OUTPUTS, ReturnKind};
 use crate::compile::{Block, Compiled, Shape};
 use crate::source::Kind;
 use decide::BlockId;
+use serde_json::Value;
+
+/// Checks a value against the form's schema. Unknown constraints cannot prove that the value fits.
+pub fn accepts(form: &Value, value: &Value) -> bool {
+    match form {
+        Value::Bool(yes) => *yes,
+        Value::Object(rules) => rules.iter().all(|(key, rule)| match key.as_str() {
+            "title" | "description" | "default" | "examples" => true,
+            "type" => match rule {
+                Value::Array(types) => types.iter().any(|kind| matches_type(kind, value)),
+                _ => matches_type(rule, value),
+            },
+            "const" => value == rule,
+            "enum" => rule.as_array().is_some_and(|choices| choices.contains(value)),
+            "anyOf" => rule
+                .as_array()
+                .is_some_and(|shapes| shapes.iter().any(|shape| accepts(shape, value))),
+            "allOf" => rule
+                .as_array()
+                .is_some_and(|shapes| shapes.iter().all(|shape| accepts(shape, value))),
+            "oneOf" => rule
+                .as_array()
+                .is_some_and(|shapes| shapes.iter().filter(|shape| accepts(shape, value)).count() == 1),
+            "properties" => rule.as_object().is_some_and(|defined| {
+                value.as_object().is_none_or(|fields| {
+                    fields
+                        .iter()
+                        .all(|(name, value)| defined.get(name).is_none_or(|shape| accepts(shape, value)))
+                })
+            }),
+            "additionalProperties" => value.as_object().is_none_or(|fields| {
+                fields
+                    .iter()
+                    .all(|(name, value)| form["properties"].get(name).is_some() || accepts(rule, value))
+            }),
+            "required" => rule.as_array().is_some_and(|required| {
+                value.as_object().is_none_or(|fields| {
+                    required
+                        .iter()
+                        .all(|name| name.as_str().is_some_and(|name| fields.contains_key(name)))
+                })
+            }),
+            "items" => value
+                .as_array()
+                .is_none_or(|items| items.iter().all(|item| accepts(rule, item))),
+            "minItems" => length_fits(rule, value.as_array().map(Vec::len), true),
+            "maxItems" => length_fits(rule, value.as_array().map(Vec::len), false),
+            "minProperties" => length_fits(rule, value.as_object().map(serde_json::Map::len), true),
+            "maxProperties" => length_fits(rule, value.as_object().map(serde_json::Map::len), false),
+            "minLength" => length_fits(rule, value.as_str().map(|text| text.chars().count()), true),
+            "maxLength" => length_fits(rule, value.as_str().map(|text| text.chars().count()), false),
+            "minimum" => rule
+                .as_f64()
+                .is_some_and(|bound| value.as_f64().is_none_or(|n| n >= bound)),
+            "maximum" => rule
+                .as_f64()
+                .is_some_and(|bound| value.as_f64().is_none_or(|n| n <= bound)),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+fn matches_type(kind: &Value, value: &Value) -> bool {
+    match kind.as_str() {
+        Some("null") => value.is_null(),
+        Some("boolean") => value.is_boolean(),
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("number") => value.is_number(),
+        Some("integer") => value.is_i64() || value.is_u64(),
+        _ => false,
+    }
+}
+
+fn length_fits(rule: &Value, length: Option<usize>, minimum: bool) -> bool {
+    rule.as_u64().is_some_and(|bound| {
+        length.is_none_or(|length| {
+            if minimum {
+                length as u64 >= bound
+            } else {
+                length as u64 <= bound
+            }
+        })
+    })
+}
 
 /// The engine's tools the flow's agent cells may ask for, each once, in the order the cells name them: the tools the
 /// flow names, which every agent cell of it has.

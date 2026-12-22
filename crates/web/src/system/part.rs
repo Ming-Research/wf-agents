@@ -1771,6 +1771,7 @@ mod tests {
             let at = self.next();
             match fork {
                 Some(run) => self.work.forked.push(work::Forked {
+                    reading: None,
                     at,
                     run: RunId(run),
                     round: 1,

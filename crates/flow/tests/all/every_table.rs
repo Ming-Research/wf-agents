@@ -630,6 +630,7 @@ const EXPECTED_BESIDE: &[&str] = &[
     "agents/tools/fork.toml: request.properties (0 lines name it)",
     "agents/tools/fork.toml: request.properties.into (0 lines name it)",
     "agents/tools/fork.toml: request.properties.question (0 lines name it)",
+    "agents/tools/fork.toml: request.properties.read_tree (0 lines name it)",
     "agents/tools/fork.toml: request.properties.round (0 lines name it)",
     "agents/tools/fork.toml: request.properties.run (0 lines name it)",
     "agents/tools/fork.toml: request.properties.work (0 lines name it)",

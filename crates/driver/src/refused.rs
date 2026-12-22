@@ -61,7 +61,9 @@ impl Source {
             | Event::Held { halt: call, .. }
             | Event::ShortOfTime { call, .. } => Source::Call { call: *call },
             Event::WorkflowCancel { key, .. } => Source::Call { call: key.call },
-            Event::ForkBegan { run, round, .. } | Event::Forked { run, round, .. } => Source::Fork {
+            Event::ForkBegan { run, round, .. }
+            | Event::Forked { run, round, .. }
+            | Event::ForkRead { run, round, .. } => Source::Fork {
                 run: *run,
                 round: *round,
             },

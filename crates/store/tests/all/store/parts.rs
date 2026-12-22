@@ -370,6 +370,7 @@ fn every_list() -> Work {
     });
     let place = at(&w);
     w.fork_began.push(work::ForkBegan {
+        reading: None,
         at: place,
         run,
         round: 1,
@@ -377,6 +378,7 @@ fn every_list() -> Work {
     });
     let place = at(&w);
     w.forked.push(work::Forked {
+        reading: None,
         at: place,
         run,
         round: 1,

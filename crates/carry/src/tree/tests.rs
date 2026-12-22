@@ -87,6 +87,88 @@ async fn a_branch_with_no_design_tree_makes_no_version() {
 }
 
 #[tokio::test]
+async fn a_fork_lists_and_reads_only_regular_files_of_the_recorded_tree() {
+    let (repo, place) = started().await;
+    let dir = &place.dir;
+    write(dir, "design/decisions/engine/a.md", "original\n");
+    write(dir, "design/decisions/engine_extra/b.md", "sibling\n");
+    write(dir, "outside.md", "outside\n");
+    std::os::unix::fs::symlink("../../../outside.md", dir.join("design/decisions/engine/link.md")).unwrap();
+    run(dir, &["add", "design/decisions/engine/link.md"]);
+    run(dir, &["commit", "-m", "Keep a link"]);
+    let original = content(&place);
+    write(dir, "design/decisions/engine/a.md", "later\n");
+    write(dir, "design/decisions/engine/new.md", "later only\n");
+    git::remove(&repo.project, &place).await.unwrap();
+
+    let repository = &repo.project.repo;
+    let tree = historical::Historical::open(repository, &original, &["decisions/".to_owned()])
+        .await
+        .unwrap();
+    let given = tree
+        .read(
+            repository,
+            &[
+                "design/decisions/engine/",
+                "design/decisions/engine/a.md",
+                "design/decisions/engine/new.md",
+                "design/decisions/engine/link.md",
+                "design/decisions/engine/../../../outside.md",
+                "outside.md",
+                "design/decisions/engine//a.md",
+                "HEAD:design/decisions/engine/a.md",
+            ],
+        )
+        .await;
+    assert_eq!(
+        given,
+        [
+            Ok("design/decisions/engine/a.md".to_owned()),
+            Ok("original\n".to_owned()),
+            Err(historical::Refused::Path),
+            Err(historical::Refused::Path),
+            Err(historical::Refused::Path),
+            Err(historical::Refused::Path),
+            Err(historical::Refused::Path),
+            Err(historical::Refused::Path),
+        ]
+    );
+
+    let (commit, _) = original.split_once(' ').unwrap();
+    let wrong_tree = format!("{commit} {}", "0".repeat(commit.len()));
+    let bad = historical::Historical::open(repository, &wrong_tree, &["decisions/".into()]).await;
+    assert!(bad.unwrap_err().contains("no directory"));
+}
+
+// The same tree at two paths leaves no one directory to read, and a blob the repository lost is said lost: neither
+// is taken from elsewhere.
+#[tokio::test]
+async fn a_tree_at_two_paths_or_with_a_lost_object_is_not_read() {
+    let (repo, place) = started().await;
+    let dir = &place.dir;
+    write(dir, "design/decisions/a.md", "only here\n");
+    let version = content(&place);
+    let repository = &repo.project.repo;
+    let kinds = ["decisions/".to_owned()];
+    let blob = run(dir, &["rev-parse", "HEAD:design/decisions/a.md"]);
+    let tree = historical::Historical::open(repository, &version, &kinds)
+        .await
+        .unwrap();
+    let common = run(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    std::fs::remove_file(Path::new(&common).join("objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+    assert_eq!(
+        tree.read(repository, &["design/decisions/a.md"]).await,
+        [Err(historical::Refused::Object)]
+    );
+
+    write(dir, "design/decisions/a.md", "twice\n");
+    write(dir, "copy/decisions/a.md", "twice\n");
+    let twice = content(&place);
+    let refused = historical::Historical::open(repository, &twice, &kinds).await;
+    assert!(refused.unwrap_err().contains("more than one path"));
+}
+
+#[tokio::test]
 async fn the_first_look_at_a_design_tree_makes_a_version_of_the_commit_and_the_tree_and_the_next_makes_none() {
     let (_repo, place) = started().await;
     let mut looks = Looks::default();

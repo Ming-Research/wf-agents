@@ -23,6 +23,7 @@ use crate::git::{self, Place};
 use crate::programs::Git;
 
 mod forms;
+pub(crate) mod historical;
 
 /// The source outside the work that writes the block of the design tree.
 pub const TREE: &str = flow::TREE;

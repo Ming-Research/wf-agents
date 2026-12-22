@@ -7629,6 +7629,7 @@ pub(crate) mod tests {
             failed: None,
         });
         work.forked.push(work::Forked {
+            reading: None,
             at: Seq(at.0 + 1),
             run,
             round: 1,
@@ -11263,6 +11264,7 @@ pub(crate) mod tests {
             failed: None,
         });
         work.forked.push(work::Forked {
+            reading: None,
             at: decide::Seq(11),
             run: decide::RunId(1),
             round: 1,

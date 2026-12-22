@@ -151,6 +151,8 @@ use crate::{
 use program::{Begin, NoReturnKind, Program, Registry, RoundStart};
 use service::Swap;
 
+mod tree_trial;
+
 /// What is written beside the flows, which every flow shares: the words the agents are sent, and the definitions the
 /// form of a return is made of.
 type Beside = flow::agents::Agents;
@@ -760,6 +762,28 @@ impl Rounds for Agents {
 
     fn fork_left(&self, left: ForkLeft) -> std::pin::Pin<Box<dyn std::future::Future<Output = Took> + Send + '_>> {
         Box::pin(async move { self.inner.fork_spent(&left).await })
+    }
+
+    fn recover_fork(
+        &self,
+        left: ForkLeft,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = service::ForkRecovery> + Send + '_>> {
+        Box::pin(async move {
+            if let Some(recovered) = self.inner.recover_tree_trial(&left).await {
+                return recovered;
+            }
+            service::ForkRecovery {
+                took: self.inner.fork_spent(&left).await,
+                reading: None,
+            }
+        })
+    }
+
+    fn trial_answer<'a>(
+        &'a self,
+        reading: &'a work::fork_tree::Reading,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, ForkFailed>> + Send + 'a>> {
+        Box::pin(async move { self.inner.saved_trial_answer(reading).await })
     }
 
     fn ping(&self, ping: Ping, reply: PingReply) {
@@ -2443,6 +2467,12 @@ impl Inner {
             .last
             .as_ref()
             .ok_or_else(|| no_session("No round of the session ran.".to_string()))?;
+        let mut trial = match &fork.tree_trial {
+            Some(trial) => Some(self.tree_trial_source(fork, trial, origin, last, &of).await?),
+            None => None,
+        };
+        // default: an ordinary fork keeps the session's recorded last attempt.
+        let last = trial.as_ref().map_or(last, |trial| &trial.ran);
         let session = session::session(self.installation, fork.work, line, origin.session);
         let made = self
             .session_command(fork.reads_only, fork.work, session, last, &of, || {
@@ -2462,8 +2492,10 @@ impl Inner {
         }
         // The round's message named the files that hold its results whole. Restore the cut results the work held
         // when the fork was requested. A result of `version` needs the compiled flow, which the fork is not given.
-        let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
-        tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
+        if trial.is_none() {
+            let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
+            tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
+        }
         let using = self.using(&made.on.program).map_err(no_session)?;
         // The account the session's last try ran under, whose cache holds it; else the one in use, which it says: that
         // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
@@ -2514,48 +2546,52 @@ impl Inner {
         // change; what keeps it from that is found before anything is written. Where nothing went on, the work has
         // ended and the program can name no earlier message or the round names none, it begins at the session's end.
         let forks_early = using.program.forks_at_earlier_round();
-        let begins = match (until, forks_early, fork.ended) {
-            (None, false, _) | (None, true, true) => None,
-            (Some(_), false, _) => {
-                let (run, round, program) = (fork.run, fork.round, using.program.name());
-                return Err(ForkFailed::before_start(
-                    format!(
-                        "The engine recorded a later attempt for the same session after run {} round {round}. \
+        let begins = if let Some(trial) = &trial {
+            Some(trial.message.clone())
+        } else {
+            match (until, forks_early, fork.ended) {
+                (None, false, _) | (None, true, true) => None,
+                (Some(_), false, _) => {
+                    let (run, round, program) = (fork.run, fork.round, using.program.name());
+                    return Err(ForkFailed::before_start(
+                        format!(
+                            "The engine recorded a later attempt for the same session after run {} round {round}. \
                          The agents' program {program} can fork only at the session's end.",
-                        run.0,
-                    ),
-                    ForkPreparation::EarlierRoundUnsupported {
-                        program: program.to_string(),
-                        run,
-                        round,
-                    },
-                ));
-            }
-            (until, true, _) => {
-                // Compaction keeps the earlier messages, but a session the program lost holds none of them.
-                if origin.lost {
-                    let (run, round) = (fork.run.0, fork.round);
-                    return Err(no_session(format!(
-                        "The session was begun again after run {run} round {round}, the agents' program having lost \
-                         it: no fork can begin at that round's end."
-                    )));
+                            run.0,
+                        ),
+                        ForkPreparation::EarlierRoundUnsupported {
+                            program: program.to_string(),
+                            run,
+                            round,
+                        },
+                    ));
                 }
-                let base = kept::base(&self.data, fork.work, fork.run, fork.round);
-                match (
-                    last_message_of(&base, using.program.as_ref())
-                        .await
-                        .map_err(no_session)?,
-                    until,
-                ) {
-                    (Some(message), _) => Some(message),
-                    (None, Some(_)) => {
-                        return Err(no_session(
-                            "The session went on past the round, and no stream of the round's tries names a \
-                             message of it: no fork can begin at its end."
-                                .to_string(),
-                        ));
+                (until, true, _) => {
+                    // Compaction keeps the earlier messages, but a session the program lost holds none of them.
+                    if origin.lost {
+                        let (run, round) = (fork.run.0, fork.round);
+                        return Err(no_session(format!(
+                            "The session was begun again after run {run} round {round}, the agents' program having lost \
+                         it: no fork can begin at that round's end."
+                        )));
                     }
-                    (None, None) => None,
+                    let base = kept::base(&self.data, fork.work, fork.run, fork.round);
+                    match (
+                        last_message_of(&base, using.program.as_ref())
+                            .await
+                            .map_err(no_session)?,
+                        until,
+                    ) {
+                        (Some(message), _) => Some(message),
+                        (None, Some(_)) => {
+                            return Err(no_session(
+                                "The session went on past the round, and no stream of the round's tries names a \
+                             message of it: no fork can begin at its end."
+                                    .to_string(),
+                            ));
+                        }
+                        (None, None) => None,
+                    }
                 }
             }
         };
@@ -2580,7 +2616,7 @@ impl Inner {
             .await
             .map_err(|why| ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable))?;
         let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
-        if !place.dir.exists() && !fork.ended {
+        if trial.is_none() && !place.dir.exists() && !fork.ended {
             return Err(ForkFailed::before_start(
                 format!("{} has not ended, and its worktree is not there.", fork.work),
                 ForkPreparation::WorktreeUnavailable,
@@ -2590,7 +2626,7 @@ impl Inner {
         // with no branch, taken away after: one made now, or one an earlier fork could not take away. The work's own
         // worktree, on its branch, is left to the work's end.
         let checkout = |why| ForkFailed::before_start(why, ForkPreparation::WorktreeUnavailable);
-        let standing = if fork.ended {
+        let standing = if trial.is_none() && fork.ended {
             git::configuration(&of.project(), &place).await.map_err(checkout)?;
             // A worktree of an ended work whose checkout was cut is no worktree to run in: it is taken away, and a
             // checkout is made in its place. The worktree of a work that goes on was made whole by its start.
@@ -2612,7 +2648,7 @@ impl Inner {
             holding: holding.take(),
             gone: false,
         });
-        if !place.dir.exists() {
+        if trial.is_none() && !place.dir.exists() {
             // A worktree whose directory was taken away is named by the repository until it is pruned.
             git::git(Git::Change, &of.project().repo, &["worktree", "prune"])
                 .await
@@ -2625,6 +2661,21 @@ impl Inner {
                 ))
             })?;
         }
+        // At the session's end the last return or successful ping refreshed the cache. At an earlier round the
+        // next call could read that prompt only if the cache still held it.
+        let life = using.program.cache_ms();
+        let when = match (origin.cache_end, origin.cache_next, life) {
+            (Some(end), Some(next), Some(life)) if next.0.saturating_sub(end.0) <= life => Some(next.0),
+            (end, _, _) => end.map(|time| time.0),
+        };
+        // As the session stood when the fork began, by the time read before it ran.
+        let expired = match (when, life) {
+            (Some(when), Some(life)) if now.0.saturating_sub(when) > life => Some((now.0 - when - life) / 60_000),
+            _ => None,
+        };
+        if let Some(source) = trial.as_mut() {
+            source.expired = expired;
+        }
         let mut prices = None;
         let mut asked = self
             .forked(
@@ -2632,6 +2683,7 @@ impl Inner {
                 &made,
                 begins.as_deref(),
                 (&place.dir, &credential, account::named(account)),
+                trial.as_ref(),
                 &mut prices,
             )
             .await;
@@ -2655,6 +2707,7 @@ impl Inner {
                         &made,
                         begins.as_deref(),
                         (&place.dir, &credential, account::named(account)),
+                        trial.as_ref(),
                         &mut prices,
                     )
                     .await
@@ -2676,21 +2729,6 @@ impl Inner {
             usage,
             left,
         } = asked.map_err(|unforked| unforked.failed)?;
-        // At the session's end the last return or successful ping refreshed the cache. At an earlier round the
-        // next call could read that prompt only if the cache still held it.
-        let life = using.program.cache_ms();
-        let when = match (origin.cache_end, origin.cache_next, life) {
-            (Some(end), Some(next), Some(life)) if next.0.saturating_sub(end.0) <= life => Some(next.0),
-            (end, _, _) => end.map(|time| time.0),
-        };
-        // As the session stood when the fork began, by the time read before it ran.
-        let now = Some(now.0);
-        let expired = match (when, now, life) {
-            (Some(when), Some(now), Some(life)) if now.saturating_sub(when) > life => {
-                Some((now - when - life) / 60_000)
-            }
-            _ => None,
-        };
         Ok(Forked {
             into: fork.into.clone(),
             answer,
@@ -2725,8 +2763,12 @@ impl Inner {
         made: &SessionLine,
         begins: Option<&str>,
         (dir, credential, under): (&Path, &Credential, Option<&str>),
+        trial: Option<&tree_trial::Source>,
         prices: &mut Option<driver::prices::ForkPrices>,
     ) -> Result<Forking, Unforked> {
+        if let Some(trial) = trial {
+            return self.run_tree_trial(fork, made, trial, credential, prices).await;
+        }
         let using = self.using(&made.on.program)?;
         let base = kept::base(&self.data, fork.work, fork.run, fork.round);
         // default: a base path always has a file name, which only shapes the names of the files beside it.
@@ -3099,8 +3141,17 @@ impl From<ForkFailed> for Unforked {
 
 /// Add the first attempt's facts and accounting to the retry, which has its own stage and outcome.
 fn after_failed_fork(first: ForkFailed, second: Result<Forking, Unforked>) -> Result<Forking, Unforked> {
+    fn starts(first: Option<work::fork_tree::Reading>, last: &mut Option<work::fork_tree::Reading>) {
+        if let Some(mut first) = first {
+            if let Some(last) = last.take() {
+                first.starts.extend(last.starts);
+            }
+            *last = Some(first);
+        }
+    }
     match second {
         Ok(mut second) => {
+            starts(first.diagnostic.reading, &mut second.diagnostic.reading);
             second.diagnostic.earlier = Some(first.diagnostic.attempt);
             if let Some(took) = first.took {
                 second.took = plus(took, second.took);
@@ -3109,6 +3160,7 @@ fn after_failed_fork(first: ForkFailed, second: Result<Forking, Unforked>) -> Re
             Ok(second)
         }
         Err(mut second) => {
+            starts(first.diagnostic.reading, &mut second.failed.diagnostic.reading);
             second.failed.diagnostic.earlier = Some(first.diagnostic.attempt);
             second.failed.took = match (first.took, second.failed.took) {
                 (Some(a), Some(b)) => Some(plus(a, b)),
@@ -3724,13 +3776,16 @@ impl Lines {
     /// Takes the line, whole, in memory and in the file, so that a fork the engine ends on has its stream as far as it
     /// came.
     fn push(&mut self, line: &[u8]) {
+        // default: an ordinary fork writes its in-memory stream whole as it ends.
+        let _ = self.push_kept(line);
+    }
+
+    fn push_kept(&mut self, line: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let before = self.bytes.len();
         self.bytes.extend_from_slice(line);
         self.bytes.push(b'\n');
-        // default: a line the file did not take is in memory, and the file is written whole as the fork ends; only a
-        // fork the engine ends first has the file short, and what it took is then read from what the file holds.
-        let _ = self.file.write_all(&self.bytes[before..]);
+        self.file.write_all(&self.bytes[before..])
     }
 }
 
@@ -5681,6 +5736,7 @@ mod tests {
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             origin: None,
             results: Vec::new(),
+            tree_trial: None,
             run: RunId(7),
             round: 1,
             question: "Which words can be read two ways?".to_string(),
@@ -5764,6 +5820,419 @@ mod tests {
         ])
     }
 
+    /// A trial of a round whose first attempt wrote the message `old-message` on a tree with these lines, and whose
+    /// second attempt wrote no message and held a later tree.
+    fn isolated(data: &Path) -> (Agents, git::tests::Repo, Fork, work::Ran) {
+        let (agents, repo, mut fork) = forking(data);
+        let repository = &repo.project.repo;
+        let file = "design/decisions/a.md";
+        std::fs::create_dir_all(repository.join("design/decisions")).expect("the design directory");
+        let original = [
+            "old-first",
+            &"x".repeat(6000),
+            "old-second",
+            &"y".repeat(7000),
+            "last 正文",
+        ]
+        .join("\n");
+        let commit = git::tests::commit(repository, file, &original);
+        let tree = git::tests::run(repository, &["rev-parse", &format!("{commit}:design")]);
+        let earlier = std::sync::Arc::<str>::from(format!("{commit} {tree}"));
+        let commit = git::tests::commit(repository, file, "the new tree has no original lines");
+        let tree = git::tests::run(repository, &["rev-parse", &format!("{commit}:design")]);
+        let later = std::sync::Arc::<str>::from(format!("{commit} {tree}"));
+        let base = kept::base(data, fork.work, fork.run, fork.round);
+        std::fs::create_dir_all(base.parent().expect("the stream directory")).expect("the stream directory is made");
+        std::fs::write(
+            kept::stream_at(&base, 1),
+            r#"{"type":"assistant","uuid":"old-message"}"#,
+        )
+        .unwrap();
+        std::fs::write(kept::stream_at(&base, 2), r#"{"type":"result","uuid":"later-result"}"#).unwrap();
+        let mut original = fork_records().ran[0].clone();
+        original.on.account = Some("home".into());
+        let mut later_try = original.clone();
+        later_try.at = Seq(100);
+        later_try.attempt = 2;
+        later_try.on.model = "different-model".into();
+        fork.origin.as_mut().expect("the origin").last = Some(later_try.clone());
+        fork = with_fork_accounts(fork, default_fork_accounts(), None);
+        fork.tree_trial = Some(service::ForkTreeTrial {
+            caller: WorkNumber(4),
+            call: HaltId(5),
+            project: "example".into(),
+            tries: vec![
+                driver::history::ForkTry {
+                    ran: original.clone(),
+                    tree: Some(earlier),
+                },
+                driver::history::ForkTry {
+                    ran: later_try,
+                    tree: Some(later),
+                },
+            ],
+            entry_directories: vec!["decisions/".into()],
+            previous: None,
+        });
+        (agents, repo, fork, original)
+    }
+
+    /// The controlled program's opening, the helpers it speaks by, and what it does after.
+    fn controlled(data: &Path, tools: &str, then: &str) {
+        let program = format!("#!/bin/sh\nset -eu\ntools='{tools}'\n{CONTROLLED}{then}\n");
+        std::fs::write(data.join("program.sh"), program).expect("the controlled program");
+    }
+
+    // As the command line does, the program reports how it started with every message it takes.
+    const CONTROLLED: &str = r#"receive() {
+    IFS= read -r frame
+    printf '{"type":"system","subtype":"init","claude_code_version":"2.1.334","mcp_servers":[],"tools":%s}\n' "$tools"
+    printf '%s\n' "$frame"
+    printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100}}},"parent_tool_use_id":null}'
+}
+result() {
+    printf '{"type":"result","subtype":"success","is_error":false,"model_usage_since_last_result":{"model":{"costUSD":0.1}},"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100,"output_tokens":2},"structured_output":%s}\n' "$1"
+}
+"#;
+
+    /// Runs the trial against this program and gives how it stopped, with the replies it kept.
+    async fn stopped_trial(tools: &str, then: &str) -> (work::fork_tree::Stop, Vec<work::fork_tree::Reply>) {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        controlled(data.path(), tools, then);
+        let failed = agents.inner.fork(&fork).await.expect_err("the trial stops");
+        let service::ForkAttempt::Started(progress) = &failed.diagnostic.attempt else {
+            panic!("the trial started: {}", failed.why);
+        };
+        let service::ForkEnd::Isolated(stop) = progress.end else {
+            panic!("an isolated stop: {}", failed.why);
+        };
+        let reading = failed.diagnostic.reading.expect("the partial record is kept");
+        assert!(reading.starts[0].answer_digest.is_none());
+        (stop, reading.starts[0].replies.clone())
+    }
+
+    const ONLY_RETURN: &str = r#"["StructuredOutput"]"#;
+    const UNTIL_QUESTION: &str = "receive\nresult null\nreceive\n";
+    const ASKS_A: &str = r#"result '{"tools":{"read":[{"path":"design/decisions/a.md"}]}}'"#;
+
+    // A program that reports one more tool is never sent the question. Fails where the question goes out before the
+    // start report is judged.
+    #[tokio::test]
+    async fn an_isolated_trial_with_an_extra_tool_never_sends_the_question() {
+        let marker = tempfile::tempdir().expect("a directory");
+        let marker = marker.path().join("asked");
+        let then = format!(
+            "receive\nresult null\nif IFS= read -r more; then : > '{}'; fi",
+            marker.display()
+        );
+        let (stop, replies) = stopped_trial(r#"["StructuredOutput","Read"]"#, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Tools);
+        assert!(replies.is_empty() && !marker.exists());
+    }
+
+    // No fixed time bounds the model's turn (principle judged-by-own-history): once the program has the question, the
+    // clock is moved past any such bound before the program answers. Git runs before that, on the real clock.
+    #[tokio::test]
+    async fn an_isolated_trial_waits_out_a_turn_however_long_it_takes() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let asked = data.path().join("asked");
+        let go = data.path().join("go");
+        let then = format!(
+            "{UNTIL_QUESTION}: > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.01; done\nresult '{{\"outcome\":{{\"dealt_with\":[],\"outputs\":{{\"found\":\"late\"}}}}}}'",
+            asked.display(),
+            go.display()
+        );
+        controlled(data.path(), ONLY_RETURN, &then);
+        let pass_time = async {
+            while !asked.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            tokio::time::pause();
+            tokio::time::advance(std::time::Duration::from_secs(3600)).await;
+            tokio::time::resume();
+            std::fs::write(&go, "").expect("the program is let go on");
+            std::future::pending::<()>().await
+        };
+        let forked = tokio::select! {
+            forked = agents.inner.fork(&fork) => forked.expect("the slow answer is taken"),
+            () = pass_time => unreachable!("the wait does not end"),
+        };
+        assert!(forked.answer.is_some_and(|answer| answer.contains("late")));
+    }
+
+    // With no time bound on a turn, a program that neither writes nor ends is ended by the withdrawal alone. The fork
+    // returns only once its program has ended, so a signal that does not reach the program leaves it running and fails.
+    #[tokio::test]
+    async fn an_isolated_trial_of_a_silent_program_ends_when_its_request_is_given_up() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let asked = data.path().join("asked");
+        let then = format!("{UNTIL_QUESTION}: > '{}'\nexec sleep 600", asked.display());
+        controlled(data.path(), ONLY_RETURN, &then);
+        let (cut_by, cut) = tokio::sync::watch::channel(false);
+        let fork = Fork { cut, ..fork };
+        let give_up = async {
+            while !asked.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            cut_by.send(true).expect("the fork listens");
+            std::future::pending::<()>().await
+        };
+        let ended = async {
+            tokio::select! {
+                forked = agents.inner.fork(&fork) => forked,
+                () = give_up => unreachable!("the wait does not end"),
+            }
+        };
+        let failed = tokio::time::timeout(std::time::Duration::from_secs(10), ended)
+            .await
+            .expect("the trial ends")
+            .expect_err("the trial is stopped");
+        let service::ForkAttempt::Started(progress) = &failed.diagnostic.attempt else {
+            panic!("the trial started: {}", failed.why);
+        };
+        let service::ForkEnd::Isolated(stop) = progress.end else {
+            panic!("an isolated stop: {}", failed.why);
+        };
+        assert_eq!(stop.reason, work::fork_tree::Reason::Stopped);
+        assert_eq!(failed.took.expect("the cost is recorded").usd_micros, 100_000);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_trial_stops_on_an_acknowledgement_of_other_text() {
+        let then = format!(
+            "{UNTIL_QUESTION}{ASKS_A}\nIFS= read -r frame\nprintf '%s\\n' \"$frame\" | sed 's/old-first/old-fist/'\nresult '{{\"outcome\":{{\"outputs\":{{\"found\":\"x\"}}}}}}'"
+        );
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Receipt);
+        assert_eq!(replies.len(), 1);
+        assert!(replies[0].written && !replies[0].acknowledged);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_reply_the_program_does_not_take_is_not_recorded_as_written() {
+        let then = format!("{UNTIL_QUESTION}exec 0<&-\n{ASKS_A}\nsleep 5");
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Input);
+        assert_eq!(replies.len(), 1);
+        assert!(!replies[0].written && !replies[0].acknowledged);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_trial_stops_a_range_asked_again_and_again() {
+        let then = format!("{UNTIL_QUESTION}while :; do\n{ASKS_A}\nreceive\ndone");
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Repeated);
+        assert_eq!(replies.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_isolated_trial_stops_at_its_limit_of_replies() {
+        let then = format!(
+            "{UNTIL_QUESTION}i=1\nwhile :; do\nresult \"{{\\\"tools\\\":{{\\\"read\\\":[{{\\\"path\\\":\\\"elsewhere.md\\\",\\\"from\\\":$i}}]}}}}\"\nreceive\ni=$((i+1))\ndone"
+        );
+        let (stop, replies) = stopped_trial(ONLY_RETURN, &then).await;
+        assert_eq!(stop.reason, work::fork_tree::Reason::Limit);
+        assert_eq!(replies.len(), 24);
+    }
+
+    // A later attempt whose stream is gone or empty does not show that it wrote no message, so the trial is refused:
+    // falling back to the earlier attempt would give its tree as the original one.
+    #[tokio::test]
+    async fn an_isolated_trial_does_not_fall_back_past_a_missing_or_empty_later_stream() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let (agents, _repo, fork, _) = isolated(data.path());
+        let marker = data.path().join("ran");
+        controlled(data.path(), ONLY_RETURN, &format!(": > '{}'", marker.display()));
+        let later = kept::stream_at(&kept::base(data.path(), fork.work, fork.run, fork.round), 2);
+        for empty in [true, false] {
+            if empty {
+                std::fs::write(&later, "").unwrap();
+            } else {
+                std::fs::remove_file(&later).unwrap();
+            }
+            let failed = agents
+                .inner
+                .fork(&fork)
+                .await
+                .expect_err("the source cannot be verified");
+            assert!(
+                failed.took.is_none() && failed.diagnostic.reading.is_none(),
+                "{}",
+                failed.why
+            );
+        }
+        assert!(!marker.exists(), "no program started");
+    }
+
+    #[tokio::test]
+    async fn an_isolated_fork_discovers_reads_and_recovers_the_historical_answer() {
+        let data = tempfile::tempdir().expect("the carrier directory");
+        let data = data.path();
+        let (agents, _repo, fork, original) = isolated(data);
+        let program = r#"#!/bin/sh
+set -eu
+[ "${CLAUDE_CODE_DISABLE_FILE_MENTIONS}" = 1 ]
+[ -z "$(ls -A)" ]
+model=
+message=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --model) shift; model="$1" ;;
+        --resume-session-at) shift; message="$1" ;;
+    esac
+    shift
+done
+[ "$model" != different-model ]
+[ "$message" = old-message ]
+receive() {
+    IFS= read -r frame
+    printf '%s\n' '{"type":"system","subtype":"init","claude_code_version":"2.1.334","mcp_servers":[],"tools":["StructuredOutput"]}'
+    printf '%s\n' "$frame"
+    printf '%s\n' '{"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100}}},"parent_tool_use_id":null}'
+}
+result() {
+    printf '{"type":"result","subtype":"success","is_error":false,"model_usage_since_last_result":{"model":{"costUSD":0.1}},"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100,"output_tokens":2},"structured_output":%s}\n' "$1"
+}
+receive
+result null
+receive
+case "$frame" in *old-first*|*old-second*) exit 2 ;; esac
+result '{"tools":{"read":[{"path":"design/decisions/"}]}}'
+receive
+case "$frame" in *design/decisions/a.md*) ;; *) exit 3 ;; esac
+case "$frame" in *old-first*|*old-second*) exit 4 ;; esac
+if [ "$CLAUDE_CODE_OAUTH_TOKEN" = 'sk-ant-oat01-home' ]; then
+    printf '%s\n' '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795129200,"rateLimitType":"seven_day"}}'
+    printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"api_error":"usage_limit_reached","result":"You have hit your weekly limit","model_usage_since_last_result":{"model":{"costUSD":0.1}},"usage":{"input_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":9100,"output_tokens":2}}'
+    exit 1
+fi
+result '{"tools":{"read":[{"path":"design/decisions/a.md"},{"path":"outside.md"}]}}'
+receive
+case "$frame" in *old-first*old-second*'cut · next 4'*) ;; *) exit 5 ;; esac
+case "$frame" in *'last 正文'*|*outside.md*) exit 6 ;; esac
+result '{"tools":{"read":[{"path":"design/decisions/a.md","from":4}]}}'
+receive
+case "$frame" in *'last 正文'*end*) ;; *) exit 7 ;; esac
+case "$frame" in *'the new tree'*) exit 8 ;; esac
+result '{"outcome":{"outputs":{"found":"I read the original."}}}'
+"#;
+        std::fs::write(data.join("program.sh"), program).expect("the controlled program");
+        let result = agents.inner.fork(&fork).await.expect("the controlled fork answered");
+        let reading = result.diagnostic.reading.expect("reading evidence");
+        assert_eq!(reading.attempt, 1);
+        assert_eq!(reading.model, original.on.model);
+        assert_eq!(reading.project, "example");
+        assert_eq!(result.account, "work");
+        assert_eq!(result.instead, Some(driver::Instead::AtLimit("home".into())));
+        let [limited, start] = reading.starts.as_slice() else {
+            panic!("the account at its limit and the fallback each started once");
+        };
+        assert_eq!((limited.number, start.number), (1, 2));
+        assert_eq!(limited.ended, work::fork_tree::End::Interrupted);
+        assert_eq!(limited.replies.len(), 1);
+        assert!(limited.replies[0].acknowledged);
+        assert_eq!(start.ended, work::fork_tree::End::Answered);
+        assert!(
+            start
+                .replies
+                .iter()
+                .all(|r| r.written && r.acknowledged && r.model_called)
+        );
+        assert_eq!(
+            (start.replies[1].parts[0].last, start.replies[1].parts[0].next),
+            (Some(3), Some(4))
+        );
+        assert_eq!(start.replies[1].parts[1].path, None);
+        assert_eq!(result.took.usd_micros, 800_000);
+
+        let recorded = serde_json::to_string(&reading).unwrap();
+        assert!(recorded.contains("design/decisions/a.md"), "{recorded}");
+        for hidden in ["old-first", "old-second", "outside.md", "I read the original."] {
+            assert!(!recorded.contains(hidden), "{hidden}: {recorded}");
+        }
+        std::fs::remove_file(&result.kept).expect("simulate an answer file that did not survive restart");
+        let mut left = fork_left_from(&fork, reading.fork, Default::default());
+        let mut beginning = reading.clone();
+        beginning.starts.truncate(1);
+        beginning.starts[0].replies.clear();
+        left.reading = Some(Box::new(beginning));
+        let base = kept::base(data, fork.work, fork.run, fork.round);
+        let journal = tree_trial::trial_file(&base, reading.fork, 2, "json");
+        let mut before_terminal = reading.clone();
+        before_terminal.starts.remove(0);
+        before_terminal.starts[0].ended = work::fork_tree::End::Interrupted;
+        before_terminal.starts[0].answer_digest = None;
+        std::fs::write(&journal, serde_json::to_vec(&before_terminal).unwrap()).unwrap();
+        let recovered = agents
+            .inner
+            .recover_tree_trial(&left)
+            .await
+            .expect("the trial is found");
+        assert_eq!(recovered.took, result.took);
+        let recovered = recovered.reading.expect("reading evidence");
+        assert_eq!(recovered, reading);
+        assert_eq!(
+            agents.inner.saved_trial_answer(&recovered).await.unwrap(),
+            result.answer.unwrap()
+        );
+        std::fs::write(&result.kept, r#"{"outcome":{"outputs":{"found":"Another answer"}}}"#).unwrap();
+        assert!(agents.inner.saved_trial_answer(&recovered).await.is_err());
+        std::fs::remove_file(&result.kept).unwrap();
+        let mut other_call = recovered;
+        other_call.call = HaltId(6);
+        assert!(agents.inner.saved_trial_answer(&other_call).await.is_err());
+
+        use work::fork_tree::{End, Reason, Stage, Stop as TrialStop};
+        for (ended, stop) in [
+            (
+                End::Refused,
+                TrialStop {
+                    stage: Stage::Final,
+                    reason: Reason::Limit,
+                },
+            ),
+            (
+                End::Indeterminate,
+                TrialStop {
+                    stage: Stage::Evidence,
+                    reason: Reason::Evidence,
+                },
+            ),
+        ] {
+            let start = &mut before_terminal.starts[0];
+            start.ended = ended;
+            start.stop = Some(stop);
+            std::fs::write(&journal, serde_json::to_vec(&before_terminal).unwrap()).unwrap();
+            let stopped = agents.inner.recover_tree_trial(&left).await.unwrap();
+            assert_eq!(stopped.took, result.took);
+            let stopped = stopped.reading.unwrap();
+            assert_eq!((stopped.starts[1].ended, stopped.starts[1].stop), (ended, Some(stop)));
+            assert!(agents.inner.saved_trial_answer(&reading).await.is_err());
+        }
+
+        std::fs::remove_file(journal).expect("simulate a lost exchange journal");
+        let damaged = agents.inner.recover_tree_trial(&left).await.unwrap();
+        assert_eq!(damaged.took, result.took);
+        let damaged = damaged.reading.unwrap();
+        assert_eq!(damaged.call, reading.call);
+        assert_eq!(damaged.starts[1].ended, work::fork_tree::End::Indeterminate);
+        assert!(agents.inner.saved_trial_answer(&damaged).await.is_err());
+
+        // With no stream left to tell it, what the trial cost is kept as not known.
+        for start in 1..=2 {
+            std::fs::write(tree_trial::trial_file(&base, reading.fork, start, "stream.jsonl"), "").unwrap();
+        }
+        let untold = agents
+            .inner
+            .recover_tree_trial(&left)
+            .await
+            .expect("the trial is found");
+        assert_eq!(untold.took, Took::not_known());
+    }
+
     fn with_fork_accounts(mut fork: Fork, records: Vec<store::AccountRecord>, resets: Option<work::Time>) -> Fork {
         let original = fork.origin.as_ref().and_then(|origin| origin.last.as_ref());
         fork.accounts = driver::Accounts::new(records, &["claude", "codex"]).for_session(
@@ -5777,6 +6246,7 @@ mod tests {
 
     fn fork_left_from(fork: &Fork, n: usize, prices: driver::prices::ForkPrices) -> ForkLeft {
         ForkLeft {
+            reading: None,
             work: fork.work,
             program: fork
                 .origin
@@ -8490,6 +8960,7 @@ mod tests {
         assert_eq!(agents.inner.over_budget(&round, &spent), None);
         let mut kept = Work::default();
         kept.forked.push(work::Forked {
+            reading: None,
             at: Seq(3),
             run: RunId(7),
             round: 1,

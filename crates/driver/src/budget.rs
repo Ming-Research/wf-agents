@@ -305,6 +305,7 @@ mod tests {
             &[(21, Pauser::Engine, true), (22, Pauser::Person, false)],
         );
         let fork = |at, usd_micros| Forked {
+            reading: None,
             at: Seq(at),
             run: RunId(1),
             round: 1,
@@ -358,6 +359,7 @@ mod tests {
             failed: None,
         });
         work.forked.push(Forked {
+            reading: None,
             at: Seq(40),
             run: RunId(1),
             round: 1,
