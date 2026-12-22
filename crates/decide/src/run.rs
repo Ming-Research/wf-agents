@@ -14,14 +14,14 @@
 //! Whatever carried it out tells the cause apart ([`Failure`]), and each kind is handled its own way. A failure in
 //! passing is tried again, after a wait that grows each time, as a call of the run that the engine makes; so many in a
 //! row and the next pauses the work ([`pausing`]). A return that could not be read is sent back, as any return that
-//! does not meet what the flow requires. A round the run guard stopped for a context its cell's history does not
-//! explain is tried again in a new session of its line, and the second of the same kind in a row pauses the work. A
-//! round the service's safety check flagged pauses the work at once, as one that trying again cannot mend, and its line
-//! begins a new session, since the message refused stays in the one that holds it. A cause outside every work, the same
-//! for all (the account's usage limit, a command line that cannot run, no network, a service that is down), holds the
-//! agents' rounds of every work, which is no matter of one run's: the run only has its next round once they may begin
-//! again, and so many failures of the run in a row for such a cause, each after the engine found the outside well, and
-//! the next pauses the work. A round of the engine's own act that the host only kept from running for now (its limit on
+//! does not meet what the flow requires. A round the run guard stopped, which only records from before the guard was
+//! removed hold, is tried again in a new session of its line, and never pauses the work. A round the service's safety
+//! check flagged pauses the work at once, as one that trying again cannot mend, and its line begins a new session,
+//! since the message refused stays in the one that holds it. A cause outside every work, the same for all (the
+//! account's usage limit, a command line that cannot run, no network, a service that is down), holds the agents'
+//! rounds of every work, which is no matter of one run's: the run only has its next round once they may begin again,
+//! and so many failures of the run in a row for such a cause, each after the engine found the outside well, and the
+//! next pauses the work. A round of the engine's own act that the host only kept from running for now (its limit on
 //! requests, a fault of its own, no machine taking a run) is waited out, until the time the host names where it names
 //! one, and counts toward no pause. Any other failure pauses the work as the round fails, so that the owner sees the
 //! cause first. Once the work is let on, the run has its next round, given what the failed round was given, and the
@@ -124,8 +124,9 @@ pub enum Failure {
     /// for whoever lets it on to review: its line begins a new session as the round is recorded, since the message
     /// refused stays in the session that holds it, and the round is given again in the new one once the work goes on.
     Flagged,
-    /// The run guard stopped the round: its first prompt rose past what its cell's history explains. It is tried again in a
-    /// new session of its line, since the same session would give the next round the same context.
+    /// The run guard stopped the round, its context past what its cell's history explained. Nothing stops a round so any
+    /// more: only records from before the guard was removed hold it. The round is tried again in a new session of its
+    /// line, as it was then.
     Guarded,
     /// The account's usage limit was reached: no agent round of any work begins until it resets.
     UsageLimit,
@@ -187,8 +188,6 @@ pub enum Pausing {
     /// The round failed this many times in a row for a cause outside every work, each try begun once the engine found
     /// the outside well: what the rounds meet is not what the engine's check finds.
     Outside { failed: u32 },
-    /// The run guard stopped the round once more, in the new session its line was given for the time before.
-    GuardedAgain,
 }
 
 /// A round of a run.
@@ -1392,10 +1391,8 @@ fn outside_in_a_row(log: &Log) -> u32 {
 /// Why the engine pauses the work as the run's last round fails, if it does: the failure is of a kind running again
 /// cannot help, as a prompt too long for the model or a round the service's safety check flagged; or it is in passing,
 /// or of a cause outside every work, and more of the run's last rounds in a row failed so than are tried again
-/// ([`PASSING`]); or the run guard stopped the round, and another of the run's last rounds in a row failed so, whatever
-/// failed between them, the first having had its line's session begun anew. A round the host only kept from running for
-/// now is no failure of the work and never pauses it. Any other failure the run takes up itself ([`next`]). The failures
-/// in a row start anew where the owner let the work on.
+/// ([`PASSING`]). A round the host only kept from running for now is no failure of the work and never pauses it. Any
+/// other failure the run takes up itself ([`next`]). The failures in a row start anew where the owner let the work on.
 ///
 /// A round of the run begins after one that failed for a cause outside every work only once the engine has found the
 /// outside well, so that a row of them says the rounds meet what the engine's check does not find, as a limit of the
@@ -1403,20 +1400,18 @@ fn outside_in_a_row(log: &Log) -> u32 {
 /// A round of an engine cell writes none: where the network is out of the host's reach, it is waited out and never
 /// pauses the work ([`Log::engine_cell`]).
 pub fn pausing(log: &Log) -> Option<Pausing> {
-    let mut row = failures_in_a_row(log);
-    match row.next()? {
+    match failures_in_a_row(log).next()? {
         failure @ (Failure::PromptTooLong | Failure::NoModel | Failure::Other) => Some(Pausing::Failed(failure)),
         Failure::Passing => {
             let failed = passing_in_a_row(log);
             (failed > PASSING).then_some(Pausing::Passing { failed })
         }
         Failure::Flagged => Some(Pausing::Failed(Failure::Flagged)),
-        Failure::Guarded => row.any(|f| f == Failure::Guarded).then_some(Pausing::GuardedAgain),
         Failure::UsageLimit | Failure::CannotRun | Failure::Offline | Failure::Unavailable => {
             let failed = outside_in_a_row(log);
             (failed > PASSING).then_some(Pausing::Outside { failed })
         }
-        Failure::Held | Failure::Unreadable => None,
+        Failure::Held | Failure::Unreadable | Failure::Guarded => None,
     }
 }
 

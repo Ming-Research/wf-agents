@@ -188,19 +188,16 @@ fn a_provider_safety_refusal_pauses_the_work_on_the_first_failure() {
     );
 }
 
+// Only records from before the run guard was removed hold a round it stopped. The run goes on, however many of its
+// rounds in a row were stopped so. Fails where such a run waits for the owner once more.
 #[test]
-fn a_round_the_run_guard_stopped_is_tried_again_once_and_stopped_again_pauses_the_work() {
+fn a_round_the_run_guard_stopped_is_tried_again_and_never_pauses_the_work() {
     let s = spec();
     let guarded = || failed_as(Failure::Guarded);
-    assert_eq!(pausing(&let_on(vec![guarded()], 0)), None);
-    assert_eq!(step(vec![guarded()], &s), Step::Retry);
-    assert_eq!(
-        pausing(&let_on(vec![guarded(), guarded()], 0)),
-        Some(Pausing::GuardedAgain)
-    );
-    // A passing failure is another cause, which does not count as the guard stopping it again.
-    assert_eq!(pausing(&let_on(vec![guarded(), failed_as(Failure::Passing)], 0)), None);
-    assert_eq!(pausing(&let_on(vec![guarded(), guarded()], 1)), None, "let on between");
+    for rounds in [vec![guarded()], vec![guarded(), guarded()], vec![guarded(); 3]] {
+        assert_eq!(pausing(&let_on(rounds.clone(), 0)), None);
+        assert_eq!(step(rounds, &s), Step::Retry);
+    }
 }
 
 #[test]

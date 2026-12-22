@@ -19,9 +19,6 @@ use serde_json::Value;
 
 use crate::{failure, strict};
 
-/// How much of what a command was run on is kept to say what the agent was doing, in characters.
-const ON: usize = 160;
-
 /// How many times the program says in a row that it waits for the network before its round is stopped as offline: it
 /// waits without end (#530, t6 `no_network`, still waiting after 150 s).
 pub const WAITS: usize = 3;
@@ -80,8 +77,6 @@ pub struct Read {
     /// The prompt of the latest call of the session's own agent in the turn under way, which is the context the turn
     /// ends with: a subagent's calls are of contexts of their own.
     context: Option<u64>,
-    /// The commands it ran, by their ids, said once each.
-    tools: Vec<String>,
     answered: bool,
 }
 
@@ -234,10 +229,10 @@ impl Read {
             "item.started" | "item.completed" => {
                 // A message of the model's the service gave whole answered a call with no error, as the short request
                 // that checks the outside is told, whose start has no hook to say its calls.
-                if value["type"] == "item.completed" && value["item"]["type"] == "agent_message" {
-                    self.answered = true;
+                if value["item"]["type"] == "agent_message" {
+                    self.answered |= value["type"] == "item.completed";
+                    self.said = value["item"]["text"].as_str().map(str::to_string);
                 }
-                self.item(&value["item"], &mut said)
             }
             "turn.completed" => self.result(true),
             "turn.failed" => {
@@ -281,30 +276,6 @@ impl Read {
             span: self.results.len(),
             unreadable,
         });
-    }
-
-    /// Takes an item: a command run, said once as it starts, and a message of the model's.
-    fn item(&mut self, item: &Value, said: &mut Vec<Said>) {
-        // default: the live feed of what the agent did is shown and read by nothing else: an item with no id is said
-        // under an empty one.
-        let id = item["id"].as_str().unwrap_or_default().to_string();
-        // default: an item with no type is of none of the kinds below, and says nothing.
-        match item["type"].as_str().unwrap_or_default() {
-            "command_execution" | "file_change" | "web_search" | "mcp_tool_call" | "collab_tool_call"
-                if !self.tools.contains(&id) =>
-            {
-                let (name, on) = tool(item);
-                self.tools.push(id.clone());
-                said.push(Said::Tool {
-                    id,
-                    name,
-                    // default: a use with nothing it was used on is shown with nothing, in the feed nothing else reads.
-                    on: on.unwrap_or_default().chars().take(ON).collect(),
-                });
-            }
-            "agent_message" => self.said = item["text"].as_str().map(str::to_string),
-            _ => {}
-        }
     }
 
     /// Takes the end of a turn, completed or failed, which answered the message the program was given: what its calls
@@ -622,13 +593,6 @@ mod tests {
             (17715 + (17796 - 17536) + (17289 - 13440) + (17382 - 17280) + (17878 - 17792))
         );
         assert_eq!(usage.context, Some(17878));
-        let tools: Vec<String> = (said.iter())
-            .filter_map(|s| match s {
-                Said::Tool { name, .. } => Some(name.clone()),
-                _ => None,
-            })
-            .collect();
-        assert!(tools.iter().any(|entry| entry == "wait"), "{tools:?}");
     }
 
     /// What of a value a JSON schema of the engine's form refuses, by where: each keyword the form uses (types, enums,

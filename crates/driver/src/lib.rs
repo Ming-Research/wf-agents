@@ -10485,10 +10485,10 @@ mod tests {
 
     /// One more request of the owner's to the work of [`endless`], each thing it brings taken in a whole step, which
     /// reads the work before the walk, keeps it and works it out after: the writer's run, whose first round reads under
-    /// half of what its session held and is stopped by the run guard, which begins a new session of its line, and, the
-    /// work paused for the miss of the session's cache and let on, whose second round hands in its text; then the
-    /// merge's round. With how many entries each step read. The first such request finds no session gone on in, and so
-    /// no miss and no pause.
+    /// half of what its session held and fails as one the run guard stopped, which begins a new session of its line,
+    /// and, the work paused for the miss of the session's cache and let on, whose second round hands in its text; then
+    /// the merge's round. With how many entries each step read. The first such request finds no session gone on in, and
+    /// so no miss and no pause.
     fn one_more(driver: &mut Driver, now: &mut Time, work: WorkNumber) -> Reads {
         let mut reads = Reads::new();
         let request = Event::Wrote {

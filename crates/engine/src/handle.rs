@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use decide::records::{CallEvidence, CallProgress};
 use decide::run::{self, Answer, Failure, Pausing, Requires, Step, Told, Unmet};
 use decide::{
-    Abandoned, Abandoning, BlockId, CellId, Cleared, CompletionInvalidated, Decision, Done, End, Ending, Finished,
-    Follow, FollowCause, Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge,
+    Abandoned, BlockId, CellId, Cleared, CompletionInvalidated, Decision, Done, End, Ending, Finished, Follow,
+    FollowCause, Gathered, HaltId, Halted, Heard, Held, LetGo, MergeSent, MergeSettled, Obstacle, OutsideMerge,
     Outsider, Pause, Pauser, PutIn, Reach, ReadMark, Retry, Returned, Room, Round, RunId, Seq, SlotHold, Started,
     Waited, Who, Write, Written, decide, decide_in, hold_in, told,
 };
@@ -728,12 +728,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                 );
                 // default: told is none only for a run never started, which a round under way rules out.
                 let told = told(&flow.flow, &work.records, run).unwrap_or_default();
-                // A run of a work that never ends whose round the run guard stopped twice is abandoned by the walk, and
-                // the work goes on, but where two runs of its cell were so abandoned just before it (decision
-                // a-never-ending-works-run-the-guard-stops-twice-is-abandoned).
-                let pausing = run::pausing(&log(flow, work, run, &told))
-                    .filter(|p| *p != Pausing::GuardedAgain || !decide::guard_abandons(&flow.flow, &work.records, run));
-                if let Some(pausing) = pausing {
+                if let Some(pausing) = run::pausing(&log(flow, work, run, &told)) {
                     let at = work.tick();
                     work.records.push_pauses(Pause {
                         paused: true,
@@ -1492,18 +1487,17 @@ fn advance(flow: &Compiled, work: &mut Work, at: At<'_>, effects: &mut Vec<Effec
                 spoken::hurry(flow, work, run, block, version, effects);
                 continue;
             }
-            Decision::Abandon { run, because, .. } => {
+            Decision::Abandon { run, .. } => {
                 // What the run had under way is stopped, and what it rested at is withdrawn.
                 if began(work, run) > rounds_ended(work, run) {
                     effects.push(Effect::Stop { run });
                 }
                 effects.extend(open_halts(work, run).into_iter().map(|halt| Effect::Withdraw { halt }));
                 let at = work.tick();
-                let guarded = matches!(because, Abandoning::Guarded);
                 work.records.push_abandoned(Abandoned {
                     run,
                     at,
-                    guarded,
+                    guarded: false,
                     why: None,
                 });
                 continue;
@@ -2508,8 +2502,6 @@ fn pausing_words(words: &flow::agents::PausedWords, pausing: &Pausing, why: &str
         Pausing::Failed(_) => fill(&words.failed, None),
         Pausing::Passing { failed } => fill(&words.passing, Some(*failed)),
         Pausing::Outside { failed } => fill(&words.outside, Some(*failed)),
-        // The carrier's reason says that it stopped the round again, in the words beside the flows.
-        Pausing::GuardedAgain => why.to_string(),
     }
 }
 

@@ -57,8 +57,7 @@ import {
 import { CallsTook, type Got, Loaded, Parts, Strip, useNow, useWanted } from '../works/marks';
 import { type HistoryRow, placeSteps, standingRun } from '../works/placing';
 import { type Reader, readerOf, useSource } from '../works/source';
-import { hashOf } from '../route';
-import { ChosenRound, type NamedRound } from '../works/chosen-round';
+import { ChosenRound } from '../works/chosen-round';
 import { StepTab } from '../works/StepPanel';
 import { UsageTab } from '../works/Usage';
 import { type Wait, actOf, aheadOf, drawnInBody, waitsOf } from '../works/waiting';
@@ -99,7 +98,6 @@ import {
   count,
   fullTime,
   itemName,
-  roundName,
   stateOf,
   stateParts,
   waitMakersLine,
@@ -359,9 +357,6 @@ export type ItemPanelProps = {
   stop?: { at: number; seq: number };
   /// Told that the owner chose the stop at `at` by a click on its frame, from which the walk goes on.
   onStopChosen?: (at: number) => void;
-  /// The round the window is to open on Step, its run read by its number whatever part of the history is read, as a
-  /// click on a root card's mark of runs abandoned for the run guard asks; asked again each time `seq` changes.
-  round?: { run: number; round: number; seq: number };
   /// The unread message that the page asks the window to bring into view, as m and M walk: the first (`way` 1) or the last
   /// (`way` -1) of the item's unread messages where `begin`, else the next after, or before, the one brought last; asked
   /// again each time `seq` changes.
@@ -369,7 +364,7 @@ export type ItemPanelProps = {
   /// Told, for each ask of `area`, whether the window brought a message into view; it brings none where the item has no
   /// other unread message, from which the walk goes on to the next item.
   onArea?: (found: boolean) => void;
-  /// The asks of `stop`, `round` and `area` the windows of the page took ([`AsksTaken`]); a window given none keeps its
+  /// The asks of `stop` and `area` the windows of the page took ([`AsksTaken`]); a window given none keeps its
   /// own while it is drawn.
   taken?: { current: AsksTaken };
 };
@@ -377,7 +372,7 @@ export type ItemPanelProps = {
 /// The latest ask of each kind that a window of the page took, by its `seq`: kept by the page and not by the window, so
 /// that a window drawn anew for its item, as one is each time the item selected changes, does not take again an ask it
 /// took before, and leaves the owner where the owner was (principle owner-keeps-their-place).
-export type AsksTaken = { stop: number; round: number; area: number };
+export type AsksTaken = { stop: number; area: number };
 
 /// What the window draws as a message of the conversation the owner has not read: a reply of a cell or a message of the
 /// architect, which m and M walk. What is new in the card is lit but not walked.
@@ -393,11 +388,6 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   }
   return null;
 }
-
-/// A run asked for by its number, which the Step reads by itself: the round of it named, where one is, which the Step
-/// shows open and lit with its name above it, as a round asked for from outside is; none of a run the owner opened from
-/// what the work did.
-type RunAsked = { run: number; named: NamedRound | null };
 
 /// A message of the talk the window keeps where it stands on the screen once the messages held above it change: its
 /// number, where its top stood, and the oldest message held then.
@@ -555,7 +545,6 @@ function ItemView({
   wait,
   stop,
   onStopChosen,
-  round: roundAsked,
   area,
   onArea,
   taken: takenByPage,
@@ -564,7 +553,7 @@ function ItemView({
   useEffect(() => {
     if (open) return watchBar?.(item.number);
   }, [open, item.number, watchBar]);
-  const ownTaken = useRef<AsksTaken>({ stop: 0, round: 0, area: 0 });
+  const ownTaken = useRef<AsksTaken>({ stop: 0, area: 0 });
   // default: a window the page keeps no asks for, as the works page draws it, keeps what it took while it is drawn.
   const taken = takenByPage ?? ownTaken;
   const read = pageIn(page);
@@ -876,26 +865,13 @@ function ItemView({
     if (chosenTab === undefined) setOwnTab(to);
     onTab?.(to);
   };
-  // The run asked for by its number, which Step shows until the page or the owner chooses another row, read by its
-  // number: a round asked for from outside (`round`), its round open and lit and its name above it, which the owner can
-  // copy; or a run the owner opened from what the work did, no round of it named. One way opens a run by its number.
-  const [runAsked, setRunAsked] = useState<RunAsked | null>(null);
+  // The run the owner opened from what the work did, by its number, which Step reads by itself and shows until the page
+  // or the owner chooses another row, no round of it named.
+  const [runAsked, setRunAsked] = useState<number>();
   // The round the work's page names by its address, which Step shows open and lit where no run is asked for.
   const namedByPage = useContext(ChosenRound);
-  const roundShown = runAsked === null ? namedByPage : runAsked.named;
-  useEffect(() => setRunAsked(null), [row]);
-  const setTabNow = useRef(setTab);
-  useEffect(() => {
-    setTabNow.current = setTab;
-  });
-  // Each ask is taken once, by whichever window of the item is drawn, and asked again as its `seq` changes.
-  useEffect(() => {
-    if (roundAsked === undefined || taken.current.round === roundAsked.seq) return;
-    taken.current.round = roundAsked.seq;
-    const named = { run: roundAsked.run, round: roundAsked.round, scrolled: { current: false } };
-    setRunAsked({ run: roundAsked.run, named });
-    setTabNow.current('step');
-  }, [roundAsked, taken]);
+  const roundShown = runAsked === undefined ? namedByPage : null;
+  useEffect(() => setRunAsked(undefined), [row]);
   // The passage quoted and the box it is held for. It is kept with the item until it is replaced, taken off or its
   // send is accepted (`writeQuote`), so that it is there when the item is drawn again. The effect below reads and
   // numbers a kept quote before the page is painted. The page holds one quote per item and tells each window when it
@@ -1810,9 +1786,9 @@ function ItemView({
     const when = held > 1 ? VERSION_WORDS.rewritten(ago(shown.time)) : VERSION_WORDS.written(ago(shown.time));
     return lines === null ? when : `${VERSION_WORDS.lines(lines)} · ${when}`;
   };
-  // A run opened from what the work did is shown on the Step tab, asked for by its number, no round of it named.
+  // A run opened from what the work did is shown on the Step tab, asked for by its number.
   const openRun = (run: number) => {
-    setRunAsked({ run, named: null });
+    setRunAsked(run);
     setTab('step');
   };
   // What brings into view the section of the card that draws a datum, opening it where it is folded, with the
@@ -1953,17 +1929,7 @@ function ItemView({
               <WorkNotRead page={page} />
             ) : (
               <ChosenRound.Provider value={roundShown}>
-                {runAsked !== null && runAsked.named !== null && (
-                  <p className="small">
-                    <a
-                      className="link mono"
-                      href={hashOf({ view: 'work', work: work.number, run: runAsked.run, round: runAsked.named.round })}
-                    >
-                      {roundName(work.number, runAsked.run, runAsked.named.round)}
-                    </a>
-                  </p>
-                )}
-                <StepTab page={read} row={stepRow} run={runAsked?.run} reader={reader} shown={open} />
+                <StepTab page={read} row={stepRow} run={runAsked} reader={reader} shown={open} />
               </ChosenRound.Provider>
             )
           ) : tab === 'usage' ? (

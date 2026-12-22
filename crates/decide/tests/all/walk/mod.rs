@@ -17,7 +17,6 @@ mod failing;
 mod faults;
 mod flows;
 mod gathering;
-mod guarded;
 mod held;
 mod inputs;
 mod kept;

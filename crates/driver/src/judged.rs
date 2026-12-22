@@ -6,17 +6,17 @@
 //! read after the work grew, and the driver keeps it with the work until it grows again ([`Part`]), so that no step of
 //! the work reads every round and call of it; the judgments are worked out from what the works keep whenever
 //! they are read (principle `state-from-records`), for the owner's page and the command line to say what went past its
-//! line. What stops a round is the run guard's alone ([`crate::history`]).
+//! line.
 //!
 //! A thing is judged by the line its history gave as it began: of the other works on its flow, the rounds and calls
 //! that had ended by then, and of its own work, those that ended before it in the work's order. So a round is judged by
-//! the lines the run guard judged it by as it ran, and a judgment reads the same however the history has grown since;
+//! the lines it was given as it began, and a judgment reads the same however the history has grown since;
 //! what is under way is judged by how long it has taken so far.
 //!
 //! - An agent's round: its cost among the rounds on its model, and its time, each against its cell's rounds where at
-//!   least as many of them as the settings say tell it, else against every agent's round of the flow, as the run
-//!   guard's lines are; the rounds that are history are those the run guard's are. Its cost is judged once it ended,
-//!   its program saying only then what it took.
+//!   least as many of them as the settings say tell it, else against every agent's round of the flow; the rounds that
+//!   are history are those of the lines ([`crate::history`]). Its cost is judged once it ended, its program saying only
+//!   then what it took.
 //! - A round of an act: its time, against the rounds of its cell that handed something in and nothing else, the flow's
 //!   other cells being agents' or other acts'. An act costs nothing.
 //! - A call of a tool: its time, from when it was made until it had its result, and the size of its result in bytes,
@@ -65,8 +65,8 @@ pub struct Part {
 impl Part {
     /// What the work of this number adds: each cell's id, and whether an act of the engine's own carries it out, as the
     /// flow installed of its flow's name says, read through `reading` for a work on an earlier version, and none for a
-    /// work on no version kept, whose cells no flow tells; its rounds that are history being `samples`, as the run
-    /// guard takes them ([`crate::history::Tally::samples`]).
+    /// work on no version kept, whose cells no flow tells; its rounds that are history being `samples`, as its
+    /// tally keeps them ([`crate::history::Tally::samples`]).
     pub fn of(
         number: WorkNumber,
         compiled: Option<&Compiled>,

@@ -2,7 +2,7 @@
 //! start of it, which session a round begins or goes on in, the files its hooks read and write, and its stream read,
 //! by the program's own reader ([`program::Reader`]), into what came back and what it took. What a start's arguments
 //! and message are, and how its stream's lines read, are the program's ([`program::Program`]); what the engine makes of
-//! them, the cost of a round and whether it is known, the run guard's counts and what is taken as the return, is here,
+//! them, the cost of a round and whether it is known, the counts of its calls and what is taken as the return, is here,
 //! once for every program.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -448,16 +448,14 @@ pub fn usage(said: program::UsageSaid) -> Said {
 }
 
 /// The program's stream as it comes, line by line, read by the program's reader: and from what it reads, the calls of
-/// the session's own agent to the model, each as it tells its prompt, the tools the agent used, the usage of the
-/// account, and what the stream cost.
+/// the session's own agent to the model, each as it tells its prompt, the usage of the account, and what the stream
+/// cost.
 pub struct Stream {
     /// The program the stream is of, which reads it.
     program: Arc<dyn Program>,
     reader: Box<dyn Reader>,
     /// The calls of the session's own agent.
     pub own: Calls,
-    /// The uses of tools of the session's own agent, by the use's id, in order: the tool and what it was used on, cut.
-    pub tools: Vec<(String, String, String)>,
     /// What the latest line that said anything of the usage of the account the program runs under said.
     usage: Option<Said>,
     /// How many lines said anything of the usage.
@@ -574,7 +572,6 @@ impl std::fmt::Debug for Stream {
         f.debug_struct("Stream")
             .field("program", &self.program.name())
             .field("own", &self.own)
-            .field("tools", &self.tools)
             .finish_non_exhaustive()
     }
 }
@@ -586,7 +583,6 @@ impl Stream {
             program: program.clone(),
             reader: program.reader(),
             own: Calls::default(),
-            tools: Vec::new(),
             usage: None,
             usages: 0,
             learned: BTreeMap::new(),
@@ -611,7 +607,6 @@ impl Stream {
         for said in read.said {
             match said {
                 program::Said::Own { fresh, read, written } => self.own.take(fresh, read, written),
-                program::Said::Tool { id, name, on } => self.tools.push((id, name, on)),
                 program::Said::Compacted => self.own.compacted_first |= self.own.count == 0,
                 program::Said::Usage(said) => {
                     let said = usage(said);
@@ -1393,7 +1388,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_tells_each_call_of_the_agents_own_its_tools_and_the_programs_version_and_the_result_what_it_took() {
+    fn the_stream_tells_each_call_of_the_agents_own_and_the_programs_version_and_the_result_what_it_took() {
         let mut stream = Stream::default();
         for line in STREAM.lines() {
             stream.line(line.as_bytes());
@@ -1422,8 +1417,6 @@ mod tests {
         .collect();
         assert_eq!(given, ["Bash", "Read", STRUCTURED_OUTPUT]);
         assert_eq!(stream.begun().and_then(|begun| begun.agents.clone()), None);
-        let tools: Vec<&str> = stream.tools.iter().map(|(_, tool, _)| tool.as_str()).collect();
-        assert_eq!(tools, ["Bash", STRUCTURED_OUTPUT]);
         // The result says the cache writes apart from the fresh tokens and the reads, the thinking and the turns.
         assert_eq!(stream.printed(), Some((4, 63_348, 9_090, Some(153), 3)));
     }

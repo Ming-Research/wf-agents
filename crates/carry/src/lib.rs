@@ -5,8 +5,7 @@
 //!
 //! The modules of the carriers that, with their tests, use nothing of the carriers outside them are the crate
 //! `carry_base` beneath this one, and its public modules are named again here as this crate's own: [`settings`],
-//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`guard`], [`programs`] and
-//! [`comparing`].
+//! [`returns`], [`cli`], [`permissions`], [`failure`], [`session`], [`account`], [`programs`] and [`comparing`].
 //!
 //! - [`settings`]: the installation's settings, read from `install.toml`, and the settings a text names given with
 //!   their values.
@@ -84,7 +83,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acts::Acts;
-pub use carry_base::{account, cli, comparing, failure, guard, permissions, programs, returns, session, settings};
+pub use carry_base::{account, cli, comparing, failure, permissions, programs, returns, session, settings};
 use host::Host;
 pub use program::Registry;
 use service::Swap;

@@ -616,7 +616,6 @@ export const MARK_NAMES = {
   unreadReplies: 'messages you have not read',
   cells: 'cells',
   spentLately: "a project's root: what its architect spent over the last 24 hours, and past what it usually spends",
-  guardAbandoned: "a project's root: its architect's runs abandoned for the run guard over the last 24 hours, and how many; a click opens the latest one's round",
   ended: 'the same, once ended',
   litWay: "way, in its item's colour; the light runs on blue",
   map: 'map; a tick at its left is a message you have not read',
