@@ -1194,9 +1194,6 @@ pub enum RecordFault {
     HaltedAfterEnd(HaltId),
     /// The answer at this place names no version of its question, asking it, written before it.
     AnswerNoVersion(Seq),
-    /// What is decided on these records, once done, leads to deciding again without end: the engine, which went round
-    /// past its bound, says so, as the walk alone cannot.
-    WithoutEnd,
     /// The work was reopened at this place with no cancel since it was last reopened: only a cancelled item is
     /// reopened.
     ReopenedNotCancelled(Seq),

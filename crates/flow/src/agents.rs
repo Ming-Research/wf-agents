@@ -654,6 +654,8 @@ pub struct Waits {
     pub refused_from: RefusedFrom,
     /// Why what happened cannot have happened to a work, said in [`PausedWords::refused`].
     pub refused_why: RefusedWhy,
+    /// What the page and tools say of a driver hold at the decision bound or of unknown cause.
+    pub fault: FaultWords,
     /// What the engine handed out for a work that the work lacks, said in [`PausedWords::stray`].
     pub stray_todo: StrayTodo,
     /// Why the work lacks it, said in [`PausedWords::stray`].
@@ -663,6 +665,13 @@ pub struct Waits {
     pub owner: OwnerWords,
     pub stalled: StalledWords,
     pub abandoned: AbandonedWords,
+}
+
+/// Short clauses for two driver holds whose causes have no words suitable for a current state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct FaultWords {
+    pub decision_bound: String,
+    pub unknown: String,
 }
 
 /// Why the walk abandoned a run, which the page says beside the run's end.

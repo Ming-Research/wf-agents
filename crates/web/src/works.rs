@@ -1,7 +1,6 @@
 //! The items and the works as the pages read them: their own types, named for what the owner reads, made from what
-//! the driver holds, and read back by the command line. Nothing here is decided: what a work does now is the deciding
-//! code's own account of it ([`decide::view`]), so that what is shown and what is decided cannot differ (property
-//! `records-give-the-same-walk`). `client/src/works-api.ts` gives the same types to the pages, field for field.
+//! the driver holds, and read back by the command line. The page uses the driver's hold for a work it stopped, and
+//! the walk's view of the records otherwise. `client/src/works-api.ts` gives the same types to the pages, field for field.
 //!
 //! The pages are given a work's history without the content of what was written: each write says how long its
 //! content is, and the content of a version, of what a round handed in and of a call's result is asked for by itself,
@@ -34,7 +33,7 @@ use decide::{
     Pauser as PauserOf, Records, RunId, Seq, Unrun as UnrunOf, VersionView, View, Waited as WaitedOf, Who,
 };
 use driver::history::{ByAPerson, Tally};
-use driver::{Along, Driver, Kept, Under, Until as UntilOf};
+use driver::{Along, Driver, FaultCause, FaultHold, Kept, Under, Until as UntilOf};
 use flow::Kind;
 use serde::{Deserialize, Serialize};
 use service::{Levels, Projects};
@@ -472,9 +471,8 @@ pub struct Summary {
     /// Which state the work is in, worked out once here from `now`, `waits` and `cells` ([`State::of`]): the page and the
     /// command line read it and say it each in its own words. Without a default: a summary that lacks it is refused.
     pub state: State,
-    /// The engine could not read the records the rest of this summary is made from, so `cells`, `spent`, `pinged`,
-    /// `forked`, `from`, `bar`, `sent_back` and `ahead` are not worked out and hold nothing; `waits` is what the work's
-    /// view says, none where it has none. False of every other summary, whose `now` may still be [`Now::Broken`].
+    /// Part of the history could not be read. The summary gives what it can, including the recorded ending of an
+    /// ended work. Where the summary itself could not be worked out, only the certain parts are given.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unreadable: bool,
     /// Each cell of its flow as it stands for this work, in the order of the walk.
@@ -902,7 +900,7 @@ pub const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Now {
-    /// Its records cannot be those of a work, and nothing is decided on them; in words.
+    /// The work stopped at a fault, with the cause in words.
     Fault {
         words: String,
     },
@@ -1339,8 +1337,8 @@ pub struct WorkPage {
     #[serde(default)]
     pub tags: Vec<String>,
     /// How many entries its item's record holds: its adding, each change made to it and each thing a person did to the
-    /// work ([`crate::record`]), which is read a page at a time by its own route.
-    pub record: u64,
+    /// work ([`crate::record`]), read a page at a time by its own route; none where the record could not be read.
+    pub record: Option<u64>,
     /// What its item depends on and what depends on it, each with whether it is the main dependency of the item
     /// depended on.
     pub dependencies: Dependencies,
@@ -1359,6 +1357,9 @@ pub struct WorkPage {
     /// What happened to the work, in the order it happened, a run standing where it started: every step, or the part of
     /// them a read asks for ([`Cut`]); a write from outside the work is no step, but a version of its block.
     pub steps: Vec<Step>,
+    /// Why the page could not read part of the history of an ended work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_failed: Option<String>,
     /// What comes before the steps given, where they are a part and anything does.
     #[serde(default)]
     pub earlier: Option<Earlier>,
@@ -3493,15 +3494,19 @@ impl Item {
     /// no other item from being given.
     pub(crate) fn of(kept: Kept<'_>, driver: &Driver, every: &EveryWork<'_>, levels: &Levels, now: Time) -> Item {
         let number = kept.head.number;
-        // What waits on the owner is read from the work's view alone, so a work whose records cannot be read still says it.
+        let incomplete = |broken, waits| {
+            let now = Now::after_failed_read(driver, kept, broken);
+            Summary::broken(kept, now, levels, waits)
+        };
         let work = match viewed_at(driver, number, every.at_once) {
-            Ok(view) => Summary::of(kept, &view, driver, every, levels, now)
-                // default: a state that cannot be worked out is given as `Broken` with the reason.
-                .unwrap_or_else(|broken| {
+            Ok(view) => match Summary::of(kept, &view, driver, every, levels, now) {
+                Ok(summary) => summary,
+                Err(broken) => {
                     let held = driver.held_at(number, every.at_once);
-                    Summary::broken(kept, broken, levels, waits_of(driver, kept, &view, held, every.at_once))
-                }),
-            Err(broken) => Summary::broken(kept, broken, levels, Vec::new()),
+                    incomplete(broken, waits_of(driver, kept, &view, held, every.at_once))
+                }
+            },
+            Err(broken) => incomplete(broken, Vec::new()),
         };
         Item {
             number: kept.item.number.0,
@@ -3879,7 +3884,7 @@ impl Summary {
             // What git says of it is worked out off the loop, after this ([`Summary::saw`]).
             changed: None,
             look_failed: None,
-            unreadable: false,
+            unreadable: end.is_some() && tally.first_unreadable().is_some(),
             lately: driver
                 .spent_lately(number, when)
                 .map(|lately| Lately::of(&lately, kept, tally)),
@@ -3888,11 +3893,9 @@ impl Summary {
 
     /// The work as far as it is certain, where the records the rest of its summary is made from cannot be read, and
     /// why: what its head, its item, its pause, its moments and its pull request say, and the levels its rounds run
-    /// at, and what waits on the owner, which the work's view says, with its state [`Now::Broken`] and
-    /// [`Summary::unreadable`] set.
-    pub(crate) fn broken(kept: Kept<'_>, why: Broken, levels: &Levels, waits: Vec<Wait>) -> Summary {
+    /// at, and what waits on the owner. The current state carries the known fault or the reason the read failed.
+    pub(crate) fn broken(kept: Kept<'_>, now: Now, levels: &Levels, waits: Vec<Wait>) -> Summary {
         let work = kept.work;
-        let now = Now::Broken { words: why.0 };
         let (level, cell_level, raise, capped) = levels_of(levels, kept.item.level.as_deref(), kept.flow, &now);
         let state = State::of(&now, &waits, &[]);
         Summary {
@@ -4508,6 +4511,9 @@ impl Now {
         every: (&driver::AtOnce, &store::standing::Items<'_>),
         outages: &Outages,
     ) -> Now {
+        if let Some(fault) = Self::fault_hold(driver, kept) {
+            return fault;
+        }
         let number = kept.head.number;
         let (at_once, standings) = every;
         Now::or_broken(Now::of(
@@ -4518,6 +4524,45 @@ impl Now {
             &driver.along_of(number),
             &Others::of(driver, number, kept.item.number, at_once, standings),
         ))
+    }
+
+    pub(crate) fn fault_hold(driver: &Driver, kept: Kept<'_>) -> Option<Now> {
+        driver
+            .fault_hold(kept.head.number)
+            .map(|hold| Now::from_hold(kept, hold))
+    }
+
+    /// What is known of the work's state when some of its details could not be read.
+    pub(crate) fn after_failed_read(driver: &Driver, kept: Kept<'_>, Broken(words): Broken) -> Now {
+        match Self::fault_hold(driver, kept) {
+            Some(fault) => fault,
+            None => match kept.decision() {
+                Decision::Ended(end) => {
+                    let at = decide::ended_at(end, &kept.work.records);
+                    let time = at.and_then(|at| kept.work.time_of(at)).map(|time| time.0);
+                    Self::ended(end, time)
+                }
+                _ => Now::Broken { words },
+            },
+        }
+    }
+
+    fn ended(end: End, time: Option<u64>) -> Now {
+        match end {
+            End::Merged | End::MergedOutside => Now::Merged { time },
+            End::Cancelled => Now::Cancelled { time },
+            End::Completed => Now::Completed { time },
+        }
+    }
+
+    fn from_hold(kept: Kept<'_>, hold: &FaultHold) -> Now {
+        let words = match &hold.cause {
+            Some(FaultCause::Refused(engine::Refused::WithoutEnd(_))) => kept.flow.waits.fault.decision_bound.clone(),
+            Some(FaultCause::Refused(refused)) => driver::refused_clause(&kept.flow.waits, refused),
+            Some(FaultCause::Unsaved(fault)) => service::store_fault_words(fault),
+            None => kept.flow.waits.fault.unknown.clone(),
+        };
+        Now::Fault { words }
     }
 
     /// What the work does now. Of what holds it back, its own pause is said first, then the stop of the engine, then the
@@ -4615,11 +4660,7 @@ impl Now {
                     Some(place) => Some(time(work, place)?),
                     None => None,
                 };
-                match end {
-                    End::Merged | End::MergedOutside => Now::Merged { time },
-                    End::Cancelled => Now::Cancelled { time },
-                    End::Completed => Now::Completed { time },
-                }
+                Self::ended(*end, time)
             }
             Decision::Busy { cell, run } => {
                 let (round, _) = work.records.rounds_of(*run);
@@ -5086,7 +5127,12 @@ impl WorkPage {
         let Some(kept) = driver.work(number) else {
             return Ok(None);
         };
-        Self::read(driver, levels, kept, (now, cut), summary, &driver.at_once()).map(Some)
+        Self::read(driver, levels, kept, (now, cut), summary, &driver.at_once())
+            .map(Some)
+            .map_err(|broken| match Now::fault_hold(driver, kept) {
+                Some(Now::Fault { words }) => Broken(format!("the work cannot go on: {words}. {}", broken.0)),
+                _ => broken,
+            })
     }
 
     pub(crate) fn of_at(
@@ -5109,22 +5155,36 @@ impl WorkPage {
     ) -> Result<WorkPage, Broken> {
         let number = kept.head.number;
         let view = viewed_at(driver, number, at_once)?;
+        // The ending and its saved outline are known even if part of the history cannot be read.
+        let ended = driver.fault_hold(number).is_none() && matches!(view.decision, Decision::Ended(_));
         let work = kept.work;
         let records = &work.records;
         let words = (driver.words(number))
             .ok_or_else(|| Broken(format!("the driver shows {number} and keeps no words of it")))?;
         let told = Told::of(&kept, words);
         let summary = match summary {
-            Some(summary) => match &summary.now {
-                Now::Broken { words } => return Err(Broken(words.clone())),
-                _ => summary,
-            },
-            None => Summary::of(kept, &view, driver, &EveryWork::with(driver, at_once), levels, now)?,
+            Some(Summary {
+                now: Now::Broken { words },
+                ..
+            }) => Err(Broken(words)),
+            Some(summary) => Ok(summary),
+            None => Summary::of(kept, &view, driver, &EveryWork::with(driver, at_once), levels, now),
+        };
+        let mut history_failed = None;
+        let mut summary = match summary {
+            Ok(summary) => summary,
+            Err(error) if ended => {
+                let now = Now::after_failed_read(driver, kept, error.clone());
+                history_failed = Some(error.0);
+                Summary::broken(kept, now, levels, Vec::new())
+            }
+            Err(error) => return Err(error),
         };
         let outline = OutlineView::of(kept.on.outline(), &kept.flow.card, records, &|id| {
             kept.came_from(id).cloned()
         });
         let cells = (view.cells.iter())
+            .filter(|_| !ended)
             .map(|cell| {
                 Ok(CellDetail {
                     cell: cell.cell.to_string(),
@@ -5154,21 +5214,34 @@ impl WorkPage {
         };
         let written = written_among(kept, &view.blocks);
         let versions = also.as_ref().map(|also| (&told, also));
+        let history = history(kept, tally, &written, cut, &misses, &judged, versions).and_then(|mut part| {
+            if matches!(cut, Cut::Whole) {
+                part.blocks = (view.blocks.iter())
+                    .map(|(block, versions)| {
+                        let versions = (versions.iter())
+                            .map(|version| version_of(kept, &told, block, versions, version))
+                            .collect::<Result<Vec<Version>, Broken>>()?;
+                        Ok(Block::of(block, versions))
+                    })
+                    .collect::<Result<_, Broken>>()?;
+            }
+            Ok(part)
+        });
         let StepsPart {
             steps,
-            blocks: part_blocks,
+            mut blocks,
             earlier,
-        } = history(kept, tally, &written, cut, &misses, &judged, versions)?;
-        let mut blocks = match cut {
-            Cut::Whole => (view.blocks.iter())
-                .map(|(block, versions)| {
-                    let versions = (versions.iter())
-                        .map(|version| version_of(kept, &told, block, versions, version))
-                        .collect::<Result<Vec<Version>, Broken>>()?;
-                    Ok(Block::of(block, versions))
-                })
-                .collect::<Result<Vec<Block>, Broken>>()?,
-            Cut::Latest | Cut::Before(_) => part_blocks,
+        } = match history {
+            Ok(part) => part,
+            Err(Broken(words)) if ended => {
+                history_failed.get_or_insert(words);
+                StepsPart {
+                    steps: Vec::new(),
+                    blocks: Vec::new(),
+                    earlier: None,
+                }
+            }
+            Err(error) => return Err(error),
         };
         // Of a block whose file bounds the lines of a version, how many lines its latest version that holds something
         // has: each block holds that version.
@@ -5178,24 +5251,39 @@ impl WorkPage {
             let content = |at: u64| work.contents.get(&(id.clone(), Seq(at))).map(|content| &**content);
             block.lines = lines_of(bounded, &block.versions, content);
         }
-        // A work that ended is drawn from its outline alone, which no later flow changes; and no cell of it takes the
-        // owner's words.
-        let ended = matches!(view.decision, Decision::Ended(_));
+        let record = match crate::record::Record::of(kept, tally) {
+            Ok(record) => Some(record.count() as u64),
+            Err(Broken(words)) if ended => {
+                history_failed.get_or_insert(words);
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        let questions = match QuestionPage::all(&kept) {
+            Ok(questions) => questions,
+            Err(Broken(words)) if ended => {
+                history_failed.get_or_insert(words);
+                Vec::new()
+            }
+            Err(error) => return Err(error),
+        };
+        summary.unreadable |= history_failed.is_some();
         Ok(WorkPage {
             summary,
             title: kept.item.title.clone(),
             level: kept.item.level.clone(),
             project: kept.item.project.clone(),
             tags: kept.item.tags.clone(),
-            record: crate::record::Record::of(kept, tally)?.count() as u64,
+            record,
             dependencies: Dependencies::of(kept.item, driver),
             outline,
             flow: (!ended).then(|| Flow::of(kept.flow)),
-            cells: if ended { Vec::new() } else { cells },
+            cells,
             blocks,
             steps,
+            history_failed,
             earlier,
-            questions: QuestionPage::all(&kept)?,
+            questions,
             speaking: if ended { Vec::new() } else { Speaking::all(&kept) },
         })
     }
@@ -8188,6 +8276,10 @@ pub(crate) mod tests {
     /// The writer and the merge, the writer's file holding these lines besides, and with the block of whether the
     /// item runs where `scoped`.
     fn flow_of(own: &str, scoped: bool) -> flow::Compiled {
+        flow_with_waits(own, scoped, include_str!("../../../flow/agents/waits.toml"))
+    }
+
+    fn flow_with_waits(own: &str, scoped: bool, waits: &str) -> flow::Compiled {
         let text = r#"
             name = "small"
             order = ["write", "merge"]
@@ -8203,9 +8295,9 @@ pub(crate) mod tests {
         );
         let merge =
             "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
-        let (waits, merge_act) = (flow::waits_file(), flow::act_file("merge"));
+        let (waits_file, merge_act) = (flow::waits_file(), flow::act_file("merge"));
         let mut files = vec![
-            (waits.as_str(), include_str!("../../../flow/agents/waits.toml")),
+            (waits_file.as_str(), waits),
             (merge_act.as_str(), include_str!("../../../flow/agents/acts/merge.toml")),
             ("lines/main.toml", ""),
             ("blocks/request.toml", "from = \"owner\"\n"),
@@ -11908,6 +12000,45 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn the_decision_bound_and_unknown_hold_use_the_compiled_flows_words() {
+        let mut waits: toml::Table = toml::from_str(include_str!("../../../flow/agents/waits.toml")).unwrap();
+        let fault: toml::Table = toml::from_str(
+            r#"
+            decision_bound = "this flow says the decision limit was reached"
+            unknown = "this flow says the cause could not be determined"
+        "#,
+        )
+        .unwrap();
+        waits.insert("fault".to_string(), toml::Value::Table(fault));
+        let flow = flow_with_waits("", false, &toml::to_string(&waits).unwrap());
+        let stored = Stored::new(&flow.name);
+        let on = driver::On::installed_flow(&flow);
+        let work = Work::default();
+        let kept = stored.kept(&flow, &on, &work);
+        let bound = FaultHold {
+            since: Time(2000),
+            cause: Some(FaultCause::Refused(engine::Refused::WithoutEnd(Decision::Ended(
+                End::Cancelled,
+            )))),
+        };
+        let unknown = FaultHold {
+            since: Time(2000),
+            cause: None,
+        };
+        assert_eq!(
+            [Now::from_hold(kept, &bound), Now::from_hold(kept, &unknown)],
+            [
+                Now::Fault {
+                    words: "this flow says the decision limit was reached".to_string()
+                },
+                Now::Fault {
+                    words: "this flow says the cause could not be determined".to_string()
+                },
+            ],
+        );
+    }
+
     // A state `Now::of` refuses, as a run busy with no round, is said to be broken with the words it refused by, and the
     // work in brief keeps every other part as worked out; a summary that cannot be read at all is given with only
     // what its head, item, moments and pull request say, set unreadable, so that it is not read as a work that did nothing.
@@ -11980,12 +12111,25 @@ pub(crate) mod tests {
             None,
         )
         .expect("the levels are made");
-        let summary = Summary::broken(kept, Broken(words.clone()), &levels, Vec::new());
+        let summary = Summary::broken(kept, Now::Broken { words: words.clone() }, &levels, Vec::new());
         assert_eq!(summary.now, Now::Broken { words: words.clone() });
         assert_eq!(summary.state, State::Broken);
         // What waits on the owner is what the state is, as it is for every summary.
-        let waiting = Summary::broken(kept, Broken(words.clone()), &levels, vec![owner_wait()]);
+        let waiting = Summary::broken(kept, Now::Broken { words: words.clone() }, &levels, vec![owner_wait()]);
         assert_eq!(waiting.state, State::Owner);
+        let held = FaultHold {
+            since: Time(2000),
+            cause: None,
+        };
+        let fault = Summary::broken(kept, Now::from_hold(kept, &held), &levels, Vec::new());
+        assert_eq!(
+            fault.now,
+            Now::Fault {
+                words: "the cause is unknown".to_string()
+            }
+        );
+        assert_eq!(fault.state, State::Stuck);
+        assert!(fault.unreadable);
         assert!(summary.unreadable);
         assert_eq!((summary.number, summary.item, summary.flow.as_str()), (1, 1, "small"));
         assert_eq!(summary.last, Some(1500));

@@ -114,10 +114,7 @@ enum Naming {
 
 fn now_clause(now: &Now, item: u64, fit: Fit, naming: Naming) -> String {
     match now {
-        Now::Fault { words } => format!(
-            "it cannot go on, for its records are not those of a work: {}",
-            fit.text(words)
-        ),
+        Now::Fault { words } => format!("it cannot go on: {}", fit.text(words)),
         Now::Broken { words } => format!("its state cannot be worked out: {}", fit.text(words)),
         Now::Merged { .. } => "merged".to_string(),
         Now::Completed { .. } => "completed without changes".to_string(),
