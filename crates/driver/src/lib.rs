@@ -956,20 +956,22 @@ impl TallyRead {
     }
 }
 
-/// The merged checks of a project as they were last worked out ([`timed::history`]), with what they say once it was
-/// asked for.
+/// The merged checks of a project as they are kept ([`timed::History`]), with what they say once it was asked for.
 #[derive(Default)]
 struct Checks {
-    /// Each work of the project that merged, with its revision as it was then ([`Held::revision`]).
-    of: Vec<(WorkNumber, u64)>,
-    history: Arc<Vec<timed::Merge>>,
-    /// Every test any of them has, by its unit and its name: the tests that are not new to the project.
-    names: Arc<BTreeSet<timed::Key>>,
-    /// What they say ([`timed::tested`]), with how many values a history was judged from at least.
-    tested: Option<(usize, timed::Tested)>,
-    /// The suites of each machine that the check before a merge judges by ([`timed::suites`]), with how many values a
-    /// history was judged from at least.
-    suites: Option<(usize, timed::Suites)>,
+    /// Each work of the project that merged, with what its check was made from as it was then ([`check_read`]).
+    of: BTreeMap<WorkNumber, (usize, usize)>,
+    history: timed::History,
+    /// What they say ([`timed::History::tested`]).
+    tested: Option<timed::Tested>,
+    /// The suites of each machine that the check before a merge judges by ([`timed::History::suites`]).
+    suites: Option<timed::Suites>,
+}
+
+/// What the check of a merged work is made from ([`timed::Merge::of`]): how many merges and how many readings of runs
+/// its records hold. Both are only added to, so a check whose counts are the same is the same.
+fn check_read(work: &Work) -> (usize, usize) {
+    (work.merges.len(), work.timed.len())
 }
 
 /// What was worked out of the works' readings, and how many readings the works held then: it is worked out again only
@@ -987,8 +989,8 @@ thread_local! {
     /// How many times the fast requests of a project were worked out from the works' records on this thread
     /// ([`Driver::fast_requests`]).
     static FAST_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many times the merged checks of a project were worked out from the works' records on this thread
-    /// ([`Driver::checks`]): what a test of what a read of the tests' times costs reads.
+    /// How many times the kept merged checks of a project were brought up to its works on this thread, by one check or
+    /// by all of them ([`Driver::checks`]): what a test of what a read of the tests' times costs reads.
     static CHECKS_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many times the suites of a project's merged checks were worked out on this thread ([`Driver::suites`]).
     static SUITES_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -3289,37 +3291,58 @@ impl Driver {
         })
     }
 
-    /// The merged checks of the works of the project that merged, in the order they were read.
-    fn merged_checks(&self, project: Option<&str>) -> Arc<Vec<timed::Merge>> {
-        self.checks(project).history.clone()
-    }
-
-    /// The merged checks of the project as they were last worked out, worked out again from the records of the works of
-    /// the project that merged only where one of them changed since, or another merged: a read of them where nothing
-    /// changed reads no work's records.
+    /// The merged checks of the project, brought up to the works as they stand: a work that merged since the last ask
+    /// adds its own check alone, and no other work's records are read. They are made again from the records of every
+    /// merged work of the project only where one of those kept changed or is merged no more, as a reopened work, or the
+    /// number of values judged by changed.
     fn checks(&self, project: Option<&str>) -> RefMut<'_, Checks> {
-        let of: Vec<(WorkNumber, u64)> = (self.works.iter())
+        let samples = self.samples();
+        let merged: Vec<(WorkNumber, &Work)> = (self.works.iter())
             .filter(|(_, held)| {
                 held.standing == Standing::Ended(End::Merged) && held.item.project.as_deref() == project
             })
-            .map(|(number, held)| (*number, held.revision))
+            .map(|(number, held)| (*number, &held.work))
             .collect();
         RefMut::map(self.checks.borrow_mut(), |checks| {
             let kept = checks.entry(project.map(str::to_string)).or_default();
-            if kept.of != of {
-                #[cfg(test)]
-                CHECKS_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
-                let merged =
-                    (of.iter()).filter_map(|(number, _)| self.works.get(number).map(|held| (*number, &held.work)));
-                let history = timed::history(merged);
-                *kept = Checks {
-                    names: Arc::new(timed::known_tests(&history)),
-                    history: Arc::new(history),
-                    of,
-                    tested: None,
-                    suites: None,
-                };
+            let mut new = Vec::new();
+            let mut unchanged = 0;
+            for &(number, work) in &merged {
+                match kept.of.get(&number) {
+                    Some(read) if *read == check_read(work) => unchanged += 1,
+                    _ => new.push((number, work)),
+                }
             }
+            // Every check kept is among those that stand unchanged, and each of the others is one more.
+            let adds = !kept.of.is_empty()
+                && kept.history.samples() == samples
+                && unchanged == kept.of.len()
+                && new.iter().all(|(number, _)| !kept.of.contains_key(number));
+            let nothing = adds && new.is_empty();
+            if nothing || (merged.is_empty() && kept.of.is_empty() && kept.history.samples() == samples) {
+                return kept;
+            }
+            #[cfg(test)]
+            CHECKS_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
+            if adds {
+                for (number, work) in new {
+                    kept.of.insert(number, check_read(work));
+                    if let Some(merge) = timed::Merge::of(number, work) {
+                        kept.history.add(merge);
+                    }
+                }
+            } else {
+                kept.of = merged
+                    .iter()
+                    .map(|(number, work)| (*number, check_read(work)))
+                    .collect();
+                let merges = (merged.iter())
+                    .filter_map(|(number, work)| timed::Merge::of(*number, work))
+                    .collect();
+                kept.history = timed::History::of(samples, merges);
+            }
+            kept.tested = None;
+            kept.suites = None;
             kept
         })
     }
@@ -3409,7 +3432,6 @@ impl Driver {
     /// What the merged checks of each project say of the tests' and jobs' times, judged by the history of their own
     /// kind where the installation says how many values it takes, for whoever shows how the system ran.
     pub fn tested(&self) -> Vec<timed::Tested> {
-        let samples = self.samples();
         let projects: BTreeSet<Option<String>> = (self.works.values())
             .filter(|held| held.standing == Standing::Ended(End::Merged))
             .map(|held| held.item.project.clone())
@@ -3418,10 +3440,10 @@ impl Driver {
             .map(|project| {
                 let mut checks = self.checks(project.as_deref());
                 match &checks.tested {
-                    Some((judged_by, tested)) if *judged_by == samples => tested.clone(),
-                    _ => {
-                        let tested = timed::tested(project, &checks.history, samples);
-                        checks.tested = Some((samples, tested.clone()));
+                    Some(tested) => tested.clone(),
+                    None => {
+                        let tested = checks.history.tested(project);
+                        checks.tested = Some(tested.clone());
                         tested
                     }
                 }
@@ -3440,8 +3462,7 @@ impl Driver {
         let Some((block, declared)) = ours else {
             return Ok(());
         };
-        let history = self.merged_checks(held.item.project.as_deref());
-        let facts = timed::facts(&held.work, &history, self.samples());
+        let facts = timed::facts(&held.work, &self.checks(held.item.project.as_deref()).history);
         let content = timed::render(&facts, &declared.writes);
         let block = block.clone();
         let current = decide::latest_version(&held.work.records, &block, None);
@@ -5255,39 +5276,38 @@ impl Driver {
     }
 
     /// How long one test of the work's project may run in the project's CI before it is stopped, in milliseconds, as
-    /// the history of the project's merged checks says it ([`timed::test_time`]); none where the installation says no
+    /// the history of the project's merged checks says it ([`timed::History::test_time`]); none where the installation says no
     /// number of values to judge by or the history is too short.
     pub fn test_time(&self, work: WorkNumber) -> Option<f64> {
         let held = self.works.get(&work)?;
-        timed::test_time(&self.merged_checks(held.item.project.as_deref()), self.samples())
+        self.checks(held.item.project.as_deref()).history.test_time()
     }
 
-    /// The tests the merged checks of the work's project have, by their unit and their name ([`timed::known_tests`]):
+    /// The tests the merged checks of the work's project have, by their unit and their name ([`timed::History::names`]):
     /// those the check before the work's merge does not take for new. Empty where the work is not held, and where the
     /// project has no merged check, which takes every test for new.
     pub fn merged_tests(&self, work: WorkNumber) -> Arc<BTreeSet<timed::Key>> {
         let Some(held) = self.works.get(&work) else {
             return Arc::default();
         };
-        self.checks(held.item.project.as_deref()).names.clone()
+        self.checks(held.item.project.as_deref()).history.names().clone()
     }
 
     /// The merged checks of the work's project by machine, which the check before a merge judges what the tests took by
-    /// ([`timed::suites`]); none where the installation says no number of values to judge by, or the work is not held.
+    /// ([`timed::History::suites`]); none where the installation says no number of values to judge by, or the work is not held.
     /// Worked out again only where the merged checks or the number of values changed since: every engine round asks.
     pub fn suites(&self, work: WorkNumber) -> timed::Suites {
         let Some(held) = self.works.get(&work) else {
             return timed::Suites::default();
         };
-        let samples = self.samples();
         let mut checks = self.checks(held.item.project.as_deref());
         match &checks.suites {
-            Some((judged_by, suites)) if *judged_by == samples => suites.clone(),
-            _ => {
+            Some(suites) => suites.clone(),
+            None => {
                 #[cfg(test)]
                 SUITES_WORKED_OUT.with(|worked_out| worked_out.set(worked_out.get() + 1));
-                let suites = timed::suites(&checks.history, samples);
-                checks.suites = Some((samples, suites.clone()));
+                let suites = checks.history.suites();
+                checks.suites = Some(suites.clone());
                 suites
             }
         }
@@ -9481,6 +9501,11 @@ mod tests {
 
     /// A writer that the owner's start runs, and the merge.
     fn flow() -> Compiled {
+        small(false)
+    }
+
+    /// The flow of [`flow`], whose writer also reads the datum of the tests' times where `times` says so.
+    fn small(times: bool) -> Compiled {
         let text = r#"
             name = "small"
             order = ["write", "merge"]
@@ -9492,11 +9517,19 @@ mod tests {
         "#;
         let write = "title = \"Write\"\nkind = \"agent\"\nline = \"main\"\ntask = \"Write.\"\n\
                      watches = [\"start\"]\noutputs = [\"text\"]\n[kinds]\nstart = \"last_and_latest\"\n";
+        let write = match times {
+            true => format!("reads = [\"times\"]\n{write}times = \"latest\"\n"),
+            false => write.to_string(),
+        };
         let merge =
             "title = \"Merge\"\nkind = \"engine\"\nact = \"merge\"\nwatches = [\"text\"]\noutputs = [\"merged\"]\n";
-        let source = Source {
+        let words: String = (timed::WORDS.iter())
+            .map(|word| format!("{word} = \"{word}\"\n"))
+            .collect();
+        let block = format!("from = \"{}\"\n\n[writes]\n{words}", timed::TEST_TIMES);
+        let mut source = Source {
             flow: text.to_string(),
-            cells: [("write", write), ("merge", merge)]
+            cells: [("write", write.as_str()), ("merge", merge)]
                 .iter()
                 .map(|(id, text)| (id.to_string(), text.to_string()))
                 .collect(),
@@ -9515,8 +9548,13 @@ mod tests {
                 ),
             ]),
         };
+        if times {
+            source
+                .files
+                .extend(test_support::texts(&[("blocks/times.toml", block.as_str())]));
+        }
         let has = Has {
-            sources: [START.to_string()].into(),
+            sources: [START.to_string(), timed::TEST_TIMES.to_string()].into(),
             acts: ["merge".to_string()].into(),
             ..Has::default()
         };
@@ -9769,7 +9807,7 @@ mod tests {
             (1, 0),
             "a read after one work grew works out its part alone, and nothing of the others"
         );
-        // It merges: the next read of the tests' times works out its project's checks once, with its own.
+        // It merges: the next read of the tests' times brings its project's checks up once, with its own.
         hands_in(&mut driver, &mut now, going, "merged");
         worked_out();
         assert_eq!(driver.tested()[0].checks, 4);
@@ -9777,8 +9815,218 @@ mod tests {
         assert_eq!(
             worked_out(),
             (0, 1),
-            "the project's checks are worked out once after a work of it merged"
+            "the project's checks are brought up once after a work of it merged"
         );
+    }
+
+    /// A driver on the flow that reads the tests' times, judging by two values.
+    fn timing_driver(dir: &std::path::Path, now: Time) -> Driver {
+        let store = Store::open(dir.join("store.db")).expect("the store opens");
+        let policy = Policy {
+            samples: 2,
+            program: Some("claude".to_string()),
+            model_of: Box::new(|_, model| model.to_string()),
+            new_session_at: Box::new(|_, _, _| None),
+            model: Box::new(|_, _, _| Some("opus".to_string())),
+            changed: None,
+            warm: Default::default(),
+        };
+        let (driver, _) = Driver::open(
+            Box::new(crate::accounts::with_account_in_use(store, "claude")),
+            vec![small(true), repo_flows::home(), repo_flows::deliver()],
+            [("small".to_string(), 10)].into(),
+            Some(policy),
+            ToolWords::default(),
+            now,
+            Launch::new("test", &["claude"]),
+        )
+        .expect("the driver opens");
+        driver
+    }
+
+    /// How many merged checks were made from records, and read for the names of their tests, since this was last asked.
+    fn made_and_read() -> (usize, usize) {
+        let made = timed::MERGES_MADE.with(|made| made.replace(0));
+        let read = timed::NAMES_READ.with(|read| read.replace(0));
+        (made, read)
+    }
+
+    // Whatever the number of works merged before, one more merge makes its own check alone, a call of `run_tests`
+    // that ends writes the tests' times without making or reading any, and a merged work whose records grew by neither
+    // a merge nor a reading makes none again. Fails where a check is made again, or read for its names, for every
+    // merged work.
+    #[test]
+    fn a_merge_makes_its_own_check_alone_and_an_ended_call_of_the_tests_reads_none() {
+        for before in [1, 3] {
+            let dir = tempfile::tempdir().expect("a directory for the store");
+            let mut now = Time(1_800_000_000_000);
+            let mut driver = timing_driver(dir.path(), now);
+            let merged: Vec<WorkNumber> = (0..before).map(|_| written(&mut driver, &mut now)).collect();
+            for work in &merged {
+                hands_in(&mut driver, &mut now, *work, "merged");
+            }
+            driver.tested();
+            let going = written(&mut driver, &mut now);
+            let fast = reading(going, "call/1", work::Source::Fast);
+            (driver.happened(now, going, fast)).expect("the reading is taken");
+            let next = written(&mut driver, &mut now);
+            made_and_read();
+            hands_in(&mut driver, &mut now, next, "merged");
+            assert_eq!(driver.tested()[0].checks, before + 1);
+            assert_eq!(made_and_read(), (1, 1), "after {before} merges, one more");
+
+            let mut todos = Vec::new();
+            driver
+                .write_test_times(now, going, &mut todos)
+                .expect("the times are written");
+            assert_eq!(made_and_read(), (0, 0), "after {before} merges, a call ends");
+            let block = BlockId::from("times");
+            let held = &driver.works[&going].work;
+            assert!(
+                decide::latest_version(&held.records, &block, None).is_some(),
+                "the datum of the times is written"
+            );
+
+            driver.works.get_mut(&merged[0]).expect("the work").held.revision = next_revision();
+            driver.tested();
+            assert_eq!(
+                made_and_read(),
+                (0, 0),
+                "after {before} merges, a record that is neither"
+            );
+        }
+    }
+
+    /// Each merged work's check with the time of each of its tests, read plainly from all the records, in the order of
+    /// their times.
+    fn plain_checks(driver: &Driver) -> Vec<(WorkNumber, BTreeMap<timed::Key, u64>)> {
+        let mut checks = Vec::new();
+        for (number, held) in &driver.works {
+            if held.standing != Standing::Ended(End::Merged) {
+                continue;
+            }
+            // A work's check is the runs its latest asking asked for.
+            let latest = held.work.timed.last().expect("a reading");
+            let tests: BTreeMap<timed::Key, u64> = (held.work.timed.iter())
+                .filter(|t| t.reading.asking == latest.reading.asking)
+                .flat_map(|t| &t.reading.tests)
+                .filter_map(|t| t.millis.map(|millis| ((t.unit.clone(), t.name.clone()), millis)))
+                .collect();
+            checks.push((held.work.time_of(latest.at), *number, tests));
+        }
+        checks.sort_by_key(|(time, work, _)| (*time, *work));
+        (checks.into_iter()).map(|(_, work, tests)| (work, tests)).collect()
+    }
+
+    /// Where the latest of these checks stands, all of them of one machine, against the three before it, as the
+    /// project's two samples have it judged.
+    fn plain_standing(checks: &[(WorkNumber, BTreeMap<timed::Key, u64>)]) -> timed::LatestStanding {
+        let ((work, last), earlier) = checks.split_last().expect("a check");
+        if earlier.len() < 2 {
+            return timed::LatestStanding::TooFew;
+        }
+        let suite = &earlier[earlier.len().saturating_sub(3)..];
+        let common: Vec<&timed::Key> = (last.keys())
+            .filter(|key| suite.iter().all(|(_, tests)| tests.contains_key(*key)))
+            .collect();
+        if common.is_empty() {
+            return timed::LatestStanding::Unshared;
+        }
+        let mut sums: Vec<u64> = (suite.iter())
+            .map(|(_, tests)| common.iter().map(|key| tests[*key]).sum())
+            .collect();
+        sums.sort_unstable();
+        let median = (sums[(sums.len() - 1) / 2] + sums[sums.len() / 2]) as f64 / 2.0;
+        let sum: u64 = common.iter().map(|key| last[*key]).sum();
+        timed::LatestStanding::Judged(timed::Latest {
+            work: *work,
+            sum,
+            median: median.round() as u64,
+            line: (median * timed::SLOWER_BY).round() as u64,
+            tests: common.len(),
+            slower: sum as f64 > median * timed::SLOWER_BY,
+        })
+    }
+
+    // A merged work that a new reading of a run is kept on, and one that is merged no more, as a reopened work, have
+    // the checks made again from the records; a work merged after one that merged later than it is taken in its place
+    // by time. What the driver then gives is what all the records say, read plainly here. Fails where a check keeps
+    // what its records no longer say.
+    #[test]
+    fn the_checks_kept_follow_the_records_of_merged_works_that_change() {
+        let dir = tempfile::tempdir().expect("a directory for the store");
+        let mut now = Time(1_800_000_000_000);
+        let mut driver = timing_driver(dir.path(), now);
+        let works: Vec<WorkNumber> = (0..3).map(|_| written(&mut driver, &mut now)).collect();
+        let going = written(&mut driver, &mut now);
+        let agrees = |driver: &Driver, when: &str| {
+            let checks = plain_checks(driver);
+            let mut plain: BTreeMap<timed::Key, Vec<u64>> = BTreeMap::new();
+            for (key, millis) in checks.iter().flat_map(|(_, tests)| tests) {
+                plain.entry(key.clone()).or_default().push(*millis);
+            }
+            let tested = driver.tested();
+            assert_eq!(tested[0].checks, checks.len(), "{when}: checks");
+            assert_eq!(
+                tested[0].machines,
+                [timed::MachineTimes {
+                    machine: "m".to_string(),
+                    checks: checks.len(),
+                    standing: plain_standing(&checks),
+                }],
+                "{when}: where the latest check stands"
+            );
+            let series: Vec<(WorkNumber, u64)> = (tested[0].series.iter())
+                .map(|row| (row.work, row.tests_millis))
+                .collect();
+            let sums: Vec<(WorkNumber, u64)> = (checks.iter())
+                .map(|(work, tests)| (*work, tests.values().sum()))
+                .collect();
+            assert_eq!(series, sums, "{when}: the series");
+            let slowest: Vec<f64> = (checks.iter().rev())
+                .take(2)
+                .filter_map(|(_, tests)| tests.values().max().map(|millis| *millis as f64))
+                .collect();
+            assert_eq!(
+                driver.test_time(going),
+                (slowest.len() == 2).then(|| crate::history::line(&slowest)).flatten(),
+                "{when}: the longest one test may take"
+            );
+            let names: Vec<&timed::Key> = plain.keys().collect();
+            assert_eq!(
+                driver.merged_tests(going).iter().collect::<Vec<_>>(),
+                names,
+                "{when}: names"
+            );
+            let suites = driver.suites(going);
+            let given: BTreeMap<timed::Key, Vec<u64>> =
+                (suites.of.iter()).flat_map(|suite| suite.tests.clone()).collect();
+            assert_eq!(given, plain, "{when}: the tests' times by machine");
+        };
+        // The works merge in another order than their readings were taken.
+        hands_in(&mut driver, &mut now, works[2], "merged");
+        hands_in(&mut driver, &mut now, works[0], "merged");
+        agrees(&driver, "two merged");
+        hands_in(&mut driver, &mut now, works[1], "merged");
+        agrees(&driver, "one read before the latest merges");
+
+        let mut again = reading(works[1], "run/again", work::Source::Full);
+        if let Event::Timed { reading } = &mut again {
+            reading.tests[0].name = "b".to_string();
+        }
+        let changed = driver.works.get_mut(&works[1]).expect("the work");
+        let held = &mut *changed.held;
+        let Event::Timed { reading: again } = again else {
+            unreachable!("a reading");
+        };
+        let at = held.work.timed.last().expect("a reading").at;
+        held.work.timed.push(work::Timed { at, reading: again });
+        drop(changed);
+        agrees(&driver, "a new reading on a merged work");
+
+        driver.works.get_mut(&works[1]).expect("the work").held.standing = Standing::Going;
+        agrees(&driver, "a work merged no more");
+        assert_eq!(driver.tested()[0].checks, 2);
     }
 
     // The check before a merge takes a test for new that no merged check of the work's project has: what the driver

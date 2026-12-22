@@ -7,6 +7,7 @@ mod actors;
 mod asked_at_finish;
 mod cache_written;
 mod changes;
+mod checkpoints;
 mod declarations;
 mod diverged;
 mod everything;

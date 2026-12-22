@@ -56,6 +56,7 @@ extern crate test_support;
 
 pub mod act_tool;
 mod carriers;
+pub mod checkpointing;
 mod clock;
 mod conversation;
 mod fork_tool;
@@ -238,20 +239,205 @@ fn trial_call(driver: &Driver, caller: WorkNumber, call: HaltId) -> TrialCall {
     TrialCall::Wanted
 }
 
-/// How long the loop took what came to it, in nanoseconds, since the last sample was kept.
-#[derive(Clone, Copy, Debug, Default)]
+/// How long the loop took what came to it, in all and by kind of thing, in nanoseconds, since the last sample was kept.
+#[derive(Debug, Default)]
 struct Busy {
     /// How long it took in all.
     all: u64,
     /// How long it took the one thing that took it longest.
     longest: u64,
+    /// What it took each kind of thing, with the kind's two words, the second empty where the first says it all. The
+    /// words are what the code fixes, and none a work, an item or a person said. A kind stays once named, so that a
+    /// thing of it allocates no text again.
+    kinds: Vec<(&'static str, String, Spent)>,
+}
+
+/// What the loop took the things of one kind, in nanoseconds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Spent {
+    things: u64,
+    all: u64,
+    longest: u64,
 }
 
 impl Busy {
-    /// One thing that took this long.
-    fn add(&mut self, nanos: u64) {
+    /// The place of the kind of these words, for [`Busy::add`].
+    fn kind(&mut self, first: &'static str, second: &str) -> usize {
+        match (self.kinds.iter()).position(|(one, other, _)| *one == first && other == second) {
+            Some(place) => place,
+            None => {
+                self.kinds.push((first, second.to_string(), Spent::default()));
+                self.kinds.len() - 1
+            }
+        }
+    }
+
+    /// One thing of the kind at this place that took this long.
+    fn add(&mut self, kind: usize, nanos: u64) {
         self.all = self.all.saturating_add(nanos);
         self.longest = self.longest.max(nanos);
+        let spent = &mut self.kinds[kind].2;
+        spent.things += 1;
+        spent.all = spent.all.saturating_add(nanos);
+        spent.longest = spent.longest.max(nanos);
+    }
+
+    /// The loop's busy and longest milliseconds and what the sample keeps of each kind it took a thing of, the counting
+    /// begun again.
+    fn take(&mut self) -> (u64, u64, Vec<store::KindSample>) {
+        let kinds = (self.kinds.iter_mut())
+            .filter(|(_, _, spent)| spent.things > 0)
+            .map(|(first, second, spent)| {
+                let spent = std::mem::take(spent);
+                store::KindSample {
+                    kind: match second.is_empty() {
+                        true => (*first).to_string(),
+                        false => format!("{first} {second}"),
+                    },
+                    things: spent.things,
+                    total_ms: spent.all / 1_000_000,
+                    max_ms: spent.longest / 1_000_000,
+                }
+            })
+            .collect();
+        let all = std::mem::take(&mut self.all);
+        let longest = std::mem::take(&mut self.longest);
+        (all / 1_000_000, longest / 1_000_000, kinds)
+    }
+}
+
+/// The words of the kind of this thing, by which the loop's time is summed: of what happened to a work, the name of the
+/// event, with the tool a result is of or the kind of run a record of the CI is of; of a read, the name the compiler gives
+/// what reads; of anything else, its own name. The names are written out here, since they are kept and asked for by.
+fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a str) {
+    match message {
+        Message::Happened { work, event } | Message::HappenedAndKept { work, event, .. } => {
+            let second = match event {
+                Event::Done { halt, .. } | Event::Brought { halt, .. } => {
+                    match driver.work(*work).and_then(|kept| kept.work.halts.get(halt)) {
+                        Some(Halt::Asked(Ask::Tool { name, .. })) => name,
+                        Some(Halt::Asked(Ask::Person { .. })) => "person",
+                        Some(Halt::AtLimit(_)) => "limit",
+                        Some(Halt::Wait { .. }) => "wait",
+                        None => "unknown",
+                    }
+                }
+                Event::Timed { reading } => source_name(reading.source),
+                _ => "",
+            };
+            (event_name(event), second)
+        }
+        Message::Read(reader) => (reader.of, ""),
+        Message::ForkBegins { .. } => ("ForkBegins", ""),
+        Message::TrialResult { .. } => ("TrialResult", ""),
+        Message::Act { .. } => ("Act", ""),
+        Message::Sampled { .. } => ("Sampled", ""),
+        Message::Nightly { .. } => ("Nightly", ""),
+        Message::MainReadings { .. } => ("MainReadings", ""),
+        Message::NightlyList { .. } => ("NightlyList", ""),
+        Message::MainLine { .. } => ("MainLine", ""),
+        Message::NightlyDeclared { .. } => ("NightlyDeclared", ""),
+        Message::DeclarationRead { .. } => ("DeclarationRead", ""),
+        Message::Scope { .. } => ("Scope", ""),
+        Message::Ending { .. } => ("Ending", ""),
+        Message::Stop { .. } => ("Stop", ""),
+        Message::KeepWarm { .. } => ("KeepWarm", ""),
+        Message::SetMovingOn { .. } => ("SetMovingOn", ""),
+        Message::SetArchitectAnswers { .. } => ("SetArchitectAnswers", ""),
+        Message::Settings { .. } => ("Settings", ""),
+        Message::Account { .. } => ("Account", ""),
+        Message::Add { .. } => ("Add", ""),
+        Message::Change { .. } => ("Change", ""),
+        Message::OrderLayer { .. } => ("OrderLayer", ""),
+        Message::Tell { .. } => ("Tell", ""),
+        Message::Outside { .. } => ("Outside", ""),
+        Message::MainUnreadable { .. } => ("MainUnreadable", ""),
+        Message::Due { .. } => ("Due", ""),
+        Message::HostRead { .. } => ("HostRead", ""),
+        Message::PullsClosed { .. } => ("PullsClosed", ""),
+        Message::Tick { .. } => ("Tick", ""),
+        Message::UsageExpired { .. } => ("UsageExpired", ""),
+        Message::Usage { .. } => ("Usage", ""),
+        Message::UsageObserved { .. } => ("UsageObserved", ""),
+        Message::UsageDue { .. } => ("UsageDue", ""),
+        Message::UsageRead { .. } => ("UsageRead", ""),
+        Message::Look { .. } => ("Look", ""),
+        Message::Looked { .. } => ("Looked", ""),
+        Message::Answered { .. } => ("Answered", ""),
+        Message::Along { .. } => ("Along", ""),
+        Message::Machine { .. } => ("Machine", ""),
+        Message::MeasurementsRecovered { .. } => ("MeasurementsRecovered", ""),
+        Message::MeasurementRecoveryFailed { .. } => ("MeasurementRecoveryFailed", ""),
+    }
+}
+
+/// The name of the kind of this event.
+fn event_name(event: &Event) -> &'static str {
+    match event {
+        Event::Look => "Look",
+        Event::Wrote { .. } => "Wrote",
+        Event::WroteForRound { .. } => "WroteForRound",
+        Event::LetGo { .. } => "LetGo",
+        Event::ReleaseExchange { .. } => "ReleaseExchange",
+        Event::Paused { .. } => "Paused",
+        Event::SlotHeld { .. } => "SlotHeld",
+        Event::Followed { .. } => "Followed",
+        Event::Unfollowed { .. } => "Unfollowed",
+        Event::Cleared { .. } => "Cleared",
+        Event::Marked { .. } => "Marked",
+        Event::Talked { .. } => "Talked",
+        Event::AskedInTalk { .. } => "AskedInTalk",
+        Event::AnsweredInTalk { .. } => "AnsweredInTalk",
+        Event::Resumed => "Resumed",
+        Event::Cancelled { .. } => "Cancelled",
+        Event::MergedOutside { .. } => "MergedOutside",
+        Event::Reopened { .. } => "Reopened",
+        Event::Returned { .. } => "Returned",
+        Event::Failed { .. } => "Failed",
+        Event::Done { .. } => "Done",
+        Event::Verified { .. } => "Verified",
+        Event::Brought { .. } => "Brought",
+        Event::Held { .. } => "Held",
+        Event::Said { .. } => "Said",
+        Event::SaidToRound { .. } => "SaidToRound",
+        Event::Answer { .. } => "Answer",
+        Event::Remarked { .. } => "Remarked",
+        Event::Anew { .. } => "Anew",
+        Event::Ran { .. } => "Ran",
+        Event::Filled { .. } => "Filled",
+        Event::Measured { .. } => "Measured",
+        Event::LeftBehind { .. } => "LeftBehind",
+        Event::SaidSession { .. } => "SaidSession",
+        Event::BeganOn { .. } => "BeganOn",
+        Event::Pinged { .. } => "Pinged",
+        Event::ForkBegan { .. } => "ForkBegan",
+        Event::Forked { .. } => "Forked",
+        Event::ForkRead { .. } => "ForkRead",
+        Event::Pulled { .. } => "Pulled",
+        Event::Merged { .. } => "Merged",
+        Event::LotChecked { .. } => "LotChecked",
+        Event::MergeSent { .. } => "MergeSent",
+        Event::WorkflowCancel { .. } => "WorkflowCancel",
+        Event::MergeSettled { .. } => "MergeSettled",
+        Event::MergesNotLanded { .. } => "MergesNotLanded",
+        Event::Timed { .. } => "Timed",
+        Event::ShortOfTime { .. } => "ShortOfTime",
+        Event::Released => "Released",
+        Event::NotReleased { .. } => "NotReleased",
+    }
+}
+
+/// The name of the kind of run of the CI.
+fn source_name(source: work::Source) -> &'static str {
+    match source {
+        work::Source::Fast => "Fast",
+        work::Source::First => "First",
+        work::Source::Full => "Full",
+        work::Source::Command => "Command",
+        work::Source::Nightly => "Nightly",
+        work::Source::Measure => "Measure",
+        work::Source::Search => "Search",
+        work::Source::MainFull => "MainFull",
     }
 }
 
@@ -266,8 +452,15 @@ fn kept_count(event: &Event) -> fn(&work::Work) -> usize {
     }
 }
 
+/// What a read runs, given the works and the time of the loop's clock.
+type Run = dyn FnOnce(&Driver, Time) + Send;
+
 /// A read of the works as the driver holds them, at the time the loop's clock gives.
-pub type Reader = Box<dyn FnOnce(&Driver, Time) + Send>;
+pub struct Reader {
+    /// The name the compiler gives the function that reads, by which the loop counts what reads take it.
+    of: &'static str,
+    run: Box<Run>,
+}
 
 /// What the owner does to an account: adds it, with what its credential is and the agents' program it is added for,
 /// removes it, takes it as the one the agents run under, or marks it open to moves (the engine may take it at a usage
@@ -1178,9 +1371,12 @@ impl Service {
 
     /// Takes one thing as [`Service::take_it`] does, and counts how long it took.
     pub fn take(&mut self, message: Message) -> Result<(), Fault> {
+        // Named before it is handled, as handling it can end the wait that says which tool a result is of.
+        let (first, second) = thing_of(&self.driver, &message);
+        let kind = self.busy.kind(first, second);
         let began = self.stopwatch.nanos();
         let taken = self.take_it(message);
-        self.busy.add(self.stopwatch.nanos().saturating_sub(began));
+        self.busy.add(kind, self.stopwatch.nanos().saturating_sub(began));
         taken
     }
 
@@ -1201,9 +1397,9 @@ impl Service {
         // Whether the engine's own state changed, which no record of a work holds.
         let mut engine = false;
         match message {
-            Message::Read(read) => {
+            Message::Read(reader) => {
                 let now = self.now()?;
-                read(&self.driver, now);
+                (reader.run)(&self.driver, now);
                 return Ok(());
             }
             Message::Happened { work, event } => {
@@ -1332,15 +1528,16 @@ impl Service {
             }
             Message::Sampled { stretch } => {
                 let now = self.now()?;
-                let busy = std::mem::take(&mut self.busy);
+                let (loop_busy_ms, loop_longest_ms, kinds) = self.busy.take();
                 let sample = store::Sample {
                     time: now,
                     launch: self.driver.launched().id,
                     span_ms: stretch.span_ms,
                     cpu_ms: stretch.cpu_ms,
-                    loop_busy_ms: busy.all / 1_000_000,
-                    loop_longest_ms: busy.longest / 1_000_000,
+                    loop_busy_ms,
+                    loop_longest_ms,
                     routes: stretch.routes,
+                    kinds,
                 };
                 self.driver.keep_sample(&sample).map_err(Fault::Driver)?;
             }
@@ -3896,7 +4093,8 @@ impl Handle {
         &self,
         read: impl FnOnce(&Driver) -> T + Send + 'static,
     ) -> Result<T, Refusal> {
-        self.read_at(move |driver, _| read(driver)).await
+        let of = std::any::type_name_of_val(&read);
+        self.read_named(of, move |driver, _| read(driver)).await
     }
 
     /// Reads the works as the driver holds them, between two things the loop takes, at the time the loop's clock
@@ -3905,11 +4103,24 @@ impl Handle {
         &self,
         read: impl FnOnce(&Driver, Time) -> T + Send + 'static,
     ) -> Result<T, Refusal> {
+        let of = std::any::type_name_of_val(&read);
+        self.read_named(of, read).await
+    }
+
+    /// Reads as [`Handle::read_at`] does, the loop counting the time under the name `of`.
+    async fn read_named<T: Send + 'static>(
+        &self,
+        of: &'static str,
+        read: impl FnOnce(&Driver, Time) -> T + Send + 'static,
+    ) -> Result<T, Refusal> {
         let (reply, answer) = oneshot::channel();
-        let read = Box::new(move |driver: &Driver, now: Time| {
-            // default: the reply fails only where the asker stopped waiting, so there is no one to give the read to.
-            let _ = reply.send(read(driver, now));
-        });
+        let read = Reader {
+            of,
+            run: Box::new(move |driver: &Driver, now: Time| {
+                // default: the reply fails only where the asker stopped waiting, so there is no one to give the read to.
+                let _ = reply.send(read(driver, now));
+            }),
+        };
         self.to.send(Message::Read(read)).map_err(|_| Refusal::Gone)?;
         answer.await.map_err(|_| Refusal::Gone)
     }

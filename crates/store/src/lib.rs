@@ -61,6 +61,7 @@ extern crate test_support;
 mod account_ceilings;
 mod backups;
 pub mod before_migration;
+mod checkpoints;
 mod declarations;
 mod flows;
 mod guarded;
@@ -99,6 +100,7 @@ use serde::{Deserialize, Serialize};
 use work::{Actor, LaunchId, Time, Work};
 
 pub use backups::{Backups, Failure, Kept, Records};
+pub use checkpoints::Checkpoints;
 pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};
 pub use items::{
@@ -122,7 +124,7 @@ pub use observations::{
 pub use overseer_messages::{
     OverseerMessage, OverseerMessages, OverseerPage, OverseerSide, OverseerStanding, PastLatest,
 };
-pub use samples::{RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
+pub use samples::{KindSample, RouteSample, Sample, Sampled, SampledDay, SampledRoute, Samples};
 pub use talks::{Answered, Message, Talk, TalkListed, TalkStanding, Talks, Unanswered, Who};
 
 /// How a measurement's turn on a machine ended, as the table `machine_holds` says it.
@@ -1090,6 +1092,14 @@ pub trait Storage {
 /// How long a connection of the store's waits for another that holds the file before it gives up.
 pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
+/// How many KiB of pages the store's own connection keeps in memory: a full run of the tests touches some 38 MiB of the
+/// index by test (data: `research/engine-loop-stalls-measured.md`).
+const CACHE_KIB: i64 = 64 * 1024;
+
+/// How large the log may grow, in pages, before a commit of the store's own connection checkpoints it: 256 MiB of pages
+/// of 4 KiB.
+const AUTOCHECKPOINT_PAGES: i64 = 65_536;
+
 /// How many statements a connection of the store's keeps prepared ([`cached`]): several times the statements the store
 /// has, which are fixed text. Past it the one used longest ago is dropped and compiled again when next run.
 const KEPT: usize = 512;
@@ -1274,6 +1284,14 @@ impl Store {
         store
             .db
             .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+        // A negative size is in KiB.
+        store.db.pragma_update(None, "cache_size", -CACHE_KIB)?;
+        // The engine checkpoints the log beside its loop ([`Checkpoints`]), so that a commit of the loop's does not
+        // stop to do it. A commit still does where the log reaches this many pages, so that the log stays bounded where
+        // the other falls behind; a command that opens the store on its own checkpoints as it closes.
+        store
+            .db
+            .pragma_update(None, "wal_autocheckpoint", AUTOCHECKPOINT_PAGES)?;
         Ok(store)
     }
 

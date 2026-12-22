@@ -2638,37 +2638,7 @@ pub(crate) fn save(
                 ],
             )?;
         }
-        for test in &r.tests {
-            execute(
-                db,
-                "INSERT OR IGNORE INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
-                params![test.unit, test.name],
-            )?;
-            if let Some(machine) = &test.machine {
-                execute(
-                    db,
-                    "INSERT OR IGNORE INTO machines (name) VALUES (?1)",
-                    params![machine],
-                )?;
-            }
-            // A test that a run reports twice (as a run that ran it again) keeps its first reading.
-            execute(
-                db,
-                "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
-                 VALUES (?1, ?2, (SELECT test FROM tests_ever_reported WHERE unit = ?3 AND name = ?4), ?5, ?6, \
-                         (SELECT machine FROM machines WHERE name = ?7), ?8)",
-                params![
-                    w,
-                    t.at.0,
-                    test.unit,
-                    test.name,
-                    test.passed,
-                    test.millis,
-                    test.machine,
-                    test.over_line
-                ],
-            )?;
-        }
+        keep_tests(db, w, t.at.0, &r.tests)?;
     }
     for s in short_of_time {
         execute(
@@ -2755,6 +2725,55 @@ pub(crate) fn save(
         )?;
     }
     Ok(cancelled_or_reopened)
+}
+
+/// Keeps the tests of one reading of a run. Their numbers are found first, the names not there yet added, and the rows
+/// are then written in the order of the numbers: the index by test is then written through once, page after page, where
+/// rows in the order of the names would come back to the same pages over and over. A test that a run reports twice (as a
+/// run that ran it again) keeps its first reading, which the sort, being stable, keeps first.
+fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(), Fault> {
+    let mut machines: BTreeMap<&str, i64> = BTreeMap::new();
+    let mut rows: Vec<(i64, Option<i64>, &Test)> = Vec::with_capacity(tests.len());
+    for test in tests {
+        let known = cached(db, "SELECT test FROM tests_ever_reported WHERE unit = ?1 AND name = ?2")?
+            .query_row(params![test.unit, test.name], |row| row.get(0))
+            .optional()?;
+        let number = match known {
+            Some(number) => number,
+            None => {
+                execute(
+                    db,
+                    "INSERT INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
+                    params![test.unit, test.name],
+                )?;
+                db.last_insert_rowid()
+            }
+        };
+        let machine = match test.machine.as_deref() {
+            None => None,
+            Some(name) => match machines.get(name) {
+                Some(&machine) => Some(machine),
+                None => {
+                    execute(db, "INSERT OR IGNORE INTO machines (name) VALUES (?1)", params![name])?;
+                    let machine = cached(db, "SELECT machine FROM machines WHERE name = ?1")?
+                        .query_row(params![name], |row| row.get(0))?;
+                    machines.insert(name, machine);
+                    Some(machine)
+                }
+            },
+        };
+        rows.push((number, machine, test));
+    }
+    rows.sort_by_key(|(number, _, _)| *number);
+    for (number, machine, test) in rows {
+        execute(
+            db,
+            "INSERT OR IGNORE INTO timed_tests (work, at, test, passed, millis, machine, over_line) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![work, at, number, test.passed, test.millis, machine, test.over_line],
+        )?;
+    }
+    Ok(())
 }
 
 /// The [`Took`] in the six columns of a row from this one on ([`took_columns`]).

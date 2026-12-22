@@ -1,5 +1,5 @@
 //! What the engine measured of its own load, a sample for each minute it ran: the processor its process used, how long
-//! its loop was busy, and, for each route of the owner's pages, how many requests were answered, failed or given up and
+//! its loop was busy, in all and on each kind of thing it took, and, for each route of the owner's pages, how many requests were answered, failed or given up and
 //! how long they took. A sample is the installation's and no work's. The rows are only added to; a minute the engine did
 //! not run has none, and is not recorded rather than zero.
 //!
@@ -38,6 +38,19 @@ pub struct RouteSample {
     pub max_ms: u64,
 }
 
+/// What the engine's loop took the things of one kind in the stretch of a sample ([`Sample::kinds`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KindSample {
+    /// The kind of thing, in words the engine's code fixes.
+    pub kind: String,
+    /// How many things of it the loop took.
+    pub things: u64,
+    /// How long they took in all, in milliseconds.
+    pub total_ms: u64,
+    /// How long the longest of them took, in milliseconds.
+    pub max_ms: u64,
+}
+
 /// What the engine measured of its load over one stretch of about a minute.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sample {
@@ -55,9 +68,11 @@ pub struct Sample {
     pub loop_longest_ms: u64,
     /// What each route that was asked of in the stretch had asked of it.
     pub routes: Vec<RouteSample>,
+    /// What the loop took each kind of thing it took in the stretch.
+    pub kinds: Vec<KindSample>,
 }
 
-/// Keeps a sample and the route rows it names, in one transaction the caller holds.
+/// Keeps a sample, the route rows and the kind rows it names, in one transaction the caller holds.
 pub(crate) fn keep(db: &Connection, sample: &Sample) -> Result<(), Fault> {
     let summed = |of: fn(&RouteSample) -> u64| -> u64 { sample.routes.iter().map(of).sum() };
     execute(
@@ -98,6 +113,20 @@ pub(crate) fn keep(db: &Connection, sample: &Sample) -> Result<(), Fault> {
                 route.total_ms,
                 route.max_ms
             ],
+        )?;
+    }
+    for kind in &sample.kinds {
+        execute(
+            db,
+            "INSERT OR IGNORE INTO loop_kinds (kind) VALUES (?1)",
+            params![kind.kind],
+        )?;
+        let id: u64 =
+            cached(db, "SELECT id FROM loop_kinds WHERE kind = ?1")?.query_row(params![kind.kind], |row| row.get(0))?;
+        execute(
+            db,
+            "INSERT INTO loop_samples (time, kind, things, total_ms, max_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![sample.time.0, id, kind.things, kind.total_ms, kind.max_ms],
         )?;
     }
     Ok(())

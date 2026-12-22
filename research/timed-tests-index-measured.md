@@ -35,5 +35,5 @@ milliseconds. The lookup of the real table, with twice the rows, is expected to 
 
 ## What it does not show
 
-The real store's write, with its other tables and the write-ahead log, was not measured; the engine's own cost of one full
-run's write is to be read from its records after the change merges.
+The real store's write, with its other tables and the write-ahead log, is measured in
+`research/engine-loop-stalls-measured.md`.

@@ -12,6 +12,7 @@ mod acting;
 mod acts;
 mod asking_forks;
 mod cancelling;
+mod checkpointing;
 mod continuing;
 mod contract;
 mod declarations;
