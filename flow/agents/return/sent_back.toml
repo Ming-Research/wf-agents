@@ -84,10 +84,10 @@ not_a_test = "`{path}` is not one of the project's tests, which are the only fil
 # A commit of the work's branch as the round left it, `{commit}`, not on main, whose author `{author}` or committer
 # `{committer}` is not `{identity}`, the one every commit of the work is by.
 not_by_identity = "The commit {commit} is by {author}, committed by {committer}; every commit of the work is by {identity}: make it again as that."
-# The worktree, as the round of a line that may change the work ended with a return that asks for no call, holds, of the
-# files git tracks, `{changes}` as `git status --porcelain` lists them, that are not committed; or a merge begun in it is
-# not committed. A file git does not track is none.
-uncommitted = "The worktree has changes to tracked files that are not committed:\n{changes}\nCommit what belongs to your change, and take back the rest."
+# The worktree, as a round of a line that may change the work ended, holds `{changes}`, as `git status --porcelain`
+# lists them: files that are changed or that git neither tracks nor ignores, not committed; or a merge begun in it is
+# not committed.
+uncommitted = "The worktree holds what is not committed, untracked files included:\n{changes}\nCommit what belongs to your change. Restore or delete what else you made, and move what may be someone else's out of the worktree."
 merging = "A merge is under way in the worktree and is not committed:\n{changes}\nFinish the merge and commit it, or take it back."
 # Of a return read before the design tree had no gate of its own: a question, `{name}`, marked `tree`, whose answer the
 # work's change had not written into the tree.
@@ -97,7 +97,7 @@ tree_unchanged = "`{name}` is marked `tree` and has the owner's answer, but the 
 # hold.
 not_an_entry = "`{line}` names no entry of the design tree on the work's branch: write each entry on a line of its own, named as the tree's rules say to refer to one."
 # The files of the design tree at the head of the work's branch, which the work's change against main changes, where the
-# round of a line that may change more than the project's tests ended with a return that asks for no call: `{faults}`
+# round of a line that may change more than the project's tests ended: `{faults}`
 # each fault found in their forms, a line to a fault, as `agents/tree.toml` words it.
 tree_form = "The files of the design tree on the work's branch are not in the forms the tree's rules give. Each is a file, a line and what is wrong; fix them all:\n{faults}"
 # Of a return of the form before a return said what it dealt with, which asked for calls and named none.

@@ -616,9 +616,9 @@ pub enum Unmet {
         committer: String,
         identity: String,
     },
-    /// The round ended with a return that asks for no call, in a line that may change the work, and the worktree holds
-    /// these changes to files git tracks that are not committed, as `git status` lists them: as the engine found it,
-    /// looking at the worktree as the round ended. A file git does not track is none.
+    /// The round of a line that may change the work ended, and the worktree holds these changes that are not committed,
+    /// files git neither tracks nor ignores among them, as `git status` lists them: as the engine found it, looking at
+    /// the worktree as the round ended.
     Uncommitted { changes: String },
     /// The round ended so, and a merge is under way in the worktree, begun and not committed, with these changes: as the
     /// engine found it, looking at the worktree as the round ended.
@@ -645,8 +645,7 @@ pub enum Unmet {
         block: Option<BlockId>,
         line: String,
     },
-    /// The round of a line that may change the work ended with a return that asks for no call, the work's change against
-    /// main changes the design tree, and the files of the tree on the branch, as the round left it, have these faults in
+    /// The round of a line that may change the work ended, the work's change against main changes the design tree, and the files of the tree on the branch, as the round left it, have these faults in
     /// their forms, each as a line worded by the flow: as the engine found it, looking at the branch as the round ended.
     TreeForm { lines: Vec<String> },
     /// The return deals with what an act of the engine's after its cell wrote, the block, and leaves new nothing that

@@ -798,17 +798,22 @@ to say which files lack a reason. The last word was changed after the fork.
 Try it on an implementation round before it takes effect. The assignment was
 supplied by the question, and nothing was delivered by the engine.
 
-## Tests that isolation will need
+## What was chosen
 
-Isolating a writer's checkout is not part of the fix of when a reason reaches
-its review, so the work took out what only isolation used. At `f8df357e0` four
-tests in `crates/carry/tests/all/real/uncommitted.rs` fail as intended, and a
-change that isolates checkouts should bring them back with their fixtures:
+The checkouts are not isolated. Every return of a line that may change the work, one that asks for tools as well, is
+sent back until the worktree holds nothing uncommitted but ignored files, every change that needs a reason has one and,
+except for a line of tests, the design tree is in its forms (decision a-writing-return-leaves-nothing-for-the-next-cell).
+The cell that made the change is still there to put it right, so the next cell finds a clean directory without a second
+checkout, a takeover task or its recovery. Four tests in `crates/carry/tests/all/real/uncommitted.rs` reproduced
+the faults before the change, and now expect the outcome of this rule:
 
 - `the_plan_can_reply_to_the_owner_while_the_build_waits_for_a_tool_with_a_tracked_edit`
 - `the_build_owes_the_reasons_for_what_it_committed_before_asking_even_if_the_plan_replies_first`
 - `the_plan_commits_its_answer_without_the_edit_the_build_left_when_it_asked_for_a_tool`
 - `a_merge_with_no_changed_files_stays_with_the_build_while_the_plan_replies`
 
-The same commit holds `outstanding_calls`, `owing_cells` and their test, which
-only the second of these used.
+Two gaps remain, and this rule does not cover them:
+
+- A round cut off in the middle, by a stop or a failure, returns nothing, so what it left uncommitted stays until the
+  round given again or a later cell's return meets it.
+- A round of a line that only reads is not looked at, and what it leaves stays.

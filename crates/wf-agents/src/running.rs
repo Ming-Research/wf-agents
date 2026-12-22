@@ -3636,7 +3636,11 @@ mod tests {
         };
         let mut made: Vec<(String, String)> = Vec::new();
         for flow in &compiled {
-            let tools = sorted(flow::form::tools(flow).iter().map(|tool| tool.to_string()).collect());
+            // Beside its flow's tools, the kind that asks for them holds the fields the flow's files name there.
+            let beside_requests = beside.returns.form.tools.iter().cloned();
+            let tools = flow::form::tools(flow);
+            let tools = tools.iter().map(|tool| tool.to_string()).chain(beside_requests);
+            let tools = sorted(tools.collect());
             for (line, defined) in &flow.lines {
                 let at = format!("the flow {}, its line {line}", flow.name);
                 let form = flow::form::form(flow, &beside, line).unwrap_or_else(|why| panic!("{at}: {why}"));

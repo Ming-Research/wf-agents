@@ -3,10 +3,18 @@
 What the agent of a cell hands back at the end of a round, in what form, and how the engine reads it.
 
 ### decision a-return-is-tools-or-outcome
-A return is one of two kinds, never both: `tools` asks the engine for tools and holds nothing else, and `outcome` does the cell's work; the engine sends back a return that mixes them.
+A return is one of two kinds, never both: `tools` asks for tools, saying beside them only why protected files or expected values changed; `outcome` does the cell's work; a mix is sent back.
 - rejected: an agent proposed one return that holds both what the cell dealt with and the tools it asks for; the owner rejected it, because a cell that asks for tools hands in nothing else, as in the old form: a trial cell that did both named all that ran as dealt with, and nothing ran it again.
 - replaced: The rebuild's `asks`, which was either a tool with an input string or a free question to the owner, was on main; the owner changed it, because it was settled that tools need no handling of their own, and a question is to be designed as data.
 - rejected: an agent proposed keeping the name `calls` for the kind that asks for tools, so that it could also hold pauses and rulings; the owner rejected it, because pauses and rulings already have their own mechanisms, and the kind holds only tools.
+- replaced: `tools` holding nothing but the requests was on main; the architect changed it for the owner, because a cell that waits for its results leaves its changes where the next cell meets them, and only its own return can say why it made them.
+
+### decision a-writing-return-leaves-nothing-for-the-next-cell
+A writing line's return is sent back while anything unignored is uncommitted, a change to a protected file or expected value has no reason, or, but for a line of tests, the design tree is ill-formed.
+- replaced: Holding only the return that hands in, and never for untracked files, was on main; the architect changed it for the owner, because a waiting cell leaves its worktree to the next one, and a cell that is still there can put it right, as nothing later can for untracked files.
+- rejected: an agent proposed a linked checkout for each waiting writer and a task to take over what one left; the architect rejected it for the owner, because it adds temporary branches, a takeover task and its recovery, where the cell that is there can put its worktree right.
+- rejected: an agent proposed saving a waiting writer's files and Git state and restoring them; the architect rejected it for the owner, because the engine would have to know Git's private layout and recover from a move done in part.
+- rejected: an agent proposed keeping the form and having the engine remember which reasons a waiting cell owes; the architect rejected it for the owner, because it adds a record and a rule of who owes what, and a skipped cell's expected values could merge with no reason.
 
 ### decision a-return-says-what-it-dealt-with
 A return that does the cell's work names in `dealt_with` which of what ran the round it dealt with; only those are consumed, and what it leaves out runs the cell again. Idle names are ignored.

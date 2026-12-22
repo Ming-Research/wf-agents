@@ -455,6 +455,7 @@ fn returning(agents: &Agents, flow: &Compiled) -> (Vec<Said>, Vec<Said>, Vec<Str
     let mut wrong: Vec<String> = Vec::new();
     for (list, names) in [
         ("the form's outcome", &agents.returns.form.outcome),
+        ("the form's tools", &agents.returns.form.tools),
         ("how_you_return's listed", &told.listed),
         ("how_you_return's reads", &told.reads),
     ] {

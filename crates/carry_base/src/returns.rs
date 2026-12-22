@@ -1,6 +1,7 @@
 //! What an agent returns at the end of a round, read against the cell it was entered for. Every return of a line is in
 //! one form, made of the flow and of what is written beside it ([`flow::form`]), which the agents' program is given
-//! with every call: one of two kinds, a return that asks the engine for tools or one that does the cell's work. A
+//! with every call: one of two kinds, a return that asks the engine for tools or one that does the cell's work, each of
+//! which may say why the work changes a protected file or a file of the expected values. A
 //! return is put into the form's shape where it is not in it but means it, and then read:
 //! what it dealt with, by the names of what the cell is given, each datum by its name and a group by the group's; each
 //! block it writes in `outputs`, a choice with its value and its line of why kept as its content, and the cell's own
@@ -45,6 +46,9 @@ const PROTECTED_CHANGES: &str = "protected_changes";
 /// begun before the form had it keeps the form it began with, so its returns have none, which is none to say.
 const EXPECTED_CHANGES: &str = "expected_changes";
 
+/// The fields a return of either kind may hold: why the work changes files the engine asks the reason of.
+const REASONS: [&str; 2] = [PROTECTED_CHANGES, EXPECTED_CHANGES];
+
 /// The fields of a question, of either shape, as the engine reads them, the mark `tree` of a form made while questions
 /// had it among them.
 const QUESTION_FIELDS: [&str; 9] = [
@@ -83,14 +87,14 @@ struct Outcome {
 /// What came back, as its reading finds it: what the engine takes of it, and, of a return that does the cell's work,
 /// why it says the work changes each file the project protects, by the file's path, which the engine's look at the
 /// work's branch as the round ends takes (`carry::protected`), and why it says it changes each file of the project's
-/// expected values; none of a return that only asks for tools, which cannot say it.
+/// expected values; of a return of both kinds, those of the kind that does the cell's work.
 #[derive(Debug)]
 pub struct Reading {
     pub came: Came,
-    pub protected: Option<BTreeMap<String, String>>,
+    pub protected: BTreeMap<String, String>,
     /// The same of the files of the project's expected values, which the look at the branch as the round ends takes
     /// (`carry::expected`).
-    pub expected: Option<BTreeMap<String, String>>,
+    pub expected: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -251,8 +255,11 @@ fn normalised(structured: &Value, questions: &[&str], outputs: &[&str]) -> Value
         }
     }
     if let Some(Value::Object(tools)) = o.get_mut(ReturnKind::Tools.name()) {
-        for requests in tools.values_mut() {
-            *requests = list_of(Some(requests.take()));
+        for (name, value) in tools.iter_mut() {
+            *value = match REASONS.contains(&name.as_str()) {
+                true => table_of(Some(value.take())),
+                false => list_of(Some(value.take())),
+            };
         }
     }
     if let Some(Value::Object(outcome)) = o.get_mut(ReturnKind::Outcome.name()) {
@@ -312,12 +319,13 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     };
     // A return is of one kind, never both, whatever each holds.
     let both = r.tools.is_some() && r.outcome.is_some();
-    let (mut protected, mut expected) = (None, None);
+    // default: a return of neither kind says why of no file.
+    let (mut protected, mut expected) = (BTreeMap::new(), BTreeMap::new());
     if let Some(mut outcome) = r.outcome {
         let said = std::mem::take(&mut outcome.protected_changes);
         came.protected = said.clone();
-        protected = Some(said);
-        expected = Some(std::mem::take(&mut outcome.expected_changes));
+        protected = said;
+        expected = std::mem::take(&mut outcome.expected_changes);
         let (dealt_with, none) = cell.dealt_with(&outcome.dealt_with);
         found.extend(none.into_iter().map(|name| Unmet::NotWatched { name }));
         came.dealt_with = Some(dealt_with);
@@ -343,8 +351,23 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         });
         self::questions(&came.said.questions, flow, words, &mut found);
     }
-    if let Some(tools) = r.tools {
+    if let Some(mut tools) = r.tools {
+        // Why the work changes files, which stands beside the requests and is no tool.
+        let mut reasons = |name: &str| -> Result<BTreeMap<String, String>, String> {
+            match tools.remove(name) {
+                Some(said) => serde_json::from_value(said).map_err(not_of_its_form),
+                // default: a return that names no file gives no reason, which is none to say.
+                None => Ok(BTreeMap::new()),
+            }
+        };
+        let (said, said_expected) = (reasons(PROTECTED_CHANGES)?, reasons(EXPECTED_CHANGES)?);
         came.asks = asks(tools, cell, &mut found, words)?;
+        // A return of both kinds is sent back; what its work's kind says stands.
+        if !both {
+            came.protected = said.clone();
+            protected = said;
+            expected = said_expected;
+        }
     }
     if both {
         found.push(Unmet::AsksAndWorks);

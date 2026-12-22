@@ -1,13 +1,13 @@
 //! The data the project's tests expect (`[tests] expected` of its declaration), as a work's change touches it: the work
-//! says why under each such file's path (`expected_changes` of a return) the new value is what the code should give,
+//! says why under each such file's path (`expected_changes` of a return of either kind) the new value is what the code should give,
 //! and the test review is given each changed file with that reason (the datum `expected_files`, [`crate::reasons`]),
 //! to judge it.
 //!
 //! The work's own change under those paths is told as [`crate::file_changes`] tells it. As a round of a line that may
 //! change the work ends, a file of the change is explained where the return says why of it, or where any earlier return
 //! of the work gave a reason for the file's change as it is now ([`Told::is`]), the latest such return's reason
-//! standing, so that a change taken back and made again has its earlier reason: a file of neither is unexplained, and a return that does the cell's work is sent back for it. A return that asks for calls cannot say
-//! why, and the round of its run that does the cell's work is held to it. The reasons are kept with the return that gave
+//! standing, so that a change taken back and made again has its earlier reason: a file of neither is unexplained, and
+//! the return is sent back for it. The reasons are kept with the return that gave
 //! them, each with the change it was given for ([`work::Explained`]); what is judged is read from those records alone,
 //! never from the text of the datum, which is written for its reader and holds words an agent wrote.
 
@@ -23,8 +23,7 @@ use crate::git::Place;
 pub(crate) struct Looked {
     /// Each changed file that is explained, with its reason and the change it holds for: kept with the return.
     pub(crate) explained: BTreeMap<String, Explained>,
-    /// The path of each changed file that is not, which a return that does the cell's work is sent back for; none where
-    /// the return only asks for calls.
+    /// The path of each changed file that is not, which the return is sent back for.
     pub(crate) unexplained: Vec<String>,
 }
 
@@ -47,17 +46,13 @@ fn standing(work: &Work, file: &File) -> Option<String> {
 /// does.
 type Explaining<'c> = (Vec<(&'c File, Explained)>, Vec<String>);
 
-/// The explained files of a change and the paths of those that are not, as the return `given` says why of each file
-/// where it does the cell's work, none where it only asks for calls, and the work's earlier returns say it. Fails where
-/// the change of a file cannot be kept in the form the engine reads it back in.
-fn explaining<'c>(
-    work: &Work,
-    change: &'c Change,
-    given: Option<&BTreeMap<String, String>>,
-) -> Result<Explaining<'c>, String> {
+/// The explained files of a change and the paths of those that are not, as the return `given` says why of each file and
+/// the work's earlier returns say it. Fails where the change of a file cannot be kept in the form the engine reads it
+/// back in.
+fn explaining<'c>(work: &Work, change: &'c Change, given: &BTreeMap<String, String>) -> Result<Explaining<'c>, String> {
     let (mut explained, mut unexplained) = (Vec::new(), Vec::new());
     for file in &change.files {
-        let said = given.and_then(|given| given.get(&file.path)).map(|why| why.trim());
+        let said = given.get(&file.path).map(|why| why.trim());
         let said = said.filter(|why| !why.is_empty());
         match said.map(str::to_string).or_else(|| standing(work, file)) {
             Some(why) => {
@@ -72,14 +67,13 @@ fn explaining<'c>(
 }
 
 /// What the engine finds of the work's change under the project's expected values at the head of its branch as a round
-/// ends, taken from `base`, where the work's branch left main, the return saying why of each file where it does the
-/// cell's work (`given`), none where it only asks for calls.
+/// ends, taken from `base`, where the work's branch left main, the return saying why of each file (`given`).
 pub(crate) async fn look(
     place: &Place,
     base: &str,
     paths: &[String],
     work: &Work,
-    given: Option<&BTreeMap<String, String>>,
+    given: &BTreeMap<String, String>,
 ) -> Result<Looked, String> {
     let changed = change(place, base, &place.reference(), paths).await?;
     let (explained, unexplained) = explaining(work, &changed, given)?;
@@ -87,8 +81,7 @@ pub(crate) async fn look(
         explained: (explained.into_iter())
             .map(|(file, explained)| (file.path.clone(), explained))
             .collect(),
-        // default: no given reasons means the round only asks for calls, whose unexplained files are not held to it.
-        unexplained: if given.is_some() { unexplained } else { Vec::new() },
+        unexplained,
     })
 }
 
@@ -137,13 +130,12 @@ mod tests {
         commit(dir, file, text);
     }
 
-    /// What the look finds as a round ends with the work's branch as it is, the return saying this of why, none where it
-    /// only asks for calls.
+    /// What the look finds as a round ends with the work's branch as it is, the return saying this of why.
     async fn found(
         repo: &Repo,
         place: &Place,
         work: &Work,
-        given: Option<&BTreeMap<String, String>>,
+        given: &BTreeMap<String, String>,
     ) -> Result<Looked, String> {
         let base = git::git(
             Git::Read,
@@ -157,7 +149,7 @@ mod tests {
     /// What the look finds where the return says nothing of why.
     async fn found_saying_nothing(repo: &Repo, place: &Place, work: &Work) -> Looked {
         let nothing = BTreeMap::new();
-        found(repo, place, work, Some(&nothing)).await.unwrap()
+        found(repo, place, work, &nothing).await.unwrap()
     }
 
     /// The work as its records keep it after a round whose return was looked at, which kept what it explained.
@@ -195,7 +187,7 @@ mod tests {
         assert!(looked.explained.is_empty(), "{looked:?}");
         // A reason of blank words says nothing.
         let blank = because(&[("data/a.txt", "  \n")]);
-        let looked = found(&repo, &place, &Work::default(), Some(&blank)).await.unwrap();
+        let looked = found(&repo, &place, &Work::default(), &blank).await.unwrap();
         assert_eq!(looked.unexplained, vec!["data/a.txt".to_string()]);
     }
 
@@ -206,7 +198,7 @@ mod tests {
         let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
         commits(&place.dir, "data/a.txt", "2\n");
         let said = because(&[("data/a.txt", " The plan says 2. ")]);
-        let looked = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
+        let looked = found(&repo, &place, &Work::default(), &said).await.unwrap();
         assert_eq!(looked.unexplained, Vec::<String>::new());
         let kept = &looked.explained["data/a.txt"];
         assert_eq!(kept.why, "The plan says 2.");
@@ -233,7 +225,7 @@ mod tests {
         let looked = found_saying_nothing(&repo, &place, &Work::default()).await;
         assert_eq!(looked.unexplained, vec!["data/a.txt".to_string()]);
         let said = because(&[("data/a.txt", "The plan drops it.")]);
-        let looked = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
+        let looked = found(&repo, &place, &Work::default(), &said).await.unwrap();
         assert_eq!(looked.unexplained, Vec::<String>::new());
     }
 
@@ -241,11 +233,11 @@ mod tests {
     // stands for the change it was given for. The work's records alone say it, with no datum among them. Fails where a
     // reason has to be given again, or is read from anything but the records.
     #[tokio::test]
-    async fn a_reason_stands_while_the_files_change_is_the_same_and_asks_for_calls_hold_none_to_it() {
+    async fn a_reason_stands_while_the_files_change_is_the_same() {
         let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
         commits(&place.dir, "data/a.txt", "2\n");
         let said = because(&[("data/a.txt", "The plan says 2.")]);
-        let first = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
+        let first = found(&repo, &place, &Work::default(), &said).await.unwrap();
         let work = after(&first);
         let later = found_saying_nothing(&repo, &place, &work).await;
         assert_eq!(later.unexplained, Vec::<String>::new());
@@ -254,9 +246,6 @@ mod tests {
         commits(&place.dir, "data/a.txt", "3\n");
         let another = found_saying_nothing(&repo, &place, &work).await;
         assert_eq!(another.unexplained, vec!["data/a.txt".to_string()]);
-        // A return that only asks for calls cannot say why and is held to nothing.
-        let asking = found(&repo, &place, &work, None).await.unwrap();
-        assert_eq!(asking.unexplained, Vec::<String>::new());
     }
 
     // Main changing the same file elsewhere, taken into the work's branch, is no other change of the file: the reason
@@ -267,7 +256,7 @@ mod tests {
         let (repo, place) = started_on(&[("data/a.txt", lines.as_str())]).await;
         commits(&place.dir, "data/a.txt", &lines.replace("line 1\n", "one\n"));
         let said = because(&[("data/a.txt", "The plan says one.")]);
-        let first = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap();
+        let first = found(&repo, &place, &Work::default(), &said).await.unwrap();
         let work = after(&first);
         let thirty = lines.replace("line 30\n", "thirty\n");
         commits(&repo.project.repo, "data/a.txt", &thirty);

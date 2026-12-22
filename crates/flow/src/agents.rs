@@ -2822,11 +2822,15 @@ pub struct AskOption {
 
 /// The form: the fields of the kind of return that does the cell's work, in their order, the same for every cell of
 /// a line; the blocks of the line's cells go in the field [`OUTPUTS`]. The kind that asks for tools holds each tool
-/// the flow names, and nothing else.
+/// the flow names and the fields of `tools`, and nothing else.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Form {
     /// The engine's fields a return that does the cell's work holds, by name, in order.
     pub outcome: Vec<String>,
+    /// The engine's fields a return that asks for tools may hold beside them, by name, in order.
+    // default: a flow kept from before the kind held any has no such list, and its form holds none.
+    #[serde(default)]
+    pub tools: Vec<String>,
 }
 
 /// What holds together the part on returning of a line's system prompt, the same for every cell of the flow.
@@ -3020,8 +3024,8 @@ pub struct SentBackFaults {
     /// `{commit}` a commit of the work's branch, not on main, whose author, `{author}`, or committer, `{committer}`,
     /// is not the installation's identity, `{identity}`, each as git writes it.
     pub not_by_identity: String,
-    /// `{changes}` what git says the worktree holds of files it tracks that are not committed, where the round of a
-    /// line that may change the work ended with a return that asks for no call.
+    /// `{changes}` what git says the worktree holds that is not committed, files it neither tracks nor ignores among
+    /// them, where the round of a line that may change the work ended.
     pub uncommitted: String,
     /// `{changes}` the same, where a merge is under way in the worktree, begun and not committed.
     pub merging: String,
@@ -3033,8 +3037,8 @@ pub struct SentBackFaults {
     /// lacks.
     pub not_an_entry: String,
     /// `{faults}` each fault found in the forms of the design tree's files on the work's branch, a line to a fault, as
-    /// `agents/tree.toml` words it, where the round's line may change the work, its return asks for no call, and the
-    /// work's change against main changes the tree.
+    /// `agents/tree.toml` words it, where the round's line may change the work and not only its tests, and the work's
+    /// change against main changes the tree.
     pub tree_form: String,
     /// `{block}` what an act of the engine's wrote, dealt with by a return that leaves nothing new that runs the act,
     /// and `{runs}` the blocks that run the act, each between backticks, joined by `between`.
@@ -4757,6 +4761,7 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
     let returns: Return = from.file(&return_file, unknown)?;
     let fields: BTreeMap<String, Field> = from.each(&at.join("return").join("fields"), None, unknown)?;
     let named = (returns.form.outcome.iter())
+        .chain(&returns.form.tools)
         .chain(&returns.how_you_return.listed)
         .chain(&returns.how_you_return.reads);
     for name in named {
