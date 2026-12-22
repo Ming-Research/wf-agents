@@ -1803,13 +1803,38 @@ pub struct Protected {
     /// that follow `say also` ([`YourLine::say`]). Of a change under a path it does not hold, a work says only why.
     #[serde(default)]
     pub say: BTreeMap<String, String>,
+    /// The names of the project's temporary files, as a work makes them for a trial: each the start of a file's path
+    /// and `*`, under a directory of `paths`. A file of one that a work holds is never asked about and never merges.
+    #[serde(default)]
+    pub temporary: Vec<String>,
+}
+
+/// Whether the path is one of a temporary file by these patterns ([`Protected::temporary`]): it begins with a pattern
+/// up to its `*`, and the rest of it names no directory.
+pub fn is_temporary(temporary: &[String], path: &str) -> bool {
+    (temporary.iter())
+        .filter_map(|pattern| pattern.strip_suffix('*'))
+        .any(|start| path.strip_prefix(start).is_some_and(|rest| !rest.contains('/')))
 }
 
 impl Protected {
-    /// What is wrong with what it has a work say of a change, each in words with its key: a path it does not protect,
-    /// and words that say nothing.
+    /// What is wrong with what it has a work say of a change, and with its temporary patterns, each in words with its
+    /// key: a path it does not protect, words that say nothing, and a pattern that is no start of a file's name, ending
+    /// in one `*`, under a protected directory.
     fn faults(&self) -> Vec<String> {
         let mut faults = Vec::new();
+        for pattern in &self.temporary {
+            let named = (pattern.strip_suffix('*')).filter(|start| {
+                !start.contains('*') && (start.rsplit_once('/')).is_some_and(|(_, name)| !name.is_empty())
+            });
+            let under = |start: &str| (self.paths.iter()).any(|p| p.ends_with('/') && start.starts_with(p.as_str()));
+            if !named.is_some_and(under) {
+                faults.push(format!(
+                    "protected.temporary: {pattern:?} is not the start of a file's name and one `*`, under a directory \
+                     of protected.paths"
+                ));
+            }
+        }
         for (path, say) in &self.say {
             if !self.paths.contains(path) {
                 faults.push(format!("protected.say: {path:?} is none of protected.paths"));
@@ -4457,6 +4482,8 @@ pub struct Found {
     pub protected: String,
     /// The change under the paths the project protects could not be looked at.
     pub protected_unreadable: String,
+    /// The work holds files the project declares temporary, which never merge: `{files}` them, one to a line.
+    pub temporary: String,
     /// The work's head is not one the review dealt with: the check fails in passing, and the review runs first.
     pub unreviewed: String,
     /// A list of changed files with their reasons is one a review has not dealt with: the check fails in passing, and

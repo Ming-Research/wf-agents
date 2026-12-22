@@ -2,8 +2,8 @@
 //! `expected_files`) and of its protected paths (`protected_reasons`), which the reviews judge. A list is written where
 //! the work's head is read ([`crate::branch`]) and where a round hands one in, from the reasons the records keep for the
 //! change of each file as it is now, never from the text of a list. Where a changed file has no reason for its change,
-//! no list of its kind is written, except that a protected file the owner let merge with none is listed as having none.
-//! A list is compared on each read of a work that has something to compare: a new head, a list written before, or a
+//! no list of its kind is written, except that a protected file the owner let merge with none, or a temporary one the
+//! work holds, which is never asked about, is listed as having none. A list is compared on each read of a work that has something to compare: a new head, a list written before, or a
 //! reason kept.
 
 use std::collections::BTreeMap;
@@ -14,7 +14,7 @@ use work::{Back, Explained, Reasoned, Work};
 
 use crate::file_changes::{self, File, Told};
 use crate::git::Place;
-use crate::protected::Approvals;
+use crate::protected::{Approvals, never_merges};
 
 /// The paths whose changes the lists are of, and the words of the engine's question of a protected one, which tell
 /// what the owner was asked and answered.
@@ -22,6 +22,8 @@ use crate::protected::Approvals;
 pub(crate) struct Paths {
     pub(crate) expected: Vec<String>,
     pub(crate) protected: Vec<String>,
+    /// The patterns of the files under them that never merge (`[protected] temporary`).
+    pub(crate) temporary: Vec<String>,
     pub(crate) ask: Option<AskProtected>,
 }
 
@@ -222,7 +224,10 @@ impl Lists {
                 (None, Kind::Expected) => return Ok(None),
                 (None, Kind::Protected) => match self.approvals.why(&file) {
                     Some(why) => why,
-                    None if self.approvals.lets_merge(&file) => list.texts.must("no_reason").to_string(),
+                    // A file let merge with no reason, or one never asked about, is listed as having none.
+                    None if self.approvals.lets_merge(&file) || never_merges(&self.paths.temporary, &file) => {
+                        list.texts.must("no_reason").to_string()
+                    }
                     None => return Ok(None),
                 },
             };
@@ -370,6 +375,7 @@ protected_reasons = "latest"
         Paths {
             expected: vec!["data/".to_string()],
             protected: vec!["AGENTS.md".to_string()],
+            temporary: Vec::new(),
             ask: Some(crate::acts::asks().protected),
         }
     }
@@ -427,6 +433,50 @@ protected_reasons = "latest"
     fn text<'n>(new: &'n [(BlockId, String)], block: &str) -> &'n str {
         let found = new.iter().find(|(b, _)| *b == BlockId::from(block));
         &found.unwrap_or_else(|| panic!("no version of {block}: {new:?}")).1
+    }
+
+    // A temporary file is never asked about, so nothing but a return says why of it: the reason it gives at the round's
+    // end is listed, and with none the list is written all the same and says so.
+    #[tokio::test]
+    async fn a_temporary_file_is_listed_with_the_reason_a_return_gave_or_as_having_none() {
+        let (_repo, place) = started().await;
+        let trial = ".github/workflows/tmp-trial.yml";
+        commits(&place.dir, trial, "on: push\n");
+        let head = run(&place.dir, &["rev-parse", "HEAD"]);
+        let paths = Paths {
+            protected: vec![".github/workflows/".to_string()],
+            temporary: vec![".github/workflows/tmp-*".to_string()],
+            ..paths()
+        };
+        let words = paths.ask.clone().unwrap();
+        for (why, listed) in [
+            (Some("A trial."), "A trial."),
+            (None, "No reason was given for this change."),
+        ] {
+            let given: BTreeMap<String, String> = why
+                .into_iter()
+                .map(|why| (trial.to_string(), why.to_string()))
+                .collect();
+            let base = crate::head::held(&place.dir, "refs/heads/main", &head).await.unwrap();
+            let of = (&paths.protected[..], &paths.temporary[..], None);
+            let looked =
+                crate::protected::look(&place, Some(&base), of, &words, &Work::default(), (&given, true), None)
+                    .await
+                    .unwrap();
+            assert_eq!(looked.asks, None);
+            let mut lists = Lists::of(&flow(), &Work::default(), paths.clone());
+            lists.add(&BTreeMap::new(), &looked.reasons);
+            let written = lists.read(&place, "refs/heads/main", &head, true).await.unwrap();
+            let protected: Vec<&str> = (written.iter())
+                .filter(|(_, text)| text.contains(trial))
+                .map(|(_, text)| text.as_str())
+                .collect();
+            let [text] = protected[..] else {
+                panic!("one list names the file: {written:?}");
+            };
+            assert!(text.starts_with(&format!("`{trial}` (+")), "{text}");
+            assert!(text.ends_with(&format!("): {listed}")), "{text}");
+        }
     }
 
     // The lists are written with the head that shows the change, a corrected reason at the same head writes a new

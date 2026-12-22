@@ -3,7 +3,8 @@
 # answer names, in the words the test's own file gives (`tests/` of a flow); no test may give the name of this one.
 
 # Asked where the work's own change touches a path the project's declaration protects (`[protected]`), of each file of
-# it whose change the owner has not let merge by the option `merges` names: by the check before the merge, which does
+# it whose change the owner has not let merge by the option `merges` names, but a file the declaration names temporary
+# (`[protected] temporary`) that the work holds, which is never asked about and never merges: by the check before the merge, which does
 # not pass while there is such a file, and as a round of a cell that may change the work ends, so that the owner is
 # asked early, once the work says why the change of each is needed (`protected_changes`, `return/fields/`). A question
 # of the cell the flow names for what the engine asks (`engine_asks_in` in its `flow.toml`): asked early, it does not

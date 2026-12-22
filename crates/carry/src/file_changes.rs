@@ -116,6 +116,11 @@ pub(crate) struct File {
 }
 
 impl File {
+    /// Whether the change deletes the file: git names the content it ends with by zeros.
+    pub(crate) fn deleted(&self) -> bool {
+        self.told.to.bytes().all(|byte| byte == b'0')
+    }
+
     /// The file of this path, whose content, as git names it, was `from` and is `to`, by git's diff of it; or why its
     /// change cannot be told.
     pub(crate) fn of(path: &str, (from, to): (&str, &str), diff: &[u8]) -> Result<File, String> {

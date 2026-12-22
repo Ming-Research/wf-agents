@@ -156,7 +156,8 @@ failed = "no"
 # into its own block. Filled in a run: `{files}` the files in conflict, `{kinds}` the kinds of their conflicts; in
 # `protected`, the files the work's own change touches under the paths the project protects and the owner has not let
 # merge, one to a line, and `{question}` the name of the question the engine asks the owner of them; `{why}` why that
-# change could not be looked at; in `empty`, `{main}` and `{head}` as above, where the work's branch merged into main
+# change could not be looked at; in `temporary`, `{files}` the files the work holds that the project declares temporary,
+# one to a line; in `empty`, `{main}` and `{head}` as above, where the work's branch merged into main
 # leaves main's tree as it is; in `tree_form`, `{faults}` each fault in the forms of the design tree's files of the tree
 # the work's branch makes merged into main, one to a line, as `agents/tree.toml` words it, and `{main}` as above, where
 # the work's own change, from where it and main last met, changes the tree.
@@ -165,6 +166,7 @@ conflict = "The branch does not merge into {main} at {head} without a conflict:\
 tree_form = "The work's branch merged into {main} has files of the design tree that are not in the forms the tree's rules give. Each is a file, a line and what is wrong:\n{faults}"
 protected = "The work changes files the project protects, and the owner has not let this change merge. It merges only once the owner lets it, or once the work no longer changes those files. The engine asks the owner in the question `{question}`, and the work receives the answer as the owner's.\n{files}"
 protected_unreadable = "The engine could not look at the change to the files the project protects, and the work does not merge until it can: {why}"
+temporary = "These files are temporary and never merge: remove each, or rename one that must stay so that it is temporary no more.\n{files}"
 empty = "The work's branch changes nothing against {main} at {head}: there is nothing to merge."
 
 # Where the work's head is not the one the review dealt with: the check fails in passing, and the review runs first.

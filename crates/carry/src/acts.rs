@@ -225,6 +225,8 @@ pub struct Lotted {
 #[derive(Clone, Debug, Default)]
 pub struct Protecting {
     pub paths: Vec<String>,
+    /// The patterns of the files under them that never merge (`[protected] temporary`).
+    pub temporary: Vec<String>,
     pub words: Option<AskProtected>,
     pub hold: Option<AskHold>,
     pub completion_hold: Option<AskCompletionHold>,
@@ -241,6 +243,7 @@ impl Protecting {
         reasons::Paths {
             expected: self.expected.clone(),
             protected: self.paths.clone(),
+            temporary: self.temporary.clone(),
             ask: self.words.clone(),
         }
     }
@@ -1525,13 +1528,18 @@ pub(crate) async fn check(
                 Err(why) => Err(why),
             }
         };
-        let change = match change {
+        let mut change = match change {
             Ok(change) => change,
             Err(why) => {
                 checked.failed = Some(fill(&words.found.protected_unreadable, &[("why", &why)]));
                 return Ok(Some(checked));
             }
         };
+        // A temporary file the work holds is asked about by nobody: the check fails while it is there.
+        let temporary = &gate.protecting.temporary;
+        let (never, rest) = (change.files.into_iter()).partition(|file| protected::never_merges(temporary, file));
+        let never: Vec<file_changes::File> = never;
+        change.files = rest;
         // The check has no return to say why: it asks with what the question that stands says of each file as it is.
         let held = protected::held(gate.work, ask, &change);
         // The declaration is judged as the tree the merge makes holds it.
@@ -1543,13 +1551,21 @@ pub(crate) async fn check(
                 .collect();
             checked.reasons = protected::entries(gate.work, ask, &bare, &[], &Default::default(), true)?;
         }
+        let lines = |files: &[&file_changes::File]| {
+            let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+            paths.join("\n")
+        };
+        let mut failed = Vec::new();
         if !held.is_empty() {
-            let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
-            let failed = fill(
-                &words.found.protected,
-                &[("question", &ask.name), ("files", &files.join("\n"))],
-            );
-            checked.failed = Some(failed);
+            let places = [("question", ask.name.as_str()), ("files", &lines(&held))];
+            failed.push(fill(&words.found.protected, &places));
+        }
+        if !never.is_empty() {
+            let files = lines(&never.iter().collect::<Vec<_>>());
+            failed.push(fill(&words.found.temporary, &[("files", &files)]));
+        }
+        if !failed.is_empty() {
+            checked.failed = Some(failed.join("\n\n"));
             return Ok(Some(checked));
         }
     }
@@ -2777,6 +2793,7 @@ pub(crate) mod tests {
         let asks = super::asks();
         Protecting {
             paths: paths.iter().map(|p| p.to_string()).collect(),
+            temporary: Vec::new(),
             words: Some(asks.protected),
             hold: Some(asks.hold),
             completion_hold: asks.completion_hold,
@@ -3053,6 +3070,50 @@ pub(crate) mod tests {
         let host = Fake::new(&main).judges(Ok(Some(passes())));
         let checked = check_holding(&repo, &host, &protecting, (&Work::default(), false)).await;
         assert_eq!(checked.hold, None, "{checked:?}");
+    }
+
+    #[tokio::test]
+    async fn the_check_fails_while_the_work_holds_a_temporary_file_and_asks_nothing_of_it() {
+        let repo = Repo::new("true");
+        let (place, main) = changing_a_protected_file(&repo).await;
+        let trial = "tmp/trial.yml";
+        std::fs::create_dir_all(place.dir.join("tmp")).unwrap();
+        commit(&place.dir, trial, "on: push\n");
+        let plain = protecting(&["tmp/"]);
+        let words = plain.words.clone().unwrap();
+        // Asked about and let merge before the project declared it temporary: it merges no more.
+        let first = check_held(&repo, &Fake::new(&main), &plain, &Work::default()).await;
+        let let_it = crate::protected::tests::asked_with(first.asks.clone().unwrap(), Some(words.merges));
+        let protecting = Protecting {
+            temporary: vec!["tmp/trial*".to_string()],
+            ..plain.clone()
+        };
+        for work in [Work::default(), let_it] {
+            let host = Fake::new(&main).judges(Ok(Some(passes())));
+            let checked = check_held(&repo, &host, &protecting, &work).await;
+            let failed = checked.failed.as_deref().unwrap_or_default();
+            assert!(failed.contains("temporary") && failed.contains(trial), "{checked:?}");
+            assert!(!matches!(&checked.asks, Some(Question::Asked { .. })), "{checked:?}");
+            assert_eq!(host.asked(), [Asked::Main], "the host is not asked for a verdict");
+        }
+        // Beside a file that waits for the owner, the check says both and asks of that one alone.
+        let both = Protecting {
+            paths: vec!["tmp/".to_string(), "AGENTS.md".to_string()],
+            ..protecting.clone()
+        };
+        let checked = check_held(&repo, &Fake::new(&main), &both, &Work::default()).await;
+        let failed = checked.failed.as_deref().unwrap_or_default();
+        assert!(failed.contains("AGENTS.md") && failed.contains(trial), "{failed}");
+        assert!(
+            matches!(&checked.asks, Some(Question::Asked { ask, .. })
+                if ask.contains("AGENTS.md") && !ask.contains(trial)),
+            "{checked:?}"
+        );
+        run(&place.dir, &["rm", "-q", trial]);
+        run(&place.dir, &["commit", "-q", "-m", "Remove the trial"]);
+        let host = Fake::new(&main).judges(Ok(Some(passes())));
+        let checked = check_held(&repo, &host, &protecting, &Work::default()).await;
+        assert_eq!(checked.failed, None, "{checked:?}");
     }
 
     #[tokio::test]

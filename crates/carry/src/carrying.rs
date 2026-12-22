@@ -669,6 +669,7 @@ fn build(
     let of_cell = Swap::new(agents::OfDeclaration::of(settings, &beside, declaration.clone()));
     let protecting = Swap::new(crate::acts::Protecting {
         paths: declaration.protected.paths.clone(),
+        temporary: declaration.protected.temporary.clone(),
         words: Some(beside.asks.protected.clone()),
         hold: Some(beside.asks.hold.clone()),
         completion_hold: beside.asks.completion_hold.clone(),

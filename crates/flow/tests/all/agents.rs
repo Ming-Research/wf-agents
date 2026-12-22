@@ -585,6 +585,34 @@ fn what_a_work_says_of_a_change_stands_by_a_path_that_is_protected_and_says_some
     );
 }
 
+// A temporary pattern is the start of a file's name and one `*`, under a protected directory: each other is refused,
+// all at once; a declaration's own are read, and tell a file of the directory and not one below it.
+#[test]
+fn a_temporary_pattern_is_the_start_of_a_files_name_under_a_protected_directory() {
+    let text = declaration_text();
+    let paths = "[protected]\npaths = [\"AGENTS.md\", \"flow/\"]\n";
+    assert!(text.contains(paths), "{text}");
+    let with = |patterns: &str| declared(&text.replace(paths, &format!("{paths}temporary = [{patterns}]\n")));
+    let read = with("\"flow/tmp-*\"").expect("a pattern under a directory it protects");
+    let is = |path: &str| flow::agents::is_temporary(&read.protected.temporary, path);
+    assert!(is("flow/tmp-a.toml") && !is("flow/a.toml") && !is("flow/tmp-a/b.toml"));
+    let wrong = [
+        "flow/tmp-",
+        "flow/*",
+        "flow/*-tmp*",
+        "other/tmp-*",
+        "AGENTS*",
+        "flow/tmp*.toml",
+    ];
+    let refused = with(&wrong.map(|p| format!("\"{p}\"")).join(", ")).expect_err("none is a pattern");
+    for pattern in wrong {
+        assert!(
+            refused.contains(&format!("protected.temporary: \"{pattern}\"")),
+            "{pattern}: {refused}"
+        );
+    }
+}
+
 // A merge method the host does not take, a check that names no command, a key the declaration does not know and a
 // declaration that lacks its heavy commands are refused, each said with where the declaration was read.
 #[test]

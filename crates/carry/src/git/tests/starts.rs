@@ -343,6 +343,7 @@ async fn the_check_given_again() {
 async fn checked(repo: &Repo, host: &Fake, place: &Place) -> Result<Option<crate::acts::Checked>, crate::host::Failed> {
     let protecting = crate::acts::Protecting {
         paths: vec!["AGENTS.md".to_string()],
+        temporary: Vec::new(),
         words: Some(crate::acts::asks().protected),
         hold: None,
         completion_hold: None,

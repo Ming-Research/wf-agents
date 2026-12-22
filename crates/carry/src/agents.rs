@@ -1116,6 +1116,7 @@ impl Inner {
             paths: crate::reasons::Paths {
                 expected: declared.declaration.expected().to_vec(),
                 protected: declared.declaration.protected.paths.clone(),
+                temporary: declared.declaration.protected.temporary.clone(),
                 ask: Some(of.beside.asks.protected.clone()),
             },
         };
@@ -3445,7 +3446,8 @@ pub(crate) async fn looks_at_the_end(
         // that asks for calls is not sent back for a refused change left as it was: its run may yet change it.
         let answers_here =
             came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
-        let of_paths = (paths.as_slice(), judging.as_ref());
+        let temporary = declared.declaration.protected.temporary.as_slice();
+        let of_paths = (paths.as_slice(), temporary, judging.as_ref());
         let looked = protected::look(
             place,
             base.as_deref(),

@@ -83,7 +83,7 @@ async fn of_protected(repo: &Repo, place: &Place, work: &Work, given: &BTreeMap<
     protected::look(
         place,
         Some(&base),
-        (&paths, None),
+        (&paths, &[], None),
         &words,
         work,
         (given, true),

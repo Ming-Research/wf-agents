@@ -68,7 +68,7 @@ async fn found(
     let args = ["merge-base", "main", &place.reference()];
     let base = git::git(Git::Read, &repo.project.repo, &args).await.unwrap();
     let paths = paths();
-    let of_paths = (paths.as_slice(), None);
+    let of_paths = (paths.as_slice(), &[][..], None);
     let looked = look(
         place,
         Some(&base),

@@ -429,6 +429,7 @@ impl Refresh {
         });
         cells.protecting.set(Protecting {
             paths: declaration.protected.paths.clone(),
+            temporary: declaration.protected.temporary.clone(),
             words: Some(beside.asks.protected.clone()),
             hold: Some(beside.asks.hold.clone()),
             completion_hold: beside.asks.completion_hold.clone(),
@@ -712,6 +713,7 @@ mod tests {
             // What the carriers hold before a reading, which no declaration of the tests names.
             protecting: Swap::new(Protecting {
                 paths: vec!["old/".to_string()],
+                temporary: Vec::new(),
                 words: None,
                 hold: None,
                 completion_hold: None,

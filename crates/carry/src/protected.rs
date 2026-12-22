@@ -31,6 +31,11 @@
 //! merge, is unexplained: its return is sent back for it, and nothing is asked until no
 //! file is, so that the owner is asked once, with the reasons.
 //!
+//! A file the project declares temporary (`[protected] temporary`) that the work's head holds, added or changed, is
+//! never asked about, needs no reason and never merges ([`never_merges`]): the check before the merge fails while there
+//! is one. Deleting a temporary file main holds is a change like any other. What a return says of a temporary file is
+//! kept as of any other, for the list the reviews are given.
+//!
 //! The guarantee is at the merge: the check before it looks at the change of the exact head it checks, and does not
 //! pass while the owner has not let a file of that change merge, by the option `merges` names; it asks, or asks again,
 //! where the question does not stand unanswered for those files, with the reasons the question that stands says and a
@@ -93,6 +98,11 @@ impl Kept {
             Kept::Ends(content) => *content == file.told.to,
         }
     }
+}
+
+/// Whether the file never merges: one the project declares temporary, by these patterns, that the work's head holds.
+pub(crate) fn never_merges(temporary: &[String], file: &File) -> bool {
+    !file.deleted() && flow::agents::is_temporary(temporary, &file.path)
 }
 
 /// What a question of these files keeps of them: each file's change by its path, as JSON.
@@ -546,7 +556,7 @@ pub(crate) struct Looked {
 pub(crate) async fn look(
     place: &Place,
     base: Option<&str>,
-    (paths, judging): (&[String], Option<&Judging>),
+    (paths, temporary, judging): (&[String], &[String], Option<&Judging>),
     words: &AskProtected,
     work: &Work,
     (given, answers_here): (&BTreeMap<String, String>, bool),
@@ -567,6 +577,7 @@ pub(crate) async fn look(
     };
     let standing = standing(work, words);
     let mut held = held(work, words, &change);
+    held.retain(|file| !never_merges(temporary, file));
     let mut reasons = reasons(work, standing.as_ref(), &held, given);
     let past = turned_down(work, words, &held);
     let before = before(&past);
@@ -743,7 +754,7 @@ pub(crate) mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(place, Some(&base), (&paths(), None), &words(), work, said, None).await
+        look(place, Some(&base), (&paths(), &[], None), &words(), work, said, None).await
     }
 
     /// What the engine asks as a round ends with the work's branch as it is, its return saying why of every file the
@@ -1339,7 +1350,7 @@ pub(crate) mod tests {
         look(
             place,
             Some(&base),
-            (&paths(), None),
+            (&paths(), &[], None),
             &words(),
             work,
             said,
@@ -1765,6 +1776,85 @@ pub(crate) mod tests {
         assert_eq!(second.files.len(), 2);
     }
 
+    /// What the engine finds as a round ends in a project that protects the guide and the workflows, and declares the
+    /// workflows whose names begin `tmp-` temporary.
+    async fn found_with_temporary(repo: &Repo, place: &Place, work: &Work, given: &BTreeMap<String, String>) -> Looked {
+        let paths = ["AGENTS.md".to_string(), ".github/workflows/".to_string()];
+        let temporary = [".github/workflows/tmp-*".to_string()];
+        let base = git::git(
+            Git::Read,
+            &repo.project.repo,
+            &["merge-base", "main", &place.reference()],
+        )
+        .await
+        .unwrap();
+        let of = (&paths[..], &temporary[..], None);
+        look(place, Some(&base), of, &words(), work, (given, true), None)
+            .await
+            .unwrap()
+    }
+
+    const TRIAL: &str = ".github/workflows/tmp-trial.yml";
+
+    #[tokio::test]
+    async fn a_temporary_file_added_or_changed_asks_nothing_and_needs_no_reason() {
+        let (repo, place) = started().await;
+        for text in ["on: push\n", "on: workflow_dispatch\n"] {
+            commits(&place.dir, TRIAL, text);
+            let looked = found_with_temporary(&repo, &place, &Work::default(), &BTreeMap::new()).await;
+            assert_eq!(
+                (looked.asks, looked.unexplained, looked.refused),
+                (None, vec![], vec![]),
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_files_that_are_not_temporary_are_asked_about_beside_temporary_ones() {
+        let (repo, place) = started().await;
+        let others = [
+            ".github/workflows/ci.yml",
+            ".github/workflows/tmp-dir/deep.yml",
+            "AGENTS.md",
+        ];
+        commits(&place.dir, TRIAL, "on: push\n");
+        for other in others {
+            commits(&place.dir, other, "on: push\n");
+        }
+        let looked = found_with_temporary(&repo, &place, &Work::default(), &BTreeMap::new()).await;
+        assert_eq!(looked.unexplained, others);
+        let said = because(&others.map(|path| (path, "It must.")));
+        let asked = found_with_temporary(&repo, &place, &Work::default(), &said).await.asks;
+        assert_eq!(files_of(&asked.expect("the others are asked")), others);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_temporary_file_main_holds_is_asked_as_any_change() {
+        let (repo, place) = started_on(TRIAL, "on: push\n").await;
+        run(&place.dir, &["rm", "-q", TRIAL]);
+        run(&place.dir, &["commit", "-q", "-m", "Remove the trial"]);
+        let looked = found_with_temporary(&repo, &place, &Work::default(), &BTreeMap::new()).await;
+        assert_eq!(looked.unexplained, [TRIAL]);
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_question_about_a_file_now_temporary_is_withdrawn() {
+        let (repo, place) = started().await;
+        commits(&place.dir, ".github/workflows/tmp-trial.yml", "on: push\n");
+        let paths = vec![".github/workflows/".to_string()];
+        let head = place.reference();
+        let change = change_at(&place, "main", &head, &paths).await.unwrap();
+        let asked = asking(&Work::default(), &words(), &change, &BTreeMap::new(), &Notes::new()).unwrap();
+        let work = asked_with(asked, None);
+        let looked = found_with_temporary(&repo, &place, &work, &BTreeMap::new()).await;
+        assert!(
+            matches!(&looked.asks, Some(Question::Withdrawn { .. })),
+            "{:?}",
+            looked.asks
+        );
+    }
+
     #[tokio::test]
     async fn a_project_that_protects_no_path_asks_nothing() {
         let (_repo, place) = started().await;
@@ -1772,7 +1862,7 @@ pub(crate) mod tests {
         let asked = look(
             &place,
             None,
-            (&[], None),
+            (&[], &[], None),
             &words(),
             &Work::default(),
             (&BTreeMap::new(), true),

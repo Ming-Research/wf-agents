@@ -5,7 +5,8 @@
 # of either kind is sent back for each such file the work's branch changes, that the owner has not let merge,
 # and that neither this field nor the question that stands of the file as it is says why (`unexplained` in
 # `../sent_back.toml`), and for each file whose change was turned down and is as it was, where this field gives no new
-# reason and the cell is the one the answer runs (`refused` there).
+# reason and the cell is the one the answer runs (`refused` there). A file the declaration names temporary
+# (`[protected] temporary`) that the work holds is never asked about and no return is sent back for it.
 told = "listed"
 words = '''
 `protected_changes`: for each file the project protects that a round of yours changes, or changes again, say under
