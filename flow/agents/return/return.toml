@@ -28,7 +28,7 @@ first = "You end every round with one return, in the form given to you."
 kinds = '''
 A return is one of two kinds, never both: `outcome`, which ends the round with the cell's work and holds the fields
 described below; or `tools`, which asks the engine for tools, as "What you may ask the engine for" says, and holds
-nothing else but `protected_changes` and `expected_changes`.'''
+only its requests and, for each changed file still without a reason, `protected_changes` or `expected_changes`.'''
 # An item of the list of the fields, and of the tools.
 item = "- {text}"
 # The fields told `listed`, in this order.

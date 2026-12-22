@@ -87,7 +87,7 @@ not_by_identity = "The commit {commit} is by {author}, committed by {committer};
 # The worktree, as a round of a line that may change the work ended, holds `{changes}`, as `git status --porcelain`
 # lists them: files that are changed or that git neither tracks nor ignores, not committed; or a merge begun in it is
 # not committed.
-uncommitted = "The worktree holds what is not committed, untracked files included:\n{changes}\nCommit what belongs to your change, and take back or delete the rest."
+uncommitted = "The worktree holds what is not committed, untracked files included:\n{changes}\nCommit what belongs to your change. Restore or delete what else you made, and move what may be someone else's out of the worktree."
 merging = "A merge is under way in the worktree and is not committed:\n{changes}\nFinish the merge and commit it, or take it back."
 # Of a return read before the design tree had no gate of its own: a question, `{name}`, marked `tree`, whose answer the
 # work's change had not written into the tree.
