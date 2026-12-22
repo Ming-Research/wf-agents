@@ -461,6 +461,7 @@ impl<H: Host> Inner<H> {
         outputs: &[(BlockId, Option<Vec<String>>)],
         words: &flow::agents::Completion,
         teller: &Teller,
+        stop: &Stop,
     ) -> Result<Done, Failed> {
         let [(checked, Some(_)), (proof, None), (finding, None)] = outputs else {
             return Err("the no-change check writes a verdict, proof and finding".into());
@@ -496,7 +497,7 @@ impl<H: Host> Inner<H> {
         if round.kept.merge_may_have_landed() {
             return Err(Failed::refused(words.pending_merge.clone()));
         }
-        let _held = self.repository.lock().await;
+        let _held = working_in(&self.repository, stop).await;
         let project = &self.project;
         git::configuration(project, place).await?;
         if let Some(why) = workspace(project, place, words).await? {
@@ -529,6 +530,7 @@ impl<H: Host> Inner<H> {
         outputs: &[(BlockId, Option<Vec<String>>)],
         words: &flow::agents::Completion,
         teller: &Teller,
+        stop: &Stop,
     ) -> Result<Done, Failed> {
         let [(completed, None), (saved, None)] = outputs else {
             return Err("completion writes its conclusion and final proof".into());
@@ -541,7 +543,7 @@ impl<H: Host> Inner<H> {
         if round.kept.merge_may_have_landed() {
             return Err(Failed::refused(words.pending_merge.clone()));
         }
-        let _held = self.repository.lock().await;
+        let _held = working_in(&self.repository, stop).await;
         let project = &self.project;
         git::configuration(project, place).await?;
         let main = self.host.main().await?;

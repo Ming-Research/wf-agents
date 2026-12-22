@@ -56,7 +56,7 @@ Completion, retry and recovery use the price reports available when the engine f
 - rejected: an agent proposed keeping the request's position when recording the start; the architect rejected it for the owner, because the recorded start gives both paths the same cutoff without adding a field or interpreting older starts that lack it.
 
 ### decision an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history
-An engine act's round waiting for no CI run is stopped, failing, at its cell's line plus one per earlier failure of its run, its wait for its lot left out; the check and a short history have none.
+An engine act's round waiting for no CI run is stopped, failing, at its cell's line plus one per earlier failure of its run, its waits for its lot and the repository left out; the check has none.
 - replaced: Stopping every try of a run at the same line was on main; the owner changed it, because a cell that really gets slower is stopped on every try and a stopped round is no history, so its line never rose and the work waited for the owner.
 - rejected: an agent proposed doubling the limit with each failure in passing; the owner rejected it, because a round really stuck would keep a cancel refused for hours before the work pauses: 511 times the line.
 - rejected: an agent proposed no limit on an engine act's round, only showing on the page how long it has run; the owner rejected it, because a round stuck waiting for the project's repository lock keeps a cancel refused for good, and only the owner reading the page would mend it.

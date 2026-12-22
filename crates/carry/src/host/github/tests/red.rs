@@ -780,9 +780,15 @@ async fn the_checks_of_two_works_that_wait_on_one_head_of_main_at_once_run_what_
         place: &other,
         continues: None,
     };
-    let started = crate::acts::start(&hub.repo.project, &hub.host, &other_branch, &Mutex::new(()))
-        .await
-        .expect("the second work starts");
+    let started = crate::acts::start(
+        &hub.repo.project,
+        &hub.host,
+        &other_branch,
+        &Mutex::new(()),
+        &crate::held::Stop::never(),
+    )
+    .await
+    .expect("the second work starts");
     let head_of_other = commit(&started.place.dir, "welcome.txt", "Hello.\n");
     let jobs = vec![passed("lint"), check("test", red())];
     hub.github()

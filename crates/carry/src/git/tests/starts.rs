@@ -159,7 +159,13 @@ async fn the_start_of_a_new_work() {
     let place = repo.place(WORK);
     let (started, starts) = counted(
         &repo,
-        crate::acts::start(&repo.project, &Fake::new(&main), &branch(&place), &Held::new(())),
+        crate::acts::start(
+            &repo.project,
+            &Fake::new(&main),
+            &branch(&place),
+            &Held::new(()),
+            &crate::held::Stop::never(),
+        ),
     )
     .await;
     started.expect("the work starts");
@@ -172,12 +178,24 @@ async fn the_start_of_a_work_given_again() {
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let place = repo.place(WORK);
     let host = Fake::new(&main);
-    crate::acts::start(&repo.project, &host, &branch(&place), &Held::new(()))
-        .await
-        .expect("the work starts");
+    crate::acts::start(
+        &repo.project,
+        &host,
+        &branch(&place),
+        &Held::new(()),
+        &crate::held::Stop::never(),
+    )
+    .await
+    .expect("the work starts");
     let (started, starts) = counted(
         &repo,
-        crate::acts::start(&repo.project, &host, &branch(&place), &Held::new(())),
+        crate::acts::start(
+            &repo.project,
+            &host,
+            &branch(&place),
+            &Held::new(()),
+            &crate::held::Stop::never(),
+        ),
     )
     .await;
     started.expect("the work starts again");
@@ -198,7 +216,13 @@ async fn the_place_of_a_new_work_that_follows_main() {
     let place = repo.place(WORK);
     let (placed, starts) = counted(
         &repo,
-        crate::acts::make_place(&repo.project, &Fake::new(&main), &place, &Held::new(())),
+        crate::acts::make_place(
+            &repo.project,
+            &Fake::new(&main),
+            &place,
+            &Held::new(()),
+            &crate::held::Stop::never(),
+        ),
     )
     .await;
     placed.expect("the directory is made");
@@ -214,12 +238,24 @@ async fn the_place_of_a_work_that_follows_main_given_again() {
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let place = repo.place(WORK);
     let host = Fake::new(&main);
-    crate::acts::make_place(&repo.project, &host, &place, &Held::new(()))
-        .await
-        .expect("the directory is made");
+    crate::acts::make_place(
+        &repo.project,
+        &host,
+        &place,
+        &Held::new(()),
+        &crate::held::Stop::never(),
+    )
+    .await
+    .expect("the directory is made");
     let (placed, starts) = counted(
         &repo,
-        crate::acts::make_place(&repo.project, &host, &place, &Held::new(())),
+        crate::acts::make_place(
+            &repo.project,
+            &host,
+            &place,
+            &Held::new(()),
+            &crate::held::Stop::never(),
+        ),
     )
     .await;
     placed.expect("the directory is taken");
@@ -237,9 +273,15 @@ async fn the_move_of_a_directory_that_follows_main() {
     let repo = Repo::new("true");
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let place = repo.place(WORK);
-    crate::acts::make_place(&repo.project, &Fake::new(&main), &place, &Held::new(()))
-        .await
-        .expect("the directory is made");
+    crate::acts::make_place(
+        &repo.project,
+        &Fake::new(&main),
+        &place,
+        &Held::new(()),
+        &crate::held::Stop::never(),
+    )
+    .await
+    .expect("the directory is made");
     let (stays, starts) = counted(&repo, crate::follows::moved(&repo.project, &place, &main)).await;
     assert_eq!(stays, Ok(false), "main has not moved");
     made(&starts, &[]);
@@ -353,6 +395,7 @@ async fn the_look_at_whether_a_branch_merges() {
             &place,
             "refs/heads/main",
             &Held::new(()),
+            &crate::held::Stop::never(),
             &words.check,
             (&words.tree, "design/"),
         ),

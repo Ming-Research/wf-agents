@@ -141,9 +141,15 @@ async fn placed(repo: &Repo) -> (Place, String) {
     std::fs::create_dir_all(repo.project.repo.join("design")).expect("the tree's directory is made");
     let main = commit(&repo.project.repo, "design/rules.md", "# Rules\n");
     let place = repo.place(WORK);
-    let placed = crate::acts::make_place(&repo.project, &Fake::new(&main), &place, &Mutex::new(()))
-        .await
-        .expect("the directory is made");
+    let placed = crate::acts::make_place(
+        &repo.project,
+        &Fake::new(&main),
+        &place,
+        &Mutex::new(()),
+        &crate::held::Stop::never(),
+    )
+    .await
+    .expect("the directory is made");
     assert_eq!(placed.at, main);
     (place, main)
 }
