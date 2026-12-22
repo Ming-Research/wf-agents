@@ -487,8 +487,8 @@ pub struct Summary {
     /// time the page counts.
     #[serde(default)]
     pub pinged: Spent,
-    /// What the forks of its rounds' sessions took, each fork counted as a round, none of them under way for any time
-    /// the page counts.
+    /// What the forks it pays for took, those it asked of other works' rounds with those of its own that no other work
+    /// asked, each counted as a round, none of them under way for any time the page counts.
     #[serde(default)]
     pub forked: Spent,
     /// When something last happened to it; none where nothing has.
@@ -3190,6 +3190,59 @@ pub enum ForkInstead {
     AtLimit { account: String },
 }
 
+/// The round a fork preview is asked of: the run's last that ended where none is named.
+#[derive(Debug, Deserialize)]
+pub struct PreviewAsked {
+    #[serde(default)]
+    pub round: Option<usize>,
+}
+
+/// What a fork of a round would find, as the engine's carrier gives it ([`service::ForkPreview`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkPreviewPage {
+    pub run: u64,
+    pub round: usize,
+    /// What the session held as the round ended, in tokens, where it is known.
+    pub held: Option<u64>,
+    pub cache: ForkCacheState,
+    /// The lowest and highest a fork may cost, in millionths of a dollar, where it is known.
+    pub estimate_usd_micros: Option<(u64, u64)>,
+    /// The blocks `into` may name.
+    pub blocks: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ForkCacheState {
+    Alive,
+    Expired { minutes: u64 },
+    Removed { account: String },
+    AtLimit { account: String },
+    Pinned { account: String },
+    Unknown,
+}
+
+impl From<service::ForkPreview> for ForkPreviewPage {
+    fn from(preview: service::ForkPreview) -> Self {
+        Self {
+            run: preview.round.0.0,
+            round: preview.round.1,
+            held: preview.held,
+            cache: match preview.cache {
+                service::PreviewCache::Alive => ForkCacheState::Alive,
+                service::PreviewCache::Expired(minutes) => ForkCacheState::Expired { minutes },
+                service::PreviewCache::Removed(account) => ForkCacheState::Removed { account },
+                service::PreviewCache::AtLimit(account) => ForkCacheState::AtLimit { account },
+                service::PreviewCache::Pinned(account) => ForkCacheState::Pinned { account },
+                service::PreviewCache::Unknown => ForkCacheState::Unknown,
+            },
+            estimate_usd_micros: preview.estimate,
+            blocks: preview.blocks,
+        }
+    }
+}
+
 impl ForkPage {
     pub fn of(forked: service::Forked, later: service::ForkLaterPage) -> ForkPage {
         ForkPage {
@@ -5037,14 +5090,16 @@ pub(crate) fn beside_rounds(
     beside_of(work, work.spent_beside_rounds(), within)
 }
 
-/// What each call of the work beside its rounds after its first `pings` keep-warm pings and its first `forks` forks took,
-/// as [`beside_rounds`] gives each: what a reading that read those reads of what was added since.
+/// What each call of the work beside its rounds after its first `pings` keep-warm pings, its first `forks` forks and its
+/// first `paid` forks paid of other works took, as [`beside_rounds`] gives each: what a reading that read those reads of
+/// what was added since.
 pub(crate) fn beside_after(
     work: &work::Work,
     pings: usize,
     forks: usize,
+    paid: usize,
 ) -> Result<Vec<(u64, work::BesideKind, Spent)>, Broken> {
-    let added = work.spent_beside_after(pings, forks);
+    let added = work.spent_beside_after(pings, forks, paid);
     count_detail_read(added.len());
     beside_of(work, added, &|_| true)
 }
@@ -7647,6 +7702,7 @@ pub(crate) mod tests {
             failed: None,
         });
         work.forked.push(work::Forked {
+            payer: None,
             reading: None,
             at: Seq(at.0 + 1),
             run,
@@ -11398,6 +11454,7 @@ pub(crate) mod tests {
             failed: None,
         });
         work.forked.push(work::Forked {
+            payer: None,
             reading: None,
             at: decide::Seq(11),
             run: decide::RunId(1),

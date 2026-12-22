@@ -40,7 +40,7 @@ pub use gave::{FORK, FORK_RUNS, Gave, RUN_TESTS, TEST_RUNS, VERSION};
 pub use keyed::Keyed;
 pub use lots::{LotCheck, LotChecked, LotOutcome};
 pub use made_again::MadeAgain;
-pub use measured::{BesideKind, ForkBegan, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
+pub use measured::{BesideKind, ForkBegan, ForkPaid, Forked, Measured, Measures, Pinged, SpentBeside, unended_forks};
 pub use observations::Observed;
 pub use queried::{Queried, QueryOutcome};
 pub use remark::Remark;
@@ -131,6 +131,8 @@ pub struct Work {
     pub pinged: List<Pinged>,
     /// Each fork of a round's session asked a question, in order.
     pub forked: List<Forked>,
+    /// Each fork this work asked of another work's round and paid for, in order.
+    pub paid: List<ForkPaid>,
     /// Each fork of a round's session that began, before its program was started, in order ([`unended_forks`]).
     pub fork_began: List<ForkBegan>,
     /// The head of the work each round of a line that changes only the project's tests began on, in order (module
@@ -297,6 +299,7 @@ macro_rules! own_lists {
             $w.said_sessions,
             $w.pinged,
             $w.forked,
+            $w.paid,
             $w.fork_began,
             $w.began_on,
             $w.timed,
@@ -370,6 +373,7 @@ impl Work {
             said_sessions,
             pinged,
             forked,
+            paid,
             fork_began,
             began_on,
             workflow_cancellations,
@@ -414,6 +418,7 @@ impl Work {
             said_sessions: said_sessions.clone(),
             pinged: pinged.clone(),
             forked: forked.clone(),
+            paid: paid.clone(),
             fork_began: fork_began.clone(),
             began_on: began_on.clone(),
             workflow_cancellations: workflow_cancellations.clone(),
@@ -471,6 +476,7 @@ impl Work {
         hold(&mut self.said_sessions, place, |e| e.at);
         hold(&mut self.pinged, place, |e| e.at);
         hold(&mut self.forked, place, |e| e.at);
+        hold(&mut self.paid, place, |e| e.at);
         hold(&mut self.fork_began, place, |e| e.at);
         hold(&mut self.began_on, place, |e| e.at);
         hold(&mut self.timed, place, |e| e.at);
@@ -509,6 +515,7 @@ impl Work {
             && self.said_sessions.held_from() == 0
             && self.pinged.held_from() == 0
             && self.forked.held_from() == 0
+            && self.paid.held_from() == 0
             && self.fork_began.held_from() == 0
             && self.began_on.held_from() == 0
             && self.timed.held_from() == 0
@@ -680,32 +687,37 @@ impl Work {
     }
 
     /// What the work's calls beside its rounds took, in the order of what happened to it: each keep-warm ping and each
-    /// fork. What a work spent in all is its rounds' and these.
+    /// fork it pays for. What a work spent in all is its rounds' and these.
     pub fn spent_beside_rounds(&self) -> Vec<SpentBeside> {
-        self.spent_beside_after(0, 0)
+        self.spent_beside_after(0, 0, 0)
     }
 
-    /// The calls beside the rounds after the first `pings` keep-warm pings and the first `forks` forks, as
+    /// The calls beside the rounds after the first `pings` keep-warm pings, the first `forks` forks of its rounds and
+    /// the first `paid` forks it asked of other works, as
     /// [`Work::spent_beside_rounds`] gives them: what a reading that read those reads of what was added since. A count
     /// past a list's end reads none of it.
-    pub fn spent_beside_after(&self, pings: usize, forks: usize) -> Vec<SpentBeside> {
+    pub fn spent_beside_after(&self, pings: usize, forks: usize, paid: usize) -> Vec<SpentBeside> {
         // A count past a list's end leaves none of it to read, as documented.
         let pinged = self.pinged.after(pings);
         let forked = self.forked.after(forks);
+        let paid = self.paid.after(paid);
         let pings = pinged.iter().map(|p| SpentBeside {
             at: p.at,
             kind: BesideKind::Ping,
             spent: p.spent,
         });
-        let forks = forked.iter().map(|f| SpentBeside {
-            at: f.at,
+        let beside = |at, took| SpentBeside {
+            at,
             kind: BesideKind::Fork,
-            spent: Spent {
-                took: f.took,
-                ..Spent::NOTHING
-            },
-        });
-        let mut all: Vec<SpentBeside> = pings.chain(forks).collect();
+            spent: Spent { took, ..Spent::NOTHING },
+        };
+        // A fork of a round of this work that another work pays for is that work's spend.
+        let forks = forked
+            .iter()
+            .filter(|f| f.payer.is_none())
+            .map(|f| beside(f.at, f.took));
+        let asked = paid.iter().map(|p| beside(p.at, p.took));
+        let mut all: Vec<SpentBeside> = pings.chain(forks).chain(asked).collect();
         all.sort_by_key(|b| b.at);
         all
     }
@@ -1432,6 +1444,7 @@ mod tests {
             failed: None,
         };
         let fork = |at, usd| Forked {
+            payer: None,
             reading: None,
             at: Seq(at),
             run: RunId(1),
@@ -1465,6 +1478,26 @@ mod tests {
             }
         );
         assert_eq!(work.tick(), Seq(9), "a fork's place is one the next entry follows");
+        // A fork another work pays for is left out, and one this work paid for is in; a reading that goes on from
+        // what it read before reads only what was added since.
+        work.forked.push(Forked {
+            payer: Some(2),
+            ..fork(9, 50)
+        });
+        work.paid.push(ForkPaid {
+            at: Seq(10),
+            of: 3,
+            run: RunId(1),
+            round: 1,
+            took: took(60),
+        });
+        let read = |forks, paid| {
+            (work.spent_beside_after(2, forks, paid).iter())
+                .map(|b| (b.at.0, b.spent.took.usd_micros))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read(2, 0), [(10, 60)]);
+        assert_eq!(read(2, 1), []);
     }
 
     // A merge request the engine sent may be on main until it is answered as not landed: unanswered, or answered as
@@ -1536,6 +1569,7 @@ mod tests {
     fn a_fork_that_began_is_unended_until_a_fork_of_its_round_is_kept_after_it() {
         let mut work = Work::default();
         let began = |at, run, round, n| ForkBegan {
+            payer: None,
             reading: None,
             at: Seq(at),
             run: RunId(run),
@@ -1543,6 +1577,7 @@ mod tests {
             n,
         };
         let ended = |at, run, round| Forked {
+            payer: None,
             reading: None,
             at: Seq(at),
             run: RunId(run),

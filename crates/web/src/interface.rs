@@ -39,9 +39,9 @@ use crate::talks::Talks;
 use crate::usage::UsagePage;
 use crate::works::{
     Act, Added, Broken, Changed, ChangesPage, Cut, DiffPage, DoingPage, Done, Engine, EngineAct, ForkAsked,
-    ForkLaterPage, ForkPage, HaltPage, ItemChanges, ItemsChanged, LayerOrdered, NewItem, ProjectsPage, Refusal,
-    RoundPage, RunPage, Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage, VersionsPart, Warned, WorkPage,
-    fork_later_mark, warnings,
+    ForkLaterPage, ForkPage, ForkPreviewPage, HaltPage, ItemChanges, ItemsChanged, LayerOrdered, NewItem, PreviewAsked,
+    ProjectsPage, Refusal, RoundPage, RunPage, Said, StepsPart, SystemPage, ToldPage, VERSIONS, VersionPage,
+    VersionsPart, Warned, WorkPage, fork_later_mark, warnings,
 };
 
 /// The routes of the items and the works, over the engine's loop; an item is added at one of these levels, to one of
@@ -189,7 +189,7 @@ pub fn router_over_live(
             "/api/v1/works/{work}/acts",
             post(act).layer(from_fn(crate::guard::actor)),
         )
-        .route("/api/v1/works/{work}/runs/{run}/forks", post(fork))
+        .route("/api/v1/works/{work}/runs/{run}/forks", post(fork).get(fork_preview))
         .route("/api/v1/fork-later/{mark}", get(fork_later))
         .route("/api/v1/attention", get(attention))
         .route("/api/v1/system", get(system_now))
@@ -1142,6 +1142,33 @@ async fn fork(State(handle): State<Handle>, path: Result<Path<(u64, u64)>, PathR
     {
         Ok(Some(Ok((forked, later)))) => Json(ForkPage::of(forked, later)).into_response(),
         Ok(Some(Err(why))) => fail(StatusCode::UNPROCESSABLE_ENTITY, why),
+        Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no work {number}.")),
+        Err(refusal) => refused(&refusal),
+    }
+}
+
+/// What a fork of a round would find, asked before it is paid for: it starts no program and keeps nothing.
+async fn fork_preview(
+    State(handle): State<Handle>,
+    path: Result<Path<(u64, u64)>, PathRejection>,
+    asked: Result<Query<PreviewAsked>, QueryRejection>,
+) -> Response {
+    let (number, run) = match path {
+        Ok(Path((number, run))) => (WorkNumber(number), RunId(run)),
+        Err(rejection) => return unreadable(&rejection),
+    };
+    let asked = match asked {
+        Ok(Query(asked)) => asked,
+        Err(rejection) => {
+            return fail(
+                StatusCode::BAD_REQUEST,
+                format!("The round asked cannot be read: {rejection}."),
+            );
+        }
+    };
+    match handle.fork_preview(number, run, asked.round).await {
+        Ok(Some(Ok(preview))) => Json(ForkPreviewPage::from(preview)).into_response(),
+        Ok(Some(Err(failed))) => fail(StatusCode::UNPROCESSABLE_ENTITY, failed.why),
         Ok(None) => fail(StatusCode::NOT_FOUND, format!("There is no work {number}.")),
         Err(refusal) => refused(&refusal),
     }

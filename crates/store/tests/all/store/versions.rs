@@ -332,12 +332,18 @@ fn a_fork_that_says_no_count_of_the_tokens_written_to_the_cache_reads_back_as_sa
     };
     for took in [took(None), took(Some(2))] {
         d.on(Event::ForkBegan {
+            payer: None,
             reading: None,
             run,
             round: 1,
             n: 1,
         });
-        d.on(Event::Forked { run, round: 1, took });
+        d.on(Event::Forked {
+            payer: None,
+            run,
+            round: 1,
+            took,
+        });
     }
     store.save(number, &d.work).expect("the work is saved with its forks");
     let loaded = db.open().load(number).expect("the work loads");
@@ -362,18 +368,21 @@ fn the_forks_of_a_work_read_back_as_written_each_with_its_round_and_what_it_took
         ..Took::NOTHING
     };
     d.on(Event::ForkBegan {
+        payer: None,
         reading: None,
         run,
         round: 1,
         n: 1,
     });
     d.on(Event::Forked {
+        payer: None,
         run,
         round: 1,
         took: took(400_000),
     });
     store.save(number, &d.work).expect("the work is saved with a fork");
     d.on(Event::Forked {
+        payer: None,
         run,
         round: 1,
         took: took(250_000),
@@ -466,12 +475,14 @@ fn a_work_changed_at_or_lacking_an_entry_of_its_moves_its_time_or_its_forks_is_r
     history(&mut d);
     let run = d.work.records.rounds[0].run;
     d.on(Event::ForkBegan {
+        payer: None,
         reading: None,
         run,
         round: 1,
         n: 1,
     });
     d.on(Event::Forked {
+        payer: None,
         run,
         round: 1,
         took: Took {

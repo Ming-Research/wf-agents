@@ -22,9 +22,9 @@ use work::timed::{
     ShortOfTime, Source, Status, Step, Test,
 };
 use work::{
-    Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
-    LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried, QueryOutcome,
-    Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
+    Acted, Ask, BeganOn, Filled, ForkBegan, ForkPaid, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck,
+    LotChecked, LotOutcome, MadeAgain, Measured, Measures, Merged, Moment, Observed, OnFlow, Pinged, Pulled, Queried,
+    QueryOutcome, Ran, RanOn, Remark, SaidSession, Session, Spent, Talked, Time, Timed, Took, Work,
 };
 
 use crate::{Divergence, Entry, Fault, WorkNumber, cached, execute};
@@ -1235,7 +1235,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         db,
         query!(
             part,
-            "SELECT at, run, round, n, reading FROM fork_began WHERE work = ?1 ORDER BY at",
+            "SELECT at, run, round, n, reading, payer FROM fork_began WHERE work = ?1 ORDER BY at",
             End::at("fork_began"),
         ),
         &values,
@@ -1246,6 +1246,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                     run: RunId(row.get(1)?),
                     round: row.get(2)?,
                     n: row.get(3)?,
+                    payer: row.get(5)?,
                     reading: None,
                 },
                 row.get::<_, Option<String>>(4)?,
@@ -1303,7 +1304,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             concat!(
                 "SELECT at, run, round, ",
                 took_columns!(),
-                ", reading FROM forked WHERE work = ?1 ORDER BY at"
+                ", reading, payer FROM forked WHERE work = ?1 ORDER BY at"
             ),
             End::at("forked"),
         ),
@@ -1315,6 +1316,7 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
                     run: RunId(row.get(1)?),
                     round: row.get(2)?,
                     took: took_at(row, 3)?,
+                    payer: row.get(10)?,
                     reading: None,
                 },
                 row.get::<_, Option<String>>(9)?,
@@ -1324,6 +1326,29 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
         fork.reading = reading.as_deref().map(|text| parse("forked", text)).transpose()?;
         out.forked.push(fork);
     }
+    out.paid = rows(
+        db,
+        query!(
+            part,
+            concat!(
+                "SELECT at, forked_work, run, round, ",
+                took_columns!(),
+                " FROM fork_paid WHERE work = ?1 ORDER BY at"
+            ),
+            End::at("fork_paid"),
+        ),
+        &values,
+        |row| {
+            Ok(ForkPaid {
+                at: Seq(row.get(0)?),
+                of: row.get(1)?,
+                run: RunId(row.get(2)?),
+                round: row.get(3)?,
+                took: took_at(row, 4)?,
+            })
+        },
+    )?
+    .into();
     out.merges = rows(
         db,
         query!(
@@ -2084,6 +2109,7 @@ pub(crate) fn save(
     let fork_began = after("fork_began", &held.fork_began, &given.fork_began, |f| f.at)?;
     let began_on = after("began_on", &held.began_on, &given.began_on, |b| b.at)?;
     let forked = after("forked", &held.forked, &given.forked, |f| f.at)?;
+    let paid = after("fork_paid", &held.paid, &given.paid, |p| p.at)?;
     let pulls = after("pulls", &held.pulls, &given.pulls, |p| p.at)?;
     let merges = after("merges", &held.merges, &given.merges, |m| m.at)?;
     let lot_checks = after("lot_checks", &held.lot_checks, &given.lot_checks, |c| c.at)?;
@@ -2584,8 +2610,8 @@ pub(crate) fn save(
             .transpose()?;
         execute(
             db,
-            "INSERT INTO fork_began (work, at, run, round, n, reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![w, f.at.0, f.run.0, f.round, f.n, reading],
+            "INSERT INTO fork_began (work, at, run, round, n, reading, payer) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![w, f.at.0, f.run.0, f.round, f.n, reading, f.payer],
         )?;
     }
     for b in began_on {
@@ -2602,13 +2628,28 @@ pub(crate) fn save(
             concat!(
                 "INSERT INTO forked (work, at, run, round, ",
                 took_columns!(),
-                ", reading) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+                ", reading, payer) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
             ),
             params_from_iter(
                 [&w as &dyn ToSql, &f.at.0, &f.run.0, &f.round]
                     .into_iter()
                     .chain(took_params(&f.took))
-                    .chain([&reading as &dyn ToSql]),
+                    .chain([&reading as &dyn ToSql, &f.payer]),
+            ),
+        )?;
+    }
+    for p in paid {
+        execute(
+            db,
+            concat!(
+                "INSERT INTO fork_paid (work, at, forked_work, run, round, ",
+                took_columns!(),
+                ") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+            ),
+            params_from_iter(
+                [&w as &dyn ToSql, &p.at.0, &p.of, &p.run.0, &p.round]
+                    .into_iter()
+                    .chain(took_params(&p.took)),
             ),
         )?;
     }

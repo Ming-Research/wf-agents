@@ -1166,6 +1166,8 @@ CREATE TABLE fork_began (
     round INTEGER NOT NULL,
     n INTEGER NOT NULL,
     reading TEXT, -- Hidden from agents. The isolated call and source before its program starts.
+    -- The work that asked for the fork and pays for it; NULL where this work pays.
+    payer INTEGER REFERENCES works (number),
     PRIMARY KEY (work, at)
 );
 
@@ -1185,6 +1187,27 @@ CREATE TABLE forked (
     -- The isolated reading trial, as JSON: source, caller, approved paths, ranges and delivery status by start.
     -- Ordinary forks name none. This summary contains no file text or raw answers.
     reading TEXT,
+    -- The work that asked for the fork and pays for it, as its `fork_paid` row says; NULL where this work pays. A row
+    -- with a payer is no part of what this work spent.
+    payer INTEGER REFERENCES works (number),
+    PRIMARY KEY (work, at)
+);
+
+-- A fork a work asked of a round of another work, which it pays for: the work and the run and the round whose session
+-- was forked, and what it took, told as in `spent`. What a work spent is its rounds, its keep-warm pings, its `forked`
+-- rows with no payer and its rows here.
+CREATE TABLE fork_paid (
+    work INTEGER NOT NULL REFERENCES works (number),
+    at INTEGER NOT NULL,
+    forked_work INTEGER NOT NULL REFERENCES works (number),
+    run INTEGER NOT NULL,
+    round INTEGER NOT NULL,
+    usd_micros INTEGER NOT NULL,
+    unpriced INTEGER NOT NULL DEFAULT 0,
+    uncached_tokens INTEGER NOT NULL,
+    cache_written_tokens INTEGER,
+    cached_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
     PRIMARY KEY (work, at)
 );
 

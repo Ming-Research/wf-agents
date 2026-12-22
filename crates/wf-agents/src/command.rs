@@ -737,12 +737,16 @@ pub(super) enum Command {
         #[arg(long)]
         round: Option<usize>,
         /// The file that holds the question.
-        #[arg(long)]
-        question: PathBuf,
+        #[arg(long, required_unless_present = "preview")]
+        question: Option<PathBuf>,
         /// The block of the session's return that holds a text, in which the fork writes its answer, and says why
         /// where it has nothing to point out.
-        #[arg(long)]
-        into: String,
+        #[arg(long, required_unless_present = "preview")]
+        into: Option<String>,
+        /// Asks no fork: says whether the round can be forked, what its session held, whether the cache still holds it,
+        /// what a fork may cost and the blocks `--into` may name.
+        #[arg(long, conflicts_with_all = ["question", "into"])]
+        preview: bool,
         #[command(flatten)]
         at: At,
     },

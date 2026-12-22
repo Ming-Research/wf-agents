@@ -105,6 +105,11 @@ impl program::Program for Claude {
         true
     }
 
+    // Its first message and its question, each a message of the stream it is given.
+    fn fork_messages(&self) -> usize {
+        2
+    }
+
     fn round(&self, round: &RoundStart) -> Start {
         Start {
             args: start::arguments(round),
@@ -123,8 +128,7 @@ impl program::Program for Claude {
             args: start::forked(start::arguments(&resumed), begins),
             stdin: start::fork_stdin(first, question),
             files: Vec::new(),
-            // Its first message and its question, each a message of the stream it is given.
-            messages: 2,
+            messages: self.fork_messages(),
         }
     }
 

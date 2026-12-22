@@ -102,6 +102,10 @@ impl program::Program for StandIn {
         false
     }
 
+    fn fork_messages(&self) -> usize {
+        1
+    }
+
     fn round(&self, round: &RoundStart) -> Start {
         Start {
             args: arguments(round),
@@ -1125,8 +1129,9 @@ async fn a_lines_next_round_its_fork_and_its_ping_go_on_in_the_session_the_progr
         refused.why,
         format!(
             "The engine recorded a later attempt for the same session after run {} round 1. \
-             The agents' program {NAME} can fork only at the session's end.",
+             The agents' program {NAME} can fork only at the session's end, which is round 1 of run {}.",
             plan_run.0,
+            real.run_of(work, "build").0,
         )
     );
     assert!(starts_with(&real, "--fork").is_empty(), "a refused fork runs nothing");

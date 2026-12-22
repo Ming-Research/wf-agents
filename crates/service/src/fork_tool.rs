@@ -11,9 +11,10 @@ use decide::run::Failure;
 use store::WorkNumber;
 
 use crate::{
-    ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkPreparation, ForkProblem, Forked,
-    RehearsalRefusal,
+    ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkPreparation, ForkPreview, ForkProblem,
+    Forked, PreviewCache, RehearsalRefusal,
 };
+use driver::history::LastRefusal;
 
 /// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that
 /// ended where no round is named), the block of the session's return the answer is written in, and the question.
@@ -23,10 +24,16 @@ pub struct Request {
     pub run: u64,
     #[serde(default)]
     pub round: Option<usize>,
-    pub into: String,
-    pub question: String,
+    /// The block of the answer, which a fork needs and a preview does not.
+    #[serde(default)]
+    pub into: Option<String>,
+    #[serde(default)]
+    pub question: Option<String>,
     #[serde(default)]
     pub read_tree: bool,
+    /// Asks what a fork of the round would find, without asking it.
+    #[serde(default)]
+    pub preview: bool,
     /// The keys the request holds that the tool's shape has none of.
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
@@ -114,6 +121,46 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         }
     };
     with_reading(tool, forked.diagnostic.reading.as_ref(), result)
+}
+
+/// The result of a call that asked what a fork of a round would find.
+pub fn previewed(tool: &Tool, preview: &ForkPreview) -> String {
+    let held = match preview.held {
+        Some(held) => said(tool, "preview_held", &[("held", &held.to_string())]),
+        None => said(tool, "preview_held_unknown", &[]),
+    };
+    let cache = match &preview.cache {
+        PreviewCache::Alive => said(tool, "preview_cache_alive", &[]),
+        PreviewCache::Expired(minutes) => said(tool, "preview_cache_expired", &[("minutes", &minutes.to_string())]),
+        PreviewCache::Removed(account) => said(tool, "preview_cache_removed", &[("account", account)]),
+        PreviewCache::AtLimit(account) => said(tool, "preview_cache_limit", &[("account", account)]),
+        PreviewCache::Pinned(account) => said(tool, "preview_cache_pinned", &[("account", account)]),
+        PreviewCache::Unknown => said(tool, "preview_cache_unknown", &[]),
+    };
+    let dollars = |micros: u64| format!("{:.4}", micros as f64 / 1e6);
+    let cost = match preview.estimate {
+        Some((low, high)) if low == high => said(tool, "preview_cost", &[("cost", &dollars(high))]),
+        Some((low, high)) => said(
+            tool,
+            "preview_cost_range",
+            &[("low", &dollars(low)), ("high", &dollars(high))],
+        ),
+        None => said(tool, "preview_cost_unknown", &[]),
+    };
+    let blocks: Vec<String> = preview.blocks.iter().map(|block| format!("`{block}`")).collect();
+    let (run, round) = preview.round;
+    said(
+        tool,
+        "preview",
+        &[
+            ("run", &run.0.to_string()),
+            ("round", &round.to_string()),
+            ("held", &held),
+            ("cache", &cache),
+            ("cost", &cost),
+            ("blocks", &blocks.join(", ")),
+        ],
+    )
 }
 
 fn cache_words(tool: &Tool, facts: work::fork_tree::Cache) -> (String, String) {
@@ -375,7 +422,19 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
         ForkPreparation::Unknown => "unknown_cause",
         ForkPreparation::EmptyQuestion => "empty_question",
         ForkPreparation::MissingDestination => "missing_destination",
-        ForkPreparation::InvalidDestination => "invalid_destination",
+        ForkPreparation::InvalidDestination { blocks } => {
+            let blocks: Vec<String> = blocks.iter().map(|block| format!("`{block}`")).collect();
+            return said(
+                tool,
+                "invalid_destination",
+                &[("into", into), ("blocks", &blocks.join(", "))],
+            );
+        }
+        ForkPreparation::Flagged => "round_flagged",
+        ForkPreparation::SessionLost => "session_lost",
+        ForkPreparation::PinnedAccountRemoved => "pinned_account_removed",
+        ForkPreparation::OtherProgramSession => "other_program_session",
+        ForkPreparation::NoMessage => "no_message",
         ForkPreparation::RoundUnavailable => "round_unavailable",
         ForkPreparation::RoundUnderWay => "round_under_way",
         ForkPreparation::SessionUnavailable => "session_unavailable",
@@ -396,7 +455,18 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
             RehearsalRefusal::History => "rehearsal_history",
         },
         ForkPreparation::SessionIdUnavailable => "session_id_unavailable",
-        ForkPreparation::EarlierRoundUnsupported { program, run, round } => {
+        ForkPreparation::EarlierRoundUnsupported {
+            program,
+            run,
+            round,
+            last,
+            last_refused,
+        } => {
+            let state = match last_refused {
+                Some(LastRefusal::UnderWay) => said(tool, "last_round_under_way", &[]),
+                Some(LastRefusal::Flagged) => said(tool, "last_round_flagged", &[]),
+                None => String::new(),
+            };
             return said(
                 tool,
                 "earlier_round_unsupported",
@@ -404,6 +474,9 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
                     ("program", program),
                     ("run", &run.0.to_string()),
                     ("round", &round.to_string()),
+                    ("last_run", &last.0.0.to_string()),
+                    ("last_round", &last.1.to_string()),
+                    ("state", &state),
                 ],
             );
         }
@@ -524,8 +597,10 @@ mod tests {
         let tool = tool();
         for (problem, reason) in [
             (
-                ForkPreparation::InvalidDestination,
-                "The session's return form does not allow `found` as a text block.",
+                ForkPreparation::InvalidDestination {
+                    blocks: vec!["notes".to_string(), "why".to_string()],
+                },
+                "The session's return form does not allow `found` as a text block. It allows `notes`, `why`.",
             ),
             (
                 ForkPreparation::SessionUnavailable,
@@ -536,9 +611,11 @@ mod tests {
                     program: "codex".to_string(),
                     run: decide::RunId(7),
                     round: 1,
+                    last: (decide::RunId(7), 2),
+                    last_refused: None,
                 },
                 "The engine recorded a later attempt for the same session after run 7 round 1. \
-                 The agents' program codex can fork only at the session's end.",
+                 The agents' program codex can fork only at the session's end, which is round 2 of run 7.",
             ),
             (
                 ForkPreparation::WorktreeUnavailable,
@@ -547,6 +624,23 @@ mod tests {
             (ForkPreparation::Unknown, "The specific cause is unknown."),
             (ForkPreparation::EngineStopping, "The engine is stopping."),
             (ForkPreparation::EngineEnded, "The engine has ended."),
+            (
+                ForkPreparation::Flagged,
+                "The service's safety check flagged the round, and a fork of it would send the refused message again. \
+                 Ask an earlier round.",
+            ),
+            (
+                ForkPreparation::EarlierRoundUnsupported {
+                    program: "codex".to_string(),
+                    run: decide::RunId(7),
+                    round: 1,
+                    last: (decide::RunId(8), 1),
+                    last_refused: Some(driver::history::LastRefusal::Flagged),
+                },
+                "The engine recorded a later attempt for the same session after run 7 round 1. \
+                 The agents' program codex can fork only at the session's end, which is round 1 of run 8. The service's \
+                 safety check flagged that round, so no round of the session can be forked now.",
+            ),
             (
                 ForkPreparation::RehearsalRefused(RehearsalRefusal::Session),
                 "The engine's rehearsal could not read or cut the recorded session.",
@@ -588,6 +682,23 @@ mod tests {
             let reply = result(&tool, "found", &Ok(Err(failed)));
             assert_eq!(reply, format!("The fork's program did not start. {reason}"));
         }
+    }
+
+    #[test]
+    fn a_preview_says_each_fact_it_does_not_know() {
+        let preview = ForkPreview {
+            round: (decide::RunId(7), 1),
+            held: None,
+            cache: PreviewCache::Unknown,
+            estimate: None,
+            blocks: vec!["found".to_string()],
+        };
+        assert_eq!(
+            previewed(&tool(), &preview),
+            "Round 1 of run 7 can be forked. What its session held is not known. Whether the cache still holds it is not \
+             known. What a fork may cost is not known. `into` may name `found`. A fork does not hold the results of what \
+             the round asked the engine for."
+        );
     }
 
     #[test]

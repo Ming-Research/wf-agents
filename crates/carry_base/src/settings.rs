@@ -1538,6 +1538,9 @@ mod tests {
         fn forks_at_earlier_round(&self) -> bool {
             claude::Claude.forks_at_earlier_round()
         }
+        fn fork_messages(&self) -> usize {
+            claude::Claude.fork_messages()
+        }
         fn round(&self, round: &program::RoundStart) -> program::Start {
             claude::Claude.round(round)
         }

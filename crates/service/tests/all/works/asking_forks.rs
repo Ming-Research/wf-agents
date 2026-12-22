@@ -101,9 +101,11 @@ fn wrote(text: &str) -> Forked {
 
 // Reads: a cell that asks a fork of a work that has ended is given what the fork wrote in the block it named, what it
 // cost and how much of the session it read from the cache, in the file's words; the fork is the one the command line
-// asks, of the run's last round that ended, and the forked work keeps nothing but the fork and what it took. Fails
-// where the call is answered with something else, where the fork is asked another question or of another round, or
-// where the fork changes any other record of the work it was asked of.
+// asks, of the run's last round that ended, and the forked work keeps nothing but the fork and what it took. A fork one
+// work asks of another's round is paid by the work that asks, and the first work's own call asked a fork of itself, which
+// it pays. Fails where the call is answered with something else, where the fork is asked another question or of another
+// round, where the fork changes any other record of the work it was asked of, or where the fork is counted on the forked
+// work, on both or on neither.
 #[tokio::test(start_paused = true)]
 async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_in_the_block_it_named() {
     let mut trial = Trial::asking_forks(REQUEST);
@@ -166,6 +168,15 @@ async fn a_cell_asks_a_fork_of_a_work_that_has_ended_and_is_given_what_it_wrote_
         "what each fork took is kept with the work it was asked of"
     );
     assert_eq!(kept.forked[1].took.usd_micros, 81_000);
+    let spent = |work: WorkNumber| {
+        let forks = trial.work(work).spent_beside_rounds();
+        forks
+            .iter()
+            .map(|beside| beside.spent.took.usd_micros)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(spent(first), [81_000], "its own fork alone");
+    assert_eq!(spent(second), [81_000], "the fork it asked of the first work");
     assert_eq!(
         unchanged(kept),
         before,
@@ -199,6 +210,62 @@ async fn a_cell_that_asks_a_fork_of_a_work_that_has_not_ended_is_asked_and_given
     assert!(!decide::paused(&kept.records), "nothing paused the work");
 }
 
+// A call that asks what a fork would find is answered in the file's words and asks no fork: nothing is kept with the
+// work looked at. Fails where a fork is asked or recorded, or where the answer does not say what was found.
+#[tokio::test(start_paused = true)]
+async fn a_cell_that_asks_for_a_preview_is_told_what_a_fork_would_find_and_no_fork_is_asked() {
+    let mut trial = Trial::asking_forks(r#"{"work": 3, "run": 1, "round": 1, "preview": true}"#);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.drive(work).await;
+    let kept = trial.work(work);
+    let (_, result) = fork_call(&kept);
+    let result = result.expect("the call has its result");
+    assert_eq!(
+        result,
+        "Round 1 of run 1 can be forked. Its session held 12000 tokens. The cache let it go 5 minutes ago. A fork may \
+         cost $0.1000, plus its answer. `into` may name `found`. A fork does not hold the results of what the round asked the engine for."
+    );
+    assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
+    assert!(kept.fork_began.is_empty() && kept.forked.is_empty() && kept.paid.is_empty());
+}
+
+// Two works' forks of one round cut off with the engine are each recorded as it starts again, with their own payer.
+// Fails where a recovered fork is charged to the work forked though another asked it, or to the wrong asker.
+#[tokio::test(start_paused = true)]
+async fn forks_cut_off_with_the_engine_are_paid_by_the_works_that_asked_them() {
+    let mut trial = Trial::asking_forks(REQUEST);
+    let (_, first) = trial.add("The round to fork", &[]);
+    trial.let_on(first);
+    trial.first_round_back(first).await;
+    let (_, second) = trial.add("One asker", &[]);
+    let (_, third) = trial.add("Another asker", &[]);
+    for (n, payer) in [(2, second), (3, third)] {
+        trial.take(service::Message::Happened {
+            work: first,
+            event: engine::Event::ForkBegan {
+                run: decide::RunId(1),
+                round: 1,
+                n,
+                reading: None,
+                payer: Some(payer.0),
+            },
+        });
+    }
+    trial.restart();
+    trial.service.recover_forks().await.expect("the forks are recorded");
+    let kept = trial.work(first);
+    assert_eq!(
+        kept.forked.iter().map(|fork| fork.payer).collect::<Vec<_>>(),
+        [Some(second.0), Some(third.0)]
+    );
+    for asker in [second, third] {
+        let paid = trial.work(asker).paid;
+        assert_eq!(paid.len(), 1, "{asker}");
+        assert_eq!(paid[0].of, first.0);
+    }
+}
+
 // Reads: a request the tool cannot ask, which is not of its shape, names a work there is none of, or a run of the work
 // that had no round that ran, is answered in the file's words and asks no fork. Fails where any is asked, or answered
 // with no sentence.
@@ -211,7 +278,7 @@ async fn a_request_the_tool_cannot_ask_is_answered_in_the_files_words_and_asks_n
         ),
         (
             r#"{"work": 3, "run": 1, "question": "Which?"}"#,
-            "No fork was asked: the request is not",
+            "The fork's program did not start. The request did not name a block for the answer.",
         ),
         // A key the tool takes none of is no reason to ask another fork than the one named: `rond` for `round` would ask
         // the run's last round.
@@ -526,6 +593,7 @@ async fn saved_isolated_fork(same_project: bool) -> (Trial, work::fork_tree::Rea
     trial.take(service::Message::Happened {
         work: target,
         event: engine::Event::ForkBegan {
+            payer: None,
             reading: Some(Box::new(beginning)),
             run,
             round: 1,
@@ -539,6 +607,7 @@ fn keep_isolated_answer(trial: &mut Trial, reading: work::fork_tree::Reading) {
     trial.take(service::Message::Happened {
         work: WorkNumber(reading.target),
         event: engine::Event::ForkRead {
+            payer: None,
             run: reading.run,
             round: reading.round,
             took: took(),
@@ -717,6 +786,7 @@ async fn a_later_isolated_end_does_not_close_an_earlier_unrecorded_end() {
     trial.take(service::Message::Happened {
         work: target,
         event: engine::Event::ForkBegan {
+            payer: None,
             run: later.run,
             round: later.round,
             n: later.fork,

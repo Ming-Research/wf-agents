@@ -21,8 +21,8 @@ use crate::remark::{self, NoRemark};
 use crate::spoken;
 use work::timed::Asked;
 use work::{
-    Ask, Back, BeganOn, Fill, Filled, ForkBegan, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured, Merged,
-    Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Time, Timed, Work,
+    Ask, Back, BeganOn, Fill, Filled, ForkBegan, ForkPaid, Forked, Given, Halt, Left, LeftBehind, LotChecked, Measured,
+    Merged, Moment, Pinged, Pulled, Ran, SaidSession, Session, ShortOfTime, Taken, Time, Timed, Work,
 };
 
 /// Takes one thing that happened to the work, at the time the driver's clock gives, and gives what is to be done for
@@ -458,6 +458,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
         | Event::ForkBegan { .. }
         | Event::Forked { .. }
         | Event::ForkRead { .. }
+        | Event::ForkPaid { .. }
         | Event::Pulled { .. }
         | Event::Merged { .. }
         | Event::LotChecked { .. }
@@ -1243,7 +1244,13 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.began_on.push(BeganOn { at, run, round, head });
         }
-        Event::ForkBegan { run, round, n, reading } => {
+        Event::ForkBegan {
+            run,
+            round,
+            n,
+            payer,
+            reading,
+        } => {
             // A round that began, as a fork's cost is kept: a fork is asked of a round that ran, of a work that has
             // ended too.
             if round == 0 || round > began(work, run) {
@@ -1255,10 +1262,23 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 run,
                 round,
                 n,
+                payer,
                 reading,
             });
         }
-        Event::Forked { run, round, took } | Event::ForkRead { run, round, took, .. } => {
+        Event::Forked {
+            run,
+            round,
+            took,
+            payer,
+        }
+        | Event::ForkRead {
+            run,
+            round,
+            took,
+            payer,
+            ..
+        } => {
             // A round that began, at the place its run's entry says; a work that has ended has its fork's cost too.
             if round == 0 || round > began(work, run) {
                 return Err(Refused::NoSuchRound { run, round });
@@ -1273,7 +1293,19 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
                 run,
                 round,
                 took,
+                payer,
                 reading,
+            });
+        }
+        // No round of this work is checked: the fork is of a round of the work `of`, which checked it.
+        Event::ForkPaid { of, run, round, took } => {
+            let at = work.tick();
+            work.paid.push(ForkPaid {
+                at,
+                of,
+                run,
+                round,
+                took,
             });
         }
         Event::Pulled { number, url } => {

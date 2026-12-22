@@ -68,11 +68,11 @@ pub fn spent(work: &Work) -> Cost {
     spent_by(work, Seq(u64::MAX))
 }
 
-/// What the work had spent by this place: every round of it that had begun by then, with every keep-warm ping and fork of
-/// it that had ended, which count in its spend as its rounds do. The rounds are counted from where each began, not from
-/// where it ended: the engine records the pause of a work before the return of the round whose end pauses it (crate
-/// `service`), so the round that took the work over what it might spend ends after that pause, and counted from its end
-/// it would be left out of what the pause was for.
+/// What the work had spent by this place: every round of it that had begun by then, with every keep-warm ping of it and
+/// every fork it pays for that had ended, which count in its spend as its rounds do. The rounds are counted from where
+/// each began, not from where it ended: the engine records the pause of a work before the return of the round whose end
+/// pauses it (crate `service`), so the round that took the work over what it might spend ends after that pause, and
+/// counted from its end it would be left out of what the pause was for.
 fn spent_by(work: &Work, at: Seq) -> Cost {
     let r = &work.records;
     let mut counted: Vec<RunId> = Vec::new();
@@ -307,6 +307,7 @@ mod tests {
             &[(21, Pauser::Engine, true), (22, Pauser::Person, false)],
         );
         let fork = |at, usd_micros| Forked {
+            payer: None,
             reading: None,
             at: Seq(at),
             run: RunId(1),
@@ -318,10 +319,24 @@ mod tests {
         };
         work.forked.push(fork(20, 200_000));
         assert_eq!(BUDGET.bar(&work), 1_600_000);
+        // A fork of this work that another work pays for is no part of it, and one this work paid for is.
+        work.forked.push(Forked {
+            payer: Some(2),
+            ..fork(20, 500_000)
+        });
+        assert_eq!(BUDGET.bar(&work), 1_600_000);
+        work.paid.push(work::ForkPaid {
+            at: Seq(20),
+            of: 2,
+            run: RunId(1),
+            round: 1,
+            took: fork(20, 200_000).took,
+        });
+        assert_eq!(BUDGET.bar(&work), 1_800_000);
         work.forked.push(fork(30, 700_000));
         assert_eq!(
             BUDGET.bar(&work),
-            1_600_000,
+            1_800_000,
             "a fork after the letting-on is not in what had been spent"
         );
     }
@@ -361,6 +376,7 @@ mod tests {
             failed: None,
         });
         work.forked.push(Forked {
+            payer: None,
             reading: None,
             at: Seq(40),
             run: RunId(1),

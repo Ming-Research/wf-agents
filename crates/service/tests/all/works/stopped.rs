@@ -1183,6 +1183,7 @@ async fn a_loop_whose_recovery_of_the_forks_the_engine_ended_on_fails_on_the_sto
     };
     let (reply, mut answer) = oneshot::channel();
     let begins = Message::ForkBegins {
+        payer: None,
         reading: None,
         work,
         run,
@@ -1225,6 +1226,7 @@ async fn a_refused_recovery_save_stops_before_recording_the_next_fork() {
         let (reply, mut answer) = oneshot::channel();
         service
             .take(Message::ForkBegins {
+                payer: None,
                 reading: None,
                 work,
                 run,
@@ -1553,6 +1555,7 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
     let begins = |service: &mut Service, n: usize| {
         let (reply, mut answer) = oneshot::channel();
         let message = Message::ForkBegins {
+            payer: None,
             reading: None,
             work,
             run,
@@ -1575,6 +1578,7 @@ async fn a_beginning_the_store_did_not_keep_is_not_given_again_and_the_next_fork
     // The fork asked next, at the same number, begins and is ended by its own entry, and none is left unended.
     assert!(begins(&mut service, 1).is_ok());
     let ends = Event::Forked {
+        payer: None,
         run,
         round: 1,
         took: Took::NOTHING,
@@ -1617,6 +1621,7 @@ async fn begin_isolated_fork(
     let (reply, mut began) = oneshot::channel();
     service
         .take(Message::ForkBegins {
+            payer: None,
             work,
             run,
             round: 1,
@@ -1635,6 +1640,7 @@ fn end_isolated_fork(reading: &work::fork_tree::Reading, took: Took) -> (Message
         Message::HappenedAndKept {
             work: WorkNumber(reading.target),
             event: Event::ForkRead {
+                payer: None,
                 run: reading.run,
                 round: reading.round,
                 took,

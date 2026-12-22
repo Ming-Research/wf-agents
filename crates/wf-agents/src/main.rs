@@ -577,22 +577,28 @@ fn main() -> ExitCode {
             round,
             question,
             into,
+            preview,
             at,
-        } => match std::fs::read_to_string(&question) {
-            Ok(question) => talk::ask(
-                at.port,
-                Asked::Fork {
-                    work,
-                    run,
-                    round,
-                    question,
-                    into,
-                },
-            ),
-            Err(e) => {
-                eprintln!("{}: {e}", question.display());
-                ExitCode::FAILURE
-            }
+        } => match (preview, question, into) {
+            (true, ..) => talk::ask(at.port, Asked::ForkPreview { work, run, round }),
+            (false, Some(question), Some(into)) => match std::fs::read_to_string(&question) {
+                Ok(question) => talk::ask(
+                    at.port,
+                    Asked::Fork {
+                        work,
+                        run,
+                        round,
+                        question,
+                        into,
+                    },
+                ),
+                Err(e) => {
+                    eprintln!("{}: {e}", question.display());
+                    ExitCode::FAILURE
+                }
+            },
+            // The command line is refused without both unless it asks for a preview.
+            (false, ..) => ExitCode::FAILURE,
         },
         Command::ForkLater { mark, at } => talk::ask(at.port, Asked::ForkLater { mark }),
         Command::Answer {

@@ -76,6 +76,7 @@ async fn the_record_of_a_fork_a_work_refuses_pauses_that_work_only() {
     t.let_on(a);
     t.let_on(b);
     let forked = Event::Forked {
+        payer: None,
         run: RunId(1),
         round: 9,
         took: Took::NOTHING,

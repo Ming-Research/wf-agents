@@ -110,7 +110,18 @@ pub struct ForkOrigin {
     pub lost: bool,
     pub cache_end: Option<work::Time>,
     pub cache_next: Option<work::Time>,
+    /// When the latest fork of the session ended, which read its prompt anew.
+    pub forked_at: Option<work::Time>,
     pub held: Option<u64>,
+    /// Why the session's last round cannot be forked either, where it cannot.
+    pub last_refused: Option<LastRefusal>,
+}
+
+/// Why a round of a session cannot be forked now, whichever round is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastRefusal {
+    UnderWay,
+    Flagged,
 }
 
 /// A recorded attempt of the requested round and the design tree its session held at that point.
@@ -132,6 +143,8 @@ pub(super) struct Forks {
     /// Each session's filled versions by block and position, for a fork of a round that held an earlier fill.
     filled: BTreeMap<(String, u32, BlockId), BTreeMap<Seq, Seq>>,
     trials: BTreeMap<(u64, HaltId), usize>,
+    /// The place of the latest end of a fork of each session.
+    ended: BTreeMap<(String, u32), Seq>,
 }
 
 pub(super) enum PriceChange<'w> {
@@ -184,6 +197,10 @@ impl Tally {
     pub(super) fn fork_reading(&mut self, fork: &work::Forked, index: usize) {
         if let Some(reading) = &fork.reading {
             self.forks.trials.insert((reading.caller, reading.call), index);
+        }
+        if let Some((session, _)) = self.fork_session((fork.run, fork.round)) {
+            let latest = self.forks.ended.entry(session).or_insert(fork.at);
+            *latest = (*latest).max(fork.at);
         }
     }
 
@@ -539,6 +556,7 @@ impl Tally {
             ((run, round), None, None)
         };
         let cache_time = |at| work.time_of_with_probes(at, || count_read(1));
+        let forked = self.forks.ended.get(&key).copied();
         Some((
             ForkOrigin {
                 line: key.0,
@@ -549,7 +567,9 @@ impl Tally {
                 lost,
                 cache_end: cache_end.and_then(cache_time),
                 cache_next: cache_next.and_then(cache_time),
+                forked_at: forked.and_then(cache_time),
                 held: work.spent.get(&held_round).and_then(|s| s.context_tokens),
+                last_refused: None,
             },
             later,
         ))

@@ -68,6 +68,12 @@ pub enum Asked {
         question: String,
         into: String,
     },
+    /// What a fork of the session of a round of a run would find.
+    ForkPreview {
+        work: u64,
+        run: u64,
+        round: Option<usize>,
+    },
     ForkLater {
         mark: String,
     },
@@ -266,6 +272,7 @@ pub fn ask(port: u16, asked: Asked) -> ExitCode {
                 question,
                 into,
             } => forks::ask_fork(address, work, run, round, (question, into)).await,
+            Asked::ForkPreview { work, run, round } => forks::ask_preview(address, work, run, round).await,
             Asked::ForkLater { mark } => forks::ask_later(address, &mark).await,
             Asked::Act(work, act) => works::ask_act(address, work, act).await,
             Asked::Clear { work, upto } => works::ask_clear(address, work, upto).await,

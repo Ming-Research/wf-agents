@@ -166,6 +166,22 @@ pub trait Rounds: Send + Sync {
         })
     }
 
+    /// What a fork of the round would find, asked before it is paid for: what the round's session holds, whether the
+    /// cache still has it, what the fork may cost and where it may write its answer, or why the fork would be refused.
+    /// Starts no program and writes nothing. `reports` are the program's price reports, as a fork is priced by. Rounds
+    /// carried out in no session have none to look at, as by default.
+    fn preview(
+        &self,
+        _fork: Fork,
+        _reports: driver::prices::ForkPrices,
+    ) -> Pin<Box<dyn Future<Output = Result<ForkPreview, ForkFailed>> + Send + '_>> {
+        Box::pin(async {
+            Err(ForkFailed::from(
+                "these rounds are carried out in no session, which a fork could be asked of",
+            ))
+        })
+    }
+
     /// What a fork took that began and was not recorded as ended ([`ForkLeft`]): its program was stopped with the
     /// process of the engine that ended, and what it took is what its stream says, as far as the carrier kept it; not
     /// known where that cannot be read. It is called off the loop, as [`Rounds::fork`] is, once as the engine starts for
@@ -242,6 +258,35 @@ pub struct Fork {
     pub cut: watch::Receiver<bool>,
 }
 
+/// What a fork of a round would find now ([`Rounds::preview`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForkPreview {
+    pub round: (RunId, usize),
+    /// What the session held as the round ended, in tokens, where it is known.
+    pub held: Option<u64>,
+    pub cache: PreviewCache,
+    /// The lowest and highest the fork may cost, in millionths of a dollar, where the prices and what the session holds
+    /// are known.
+    pub estimate: Option<(u64, u64)>,
+    /// The blocks of the session's return that hold a text, which `into` may name.
+    pub blocks: Vec<String>,
+}
+
+/// Whether the cache still holds what a fork of a session would begin with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreviewCache {
+    Alive,
+    /// Let go, so many minutes ago.
+    Expired(u64),
+    /// Kept for the session's account, by its name, which was removed: a fork runs under another.
+    Removed(String),
+    /// Kept for the session's account, by its name, which is at its usage limit: a fork runs under another.
+    AtLimit(String),
+    /// Kept for the session's account, by its name, which the item is no longer pinned to: a fork runs under the pin.
+    Pinned(String),
+    Unknown,
+}
+
 /// The authority and historical candidates for a trial requested through the fork tool.
 #[derive(Clone, Debug)]
 pub struct ForkTreeTrial {
@@ -293,6 +338,8 @@ pub struct ForkTeller {
     /// The loop's channel; none where no loop records what a fork says, as where a carrier is tested alone.
     to: Option<mpsc::UnboundedSender<Message>>,
     fixture_prices: driver::prices::ForkPrices,
+    /// The work that asked for the fork and pays for it, where that is another than the work forked.
+    payer: Option<u64>,
     /// Whether the loop recorded that the fork began, which every copy of this says: a fork it recorded is ended by
     /// an entry of what it took, whatever it took ([`ForkTeller::recorded`]).
     recorded: Arc<AtomicBool>,
@@ -306,9 +353,20 @@ impl ForkTeller {
             work,
             to: Some(to),
             fixture_prices: driver::prices::ForkPrices::default(),
+            payer: None,
             recorded: Arc::default(),
             reading: Arc::default(),
         }
+    }
+
+    /// The way of a fork this work asked for: where it is another than the work forked, it pays for the fork.
+    pub fn asked_by(mut self, asking: WorkNumber) -> Self {
+        self.payer = (asking != self.work).then_some(asking.0);
+        self
+    }
+
+    pub(crate) fn payer(&self) -> Option<u64> {
+        self.payer
     }
 
     /// The way that says it to none, which agrees to every fork at once: for whoever tests a carrier with no loop to
@@ -318,6 +376,7 @@ impl ForkTeller {
             work,
             to: None,
             fixture_prices: prices,
+            payer: None,
             recorded: Arc::default(),
             reading: Arc::default(),
         }
@@ -367,6 +426,7 @@ impl ForkTeller {
             round,
             n,
             reading: reading.map(Box::new),
+            payer: self.payer,
             reply,
         };
         let ended = || ForkFailed::before_start("The engine has ended: no fork begins.", ForkPreparation::EngineEnded);
@@ -493,7 +553,19 @@ pub enum ForkPreparation {
     Unknown,
     EmptyQuestion,
     MissingDestination,
-    InvalidDestination,
+    InvalidDestination {
+        blocks: Vec<String>,
+    },
+    /// The round was flagged by the service's safety check.
+    Flagged,
+    /// The session was begun again after the round, the agents' program having lost it.
+    SessionLost,
+    /// The item is pinned to an account that was removed.
+    PinnedAccountRemoved,
+    /// The session was made by another program than the account's.
+    OtherProgramSession,
+    /// The round names no message a fork could begin at.
+    NoMessage,
     RoundUnavailable,
     RoundUnderWay,
     SessionUnavailable,
@@ -511,6 +583,9 @@ pub enum ForkPreparation {
         program: String,
         run: RunId,
         round: usize,
+        /// The session's last round, which alone can be forked, and why that cannot be either now.
+        last: (RunId, usize),
+        last_refused: Option<driver::history::LastRefusal>,
     },
     SessionBusy,
     WorktreeUnavailable,

@@ -503,7 +503,12 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
         cached_tokens: 18_100,
         output_tokens: 30,
     };
-    let fork = |run: RunId, round: usize| Event::Forked { run, round, took };
+    let fork = |run: RunId, round: usize| Event::Forked {
+        payer: None,
+        run,
+        round,
+        took,
+    };
     let started = w.work.records.started.len();
     let moments = w.work.moments.len();
     assert_eq!(w.on(fork(write, 1)), vec![]);
@@ -515,6 +520,7 @@ fn a_fork_of_a_round_is_kept_with_what_it_took_for_a_work_under_way_and_for_one_
     assert_eq!(
         w.work.forked,
         [Forked {
+            payer: None,
             reading: None,
             at: Seq(first),
             run: write,
@@ -599,6 +605,7 @@ fn the_head_a_round_began_on_is_kept_once_for_the_round_under_way_and_for_no_oth
 fn a_fork_that_began_is_kept_with_its_round_and_number_for_a_work_under_way_and_for_one_that_has_ended() {
     let (mut w, write, _) = W::requested();
     let began = |run: RunId, round: usize, n: usize| Event::ForkBegan {
+        payer: None,
         reading: None,
         run,
         round,
@@ -613,6 +620,7 @@ fn a_fork_that_began_is_kept_with_its_round_and_number_for_a_work_under_way_and_
     assert_eq!(
         w.work.fork_began,
         [work::ForkBegan {
+            payer: None,
             reading: None,
             at: Seq(first),
             run: write,

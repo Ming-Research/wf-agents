@@ -104,8 +104,26 @@ pub struct Forked {
     /// Which round of the run, the first being one.
     pub round: usize,
     pub took: Took,
+    /// The work that asked for the fork and paid for it, none where this work pays: a fork asked from the command line,
+    /// or by the work itself. What a fork another work paid for took is not part of what this work spent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<Box<crate::fork_tree::Reading>>,
+}
+
+/// What a fork this work asked of a round of another work took, at its place in the order of what happened to this
+/// work: kept by the work that pays, so that its spend and its budget are decided from its own records. The fork itself
+/// is kept by the work whose round was forked, as a [`Forked`] that names this work.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForkPaid {
+    /// The place of the entry in the order of what happened to this work.
+    pub at: Seq,
+    /// The work whose round was forked, and the run and the round of it.
+    pub of: u64,
+    pub run: RunId,
+    pub round: usize,
+    pub took: Took,
 }
 
 /// A fork of a round's session that began, at a place of its own in the order of what happened to the work, before its
@@ -122,6 +140,9 @@ pub struct ForkBegan {
     /// Which fork of the round it is: the first number its files were free at, the first being one. A fork the engine
     /// asked again under another account has the files of each of its starts at this number and those after it.
     pub n: usize,
+    /// The work that asked for the fork and pays for it, as [`Forked::payer`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payer: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<Box<crate::fork_tree::Reading>>,
 }

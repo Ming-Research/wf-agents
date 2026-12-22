@@ -65,3 +65,8 @@ An engine act's round waiting for no CI run is stopped, failing, at its cell's l
 - replaced: Stopping every try of a run at the same line was on main; the owner changed it, because a cell that really gets slower is stopped on every try and a stopped round is no history, so its line never rose and the work waited for the owner.
 - rejected: an agent proposed doubling the limit with each failure in passing; the owner rejected it, because a round really stuck would keep a cancel refused for hours before the work pauses: 511 times the line.
 - rejected: an agent proposed no limit on an engine act's round, only showing on the page how long it has run; the owner rejected it, because a round stuck waiting for the project's repository lock keeps a cancel refused for good, and only the owner reading the page would mend it.
+
+### decision a-fork-is-paid-by-the-work-that-asks-it
+A fork one work asks of another's round counts in the asking work's spend and budget, not the forked work's; a fork no work asked for counts in the forked work's.
+- replaced: Counting every fork on the work forked was on main; the architect changed it for the owner, because study works showed less than they spent and another work could pass its budget by their forks.
+- rejected: an agent proposed leaving the count on the forked work and only listing on the asking work's page what it asked for; the architect rejected it for the owner, because the forked work could still be paused for another work's forks.

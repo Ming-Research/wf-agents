@@ -5,7 +5,7 @@
 
 use decide::RunId;
 use engine::Event;
-use service::{Account, AccountChange, ForkFailed, Forked, Message, Refusal};
+use service::{Account, AccountChange, ForkAttempt, ForkFailed, ForkPreparation, Forked, Message, Refusal};
 use store::{AccountAct, AccountKind, WorkNumber};
 use work::{Left, Time, Took};
 
@@ -46,6 +46,30 @@ impl Trial {
                     match message.expect("the loop's channel stays open") {
                         // What a carrier says happened counts as answered, as `step` counts it, so that a work's
                         // letting go answered while the fork is asked is not left open.
+                        Message::Happened { work, event } => {
+                            self.happened(work, event);
+                        }
+                        message => self.service.take(message).expect("the loop takes it"),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Why a preview of the round is refused, and the kind of the refusal.
+    async fn preview_refused(&mut self, work: WorkNumber, run: RunId, round: usize) -> ForkAttempt {
+        let handle = self.service.handle();
+        let ask = handle.fork_preview(work, run, Some(round));
+        tokio::pin!(ask);
+        loop {
+            tokio::select! {
+                biased;
+                asked = &mut ask => match asked {
+                    Ok(Some(Err(failed))) => return failed.diagnostic.attempt,
+                    other => panic!("the preview is refused: {other:?}"),
+                },
+                message = self.inbox.recv() => {
+                    match message.expect("the loop's channel stays open") {
                         Message::Happened { work, event } => {
                             self.happened(work, event);
                         }
@@ -197,6 +221,7 @@ async fn a_fork_that_answered_is_kept_with_the_work_as_the_round_it_was_asked_of
     assert_eq!(
         event,
         Event::Forked {
+            payer: None,
             run,
             round: 1,
             took: took()
@@ -274,6 +299,7 @@ async fn a_fork_refused_before_its_program_ran_is_kept_nowhere_and_the_next_one_
     assert_eq!(
         event,
         Event::Forked {
+            payer: None,
             run,
             round: 1,
             took: next
@@ -326,12 +352,20 @@ async fn a_fork_of_the_round_the_services_safety_check_flagged_is_refused_and_on
         Ok(Some(Err(why))) => assert!(why.contains("flagged by the service's safety check"), "{why}"),
         other => panic!("the fork is refused: {other:?}"),
     }
+    assert_eq!(
+        trial.preview_refused(work, run, 4).await,
+        ForkAttempt::NotStarted(ForkPreparation::Flagged)
+    );
     assert!(trial.forks.asked.lock().expect("the forks asked").is_empty());
     trial
         .fork_round(work, (run, Some(1)), "Which words can be read two ways?")
         .await
         .expect("asked");
-    assert_eq!(trial.forks.asked.lock().expect("the forks asked").len(), 1);
+    let forks = trial.forks.asked.lock().expect("the forks asked").clone();
+    assert_eq!(forks.len(), 1);
+    // Where the program can fork only at the session's end, the refusal says that the last round was flagged.
+    let origin = forks[0].origin.as_ref().expect("the round ran in a session");
+    assert_eq!(origin.last_refused, Some(driver::history::LastRefusal::Flagged));
 }
 
 // A round the Codex program's safety check refused, which an earlier release kept as an unclassified error whose words
@@ -379,6 +413,9 @@ async fn a_fork_with_no_round_named_is_of_the_runs_last_round_that_ended_and_the
     let forks = trial.forks.asked.lock().expect("the forks asked").clone();
     assert_eq!(forks.len(), 1);
     assert_eq!((forks[0].run, forks[0].round), (run, 1), "the round that ended");
+    // Where the program can fork only at the session's end, the refusal says that the last round is under way.
+    let origin = forks[0].origin.as_ref().expect("the round ran in a session");
+    assert_eq!(origin.last_refused, Some(driver::history::LastRefusal::UnderWay));
     let named = trial
         .fork_round(work, (run, Some(2)), "Which words can be read two ways?")
         .await;
@@ -386,6 +423,10 @@ async fn a_fork_with_no_round_named_is_of_the_runs_last_round_that_ended_and_the
         panic!("a round under way is refused: {named:?}");
     };
     assert!(why.contains("Round 2") && why.contains("has not ended"), "{why}");
+    assert_eq!(
+        trial.preview_refused(work, run, 2).await,
+        ForkAttempt::NotStarted(ForkPreparation::RoundUnderWay)
+    );
     assert_eq!(trial.forks.asked.lock().expect("the forks asked").len(), 1);
 }
 
@@ -494,6 +535,7 @@ async fn a_fork_whose_request_is_given_up_is_cut_and_kept_with_what_it_took() {
     assert_eq!(
         event,
         Event::Forked {
+            payer: None,
             run,
             round: 1,
             took: super::what_a_cut_fork_took()
@@ -513,6 +555,7 @@ async fn a_fork_the_engine_ended_on_is_kept_with_what_it_took_as_the_engine_star
     let run = trial.first_run(work).await;
     let (reply, answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
+        payer: None,
         reading: None,
         work,
         run,
@@ -592,6 +635,7 @@ async fn a_fork_recovers_the_prices_acknowledged_at_its_start() {
         trial.happened(
             work,
             Event::Forked {
+                payer: None,
                 run,
                 round: 1,
                 took: Took::NOTHING,
@@ -818,6 +862,7 @@ async fn recovery_supplies_a_forks_historical_ping_prices_after_a_flow_move() {
     }
     for (at, round, n) in [(7, 1, 1), (17, 2, 2), (18, 1, 3)] {
         kept.fork_began.push(work::ForkBegan {
+            payer: None,
             reading: None,
             at: Seq(at),
             run,
@@ -952,6 +997,7 @@ async fn recovery_keeps_both_fork_charges_when_a_later_rounds_line_is_unreadable
     }
     for (at, n) in [(6, 1), (7, 3)] {
         kept.fork_began.push(work::ForkBegan {
+            payer: None,
             reading: None,
             at: Seq(at),
             run,
@@ -1020,6 +1066,7 @@ async fn a_fork_whose_carrier_broke_after_it_began_is_ended_by_a_spend_not_known
     assert_eq!(
         event,
         Event::Forked {
+            payer: None,
             run,
             round: 1,
             took: Took::not_known()
@@ -1058,6 +1105,7 @@ async fn a_beginning_the_work_does_not_take_is_refused_in_the_reply_and_kept_now
     let run = trial.first_run(work).await;
     let (reply, mut answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
+        payer: None,
         reading: None,
         work,
         run,
@@ -1090,6 +1138,7 @@ async fn a_fork_asked_once_the_engine_is_to_stop_at_once_is_refused_too() {
     });
     let (reply, mut answer) = tokio::sync::oneshot::channel();
     trial.take(Message::ForkBegins {
+        payer: None,
         reading: None,
         work,
         run,
@@ -1122,6 +1171,7 @@ async fn forks_the_engine_ended_on_are_recorded_for_a_work_that_ended_and_for_on
     for (work, run, n) in [(ended, ended_run, 2), (going, going_run, 5)] {
         let (reply, answer) = tokio::sync::oneshot::channel();
         trial.take(Message::ForkBegins {
+            payer: None,
             reading: None,
             work,
             run,

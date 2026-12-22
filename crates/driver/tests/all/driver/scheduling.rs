@@ -96,6 +96,7 @@ fn an_open_fork_counts_even_with_the_scope_closed() {
     asks_the_owner(&mut h, work);
     h.close_all();
     let end = || Event::Forked {
+        payer: None,
         run,
         round,
         took: work::Took::NOTHING,
@@ -105,6 +106,7 @@ fn an_open_fork_counts_even_with_the_scope_closed() {
     h.on(
         work,
         Event::ForkBegan {
+            payer: None,
             run,
             round,
             n: 2,

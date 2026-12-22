@@ -3562,8 +3562,78 @@ impl Driver {
         event: Event,
     ) -> Result<Vec<Todo>, Failed> {
         let scoped = self.open_watch_by(acted.map(|acted| &acted.by))?;
-        let done = self.happened_by_in_scope(now, work, acted, event);
+        let done = match self.fork_paid(work, &event) {
+            Some((payer, paid)) => self.happened_paid(now, work, acted, event, (payer, paid)),
+            None => self.happened_by_in_scope(now, work, acted, event),
+        };
         self.close_watch(scoped, done)
+    }
+
+    /// What the work that asked for a fork of a round of this work pays, where the event ends such a fork.
+    fn fork_paid(&self, work: WorkNumber, event: &Event) -> Option<(WorkNumber, Event)> {
+        let (Event::Forked {
+            run,
+            round,
+            took,
+            payer,
+        }
+        | Event::ForkRead {
+            run,
+            round,
+            took,
+            payer,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        let payer = WorkNumber((*payer)?);
+        self.works.contains_key(&payer).then_some(())?;
+        let paid = Event::ForkPaid {
+            of: work.0,
+            run: *run,
+            round: *round,
+            took: *took,
+        };
+        Some((payer, paid))
+    }
+
+    /// Keeps the end of a fork with the work whose round was forked and what it cost with the work that pays it, in one
+    /// scope of the store, so that a stop keeps both or neither.
+    fn happened_paid(
+        &mut self,
+        now: Time,
+        work: WorkNumber,
+        acted: Option<&Acted>,
+        event: Event,
+        (payer, paid): (WorkNumber, Event),
+    ) -> Result<Vec<Todo>, Failed> {
+        let before: Vec<(WorkNumber, Held)> = [work, payer]
+            .into_iter()
+            .filter_map(|number| Some((number, self.works.get(&number)?.clone())))
+            .collect();
+        if let Err(fault) = self.store.open_scope() {
+            return Err(self.stop(Fault::Store(fault), false));
+        }
+        let done = self
+            .happened_by_in_scope(now, work, acted, event)
+            .and_then(|mut todos| {
+                todos.extend(self.happened_by_in_scope(now, payer, None, paid)?);
+                Ok(todos)
+            });
+        match done {
+            Ok(todos) => match self.store.commit_scope() {
+                Ok(()) => Ok(todos),
+                Err(fault) => Err(self.stop(Fault::Store(fault), false)),
+            },
+            Err(failed) => {
+                let failed = self.unscoped(true, failed);
+                if !matches!(failed, Failed::Stopped { .. }) {
+                    self.restore_talk_answer(before);
+                }
+                Err(failed)
+            }
+        }
     }
 
     /// [`Driver::happened_by`], within the scope of the store its call opened ([`Driver::open_watch`]).

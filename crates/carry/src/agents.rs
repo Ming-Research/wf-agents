@@ -119,14 +119,16 @@ use std::sync::Arc;
 
 use decide::run::{Failure, Unmet};
 use decide::{BlockId, CellId, HaltId, Pauser, RunId, Seq};
+use driver::history::LastRefusal;
 use driver::prices::{Priced, Prices};
 use driver::{Going, Instead, Policy};
 use engine::Came;
 use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
 use service::{
-    Clock, Doings, Fork, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation, ForkProblem,
-    ForkProgress, Forked, Mark, Ping, PingReply, Round, RoundReply, Rounds, SystemClock, Teller, Telling, Tokens, Told,
+    Clock, Doings, Fork, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation, ForkPreview,
+    ForkProblem, ForkProgress, Forked, Mark, Ping, PingReply, PreviewCache, Round, RoundReply, Rounds, SystemClock,
+    Teller, Telling, Tokens, Told,
 };
 use store::WorkNumber;
 use tokio::process::Command;
@@ -794,6 +796,14 @@ impl Rounds for Agents {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Forked, ForkFailed>> + Send + '_>> {
         // Whoever asks cuts the fork by giving the request up ([`Fork::cut`]), and it ends having taken what its stream says.
         Box::pin(async move { self.inner.fork(&fork).await })
+    }
+
+    fn preview(
+        &self,
+        fork: Fork,
+        reports: driver::prices::ForkPrices,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ForkPreview, ForkFailed>> + Send + '_>> {
+        Box::pin(async move { self.inner.preview(&fork, &reports).await })
     }
 
     fn fork_left(&self, left: ForkLeft) -> std::pin::Pin<Box<dyn std::future::Future<Output = Took> + Send + '_>> {
@@ -2357,6 +2367,28 @@ struct SessionLine {
     permissions: Permissions,
 }
 
+/// What a fork found it needs, before it reads a credential or writes anything ([`Inner::ready`]).
+struct Ready<'a> {
+    made: SessionLine,
+    using: Using,
+    now: Time,
+    account: Option<&'a service::Account>,
+    instead: Option<Instead>,
+    /// The message the fork begins at, none where it begins at the session's end.
+    begins: Option<String>,
+    /// Held where the fork begins at the session's end.
+    _line: Option<tokio::sync::OwnedMutexGuard<()>>,
+    place: git::Place,
+}
+
+/// When a fork's prompt was last read from the cache, as the session's rounds and pings say.
+fn cache_read_at(origin: &driver::history::ForkOrigin, life: Option<u64>) -> Option<u64> {
+    match (origin.cache_end, origin.cache_next, life) {
+        (Some(end), Some(next), Some(life)) if next.0.saturating_sub(end.0) <= life => Some(next.0),
+        (end, _, _) => end.map(|time| time.0),
+    }
+}
+
 /// Why a session's command line cannot be made: no round of it ran, or what it began with was not kept, with why.
 enum NoLine {
     Round,
@@ -2432,6 +2464,273 @@ impl Inner {
         })
     }
 
+    /// What a fork of the session needs and would be refused for, found without starting a program or writing
+    /// anything: [`Inner::fork`] goes on from it and [`Inner::preview`] stops at it. `trial` is the message an isolated
+    /// trial begins at, and `into` the block the fork writes its answer in, none where the fork is only looked at.
+    async fn ready<'a>(
+        &self,
+        fork: &'a Fork,
+        of: &Of,
+        (origin, last): (&driver::history::ForkOrigin, &work::Ran),
+        trial: Option<&str>,
+        into: Option<&str>,
+    ) -> Result<Ready<'a>, ForkFailed> {
+        let line = &origin.line;
+        let no_session = |why| ForkFailed::before_start(why, ForkPreparation::SessionUnavailable);
+        let refused = |why: String, problem| ForkFailed::before_start(why, problem);
+        let session = session::session(self.installation, fork.work, line, origin.session);
+        let made = self
+            .session_command(fork.reads_only, fork.work, session, last, of, || {
+                origin.session_id.clone()
+            })
+            .map_err(|no| {
+                no_session(match no {
+                    NoLine::Round => "No round of the session ran.".to_string(),
+                    NoLine::System(why) => format!("What the session began with was not kept: {why}."),
+                })
+            })?;
+        if made.id.as_deref().is_none_or(|id| id.trim().is_empty()) {
+            return Err(ForkFailed::before_start(
+                "The agents' program did not report an ID for the requested session.",
+                ForkPreparation::SessionIdUnavailable,
+            ));
+        }
+        let using = self.using(&made.on.program).map_err(no_session)?;
+        // The account the session's last try ran under, whose cache holds it; else the one in use, which it says: that
+        // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
+        // use, no token can be given and nothing is run.
+        let now = (self.clock.now()).map_err(|why| format!("The time cannot be read: {why}."))?;
+        let (account, instead) = fork.accounts.first(now);
+        // An item pinned to an account that was removed runs under that account alone: no other would serve, whichever
+        // is in use, so the fork says so and not that none is in use.
+        if account.is_none()
+            && let Some(pin) = &fork.item.account
+        {
+            return Err(refused(
+                format!(
+                    "The item is pinned to the account `{}`, which was removed, and its work runs under that account \
+                     alone: no fork of its session can be run.",
+                    pin.account
+                ),
+                ForkPreparation::PinnedAccountRemoved,
+            ));
+        }
+        // A session another program made is that program's: the program the fork's account was added for can neither
+        // read it nor go on in it. With no account, the fork fails below, as no token can be given.
+        if let Some(account) = account
+            && made.on.program != account.program
+        {
+            let removed = match &instead {
+                Some(Instead::Removed(name)) => format!(" The account the session ran under, `{name}`, was removed."),
+                _ => String::new(),
+            };
+            return Err(refused(
+                format!(
+                    "The session was made by the agents' program {}, and the account the fork runs under was added for \
+                     {}: no fork of it can be run.{removed}",
+                    made.on.program, account.program
+                ),
+                ForkPreparation::OtherProgramSession,
+            ));
+        }
+        // The fork writes its answer in a block of the return its session had, which holds a text.
+        let texts = text_blocks(&made.form);
+        if let Some(into) = into
+            && !texts.iter().any(|block| block == into)
+        {
+            return Err(ForkFailed::before_start(
+                format!(
+                    "`{into}` is no block of the return the session had that holds a text. The blocks that do: {}.",
+                    texts.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", ")
+                ),
+                ForkPreparation::InvalidDestination { blocks: texts },
+            ));
+        }
+        let until = origin.first_later;
+        // Where the session went on past the round, or the work has not ended and rounds and pings of the line may come
+        // while the fork runs, the fork begins at the round's last message, which what is written after it does not
+        // change; what keeps it from that is found before anything is written. Where nothing went on, the work has
+        // ended and the program can name no earlier message or the round names none, it begins at the session's end.
+        let forks_early = using.program.forks_at_earlier_round();
+        let begins = if let Some(message) = trial {
+            Some(message.to_string())
+        } else {
+            match (until, forks_early, fork.ended) {
+                (None, false, _) | (None, true, true) => None,
+                (Some(_), false, _) => {
+                    let (run, round, program) = (fork.run, fork.round, using.program.name());
+                    let state = match origin.last_refused {
+                        Some(LastRefusal::UnderWay) => {
+                            " That round is under way, so no round of the session can be forked now."
+                        }
+                        Some(LastRefusal::Flagged) => {
+                            " The service's safety check flagged that round, so no round of the session can be forked \
+                             now."
+                        }
+                        None => "",
+                    };
+                    return Err(ForkFailed::before_start(
+                        format!(
+                            "The engine recorded a later attempt for the same session after run {} round {round}. \
+                             The agents' program {program} can fork only at the session's end, which is round {} of \
+                             run {}.{state}",
+                            run.0, last.round, last.run.0,
+                        ),
+                        ForkPreparation::EarlierRoundUnsupported {
+                            program: program.to_string(),
+                            run,
+                            round,
+                            last: (last.run, last.round),
+                            last_refused: origin.last_refused,
+                        },
+                    ));
+                }
+                (until, true, _) => {
+                    // Compaction keeps the earlier messages, but a session the program lost holds none of them.
+                    if origin.lost {
+                        let (run, round) = (fork.run.0, fork.round);
+                        return Err(refused(
+                            format!(
+                                "The session was begun again after run {run} round {round}, the agents' program having \
+                                 lost it: no fork can begin at that round's end."
+                            ),
+                            ForkPreparation::SessionLost,
+                        ));
+                    }
+                    let base = kept::base(&self.data, fork.work, fork.run, fork.round);
+                    match (
+                        last_message_of(&base, using.program.as_ref())
+                            .await
+                            .map_err(no_session)?,
+                        until,
+                    ) {
+                        (Some(message), _) => Some(message),
+                        (None, Some(_)) => {
+                            return Err(refused(
+                                "The session went on past the round, and no stream of the round's tries names a \
+                                 message of it: no fork can begin at its end."
+                                    .to_string(),
+                                ForkPreparation::NoMessage,
+                            ));
+                        }
+                        (None, None) => None,
+                    }
+                }
+            }
+        };
+        // A fork that begins at the session's end holds the line, so that no round or ping writes to the session
+        // beside it, to its end; with a round or a ping under way, it is refused. One that begins at a message holds
+        // nothing of it.
+        let _line = match begins {
+            Some(_) => None,
+            None => Some(self.lock(fork.work, line).try_lock_owned().map_err(|_| {
+                ForkFailed::before_start(
+                    format!(
+                        "A round or a ping of the line {line} of {} is under way, and this fork can begin only at the \
+                     session's end: ask it once they have ended.",
+                        fork.work
+                    ),
+                    ForkPreparation::SessionBusy,
+                )
+            })?),
+        };
+        let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
+        if trial.is_none() && !place.dir.exists() && !fork.ended {
+            return Err(ForkFailed::before_start(
+                format!("{} has not ended, and its worktree is not there.", fork.work),
+                ForkPreparation::WorktreeUnavailable,
+            ));
+        }
+        Ok(Ready {
+            made,
+            using,
+            now,
+            account,
+            instead,
+            begins,
+            _line,
+            place,
+        })
+    }
+
+    /// What a fork of the round would find now ([`Rounds::preview`]): the fork's own checks and facts, up to the point
+    /// where it would read a credential or write anything.
+    async fn preview(&self, fork: &Fork, reports: &driver::prices::ForkPrices) -> Result<ForkPreview, ForkFailed> {
+        let no_session = |why| ForkFailed::before_start(why, ForkPreparation::SessionUnavailable);
+        let of = self.of(&fork.item)?;
+        let origin = fork
+            .origin
+            .as_ref()
+            .ok_or_else(|| no_session("The round's cell runs in no session.".to_string()))?;
+        let last = origin
+            .last
+            .as_ref()
+            .ok_or_else(|| no_session("No round of the session ran.".to_string()))?;
+        let Ready {
+            made,
+            using,
+            now,
+            account,
+            instead,
+            ..
+        } = self.ready(fork, &of, (origin, last), None, None).await?;
+        // The fork gives its program a credential of this account, and has none to give without it.
+        if account.is_none() {
+            let why = of.beside.cost.check.no_account.clone();
+            return Err(ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable));
+        }
+        let life = using.program.cache_ms();
+        let when = cache_read_at(origin, life);
+        // A fork of the session since its last return may have read the prompt anew, under whichever account it ran.
+        let forked_since = (origin.forked_at.zip(life)).is_some_and(|(at, life)| now.0.saturating_sub(at.0) <= life);
+        // The account the session ran under, where the fork runs under another with no reason said for it: the item was
+        // pinned to another since.
+        let left = (last.on.account.as_ref()).filter(|&ran| account.is_some_and(|account| account.name != *ran));
+        let cache = match (instead, left, when, life) {
+            // The session's account is another than the one the fork runs under, and each account keeps its own cache.
+            (Some(Instead::Removed(account)), ..) => PreviewCache::Removed(account),
+            (Some(Instead::AtLimit(account)), ..) => PreviewCache::AtLimit(account),
+            (_, Some(ran), ..) => PreviewCache::Pinned(ran.clone()),
+            (None, None, Some(when), Some(life)) if now.0.saturating_sub(when) <= life => PreviewCache::Alive,
+            // Past its time no account's cache holds it. Within it, where the session ran under no account, which
+            // account's cache holds it is not known.
+            (_, None, Some(when), Some(life)) if now.0.saturating_sub(when) > life && !forked_since => {
+                PreviewCache::Expired((now.0 - when - life) / 60_000)
+            }
+            _ => PreviewCache::Unknown,
+        };
+        let model = crate::settings::model_id(self.programs.registered(), &made.on.program, &made.on.model);
+        let shape = crate::settings::shape(using.program.price_shape());
+        let prices = (self.given_prices(using.program.as_ref()))
+            // default: a program that is priced by no table of its own is priced from its work's reports, which may give
+            // none.
+            .unwrap_or_else(|| reports.learned_for(using.program.name(), [model.as_str()], &shape));
+        let estimate = prices
+            .get(&(using.program.name().to_string(), model))
+            .zip(origin.held)
+            .map(|(prices, held)| {
+                let (low, high) = driver::prices::fork_estimate(*prices, &shape, held, using.program.fork_messages());
+                match cache {
+                    PreviewCache::Expired(_) => (high, high),
+                    PreviewCache::Removed(_) | PreviewCache::AtLimit(_) | PreviewCache::Pinned(_) if !forked_since => {
+                        (high, high)
+                    }
+                    PreviewCache::Removed(_)
+                    | PreviewCache::AtLimit(_)
+                    | PreviewCache::Pinned(_)
+                    | PreviewCache::Alive
+                    | PreviewCache::Unknown => (low, high),
+                }
+            });
+        Ok(ForkPreview {
+            round: (fork.run, fork.round),
+            held: origin.held,
+            cache,
+            estimate,
+            blocks: text_blocks(&made.form),
+        })
+    }
+
     /// Asks a fork of the session the fork's round ran in its question ([`Rounds::fork`]): on the command line of that
     /// session's last round, forked ([`cli::forked`]), begun at the round's last message where the session went on past
     /// it or the work has not ended, or at the session's end where the program can fork only there or names no
@@ -2476,155 +2775,34 @@ impl Inner {
         };
         // default: an ordinary fork keeps the session's recorded last attempt.
         let last = trial.as_ref().map_or(last, |trial| &trial.ran);
-        let session = session::session(self.installation, fork.work, line, origin.session);
-        let made = self
-            .session_command(fork.reads_only, fork.work, session, last, &of, || {
-                origin.session_id.clone()
-            })
-            .map_err(|no| {
-                no_session(match no {
-                    NoLine::Round => "No round of the session ran.".to_string(),
-                    NoLine::System(why) => format!("What the session began with was not kept: {why}."),
-                })
-            })?;
-        if made.id.as_deref().is_none_or(|id| id.trim().is_empty()) {
-            return Err(ForkFailed::before_start(
-                "The agents' program did not report an ID for the requested session.",
-                ForkPreparation::SessionIdUnavailable,
-            ));
-        }
+        let Ready {
+            made,
+            using,
+            now,
+            mut account,
+            mut instead,
+            begins,
+            _line,
+            place,
+        } = self
+            .ready(
+                fork,
+                &of,
+                (origin, last),
+                trial.as_ref().map(|trial| trial.message.as_str()),
+                Some(&fork.into),
+            )
+            .await?;
         // The round's message named the files that hold its results whole. Restore the cut results the work held
         // when the fork was requested. A result of `version` needs the compiled flow, which the fork is not given.
         if trial.is_none() {
             let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
             tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
         }
-        let using = self.using(&made.on.program).map_err(no_session)?;
-        // The account the session's last try ran under, whose cache holds it; else the one in use, which it says: that
-        // one was removed, the try ran under none, or that one is at its usage limit, which has not reset. With none in
-        // use, no token can be given and nothing is run.
-        let now = (self.clock.now()).map_err(|why| format!("The time cannot be read: {why}."))?;
-        let (mut account, mut instead) = fork.accounts.first(now);
-        // An item pinned to an account that was removed runs under that account alone: no other would serve, whichever
-        // is in use, so the fork says so and not that none is in use.
-        if account.is_none()
-            && let Some(pin) = &fork.item.account
-        {
-            return Err(no_session(format!(
-                "The item is pinned to the account `{}`, which was removed, and its work runs under that account alone: \
-                 no fork of its session can be run.",
-                pin.account
-            )));
-        }
-        // A session another program made is that program's: the program the fork's account was added for can neither
-        // read it nor go on in it. With no account, the fork fails below, as no token can be given.
-        if let Some(account) = account
-            && made.on.program != account.program
-        {
-            let removed = match &instead {
-                Some(Instead::Removed(name)) => format!(" The account the session ran under, `{name}`, was removed."),
-                _ => String::new(),
-            };
-            return Err(no_session(format!(
-                "The session was made by the agents' program {}, and the account the fork runs under was added for {}: \
-                 no fork of it can be run.{removed}",
-                made.on.program, account.program
-            )));
-        }
-        // The fork writes its answer in a block of the return its session had, which holds a text.
-        let texts = text_blocks(&made.form);
-        if !texts.contains(&fork.into) {
-            return Err(ForkFailed::before_start(
-                format!(
-                    "`{}` is no block of the return the session had that holds a text. The blocks that do: {}.",
-                    fork.into,
-                    texts.iter().map(|b| format!("`{b}`")).collect::<Vec<_>>().join(", ")
-                ),
-                ForkPreparation::InvalidDestination,
-            ));
-        }
-        let until = origin.first_later;
-        // Where the session went on past the round, or the work has not ended and rounds and pings of the line may come
-        // while the fork runs, the fork begins at the round's last message, which what is written after it does not
-        // change; what keeps it from that is found before anything is written. Where nothing went on, the work has
-        // ended and the program can name no earlier message or the round names none, it begins at the session's end.
-        let forks_early = using.program.forks_at_earlier_round();
-        let begins = if let Some(trial) = &trial {
-            Some(trial.message.clone())
-        } else {
-            match (until, forks_early, fork.ended) {
-                (None, false, _) | (None, true, true) => None,
-                (Some(_), false, _) => {
-                    let (run, round, program) = (fork.run, fork.round, using.program.name());
-                    return Err(ForkFailed::before_start(
-                        format!(
-                            "The engine recorded a later attempt for the same session after run {} round {round}. \
-                         The agents' program {program} can fork only at the session's end.",
-                            run.0,
-                        ),
-                        ForkPreparation::EarlierRoundUnsupported {
-                            program: program.to_string(),
-                            run,
-                            round,
-                        },
-                    ));
-                }
-                (until, true, _) => {
-                    // Compaction keeps the earlier messages, but a session the program lost holds none of them.
-                    if origin.lost {
-                        let (run, round) = (fork.run.0, fork.round);
-                        return Err(no_session(format!(
-                            "The session was begun again after run {run} round {round}, the agents' program having lost \
-                         it: no fork can begin at that round's end."
-                        )));
-                    }
-                    let base = kept::base(&self.data, fork.work, fork.run, fork.round);
-                    match (
-                        last_message_of(&base, using.program.as_ref())
-                            .await
-                            .map_err(no_session)?,
-                        until,
-                    ) {
-                        (Some(message), _) => Some(message),
-                        (None, Some(_)) => {
-                            return Err(no_session(
-                                "The session went on past the round, and no stream of the round's tries names a \
-                             message of it: no fork can begin at its end."
-                                    .to_string(),
-                            ));
-                        }
-                        (None, None) => None,
-                    }
-                }
-            }
-        };
-        // A fork that begins at the session's end holds the line, so that no round or ping writes to the session
-        // beside it, to its end; with a round or a ping under way, it is refused. One that begins at a message holds
-        // nothing of it.
-        let _line = match begins {
-            Some(_) => None,
-            None => Some(self.lock(fork.work, line).try_lock_owned().map_err(|_| {
-                ForkFailed::before_start(
-                    format!(
-                        "A round or a ping of the line {line} of {} is under way, and this fork can begin only at the \
-                     session's end: ask it once they have ended.",
-                        fork.work
-                    ),
-                    ForkPreparation::SessionBusy,
-                )
-            })?),
-        };
         let no_account = &of.beside.cost.check.no_account;
         let credential = account::credential_of(&self.tokens, account, no_account)
             .await
             .map_err(|why| ForkFailed::before_start(why, ForkPreparation::CredentialUnavailable))?;
-        let place = git::place(&self.data, &git::tag(&self.installation), fork.work);
-        if trial.is_none() && !place.dir.exists() && !fork.ended {
-            return Err(ForkFailed::before_start(
-                format!("{} has not ended, and its worktree is not there.", fork.work),
-                ForkPreparation::WorktreeUnavailable,
-            ));
-        }
         // What stands in for an ended work's worktree, which is let go, is a checkout
         // with no branch, taken away after: one made now, or one an earlier fork could not take away. The work's own
         // worktree, on its branch, is left to the work's end.
@@ -2679,10 +2857,7 @@ impl Inner {
         // At the session's end the last return or successful ping refreshed the cache. At an earlier round the
         // next call could read that prompt only if the cache still held it.
         let life = using.program.cache_ms();
-        let when = match (origin.cache_end, origin.cache_next, life) {
-            (Some(end), Some(next), Some(life)) if next.0.saturating_sub(end.0) <= life => Some(next.0),
-            (end, _, _) => end.map(|time| time.0),
-        };
+        let when = cache_read_at(origin, life);
         // As the session stood when the fork began, by the time read before it ran.
         let expired = match (when, life) {
             (Some(when), Some(life)) if now.0.saturating_sub(when) > life => Some((now.0 - when - life) / 60_000),
@@ -6587,9 +6762,14 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 ..fork.clone()
             };
             let refused = agents.inner.fork(&asked).await.expect_err("refused");
-            assert_eq!(
-                refused.diagnostic.attempt,
-                ForkAttempt::NotStarted(ForkPreparation::InvalidDestination)
+            assert!(
+                matches!(
+                    &refused.diagnostic.attempt,
+                    ForkAttempt::NotStarted(ForkPreparation::InvalidDestination { blocks })
+                        if blocks.iter().any(|block| block == "found") && blocks.iter().any(|block| block == "notes")
+                ),
+                "{:?}",
+                refused.diagnostic.attempt
             );
             assert!(
                 refused.why.contains(&format!("`{into}` is no block"))
@@ -6697,6 +6877,21 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 "sk-ant-oat01-work".to_string()
             )
         );
+        // An item pinned to another account since: the fork runs under the pin with no reason said for it, and the
+        // preview does not say that account's cache holds the session.
+        let mut moved = under_home.clone();
+        moved.item.account = Some(store::Pin {
+            account: "work".to_string(),
+            program: "claude".to_string(),
+        });
+        let moved = with_fork_accounts(moved, accounts(&done), None);
+        let previewed = (agents.inner.preview(&moved, &Default::default()).await).expect("previewed");
+        assert_eq!(previewed.cache, PreviewCache::Pinned("home".to_string()));
+        let forked = agents.inner.fork(&moved).await.expect("the fork is asked");
+        assert_eq!((forked.account.as_str(), forked.instead), ("work", None));
+        // A preview says that the fork would leave the session's account, whose cache holds it.
+        let previewed = (agents.inner.preview(&limited(20_000_000), &Default::default()).await).expect("previewed");
+        assert_eq!(previewed.cache, PreviewCache::AtLimit("home".to_string()));
         let resets = agents.inner.clock.now().expect("the clock").0 + 1000;
         let queued = limited(resets);
         let line = &queued.origin.as_ref().expect("the origin").line;
@@ -6715,6 +6910,8 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             ("home", None, "sk-ant-oat01-home".to_string())
         );
         done.push(("home", AccountAct::Removed));
+        let previewed = (agents.inner.preview(&under(&done), &Default::default()).await).expect("previewed");
+        assert_eq!(previewed.cache, PreviewCache::Removed("home".to_string()));
         let forked = agents.inner.fork(&under(&done)).await.expect("the fork is asked");
         assert_eq!(
             (forked.account.as_str(), forked.instead, given()),
@@ -6731,6 +6928,8 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(refused.why, "No account is in use: choose one on the Settings view.");
         assert_eq!(refused.took, None, "nothing was run, and nothing cost");
         assert!(!data.join("token").exists(), "nothing was run");
+        let previewed = agents.inner.preview(&none, &Default::default()).await;
+        assert_eq!(previewed.expect_err("no account is in use"), refused);
         // The account in use, with the session's last try under none, was added for another program than the one that
         // made the session, which can neither read it nor go on in it: the fork is refused, saying which.
         let mut elsewhere = accounts(&[("home", AccountAct::Added), ("home", AccountAct::Taken)]);
@@ -6775,6 +6974,10 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             "the removed account of the session is said: {}",
             refused.why
         );
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::OtherProgramSession)
+        );
         assert_eq!(refused.took, None, "nothing was run, and nothing cost");
         assert!(
             !data.join("token").exists(),
@@ -6796,6 +6999,10 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             refused.why.contains("pinned to the account `home`, which was removed"),
             "the removed pin is said: {}",
             refused.why
+        );
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::PinnedAccountRemoved)
         );
         assert_eq!(refused.took, None, "nothing was run, and nothing cost");
         assert!(!data.join("token").exists(), "nothing was run");
@@ -6949,6 +7156,10 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             refused.why.contains("made by the agents' program claude") && refused.why.contains("was added for codex"),
             "{}",
             refused.why
+        );
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::OtherProgramSession)
         );
         assert!(!data.join("input").exists(), "no program was run");
     }
@@ -7686,6 +7897,8 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let data = std::path::absolute(dir.path()).expect("absolute");
         let (agents, repo, fork, place) = ended_with_its_branch(&data);
         let repository = repository_of(&agents, &fork);
+        (agents.inner.preview(&fork, &Default::default()).await).expect("previewed");
+        assert!(!place.dir.exists(), "a preview makes no checkout");
         let asked = agents.inner.fork(&fork);
         let waiter = async {
             loop {
@@ -8379,7 +8592,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(
             failed.why,
             "The engine recorded a later attempt for the same session after run 7 round 1. \
-             The agents' program codex can fork only at the session's end."
+             The agents' program codex can fork only at the session's end, which is round 1 of run 8."
         );
         assert!(failed.took.is_none(), "the fork never started");
         assert_eq!(
@@ -8388,8 +8601,30 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 program: "codex".to_string(),
                 run: RunId(7),
                 round: 1,
+                last: (RunId(8), 1),
+                last_refused: None,
             })
         );
+        let asked = fork_with_records(&agents, &fork, &work);
+        let previewed = agents
+            .inner
+            .preview(&asked, &Default::default())
+            .await
+            .expect_err("a preview refuses as the fork does");
+        assert_eq!(previewed, failed);
+        for (state, said) in [
+            (LastRefusal::UnderWay, "That round is under way"),
+            (LastRefusal::Flagged, "safety check flagged that round"),
+        ] {
+            let mut asked = asked.clone();
+            asked.origin.as_mut().expect("the origin").last_refused = Some(state);
+            let failed = agents.inner.fork(&asked).await.expect_err("cannot fork earlier");
+            assert!(
+                failed.why.contains(said) && failed.why.ends_with("so no round of the session can be forked now."),
+                "{}",
+                failed.why
+            );
+        }
 
         work.sessions.push(work::Session {
             at: Seq(13),
@@ -8606,6 +8841,105 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         unpinged.pinged.clear();
         let forked = agents.inner.fork(&asked(&unpinged)).await.expect("asked with no ping");
         assert_eq!(forked.expired, Some(40));
+        // A preview finds the same, and starts no program and writes nothing: the arguments of the last program stay
+        // and no file is added.
+        let written = || {
+            std::fs::read_dir(base.parent().expect("a directory"))
+                .expect("read")
+                .count()
+        };
+        let (before, args) = (written(), std::fs::read(data.join("args")).expect("its arguments"));
+        std::fs::remove_file(data.join("args")).expect("removed");
+        let previewed = agents
+            .inner
+            .preview(&asked(&unpinged), &Default::default())
+            .await
+            .expect("previewed");
+        assert_eq!(
+            (previewed.round, previewed.held, previewed.cache),
+            ((RunId(7), 1), Some(4_000), PreviewCache::Expired(40))
+        );
+        assert!(
+            previewed.blocks.iter().any(|block| block == "found"),
+            "{:?}",
+            previewed.blocks
+        );
+        assert_eq!(written(), before);
+        assert!(!data.join("args").exists(), "no program was started");
+        assert_eq!(previewed.estimate, None, "no report gives a price");
+        // With prices: the high figure alone once the cache let the session go, a low and a high one while it holds it,
+        // or where the fork runs under another account that a fork since may have written it for.
+        let (_, priced) = fork_inputs(&agents, &fork, &with_reports(fork_records()));
+        let figures = |asked: Fork| {
+            let (agents, priced) = (&agents, &priced);
+            async move {
+                let previewed = agents.inner.preview(&asked, priced).await.expect("previewed");
+                let (low, high) = previewed.estimate.expect("priced");
+                (previewed.cache, (low, high))
+            }
+        };
+        let (cache, expired) = figures(asked(&unpinged)).await;
+        assert_eq!(cache, PreviewCache::Expired(40));
+        let mut fresh = unpinged.clone();
+        fresh.moments = (unpinged.moments.iter())
+            .map(|moment| work::Moment {
+                at: work::Time(9_000_000),
+                ..moment.clone()
+            })
+            .collect::<Vec<_>>()
+            .into();
+        // It is said to hold it only where the fork runs under the account the session ran under.
+        for ran in fresh.ran.iter_mut() {
+            ran.on.account = Some("work".to_string());
+        }
+        let ran_under_it = with_fork_accounts(asked(&fresh), default_fork_accounts(), None);
+        let (cache, held) = figures(ran_under_it).await;
+        assert_eq!(cache, PreviewCache::Alive);
+        // While the cache holds the session the figures are a low and a higher one; once it let it go, the higher alone.
+        assert!(held.0 < held.1, "{held:?}");
+        let high = (held.1, held.1);
+        assert_eq!(expired, high);
+        let mut under_home = unpinged.clone();
+        for ran in under_home.ran.iter_mut() {
+            ran.on.account = Some("home".to_string());
+        }
+        let removed = accounts(&[
+            ("home", AccountAct::Added),
+            ("work", AccountAct::Added),
+            ("work", AccountAct::Taken),
+            ("home", AccountAct::Removed),
+        ]);
+        let gone = with_fork_accounts(asked(&under_home), removed.clone(), None);
+        let cache = PreviewCache::Removed("home".to_string());
+        assert_eq!(figures(gone).await, (cache.clone(), high));
+        std::fs::write(data.join("args"), args).expect("put back");
+        // A fork of the session since may have read the prompt anew: it is not said to have expired.
+        let mut since = unpinged.clone();
+        since.moments.push(work::Moment {
+            from: Seq(50),
+            at: work::Time(9_000_000),
+            launch: None,
+            applied: None,
+        });
+        since.forked.push(work::Forked {
+            at: Seq(50),
+            run: RunId(7),
+            round: 1,
+            took: Took::NOTHING,
+            payer: None,
+            reading: None,
+        });
+        let previewed = agents
+            .inner
+            .preview(&asked(&since), &Default::default())
+            .await
+            .expect("previewed");
+        assert_eq!(previewed.cache, PreviewCache::Unknown);
+        assert_eq!(figures(asked(&since)).await, (PreviewCache::Unknown, held));
+        under_home.moments = since.moments.clone();
+        under_home.forked = since.forked.clone();
+        let gone = with_fork_accounts(asked(&under_home), removed, None);
+        assert_eq!(figures(gone).await, (cache, held));
         // A next round's start after the cache let it go read nothing of it: it was let go an hour after the round's
         // end.
         unpinged.moments[3].at = work::Time(6_000_000);
@@ -8624,14 +8958,25 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let mut refused = Vec::new();
         let mut lost = work.clone();
         lost.sessions.push(reopened(11, Why::Lost));
+        let previewed = agents
+            .inner
+            .preview(&asked(&lost), &Default::default())
+            .await
+            .expect_err("refused");
         let lost = agents.inner.fork(&asked(&lost)).await.expect_err("refused");
+        assert_eq!(previewed, lost, "a preview refuses as the fork does");
         assert_eq!(
             lost.diagnostic.attempt,
-            ForkAttempt::NotStarted(ForkPreparation::SessionUnavailable)
+            ForkAttempt::NotStarted(ForkPreparation::SessionLost)
         );
         refused.push(lost.why);
         std::fs::write(kept::stream_at(&base, 2), "{\"type\":\"result\"}\n").expect("named nothing");
-        refused.push(agents.inner.fork(&asked(&work)).await.expect_err("refused").why);
+        let nameless = agents.inner.fork(&asked(&work)).await.expect_err("refused");
+        assert_eq!(
+            nameless.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::NoMessage)
+        );
+        refused.push(nameless.why);
         assert_eq!(
             refused,
             [
@@ -9314,6 +9659,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         assert_eq!(agents.inner.over_budget(&round, &spent), None);
         let mut kept = Work::default();
         kept.forked.push(work::Forked {
+            payer: None,
             reading: None,
             at: Seq(3),
             run: RunId(7),

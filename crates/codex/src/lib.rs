@@ -87,6 +87,10 @@ impl program::Program for Codex {
         false
     }
 
+    fn fork_messages(&self) -> usize {
+        1
+    }
+
     fn round(&self, round: &RoundStart) -> Start {
         start::round(round)
     }

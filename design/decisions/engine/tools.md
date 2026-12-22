@@ -43,6 +43,10 @@ A cell of the engineer or the study flow asks a fork of a past round by the tool
 - rejected: an agent proposed writing the calls of `run_tests` and of `fork` as one datum; the owner rejected it, because it changes the name and meaning of the datum the test review reads and the words of its task, and mixes two very different results in one.
 - rejected: an agent proposed no datum of the calls, the implementation giving the fork's answer in its evidence; the owner rejected it, because the test review could then only trust what the implementation wrote, which breaks article 2.
 
+### decision a-fork-can-be-previewed
+A `fork` call with `preview` says without calling a model whether the round can be forked, what its session held, the cache's state, a likely cost and the blocks `into` may name.
+- rejected: an agent proposed a cost ceiling in the fork request, refused where the estimate passes it; the architect rejected it for the owner, because the asker would guess the ceiling before seeing the facts, and a wrong estimate would block or let through wrongly.
+
 ### decision a-fork-tool-failure-gives-only-known-facts
 A fork tool result with no answer gives what it knows: start, stage, recognized error, a file the engine could not keep and why, model calls, what the block lacks; says what is unknown; no raw output.
 - rejected: an agent proposed including filtered and redacted excerpts of program errors; the architect rejected it for the owner, because redaction needs upkeep and could still disclose private content.

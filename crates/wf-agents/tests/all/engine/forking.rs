@@ -36,6 +36,13 @@ fn a_fork_of_a_round_that_did_not_run_or_of_no_work_is_refused_with_why() {
         "found",
     ]);
     assert_eq!(said.trim_end(), "W3 has no round 2 of run 1 that ran.");
+    // A preview goes through the engine with no question and no block, and takes neither.
+    let said = engine.refuses(&["fork", "3", "1", "--preview"]);
+    assert_eq!(said.trim_end(), "W3 has no round of run 1 that ran.");
+    let said = engine.refuses(&["fork", "3", "1", "--round", "2", "--preview"]);
+    assert_eq!(said.trim_end(), "W3 has no round 2 of run 1 that ran.");
+    let said = engine.refuses(&["fork", "3", "1", "--preview", "--into", "found"]);
+    assert!(said.contains("cannot be used with"), "{said}");
     let said = engine.refuses(&["fork", "9", "1", "--question", &question, "--into", "found"]);
     assert_eq!(said.trim_end(), "There is no work W9.");
     let empty = place.data().join("empty.md");

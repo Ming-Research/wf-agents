@@ -860,7 +860,12 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         &mut driver,
         START + 60 * S,
         work,
-        engine::Event::Forked { run, round: 1, took },
+        engine::Event::Forked {
+            payer: None,
+            run,
+            round: 1,
+            took,
+        },
     );
     let now = work::Time(START + 600 * S);
     let usd = |value: &Value| value["usdMicros"].as_u64().unwrap();
@@ -899,6 +904,41 @@ fn what_a_work_spent_on_a_fork_is_counted_in_the_system_view_in_its_total_its_we
         "{summary}"
     );
     assert_eq!(usd(&summary["pinged"]), 0, "{summary}");
+    // A fork the work asks of another work's round is counted in what it spent, and not in the other's.
+    let other = planned(&mut driver, START + 700 * S, 10 * S, 2_000);
+    let run = driver.work(other).unwrap().work.records.rounds[0].run;
+    happened(
+        &mut driver,
+        START + 800 * S,
+        other,
+        engine::Event::Forked {
+            payer: Some(work.0),
+            run,
+            round: 1,
+            took: engine::Took {
+                usd_micros: 5_000,
+                ..engine::Took::NOTHING
+            },
+        },
+    );
+    let now = work::Time(START + 900 * S);
+    let all = serde_json::to_value(web::system::System::of(&driver, now, &[]).unwrap()).unwrap();
+    assert_eq!(usd(&all["spent"]), 15_000, "{all}");
+    let by_work: Vec<u64> = (all["byWork"].as_array().unwrap().iter())
+        .map(|row| usd(&row["spent"]))
+        .collect();
+    assert_eq!(by_work, [13_000, 2_000], "{all}");
+    for (work, spent, forked) in [(work, 13_000, 12_000), (other, 2_000, 0)] {
+        let page = web::works::WorkPage::of(&driver, &crate::routes::levels(), work, now)
+            .unwrap()
+            .unwrap();
+        let summary = &serde_json::to_value(page).unwrap()["summary"];
+        assert_eq!(
+            (usd(&summary["spent"]), usd(&summary["forked"])),
+            (spent, forked),
+            "{summary}"
+        );
+    }
 }
 
 // What the System view is given by project: what each work's rounds, keep-warm pings and forks of the span took, added
@@ -949,7 +989,12 @@ fn what_the_span_spent_is_given_by_the_project_of_each_work_and_adds_up_to_the_s
         &mut driver,
         START + 300 * S,
         first,
-        engine::Event::Forked { run, round: 1, took },
+        engine::Event::Forked {
+            payer: None,
+            run,
+            round: 1,
+            took,
+        },
     );
     let now = work::Time(START + 600 * S);
     let by_project = |system: &Value| -> Vec<(Value, u64, u64)> {
@@ -1621,7 +1666,12 @@ fn a_read_of_the_system_works_out_again_only_the_works_that_changed_and_gives_wh
         &mut driver,
         START + 400 * S,
         first,
-        engine::Event::Forked { run, round: 1, took },
+        engine::Event::Forked {
+            payer: None,
+            run,
+            round: 1,
+            took,
+        },
     );
     assert_eq!(read(&driver, START + 500 * S), 1, "the work that forked alone");
     let item = driver.work(asked).unwrap().item.number;

@@ -1213,6 +1213,24 @@ impl Rounds for Warm {
         })
     }
 
+    fn preview(
+        &self,
+        fork: service::Fork,
+        _reports: driver::prices::ForkPrices,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<service::ForkPreview, service::ForkFailed>> + Send + '_>,
+    > {
+        Box::pin(async move {
+            Ok(service::ForkPreview {
+                round: (fork.run, fork.round),
+                held: Some(12_000),
+                cache: service::PreviewCache::Expired(5),
+                estimate: Some((100_000, 100_000)),
+                blocks: vec!["found".to_string()],
+            })
+        })
+    }
+
     fn fork_left(
         &self,
         left: service::ForkLeft,

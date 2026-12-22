@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 
 use hyper::Method;
-use web::works::{ForkAsked, ForkInstead, ForkLaterPage, ForkPage};
+use web::works::{ForkAsked, ForkCacheState, ForkInstead, ForkLaterPage, ForkPage, ForkPreviewPage};
 
 use super::{encoded, send};
 
@@ -26,6 +26,59 @@ pub(super) async fn ask_fork(
         .await
         .map_err(fork_refusal)?;
     Ok(forked_said(&page, address.port()))
+}
+
+/// Asks what a fork of a round would find, which asks no fork and costs nothing.
+pub(super) async fn ask_preview(
+    address: SocketAddr,
+    work: u64,
+    run: u64,
+    round: Option<usize>,
+) -> Result<String, String> {
+    let mut path = format!("/api/v1/works/{work}/runs/{run}/forks");
+    if let Some(round) = round {
+        path.push_str(&format!("?round={round}"));
+    }
+    let page: ForkPreviewPage = send::<_, ()>(address, Method::GET, &path, None).await?;
+    Ok(previewed_said(&page))
+}
+
+/// What a fork would find, in words, saying which facts are not known.
+pub fn previewed_said(page: &ForkPreviewPage) -> String {
+    let mut out = format!("Round {} of run {} can be forked.\n", page.round, page.run);
+    match page.held {
+        Some(held) => out.push_str(&format!("Its session held {held} tokens.\n")),
+        None => out.push_str("What its session held is not known.\n"),
+    }
+    out.push_str(&match &page.cache {
+        ForkCacheState::Alive => "The cache still holds it.\n".to_string(),
+        ForkCacheState::Expired { minutes } => format!("The cache let it go {minutes} minutes ago.\n"),
+        ForkCacheState::Removed { account } => format!(
+            "A fork would run under another account, as `{account}` was removed, and the cache is kept by account.\n"
+        ),
+        ForkCacheState::AtLimit { account } => format!(
+            "A fork would run under another account, as `{account}` is at its usage limit, and the cache is kept by \
+             account.\n"
+        ),
+        ForkCacheState::Pinned { account } => format!(
+            "A fork would run under another account than `{account}`, as the item is pinned to another, and the cache is \
+             kept by account.\n"
+        ),
+        ForkCacheState::Unknown => "Whether the cache still holds it is not known.\n".to_string(),
+    });
+    let dollars = |micros: u64| format!("{:.4}", micros as f64 / 1e6);
+    out.push_str(&match page.estimate_usd_micros {
+        Some((low, high)) if low == high => format!("A fork may cost ${}, plus its answer.\n", dollars(high)),
+        Some((low, high)) => format!(
+            "A fork may cost ${} to ${}, plus its answer.\n",
+            dollars(low),
+            dollars(high)
+        ),
+        None => "What a fork may cost is not known.\n".to_string(),
+    });
+    out.push_str(&format!("`--into` may name: {}.\n", page.blocks.join(", ")));
+    out.push_str("A fork does not hold the results of what the round asked the engine for.\n");
+    out
 }
 
 fn fork_refusal(why: String) -> String {
@@ -479,6 +532,36 @@ mod tests {
             later_said(&last, 7000),
             "It began at the end of run 7 round 1, the session's later rounds left out: run 8 round 41.\n"
         );
+    }
+
+    #[test]
+    fn a_preview_is_said_with_what_is_not_known() {
+        let page = ForkPreviewPage {
+            run: 7,
+            round: 2,
+            held: Some(12_000),
+            cache: ForkCacheState::Expired { minutes: 5 },
+            estimate_usd_micros: Some((100_000, 200_000)),
+            blocks: vec!["found".to_string(), "notes".to_string()],
+        };
+        assert_eq!(
+            previewed_said(&page),
+            "Round 2 of run 7 can be forked.\nIts session held 12000 tokens.\nThe cache let it go 5 minutes ago.\n\
+             A fork may cost $0.1000 to $0.2000, plus its answer.\n`--into` may name: found, notes.\n\
+             A fork does not hold the results of what the round asked the engine for.\n"
+        );
+        let unknown = previewed_said(&ForkPreviewPage {
+            held: None,
+            cache: ForkCacheState::Unknown,
+            estimate_usd_micros: None,
+            ..page
+        });
+        assert!(unknown.contains("What its session held is not known."), "{unknown}");
+        assert!(
+            unknown.contains("Whether the cache still holds it is not known."),
+            "{unknown}"
+        );
+        assert!(unknown.contains("What a fork may cost is not known."), "{unknown}");
     }
 
     #[tokio::test]

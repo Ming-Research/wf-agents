@@ -123,6 +123,7 @@ pub(super) struct Read {
     ran: ListRead,
     pinged: ListRead,
     forked: ListRead,
+    paid: ListRead,
     left_behind: ListRead,
     short_of_time: ListRead,
     timed: ListRead,
@@ -150,10 +151,13 @@ impl Read {
             ran: ListRead::of(&work.ran, |e| e.at),
             pinged: ListRead::of(&work.pinged, |e| e.at),
             forked: ListRead::of(&work.forked, |e| e.at),
+            paid: ListRead::of(&work.paid, |e| e.at),
             left_behind: ListRead::of(&work.left_behind, |e| e.at),
             short_of_time: ListRead::of(&work.short_of_time, |e| e.at),
             timed: ListRead::of(&work.timed, |e| e.at),
-            beside_last: (work.pinged.last().map(|e| e.at)).max(work.forked.last().map(|e| e.at)),
+            beside_last: (work.pinged.last().map(|e| e.at))
+                .max(work.forked.last().map(|e| e.at))
+                .max(work.paid.last().map(|e| e.at)),
             ends: (r.cancels.len(), r.reopens.len(), r.outside_merges.len()),
             withdrawn,
             latest: work.moments.last().map(|moment| moment.at),
@@ -177,11 +181,13 @@ impl Read {
             && self.ran.goes_on(&work.ran, |e| e.at)
             && self.pinged.goes_on(&work.pinged, |e| e.at)
             && self.forked.goes_on(&work.forked, |e| e.at)
+            && self.paid.goes_on(&work.paid, |e| e.at)
             && self.left_behind.goes_on(&work.left_behind, |e| e.at)
             && self.short_of_time.goes_on(&work.short_of_time, |e| e.at)
             && self.timed.goes_on(&work.timed, |e| e.at)
             && work.pinged[self.pinged.len..].iter().all(|e| after(e.at))
             && work.forked[self.forked.len..].iter().all(|e| after(e.at))
+            && work.paid[self.paid.len..].iter().all(|e| after(e.at))
             && self.ends == (r.cancels.len(), r.reopens.len(), r.outside_merges.len())
     }
 
@@ -879,9 +885,11 @@ impl Lists {
         let r = &before.read;
         // Each entry added is put in its place by its time.
         let mut beside = std::mem::take(&mut before.beside);
-        sorted_in(&mut beside, beside_after(work, r.pinged.len, r.forked.len)?, |entry| {
-            entry.0
-        });
+        sorted_in(
+            &mut beside,
+            beside_after(work, r.pinged.len, r.forked.len, r.paid.len)?,
+            |entry| entry.0,
+        );
         let mut left_behind = std::mem::take(&mut before.left_behind);
         let added = left_behind_in(kept, tally, &work.left_behind[r.left_behind.len..])?;
         sorted_in(&mut left_behind, added, |entry| entry.0);
@@ -1768,11 +1776,27 @@ mod tests {
             });
         }
 
+        /// A fork this work asked of a round of another work and paid for.
+        fn paid(&mut self) {
+            let at = self.next();
+            self.work.paid.push(work::ForkPaid {
+                at,
+                of: 9,
+                run: RunId(1),
+                round: 1,
+                took: work::Took {
+                    usd_micros: 500,
+                    ..work::Took::NOTHING
+                },
+            });
+        }
+
         /// A keep-warm ping of the writer's line, or a fork of the run's first round.
         fn beside(&mut self, fork: Option<u64>) {
             let at = self.next();
             match fork {
                 Some(run) => self.work.forked.push(work::Forked {
+                    payer: None,
                     reading: None,
                     at,
                     run: RunId(run),
@@ -1867,6 +1891,7 @@ mod tests {
             Box::new(|b: &mut Built| b.back(1, false)),
             Box::new(|b: &mut Built| b.beside(None)),
             Box::new(|b: &mut Built| b.beside(Some(1))),
+            Box::new(|b: &mut Built| b.paid()),
             Box::new(|b: &mut Built| b.finish(1)),
             Box::new(|b: &mut Built| b.start(2, "write")),
             Box::new(|b: &mut Built| b.round(2, "opus")),
@@ -1882,6 +1907,7 @@ mod tests {
             Box::new(|b: &mut Built| b.timed("call/101", 3_000)),
             Box::new(|b: &mut Built| b.timed("run/1/round/2", 1_000)),
             Box::new(|b: &mut Built| b.beside(None)),
+            Box::new(|b: &mut Built| b.paid()),
             Box::new(|b: &mut Built| b.finish(3)),
             Box::new(|b: &mut Built| b.start(4, "write")),
             Box::new(|b: &mut Built| b.round(4, "opus")),
@@ -2011,7 +2037,7 @@ mod tests {
                 carried.short_of_time.len(),
                 carried.queued.len()
             ),
-            (3, 1, 1, 4)
+            (5, 1, 1, 4)
         );
         let at = 1_000 * built.place;
         let merged = writer.part_at(&built.work, Some(Ending::Merged(at)), at, Some(carried));

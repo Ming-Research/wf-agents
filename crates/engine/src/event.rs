@@ -230,16 +230,32 @@ pub enum Event {
         run: RunId,
         round: usize,
         n: usize,
+        /// The work that asked for the fork and pays for it, none where the work forked pays.
+        payer: Option<u64>,
         reading: Option<Box<work::fork_tree::Reading>>,
     },
     /// A fork of the session the round of this number of the run ran in, asked a question, ended, having taken this,
     /// whether it answered or not. It is taken of a work that has ended too, and in whatever place the run's round is.
-    Forked { run: RunId, round: usize, took: Took },
+    Forked {
+        run: RunId,
+        round: usize,
+        took: Took,
+        payer: Option<u64>,
+    },
     ForkRead {
         run: RunId,
         round: usize,
         took: Took,
         reading: Box<work::fork_tree::Reading>,
+        payer: Option<u64>,
+    },
+    /// A fork this work asked of the round of this number of the run of the work `of` ended, having taken this: said to
+    /// the work that pays as the fork's end is kept with the work forked.
+    ForkPaid {
+        of: u64,
+        run: RunId,
+        round: usize,
+        took: Took,
     },
     /// The host of the work's repository found the work checked through the pull request of this number, at this
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.

@@ -29,7 +29,7 @@ use crate::versions::RoundLine;
 
 mod forks;
 use forks::PriceChange;
-pub use forks::{FORK_LATER_LIMIT, ForkOrigin, ForkRecovery, ForkTry, LaterRounds, LaterRoundsPage};
+pub use forks::{FORK_LATER_LIMIT, ForkOrigin, ForkRecovery, ForkTry, LastRefusal, LaterRounds, LaterRoundsPage};
 
 /// How many values a history needs at least before it gives a line: 19, of which a value of the same kind is the largest
 /// one time in twenty, so that a line from fewer would stand on too little. It is the same for every installation, and
@@ -333,6 +333,7 @@ struct ListsRead {
     sessions: ListRead,
     pinged: ListRead,
     forked: ListRead,
+    paid: ListRead,
     halted: ListRead,
     finished: ListRead,
     let_go: ListRead,
@@ -1278,6 +1279,17 @@ impl Tally {
         }
     }
 
+    /// Counts what a fork the work pays for took.
+    fn add_forked(&mut self, work: &Work, at: decide::Seq, took: &work::Took) {
+        self.spent += took.usd_micros;
+        let (forked, broken) = self.took.forked.and(took);
+        self.took.forked = forked;
+        if let Some(why) = broken {
+            self.fault_at(FaultAt::Beside(at), why);
+        }
+        keep_spend(&mut self.spends, work.time_of(at), took);
+    }
+
     /// Whether each list the tally read goes on from where it was read.
     fn goes_on(&self, work: &Work) -> bool {
         let (m, r) = (&self.read, &work.records);
@@ -1291,6 +1303,7 @@ impl Tally {
             && m.sessions.goes_on(&work.sessions, |e| e.at)
             && m.pinged.goes_on(&work.pinged, |e| e.at)
             && m.forked.goes_on(&work.forked, |e| e.at)
+            && m.paid.goes_on(&work.paid, |e| e.at)
             && m.halted.goes_on(&r.halted, |e| e.at)
             && m.finished.goes_on(&r.finished, |e| e.at)
             && m.let_go.goes_on(&r.let_go, |e| e.at)
@@ -1330,6 +1343,7 @@ impl Tally {
         let sessions = &work.sessions[m.sessions.len..];
         let pinged = &work.pinged[m.pinged.len..];
         let forked = &work.forked[m.forked.len..];
+        let paid = &work.paid[m.paid.len..];
         // The calls, finishes and lettings go of the runs, which the rows of runs that only ask for calls are read from,
         // from the place of the last finish read.
         let finished_after = m.finished.last.max(m.done.last);
@@ -1369,6 +1383,7 @@ impl Tally {
             .chain(sessions.iter().map(|e| e.at))
             .chain(pinged.iter().map(|e| e.at))
             .chain(forked.iter().map(|e| e.at))
+            .chain(paid.iter().map(|e| e.at))
             .chain(halted.iter().map(|e| e.at))
             .chain(finished.iter().map(|e| e.at))
             .chain(let_go.iter().map(|e| e.at))
@@ -1706,13 +1721,13 @@ impl Tally {
             if indexes_forks {
                 self.fork_reading(fork, m.forked.len + index);
             }
-            self.spent += fork.took.usd_micros;
-            let (forked, broken) = self.took.forked.and(&fork.took);
-            self.took.forked = forked;
-            if let Some(why) = broken {
-                self.fault_at(FaultAt::Beside(fork.at), why);
+            // A fork another work asked for and pays is no part of what this work spent.
+            if fork.payer.is_none() {
+                self.add_forked(work, fork.at, &fork.took);
             }
-            keep_spend(&mut self.spends, work.time_of(fork.at), &fork.took);
+        }
+        for fork in paid {
+            self.add_forked(work, fork.at, &fork.took);
         }
         // The usage: the rounds that began, the calls made and those that had their result, then the rounds that came back.
         for (run, number, began) in begun {
@@ -1753,6 +1768,7 @@ impl Tally {
             sessions: ListRead::of(&work.sessions, |e| e.at),
             pinged: ListRead::of(&work.pinged, |e| e.at),
             forked: ListRead::of(&work.forked, |e| e.at),
+            paid: ListRead::of(&work.paid, |e| e.at),
             halted: ListRead::of(&r.halted, |e| e.at),
             finished: ListRead::of(&r.finished, |e| e.at),
             let_go: ListRead::of(&r.let_go, |e| e.at),
@@ -3007,6 +3023,7 @@ pub(crate) mod tests {
         });
         assert_eq!(totals(&work).0, 1_020_000.0);
         work.forked.push(work::Forked {
+            payer: None,
             reading: None,
             at: decide::Seq(6),
             run: decide::RunId(1),
@@ -3017,6 +3034,46 @@ pub(crate) mod tests {
             },
         });
         assert_eq!(totals(&work).0, 1_320_000.0, "a fork counts in what the work spent");
+    }
+
+    #[test]
+    fn a_fork_counts_in_what_the_work_that_pays_for_it_spent_as_the_tally_reads_on() {
+        let outline = outline_with_agent();
+        let mut grown = Grown::default();
+        let mut tally = Tally::of_outline(&outline, &grown.work, &as_named);
+        let took = |usd_micros| work::Took {
+            usd_micros,
+            ..work::Took::NOTHING
+        };
+        // Another work paid for the fork of this work's round; this work paid for its fork of another's.
+        let at = grown.next();
+        grown.work.forked.push(work::Forked {
+            payer: Some(2),
+            reading: None,
+            at,
+            run: decide::RunId(1),
+            round: 1,
+            took: took(300_000),
+        });
+        let at = grown.next();
+        grown.work.paid.push(work::ForkPaid {
+            at,
+            of: 3,
+            run: decide::RunId(1),
+            round: 1,
+            took: took(40_000),
+        });
+        let line_of = |cell: &CellId| outline.cell(cell)?.line.clone();
+        tally.catch_up(
+            (None, grown.work.readings.len()),
+            &grown.work,
+            (&from_of_block, &line_now(&line_of)),
+            &|cell| Some(cell.clone()),
+            &as_named,
+        );
+        let rebuilt = Tally::of_outline(&outline, &grown.work, &as_named);
+        assert_eq!((tally.totals().0, rebuilt.totals().0), (40_000.0, 40_000.0));
+        assert_eq!(totals(&grown.work).0, 40_000.0);
     }
 
     #[test]
@@ -3736,6 +3793,7 @@ pub(crate) mod tests {
         fn fork(&mut self, run: u64, usd_micros: u64) {
             let at = self.next();
             self.work.forked.push(work::Forked {
+                payer: None,
                 reading: None,
                 at,
                 run: RunId(run),
@@ -5021,6 +5079,7 @@ pub(crate) mod tests {
 
             let early = grown.next();
             grown.work.fork_began.push(work::ForkBegan {
+                payer: None,
                 reading: None,
                 at: early,
                 run: RunId(1),
@@ -5056,6 +5115,7 @@ pub(crate) mod tests {
 
             let late = grown.next();
             grown.work.fork_began.push(work::ForkBegan {
+                payer: None,
                 reading: None,
                 at: late,
                 run: RunId(1),

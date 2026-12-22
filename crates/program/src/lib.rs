@@ -603,6 +603,9 @@ pub trait Program: Send + Sync {
     /// (`research/fork-before-compaction.md`).
     fn forks_at_earlier_round(&self) -> bool;
 
+    /// How many messages a fork is sent, each of which reads the session.
+    fn fork_messages(&self) -> usize;
+
     /// A round's start, in the session as `round` says.
     fn round(&self, round: &RoundStart) -> Start;
     /// A fork of the session of `round`, which changes nothing of the session: begun at the message `begins` names, or

@@ -80,6 +80,17 @@ pub type ModelOf<'a> = &'a dyn Fn(&str, &str) -> String;
 /// programs may name a model alike, and each is priced from its own reports.
 pub type Priced = (String, String);
 
+/// What a fork of a session that holds `held` tokens may cost, in millionths of a dollar, where the program sends
+/// `messages` messages: the lowest reads the whole session from the cache each time, the highest writes it there anew
+/// first. What the fork writes back is left out, being small beside what it reads.
+pub fn fork_estimate(prices: Prices, shape: &Shape, held: u64, messages: usize) -> (u64, u64) {
+    let held = held as f64;
+    let messages = messages.max(1) as f64;
+    let low = messages * held * prices.read;
+    let high = held * shape.written * prices.input + (messages - 1.0) * held * prices.read;
+    (low.round() as u64, high.round() as u64)
+}
+
 /// The reports for one program as of a fork's recorded start. Copies share the map until a model's summary changes.
 #[derive(Clone, Debug, Default)]
 pub struct ForkPrices(SharedMap<String, ModelReports>);
@@ -691,5 +702,27 @@ pub(crate) mod tests {
             ..SHAPE
         };
         assert_eq!(dearer.unmeasured_pings(), 7);
+    }
+}
+
+#[cfg(test)]
+mod estimate_tests {
+    use super::*;
+
+    // The lowest a fork may cost reads the session once for each message; the highest writes it anew first.
+    #[test]
+    fn a_forks_estimate_reads_the_session_for_each_message_at_the_least_and_writes_it_first_at_the_most() {
+        let prices = Prices {
+            input: 4.0,
+            read: 0.4,
+            output: None,
+        };
+        let shape = Shape {
+            written: 1.25,
+            output: None,
+            read_most: 0.1,
+        };
+        assert_eq!(fork_estimate(prices, &shape, 1_000, 2), (800, 5_400));
+        assert_eq!(fork_estimate(prices, &shape, 1_000, 1), (400, 5_000));
     }
 }

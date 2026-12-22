@@ -50,6 +50,7 @@ fn places_held(part: &Work) -> Vec<Seq> {
     places.extend(part.said_sessions.iter().map(|e| e.at));
     places.extend(part.pinged.iter().map(|e| e.at));
     places.extend(part.forked.iter().map(|e| e.at));
+    places.extend(part.paid.iter().map(|e| e.at));
     places.extend(part.fork_began.iter().map(|e| e.at));
     places.extend(part.began_on.iter().map(|e| e.at));
     places.extend(part.timed.iter().map(|e| e.at));
@@ -381,6 +382,7 @@ fn every_list() -> Work {
     });
     let place = at(&w);
     w.fork_began.push(work::ForkBegan {
+        payer: None,
         reading: None,
         at: place,
         run,
@@ -389,8 +391,17 @@ fn every_list() -> Work {
     });
     let place = at(&w);
     w.forked.push(work::Forked {
+        payer: None,
         reading: None,
         at: place,
+        run,
+        round: 1,
+        took: Took::NOTHING,
+    });
+    let place = at(&w);
+    w.paid.push(work::ForkPaid {
+        at: place,
+        of: 1,
         run,
         round: 1,
         took: Took::NOTHING,
@@ -539,6 +550,7 @@ fn put(made: &mut Work, part: Work) {
         said_sessions,
         pinged,
         forked,
+        paid,
         fork_began,
         began_on,
         timed,
@@ -668,6 +680,7 @@ fn put(made: &mut Work, part: Work) {
     made.said_sessions.extend(said_sessions);
     made.pinged.extend(pinged);
     made.forked.extend(forked);
+    made.paid.extend(paid);
     made.fork_began.extend(fork_began);
     made.began_on.extend(began_on);
     made.timed.extend(timed);
@@ -739,6 +752,7 @@ fn the_parts_of_a_work_read_by_places_make_up_the_work_read_whole() {
         whole.said_sessions.len(),
         whole.pinged.len(),
         whole.forked.len(),
+        whole.paid.len(),
         whole.fork_began.len(),
         whole.began_on.len(),
         whole.timed.len(),

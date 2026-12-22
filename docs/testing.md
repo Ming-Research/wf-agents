@@ -440,7 +440,10 @@ of each part.
     why it acted as it did is refused whole by the model's safety check (it happened on 2026-11-08). Claude receives
     an opening message shared by all forks of the round so they can use the same prompt cache, then receives the
     question. Codex receives the question alone. A fork's spend covers all its messages and is kept with the
-    work. A fork names the text block for its answer with `--into` and writes there, including its reason if it has
+    work whose round is forked; where another work asks for the fork, that work pays it: it counts in that work's spend
+    and budget, not in the forked work's. Before paying, `preview` on the tool, or `wf-agents fork --preview`, says
+    without calling a model whether the round can be forked, what its session held, whether the cache still holds it,
+    what a fork may cost and the blocks its answer may go into. A fork names the text block for its answer with `--into` and writes there, including its reason if it has
     nothing to point out.
     A cell of the engineer flow or of the study flow asks the same by the tool `fork`, of any work, one that goes on, as
     the architect's work does, as well as one that has ended: a fork of a work that has not ended begins at the round's
