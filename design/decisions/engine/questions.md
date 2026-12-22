@@ -53,8 +53,17 @@ A question is an entry in its cell's questions, not in a text: a text the cell w
 - rejected: an agent proposed that a question name the block and the section it belongs to; the owner rejected it, because only a text embeds a question, and the text refers to the question anyway, so no reference both ways is needed.
 
 ### decision the-check-holds-a-protected-change-until-the-owner-lets-it-merge
-The engine asks the owner to let each file a work changes under protected paths merge, recommending it: asked as a round ends it holds nothing; the check before the merge needs each file let merge.
+The owner lets each protected file's change merge by a question the engine asks and recommends: asked at a round's end it holds nothing; the check before the merge needs every file let.
 - replaced: Nothing stopping a change to the protected paths was on main; the owner changed it, because such a change should wait for his yes before the merge, as one more question waited for like the others.
 - rejected: the owner proposed a cell of its own that checks a change to the protected paths; the owner rejected it, because the engine asking a question about it needs no cell of its own.
 - replaced: The question asked when a round changed protected files, holding the work until the owner answered, was on main; the owner changed it, because the check holds to the change he let merge and a later change is asked about again, so a stop midway only made the work wait.
 - rejected: an agent proposed that the question recommend no option, with the work going on as if the change may merge; the owner rejected it, because going on by that option before the answer is recommending it.
+
+### decision an-answer-on-a-protected-change-holds-while-it-stands-in-its-place
+An answer on a protected file's change holds while that change, applied to main's file as it now is, gives the work's file.
+- replaced: Telling a change by its lines alone once main had changed the file was on main; the architect changed it for the owner, because the same lines moved where they affect another thing kept the answer.
+- rejected: an agent proposed telling a change with the three lines around it; the architect rejected it for the owner, because main changing only nearby text would send an unchanged change to review again.
+
+### decision a-refused-protected-change-is-acted-on-not-asked-again
+A refused protected change left as it was is not asked about as a round ends: the cell the answer runs is sent back until it takes it back, changes it or gives a new reason.
+- replaced: Asking again as each later round ended was on main; the architect changed it for the owner, because the same question brought nothing new to judge.

@@ -11,6 +11,7 @@ mod advance;
 mod cut;
 mod follow;
 mod local_host;
+mod protected_changes;
 mod short;
 pub(crate) mod starts;
 

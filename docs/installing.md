@@ -11,9 +11,11 @@ The program is made by the workflow `build.yml` on each push to `main`, for macO
 the flows built into it, and kept 30 days as the artifact `wf-agents-macos-arm64-<commit>`. Nothing is compiled on the
 machine that installs. The program says the commit it was built from in `wf-agents --version`.
 
-The engine needs git 2.41 or newer on the machine it runs on: it reads what a fetch from GitHub wrote from what
-`git fetch --porcelain` prints, which an older git does not know. The engine does not look at git's version as it
-starts; with an older git, each fetch from GitHub fails, saying that git 2.41 or newer is needed.
+The engine needs git 2.43 or newer on the machine it runs on: it reads what a fetch from GitHub wrote from what
+`git fetch --porcelain` prints, and it compares a protected file's change across main with `git merge-file
+--object-id`, which older gits do not know. The engine does not look at git's version as it starts; with a git older
+than 2.41 each fetch from GitHub fails, saying that git 2.41 or newer is needed, and with 2.41 or 2.42 the look at a
+protected file whose change main has moved fails, saying git's words.
 
 ## Installing
 

@@ -595,6 +595,10 @@ pub enum Unmet {
     /// the return nor the engine's question that stands of the file as it is says why: as the engine found it, looking
     /// at the branch as the round ended.
     Unexplained { path: String },
+    /// The work's branch, as the round left it, changes the file of this path, which the project protects, as it was
+    /// when the change was turned down, and the return gives no new reason for it: found by the engine as the round of
+    /// the cell the answer runs ended.
+    Refused { path: String },
     /// The work's branch, as the round left it, changes the file of this path, which holds the project's expected
     /// values, and neither the return nor an earlier return of the work says why, for the file's change as it is: as
     /// the engine found it, looking at the branch as the round ended.
@@ -730,6 +734,7 @@ impl Unmet {
             Unmet::NotAnswered { .. } => "not_answered",
             Unmet::NotReplied { .. } => "not_replied",
             Unmet::Unexplained { .. } => "unexplained",
+            Unmet::Refused { .. } => "refused",
             Unmet::UnexplainedExpected { .. } => "unexplained_expected",
             Unmet::NotATest { .. } => "not_a_test",
             Unmet::NotByIdentity { .. } => "not_by_identity",
@@ -815,7 +820,10 @@ impl Unmet {
             | Unmet::NotAnswerable { name }
             | Unmet::NotAnswered { name }
             | Unmet::TreeUnchanged { name, .. } => vec![text("name", name)],
-            Unmet::Unexplained { path } | Unmet::UnexplainedExpected { path } | Unmet::NotATest { path } => {
+            Unmet::Unexplained { path }
+            | Unmet::Refused { path }
+            | Unmet::UnexplainedExpected { path }
+            | Unmet::NotATest { path } => {
                 vec![text("path", path)]
             }
             Unmet::NotByIdentity {
@@ -956,6 +964,7 @@ impl Unmet {
             | Unmet::NotAnswered { .. }
             | Unmet::NotReplied { .. }
             | Unmet::Unexplained { .. }
+            | Unmet::Refused { .. }
             | Unmet::UnexplainedExpected { .. }
             | Unmet::NotATest { .. }
             | Unmet::NotByIdentity { .. }

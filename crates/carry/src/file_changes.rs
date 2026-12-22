@@ -7,7 +7,9 @@
 //! main changing the same file elsewhere is no other change and a change of any of those lines is another change. While
 //! main's file is as it was, it is told by the content the file ends with as well, so that the same lines put elsewhere
 //! in the file are another change; once main's file is another, that content is main's too, and the lines alone tell the
-//! change ([`Told::is`]).
+//! change ([`Told::is`]). That is how a reason of expected values holds. The protected paths ask where a change stands
+//! too, and so keep, in [`File::carried`], which earlier tellings are this change on main's file as it now is
+//! ([`crate::protected`]).
 //!
 //! Git is run with no program the repository's configuration or attributes could name, and so that neither can keep a
 //! file's content out of the change shown and told: each diff compares two commits and is given as text, with no
@@ -94,6 +96,9 @@ pub(crate) struct File {
     pub(crate) removed: usize,
     /// Its change, as text.
     pub(crate) diff: String,
+    /// The earlier tellings of the file that are this change on main's file as it is now, filled by the look that
+    /// compares them ([`crate::protected::carry`]).
+    pub(crate) carried: Vec<Told>,
 }
 
 impl File {
@@ -120,6 +125,7 @@ impl File {
             added: words(b'+'),
             removed: words(b'-'),
             diff: String::from_utf8_lossy(diff).trim_end().to_string(),
+            carried: Vec::new(),
         })
     }
 }

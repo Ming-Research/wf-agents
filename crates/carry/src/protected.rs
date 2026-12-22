@@ -5,14 +5,23 @@
 //! The work's own change under those paths, and how a file's change is told, are those of [`crate::file_changes`].
 //!
 //! The owner lets each file's change merge on its own ([`held`]): one he let merge is not shown again, whatever becomes
-//! of the other files, until he says of a question that asked about the file that it is to be taken back. The engine
+//! of the other files, until he says of a question that asked about the file that it is to be taken back. A file's
+//! change is the one asked about where it is told the same, or, where main has changed the file since, where that change
+//! applied to main's file as it is now gives the work's file ([`carry`]), so that the same lines put elsewhere are
+//! another change.
+//!
+//! A change the owner turned down and the work left as it was, with no reason other than those it was asked with then, is
+//! not asked again as a round ends ([`look`]): the return of the cell the answer runs is sent back until it takes the
+//! change back, changes it or gives a new reason. Asked again, the question says it was turned down before, and why it
+//! was asked then. The engine
 //! asks him of the files he has not let merge by itself, in the question of `agents/asks.toml` (`[protected]`), which
 //! shows each with why the work says it is needed, how many words it adds and removes and its change, and recommends
 //! the option `merges` names, which lets them merge: asked again under its name where those files or their changes are
 //! others, or where the work gives another reason for one while the question stands unanswered, withdrawn once the work
-//! touches none of the paths, or none but what he let merge while it stands unanswered. The owner's yes to a change
-//! holds while the change is the same, whatever reason is given for it after. The question is the engine's, beside what
-//! the round returns, and no agent writes it.
+//! touches none of the paths, or, while it stands unanswered, none but what he let merge or, as a round ends, what he
+//! turned down and the work left as it was with no new reason. The owner's yes to a change holds while the change is the
+//! same, whatever reason is given for it after. The question is the engine's, beside what the round returns, and no
+//! agent writes it.
 //!
 //! Why a file is changed is the work's, said in the field `protected_changes` of a return that does the cell's work,
 //! under the file's path, and it stands for the file as it then is: the question asked carries it, and a later version
@@ -40,7 +49,8 @@ use serde_json::{Value, json};
 use work::{Question, Way, Work};
 
 use crate::file_changes::{Change, File, Told, change};
-use crate::git::Place;
+use crate::git::{self, Place};
+use crate::programs::Git;
 use crate::refresh::Judging;
 
 /// What the engine says beside a file of the question, by the file's path: of the project's declaration, that the engine
@@ -77,7 +87,7 @@ impl Kept {
     /// Whether it is the change of the file as it is.
     fn is(&self, file: &File) -> bool {
         match self {
-            Kept::Told(told) => told.is(&file.told),
+            Kept::Told(told) => *told == file.told || file.carried.contains(told),
             Kept::Ends(content) => *content == file.told.to,
         }
     }
@@ -147,26 +157,111 @@ impl Standing {
     }
 }
 
-/// The files of the change the owner has not let merge, in the change's order. He let one merge where he answered a
-/// question that asked about its change as it is with the option `merges` names, and answered none that asked about the
-/// file with another option since: that option takes back the whole change of each file it is asked about.
-pub(crate) fn held<'c>(work: &Work, words: &AskProtected, change: &'c Change) -> Vec<&'c File> {
+/// Fills each file's [`File::carried`] with the tellings the work's questions asked about that are its change on main's
+/// file as it is now: those of the same lines and another file of main's, where git's three way merge of that change with
+/// main's file as it was and as it is gives the file's content. Any other end of the merge (a conflict, content it cannot
+/// merge, an object it has not) makes another change, so that it is asked about. A git that cannot make the comparison,
+/// by not starting, by not knowing an option or by a signal, fails the look.
+pub(crate) async fn carry(place: &Place, work: &Work, words: &AskProtected, change: &mut Change) -> Result<(), String> {
+    let asked: Vec<BTreeMap<String, Kept>> = (work.records.questions.iter())
+        .filter(|q| q.engine && q.name == words.name)
+        .filter_map(|q| match work.question(q)? {
+            Question::Asked { about, .. } => Some(kept(about.as_deref()?)),
+            Question::Withdrawn { .. } => None,
+        })
+        .collect();
+    for file in &mut change.files {
+        let mut compared: Vec<&Told> = Vec::new();
+        for told in asked.iter().filter_map(|files| files.get(&file.path)) {
+            let Kept::Told(told) = told else { continue };
+            if told.lines != file.told.lines || told.from == file.told.from || compared.contains(&told) {
+                continue;
+            }
+            compared.push(told);
+            let args = [
+                "merge-file",
+                "--quiet",
+                "--object-id",
+                file.told.from.as_str(),
+                told.from.as_str(),
+                told.to.as_str(),
+            ];
+            let merged = git::said_with(Git::Read, &place.dir, &git::With::default(), &args).await?;
+            match merged.code {
+                Some(0) if merged.out == file.told.to => file.carried.push(told.clone()),
+                // 129 is git's end for an option it does not know.
+                Some(129) | None => {
+                    return Err(format!(
+                        "git merge-file could not compare the change of {}: {}",
+                        file.path, merged.err
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A version of the question that was answered, as the answers are read: the files it asked about, why it said each is
+/// changed, and whether the answer lets them merge.
+struct Answer<'w> {
+    files: BTreeMap<String, Kept>,
+    reasons: &'w BTreeMap<String, String>,
+    lets: bool,
+}
+
+/// The answered versions of the question, oldest answer first.
+fn answered<'w>(work: &'w Work, words: &AskProtected) -> Vec<Answer<'w>> {
     let records = &work.records;
     let mut answers: Vec<&Answered> = (records.answers.iter()).filter(|a| a.question == words.name).collect();
     answers.sort_by_key(|answer| answer.at);
-    let answered: Vec<(BTreeMap<String, Kept>, bool)> = (answers.into_iter())
+    (answers.into_iter())
         .filter_map(|answer| {
             let version =
                 (records.questions.iter()).find(|q| q.engine && q.name == answer.question && q.at == answer.version)?;
             match work.question(version)? {
-                Question::Asked { about, .. } => Some((kept(about.as_deref()?), answer.option == words.merges)),
+                Question::Asked { about, reasons, .. } => Some(Answer {
+                    files: kept(about.as_deref()?),
+                    reasons,
+                    lets: answer.option == words.merges,
+                }),
                 Question::Withdrawn { .. } => None,
             }
         })
-        .collect();
+        .collect()
+}
+
+/// For each of these files whose very change was turned down, by its path, the reasons the versions turned down were
+/// asked with, oldest answer first, `None` for one that said none. A file is not among them where its change was never
+/// turned down, or the latest answer about it lets it merge.
+fn turned_down(work: &Work, words: &AskProtected, files: &[&File]) -> BTreeMap<String, Vec<Option<String>>> {
+    let answered = answered(work, words);
+    let mut past = BTreeMap::new();
+    for file in files {
+        let about_it = (answered.iter()).filter(|a| a.files.get(&file.path).is_some_and(|kept| kept.is(file)));
+        let (mut reasons, mut let_last) = (Vec::new(), false);
+        for answer in about_it {
+            let_last = answer.lets;
+            if !answer.lets {
+                reasons.push(answer.reasons.get(&file.path).cloned());
+            }
+        }
+        if !let_last && !reasons.is_empty() {
+            past.insert(file.path.clone(), reasons);
+        }
+    }
+    past
+}
+
+/// The files of the change the owner has not let merge, in the change's order. He let one merge where he answered a
+/// question that asked about its change as it is with the option `merges` names, and answered none that asked about the
+/// file with another option since: that option takes back the whole change of each file it is asked about.
+pub(crate) fn held<'c>(work: &Work, words: &AskProtected, change: &'c Change) -> Vec<&'c File> {
+    let answered = answered(work, words);
     let merges = |file: &File| {
-        (answered.iter()).fold(false, |merges, (files, lets)| match files.get(&file.path) {
-            Some(kept) => *lets && (merges || kept.is(file)),
+        (answered.iter()).fold(false, |merges, answer| match answer.files.get(&file.path) {
+            Some(kept) => answer.lets && (merges || kept.is(file)),
             None => merges,
         })
     };
@@ -208,7 +303,33 @@ pub(crate) fn asking(
     let standing = standing(work, words);
     let held = held(work, words, change);
     let reasons = reasons(standing.as_ref(), &held, given);
-    asked(standing.as_ref(), words, change, (&held, reasons, notes), true)
+    let before = before(&turned_down(work, words, &held));
+    let shown = Shown {
+        files: &held,
+        reasons,
+        notes,
+        before: &before,
+    };
+    asked(standing.as_ref(), words, change, shown, true)
+}
+
+/// By a file's path, why it was asked with when its change was last turned down.
+type Before = BTreeMap<String, Option<String>>;
+
+/// What the question shows of the files it asks about: each file, why the work changes it, what the engine says beside
+/// it, and why it was asked before where its change was turned down.
+struct Shown<'s, 'f> {
+    files: &'s [&'f File],
+    reasons: BTreeMap<String, String>,
+    notes: &'s Notes,
+    before: &'s Before,
+}
+
+/// Why each of the files turned down ([`turned_down`]) was asked with when it last was ([`Before`]).
+fn before(past: &BTreeMap<String, Vec<Option<String>>>) -> Before {
+    (past.iter())
+        .filter_map(|(path, reasons)| Some((path.clone(), reasons.last()?.clone())))
+        .collect()
 }
 
 /// What [`asking`] says, of a change and of the files of it the owner has not let merge, with the reasons of those; the
@@ -217,7 +338,12 @@ fn asked(
     standing: Option<&Standing>,
     words: &AskProtected,
     change: &Change,
-    (held, reasons, notes): (&[&File], BTreeMap<String, String>, &Notes),
+    Shown {
+        files: held,
+        reasons,
+        notes,
+        before,
+    }: Shown<'_, '_>,
     waits: bool,
 ) -> Option<Question> {
     if held.is_empty() {
@@ -245,7 +371,12 @@ fn asked(
                 ("why", why.as_str()),
                 ("diff", file.diff.as_str()),
             ];
-            let text = fill(&words.file, &places);
+            let mut text = fill(&words.file, &places);
+            if let Some(why) = before.get(&file.path) {
+                // default: a version that said no reason is shown with the engine's words for none (`no_reason`).
+                let why = why.as_ref().unwrap_or(&words.no_reason);
+                text = format!("{text}\n\n{}", fill(&words.refused_before, &[("why", why)]));
+            }
             match notes.get(&file.path) {
                 Some(note) => format!("{text}\n\n{note}"),
                 None => text,
@@ -277,6 +408,9 @@ pub(crate) struct Looked {
     /// The path of each file of the change of which neither the return nor the question that stands says why, and that
     /// the owner did not let merge, where the return does the cell's work, which is sent back for them.
     pub(crate) unexplained: Vec<String>,
+    /// The path of each file whose change the owner turned down and the work left as it was with no new reason, where
+    /// the return does the cell's work and the cell is the one the answer runs, which is sent back for them.
+    pub(crate) refused: Vec<String>,
 }
 
 /// What the engine finds of the work's change under the protected paths at the head of its branch as a round ends,
@@ -284,44 +418,89 @@ pub(crate) struct Looked {
 /// only asks for calls: the early notice of what the check before the merge holds the work to. Where a file the owner
 /// has not let merge has no reason ([`reasons`]), nothing is asked, and a return that does the cell's work is sent back
 /// for each such file; one that asks for calls cannot say why, and the round of its run that does the cell's work is
-/// held to it. The change is taken from `base`, where the work's branch left main, which a project that protects no
-/// path is not given.
+/// held to it. A file whose change the owner turned down ([`turned_down`]) and that no reason of the return or of the
+/// unanswered question is new for is not asked about; where the return does the cell's work and `answers_here` says the
+/// cell is the one the answer runs, it is sent back for it, in the same return as for the unexplained files. The change
+/// is taken from `base`, where the work's branch left main, which a project that protects no path is not given.
 pub(crate) async fn look(
     place: &Place,
     base: Option<&str>,
     (paths, judging): (&[String], Option<&Judging>),
     words: &AskProtected,
     work: &Work,
-    given: Option<&BTreeMap<String, String>>,
+    (given, answers_here): (Option<&BTreeMap<String, String>>, bool),
 ) -> Result<Looked, String> {
-    let change = match base {
+    let mut change = match base {
         Some(base) => change(place, base, &place.reference(), paths).await?,
         None if paths.is_empty() => Change::default(),
         None => {
             return Err("the protected paths were to be looked at without where the work's branch left main".into());
         }
     };
+    carry(place, work, words, &mut change).await?;
     let none = BTreeMap::new();
     let standing = standing(work, words);
-    let held = held(work, words, &change);
+    let mut held = held(work, words, &change);
     // default: no given reasons means the round only asks for calls, which the doc states, and the unexplained files
     // are then not held to it.
-    let reasons = reasons(standing.as_ref(), &held, given.unwrap_or(&none));
+    let mut reasons = reasons(standing.as_ref(), &held, given.unwrap_or(&none));
+    let past = turned_down(work, words, &held);
+    let before = before(&past);
+    let mut refused = Vec::new();
+    held.retain(|file| {
+        let Some(past) = past.get(&file.path) else {
+            return true;
+        };
+        // A reason is new where no version turned down was asked with it: the return's, or else the one the
+        // unanswered question already stands with.
+        let new = |why: &String| !why.trim().is_empty() && !past.iter().any(|p| p.as_deref() == Some(why.trim()));
+        let returned = given.and_then(|g| g.get(&file.path)).filter(|why| new(why));
+        let standing_says = (standing.as_ref())
+            .filter(|s| !s.answered && s.of(file))
+            .and_then(|s| s.reasons.get(&file.path))
+            .filter(|why| new(why));
+        match returned.or(standing_says) {
+            Some(why) => {
+                reasons.insert(file.path.clone(), why.trim().to_string());
+                true
+            }
+            None => {
+                reasons.remove(&file.path);
+                refused.push(file.path.clone());
+                false
+            }
+        }
+    });
     let unexplained: Vec<String> = (held.iter())
         .filter(|file| !reasons.contains_key(&file.path))
         .map(|file| file.path.clone())
         .collect();
-    if !unexplained.is_empty() {
-        let unexplained = if given.is_some() { unexplained } else { Vec::new() };
+    let (unexplained_here, refused_here) = match given {
+        Some(_) => (unexplained.clone(), if answers_here { refused } else { Vec::new() }),
+        None => (Vec::new(), Vec::new()),
+    };
+    if !unexplained.is_empty() || !refused_here.is_empty() {
         return Ok(Looked {
             asks: None,
-            unexplained,
+            unexplained: unexplained_here,
+            refused: refused_here,
         });
     }
     let notes = notes(judging, words, &held, &place.reference()).await;
     Ok(Looked {
-        asks: asked(standing.as_ref(), words, &change, (&held, reasons, &notes), false),
-        unexplained: Vec::new(),
+        asks: asked(
+            standing.as_ref(),
+            words,
+            &change,
+            Shown {
+                files: &held,
+                reasons,
+                notes: &notes,
+                before: &before,
+            },
+            false,
+        ),
+        ..Looked::default()
     })
 }
 
@@ -332,9 +511,7 @@ pub(crate) mod tests {
     use work::Back;
 
     use super::*;
-    use crate::git;
     use crate::git::tests::{Repo, commit, marking, run};
-    use crate::programs::Git;
 
     const WORK: WorkNumber = WorkNumber(1);
 
@@ -414,13 +591,23 @@ pub(crate) mod tests {
         commit(dir, file, text);
     }
 
-    /// What the engine finds as a round ends with the work's branch as it is, the round's return saying this of why,
-    /// none where it only asks for calls.
+    /// What the engine finds as a round of the cell the answer runs ends with the work's branch as it is, the round's
+    /// return saying this of why, none where it only asks for calls.
     async fn found(
         repo: &Repo,
         place: &Place,
         work: &Work,
         given: Option<&BTreeMap<String, String>>,
+    ) -> Result<Looked, String> {
+        found_at(repo, place, work, (given, true)).await
+    }
+
+    /// As [`found`], of a round of the cell the answer runs where `answers_here` says so, else of another.
+    async fn found_at(
+        repo: &Repo,
+        place: &Place,
+        work: &Work,
+        (given, answers_here): (Option<&BTreeMap<String, String>>, bool),
     ) -> Result<Looked, String> {
         let base = git::git(
             Git::Read,
@@ -428,7 +615,15 @@ pub(crate) mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(place, Some(&base), (&paths(), None), &words(), work, given).await
+        look(
+            place,
+            Some(&base),
+            (&paths(), None),
+            &words(),
+            work,
+            (given, answers_here),
+        )
+        .await
     }
 
     /// What the engine asks as a round ends with the work's branch as it is, its return saying why of every file the
@@ -510,7 +705,8 @@ pub(crate) mod tests {
     /// The path of each file of the work's change the owner has not let merge, as the check before the merge looks.
     async fn holds(place: &Place, work: &Work) -> Vec<String> {
         let head = place.reference();
-        let change = change_at(place, "main", &head, &paths()).await.unwrap();
+        let mut change = change_at(place, "main", &head, &paths()).await.unwrap();
+        carry(place, work, &words(), &mut change).await.unwrap();
         let held = held(work, &words(), &change);
         held.into_iter().map(|file| file.path.clone()).collect()
     }
@@ -755,7 +951,7 @@ pub(crate) mod tests {
             found(&repo, &place, &let_it, Some(&BTreeMap::new())).await,
             Ok(Looked::default())
         );
-        // Any other answer leaves the work to say why, or take it back.
+        // Any other answer leaves the work to take it back, change it, or give a reason.
         let other = if words().merges == 1 { 2 } else { 1 };
         let no = found(
             &repo,
@@ -763,8 +959,9 @@ pub(crate) mod tests {
             &asked_with(backstop, Some(other)),
             Some(&BTreeMap::new()),
         )
-        .await;
-        assert_eq!(no.unwrap().unexplained, ["AGENTS.md"]);
+        .await
+        .unwrap();
+        assert_eq!((no.unexplained, no.refused), (vec![], vec!["AGENTS.md".to_string()]));
         // Of a change the question that stands says why, the check asks again, where it must, with that reason.
         let first = because(&[("AGENTS.md", "The guide must say it.")]);
         let asked = found(&repo, &place, &Work::default(), Some(&first))
@@ -860,7 +1057,7 @@ pub(crate) mod tests {
                     name: "protected_files".to_string(),
                     why: words().withdrawn,
                 }),
-                unexplained: Vec::new(),
+                ..Looked::default()
             })
         );
         let work = asked_with(withdrawn.unwrap().asks.unwrap(), None);
@@ -943,6 +1140,144 @@ pub(crate) mod tests {
         assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
         commits(&place.dir, "flow/cell.toml", &lines_with(&[(9, "9\nlimit = 5")]));
         assert_eq!(holds(&place, &let_it).await, ["flow/cell.toml"]);
+    }
+
+    // Main changing the file elsewhere keeps the owner's yes, and does not make the same lines moved to another place
+    // the change they let merge.
+    #[tokio::test]
+    async fn the_same_lines_moved_once_main_changed_the_file_are_another_change() {
+        let (repo, place) = started_on("flow/cell.toml", &lines_with(&[])).await;
+        commits(&place.dir, "flow/cell.toml", &lines_with(&[(3, "3\nlimit = 5")]));
+        let let_it = asked_with(question(&repo, &place, &Work::default()).await, Some(options().0));
+        commits(&repo.project.repo, "flow/cell.toml", &lines_with(&[(12, "twelve")]));
+        run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+        assert_eq!(holds(&place, &let_it).await, Vec::<String>::new());
+        let moved = lines_with(&[(9, "9\nlimit = 5"), (12, "twelve")]);
+        commits(&place.dir, "flow/cell.toml", &moved);
+        assert_eq!(holds(&place, &let_it).await, ["flow/cell.toml"]);
+    }
+
+    // A change the owner turned down, left as it was with no new reason, is not asked again as a later round ends.
+    #[tokio::test]
+    async fn a_change_turned_down_and_left_as_it_was_is_not_asked_again_as_a_round_ends() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let turned_down = asked_with(question(&repo, &place, &Work::default()).await, Some(options().1));
+        let looked = found(&repo, &place, &turned_down, Some(&BTreeMap::new())).await;
+        assert_eq!(
+            looked,
+            Ok(Looked {
+                refused: vec!["AGENTS.md".to_string()],
+                ..Looked::default()
+            })
+        );
+        // Another cell is not sent back, and nothing is asked of it; a return that asks for calls is held to nothing.
+        let elsewhere = found_at(&repo, &place, &turned_down, (Some(&BTreeMap::new()), false)).await;
+        assert_eq!(elsewhere, Ok(Looked::default()));
+        assert_eq!(found(&repo, &place, &turned_down, None).await, Ok(Looked::default()));
+        // The same reason it was turned down with is nothing new.
+        let again = because(&every_reason_of_the_guide());
+        let same = found(&repo, &place, &turned_down, Some(&again)).await.unwrap();
+        assert_eq!((same.asks, same.refused), (None, vec!["AGENTS.md".to_string()]));
+        // The check asks and holds it still, saying it was turned down.
+        assert_eq!(holds(&place, &turned_down).await, ["AGENTS.md"]);
+        let change = change_at(&place, "main", &place.reference(), &paths()).await.unwrap();
+        let asked = asking(&turned_down, &words(), &change, &BTreeMap::new(), &Notes::new());
+        assert!(
+            matches!(&asked, Some(Question::Asked { ask, .. }) if ask.contains(&was_turned_down("The guide must say it."))),
+            "{asked:?}"
+        );
+    }
+
+    /// The reason of the guide the tests' rounds give.
+    fn every_reason_of_the_guide() -> [(&'static str, &'static str); 1] {
+        [("AGENTS.md", "The guide must say it.")]
+    }
+
+    /// What the question says of a file turned down before, asked then with this reason.
+    fn was_turned_down(why: &str) -> String {
+        fill(&words().refused_before, &[("why", why)])
+    }
+
+    // A new reason asks the owner again, saying it was turned down and why it was asked then; so does another change,
+    // which needs a reason of its own, and says nothing of the earlier refusal.
+    #[tokio::test]
+    async fn a_change_turned_down_is_asked_again_with_a_new_reason_or_another_change() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let turned_down = asked_with(question(&repo, &place, &Work::default()).await, Some(options().1));
+        let new = because(&[("AGENTS.md", "A check now reads the line.")]);
+        let anew = found(&repo, &place, &turned_down, Some(&new)).await.unwrap();
+        let Some(Question::Asked { ask, reasons, .. }) = &anew.asks else {
+            panic!("a new reason is not asked: {anew:?}");
+        };
+        assert_eq!(reasons, &new);
+        assert!(ask.contains(&was_turned_down("The guide must say it.")), "{ask}");
+        // Asked again and not yet answered, the question stands with that reason: a later round that says none asks
+        // nothing, withdraws nothing and is not sent back, whichever cell's it is.
+        let first = question(&repo, &place, &Work::default()).await;
+        let asked_again = anew.asks.clone().expect("a question is asked");
+        let waiting = asked_in_turn(&[(first, Some(options().1)), (asked_again, None)]);
+        for answers_here in [true, false] {
+            let later = found_at(&repo, &place, &waiting, (Some(&BTreeMap::new()), answers_here)).await;
+            assert_eq!(later, Ok(Looked::default()), "{answers_here}");
+        }
+        commits(&place.dir, "AGENTS.md", "Other rules.\n");
+        let unsaid = found(&repo, &place, &turned_down, Some(&BTreeMap::new()))
+            .await
+            .unwrap();
+        assert_eq!(
+            (unsaid.unexplained, unsaid.refused),
+            (vec!["AGENTS.md".to_string()], vec![])
+        );
+        let changed = found(&repo, &place, &turned_down, Some(&new)).await.unwrap();
+        let Some(Question::Asked { ask, .. }) = &changed.asks else {
+            panic!("another change is not asked: {changed:?}");
+        };
+        assert!(!ask.contains("turned down"), "{ask}");
+    }
+
+    // A file turned down is left out of what is asked while another not let merge is asked about, and the check holds
+    // both; the cell the answer runs is sent back for the one and the other together.
+    #[tokio::test]
+    async fn a_file_turned_down_is_left_out_of_what_is_asked_of_another_and_the_check_holds_both() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let turned_down = asked_with(question(&repo, &place, &Work::default()).await, Some(options().1));
+        commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
+        let both = found(&repo, &place, &turned_down, Some(&BTreeMap::new()))
+            .await
+            .unwrap();
+        assert_eq!(both.unexplained, ["flow/cell.toml"]);
+        assert_eq!(both.refused, ["AGENTS.md"]);
+        let other = because(&[("flow/cell.toml", "The flow needs the cell.")]);
+        let elsewhere = found_at(&repo, &place, &turned_down, (Some(&other), false))
+            .await
+            .unwrap();
+        let asked = elsewhere.asks.expect("the other file is asked");
+        assert_eq!(files_of(&asked), ["flow/cell.toml"]);
+        assert_eq!(holds(&place, &turned_down).await, ["AGENTS.md", "flow/cell.toml"]);
+    }
+
+    // Main changing the line next to the work's change makes a conflict the work resolves: the change is asked about
+    // again. The telling, asked about in two versions, is compared with main's file once, whatever the comparison says.
+    #[tokio::test]
+    async fn main_changing_the_line_beside_the_works_change_asks_again() {
+        let (repo, place) = started_on("flow/cell.toml", &lines_with(&[])).await;
+        commits(&place.dir, "flow/cell.toml", &lines_with(&[(6, "six")]));
+        let asked = question(&repo, &place, &Work::default()).await;
+        let work = asked_in_turn(&[(asked.clone(), None), (asked, Some(options().0))]);
+        commits(&repo.project.repo, "flow/cell.toml", &lines_with(&[(7, "seven")]));
+        let (merged, said) = git::tests::tried(&place.dir, &["merge", "--no-edit", "main"]);
+        assert!(!merged, "the lines beside each other conflict: {said}");
+        commits(&place.dir, "flow/cell.toml", &lines_with(&[(6, "six"), (7, "seven")]));
+        let mut change = change_at(&place, "main", &place.reference(), &paths()).await.unwrap();
+        let words = words();
+        let comparing = carry(&place, &work, &words, &mut change);
+        let (carried, starts) = git::tests::starts::counted(&repo, comparing).await;
+        carried.unwrap();
+        git::tests::starts::made(&starts, &[("git read", 1)]);
+        assert_eq!(holds(&place, &work).await, ["flow/cell.toml"]);
     }
 
     // Each file is let merge on its own: one let merge is not shown again beside another, the merge is held for the
@@ -1122,7 +1457,7 @@ pub(crate) mod tests {
             (&[], None),
             &words(),
             &Work::default(),
-            Some(&BTreeMap::new()),
+            (Some(&BTreeMap::new()), true),
         )
         .await;
         assert_eq!(asked, Ok(Looked::default()));

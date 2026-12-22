@@ -3359,11 +3359,15 @@ pub(crate) async fn looks_at_the_end(
     if !cell.reads_only {
         let words = &of.beside.asks.protected;
         let judging = declared.judging.clone();
-        let looked = (protected::look(place, base.as_deref(), (paths, judging.as_ref()), words, kept, given).await)
-            .map_err(unread)?;
+        // The cell the answer to the question runs is the one the flow names for it, else the round's own.
+        let answers_here = flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
+        let of_paths = (paths.as_slice(), judging.as_ref());
+        let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
+        let looked = looked.map_err(unread)?;
         came.engine.extend(looked.asks);
         let unexplained = looked.unexplained.into_iter().map(|path| Unmet::Unexplained { path });
         came.found.extend(unexplained);
+        (came.found).extend(looked.refused.into_iter().map(|path| Unmet::Refused { path }));
     }
     if let (true, Some(base)) = (expecting, &base) {
         let at = (base.as_str(), expected_paths);
@@ -5163,6 +5167,51 @@ mod tests {
         of.declared.set(given(None));
         let ask = asked(&of.frozen()).await;
         assert!(!ask.contains(&lead), "{ask}");
+    }
+
+    // A change to a protected file the owner turned down, left as it was, sends back the return of the cell the flow
+    // names for what the engine asks, and asks nothing; another cell that may change the work is not sent back. Fails
+    // where the round's end does not tell the look which cell it is, or drops what the look finds.
+    #[tokio::test]
+    async fn a_rounds_end_sends_back_the_cell_the_answer_runs_for_a_change_turned_down_and_another_cell_not() {
+        use crate::git::tests::{Repo, commit};
+        let repo = Repo::new("true");
+        let started = git::start(&repo.project, &repo.place(WorkNumber(1)), "main", "main", ()).await;
+        let place = started.expect("the work starts").place;
+        commit(&place.dir, "AGENTS.md", "Rules.\n");
+        let (of, flow) = of_repo(&repo);
+        let asks_in = flow.engine_asks_in.clone().expect("the flow names the cell");
+        let cell = |answers: bool| {
+            (flow.cells.iter())
+                .find(|c| !c.reads_only && !c.tests_only && (c.id == asks_in) == answers)
+                .expect("the flow has a cell that writes besides the one asked in")
+                .clone()
+        };
+        let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
+        let found = async |cell: &flow::CellSpec, kept: &Work| {
+            let mut came = Came::default();
+            let ends = (&tests_only::Counted::default(), None);
+            let frozen = of.frozen();
+            let looked = looks_at_the_end(
+                &frozen,
+                &place,
+                (&flow, cell, kept),
+                &mut came,
+                (Some(&reasons), None),
+                ends,
+            );
+            looked.await.expect("the round's end looks");
+            (came.engine, came.found)
+        };
+        let (asked, _) = found(&cell(true), &Work::default()).await;
+        let take_back = 2;
+        assert_ne!(take_back, of.beside.asks.protected.merges);
+        let kept = crate::protected::tests::asked_with(asked[0].clone(), Some(take_back));
+        let refused = Unmet::Refused {
+            path: "AGENTS.md".to_string(),
+        };
+        assert_eq!(found(&cell(true), &kept).await, (Vec::new(), vec![refused]));
+        assert_eq!(found(&cell(false), &kept).await, (Vec::new(), Vec::new()));
     }
 
     // A round's end of a line that may change the work names each commit of the branch that main does not hold and that

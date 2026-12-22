@@ -2761,6 +2761,9 @@ pub struct AskProtected {
     /// Said after the text of the project's declaration among the files, where the engine that is running cannot use it
     /// as the change leaves it: `{why}` why.
     pub declaration_unusable: String,
+    /// Said after the text of a file whose change was turned down before and is asked about again: `{why}` why it was
+    /// asked then.
+    pub refused_before: String,
     pub options: Vec<AskOption>,
     /// The number of the option, counted from 1, by which the owner lets the change of each file asked about merge: the
     /// check before the merge passes a change under the protected paths only where each of its files was let merge so.
@@ -2968,6 +2971,9 @@ pub struct SentBackFaults {
     pub unexplained: String,
     /// `{path}` a file of the project's expected values that the work changes, and of which it says not why.
     pub unexplained_expected: String,
+    /// `{path}` a file the project protects whose change was turned down and that the work left as it was, with no new
+    /// reason.
+    pub refused: String,
     /// `{path}` a file that the run of a line that changes only the project's tests changed, and that is none of them.
     pub not_a_test: String,
     /// `{commit}` a commit of the work's branch, not on main, whose author, `{author}`, or committer, `{committer}`,

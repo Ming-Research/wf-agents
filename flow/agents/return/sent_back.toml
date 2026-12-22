@@ -72,6 +72,9 @@ not_answerable = "The question `{name}` cannot be asked from this cell: no answe
 # A file the project protects, `{path}`, that the work's branch changes as the round left it, and of which neither the
 # return nor the engine's question that stands of the file as it is says why.
 unexplained = "`{path}` is a file the project protects. The work's branch changes it, and nothing says why: say in `protected_changes` why the change is needed, or take it back."
+# A file the project protects, `{path}`, whose change was turned down and that the work's branch holds as it was, with
+# no reason new to the question, as the round of the cell the answer runs left it.
+refused = "`{path}` is a file the project protects. Your branch holds the change to it that was turned down, as it was: take it back, change it, or give new grounds for it in `protected_changes`; the old reason reworded is not new."
 # A file of the project's expected values, `{path}`, that the work's branch changes as the round left it, and of which
 # neither the return nor an earlier return of the work, for the file's change as it is, says why.
 unexplained_expected = "`{path}` holds expected values of the project's tests. The work's branch changes it, and nothing says why: say in `expected_changes` why the new value is what the code should give, or take the change back."

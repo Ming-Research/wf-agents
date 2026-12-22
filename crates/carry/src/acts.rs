@@ -1333,7 +1333,12 @@ pub(crate) async fn check(
         let paths = &gate.protecting.paths;
         let change = {
             let _held = repository.lock().await;
-            file_changes::change(place, &checked.main, &tree, paths).await
+            match file_changes::change(place, &checked.main, &tree, paths).await {
+                Ok(mut change) => protected::carry(place, gate.work, ask, &mut change)
+                    .await
+                    .map(|()| change),
+                Err(why) => Err(why),
+            }
         };
         let change = match change {
             Ok(change) => change,
@@ -2696,6 +2701,38 @@ pub(crate) mod tests {
         let host = Fake::new(&main).judges(Ok(Some(passes())));
         let ask = said(&check_held(&repo, &host, &protecting, &Work::default()).await);
         assert!(!ask.contains(note), "{ask}");
+    }
+
+    // Main changing an approved file elsewhere keeps the check passing; the same lines then moved in the file are held.
+    #[tokio::test]
+    async fn the_check_keeps_a_yes_while_main_changes_the_file_elsewhere_and_holds_the_lines_moved() {
+        let repo = Repo::new("true");
+        let lines = |added: usize, last: &str| -> String {
+            (1..=12)
+                .map(|n| match n {
+                    12 => format!("{last}\n"),
+                    n if n == added => format!("{n}\nlimit = 5\n"),
+                    n => format!("{n}\n"),
+                })
+                .collect()
+        };
+        commit(&repo.project.repo, "AGENTS.md", &lines(0, "12"));
+        let main = run(&repo.project.repo, &["rev-parse", "main"]);
+        let started = start_with(&repo, &Fake::new(&main)).await.unwrap();
+        commit(&started.place.dir, "AGENTS.md", &lines(3, "12"));
+        let protecting = protecting(&["AGENTS.md"]);
+        let words = protecting.words.clone().unwrap();
+        let first = check_held(&repo, &Fake::new(&main), &protecting, &Work::default()).await;
+        let work = crate::protected::tests::asked_with(first.asks.clone().unwrap(), Some(words.merges));
+        commit(&repo.project.repo, "AGENTS.md", &lines(0, "twelve"));
+        let moved = run(&repo.project.repo, &["rev-parse", "main"]);
+        let host = Fake::new(&moved).judges(Ok(Some(passes())));
+        let kept = check_held(&repo, &host, &protecting, &work).await;
+        assert_eq!((kept.failed, kept.asks), (None, None));
+        commit(&started.place.dir, "AGENTS.md", &lines(9, "12"));
+        let host = Fake::new(&moved).judges(Ok(Some(passes())));
+        let held = check_held(&repo, &host, &protecting, &work).await;
+        assert!(held.failed.is_some() && held.asks.is_some(), "{held:?}");
     }
 
     #[tokio::test]
