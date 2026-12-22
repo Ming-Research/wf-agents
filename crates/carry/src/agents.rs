@@ -1535,8 +1535,9 @@ impl Inner {
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths holds what it says to as well as what it says itself
                 // (`decide::run::carried`). A return that asks for calls completes nothing and takes only the reasons
-                // those returns gave for protected files, which count beside its own: what else stood before it is kept
-                // by the deciding code, without what the faults name (`decide::run::together`).
+                // those returns gave for protected files, which count beside its own where the file's change is still the one
+                // they were given for: what else stood before it is kept by the deciding code, without what the faults name
+                // (`decide::run::together`).
                 let mut carried = engine::carried(flow, work, round.run);
                 if !came.asks.is_empty() {
                     carried = decide::run::Together {
@@ -1560,12 +1561,6 @@ impl Inner {
                 {
                     return Ok(branch_unreadable(&why, read.spent));
                 }
-                let mut said_why = reading.protected.clone();
-                if let Some(said) = said_why.as_mut() {
-                    for (path, why) in &carried.protected {
-                        said.entry(path.clone()).or_insert_with(|| why.clone());
-                    }
-                }
                 let counted = match round.cell.tests_only {
                     true => tests_only::Counted::of(work, (round.run, round.number), round_start),
                     false => tests_only::Counted::default(),
@@ -1576,7 +1571,7 @@ impl Inner {
                     &place,
                     (flow, &round.cell, round.kept.as_ref()),
                     &mut came,
-                    (said_why.as_ref(), reading.expected.as_ref()),
+                    (&reading.protected, &carried.protected, &reading.expected),
                     ends,
                 )
                 .await
@@ -3301,8 +3296,8 @@ pub(crate) async fn read_at_the_end(
     }
 }
 
-/// Why a return says the work changes each file of a kind, by the file's path, none where it is of both kinds.
-type Reasons<'r> = Option<&'r BTreeMap<String, String>>;
+/// Why a return says the work changes each file of a kind, by the file's path.
+type Reasons<'r> = &'r BTreeMap<String, String>;
 
 /// A round that ended where its branch could not be read: it fails, since what the branch holds is not nothing, and a
 /// return taken with nothing handed in would lose what the round committed.
@@ -3400,7 +3395,7 @@ pub(crate) async fn looks_at_the_end(
     place: &git::Place,
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
-    (given, given_expected): (Reasons<'_>, Reasons<'_>),
+    (given, carried, given_expected): (Reasons<'_>, Reasons<'_>, Reasons<'_>),
     (counted, ended): (&tests_only::Counted, Option<&str>),
 ) -> Result<(), String> {
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
@@ -3428,7 +3423,15 @@ pub(crate) async fn looks_at_the_end(
         let answers_here =
             came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
         let of_paths = (paths.as_slice(), judging.as_ref());
-        let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
+        let looked = protected::look(
+            place,
+            base.as_deref(),
+            of_paths,
+            words,
+            kept,
+            (given, carried, answers_here),
+        )
+        .await;
         let looked = looked.map_err(unread)?;
         came.engine.extend(looked.asks);
         came.protected_reasons = looked.reasons;
@@ -3505,7 +3508,7 @@ async fn look_at_the_expected(
     place: &git::Place,
     kept: &Work,
     came: &mut Came,
-    given: Option<&BTreeMap<String, String>>,
+    given: &BTreeMap<String, String>,
     (base, paths): (&str, &[String]),
 ) -> Result<(), String> {
     let unread = |why: String| format!("the change under the project's expected values could not be looked at: {why}");
@@ -5219,7 +5222,7 @@ mod tests {
                 &place,
                 (&flow, &cell, &kept),
                 &mut came,
-                (None, None),
+                (&BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new()),
                 (&tests_only::Counted::default(), None),
             )
             .await
@@ -5268,7 +5271,7 @@ mod tests {
                 &place,
                 (&flow, &cell, &kept),
                 &mut came,
-                (Some(&reasons), None),
+                (&reasons, &BTreeMap::new(), &BTreeMap::new()),
                 ends,
             );
             looked.await.expect("the round's end looks");
@@ -5325,7 +5328,7 @@ mod tests {
                 &place,
                 (&flow, cell, kept),
                 &mut came,
-                (Some(&reasons), None),
+                (&reasons, &BTreeMap::new(), &BTreeMap::new()),
                 ends,
             );
             looked.await.expect("the round's end looks");
@@ -5369,7 +5372,9 @@ mod tests {
         let found = async |cell: &flow::CellSpec, mut came: Came| {
             let ends = (&tests_only::Counted::default(), None);
             let frozen = of.frozen();
-            let looked = looks_at_the_end(&frozen, &place, (&flow, cell, &kept), &mut came, (None, None), ends).await;
+            let nothing = BTreeMap::new();
+            let given = (&nothing, &nothing, &nothing);
+            let looked = looks_at_the_end(&frozen, &place, (&flow, cell, &kept), &mut came, given, ends).await;
             looked.expect("the round's end looks");
             came.found
         };
@@ -5466,7 +5471,7 @@ mod tests {
             let mut looking = branch::Looking::of(&self.flow, kept, reading, None);
             came.read = looking.handed_in(&self.place).await.expect("the branch is read");
             let at = (self.base.as_str(), paths);
-            let looked = look_at_the_expected(&self.place, kept, &mut came, Some(&given), at).await;
+            let looked = look_at_the_expected(&self.place, kept, &mut came, &given, at).await;
             looked.expect("the look is made");
             let listed = looking.lists_handed_in(&self.place, false, &mut came).await;
             listed.expect("the lists are made");

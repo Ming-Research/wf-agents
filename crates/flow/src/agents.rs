@@ -4754,6 +4754,7 @@ fn agents_of(from: &Reading, act: Option<Tool>, unknown: &mut Vec<String>) -> Re
     let returns: Return = from.file(&return_file, unknown)?;
     let fields: BTreeMap<String, Field> = from.each(&at.join("return").join("fields"), None, unknown)?;
     let named = (returns.form.outcome.iter())
+        .chain(&returns.form.tools)
         .chain(&returns.how_you_return.listed)
         .chain(&returns.how_you_return.reads);
     for name in named {

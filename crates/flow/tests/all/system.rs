@@ -570,6 +570,18 @@ fn a_field_the_form_names_that_no_file_defines_is_a_fault_and_not_left_out_of_ho
     );
 }
 
+// A field the tool kind holds beside its requests is such a field too: one no file defines would be left out of the form,
+// and an agent could not give the reason the engine asks for. Fails where the name is taken unsaid.
+#[test]
+fn a_field_the_kind_that_asks_for_tools_names_that_no_file_defines_is_a_fault() {
+    let (flow, mut agents) = (engineer(), beside());
+    assert!(system::how_you_return(&agents, &flow).is_ok());
+    agents.returns.form.tools.push("misspelled".to_string());
+    let wrong = system::how_you_return(&agents, &flow).unwrap_err();
+    let named = "the form's tools names `misspelled`, which agents/return/fields/ does not define";
+    assert!(wrong.iter().any(|said| said.contains(named)), "{wrong:?}");
+}
+
 // Every setting the texts of every line name has a value where the installation gives each it names one: the prompt is
 // made; with one given none, it is not, and the setting is said with the file that holds the words that name it, a
 // tool's own file for the words of a tool.

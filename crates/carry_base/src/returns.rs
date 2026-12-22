@@ -87,14 +87,14 @@ struct Outcome {
 /// What came back, as its reading finds it: what the engine takes of it, and, of a return that does the cell's work,
 /// why it says the work changes each file the project protects, by the file's path, which the engine's look at the
 /// work's branch as the round ends takes (`carry::protected`), and why it says it changes each file of the project's
-/// expected values; none of a return of both kinds, which is sent back.
+/// expected values; of a return of both kinds, those of the kind that does the cell's work.
 #[derive(Debug)]
 pub struct Reading {
     pub came: Came,
-    pub protected: Option<BTreeMap<String, String>>,
+    pub protected: BTreeMap<String, String>,
     /// The same of the files of the project's expected values, which the look at the branch as the round ends takes
     /// (`carry::expected`).
-    pub expected: Option<BTreeMap<String, String>>,
+    pub expected: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -319,12 +319,13 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     };
     // A return is of one kind, never both, whatever each holds.
     let both = r.tools.is_some() && r.outcome.is_some();
-    let (mut protected, mut expected) = (None, None);
+    // default: a return of neither kind says why of no file.
+    let (mut protected, mut expected) = (BTreeMap::new(), BTreeMap::new());
     if let Some(mut outcome) = r.outcome {
         let said = std::mem::take(&mut outcome.protected_changes);
         came.protected = said.clone();
-        protected = Some(said);
-        expected = Some(std::mem::take(&mut outcome.expected_changes));
+        protected = said;
+        expected = std::mem::take(&mut outcome.expected_changes);
         let (dealt_with, none) = cell.dealt_with(&outcome.dealt_with);
         found.extend(none.into_iter().map(|name| Unmet::NotWatched { name }));
         came.dealt_with = Some(dealt_with);
@@ -364,8 +365,8 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         // A return of both kinds is sent back; what its work's kind says stands.
         if !both {
             came.protected = said.clone();
-            protected = Some(said);
-            expected = Some(said_expected);
+            protected = said;
+            expected = said_expected;
         }
     }
     if both {

@@ -324,6 +324,17 @@ fn kept_by_a_return(work: &Work, file: &File) -> bool {
     })
 }
 
+/// Whether a return of the work gave this reason for the file's change as it is.
+fn given_for(work: &Work, file: &File, why: &str) -> bool {
+    (work.back.values()).any(|back| match &**back {
+        work::Back::Returned { protected_reasons, .. } => (protected_reasons.get(&file.path))
+            .filter(|kept| kept.why.as_deref() == Some(why.trim()))
+            .and_then(|kept| crate::reasons::told(&kept.told))
+            .is_some_and(|told| told.is(&file.told)),
+        _ => false,
+    })
+}
+
 /// What a return keeps of these files of a change: each with its change, and why the work changes it as `given` says,
 /// none where it says nothing; a file of which it says nothing only where no return and no question of the engine's
 /// holds its change yet, unless `every` one is to be kept.
@@ -498,8 +509,8 @@ pub(crate) struct Looked {
 }
 
 /// What the engine finds of the work's change under the protected paths at the head of its branch as a round ends,
-/// the round's return saying why the work changes each file (`given`), none where the return is of both kinds, which
-/// is sent back: the early notice of what the check before the merge holds the work to. Where a file the owner
+/// the round's return saying why the work changes each file (`given`), and the returns of its run sent back before it
+/// why of others (`carried`), each of which counts where the file's change is still the one it was given for: the early notice of what the check before the merge holds the work to. Where a file the owner
 /// has not let merge has no reason ([`reasons`]), nothing is asked, and the return, of either kind, is sent back for each
 /// such file. A file whose change the owner turned down ([`turned_down`]) and that no reason of the return or of the
 /// unanswered question is new for is not asked about; where `answers_here` says the return does the cell's work and the
@@ -511,7 +522,7 @@ pub(crate) async fn look(
     (paths, judging): (&[String], Option<&Judging>),
     words: &AskProtected,
     work: &Work,
-    (given, answers_here): (Option<&BTreeMap<String, String>>, bool),
+    (given, carried, answers_here): (&BTreeMap<String, String>, &BTreeMap<String, String>, bool),
 ) -> Result<Looked, String> {
     let mut change = match base {
         Some(base) => change(place, base, &place.reference(), paths).await?,
@@ -521,11 +532,18 @@ pub(crate) async fn look(
         }
     };
     carry(place, work, words, &mut change).await?;
-    let none = BTreeMap::new();
+    let mut given = given.clone();
+    for file in &change.files {
+        let Some(why) = carried.get(&file.path) else {
+            continue;
+        };
+        if !given.contains_key(&file.path) && given_for(work, file, why) {
+            given.insert(file.path.clone(), why.clone());
+        }
+    }
     let standing = standing(work, words);
     let mut held = held(work, words, &change);
-    // default: no given reasons means a return of both kinds, which is sent back for that and held to nothing more.
-    let mut reasons = reasons(standing.as_ref(), &held, given.unwrap_or(&none));
+    let mut reasons = reasons(standing.as_ref(), &held, &given);
     let past = turned_down(work, words, &held);
     let before = before(&past);
     let mut refused = Vec::new();
@@ -536,7 +554,7 @@ pub(crate) async fn look(
         // A reason is new where no version turned down was asked with it: the return's, or else the one the
         // unanswered question already stands with.
         let new = |why: &String| !why.trim().is_empty() && !past.iter().any(|p| p.as_deref() == Some(why.trim()));
-        let returned = given.and_then(|g| g.get(&file.path)).filter(|why| new(why));
+        let returned = given.get(&file.path).filter(|why| new(why));
         let standing_says = (standing.as_ref())
             .filter(|s| !s.answered && s.of(file))
             .and_then(|s| s.reasons.get(&file.path))
@@ -557,18 +575,14 @@ pub(crate) async fn look(
         .filter(|file| !reasons.contains_key(&file.path))
         .map(|file| file.path.clone())
         .collect();
-    let (unexplained_here, refused_here) = match given {
-        Some(_) => (unexplained.clone(), if answers_here { refused } else { Vec::new() }),
-        None => (Vec::new(), Vec::new()),
-    };
+    let refused_here = if answers_here { refused } else { Vec::new() };
     let files: Vec<&File> = change.files.iter().collect();
-    // default: a return of both kinds gives no reason, so no file has one.
-    let kept_now = entries(work, words, &files, given.unwrap_or(&none), false)?;
+    let kept_now = entries(work, words, &files, &given, false)?;
     if !unexplained.is_empty() || !refused_here.is_empty() {
         return Ok(Looked {
             asks: None,
             reasons: kept_now,
-            unexplained: unexplained_here,
+            unexplained,
             refused: refused_here,
         });
     }
@@ -679,14 +693,14 @@ pub(crate) mod tests {
     }
 
     /// What the engine finds as a round of the cell the answer runs ends with the work's branch as it is, the round's
-    /// return saying this of why, none where it is of both kinds.
+    /// return saying this of why.
     async fn found(
         repo: &Repo,
         place: &Place,
         work: &Work,
-        given: Option<&BTreeMap<String, String>>,
+        given: &BTreeMap<String, String>,
     ) -> Result<Looked, String> {
-        found_at(repo, place, work, (given, true)).await
+        found_at(repo, place, work, (given, &BTreeMap::new(), true)).await
     }
 
     /// As [`found`], of a round of the cell the answer runs where `answers_here` says so, else of another.
@@ -694,7 +708,7 @@ pub(crate) mod tests {
         repo: &Repo,
         place: &Place,
         work: &Work,
-        (given, answers_here): (Option<&BTreeMap<String, String>>, bool),
+        said: (&BTreeMap<String, String>, &BTreeMap<String, String>, bool),
     ) -> Result<Looked, String> {
         let base = git::git(
             Git::Read,
@@ -702,21 +716,13 @@ pub(crate) mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(
-            place,
-            Some(&base),
-            (&paths(), None),
-            &words(),
-            work,
-            (given, answers_here),
-        )
-        .await
+        look(place, Some(&base), (&paths(), None), &words(), work, said).await
     }
 
     /// What the engine asks as a round ends with the work's branch as it is, its return saying why of every file the
     /// tests change, so that nothing is unexplained.
     async fn looked(repo: &Repo, place: &Place, work: &Work) -> Result<Option<Question>, String> {
-        let looked = found(repo, place, work, Some(&every_reason())).await?;
+        let looked = found(repo, place, work, &every_reason()).await?;
         assert_eq!(looked.unexplained, Vec::<String>::new(), "every file has its reason");
         Ok(looked.asks)
     }
@@ -837,7 +843,7 @@ pub(crate) mod tests {
         let (repo, place) = started().await;
         commits(&place.dir, "greeting.txt", "Hello, you.\n");
         commits(&place.dir, "flows/not.toml", "x = 1\n");
-        let nothing = found(&repo, &place, &Work::default(), Some(&BTreeMap::new())).await;
+        let nothing = found(&repo, &place, &Work::default(), &BTreeMap::new()).await;
         assert_eq!(nothing, Ok(Looked::default()));
     }
 
@@ -893,32 +899,55 @@ pub(crate) mod tests {
         commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let work = Work::default();
-        let none = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
+        let none = found(&repo, &place, &work, &BTreeMap::new()).await.unwrap();
         assert_eq!(none.asks, None, "nothing is asked before the work says why");
         assert_eq!(none.unexplained, ["AGENTS.md", "flow/cell.toml"]);
         // A reason of one file leaves the other unexplained, and a reason of nothing but whitespace is none.
         let said = because(&[("AGENTS.md", "The guide must say it."), ("flow/cell.toml", "  \n")]);
-        let one = found(&repo, &place, &work, Some(&said)).await.unwrap();
+        let one = found(&repo, &place, &work, &said).await.unwrap();
         assert_eq!((one.asks, one.unexplained), (None, vec!["flow/cell.toml".to_string()]));
         // A reason of a file the work does not change explains nothing.
         let elsewhere = because(&[
             ("flow/other.toml", "Not changed."),
             ("AGENTS.md", "The guide must say it."),
         ]);
-        let other = found(&repo, &place, &work, Some(&elsewhere)).await.unwrap();
+        let other = found(&repo, &place, &work, &elsewhere).await.unwrap();
         assert_eq!(other.unexplained, ["flow/cell.toml"]);
-        // A return of both kinds is sent back for that, and not for this; nothing is asked either. It keeps each change
-        // with no reason.
-        let calls = found(&repo, &place, &work, None).await.unwrap();
-        assert_eq!(
-            (&calls.asks, &calls.unexplained, &calls.refused),
-            (&None, &Vec::new(), &Vec::new())
+    }
+
+    // A reason a return sent back gave counts for the next return of its run while the file's change is the one it was
+    // given for. Fails where it is taken for a later change of the file, which the agent has said nothing of.
+    #[tokio::test]
+    async fn a_reason_carried_from_a_return_sent_back_stands_only_for_the_change_it_was_given_for() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let said = because(&every_reason_of_the_guide());
+        let looked = found(&repo, &place, &Work::default(), &said).await.unwrap();
+        let mut work = Work::default();
+        crate::reasons::tests::came_back(
+            &mut work,
+            RunId(1),
+            Back::Returned {
+                dealt_with: Vec::new(),
+                handed: Vec::new(),
+                asks: Vec::new(),
+                found: Vec::new(),
+                said: Default::default(),
+                engine: Vec::new(),
+                waits_for: None,
+                read: Vec::new(),
+                seen: Vec::new(),
+                protected: said.clone(),
+                expected: Default::default(),
+                protected_reasons: looked.reasons,
+            },
         );
-        assert!(
-            calls.reasons.values().all(|kept| kept.why.is_none()),
-            "{:?}",
-            calls.reasons
-        );
+        let nothing = BTreeMap::new();
+        let same = found_at(&repo, &place, &work, (&nothing, &said, true)).await.unwrap();
+        assert_eq!(same.unexplained, Vec::<String>::new());
+        commits(&place.dir, "AGENTS.md", "Rules, changed again.\n");
+        let changed = found_at(&repo, &place, &work, (&nothing, &said, true)).await.unwrap();
+        assert_eq!(changed.unexplained, ["AGENTS.md"]);
     }
 
     #[tokio::test]
@@ -927,7 +956,7 @@ pub(crate) mod tests {
         commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
         run(&place.dir, &["rm", "-q", "flow/cell.toml"]);
         run(&place.dir, &["commit", "-q", "-m", "Take the cell back"]);
-        let nothing = found(&repo, &place, &Work::default(), Some(&BTreeMap::new())).await;
+        let nothing = found(&repo, &place, &Work::default(), &BTreeMap::new()).await;
         assert_eq!(nothing, Ok(Looked::default()));
     }
 
@@ -958,7 +987,7 @@ pub(crate) mod tests {
         let (repo, place) = started().await;
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let first = because(&[("AGENTS.md", "The guide must say it.")]);
-        let asked = found(&repo, &place, &Work::default(), Some(&first))
+        let asked = found(&repo, &place, &Work::default(), &first)
             .await
             .unwrap()
             .asks
@@ -968,10 +997,10 @@ pub(crate) mod tests {
             // A later round that says nothing of the file as it is, or says the same, asks nothing. What it says is
             // kept with its return.
             assert_eq!(
-                found(&repo, &place, &work, Some(&BTreeMap::new())).await,
+                found(&repo, &place, &work, &BTreeMap::new()).await,
                 Ok(Looked::default())
             );
-            let same = found(&repo, &place, &work, Some(&first)).await.unwrap();
+            let same = found(&repo, &place, &work, &first).await.unwrap();
             assert_eq!(
                 (&same.asks, &same.unexplained, &same.refused),
                 (&None, &Vec::new(), &Vec::new())
@@ -981,10 +1010,10 @@ pub(crate) mod tests {
         // Changed again, the file needs a reason of its own, and is asked anew with it.
         let work = asked_with(asked.clone(), Some(words().merges));
         commits(&place.dir, "AGENTS.md", "Other rules.\n");
-        let none = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
+        let none = found(&repo, &place, &work, &BTreeMap::new()).await.unwrap();
         assert_eq!((none.asks, none.unexplained), (None, vec!["AGENTS.md".to_string()]));
         let second = because(&[("AGENTS.md", "The rules changed again.")]);
-        let anew = found(&repo, &place, &work, Some(&second)).await.unwrap();
+        let anew = found(&repo, &place, &work, &second).await.unwrap();
         let Some(Question::Asked { ask, reasons, .. }) = anew.asks else {
             panic!("the change made again is not asked: {anew:?}");
         };
@@ -1005,14 +1034,14 @@ pub(crate) mod tests {
         let (repo, place) = started().await;
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let first = because(&[("AGENTS.md", "The guide must say it.")]);
-        let asked = found(&repo, &place, &Work::default(), Some(&first))
+        let asked = found(&repo, &place, &Work::default(), &first)
             .await
             .unwrap()
             .asks
             .unwrap();
         let other = because(&[("AGENTS.md", "The guide must say it, and why.")]);
         let waiting = asked_with(asked.clone(), None);
-        let anew = found(&repo, &place, &waiting, Some(&other)).await.unwrap().asks;
+        let anew = found(&repo, &place, &waiting, &other).await.unwrap().asks;
         let Some(question @ Question::Asked { .. }) = anew else {
             panic!("another reason is not asked: {anew:?}");
         };
@@ -1025,7 +1054,7 @@ pub(crate) mod tests {
         );
         let let_it = asked_with(asked, Some(words().merges));
         // The yes stands, and what the return says is kept with it.
-        let held = found(&repo, &place, &let_it, Some(&other)).await.unwrap();
+        let held = found(&repo, &place, &let_it, &other).await.unwrap();
         assert_eq!(
             (&held.asks, &held.unexplained, &held.refused),
             (&None, &Vec::new(), &Vec::new())
@@ -1040,7 +1069,7 @@ pub(crate) mod tests {
         // The check's question says no reason: a reason a round gives after the owner's yes to it asks nothing.
         let unexplained = asking(&Work::default(), &words(), &change, &BTreeMap::new(), &Notes::new()).unwrap();
         let let_it = asked_with(unexplained, Some(words().merges));
-        let after = found(&repo, &place, &let_it, Some(&first)).await.unwrap();
+        let after = found(&repo, &place, &let_it, &first).await.unwrap();
         assert_eq!(
             (&after.asks, &after.unexplained, &after.refused),
             (&None, &Vec::new(), &Vec::new())
@@ -1069,23 +1098,18 @@ pub(crate) mod tests {
         let backstop = asking(&Work::default(), &words(), &change, &BTreeMap::new(), &Notes::new()).unwrap();
         let let_it = asked_with(backstop.clone(), Some(words().merges));
         assert_eq!(
-            found(&repo, &place, &let_it, Some(&BTreeMap::new())).await,
+            found(&repo, &place, &let_it, &BTreeMap::new()).await,
             Ok(Looked::default())
         );
         // Any other answer leaves the work to take it back, change it, or give a reason.
         let other = if words().merges == 1 { 2 } else { 1 };
-        let no = found(
-            &repo,
-            &place,
-            &asked_with(backstop, Some(other)),
-            Some(&BTreeMap::new()),
-        )
-        .await
-        .unwrap();
+        let no = found(&repo, &place, &asked_with(backstop, Some(other)), &BTreeMap::new())
+            .await
+            .unwrap();
         assert_eq!((no.unexplained, no.refused), (vec![], vec!["AGENTS.md".to_string()]));
         // Of a change the question that stands says why, the check asks again, where it must, with that reason.
         let first = because(&[("AGENTS.md", "The guide must say it.")]);
-        let asked = found(&repo, &place, &Work::default(), Some(&first))
+        let asked = found(&repo, &place, &Work::default(), &first)
             .await
             .unwrap()
             .asks
@@ -1150,7 +1174,7 @@ pub(crate) mod tests {
         assert_eq!(looked(&repo, &place, &work).await, Ok(None), "before main is taken in");
         run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
         assert_eq!(looked(&repo, &place, &work).await, Ok(None), "after main is taken in");
-        let none = found(&repo, &place, &work, Some(&BTreeMap::new())).await;
+        let none = found(&repo, &place, &work, &BTreeMap::new()).await;
         assert_eq!(
             none,
             Ok(Looked::default()),
@@ -1170,7 +1194,7 @@ pub(crate) mod tests {
         run(&place.dir, &["rm", "-q", "flow/cell.toml"]);
         run(&place.dir, &["commit", "-q", "-m", "Take the cell back"]);
         let work = asked_with(asked, None);
-        let withdrawn = found(&repo, &place, &work, Some(&BTreeMap::new())).await;
+        let withdrawn = found(&repo, &place, &work, &BTreeMap::new()).await;
         assert_eq!(
             withdrawn,
             Ok(Looked {
@@ -1186,7 +1210,7 @@ pub(crate) mod tests {
         assert_eq!(looked(&repo, &place, &Work::default()).await, Ok(None));
         // Made again as it was, the change is not explained by the question withdrawn.
         commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
-        let again = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
+        let again = found(&repo, &place, &work, &BTreeMap::new()).await.unwrap();
         assert_eq!(again.unexplained, ["flow/cell.toml"]);
     }
 
@@ -1240,7 +1264,7 @@ pub(crate) mod tests {
         let (merges, _) = options();
         for answer in [None, Some(merges)] {
             let work = asked_with(asked.clone(), answer);
-            let nothing = found(&repo, &place, &work, Some(&BTreeMap::new())).await;
+            let nothing = found(&repo, &place, &work, &BTreeMap::new()).await;
             assert_eq!(nothing, Ok(Looked::default()), "{answer:?}");
         }
         let let_it = asked_with(asked, Some(merges));
@@ -1284,7 +1308,7 @@ pub(crate) mod tests {
         let (repo, place) = started().await;
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let turned_down = asked_with(question(&repo, &place, &Work::default()).await, Some(options().1));
-        let looked = found(&repo, &place, &turned_down, Some(&BTreeMap::new())).await;
+        let looked = found(&repo, &place, &turned_down, &BTreeMap::new()).await;
         assert_eq!(
             looked,
             Ok(Looked {
@@ -1292,13 +1316,13 @@ pub(crate) mod tests {
                 ..Looked::default()
             })
         );
-        // Another cell is not sent back, and nothing is asked of it; nor is a return of both kinds.
-        let elsewhere = found_at(&repo, &place, &turned_down, (Some(&BTreeMap::new()), false)).await;
+        // Another cell is not sent back, and nothing is asked of it.
+        let nothing = BTreeMap::new();
+        let elsewhere = found_at(&repo, &place, &turned_down, (&nothing, &nothing, false)).await;
         assert_eq!(elsewhere, Ok(Looked::default()));
-        assert_eq!(found(&repo, &place, &turned_down, None).await, Ok(Looked::default()));
         // The same reason it was turned down with is nothing new.
         let again = because(&every_reason_of_the_guide());
-        let same = found(&repo, &place, &turned_down, Some(&again)).await.unwrap();
+        let same = found(&repo, &place, &turned_down, &again).await.unwrap();
         assert_eq!((same.asks, same.refused), (None, vec!["AGENTS.md".to_string()]));
         // The check asks and holds it still, saying it was turned down.
         assert_eq!(holds(&place, &turned_down).await, ["AGENTS.md"]);
@@ -1328,7 +1352,7 @@ pub(crate) mod tests {
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let turned_down = asked_with(question(&repo, &place, &Work::default()).await, Some(options().1));
         let new = because(&[("AGENTS.md", "A check now reads the line.")]);
-        let anew = found(&repo, &place, &turned_down, Some(&new)).await.unwrap();
+        let anew = found(&repo, &place, &turned_down, &new).await.unwrap();
         let Some(Question::Asked { ask, reasons, .. }) = &anew.asks else {
             panic!("a new reason is not asked: {anew:?}");
         };
@@ -1340,18 +1364,22 @@ pub(crate) mod tests {
         let asked_again = anew.asks.clone().expect("a question is asked");
         let waiting = asked_in_turn(&[(first, Some(options().1)), (asked_again, None)]);
         for answers_here in [true, false] {
-            let later = found_at(&repo, &place, &waiting, (Some(&BTreeMap::new()), answers_here)).await;
+            let later = found_at(
+                &repo,
+                &place,
+                &waiting,
+                (&BTreeMap::new(), &BTreeMap::new(), answers_here),
+            )
+            .await;
             assert_eq!(later, Ok(Looked::default()), "{answers_here}");
         }
         commits(&place.dir, "AGENTS.md", "Other rules.\n");
-        let unsaid = found(&repo, &place, &turned_down, Some(&BTreeMap::new()))
-            .await
-            .unwrap();
+        let unsaid = found(&repo, &place, &turned_down, &BTreeMap::new()).await.unwrap();
         assert_eq!(
             (unsaid.unexplained, unsaid.refused),
             (vec!["AGENTS.md".to_string()], vec![])
         );
-        let changed = found(&repo, &place, &turned_down, Some(&new)).await.unwrap();
+        let changed = found(&repo, &place, &turned_down, &new).await.unwrap();
         let Some(Question::Asked { ask, .. }) = &changed.asks else {
             panic!("another change is not asked: {changed:?}");
         };
@@ -1366,13 +1394,11 @@ pub(crate) mod tests {
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         let turned_down = asked_with(question(&repo, &place, &Work::default()).await, Some(options().1));
         commits(&place.dir, "flow/cell.toml", "title = \"A cell\"\n");
-        let both = found(&repo, &place, &turned_down, Some(&BTreeMap::new()))
-            .await
-            .unwrap();
+        let both = found(&repo, &place, &turned_down, &BTreeMap::new()).await.unwrap();
         assert_eq!(both.unexplained, ["flow/cell.toml"]);
         assert_eq!(both.refused, ["AGENTS.md"]);
         let other = because(&[("flow/cell.toml", "The flow needs the cell.")]);
-        let elsewhere = found_at(&repo, &place, &turned_down, (Some(&other), false))
+        let elsewhere = found_at(&repo, &place, &turned_down, (&other, &BTreeMap::new(), false))
             .await
             .unwrap();
         let asked = elsewhere.asks.expect("the other file is asked");
@@ -1416,7 +1442,7 @@ pub(crate) mod tests {
         // A correction after the yes is kept with the change the owner approved.
         let approved = asked_with(asked.clone(), Some(merges));
         let corrected = because(&[("AGENTS.md", "The corrected reason.")]);
-        let looked = found(&repo, &place, &approved, Some(&corrected)).await.unwrap();
+        let looked = found(&repo, &place, &approved, &corrected).await.unwrap();
         assert!(looked.asks.is_none(), "the yes stands: {:?}", looked.asks);
         assert_eq!(
             looked.reasons["AGENTS.md"].why.as_deref(),
@@ -1464,7 +1490,7 @@ pub(crate) mod tests {
         let work = asked_with(first.clone(), Some(merges));
         assert_eq!(holds(&place, &work).await, ["flow/cell.toml"]);
         // Only the file not let merge needs a reason, and is asked about.
-        let none = found(&repo, &place, &work, Some(&BTreeMap::new())).await.unwrap();
+        let none = found(&repo, &place, &work, &BTreeMap::new()).await.unwrap();
         assert_eq!(none.unexplained, ["flow/cell.toml"]);
         let second = question(&repo, &place, &work).await;
         assert_eq!(files_of(&second), ["flow/cell.toml"]);
@@ -1479,7 +1505,7 @@ pub(crate) mod tests {
         let both = asked_in_turn(&[(first.clone(), Some(merges)), (second.clone(), Some(merges))]);
         assert_eq!(holds(&place, &both).await, Vec::<String>::new());
         assert_eq!(
-            found(&repo, &place, &both, Some(&BTreeMap::new())).await,
+            found(&repo, &place, &both, &BTreeMap::new()).await,
             Ok(Looked::default())
         );
         // What the question that stands unanswered is of is gone and the rest is let merge: nothing waits on an answer.
@@ -1524,7 +1550,7 @@ pub(crate) mod tests {
         commits(&place.dir, "AGENTS.md", "Rules.\n");
         commits(&place.dir, "flow/a cell.toml", "title = \"A cell\"\n");
         let said = because(&[("AGENTS.md", "It must."), ("flow/a cell.toml", "It must.")]);
-        let mut asked = found(&repo, &place, &Work::default(), Some(&said))
+        let mut asked = found(&repo, &place, &Work::default(), &said)
             .await
             .unwrap()
             .asks
@@ -1629,7 +1655,7 @@ pub(crate) mod tests {
             (&[], None),
             &words(),
             &Work::default(),
-            (Some(&BTreeMap::new()), true),
+            (&BTreeMap::new(), &BTreeMap::new(), true),
         )
         .await;
         assert_eq!(asked, Ok(Looked::default()));
@@ -1674,7 +1700,7 @@ pub(crate) mod tests {
         commits(&place.dir, "flow/a*.toml", "star = true\n");
         commits(&place.dir, "flow/ab.toml", "plain = true\n");
         let said = because(&[("flow/a*.toml", "A star."), ("flow/ab.toml", "Plain.")]);
-        let asked = found(&repo, &place, &Work::default(), Some(&said)).await.unwrap().asks;
+        let asked = found(&repo, &place, &Work::default(), &said).await.unwrap().asks;
         let Some(Question::Asked { ask, .. }) = asked else {
             panic!("nothing is asked: {asked:?}");
         };
