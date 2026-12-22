@@ -9045,8 +9045,9 @@ mod tests {
         };
         let work = || {
             let mut work = left_work();
-            let before = work.spent.get_mut(&(RunId(6), 1)).expect("the round before");
+            let mut before = work.spent.remove(&(RunId(6), 1)).expect("the round before");
             before.context_tokens = Some(100);
+            work.spent.insert((RunId(6), 1), before);
             work
         };
         let dir = tempfile::tempdir().unwrap();

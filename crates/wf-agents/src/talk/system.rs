@@ -1362,12 +1362,6 @@ mod tests {
             time: None,
             rest: None,
         };
-        let line = |value: u64| web::works::Line {
-            value,
-            samples: 5,
-            scope: web::works::Scope::Cell,
-        };
-        let figure = |value: u64, line: Option<web::works::Line>, past: bool| Figure { value, line, past };
         let system = System {
             now: 600_000,
             from: Some(0),
@@ -1403,7 +1397,11 @@ mod tests {
             run: 2,
             round: 1,
             context: Some(12_000),
-            cost: Some(figure(250_000, None, false)),
+            cost: Some(Figure {
+                value: 250_000,
+                line: None,
+                past: false,
+            }),
         }];
         let said = system_said(&system, &going, 7, 10);
         let lines: Vec<&str> = said.lines().filter(|l| l.starts_with("  W")).collect();

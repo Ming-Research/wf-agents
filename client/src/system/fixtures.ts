@@ -8,11 +8,10 @@
 // projects, each in a state the engine may hold it in.
 
 import { fixtureItems, fixtureProjects as worksProjects } from '../works/fixtures';
-import type { Line, Spent } from '../works-api';
+import type { Spent } from '../works-api';
 import type {
   AccountsPage,
   AccountUsage,
-  Figure,
   Going,
   Load,
   ProgramModels,
@@ -282,15 +281,13 @@ export function fixtureUnderWay(): Going[] {
   const rounds = fixtureItems().items.flatMap((i) =>
     i.work.now.kind === 'round' ? [{ work: i.work.number, run: i.work.now.run, round: i.work.now.round }] : [],
   );
-  const line = (value: number, samples: number): Line => ({ value, samples, scope: 'cell' });
-  const figure = (value: number, on: Line | null, past: boolean): Figure => ({ value, line: on, past });
   return rounds.map(
     (round, n): Going =>
       n === 0
         ? {
             ...round,
             context: 182_400,
-            cost: figure(310_000, null, false),
+            cost: { value: 310_000, line: null, past: false },
           }
         : { ...round, context: null, cost: null },
   );

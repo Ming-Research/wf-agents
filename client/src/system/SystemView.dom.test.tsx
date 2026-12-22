@@ -135,7 +135,7 @@ function draw(element: ReactNode, s: ReturnType<typeof sources>) {
 }
 
 /// The columns of what a round's calls have come to so far.
-const CALLS = ['Context', 'Added', 'Per call', 'Per 1k characters', 'Cost'];
+const CALLS = ['Context', 'Cost'];
 
 const texts = (root: ParentNode, selector: string) => [...root.querySelectorAll(selector)].map((e) => e.textContent?.trim() ?? '');
 
