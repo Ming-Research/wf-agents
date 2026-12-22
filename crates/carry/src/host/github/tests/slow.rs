@@ -891,7 +891,7 @@ async fn a_slow_new_test_that_fails_when_run_again_and_passes_on_mains_head_fail
     let failed = verdict.failed.expect("failed");
     assert!(
         failed.ends_with(&format!(
-            "These failed again on the commit, but not on the head of main: `{SLOW}`."
+            "These failed on the commit, but not on the head of main: `{SLOW}`."
         )),
         "{failed}"
     );
@@ -1102,7 +1102,7 @@ async fn a_slow_new_test_that_fails_in_the_second_reading_is_judged_as_a_failed_
     let failed = verdict.failed.expect("failed");
     assert!(
         failed.ends_with(&format!(
-            "These failed again on the commit, but not on the head of main: `{SLOW}`."
+            "These failed on the commit, but not on the head of main: `{SLOW}`."
         )),
         "{failed}"
     );

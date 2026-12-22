@@ -4297,6 +4297,9 @@ pub struct Check {
     pub flaky_job: String,
     /// The step of a job that failed, as `{step}` of `flaky_job` has it: `{step}` its name.
     pub step_named: String,
+    /// That a run held more than one artifact of a name and which the check read: `{url}` the run's, `{copies}` how
+    /// many, `{name}` the artifacts' name, `{created}` and `{id}` of the one made last.
+    pub copy_taken: String,
     /// What the check says of the budgets the project gives the steps its commands took, in files ending `.budgets.csv`
     /// beside their files of seconds, as an observation of the last work of the lot the full workflows judged. Steps that
     /// took longer than their budget: `over_budget`, `{commit}` the commit checked and `{steps}` each as

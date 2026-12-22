@@ -832,6 +832,7 @@ impl<A: Api> GitHub<A> {
         else {
             return Ok(None);
         };
+        verdict.notes.extend(stop.take_read_notes());
         let recording = given.ci.as_ref().is_some_and(|ci| ci.full.publish_runs);
         if tail && recording && verdict.failed.is_none() && verdict.held.is_none() {
             let words = &(self.config.check.as_ref())

@@ -55,7 +55,7 @@ Where a project declares it, a passing lot's last commit gets a check run of the
 - rejected: an agent proposed an annotated tag on the tail, pushed with main in one atomic push; the owner rejected it, because each lot would leave a tag for good that clones and git describe see, and keeping them few and their writer proven needs a deletion rule and a tag ruleset in every project.
 
 ### decision the-check-before-the-merge-is-the-full-workflows-once
-The full workflows run together on a lot's last commit, again once for a red job or slow tests, by JUnit and jobs, first checks beside; one red cancels them; search steps run what failed and guards.
+Full workflows run together on a lot's last commit, rerun once for slow tests or a red job (never a workflow marked recurring), first checks beside; one red cancels them; search runs failures, guards.
 - replaced: Running the whole check on each commit a search judges was on main; the owner changed it, because a step of only what failed took 341 s and 29.8 job-minutes against 457 s and 78.9 whole at Whitefoot, 1.09 times the works an hour (data: `research/lot-search-steps-measured.md`).
 - replaced: Judging the merge by the checks GitHub ran on the pushes of the pull request was on main; the owner changed it, because the full workflows are dispatched on the exact commit, once, before the merge.
 - replaced: Running the full workflows one after the other was on main; the owner changed it, because the check took their sum: 23.7 minutes at the median in 78 rounds of Whitefoot's check, though the slowest workflow's longest job takes 7.0 (data: `research/merge-check-workflows-together.md`).
@@ -81,7 +81,7 @@ When GitHub cannot establish whether an old measurement can still run on an engi
 - rejected: an agent proposed an operation on the system page to check one machine after the fault was handled; the architect rejected it for the owner, because a restart already gives a way to check it again.
 
 ### decision a-red-the-change-did-not-make-is-not-sent-back
-Tests and checks that alone failed by name and new tests over the limit run again, then on main, as does a workflow red twice by nothing of its own; red on main holds the lot, else the commit fails.
+Failed tests, named checks and slow new tests rerun, then run on main (a first check marked recurring: main only), as does a workflow twice red by nothing of its own; red on main holds, else fails.
 - replaced: Any red in the check holding the work until the owner let it go was on main; the owner changed it, because a red the change did not cause, such as a test that sometimes hangs, held every work it met for the owner.
 - replaced: A full workflow red again with no failed test to explain it failing the commit at once was on main; the owner changed it, because while main broke a workflow, each lot's first work would be sent back with a red it had not made.
 - rejected: an agent proposed running such a workflow on main only where the search found the lot's first commit red; the owner rejected it, because main's red would hold the lot only after about log2 of its size wasted steps, and the rule would sit in the search apart from the tests'.
@@ -91,12 +91,14 @@ Tests and checks that alone failed by name and new tests over the limit run agai
 - rejected: an agent proposed comparing the output of the failing step on the commit and on main, so that only the same output counts as red on main; the owner rejected it, because it needs two logs read and compared, which breaks whenever a log's format changes, and nothing reads logs that way now.
 
 ### decision a-workflow-red-with-no-failed-test-to-explain-it-runs-again-once
-Where a full workflow's job is red with no failed test to explain it, the check runs the workflow again once, or only the job that sums up the others, if red alone, in its run, and judges that run.
+A full workflow with a job red by no failed test reruns once (a lone red summing job alone, in its run) and is judged by that; one holding a failure marked recurring is not rerun at all.
 - replaced: Running the whole workflow again where only the job that sums up the others was red was on main; the architect changed it for the owner, because a connection cut at that job cost a full run of minutes for a job of seconds.
 - rejected: an agent proposed leaving the engine as it was and having each project add retries to its workflow's step that uploads results; the architect rejected it for the owner, because each project would have to change its own protected workflow, and retries cannot mend a long cut.
 - replaced: A job red with no failed test of its own failing the commit at once was on main; the owner changed it, because reds no work made, such as a time budget just passed or a toolchain that failed to install, sent works back, and one such red holds a whole batch a round.
 - rejected: the owner proposed rerunning the red jobs in the same GitHub run; the owner rejected it, because GitHub keeps each attempt's results under one name, and gh and the merge step take the highest id, not the newest, so only jobs were judged (data: `research/rerun-in-the-same-run-read.md`).
 - rejected: an agent proposed first giving each job's results a name of its own in every project's workflows, then rerunning in the same run; the owner rejected it, because every project's protected CI and the contract of results would change, and until then such a red would still be sent back.
+- rejected: an agent proposed running the rerun and the search at once; the architect rejected it for the owner, because on a rerun that goes green the search runs for nothing, and the engine would need logic to run and cancel both.
+- rejected: an agent proposed no rerun of an earlier commit where the lot failed twice at the same job and step; the architect rejected it for the owner, because it saves one run of four, and a flake at that step would blame the wrong work.
 
 ### decision a-merge-gives-mains-new-head-the-passes-of-the-commit-it-checked
 A merge is kept with the commit the check judged where the landed one has the same tree; main's new head has that commit's full and first run passes, which end a red, a time-red if within the limit.

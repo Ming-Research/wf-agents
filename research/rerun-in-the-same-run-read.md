@@ -61,7 +61,8 @@ cancelled, and whether its `tree` job uploaded its results then is not known.
 
 ## How the newest of a name is chosen, and why it is not the newest
 
-- `gh run download <run> -p <name>`, as the engine reads a run's results, lists the run's artifacts in the order the
+- `gh run download <run> -p <name>`, as the engine read a run's results then (it now lists the artifacts itself and
+  downloads by id, of each name the one made last), lists the run's artifacts in the order the
   API gives them and keeps the first of each name (`download.go`, lines 155 to 169: `selectedNames.Contains`).
 - The `merge` action that `check` runs to make `test-results` lists the run's artifacts with `latest: true`, and the
   toolkit keeps, of each name, the one with the highest id (`list-artifacts.ts`, `filterLatest`:

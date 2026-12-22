@@ -165,20 +165,32 @@ impl Hub {
 }
 
 // The test fails on the full workflows and passes on the commit again: the commit passes, the test is said maybe
-// flaky in the notes and observed in the same words, and nothing is run on main.
+// flaky in the notes and observed in the same words, and nothing is run on main. Each run here held two artifacts of a
+// name, and the notes say which was read of the full workflows' run and of the run again.
 #[tokio::test]
 async fn a_failed_test_that_passes_when_the_commit_is_run_again_passes_it_and_is_observed() {
     let hub = Hub::new();
     let (head, _) = hub.red_by_b().await;
     hub.fast_on(&head, true, Outcome::Passed);
+    hub.github().artifact_copies(2);
     let verdict = hub.verdict(&head).await.unwrap().expect("judged");
     assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    let noted: Vec<&String> = (verdict.notes.iter())
+        .filter(|note| note.contains("artifacts named"))
+        .collect();
+    let said = |run: u64, id: u64| {
+        format!(
+            "The run https://github.example/actions/runs/{run} held 2 artifacts named `test-results`: the check read \
+             the one made last, at 2026-12-16T13:28:19Z (id {id})."
+        )
+    };
+    assert_eq!(noted, [&said(1000, 1700), &said(1001, 1701)]);
     let flaky = format!(
         "The test `tools::tests::b` failed on the full workflows of the commit {head} \
          (https://github.example/actions/runs/1000) and passed when the fast workflow ran it again on that commit \
          (https://github.example/actions/runs/1001): it may be flaky."
     );
-    assert_eq!(verdict.notes.last(), Some(&flaky));
+    assert!(verdict.notes.contains(&flaky), "{:?}", verdict.notes);
     assert_eq!(verdict.observations, [flaky]);
     let ran = [
         ("ci.yml", head.as_str(), "", ""),
@@ -273,15 +285,13 @@ async fn a_test_that_fails_again_and_on_mains_head_holds_the_commit() {
     assert!(verdict.observations.is_empty(), "{verdict:?}");
     let held = verdict.held.expect("held");
     let says = format!(
-        "These failed on the commit, failed again when they were run again, and also failed on the head of main, \
+        "These failed on the commit, and also failed on the head of main, \
          {main}: `tools::tests::b`.\n\nThe full workflows ran on the commit {head}"
     );
     assert!(held.starts_with(&says), "{held}");
     for part in [
         "The fast workflow ran again on the commit:",
-        &format!(
-            "What failed again was run on the head of main, {main}:\n\nThe fast workflow ran on the commit {main}"
-        ),
+        &format!("What failed was run on the head of main, {main}:\n\nThe fast workflow ran on the commit {main}"),
     ] {
         assert!(held.contains(part), "{part}\n\n{held}");
     }
@@ -347,11 +357,17 @@ async fn a_test_that_fails_again_and_passes_on_mains_head_fails_the_commit() {
         "{failed}"
     );
     assert!(
-        failed.ends_with("These failed again on the commit, but not on the head of main: `tools::tests::b`."),
+        failed.ends_with("These failed on the commit, but not on the head of main: `tools::tests::b`."),
         "{failed}"
     );
     // The full workflows ran `tools::tests::a` too, and it passed: only what did not pass is said of them.
     assert!(!failed.contains("tools::tests::a"), "{failed}");
+    // Each run held one artifact of a name, so nothing is said of which was read.
+    assert!(
+        !verdict.notes.iter().any(|note| note.contains("artifacts named")),
+        "{:?}",
+        verdict.notes
+    );
 }
 
 // Where the full workflows failed several tests and nothing else, and each fails again on the commit, the commit is held
@@ -390,8 +406,8 @@ async fn several_tests_that_fail_again_hold_the_commit_only_where_all_fail_on_ma
             let failed = verdict.failed.expect("failed");
             assert!(
                 failed.ends_with(&format!(
-                    "These failed again on the commit, but not on the head of main: `tools::tests::c`.\n\nThese \
-                     failed on the commit, failed again when they were run again, and also failed on the head of \
+                    "These failed on the commit, but not on the head of main: `tools::tests::c`.\n\nThese \
+                     failed on the commit, and also failed on the head of \
                      main, {main}: `tools::tests::b`."
                 )),
                 "{failed}"
@@ -401,7 +417,7 @@ async fn several_tests_that_fail_again_hold_the_commit_only_where_all_fail_on_ma
             let held = verdict.held.expect("held");
             assert!(
                 held.starts_with(&format!(
-                    "These failed on the commit, failed again when they were run again, and also failed on the head \
+                    "These failed on the commit, and also failed on the head \
                      of main, {main}: `tools::tests::b`, `tools::tests::c`."
                 )),
                 "{held}"
@@ -467,7 +483,7 @@ async fn a_red_lint_beside_a_failed_test_fails_the_commit_when_it_is_red_again_a
         "{failed}"
     );
     assert!(
-        failed.ends_with("These failed again on the commit, but not on the head of main: `lint`."),
+        failed.ends_with("These failed on the commit, but not on the head of main: `lint`."),
         "{failed}"
     );
     let on_main: Vec<_> = (runs(&hub).into_iter())
@@ -510,7 +526,7 @@ async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_
             let held = verdict.held.expect("held");
             assert!(
                 held.starts_with(&format!(
-                    "These failed on the commit, failed again when they were run again, and also failed on the head \
+                    "These failed on the commit, and also failed on the head \
                      of main, {main}: `{workspace}`.\n\nThe full workflows ran on the commit {head}"
                 )),
                 "{held}"
@@ -520,7 +536,7 @@ async fn a_check_that_fails_alone_holds_the_commit_only_where_it_fails_on_mains_
             let failed = verdict.failed.expect("failed");
             assert!(
                 failed.ends_with(&format!(
-                    "These failed again on the commit, but not on the head of main: `{workspace}`."
+                    "These failed on the commit, but not on the head of main: `{workspace}`."
                 )),
                 "{failed}"
             );
@@ -625,7 +641,7 @@ async fn a_test_and_a_check_that_fail_again_hold_the_commit_only_where_both_fail
             let held = verdict.held.expect("held");
             assert!(
                 held.starts_with(&format!(
-                    "These failed on the commit, failed again when they were run again, and also failed on the head \
+                    "These failed on the commit, and also failed on the head \
                      of main, {main}: `tools::tests::b`, `lint`."
                 )),
                 "{held}"
@@ -635,8 +651,8 @@ async fn a_test_and_a_check_that_fail_again_hold_the_commit_only_where_both_fail
             let failed = verdict.failed.expect("failed");
             assert!(
                 failed.ends_with(&format!(
-                    "These failed again on the commit, but not on the head of main: `lint`.\n\nThese failed on the \
-                     commit, failed again when they were run again, and also failed on the head of main, {main}: \
+                    "These failed on the commit, but not on the head of main: `lint`.\n\nThese failed on the \
+                     commit, and also failed on the head of main, {main}: \
                      `tools::tests::b`."
                 )),
                 "{failed}"
@@ -744,7 +760,7 @@ async fn two_checks_that_wait_on_one_head_of_main_run_what_failed_there_once() {
     let first = hub.verdict(&head).await.unwrap().expect("judged");
     let second = hub.verdict(&head).await.unwrap().expect("judged");
     let says = format!(
-        "These failed on the commit, failed again when they were run again, and also failed on the head of main, \
+        "These failed on the commit, and also failed on the head of main, \
          {main}: `tools::tests::b`."
     );
     for verdict in [&first, &second] {
@@ -1086,14 +1102,14 @@ async fn a_run_again_on_the_commit_or_on_mains_head_that_judged_nothing_fails_th
     assert_eq!(verdict.held, None, "main's run judged nothing: {verdict:?}");
     let failed = verdict.failed.expect("failed");
     let on_main = failed
-        .split(&format!("What failed again was run on the head of main, {main}:"))
+        .split(&format!("What failed was run on the head of main, {main}:"))
         .nth(1)
         .expect("main's run is said");
     assert!(
         on_main.contains("- test: ended without judging the code (cancelled)"),
         "{failed}"
     );
-    assert!(!failed.contains("These failed again on the commit"), "{failed}");
+    assert!(!failed.contains("These failed on the commit"), "{failed}");
     assert_eq!(runs(&hub).len(), 3);
 }
 
@@ -1128,7 +1144,7 @@ async fn a_test_the_run_again_did_not_run_fails_the_commit_and_is_never_said_to_
             again.contains("- tools::tests::b: not run: no test in the run has this name"),
             "{failed}"
         );
-        assert!(!failed.contains("These failed again on the commit"), "{failed}");
+        assert!(!failed.contains("These failed on the commit"), "{failed}");
         assert_eq!(runs(&hub).len(), 2, "nothing is run on main");
     }
 }

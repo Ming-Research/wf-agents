@@ -11,6 +11,9 @@
 //!   testsuite inside another is of the innermost one.
 //! - A unit that was not built, so that none of its tests could run, is a `testsuite` with no `testcase` and an
 //!   `error` element, whose text (or, when it has none, its `message`) says why.
+//! - Where the same commit fails such a unit again however often it runs, as where the compiler or a proof refuses the
+//!   code, the `error` element says so with `type="recurs"`, and the engine does not run it again on the commit. A
+//!   failure that may not repeat (a timeout, a memory limit, a download or a setup fault) never says it.
 //! - A test's name is the `name` its results give it, and the one string an agent asks for it by and the project's fast
 //!   workflow takes to run it: the engine treats it as it is, and decides nothing by its parts.
 //! - The files of a job are told apart from those of another by the job's name, as GitHub gives it: a file at the top
@@ -156,6 +159,8 @@ pub struct Unbuilt {
     pub unit: String,
     pub job: String,
     pub why: String,
+    /// Whether the results say the same commit fails this unit again (`type="recurs"`).
+    pub recurs: bool,
 }
 
 /// What a run reported: every test, in the order its files hold them, every unit it did not build, and each job that
@@ -347,6 +352,7 @@ pub fn read(files: &[(String, Vec<u8>)]) -> Result<Run, String> {
                 unit: suite.attribute("name").unwrap_or_default().to_string(),
                 job: job.to_string(),
                 why: why.to_string(),
+                recurs: error.attribute("type").map(str::trim) == Some("recurs"),
             });
         }
     }
@@ -424,7 +430,7 @@ pub struct Steps {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactSteps {
-    pub name: Option<String>,
+    pub name: String,
     pub steps: Vec<Seconds>,
     /// What each job directory's machine file says, or why that report could not be used.
     pub machines: BTreeMap<String, Result<String, String>>,
@@ -825,6 +831,7 @@ pub fn rows<'a>(tests: &'a [String], run: &'a Run) -> Vec<Row<'a>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::api::Taken;
     use super::*;
 
     fn file(path: &str, xml: &str) -> (String, Vec<u8>) {
@@ -929,6 +936,7 @@ error[E0599]: no method named `rounds_mark` found
                 unit: "db::rounds".to_string(),
                 job: "page".to_string(),
                 why: "error[E0599]: no method named `rounds_mark` found".to_string(),
+                recurs: false,
             }]
         );
     }
@@ -1032,8 +1040,21 @@ error[E0599]: no method named `rounds_mark` found
                 unit: "gone".to_string(),
                 job: "a".to_string(),
                 why: "could not compile".to_string(),
+                recurs: false,
             }]
         );
+    }
+
+    // A unit not built whose error says `type="recurs"` fails the same commit again; any other says nothing of it.
+    #[test]
+    fn a_unit_not_built_says_whether_it_recurs() {
+        let xml = r#"<testsuites><testsuite name="proof"><error type="recurs">Type mismatch</error></testsuite>
+<testsuite name="tools"><error type="setup">no toolchain</error></testsuite></testsuites>"#;
+        let run = read(&[file("a.xml", xml)]).unwrap();
+        let recurs: Vec<(&str, bool)> = (run.unbuilt.iter())
+            .map(|unit| (unit.unit.as_str(), unit.recurs))
+            .collect();
+        assert_eq!(recurs, [("proof", true), ("tools", false)]);
     }
 
     // A file of the artifact that lists the project's nightly tests names each as a unit and a name after a tab, and a unit
@@ -1592,8 +1613,13 @@ AssertionError: expected 1 to be 2 // Object.is equality
 
     fn seconds(files: &[File]) -> Result<Steps, String> {
         super::seconds(&[Artifact {
-            name: None,
+            name: "test-results".to_string(),
             files: files.to_vec(),
+            taken: Taken {
+                id: 1,
+                created: String::new(),
+                copies: 1,
+            },
         }])
     }
 

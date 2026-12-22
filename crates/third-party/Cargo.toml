@@ -61,6 +61,7 @@ tower = { workspace = true, features = ["util"] }
 unicode-width.workspace = true
 uuid.workspace = true
 yaml-rust2.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true

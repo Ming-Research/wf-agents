@@ -363,12 +363,21 @@ pub struct RateLimit {
 /// A file a run uploaded: its path in the artifact, with `/` between its parts, and its bytes.
 pub type File = (String, Vec<u8>);
 
-/// One downloaded artifact and the files under its root. Older versions of gh can extract a single match directly
-/// into the destination and leave its name unknown.
+/// One downloaded artifact, the files under its root, and which of the artifacts of its name it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Artifact {
-    pub name: Option<String>,
+    pub name: String,
     pub files: Vec<File>,
+    pub taken: Taken,
+}
+
+/// Which artifact of a name was taken: the run's number of it, when GitHub made it, and how many artifacts of the name,
+/// expired ones apart, the run held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub id: u64,
+    pub created: String,
+    pub copies: usize,
 }
 
 impl Artifact {

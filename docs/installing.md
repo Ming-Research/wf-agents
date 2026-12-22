@@ -457,7 +457,8 @@ cannot create the branch, the engine checks it again and uses its commit if it e
 A project may name checks of its fast workflow that the check runs first, beside the full workflows
 (`first_checks` of `[ci.full]`, each one of `ci.fast.checks`, such as `["static", "proof"]`): the fast workflow runs them
 by name on the same commit as the full workflows start. Once one of them fails, the engine cancels the full runs that go
-on, runs what failed again on the commit and on main's head, and fails or holds the work by that; where it passes when
+on, runs what failed again on the commit and on main's head, and fails or holds the work by that (where the results mark
+the failure `type="recurs"`, which says the same commit fails again, only on main's head); where it passes when
 run again, each full run that was cancelled is asked for anew, a full run that had ended stands, and they judge the
 commit. A project that names none runs the full workflows alone.
 

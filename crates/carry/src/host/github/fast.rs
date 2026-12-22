@@ -30,7 +30,8 @@
 //! - full: the workflows that hold every job required to merge; the check before a merge runs them all together on the
 //!   commit to merge, each once, or twice where a job of its run did not pass with no failed test of its own to explain
 //!   it ([`to_run_again`]; where only the job that sums up the others did not pass, that job alone is run again in its
-//!   own run, [`how_again`]), and nothing else runs them.
+//!   own run, [`how_again`]; where a run's results say a unit failed in a way the same commit fails again
+//!   ([`recurs`]), it is not run again), and nothing else runs them.
 //!
 //! A request of `run_tests` has a budget: the time the tests it names may take together, the project's `ci.fast.budget`
 //! or else the one `run_tests.toml` gives every project. Where the medians of their times in the project's earlier fast
@@ -833,6 +834,9 @@ struct Failing {
     /// Whether what failed is the run of the checks the project runs first's, which a check that passed when run again
     /// names in place of the full workflows (`first_checks_flaky`).
     of_first: bool,
+    /// The checks of `checks` whose results say the same commit fails them again ([`recurs_in`]): they are not run
+    /// again on the commit.
+    recurring: Vec<String>,
 }
 
 /// A test new to the project that passed in the full workflows and took longer there than the project's limit for one
@@ -1150,11 +1154,22 @@ fn unexplained_red<'a>(one: &'a Ran, named: &[String], summing: &[String]) -> Ve
     red.iter().copied().filter(|job| !explained(job)).collect()
 }
 
+/// Whether the run's results say a unit failed in a way the same commit fails again ([`results::Unbuilt::recurs`]),
+/// whichever job's file says it: the commit cannot pass, so nothing of it is run again on that commit.
+fn recurs(one: &Ran) -> bool {
+    (one.results.as_ref()).is_ok_and(|run| run.unbuilt.iter().any(|unit| unit.recurs))
+}
+
+/// Whether the runs' results say so of a unit of this job.
+fn recurs_in(ran: &[Ran], job: &str) -> bool {
+    (ran.iter().flat_map(|one| &one.results)).any(|run| run.unbuilt.iter().any(|unit| unit.recurs && unit.job == job))
+}
+
 /// The jobs of the run of a full workflow whose workflow is run again: [`unexplained_red`], none where the engine cut the
 /// run short ([`Cut`]): one cut for taking longer than it may judged nothing and is not asked for twice, and one cut
 /// beside a check the project runs first that failed is asked for anew where that check proves flaky.
 fn to_run_again<'a>(one: &'a Ran, named: &[String], summing: &[String]) -> Vec<&'a Check> {
-    if one.cut != Cut::Never {
+    if one.cut != Cut::Never || recurs(one) {
         return Vec::new();
     }
     unexplained_red(one, named, summing)
@@ -1351,12 +1366,9 @@ pub(super) fn assign_step_machines(
                         } else {
                             format!("directory {directory:?}")
                         };
-                        let artifact = match &artifact.name {
-                            Some(name) => format!("artifact {name:?}"),
-                            None => "the downloaded artifact".to_string(),
-                        };
                         Err(format!(
-                            "no machine.csv was uploaded beside the timings in {location} of {artifact}"
+                            "no machine.csv was uploaded beside the timings in {location} of artifact {:?}",
+                            artifact.name
                         ))
                     }
                 };
@@ -3402,7 +3414,8 @@ impl<A: Api> GitHub<A> {
     ///
     /// Where none of them failed, the full workflows judge the commit as they do alone ([`GitHub::judge_ran`]); where
     /// any of them came to no verdict, a note says so. Where one failed, it is run again as the full workflows' failed
-    /// checks are ([`GitHub::again`]): on the commit, and on main's head where it failed again, so that the commit
+    /// checks are ([`GitHub::again`]): on the commit, unless its results say the same commit fails it again
+    /// ([`recurs_in`]), and on main's head where it failed again, so that the commit
     /// fails, or is held where it fails on main as well. Where every one of them passed when run again, they may be
     /// flaky, and the full workflows go on from what each came to beside them and judge the commit: a run that ended by
     /// itself stands, and one cancelled beside them is asked for anew, under a call no run of the round had, the round's
@@ -3492,12 +3505,20 @@ impl<A: Api> GitHub<A> {
             named_checks(&failed),
         );
         let opening = [("checks", checks.as_str()), ("commit", commit), ("run", &run)];
+        // A first check whose failure recurs has failed for good on this commit, and is not run again on it; each other
+        // one that failed is.
+        let recurring = failed
+            .iter()
+            .filter(|check| recurs_in(&first_ran, check))
+            .cloned()
+            .collect();
         let failing = Failing {
             first: Some(fill(&check.first_checks_red, &opening)),
             tests: Vec::new(),
             checks: failed,
             urls,
             of_first: true,
+            recurring,
         };
         // What failed is judged by its run again alone: no test of the full workflows' is a candidate for its time.
         let slow = Slow {
@@ -3694,6 +3715,7 @@ impl<A: Api> GitHub<A> {
             checks,
             urls: urls.join(", "),
             of_first: false,
+            recurring: Vec::new(),
         };
         let Some(again) = self.again(request, main, failing, &slow, words, stop).await? else {
             return Ok(None);
@@ -3762,7 +3784,8 @@ impl<A: Api> GitHub<A> {
     }
 
     /// Runs again by the fast workflow the tests and the checks run by name the full workflows failed, they alone having
-    /// failed, and the tests new to the project that took longer than its limit there ([`Slow`]). What failed again
+    /// failed, and the tests new to the project that took longer than its limit there ([`Slow`]). A check of
+    /// [`Failing::recurring`] is not run on the commit, and has failed again as it stands. What failed again
     /// runs on the head of `main` where no reading on that head is known from the records or from other works waiting
     /// on the same head ([`GitHub::flight`]). A test or check that failed and then passed on the commit is said to be
     /// possibly flaky.
@@ -3800,6 +3823,7 @@ impl<A: Api> GitHub<A> {
             checks,
             urls,
             of_first,
+            recurring,
         } = failing;
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
@@ -3836,24 +3860,48 @@ impl<A: Api> GitHub<A> {
             limit: slow.limit,
             tests: &slow.candidates,
         };
-        // The reading that completes the three readings over the limit is the one that is marked ([`Judging`]): the first
-        // run again is none.
-        let Some(on_commit) = self.execute_fast(fast, request, &named, None, None, stop).await? else {
-            return Ok(None);
-        };
         let section = |word: &str, head: &str, ran: &[Ran], named: &Named| {
             let run = said(words, &role, head, ran, named, None, None);
             let slots = [("main", self.project.main.as_str()), ("head", head), ("run", &run)];
             fill(word, &slots)
         };
-        let again_on_commit = section(&check.again_on_commit, commit, &on_commit, &named);
-        let Some(rows) = judged(&on_commit, &names) else {
-            return Ok(Some(early(lead(&first, vec![again_on_commit]), Vec::new())));
+        // The reading that completes the three readings over the limit is the one that is marked ([`Judging`]): the first
+        // run again is none.
+        let on_the_commit = Named {
+            checks: (named.checks.iter())
+                .filter(|check| !recurring.contains(check))
+                .cloned()
+                .collect(),
+            ..named.clone()
+        };
+        let none = on_the_commit.tests.is_empty() && on_the_commit.checks.is_empty();
+        let (on_commit, again_on_commit) = if none {
+            (Vec::new(), Vec::new())
+        } else {
+            let asked = self
+                .execute_fast(fast, request, &on_the_commit, None, None, stop)
+                .await?;
+            let Some(on_commit) = asked else {
+                return Ok(None);
+            };
+            let said = section(&check.again_on_commit, commit, &on_commit, &on_the_commit);
+            (on_commit, vec![said])
+        };
+        let rows = if none {
+            Some(Vec::new())
+        } else {
+            judged(&on_commit, &names)
+        };
+        let Some(rows) = rows else {
+            return Ok(Some(early(lead(&first, again_on_commit.clone()), Vec::new())));
         };
         let again_url: Vec<&str> = on_commit.iter().map(|r| r.run.url.as_str()).collect();
         let again_url = again_url.join(", ");
         let came: Vec<(&str, CheckCame)> = (named.checks.iter())
-            .map(|name| (name.as_str(), check_came(&on_commit, name)))
+            .map(|name| match recurring.contains(name) {
+                true => (name.as_str(), CheckCame::Failed),
+                false => (name.as_str(), check_came(&on_commit, name)),
+            })
             .collect();
         // A test that passed in the run again is flaky where it failed in the full workflows; a test that took long there
         // and passed is no flaky one.
@@ -3907,7 +3955,7 @@ impl<A: Api> GitHub<A> {
             }
         }
         if not_run_again || unjudged {
-            return Ok(Some(early(lead(&first, vec![again_on_commit]), flaky)));
+            return Ok(Some(early(lead(&first, again_on_commit.clone()), flaky)));
         }
         let mut confirmed: Vec<(&Candidate, Vec<u64>)> = Vec::new();
         if !over.is_empty() {
@@ -3932,7 +3980,7 @@ impl<A: Api> GitHub<A> {
                 return Ok(None);
             };
             let Some(rows_again) = judged(&on_commit_again, &again_names) else {
-                return Ok(Some(early(lead(&first, vec![again_on_commit]), flaky)));
+                return Ok(Some(early(lead(&first, again_on_commit.clone()), flaky)));
             };
             for (candidate, mut seen) in over {
                 match judge_candidate(&rows_again, candidate, slow.limit) {
@@ -3950,7 +3998,7 @@ impl<A: Api> GitHub<A> {
                 }
             }
             if unjudged {
-                return Ok(Some(early(lead(&first, vec![again_on_commit]), flaky)));
+                return Ok(Some(early(lead(&first, again_on_commit.clone()), flaky)));
             }
         }
         if red_tests.is_empty() && red_checks.is_empty() && confirmed.is_empty() {
@@ -4028,7 +4076,7 @@ impl<A: Api> GitHub<A> {
             let rows_main = judged(&on_main, &main_tests);
             let Some(rows_main) = rows_main.filter(|_| came_main.iter().all(|(_, came)| *came != CheckCame::NotRun))
             else {
-                let mut failures = lead(&first, vec![again_on_commit, said_main]);
+                let mut failures = lead(&first, [again_on_commit.clone(), vec![said_main]].concat());
                 failures.extend(too_slow_of(&confirmed.iter().collect::<Vec<_>>()));
                 return Ok(Some(Again {
                     flaky,
@@ -4090,7 +4138,7 @@ impl<A: Api> GitHub<A> {
                 };
                 again_on_main.push(section(&check.again_on_main, main, &on_again, &named_again));
                 let Some(rows_again) = judged(&on_again, &again_names) else {
-                    let mut failures = lead(&first, vec![again_on_commit]);
+                    let mut failures = lead(&first, again_on_commit.clone());
                     failures.extend(again_on_main);
                     failures.extend(too_slow_of(&confirmed.iter().collect::<Vec<_>>()));
                     return Ok(Some(Again {
@@ -4172,7 +4220,7 @@ impl<A: Api> GitHub<A> {
             if !slow_failed.is_empty() {
                 held.push(filled(&check.slow_failed_on_main, &names_of(&slow_failed)));
             }
-            held.extend(lead(&first, vec![again_on_commit]));
+            held.extend(lead(&first, again_on_commit.clone()));
             held.extend(again_on_main);
             held.extend(too_slow_of(&slow_failed));
             return Ok(Some(Again {
@@ -4200,7 +4248,7 @@ impl<A: Api> GitHub<A> {
                 })
                 .collect(),
         };
-        let mut failures = lead(&first, vec![again_on_commit]);
+        let mut failures = lead(&first, again_on_commit.clone());
         failures.extend(again_on_main);
         failures.extend(too_slow_of(&slow_here));
         failures.extend(too_slow_of(&slow_failed));
@@ -4998,6 +5046,20 @@ impl<A: Api> GitHub<A> {
                     // has none of the tests'; a file of seconds that cannot be read fails the reading of the artifact, as a
                     // JUnit file does.
                     let timed = reader.seconds(&artifacts);
+                    // Where the run held several artifacts of a name, the check says which was read.
+                    if let Some(check) = &self.config.check {
+                        for one in artifacts.iter().filter(|one| one.taken.copies > 1) {
+                            let (copies, id) = (one.taken.copies.to_string(), one.taken.id.to_string());
+                            let slots = [
+                                ("url", run.url.as_str()),
+                                ("copies", &copies),
+                                ("name", &one.name),
+                                ("created", &one.taken.created),
+                                ("id", &id),
+                            ];
+                            stop.note_read(fill(&check.copy_taken, &slots));
+                        }
+                    }
                     let read = (reader.read(&Artifact::into_files(artifacts)))
                         .map_err(|why| artifact(&said.artifact_unreadable, &why));
                     match timed {
