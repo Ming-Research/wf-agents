@@ -557,10 +557,10 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
         for table in tables {
             // A table a new file no longer has holds no row of it: `owner_read` of the files before what the owner
             // follows was kept is replaced by what that keeps, and a file made with it keeps no reads;
-            // `observations_read` is dropped by a migration, which nothing ever wrote a row to; the tables of the three
-            // switches kept before `switches` are replaced
-            // by `switches`, which a new file holds no row of either. `called` and `calls` are `halted` and `halts` in a
-            // new file, which holds the same rows, and `test_names` is `tests_ever_reported`.
+            // `observations_read` and `reported_unlike_usages` are each dropped by a migration, which nothing ever wrote a
+            // row to; the tables of the three switches kept before `switches` are replaced by `switches`, which a new file
+            // holds no row of either. `called` and `calls` are `halted` and `halts` in a new file, which holds the same
+            // rows, and `test_names` is `tests_ever_reported`.
             let now = match table.as_str() {
                 "called" => "halted",
                 "calls" => "halts",
@@ -584,6 +584,7 @@ pub(crate) fn kept_in_flows(minute: &str, works: &[&Work], flows: &[store::KeptF
                     [
                         "owner_read",
                         "observations_read",
+                        "reported_unlike_usages",
                         "keep_warm",
                         "moving_on",
                         "everything_paused"
