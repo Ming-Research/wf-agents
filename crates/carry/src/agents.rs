@@ -1535,9 +1535,8 @@ impl Inner {
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
                 // wrong, which the look at the protected paths holds what it says to as well as what it says itself
                 // (`decide::run::carried`). A return that asks for calls completes nothing and takes only the reasons
-                // those returns gave for protected files, which count beside its own where the file's change is still the one
-                // they were given for: what else stood before it is kept by the deciding code, without what the faults name
-                // (`decide::run::together`).
+                // those returns gave for protected files, which count beside its own: what else stood before it is kept
+                // by the deciding code, without what the faults name (`decide::run::together`).
                 let mut carried = engine::carried(flow, work, round.run);
                 if !came.asks.is_empty() {
                     carried = decide::run::Together {
@@ -1561,6 +1560,10 @@ impl Inner {
                 {
                     return Ok(branch_unreadable(&why, read.spent));
                 }
+                let mut said_why = reading.protected.clone();
+                for (path, why) in &carried.protected {
+                    said_why.entry(path.clone()).or_insert_with(|| why.clone());
+                }
                 let counted = match round.cell.tests_only {
                     true => tests_only::Counted::of(work, (round.run, round.number), round_start),
                     false => tests_only::Counted::default(),
@@ -1571,7 +1574,7 @@ impl Inner {
                     &place,
                     (flow, &round.cell, round.kept.as_ref()),
                     &mut came,
-                    (&reading.protected, &carried.protected, &reading.expected),
+                    (&said_why, &reading.expected),
                     ends,
                 )
                 .await
@@ -3395,7 +3398,7 @@ pub(crate) async fn looks_at_the_end(
     place: &git::Place,
     (flow, cell, kept): (&flow::Compiled, &flow::CellSpec, &Work),
     came: &mut Came,
-    (given, carried, given_expected): (Reasons<'_>, Reasons<'_>, Reasons<'_>),
+    (given, given_expected): (Reasons<'_>, Reasons<'_>),
     (counted, ended): (&tests_only::Counted, Option<&str>),
 ) -> Result<(), String> {
     // The look at the protected paths, where the line may change the work and the project protects a path, the look at
@@ -3423,15 +3426,7 @@ pub(crate) async fn looks_at_the_end(
         let answers_here =
             came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
         let of_paths = (paths.as_slice(), judging.as_ref());
-        let looked = protected::look(
-            place,
-            base.as_deref(),
-            of_paths,
-            words,
-            kept,
-            (given, carried, answers_here),
-        )
-        .await;
+        let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
         let looked = looked.map_err(unread)?;
         came.engine.extend(looked.asks);
         came.protected_reasons = looked.reasons;
@@ -5224,7 +5219,7 @@ mod tests {
                 &place,
                 (&flow, &cell, &kept),
                 &mut came,
-                (&reasons, &BTreeMap::new(), &BTreeMap::new()),
+                (&reasons, &BTreeMap::new()),
                 (&tests_only::Counted::default(), None),
             )
             .await
@@ -5269,14 +5264,7 @@ mod tests {
         let asked = async |of: &Frozen| {
             let mut came = Came::default();
             let ends = (&tests_only::Counted::default(), None);
-            let looked = looks_at_the_end(
-                of,
-                &place,
-                (&flow, &cell, &kept),
-                &mut came,
-                (&reasons, &nothing, &nothing),
-                ends,
-            );
+            let looked = looks_at_the_end(of, &place, (&flow, &cell, &kept), &mut came, (&reasons, &nothing), ends);
             looked.await.expect("the round's end looks");
             match came.engine.as_slice() {
                 [work::Question::Asked { ask, .. }] => ask.clone(),
@@ -5332,7 +5320,7 @@ mod tests {
                 &place,
                 (&flow, cell, kept),
                 &mut came,
-                (&reasons, &nothing, &nothing),
+                (&reasons, &nothing),
                 ends,
             );
             looked.await.expect("the round's end looks");
@@ -5377,7 +5365,7 @@ mod tests {
             let ends = (&tests_only::Counted::default(), None);
             let frozen = of.frozen();
             let nothing = BTreeMap::new();
-            let given = (&nothing, &nothing, &nothing);
+            let given = (&nothing, &nothing);
             let looked = looks_at_the_end(&frozen, &place, (&flow, cell, &kept), &mut came, given, ends).await;
             looked.expect("the round's end looks");
             came.found

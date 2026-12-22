@@ -69,9 +69,7 @@ async fn found(
     let base = git::git(Git::Read, &repo.project.repo, &args).await.unwrap();
     let paths = paths();
     let of_paths = (paths.as_slice(), None);
-    let carried = BTreeMap::new();
-    let given = (given, &carried, answers_here);
-    let looked = look(place, Some(&base), of_paths, &words(), work, given).await;
+    let looked = look(place, Some(&base), of_paths, &words(), work, (given, answers_here)).await;
     looked.expect("the round's end looks")
 }
 
