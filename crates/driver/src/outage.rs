@@ -10,7 +10,8 @@
 //! back, until a round of an agent that began after the latest that failed so comes back, or the service answers it
 //! while it is under way. A usage limit is its account's own: it stands from the first round under that account that
 //! met it after the last round under it that came back, and a round under it ends it. While its account is in use it
-//! holds the rounds as any cause does. Once another account is taken, the limit holds the rounds only until that account
+//! holds the rounds as any cause does. An account added again under a removed name is another account: a try that
+//! began before it was added sets it no limit. Once another account is taken, the limit holds the rounds only until that account
 //! is checked, at once and not at the reset; any round that began after the limit and came back, or that the service
 //! answered, ends it for the accounts not in use. Taking its account back holds the rounds again until it is checked,
 //! at once and not at the reset the limit's record says, since the owner can reset an account before that: a record of
@@ -134,6 +135,8 @@ pub struct Checked {
     pub taken: u32,
     pub at: Time,
     pub found: Found,
+    /// The account the latest check was taken under.
+    pub account: Option<String>,
 }
 
 /// A wait every work shares: why no round of any work that a service serves begins.
@@ -302,12 +305,20 @@ impl Outage {
     /// round met it: the kind of the cause and why. A check that found it well finds nothing down: what the round met
     /// is said.
     pub fn down(&self) -> (Failure, &str) {
+        let (failure, why, _) = self.said();
+        (failure, why)
+    }
+
+    /// What [`Outage::down`] gives, with the account it was found under: the check's where the check says the cause,
+    /// else the round's; none where that names none.
+    pub fn said(&self) -> (Failure, &str, Option<&str>) {
         match self.latest() {
             Some(Checked {
                 found: Found::Down { failure, why, .. },
+                account,
                 ..
-            }) => (*failure, why),
-            _ => (self.failure, &self.why),
+            }) => (*failure, why, account.as_deref()),
+            _ => (self.failure, &self.why, self.account.as_deref()),
         }
     }
 
@@ -408,6 +419,7 @@ pub(crate) fn candidates_for(
                     found: Found::Down { failure, resets, .. },
                     at,
                     taken,
+                    ..
                 }) => match (failure, resets) {
                     (Failure::CannotRun, _) => Candidate::Passed,
                     (Failure::UsageLimit, Some(reset)) if reset > at => Candidate::Waiting { at: *reset },
@@ -527,6 +539,8 @@ struct Shared {
     failure: Failure,
     why: String,
     account: Option<String>,
+    /// When its latest try began, and the round's beginning where it recorded none.
+    tried: Time,
 }
 
 /// The failure of a round that failed for a cause every work shares, as what came back says it: the kind and what it
@@ -624,6 +638,9 @@ struct Taken {
     began: Time,
     /// The place of the entry of its beginning, in its work.
     began_at: Seq,
+    /// When its latest try began, and the round's beginning where it recorded none: a usage limit it met is the limit of
+    /// the account of its name only as that account was added by then.
+    tried: Time,
     /// When it ended, and what came back; none while it is under way. What came back is none for a round whose run
     /// was abandoned, when it was dropped, and else is its failure, which the work holds and this shares.
     ended: Option<(Time, Seq, Option<Arc<Back>>)>,
@@ -649,7 +666,8 @@ struct Read {
     /// The latest place of the entries read.
     latest: Option<Seq>,
     /// The account of each round, by its run and number, as the latest of its tries read recorded it.
-    accounts: BTreeMap<(RunId, usize), Option<String>>,
+    /// The account each round's latest try ran under, and the place of the entry of that try.
+    accounts: BTreeMap<(RunId, usize), (Option<String>, Seq)>,
     /// What was read of each run.
     runs: BTreeMap<RunId, RunRead>,
 }
@@ -824,7 +842,7 @@ impl Rounds {
             let took = usize::from(!cell.agent);
             // The rounds of the run read before its start, as they stand: none in records the engine wrote.
             for (i, began_at) in run.began.iter().enumerate() {
-                let account = read.accounts.get(&(s.run, i + 1)).cloned().flatten();
+                let (account, tried) = last_try(&read.accounts, s.run, i + 1);
                 let round = (number, s.run, start.0, i + 1);
                 let ended = run.ended.get(i).map(|(at, _)| *at);
                 if collect_limit_changes && cell.agent {
@@ -836,7 +854,7 @@ impl Rounds {
                 let added = served.add(
                     work,
                     round,
-                    (*began_at, account, item),
+                    (*began_at, account, tried, item),
                     ended,
                     cell.agent.then_some(&mut fresh.account_returns),
                 )?;
@@ -854,6 +872,7 @@ impl Rounds {
                     let served = if agent { &mut *agents } else { &mut *host };
                     if let Some(taken) = served.open.get_mut(&(start, t.round)) {
                         taken.account.clone_from(&account);
+                        taken.tried = time_of(work, t.run, t.at)?;
                         taken.pinned = pinned(item, account.as_deref(), taken.began);
                         if collect_limit_changes && agent {
                             limit_changes.rounds.insert((start, t.round));
@@ -861,13 +880,13 @@ impl Rounds {
                     }
                 }
             }
-            read.accounts.insert((t.run, t.round), account);
+            read.accounts.insert((t.run, t.round), (account, t.at));
         }
         for b in rounds {
             let run = read.runs.entry(b.run).or_default();
             run.began.push(b.at);
             let n = run.began.len();
-            let account = read.accounts.get(&(b.run, n)).cloned().flatten();
+            let (account, tried) = last_try(&read.accounts, b.run, n);
             for &(start, agent) in &run.starts {
                 let served = if agent { &mut *agents } else { &mut *host };
                 if collect_limit_changes && agent {
@@ -879,7 +898,7 @@ impl Rounds {
                 let added = served.add(
                     work,
                     (number, b.run, start, n),
-                    (b.at, account.clone(), item),
+                    (b.at, account.clone(), tried, item),
                     run.ended.get(n - 1).map(|(at, _)| *at),
                     agent.then_some(&mut fresh.account_returns),
                 )?;
@@ -898,7 +917,7 @@ impl Rounds {
                 let served = if agent { &mut *agents } else { &mut *host };
                 if collect_limit_changes && agent {
                     limit_changes.rounds.insert((start, n));
-                    if let Some(Some(account)) = read.accounts.get(&(e.run, n)) {
+                    if let Some((Some(account), _)) = read.accounts.get(&(e.run, n)) {
                         limit_changes.returned.insert(account.clone());
                     }
                 }
@@ -944,6 +963,19 @@ fn pinned(item: Option<&Item>, account: Option<&str>, began: Time) -> bool {
     account.is_some() && item.and_then(|item| item.pin_at(began)) == account
 }
 
+/// The account the latest try of this round of the run ran under, and the place of that try's entry; neither where it
+/// recorded no try.
+fn last_try(
+    accounts: &BTreeMap<(RunId, usize), (Option<String>, Seq)>,
+    run: RunId,
+    round: usize,
+) -> (Option<String>, Option<Seq>) {
+    match accounts.get(&(run, round)) {
+        Some((account, at)) => (account.clone(), Some(*at)),
+        None => (None, None),
+    }
+}
+
 /// The time of the entry at this place, of a round of the run: the records time every entry, and one that has no time
 /// is not the records of a work, so no round is placed at the start of 1970 for it.
 fn time_of(work: &Work, run: RunId, place: Seq) -> Result<Time, Refused> {
@@ -968,11 +1000,15 @@ impl Served {
         &mut self,
         work: &Work,
         (number, run, start, n): (WorkNumber, RunId, usize, usize),
-        (began_at, account, item): (Seq, Option<String>, Option<&Item>),
+        (began_at, account, tried, item): (Seq, Option<String>, Option<Seq>, Option<&Item>),
         ended: Option<Seq>,
         recoveries: Option<&mut Vec<(String, Time, Time)>>,
     ) -> Result<(Time, Option<Shared>), Refused> {
         let began = time_of(work, run, began_at)?;
+        let tried = match tried {
+            Some(at) => time_of(work, run, at)?,
+            None => began,
+        };
         let i = self.began.partition_point(|time| *time <= began);
         self.began.insert(i, began);
         let ended = match ended {
@@ -987,6 +1023,7 @@ impl Served {
                 failure,
                 why: why.clone(),
                 account: account.clone(),
+                tried,
             })
         });
         match ended {
@@ -1004,6 +1041,7 @@ impl Served {
                         account,
                         began,
                         began_at,
+                        tried,
                         ended,
                     },
                 );
@@ -1038,6 +1076,7 @@ impl Served {
                 failure,
                 why: why.clone(),
                 account: taken.account.clone(),
+                tried: taken.tried,
             });
             return Ok(failed);
         }
@@ -1102,8 +1141,9 @@ pub fn outage<'a>(
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     in_use: Option<&str>,
     well: &decide::Map<Option<String>, Time>,
+    added: &dyn Fn(&str) -> Option<Time>,
 ) -> Option<Outage> {
-    outage_in(service, works, answered, in_use, well, false)
+    outage_in(service, works, answered, in_use, (well, added), false)
 }
 
 /// The wait the rounds of the items pinned to an account share, which is the account's: its usage limit, and every
@@ -1116,9 +1156,13 @@ pub fn outage_under<'a>(
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     account: &str,
     well: &decide::Map<Option<String>, Time>,
+    added: &dyn Fn(&str) -> Option<Time>,
 ) -> Option<Outage> {
-    outage_in(Service::Agents, works, answered, Some(account), well, true)
+    outage_in(Service::Agents, works, answered, Some(account), (well, added), true)
 }
+
+/// What is known of the accounts beside their rounds: when a check last found each well, and when each name was added.
+type OfAccounts<'a> = (&'a decide::Map<Option<String>, Time>, &'a dyn Fn(&str) -> Option<Time>);
 
 /// The wait [`outage`] and [`outage_under`] work out, `own` saying whether it is an account's own wait.
 fn outage_in<'a>(
@@ -1126,7 +1170,7 @@ fn outage_in<'a>(
     works: impl Iterator<Item = &'a Rounds> + Clone,
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     in_use: Option<&str>,
-    well: &decide::Map<Option<String>, Time>,
+    (well, added): OfAccounts,
     own: bool,
 ) -> Option<Outage> {
     #[cfg(test)]
@@ -1138,7 +1182,13 @@ fn outage_in<'a>(
     let cleared = |m: &Met| {
         in_use_well.is_some_and(|at| at >= m.time) || well.get(&m.round.account).is_some_and(|at| *at >= m.time)
     };
+    // A usage limit met by a try that began before the account of its name was added is the removed account's.
+    let removed = |m: &Met| {
+        m.failure == Failure::UsageLimit
+            && (m.round.account.as_deref().and_then(added)).is_some_and(|at| m.round.tried < at)
+    };
     let standing: Vec<Met> = (standing(service, works.clone(), answered, &cleared).into_iter())
+        .filter(|m| !removed(m))
         .filter(|m| m.failure != Failure::UsageLimit || m.round.account.as_deref() == in_use || (!own && !m.later))
         // The usage limit of an account an item is pinned to, which is not the one in use, holds the rounds of the items
         // pinned to it alone.
@@ -1195,7 +1245,17 @@ pub struct OutsideSpan {
     pub until: Option<Time>,
     /// Each round that failed so in the stretch: when it ended, the kind of its failure and what it said, in the order of
     /// their times. A failure that ends before the stretch does joins it.
-    pub failures: Vec<(Time, Failure, String)>,
+    pub failures: Vec<OutsideFailure>,
+}
+
+/// A round that failed in a stretch: when it ended, the kind of its failure, what it said, and when the try that met it
+/// began ([`Outside`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutsideFailure {
+    pub time: Time,
+    pub failure: Failure,
+    pub why: String,
+    pub tried: Time,
 }
 
 impl OutsideSpan {
@@ -1207,18 +1267,17 @@ impl OutsideSpan {
     /// What held the rounds at this time: the kind of the latest failure that ended by it, and what it said, found by
     /// halving the failures, which are in the order of their times. None where the stretch does not hold the time.
     pub fn cause_at(&self, at: Time) -> Option<(Failure, &str)> {
-        self.failure_at(at).map(|(_, failure, why)| (*failure, why.as_str()))
+        self.failure_at(at, |_| true)
+            .map(|failed| (failed.failure, failed.why.as_str()))
     }
 
-    pub(crate) fn failure_at(&self, at: Time) -> Option<&(Time, Failure, String)> {
+    /// The latest failure that ended by this time and that `counts` takes, where the stretch holds the time.
+    pub(crate) fn failure_at(&self, at: Time, counts: impl Fn(&OutsideFailure) -> bool) -> Option<&OutsideFailure> {
         if !self.holds(at) {
             return None;
         }
-        let latest = self
-            .failures
-            .partition_point(|(time, _, _)| *time <= at)
-            .checked_sub(1)?;
-        self.failures.get(latest)
+        let ended = self.failures.partition_point(|failed| failed.time <= at);
+        self.failures[..ended].iter().rev().find(|failed| counts(failed))
     }
 }
 
@@ -1236,13 +1295,16 @@ pub struct Outside {
     spans: Vec<OutsideSpan>,
 }
 
+/// What is kept of a failure: its kind, why it failed, and when its latest try began.
+type KeptFailure = (Failure, String, Time);
+
 /// What [`Outside`] keeps for one service or account: its evidence that a wait ended, its failures in time and
 /// record order, and the stretches worked out of them.
 #[derive(Clone, Debug, Default)]
 struct Kept {
     begins: BTreeSet<Time>,
     recoveries: Recoveries,
-    failed: BTreeMap<(Time, WorkNumber, usize, usize), (Failure, String)>,
+    failed: BTreeMap<(Time, WorkNumber, usize, usize), KeptFailure>,
     spans: Vec<OutsideSpan>,
 }
 
@@ -1286,7 +1348,7 @@ impl Outside {
                         outside
                             .failed_in(service, failure, taken.account.as_deref())
                             .failed
-                            .insert((time, taken.work, *start, *number), (failure, why.clone()));
+                            .insert((time, taken.work, *start, *number), (failure, why.clone(), taken.tried));
                     }
                 }
             }
@@ -1336,7 +1398,7 @@ impl Outside {
                 let account = limit_account(service, failed.failure, failed.account.as_deref());
                 self.failed_in(service, failed.failure, account)
                     .failed
-                    .insert(key, (failed.failure, failed.why.clone()));
+                    .insert(key, (failed.failure, failed.why.clone(), failed.tried));
                 if let Some(account) = account {
                     account_changed(account, failed.time);
                     continue;
@@ -1423,7 +1485,13 @@ impl Kept {
         };
         let was = self.spans.split_off(k);
         let failures = (self.failed).range((Bound::Included((start, WorkNumber(0), 0, 0)), Bound::Unbounded));
-        for ((time, ..), (failure, why)) in failures {
+        for ((time, ..), (failure, why, tried)) in failures {
+            let failed = OutsideFailure {
+                time: *time,
+                failure: *failure,
+                why: why.clone(),
+                tried: *tried,
+            };
             count_kept(1);
             let until = match account {
                 Some(_) => self.recoveries.after(*time),
@@ -1439,14 +1507,14 @@ impl Kept {
                         (Some(over), Some(until)) => Some(over.max(until)),
                         _ => None,
                     };
-                    last.failures.push((*time, *failure, why.clone()));
+                    last.failures.push(failed);
                 }
                 _ => self.spans.push(OutsideSpan {
                     service,
                     account: account.map(str::to_string),
                     from: *time,
                     until,
-                    failures: vec![(*time, *failure, why.clone())],
+                    failures: vec![failed],
                 }),
             }
         }
@@ -1482,7 +1550,7 @@ pub fn outside_spans<'a>(works: impl Iterator<Item = &'a Rounds> + Clone) -> Vec
 /// The rounds that can end a wait, ordered by the time they end it, and the failures that start waits.
 struct Failed<'a> {
     ends_wait: Vec<(Time, Time)>,
-    failed: Vec<(Time, &'a String, Failure)>,
+    failed: Vec<(Time, &'a String, Failure, Time)>,
 }
 
 impl<'a> Failed<'a> {
@@ -1500,25 +1568,31 @@ impl<'a> Failed<'a> {
                 .collect(),
         };
         ends_wait.sort_unstable_by_key(|&(_, until)| until);
-        let mut failed: Vec<(Time, &String, Failure)> = (served
+        let mut failed: Vec<(Time, &String, Failure, Time)> = (served
             .flat_map(|served| served.open_rounds().map(|(_, round)| round)))
         .filter_map(|r| match r.end() {
             Some((time, _, Some(Back::Failed { why, failure, .. })))
                 if failure.shared() && limit_account(service, *failure, r.account.as_deref()) == account =>
             {
-                Some((time, why, *failure))
+                Some((time, why, *failure, r.tried))
             }
             _ => None,
         })
         .collect();
-        failed.sort_by_key(|(time, _, _)| *time);
+        failed.sort_by_key(|(time, ..)| *time);
         Failed { ends_wait, failed }
     }
 
     /// Each stretch the failed rounds held the service's rounds, the one that stands now included.
     fn spans(&self, service: Service, account: Option<&str>) -> Vec<OutsideSpan> {
         let mut spans: Vec<OutsideSpan> = Vec::new();
-        for (time, why, failure) in &self.failed {
+        for (time, why, failure, tried) in &self.failed {
+            let failed = OutsideFailure {
+                time: *time,
+                failure: *failure,
+                why: (*why).clone(),
+                tried: *tried,
+            };
             let until = self
                 .ends_wait
                 .iter()
@@ -1529,14 +1603,14 @@ impl<'a> Failed<'a> {
                         (Some(over), Some(until)) => Some(over.max(until)),
                         _ => None,
                     };
-                    last.failures.push((*time, *failure, (*why).clone()));
+                    last.failures.push(failed);
                 }
                 _ => spans.push(OutsideSpan {
                     service,
                     account: account.map(str::to_string),
                     from: *time,
                     until,
-                    failures: vec![(*time, *failure, (*why).clone())],
+                    failures: vec![failed],
                 }),
             }
         }
@@ -1692,6 +1766,7 @@ mod tests {
             Time(1_000),
             Checked {
                 taken,
+                account: None,
                 at: Time(at),
                 found,
             },
@@ -1741,6 +1816,7 @@ mod tests {
                 Time(500),
                 Checked {
                     taken: 1,
+                    account: None,
                     at: Time(900),
                     found: Found::Well,
                 },
@@ -1993,6 +2069,7 @@ mod tests {
         let well = Outage {
             checked: Some(Checked {
                 taken: 1,
+                account: None,
                 at: Time(3_000),
                 found: Found::Well,
             }),
@@ -2004,6 +2081,7 @@ mod tests {
         let found_offline = Outage {
             checked: Some(Checked {
                 taken: 1,
+                account: None,
                 at: Time(3_000),
                 found: found_down(Failure::Offline, None),
             }),
@@ -2061,6 +2139,7 @@ mod tests {
         let at_its_own = Outage {
             checked: Some(Checked {
                 taken: 1,
+                account: None,
                 at: Time(3_500),
                 found: found_down(Failure::UsageLimit, Some(Time(9_500))),
             }),
@@ -2079,6 +2158,7 @@ mod tests {
         let well = Outage {
             checked: Some(Checked {
                 taken: 1,
+                account: None,
                 at: Time(3_500),
                 found: Found::Well,
             }),
@@ -2379,6 +2459,7 @@ mod tests {
         account: Option<String>,
         began: Time,
         began_at: Seq,
+        tried: Time,
         ended: Option<(Time, Seq, Option<Back>)>,
     }
 
@@ -2418,9 +2499,9 @@ mod tests {
                     .collect();
                 let begins = (work.records.rounds.iter()).filter(|round| round.run == started.run);
                 for (i, round) in begins.enumerate() {
-                    let account = (work.ran.iter().rev())
-                        .find(|ran| ran.run == started.run && ran.round == i + 1)
-                        .and_then(|ran| ran.on.account.clone());
+                    let ran = (work.ran.iter().rev()).find(|ran| ran.run == started.run && ran.round == i + 1);
+                    let account = ran.and_then(|ran| ran.on.account.clone());
+                    let tried = ran.map_or_else(|| when(work, round.at), |ran| when(work, ran.at));
                     let back = work.back.get(&(started.run, i + 1)).map(|back| (**back).clone());
                     rounds.push(Plain {
                         work: *number,
@@ -2429,6 +2510,7 @@ mod tests {
                         account,
                         began: when(work, round.at),
                         began_at: round.at,
+                        tried,
                         ended: ends.get(i).map(|at| (when(work, *at), *at, back)),
                     });
                 }
@@ -2576,21 +2658,27 @@ mod tests {
         account: Option<&str>,
     ) -> Vec<OutsideSpan> {
         let rounds = plain(service, works);
-        let mut failed: Vec<(Time, &String, Failure)> = (rounds.iter())
+        let mut failures: Vec<(Time, &String, Failure, Time)> = (rounds.iter())
             .filter_map(|r| match &r.ended {
                 Some((time, _, Some(Back::Failed { why, failure, .. }))) if failure.shared() => {
                     let scope = match (service, failure) {
                         (Service::Agents, Failure::UsageLimit) => r.account.as_deref(),
                         _ => None,
                     };
-                    (scope == account).then_some((*time, why, *failure))
+                    (scope == account).then_some((*time, why, *failure, r.tried))
                 }
                 _ => None,
             })
             .collect();
-        failed.sort_by_key(|(time, _, _)| *time);
+        failures.sort_by_key(|(time, ..)| *time);
         let mut spans: Vec<OutsideSpan> = Vec::new();
-        for (time, why, failure) in failed {
+        for (time, why, failure, tried) in failures {
+            let failed = OutsideFailure {
+                time,
+                failure,
+                why: why.clone(),
+                tried,
+            };
             let until = rounds
                 .iter()
                 .filter(|r| r.began > time)
@@ -2610,14 +2698,14 @@ mod tests {
                         (Some(over), Some(until)) => Some(over.max(until)),
                         _ => None,
                     };
-                    last.failures.push((time, failure, why.clone()));
+                    last.failures.push(failed);
                 }
                 _ => spans.push(OutsideSpan {
                     service,
                     account: account.map(str::to_owned),
                     from: time,
                     until,
-                    failures: vec![(time, failure, why.clone())],
+                    failures: vec![failed],
                 }),
             }
         }
@@ -2650,7 +2738,7 @@ mod tests {
             for service in [Service::Agents, Service::Host] {
                 for in_use in ACCOUNTS {
                     assert_eq!(
-                        outage(service, kept.iter(), &answered, in_use, &well),
+                        outage(service, kept.iter(), &answered, in_use, &well, &|_| None),
                         plain_outage(service, &works, &answered, in_use, &well),
                         "seed {seed}, {service:?}, {in_use:?} in use, well {well:?}"
                     );
@@ -2956,7 +3044,7 @@ mod tests {
             let works = vec![(WorkNumber(1), Some(outline()), growing.work)];
             let kept = [Rounds::of(WorkNumber(1), Some(&outline()), &works[0].2, None).expect("the rounds are timed")];
             for answered in [BTreeSet::new(), BTreeSet::from([(WorkNumber(1), run, round)])] {
-                let wait = outage(service, kept.iter(), &answered, None, &decide::Map::new());
+                let wait = outage(service, kept.iter(), &answered, None, &decide::Map::new(), &|_| None);
                 assert_eq!(
                     wait,
                     plain_outage(service, &works, &answered, None, &BTreeMap::new()),

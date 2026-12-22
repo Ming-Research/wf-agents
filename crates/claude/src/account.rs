@@ -41,8 +41,8 @@ pub const DEFAULT_MODE: &str = "defaultMode";
 /// Every reason the program's own settings file in this directory is wrong, each a sentence; none where there is no
 /// file or it is right. The file is read and parsed once. A file that cannot be read, or is no JSON, gives that one
 /// reason, since nothing else about it can be told. Otherwise: a credential that is none of the owner's accounts, a
-/// command that gives the program a key ([`KEY_HELPER`]) or a credential above the token in its `env`, and a
-/// permission mode (`permissions.`[`DEFAULT_MODE`], whatever its value), which has no effect, since the program
+/// command that gives the program a key ([`KEY_HELPER`]) or a credential above the token in its `env`, a token of its
+/// own in its `env` ([`TOKEN`]), which would replace the account's, and a permission mode (`permissions.`[`DEFAULT_MODE`], whatever its value), which has no effect, since the program
 /// starts in default permission mode under [`crate::start::SCRUB`], which every start of it has. The engine does not
 /// start while there is a reason.
 pub fn settings_file_faults(profile: &Path) -> Vec<String> {
@@ -78,6 +78,13 @@ pub fn settings_file_faults(profile: &Path) -> Vec<String> {
              take it out of the file.",
             at.display(),
             named.join(" and ")
+        ));
+    }
+    if settings["env"].get(TOKEN).is_some() {
+        faults.push(format!(
+            "{} names env.{TOKEN}, which would have the agents' program run under that token and not under the token \
+             of the account in use: take it out of the file.",
+            at.display()
         ));
     }
     if settings["permissions"].get(DEFAULT_MODE).is_some() {
@@ -290,6 +297,14 @@ mod tests {
             std::fs::write(&at, format!(r#"{{"permissions":{{"defaultMode":"{value}"}}}}"#)).unwrap();
             assert_eq!(settings_file_faults(dir.path()), vec![mode.clone()], "{value}");
         }
+        // A token of the file's own would replace the account's, whatever it is.
+        let token = format!(
+            "{} names env.CLAUDE_CODE_OAUTH_TOKEN, which would have the agents' program run under that token and not \
+             under the token of the account in use: take it out of the file.",
+            at.display()
+        );
+        std::fs::write(&at, r#"{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"made-up"}}"#).unwrap();
+        assert_eq!(settings_file_faults(dir.path()), vec![token]);
         // Both are said together, in one list.
         std::fs::write(
             &at,

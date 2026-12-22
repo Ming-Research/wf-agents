@@ -142,6 +142,8 @@ export interface Checked {
   at: number;
   taken: number;
   found: Found;
+  /// The account the latest check was taken under.
+  account?: string | null;
 }
 
 /// A wait every work shares: a round of an agent failed for a cause outside every work, and no agent's round of any

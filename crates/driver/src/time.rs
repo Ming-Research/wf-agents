@@ -26,7 +26,7 @@ use work::{Ask, Back, Halt, Stretch, Time, TurnSpan, Went, Work};
 
 use crate::attention::on_items;
 use crate::history::Tally;
-use crate::outage::{OutsideSpan, Service};
+use crate::outage::{OutsideFailure, OutsideSpan, Service};
 use crate::{Kept, Span, StopSpan, owner, turn};
 
 /// Each stretch of the work's time that ran, from its begin to its end, one under way to `now`: each round, a model's
@@ -986,8 +986,17 @@ impl<'a> Waits<'a> {
     /// whether the retired pause of everything and a stop of the engine stood, what held the rounds of each service,
     /// and what kept the work from the turn, each found by halving.
     fn held_at(&self, at: Time, within: &Within<'a>) -> HeldAt<'a> {
-        let failure_of = |spans: &'a [OutsideSpan]| holding(spans, at, |s| s.from, |s| s.until)?.failure_at(at);
-        let cause = |(_, failure, why): &'a (Time, Failure, String)| (*failure, why.as_str());
+        // A usage limit of an account counts only where the try that met it began no earlier than the account of its
+        // name was added, as it stood at this time.
+        let counts = |account: Option<&str>, failed: &OutsideFailure| {
+            !(self.kept.accounts.zip(account))
+                .is_some_and(|(accounts, account)| accounts.replaced_since(account, failed.tried, at))
+        };
+        let failure_of = |spans: &'a [OutsideSpan]| {
+            let span = holding(spans, at, |s| s.from, |s| s.until)?;
+            span.failure_at(at, |failed| counts(span.account.as_deref(), failed))
+        };
+        let cause = |failed: &'a OutsideFailure| (failed.failure, failed.why.as_str());
         let shared = failure_of(within.agents);
         let account = if within.accounts.is_empty() {
             None
@@ -995,16 +1004,12 @@ impl<'a> Waits<'a> {
             self.account_at(at)
         };
         let limited = match account {
-            Some(account) => failure_of(account_spans(within.accounts, account)).filter(|(failed, _, _)| {
-                self.kept
-                    .accounts
-                    .is_none_or(|accounts| !accounts.replaced_since(account, *failed, at))
-            }),
+            Some(account) => failure_of(account_spans(within.accounts, account)),
             None => by_account(within.accounts)
                 .filter_map(failure_of)
-                .max_by_key(|(at, _, _)| *at),
+                .max_by_key(|failed| failed.time),
         };
-        let use_limit = limited.is_some_and(|(failed, _, _)| shared.is_none_or(|(since, _, _)| failed > since));
+        let use_limit = limited.is_some_and(|limited| shared.is_none_or(|shared| limited.time > shared.time));
         HeldAt {
             retired: holding(within.retired, at, |s| s.from, |s| s.until).is_some(),
             stopping: holding(within.stops, at, |s| s.from, |s| s.until).is_some(),
@@ -1031,7 +1036,11 @@ impl<'a> Waits<'a> {
     fn decide(&mut self, key: Then, cannot_run: Option<&str>) -> Went {
         let kept = self.kept;
         *self.decided.entry(key).or_insert_with(|| {
-            let then = owner::Shared { cannot_run };
+            // What is read here is who the work waits for, which no account changes.
+            let then = owner::Shared {
+                cannot_run,
+                met_under: None,
+            };
             let outside = Outside {
                 agents: key.agents,
                 host: key.host,
@@ -1110,7 +1119,7 @@ impl<'a> Waits<'a> {
         for span in within.agents.iter().chain(within.host) {
             count_held(1);
             points.extend([Some(span.from), span.until].into_iter().flatten());
-            points.extend(span.failures.iter().map(|(at, _, _)| *at));
+            points.extend(span.failures.iter().map(|failed| failed.time));
         }
         self.account_points(start, until, within.accounts, &mut points);
         for (a, b, _) in &self.held {
@@ -1145,11 +1154,11 @@ impl<'a> Waits<'a> {
             let mut add = |spans: &[OutsideSpan]| {
                 for span in reaching_times(spans, from, to, |s| s.from, |s| s.until) {
                     points.extend([Some(span.from), span.until].into_iter().flatten());
-                    let first = span.failures.partition_point(|(time, _, _)| *time < from);
+                    let first = span.failures.partition_point(|failed| failed.time < from);
                     points.extend(
                         span.failures[first..]
                             .iter()
-                            .map(|(at, _, _)| *at)
+                            .map(|failed| failed.time)
                             .take_while(|at| *at <= to),
                     );
                 }
@@ -1843,7 +1852,7 @@ mod tests {
 
     /// The same, as this flow decides the work.
     fn waited_in(flow: &Compiled, work: &Work, retired: bool) -> Went {
-        let then = owner::Shared { cannot_run: None };
+        let then = owner::Shared::default();
         with_kept(flow, work, |kept| {
             waited(
                 kept,
@@ -2683,7 +2692,12 @@ mod tests {
             from: Time(from),
             until: until.map(Time),
             failures: (failures.iter())
-                .map(|(at, failure)| (Time(*at), *failure, "why it said".to_string()))
+                .map(|(at, failure)| OutsideFailure {
+                    time: Time(*at),
+                    failure: *failure,
+                    why: "why it said".to_string(),
+                    tried: Time(*at),
+                })
                 .collect(),
         }
     }
@@ -3887,15 +3901,25 @@ mod tests {
         let mut outside = Vec::new();
         for service in [Service::Agents, Service::Host] {
             for (from, until) in draw.stretches(8, true) {
-                let mut failures = vec![(from, Failure::UsageLimit, "the first".to_string())];
+                let mut failures = vec![OutsideFailure {
+                    time: from,
+                    failure: Failure::UsageLimit,
+                    why: "the first".to_string(),
+                    tried: from,
+                }];
                 // default: an open stretch has its failures in its first 60.
                 let last = until.map_or(from.0 + 60, |until| until.0);
                 for failure in [Failure::Offline, Failure::CannotRun] {
                     // default: `failures` has its first failure from the start.
-                    let after = failures.last().map_or(from.0, |(at, _, _)| at.0);
+                    let after = failures.last().map_or(from.0, |failed| failed.time.0);
                     let at = after + 1 + draw.below(20);
                     if at < last && draw.below(2) == 0 {
-                        failures.push((Time(at), failure, format!("{failure:?} at {at}")));
+                        failures.push(OutsideFailure {
+                            time: Time(at),
+                            failure,
+                            why: format!("{failure:?} at {at}"),
+                            tried: Time(at),
+                        });
                     }
                 }
                 outside.push(OutsideSpan {
@@ -3941,8 +3965,8 @@ mod tests {
                 .find_map(|span| {
                     (span.failures.iter())
                         .rev()
-                        .find(|(time, _, _)| *time <= at)
-                        .map(|(_, failure, why)| (*failure, why.as_str()))
+                        .find(|failed| failed.time <= at)
+                        .map(|failed| (failed.failure, failed.why.as_str()))
                 })
         };
         HeldAt {
@@ -3971,7 +3995,7 @@ mod tests {
         );
         for span in waits.outside {
             points.extend([Some(span.from), span.until].into_iter().flatten());
-            points.extend(span.failures.iter().map(|(at, _, _)| *at));
+            points.extend(span.failures.iter().map(|failed| failed.time));
         }
         for (a, b, _) in &waits.held {
             points.extend([*a, *b]);
@@ -4004,7 +4028,7 @@ mod tests {
         );
         for span in waits.outside {
             edges.extend([Some(span.from), span.until].into_iter().flatten());
-            edges.extend(span.failures.iter().map(|(at, _, _)| *at));
+            edges.extend(span.failures.iter().map(|failed| failed.time));
         }
         edges.extend(
             (waits.turns.iter())
@@ -4097,12 +4121,18 @@ mod tests {
                     from: Time(d * day + at * hour),
                     until: Some(Time(d * day + (at + 1) * hour)),
                     failures: vec![
-                        (Time(d * day + at * hour), Failure::UsageLimit, "the limit".to_string()),
-                        (
-                            Time(d * day + at * hour + hour / 2),
-                            Failure::Offline,
-                            "no network".to_string(),
-                        ),
+                        OutsideFailure {
+                            time: Time(d * day + at * hour),
+                            failure: Failure::UsageLimit,
+                            why: "the limit".to_string(),
+                            tried: Time(d * day + at * hour),
+                        },
+                        OutsideFailure {
+                            time: Time(d * day + at * hour + hour / 2),
+                            failure: Failure::Offline,
+                            why: "no network".to_string(),
+                            tried: Time(d * day + at * hour + hour / 2),
+                        },
                     ],
                 }));
             }

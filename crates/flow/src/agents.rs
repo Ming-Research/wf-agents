@@ -1074,6 +1074,8 @@ pub struct OwnerWords {
     pub paused: String,
     pub no_reason: String,
     pub agents: String,
+    /// The `{why}` of `agents` where the account `{account}` it was found under is named.
+    pub met_under: String,
     /// What the owner does where the agents' command line cannot run, outside the page.
     pub mend: String,
 }

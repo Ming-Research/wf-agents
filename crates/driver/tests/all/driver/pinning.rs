@@ -210,6 +210,26 @@ fn a_pinned_account_at_its_usage_limit_holds_the_rounds_of_its_items_and_no_othe
     );
 }
 
+// An item pinned to an account that was removed and added again under its name waits for nothing the removed one met:
+// the account's own wait is read from the same rounds as the shared one. Reference: crates/driver/src/outage.rs (an
+// account added again under a removed name is another account). Fails where the pinned wait keeps the limit by name.
+// Milliseconds.
+#[test]
+fn an_item_pinned_to_an_account_added_again_is_not_held_by_the_removed_ones_limit() {
+    let (mut h, a) = limited();
+    h.changes(vec![(a, Asked::Cancel)]).expect("the item is cancelled");
+    h.remove_account("first");
+    h.add_account("first");
+    let (b, work) = h.add(new_item("b", &[], "plain"));
+    h.change(b, pin("first"));
+    assert_eq!(
+        agents_rounds(&h.let_on(work)),
+        vec![(work, "write".to_string(), 1)],
+        "nothing is held for the account added"
+    );
+    assert!(h.d().pinned_waits().is_empty());
+}
+
 #[test]
 fn the_time_of_a_work_waiting_for_a_slot_excludes_another_accounts_usage_limit() {
     // The other project has a slot for each of its works, as the work at its account's limit keeps the one it holds.

@@ -454,6 +454,48 @@ fn a_candidate_whose_token_is_refused_is_passed_over_for_the_wait() {
     assert_eq!(h.d().accounts().in_use(), Some("first"));
 }
 
+// An account added again under a removed name is another account: what a check found of the removed one in this wait
+// is no check of it, so it is checked. Fails where the check is kept by the name. Milliseconds.
+#[test]
+fn a_candidate_added_again_under_a_removed_name_is_checked() {
+    let (mut h, a, _) = under(&["first", "second", "third"]);
+    h.set_moving_on(true);
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    let (at, name) = asked(&h).expect("a check is asked for");
+    assert_eq!(name, "second");
+    h.tick_candidate(at, "second", down(Failure::CannotRun));
+    h.remove_account("second");
+    h.add_account("second");
+    let (at, name) = asked(&h).expect("a check is asked for");
+    assert_eq!(name, "third", "never checked, and now the first of those added");
+    h.tick_candidate(at, "third", down(Failure::CannotRun));
+    assert_eq!(asked(&h).map(|(_, name)| name), Some("second".to_string()));
+}
+
+// A candidate added again under a removed name has none of the removed one's limit, so it is checked at once and not
+// at that limit's reset. Reference: crates/driver/src/outage.rs (an account added again is another account) and the
+// move's candidates ([`driver::outage`]: a candidate whose limit stands is checked at its reset). Fails where the
+// removed account's reset is kept by the name. Milliseconds.
+#[test]
+fn a_candidate_added_again_under_a_removed_name_is_not_waited_for_until_the_removed_ones_reset() {
+    let (mut h, a, b) = under(&["first", "second"]);
+    h.take_account("second");
+    h.ran_under(a, "second");
+    let resets = Time(h.clock + 3 * HOUR);
+    fails(&mut h, a, Failure::UsageLimit, Some(resets));
+    h.take_account("first");
+    // The first is found well, so that nothing is held as the second is removed.
+    let now = Time(h.clock);
+    h.tick(now, Some(Found::Well));
+    h.remove_account("second");
+    h.add_account("second");
+    h.set_moving_on(true);
+    fails(&mut h, b, Failure::UsageLimit, Some(resets));
+    let met = h.d().outage().expect("the wait stands").met;
+    assert_eq!(asked(&h), Some((met, "second".to_string())));
+}
+
 // Only a usage limit of the account in use is moved off: a cause every account shares is waited out as it is, and no
 // check under another account is asked for then.
 #[test]

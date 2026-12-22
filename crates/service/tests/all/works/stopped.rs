@@ -1352,10 +1352,12 @@ fn during_a_ceiling_move() -> (Service, Rigs, tempfile::TempDir, WorkNumber) {
             ),
             (Ok(()), Ok(()))
         );
+        let addition = service.driver().accounts().addition(name);
         service
-            .take(Message::Usage {
+            .take(Message::UsageObserved {
                 account: name.to_string(),
-                said: measured(share),
+                addition,
+                observations: vec![(START, measured(share))],
             })
             .unwrap();
     }
@@ -1470,10 +1472,12 @@ async fn a_settings_check_rolls_back_its_reading_when_the_refusal_fails_to_save(
         account_change(&mut service, &account, AccountChange::Take),
         (Ok(()), Ok(()))
     );
+    let addition = service.driver().accounts().addition(&account);
     service
-        .take(Message::Usage {
+        .take(Message::UsageObserved {
             account: account.clone(),
-            said: measured(0.97),
+            addition,
+            observations: vec![(START, measured(0.97))],
         })
         .unwrap();
     assert_eq!(account_change(&mut service, &account, ceiling(95.0)), (Ok(()), Ok(())));

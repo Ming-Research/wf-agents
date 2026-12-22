@@ -29,6 +29,8 @@ pub(super) struct Changes {
 pub(crate) struct Limits {
     works: BTreeMap<WorkNumber, WorkLimits>,
     accounts: Map<String, AccountLimits>,
+    /// When the account of each name was added last: a try begun before it ran under an account since removed.
+    added: BTreeMap<String, Time>,
 }
 
 #[derive(Debug, Default)]
@@ -61,8 +63,11 @@ struct Evidence {
 }
 
 impl Evidence {
-    fn of(round: &Taken, answered: &Answers) -> Option<Self> {
+    fn of(round: &Taken, answered: &Answers, added: &BTreeMap<String, Time>) -> Option<Self> {
         let account = round.account.as_ref()?;
+        if added.get(account).is_some_and(|added| round.tried < *added) {
+            return None;
+        }
         let answered = answered
             .contains(&(round.work, round.run, round.number))
             .then_some((round.began, round.began_at));
@@ -200,6 +205,18 @@ impl AccountLimits {
 }
 
 impl Limits {
+    /// Takes it that the account of this name was added at this time: what a try begun before it says of the name's
+    /// limit is read as the removed account's. What is indexed already stays: it ended before this, and a read of the
+    /// limit leaves it out by the same time.
+    pub(crate) fn added(&mut self, name: &str, at: Time) {
+        self.added.insert(name.to_string(), at);
+    }
+
+    /// When the account of this name was added last; none where none of the name was ever added.
+    pub(crate) fn added_at(&self, name: &str) -> Option<Time> {
+        self.added.get(name).copied()
+    }
+
     /// Updates the changed evidence from one work, replacing its contribution when its rounds were read again.
     pub(crate) fn update(&mut self, number: WorkNumber, rounds: &mut Rounds, answered: &Answers) {
         let changes = std::mem::take(&mut rounds.limit_changes);
@@ -279,7 +296,7 @@ impl Limits {
             .agents
             .open
             .get(&place)
-            .and_then(|round| Evidence::of(round, answered));
+            .and_then(|round| Evidence::of(round, answered, &self.added));
         count_read(1);
         let work = if evidence.is_some() {
             self.works.entry(number).or_default()

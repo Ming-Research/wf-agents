@@ -46,8 +46,8 @@ use driver::{FirstWrite, NewItem, Todo};
 use engine::{Effect, Event};
 use flow::Compiled;
 use service::{
-    AccountChange, Act, Acted, CallReply, Carriers, Inbox, Message, Ping, PingReply, Refusal, Release, ReleaseReply,
-    Round, RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
+    AccountChange, Act, Acted, CallReply, Carriers, Clock, Inbox, Message, Ping, PingReply, Refusal, Release,
+    ReleaseReply, Round, RoundReply, Rounds, Script, Scripted, Service, TokioClock, ToolCall, Tools,
 };
 use store::{ItemNumber, Storage, Store, WorkNumber};
 use tokio::sync::oneshot;
@@ -442,6 +442,15 @@ pub fn what_a_cut_fork_took() -> Took {
 }
 
 impl Trial {
+    /// What the agents' service said of the usage of the account of this name, as a call under it reports it now.
+    pub fn reading(&self, account: &str, said: driver::Said) -> Message {
+        Message::UsageObserved {
+            account: account.to_string(),
+            addition: self.service.driver().accounts().addition(account),
+            observations: vec![(self.clock.now().expect("the tests' clock tells the time"), said)],
+        }
+    }
+
     /// The loop with the trial's script, on an empty store.
     pub fn open() -> Trial {
         Trial::with(trial_script())
@@ -715,7 +724,6 @@ impl Trial {
             | Message::Tick { .. }
             | Message::UsageExpired { .. }
             | Message::Looked { .. }
-            | Message::Usage { .. }
             | Message::UsageRead { .. }
             | Message::UsageObserved { .. }
             | Message::ForkBegins { .. }

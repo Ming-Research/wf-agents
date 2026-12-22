@@ -276,8 +276,8 @@ queue_state_young = "not judged, as its earlier hours are too few"
 # new runs, a block the owner may write, `{block}`, of which a new version would run it; `paused`, the engine's pause,
 # `{reason}` its reason, a whole sentence, and `no_reason` where it gave none; `agents`, the agents' command line that
 # cannot run,
-# `{why}` what its check or its round found, after a colon, and `mend`, what the owner does about it, which is done
-# elsewhere than where the wait is shown.
+# `{why}` what its check or its round found, after a colon, said as `met_under` where the account `{account}` it was
+# found under is named, and `mend`, what the owner does about it, which is done elsewhere than where the wait is shown.
 [owner]
 exchange = "Messages from {sender} to {recipient} have taken {runs} consecutive runs. Input {version} waits for the owner or overseer to let this exchange continue."
 limit = "`{by}` sent the cell back, {runs} in a row, which is its limit."
@@ -295,6 +295,7 @@ new_version = "Nothing new runs `{cell}`, and a new version of `{block}` would."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
 agents = "The agents' command line cannot run. The cause: {why}"
+met_under = "met under account {account}: {why}"
 mend = "Choose an account on the Settings view, add its token again, or install the command line. The engine lets the work go on once its check finds that the command line runs."
 
 # Why a stalled work rests, which no one waits on, made of these in a sentence, said beside the cell it stands at,

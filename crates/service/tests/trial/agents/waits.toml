@@ -222,6 +222,7 @@ new_version = "Nothing new runs `{cell}`, and a new version of `{block}` would."
 paused = "The engine paused the work. {reason}"
 no_reason = "The engine paused the work and gave no reason."
 agents = "The agents' command line cannot run. The cause: {why}"
+met_under = "met under account {account}: {why}"
 mend = "Sign it in again or install it; the engine lets the work go on once its check finds it runs."
 
 # Why a stalled work rests, which no one waits on, made of these in a sentence, said beside the cell it stands at,

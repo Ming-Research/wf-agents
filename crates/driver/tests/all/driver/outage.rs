@@ -970,14 +970,58 @@ fn a_usage_limit_stands_across_a_restart_and_holds_the_rounds_of_its_account() {
     assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
 }
 
-// An account the owner removes while its usage limit stands, and adds again, keeps the limit: taken back, it holds the
-// rounds again until it is checked, at once, since its limit's record is no basis for when it resets. The reference is
-// the account of the wait in crates/driver/src/outage.rs (a usage limit is its account's own, read from the rounds
-// under it; taking its account back holds the rounds again until it is checked). Fails where removing an account
-// forgets its limit. Milliseconds.
+// The history of the work's time, its waits carried on to ten seconds from now.
+fn history(h: &H, work: WorkNumber) -> Vec<work::Stretch> {
+    let d = h.d();
+    let kept = d.work(work).expect("the work is there");
+    let spans = d.outside_spans().to_vec();
+    let to = Time(h.clock + 10_000);
+    driver::time::stretches_to(
+        &kept,
+        d.retired_spans(),
+        d.stop_spans(),
+        &spans,
+        Vec::new(),
+        to,
+        Some(to),
+        &mut driver::time::Decided::default(),
+    )
+}
+
+// Whether this stretch of a work's time is a wait for a usage limit, of an account or of none told.
+fn for_a_limit(stretch: &work::Stretch) -> bool {
+    matches!(stretch.went, work::Went::UsageLimit | work::Went::UnknownWait)
+}
+
+// One work of the plain flow, let on, with its writer's first round under way under the account `first`, which the
+// owner took of the accounts `first` and `second`.
+fn one_under_accounts() -> (H, WorkNumber) {
+    let mut h = H::new();
+    h.checking_held = true;
+    let (_, a) = h.add(new_item("a", &[], "plain"));
+    h.let_on(a);
+    h.add_account("first");
+    h.add_account("second");
+    h.take_account("first");
+    h.ran_under(a, "first");
+    (h, a)
+}
+
+// The owner takes `second`, so that `first` may be removed, adds another account under the name `first` and takes it.
+fn added_again(h: &mut H) {
+    h.take_account("second");
+    h.remove_account("first");
+    h.add_account("first");
+    h.take_account("first");
+}
+
+// An account added again under a removed name is another account: it has none of the removed one's usage limit, and
+// taking it gives no wait. The reference is the account of the wait in
+// crates/driver/src/outage.rs (a usage limit is its account's own). Fails where the limit is kept by name alone.
+// Milliseconds.
 #[test]
-fn an_account_removed_and_added_again_keeps_its_usage_limit() {
-    let (mut h, a, _) = two_under_accounts();
+fn an_account_removed_and_added_again_has_no_usage_limit_of_the_removed_one() {
+    let (mut h, a) = one_under_accounts();
     let resets = Time(h.clock + 3_600_000);
     fails(&mut h, a, Failure::UsageLimit, Some(resets));
     h.take_account("second");
@@ -986,17 +1030,116 @@ fn an_account_removed_and_added_again_keeps_its_usage_limit() {
     h.ran_under(a, "second");
     h.hands_in(a, &[("text", None)]);
     assert_eq!(h.d().outage(), None, "a round under the second came back");
+    added_again(&mut h);
+    assert!(!h.d().limits().contains_key("first"));
+    assert_eq!(h.d().outage(), None);
+}
+
+// The round the removed account's limit held, as the account taken since was not yet checked, is not left behind once
+// that limit is gone with the name added again: it is given, or something still holds it. Reference: the harness's
+// agreement of what is pending with what each work does (no work goes on with no round given and nothing holding it),
+// which `add_account` checks. Fails where adding the account lifts the wait and no work is looked at again.
+// Milliseconds.
+#[test]
+fn a_round_the_removed_accounts_limit_held_is_given_once_the_name_is_added_again() {
+    let (mut h, a, _) = two_under_accounts();
+    fails(&mut h, a, Failure::UsageLimit, None);
+    h.take_account("second");
+    assert!(h.d().outage().expect("held until the second is checked").holds());
     h.remove_account("first");
     h.add_account("first");
-    assert!(h.d().limits().contains_key("first"), "the first's own limit stands");
-    assert_eq!(agents_rounds(&h.take_account("first")), vec![]);
-    assert!(h.d().outage().expect("the first's own limit holds again").holds());
-    let now = Time(h.clock);
-    assert_eq!(
-        next_check(&h),
-        now,
-        "checked at once, not at the limit's record's reset"
+    assert_eq!(h.d().outage(), None);
+}
+
+// A try that began before the account of its name was added again was the removed account's: the usage limit it meets
+// afterwards sets no limit and no wait, live and after a restart, and the round is run again.
+// Fails where the failure is counted by the name the try ran under. Milliseconds.
+#[test]
+fn a_try_begun_before_an_account_was_added_again_sets_it_no_usage_limit() {
+    let (mut h, a) = one_under_accounts();
+    added_again(&mut h);
+    let todos = fails(&mut h, a, Failure::UsageLimit, None);
+    assert_eq!(agents_rounds(&todos), vec![(a, "write".to_string(), 2)]);
+    assert!(!h.d().limits().contains_key("first"));
+    assert_eq!(h.d().outage(), None);
+    h.restart();
+    assert!(!h.d().limits().contains_key("first"), "after a restart");
+    assert_eq!(h.d().outage(), None, "after a restart");
+}
+
+// The history of a work that waits says the cause that held it, and not the usage limit a try of a removed account met
+// meanwhile, though that failure is the latest: here the network went down before it, so the work's next round does not
+// begin. Fails where the history counts the failure by the account's name, or by when the try ended. Milliseconds.
+#[test]
+fn a_wait_in_the_history_is_not_the_limit_a_try_of_a_removed_account_met() {
+    let (mut h, a, b) = two_under_accounts();
+    added_again(&mut h);
+    fails(&mut h, b, Failure::Offline, None);
+    assert_eq!(agents_rounds(&fails(&mut h, a, Failure::UsageLimit, None)), vec![]);
+    let waits = history(&h, a);
+    assert!(
+        waits.iter().any(|stretch| stretch.went == work::Went::Offline),
+        "{waits:?}"
     );
+    assert!(!waits.iter().any(for_a_limit), "{waits:?}");
+}
+
+// A try begun after the account was added again is that account's, though its round began before: its usage limit
+// stands and holds the rounds, and the failure of a try of the removed account that ends after it does not hide it.
+// Fails where the round's beginning decides, or where only the latest failure of the name is looked at. The harness's
+// checks after each call, which other tests of these calls make, are off past the setup for the test's time.
+// Milliseconds.
+#[test]
+fn a_try_begun_after_an_account_was_added_again_sets_its_usage_limit_whatever_ends_after_it() {
+    let (mut h, a, b) = two_under_accounts();
+    h.checking = false;
+    added_again(&mut h);
+    h.ran_under(a, "first");
+    fails(&mut h, a, Failure::UsageLimit, None);
+    assert!(h.d().limits().contains_key("first"));
+    assert!(h.d().outage().expect("the wait stands").holds());
+    fails(&mut h, b, Failure::UsageLimit, None);
+    let older_ended = Time(h.clock);
+    assert!(h.d().limits().contains_key("first"), "the older try hides nothing");
+    assert!(h.d().outage().expect("the wait stands").holds());
+    let waits = history(&h, a);
+    assert!(
+        waits
+            .iter()
+            .any(|stretch| for_a_limit(stretch) && stretch.until > older_ended),
+        "nor in the history: {waits:?}"
+    );
+    h.restart();
+    assert!(h.d().limits().contains_key("first"), "after a restart");
+    assert!(h.d().outage().expect("the wait stands").holds(), "after a restart");
+}
+
+// Adding a name again touches the limit of no other account.
+#[test]
+fn adding_an_account_again_keeps_the_usage_limit_of_another() {
+    let (mut h, a, _) = two_under_accounts();
+    h.take_account("second");
+    h.ran_under(a, "second");
+    fails(&mut h, a, Failure::UsageLimit, None);
+    assert!(h.d().limits().contains_key("second"));
+    added_again(&mut h);
+    assert!(h.d().limits().contains_key("second"));
+}
+
+// What the owner is asked to mend where the command line cannot run names the account it was found under: the round's
+// until a check finds it, then the account that check was taken under. Fails where the card names none, or the round's
+// for what a check under another account found. Milliseconds.
+#[test]
+fn the_owners_wait_at_a_command_line_that_cannot_run_names_the_account_it_was_found_under() {
+    let (mut h, a, _) = two_under_accounts();
+    fails(&mut h, a, Failure::CannotRun, None);
+    let said = |h: &H| format!("{:?}", super::happened::waits_on_owner(h, a));
+    assert!(said(&h).contains("met under account first: "), "{}", said(&h));
+    h.take_account("second");
+    let now = Time(h.clock);
+    h.tick(now, Some(down(Failure::CannotRun)));
+    assert!(said(&h).contains("met under account second: "), "{}", said(&h));
+    assert!(!said(&h).contains("account first"), "{}", said(&h));
 }
 
 // A check speaks only of the account it was taken under: one taken under the account before a switch, which comes
@@ -1029,11 +1172,7 @@ fn a_check_taken_under_another_account_than_the_one_in_use_is_no_check_of_it() {
 fn cannot_runs(h: &H) -> Vec<(Time, Option<Time>)> {
     (h.d().outside_spans().iter())
         .filter(|span| span.service == driver::Service::Agents)
-        .filter(|span| {
-            span.failures
-                .iter()
-                .any(|(_, failure, _)| *failure == Failure::CannotRun)
-        })
+        .filter(|span| span.failures.iter().any(|failed| failed.failure == Failure::CannotRun))
         .map(|span| (span.from, span.until))
         .collect()
 }

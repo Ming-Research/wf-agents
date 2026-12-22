@@ -2553,7 +2553,12 @@ mod tests {
                     account: None,
                     from: Time(7_200),
                     until: (step >= 12).then_some(Time(7_900)),
-                    failures: vec![(Time(7_200), decide::run::Failure::UsageLimit, String::new())],
+                    failures: vec![driver::OutsideFailure {
+                        time: Time(7_200),
+                        failure: decide::run::Failure::UsageLimit,
+                        why: String::new(),
+                        tried: Time(7_200),
+                    }],
                 });
             }
             if step >= 13 {

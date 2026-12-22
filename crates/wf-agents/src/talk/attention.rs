@@ -1557,6 +1557,7 @@ mod tests {
             since: hour,
             checked: Some(Checked {
                 at: 2 * hour,
+                account: None,
                 taken: 1,
                 found: Found::Well,
             }),

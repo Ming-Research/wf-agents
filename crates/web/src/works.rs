@@ -133,6 +133,9 @@ pub struct Checked {
     pub at: u64,
     pub taken: u32,
     pub found: Found,
+    /// The account the latest check was taken under.
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 /// What a check of the outside found: everything well, or what is down, as a failed round's kind of cause, and why.
@@ -7337,10 +7340,7 @@ impl Outages {
     /// The waits as the driver works them out, each saying whether it holds its rounds now.
     pub(crate) fn of(at_once: &driver::AtOnce) -> Outages {
         let host = at_once.gate().holds_acts();
-        let of = |outage: &driver::Outage, holds: bool| {
-            let windows = outage.account.as_ref().and_then(|account| at_once.refused.get(account));
-            Outage::of(outage, holds).with_windows(windows)
-        };
+        let of = |outage: &driver::Outage, holds: bool| Outage::of(outage, holds).with_windows(&at_once.refused);
         Outages {
             agents: at_once.agents.as_ref().map(|outage| of(outage, outage.holds_now())),
             host: at_once.host.as_ref().map(|outage| Outage::of(outage, host)),
@@ -7405,6 +7405,7 @@ impl Outage {
             checked: (outage.checked.as_ref()).map(|checked| Checked {
                 at: checked.at.0,
                 taken: checked.taken,
+                account: checked.account.clone(),
                 found: match &checked.found {
                     driver::Found::Well => Found::Well,
                     driver::Found::Down { failure, why, .. } => Found::Down {
@@ -7436,22 +7437,35 @@ impl Outage {
     /// What is down: as the latest check of the outside found it while the wait holds, or else as the round that met
     /// it did. The kind of the cause and why. Every place that says the cause says this one.
     pub fn down(&self) -> (Failure, &str) {
+        let (failure, why, _) = self.said();
+        (failure, why)
+    }
+
+    /// The account the cause [`Outage::down`] gives was found under: the check's where that cause is the check's,
+    /// the round's where it is the round's. None where the wait says none.
+    pub fn down_account(&self) -> Option<&str> {
+        self.said().2
+    }
+
+    /// The cause and why, with the account they were found under, chosen together.
+    fn said(&self) -> (Failure, &str, Option<&str>) {
         match &self.checked {
             Some(Checked {
                 found: Found::Down { failure, why },
+                account,
                 ..
-            }) if self.holds => (*failure, why),
-            _ => (self.failure, &self.why),
+            }) if self.holds => (*failure, why, account.as_deref()),
+            _ => (self.failure, &self.why, self.account.as_deref()),
         }
     }
 
-    /// The outage with the windows of its account's usage that the service refuses calls in.
-    pub(crate) fn with_windows(self, windows: Option<&Vec<String>>) -> Outage {
-        Outage {
-            // default: an account the engine has read no refused window of has none to say.
-            windows: windows.cloned().unwrap_or_default(),
-            ..self
-        }
+    /// The outage with the windows of usage that the service refuses calls in, of the account its cause was found
+    /// under.
+    pub(crate) fn with_windows(self, refused: &BTreeMap<String, Vec<String>>) -> Outage {
+        let windows = self.down_account().and_then(|account| refused.get(account)).cloned();
+        // default: an account the engine has read no refused window of has none to say.
+        let windows = windows.unwrap_or_default();
+        Outage { windows, ..self }
     }
 }
 
@@ -7816,6 +7830,7 @@ pub(crate) mod tests {
         let checked = driver::Outage {
             checked: Some(driver::Checked {
                 taken: 1,
+                account: None,
                 at: work::Time(3_500),
                 found: driver::Found::Well,
             }),
@@ -11536,7 +11551,12 @@ pub(crate) mod tests {
             account: account.map(str::to_owned),
             from: Time(from),
             until: Some(Time(until)),
-            failures: vec![(Time(from), failure, "why".to_string())],
+            failures: vec![driver::OutsideFailure {
+                time: Time(from),
+                failure,
+                why: "why".to_string(),
+                tried: Time(from),
+            }],
         };
         let all = driver::HeldAll {
             retired: Vec::new(),
@@ -13610,5 +13630,45 @@ pub(crate) mod tests {
                 case.name
             );
         }
+    }
+
+    // The windows said with a wait are those of the account its cause was found under: the checked one's where the
+    // check says the cause, else the round's. Fails where the round's account's windows are said for another.
+    // Microseconds.
+    #[test]
+    fn the_windows_said_with_a_wait_are_those_of_the_account_its_cause_was_found_under() {
+        let refused = BTreeMap::from([
+            ("first".to_string(), vec!["five_hour".to_string()]),
+            ("second".to_string(), vec!["seven_day".to_string()]),
+        ]);
+        let wait = |holds| Outage {
+            service: Service::Agents,
+            failure: Failure::UsageLimit,
+            why: "limit".to_string(),
+            work: 1,
+            run: 1,
+            round: 1,
+            since: 0,
+            checked: Some(Checked {
+                at: 1,
+                taken: 1,
+                found: Found::Down {
+                    failure: Failure::UsageLimit,
+                    why: "limit".to_string(),
+                },
+                account: Some("second".to_string()),
+            }),
+            until: Until::Checked { at: 2 },
+            holds,
+            first: None,
+            may_move: false,
+            unchecked: false,
+            account: Some("first".to_string()),
+            own: false,
+            resets: None,
+            windows: Vec::new(),
+        };
+        assert_eq!(wait(true).with_windows(&refused).windows, ["seven_day"]);
+        assert_eq!(wait(false).with_windows(&refused).windows, ["five_hour"]);
     }
 }

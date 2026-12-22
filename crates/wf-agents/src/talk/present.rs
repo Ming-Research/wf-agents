@@ -380,7 +380,7 @@ fn cause(outage: &Outage) -> String {
     };
     match outage.down().0 {
         Failure::UsageLimit => format!("{} was reached", usage_limit(outage)),
-        Failure::CannotRun => "the agents' command line cannot run".to_string(),
+        Failure::CannotRun => format!("the agents' command line cannot run{}", met_under(outage)),
         Failure::Offline => "the network cannot be reached".to_string(),
         Failure::Unavailable => "the agents' service is down, overloaded or not answering".to_string(),
         _ if failure.is_some() => "the engine's check of the outside failed".to_string(),
@@ -388,10 +388,16 @@ fn cause(outage: &Outage) -> String {
     }
 }
 
+/// The account a command line that cannot run was met under, where the wait says it, in parentheses after a space.
+fn met_under(outage: &Outage) -> String {
+    // default: a wait that names no account leaves the clause out.
+    (outage.down_account()).map_or_else(String::new, |account| format!(" (met under account {account})"))
+}
+
 /// Whose usage limit it is, and in which windows the service refuses calls where the engine has read them, as a noun
-/// phrase: of the account the round that met it ran under, where the wait says it.
+/// phrase: of the account the cause was found under, where the wait says it.
 fn usage_limit(outage: &Outage) -> String {
-    match &outage.account {
+    match outage.down_account() {
         Some(account) => {
             // default: windows the engine has not read leave the phrase without them.
             let windows = if outage.windows.is_empty() {
@@ -503,7 +509,7 @@ pub(super) fn shared_wait(o: &Outage, held: Option<&str>, mend: Option<&str>) ->
 fn outage_over(outage: &Outage) -> String {
     let what = capital(&match outage.failure {
         Failure::UsageLimit => format!("{} was reached", usage_limit(outage)),
-        Failure::CannotRun => "the agents' command line could not run".to_string(),
+        Failure::CannotRun => format!("the agents' command line could not run{}", met_under(outage)),
         Failure::Offline => "the network could not be reached".to_string(),
         Failure::Unavailable => "the agents' service was down, overloaded or not answering".to_string(),
         _ => "a round failed for a cause every work shares".to_string(),
@@ -773,6 +779,7 @@ mod tests {
             since: 0,
             checked: Some(Checked {
                 at: 30_000,
+                account: None,
                 taken: 1,
                 found: Found::Well,
             }),
@@ -901,6 +908,7 @@ mod tests {
         );
         let found = Checked {
             at: 20_000,
+            account: None,
             taken: 2,
             found: Found::Down {
                 failure: Failure::Offline,
@@ -912,6 +920,63 @@ mod tests {
             waited(&Waited::Agents { outage: overtaken }, Fit::Whole),
             "the agents' rounds to begin again, as the network cannot be reached"
         );
+    }
+
+    // A wait names the account its cause was found under: the check's where the cause said is the check's, else the
+    // round's, and none where the wait names none. Fails where the round's account is said for the checked cause, or
+    // the checked one for the round's. Microseconds.
+    #[test]
+    fn a_wait_names_the_account_its_cause_was_found_under() {
+        let wait = |failure: Failure, account: Option<&str>, checked: Option<(Failure, &str)>| Outage {
+            service: web::works::Service::Agents,
+            failure,
+            why: "refused".to_string(),
+            work: 1,
+            run: 2,
+            round: 1,
+            since: 0,
+            checked: checked.map(|(failure, account)| Checked {
+                at: 20_000,
+                account: Some(account.to_string()),
+                taken: 1,
+                found: Found::Down {
+                    failure,
+                    why: "refused".to_string(),
+                },
+            }),
+            until: Until::Checked { at: 30_000 },
+            holds: true,
+            first: None,
+            may_move: false,
+            unchecked: false,
+            account: account.map(str::to_string),
+            own: false,
+            resets: None,
+            windows: Vec::new(),
+        };
+        let said = |outage: Outage| waited(&Waited::Agents { outage }, Fit::Whole);
+        let cannot = "the agents' rounds to begin again, as the agents' command line cannot run";
+        assert_eq!(
+            said(wait(
+                Failure::CannotRun,
+                Some("first"),
+                Some((Failure::CannotRun, "second"))
+            )),
+            format!("{cannot} (met under account second)")
+        );
+        assert_eq!(
+            said(wait(
+                Failure::CannotRun,
+                Some("first"),
+                Some((Failure::UsageLimit, "second"))
+            )),
+            "the agents' rounds to begin again, as the usage limit of account second was reached"
+        );
+        assert_eq!(
+            said(wait(Failure::CannotRun, Some("first"), None)),
+            format!("{cannot} (met under account first)")
+        );
+        assert_eq!(said(wait(Failure::CannotRun, None, None)), cannot);
     }
 
     // A cell at its limit of send-backs names the cell that sent it back, and a single send is said once, not "1 times".

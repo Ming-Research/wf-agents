@@ -357,7 +357,6 @@ fn thing_of<'a>(driver: &'a Driver, message: &'a Message) -> (&'static str, &'a 
         Message::PullsClosed { .. } => ("PullsClosed", ""),
         Message::Tick { .. } => ("Tick", ""),
         Message::UsageExpired { .. } => ("UsageExpired", ""),
-        Message::Usage { .. } => ("Usage", ""),
         Message::UsageObserved { .. } => ("UsageObserved", ""),
         Message::UsageDue { .. } => ("UsageDue", ""),
         Message::UsageRead { .. } => ("UsageRead", ""),
@@ -702,12 +701,6 @@ pub enum Message {
     /// An account's reading or provider restriction has expired.
     UsageExpired {
         at: Time,
-    },
-    /// The agents' service said this of the usage of the account of this name, under which a call it answered was
-    /// handed out.
-    Usage {
-        account: String,
-        said: Said,
     },
     /// Ordered observations of the account used by a carrier.
     UsageObserved {
@@ -1718,19 +1711,6 @@ impl Service {
                 let todos = self.driver.answered(now, work, run).map_err(Fault::Driver)?;
                 self.hand(now, todos)?;
             }
-            Message::Usage { account, said } => {
-                let now = self.now()?;
-                let usage = self
-                    .driver
-                    .observe_usage(now, &account, &[(now, said)])
-                    .map_err(Fault::Driver)?;
-                accounts = usage.accounts;
-                engine = usage.dispatch;
-                if engine {
-                    let todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
-                    self.hand(now, todos)?;
-                }
-            }
             Message::UsageObserved {
                 account,
                 addition,
@@ -2187,20 +2167,20 @@ impl Service {
                             AccountKind::Login => self.driver.add_login_account(now, &name, &program),
                             AccountKind::Token => self.driver.add_account(now, &name, &program),
                         };
-                        let mut todos = Vec::new();
-                        if added.is_ok()
-                            && let Some(heard) = heard
-                        {
-                            let usage = self
-                                .driver
-                                .observe_usage(now, &name, &observations_of(now, &heard))
-                                .map_err(Fault::Driver)?;
-                            if usage.dispatch {
-                                todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
+                        match (added, heard) {
+                            (Ok(mut todos), Some(heard)) => {
+                                let usage = self
+                                    .driver
+                                    .observe_usage(now, &name, &observations_of(now, &heard))
+                                    .map_err(Fault::Driver)?;
+                                if usage.dispatch {
+                                    todos.extend(self.driver.tick(now, None, None).map_err(Fault::Driver)?);
+                                }
+                                self.driver.usage_not_read(&name, heard.not_read);
+                                Ok(todos)
                             }
-                            self.driver.usage_not_read(&name, heard.not_read);
+                            (added, _) => added,
                         }
-                        added.map(|()| todos)
                     }
                     AccountChange::Remove => self.driver.remove_account(now, &name).map(|()| Vec::new()),
                     AccountChange::Take => self.driver.take_account(now, &name),

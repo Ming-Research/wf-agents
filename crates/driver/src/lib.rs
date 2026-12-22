@@ -192,7 +192,9 @@ use decide::{
 use engine::{Effect, Event, Gate, Hold, Refused, handle_held, handle_then, held, sends_back};
 use flow::Compiled;
 use flow::agents::{Tool, fill};
-pub use outage::{Candidate, Check, Checked, Found, LatestLimit, Limit, Move, Outage, OutsideSpan, Service, Until};
+pub use outage::{
+    Candidate, Check, Checked, Found, LatestLimit, Limit, Move, Outage, OutsideFailure, OutsideSpan, Service, Until,
+};
 pub use refused::{Lacks, Source, clause as refused_clause, no_one_clause};
 pub use running::{Layer, Layered, Ordered};
 use store::{
@@ -607,6 +609,7 @@ pub fn faults(flow: &Compiled) -> Vec<String> {
         ("owner.paused", &waits.owner.paused),
         ("owner.no_reason", &waits.owner.no_reason),
         ("owner.agents", &waits.owner.agents),
+        ("owner.met_under", &waits.owner.met_under),
         ("owner.mend", &waits.owner.mend),
         ("stalled.waits", &waits.stalled.waits),
         ("stalled.last", &waits.stalled.last),
@@ -1172,11 +1175,11 @@ impl AtOnce {
         self.turn.get(&project.map(str::to_string)).map(Vec::as_slice)
     }
 
-    /// The agents' wait where it holds the rounds now and their command line cannot run: since when, and what it said.
-    pub fn cannot_run(&self) -> Option<(Time, &str)> {
+    /// The agents' wait where it holds the rounds now and their command line cannot run: since when, what it said, and the account that was found under.
+    pub fn cannot_run(&self) -> Option<(Time, &str, Option<&str>)> {
         let outage = self.agents.as_ref().filter(|outage| outage.holds())?;
-        let (failure, why) = outage.down();
-        (failure == Failure::CannotRun).then_some((outage.since, why))
+        let (failure, why, account) = outage.said();
+        (failure == Failure::CannotRun).then_some((outage.since, why, account))
     }
 
     /// Which rounds may begin now, as these waits say ([`Driver::gate`]).
@@ -1195,8 +1198,10 @@ impl AtOnce {
 
     /// What every work's waits on the owner read alike ([`owner::Shared`]).
     fn shared(&self) -> owner::Shared<'_> {
+        let cannot_run = self.cannot_run();
         owner::Shared {
-            cannot_run: self.cannot_run().map(|(_, why)| why),
+            cannot_run: cannot_run.map(|(_, why, _)| why),
+            met_under: cannot_run.and_then(|(_, _, account)| account),
         }
     }
 }
@@ -2083,6 +2088,11 @@ impl Driver {
             beside_watched: watched::Beside::default(),
             acting: None,
         };
+        for record in driver.accounts.every_record() {
+            if record.what == AccountAct::Added {
+                driver.works.limits.added(&record.name, record.at);
+            }
+        }
         // Whether what the opening does is kept in one scope of the store, which a failure then rolls back.
         let mut scoped = false;
         // What is done from here may fail, and the launch then ends where the store can still say so.
@@ -4212,19 +4222,33 @@ impl Driver {
     /// caller has kept: it is refused where the name is no account's name or is one's that is added and not removed,
     /// whichever program that one was added for. The program is the one the owner names; the caller has checked the token
     /// with it. An account added is not taken: the agents run under it, with its program, once the owner takes it, where
-    /// the engine can run that program.
-    pub fn add_account(&mut self, now: Time, name: &str, program: &str) -> Result<(), Failed> {
+    /// the engine can run that program. An account added under a removed name has none of the removed one's usage
+    /// limit, so every work is looked at again, and what is to be done is given.
+    pub fn add_account(&mut self, now: Time, name: &str, program: &str) -> Result<Vec<Todo>, Failed> {
         self.add_account_of(now, name, program, AccountKind::Token)
     }
 
     /// Adds an account under this name for this agents' program whose credential is a login directory of the program, as
     /// [`Driver::add_account`] adds one whose credential is a token.
-    pub fn add_login_account(&mut self, now: Time, name: &str, program: &str) -> Result<(), Failed> {
+    pub fn add_login_account(&mut self, now: Time, name: &str, program: &str) -> Result<Vec<Todo>, Failed> {
         self.add_account_of(now, name, program, AccountKind::Login)
     }
 
     /// Adds an account of this kind of credential under this name for this program.
-    fn add_account_of(&mut self, now: Time, name: &str, program: &str, kind: AccountKind) -> Result<(), Failed> {
+    fn add_account_of(&mut self, now: Time, name: &str, program: &str, kind: AccountKind) -> Result<Vec<Todo>, Failed> {
+        let scoped = self.open_watch_by(None)?;
+        let done = self.add_account_in_scope(now, name, program, kind);
+        self.close_watch(scoped, done)
+    }
+
+    /// [`Driver::add_account_of`], within the scope of the store its call opened ([`Driver::open_watch`]).
+    fn add_account_in_scope(
+        &mut self,
+        now: Time,
+        name: &str,
+        program: &str,
+        kind: AccountKind,
+    ) -> Result<Vec<Todo>, Failed> {
         self.going()?;
         if let Some(why) = accounts::name_fault(name) {
             return Err(Failed::AccountName(why));
@@ -4235,7 +4259,11 @@ impl Driver {
                 program: held.to_string(),
             });
         }
-        self.keep_account(now, name, AccountAct::Added, Some(kind), Some(program))
+        self.keep_account(now, name, AccountAct::Added, Some(kind), Some(program))?;
+        match self.look(now) {
+            Ok(todos) => self.filled_after(now, todos),
+            Err(fault) => Err(self.stop(fault, true)),
+        }
     }
 
     /// The items whose works have not ended and that are pinned to the account of this name, in the order of their
@@ -4270,6 +4298,9 @@ impl Driver {
             });
         }
         self.keep_account(now, name, AccountAct::Removed, None, None)?;
+        // What was checked under the removed account is no check of one added under its name.
+        self.checked.remove(&Some(name.to_string()));
+        self.move_checked.remove(&Some(name.to_string()));
         self.usage.keep_only(&self.accounts);
         self.ceilings.forget(name);
         Ok(())
@@ -4386,6 +4417,9 @@ impl Driver {
         self.store.keep_account(&record).map_err(Fault::Store)?;
         if matches!(record.what, AccountAct::Taken | AccountAct::Added) {
             self.every.get_mut().changed.every_at(Some(record.at));
+        }
+        if record.what == AccountAct::Added {
+            self.works.limits.added(&record.name, record.at);
         }
         self.accounts.push(record);
         self.follow_program();
@@ -5004,7 +5038,8 @@ impl Driver {
             reads.checks += checked;
             reads.limits += 1;
         });
-        well
+        // A limit a removed account of the name met ends no later than the name was added again.
+        well.max(self.works.limits.added_at(name))
     }
 
     /// The accounts a fork can use as the records stand now.
@@ -5378,7 +5413,8 @@ impl Driver {
     /// The wait of the service every work shares, if one stands, with what the outside said of it since it began.
     fn outage_of(&self, service: Service) -> Option<Outage> {
         let in_use = self.accounts.in_use();
-        let mut outage = outage::outage(service, self.rounds(), &self.works.answered, in_use, &self.well)?;
+        let added = |name: &str| self.works.limits.added_at(name);
+        let mut outage = outage::outage(service, self.rounds(), &self.works.answered, in_use, &self.well, &added)?;
         match service {
             Service::Agents => {
                 outage.checked = (self.checked.get(&in_use.map(str::to_string)))
@@ -5425,7 +5461,8 @@ impl Driver {
     /// The wait the rounds of the items pinned to this account share, if one stands: its usage limit holds them, and
     /// no other work's rounds, and the engine moves none of them to another account ([`outage::outage_under`]).
     fn pinned_wait(&self, account: &str) -> Option<Outage> {
-        let mut outage = outage::outage_under(self.rounds(), &self.works.answered, account, &self.well)?;
+        let added = |name: &str| self.works.limits.added_at(name);
+        let mut outage = outage::outage_under(self.rounds(), &self.works.answered, account, &self.well, &added)?;
         outage.checked = (self.checked.get(&Some(account.to_string())))
             .filter(|(of, _)| *of == outage.began)
             .map(|(_, checked)| checked.clone());
@@ -5727,6 +5764,7 @@ impl Driver {
                 &self.works.answered,
                 under.as_deref(),
                 &decide::Map::new(),
+                &|name| self.works.limits.added_at(name),
             )
         {
             if began >= outage.met {
@@ -5736,8 +5774,18 @@ impl Driver {
                 if found == Found::Well {
                     self.found_well(under.clone(), began);
                 }
-                self.checked
-                    .insert(under, (outage.began, Checked { taken, at: now, found }));
+                self.checked.insert(
+                    under.clone(),
+                    (
+                        outage.began,
+                        Checked {
+                            taken,
+                            at: now,
+                            found,
+                            account: under,
+                        },
+                    ),
+                );
                 kept = true;
             } else {
                 passed_over = true;
@@ -5857,7 +5905,19 @@ impl Driver {
                     if found == Found::Well {
                         self.found_well(key.clone(), began);
                     }
-                    self.checked.insert(key, (*since, Checked { taken, at: now, found }));
+                    let account = key.clone();
+                    self.checked.insert(
+                        key,
+                        (
+                            *since,
+                            Checked {
+                                taken,
+                                at: now,
+                                found,
+                                account,
+                            },
+                        ),
+                    );
                     true
                 } else {
                     false
@@ -5879,8 +5939,18 @@ impl Driver {
                     let taken = self.move_checked.get(&key).map_or(1, |(_, checked)| checked.taken + 1);
                     let pinned_wait = self.pinned_wait(account).is_some_and(|wait| began >= wait.met);
                     let well = found == Found::Well && self.found_well(key.clone(), began);
-                    self.move_checked
-                        .insert(key, (origin.began, Checked { taken, at: now, found }));
+                    self.move_checked.insert(
+                        key.clone(),
+                        (
+                            origin.began,
+                            Checked {
+                                taken,
+                                at: now,
+                                found,
+                                account: key,
+                            },
+                        ),
+                    );
                     match self.move_if_due(now) {
                         Ok(moved) => moved || (well && pinned_wait),
                         Err(fault) => {

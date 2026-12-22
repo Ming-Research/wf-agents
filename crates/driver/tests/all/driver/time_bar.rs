@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use decide::run::Failure;
 use driver::time::Waits;
-use driver::{Kept, On, OutsideSpan, Service, Span, StopSpan};
+use driver::{Kept, On, OutsideFailure, OutsideSpan, Service, Span, StopSpan};
 use engine::{Effect, Event, Gate};
 use flow::{Compiled, Has, Source, compile};
 use store::{First, Item, ItemNumber, WorkHead, WorkNumber};
@@ -248,11 +248,21 @@ impl Case {
             if rng.chance(2) {
                 let (from, until) = rng.stretch();
                 let cause = CAUSES[rng.below(4) as usize];
-                let mut failures = vec![(Time(from), cause, "why it said".to_string())];
+                let mut failures = vec![OutsideFailure {
+                    time: Time(from),
+                    failure: cause,
+                    why: "why it said".to_string(),
+                    tried: Time(from),
+                }];
                 if rng.chance(2) {
                     let later = from + 50 + rng.below(1500);
                     let cause = CAUSES[rng.below(4) as usize];
-                    failures.push((Time(later), cause, "why it said then".to_string()));
+                    failures.push(OutsideFailure {
+                        time: Time(later),
+                        failure: cause,
+                        why: "why it said then".to_string(),
+                        tried: Time(later),
+                    });
                 }
                 case.outside.push(OutsideSpan {
                     service,
@@ -389,7 +399,7 @@ fn every_time(waits: &Waits<'_>, work: &Work, case: &Case) -> Vec<Time> {
     times.extend(case.stops.iter().flat_map(|s| edges(s.from, s.until)));
     for span in &case.outside {
         times.extend(edges(span.from, span.until));
-        times.extend(span.failures.iter().map(|(at, _, _)| *at));
+        times.extend(span.failures.iter().map(|failed| failed.time));
     }
     times.extend(case.held.iter().flat_map(|(a, b, _)| [*a, *b]));
     times.extend((case.turns.iter()).flat_map(|(_, spans)| spans.iter().flat_map(|s| edges(s.from, s.until))));

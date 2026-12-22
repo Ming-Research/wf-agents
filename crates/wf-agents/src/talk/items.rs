@@ -912,6 +912,7 @@ mod tests {
             since: hour,
             checked: Some(Checked {
                 at: 2 * hour,
+                account: None,
                 taken: 2,
                 found: Found::Down {
                     failure: Failure::CannotRun,

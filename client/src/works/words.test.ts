@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import waitsOverseerJson from '../../../crates/web/tests/waits-overseer.json?raw';
 import { keyed } from '../testing';
 import { actOf } from './waiting';
-import type { Actor, Now, RanOn, Round, StateOf, Step, Summary, Wait, Waited, Writer } from '../works-api';
+import type { Actor, Now, Outage, RanOn, Round, StateOf, Step, Summary, Wait, Waited, Writer } from '../works-api';
 import {
   ARCHITECT_ANSWERS_WORDS,
   SETTINGS_RUNNING_WORDS,
@@ -696,6 +696,40 @@ describe('what a work does now, in words', () => {
     expect(said).not.toContain('W12');
     expect(said).not.toContain('Not logged in');
     expect(said).not.toContain('install');
+  });
+
+  it("names the account a wait's cause was found under: the check's where it found the cause said, the round's else", () => {
+    const wait: Outage = {
+      service: 'agents',
+      failure: 'cannotRun',
+      why: 'Not logged in',
+      work: 12,
+      run: 3,
+      round: 1,
+      since: 0,
+      checked: null,
+      until: { kind: 'checked', at: 0 },
+      holds: true,
+      mayMove: false,
+      unchecked: false,
+      account: 'first',
+    };
+    const found = (failure: 'cannotRun' | 'usageLimit'): Outage => ({
+      ...wait,
+      checked: { at: 0, taken: 1, found: { kind: 'down', failure, why: 'refused' }, account: 'second' },
+    });
+    expect(outageWords(wait)).toMatch(/^The agents' command line cannot run \(met under account first\) since /);
+    expect(outageWords(found('cannotRun'))).toMatch(
+      /^The agents' command line cannot run \(met under account second\) since /,
+    );
+    expect(outageWords(found('usageLimit'))).toMatch(/^The usage limit of account second was reached since /);
+    // The windows the engine gives are those of the account of what is down, and are said with no other account's.
+    const windows = { windows: ['seven_day'] };
+    expect(outageWords({ ...found('usageLimit'), ...windows })).toMatch(
+      /^The usage limit of account second \(seven_day\) was reached since /,
+    );
+    const before = { ...found('usageLimit'), ...windows, failure: 'usageLimit' as const, unchecked: true };
+    expect(outageWords(before)).toMatch(/^The usage limit of account first was reached since /);
   });
 });
 

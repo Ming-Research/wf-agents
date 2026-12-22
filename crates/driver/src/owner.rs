@@ -178,6 +178,8 @@ pub(crate) fn architect_answer(flow: &flow::Compiled, answers: bool, question: &
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Shared<'a> {
     pub cannot_run: Option<&'a str>,
+    /// The account that was found under, where one is named.
+    pub met_under: Option<&'a str>,
 }
 
 /// The cell whose round the work would begin on this decision, were nothing outside the work to hold it: the one that
@@ -266,10 +268,14 @@ pub fn waits(
         let what = Ends::Outside {
             what: words.mend.clone(),
         };
+        let why = match shared.met_under {
+            Some(account) => fill(&words.met_under, &[("account", account), ("why", why)]),
+            None => why.to_string(),
+        };
         push(
             &mut waits,
             AGENTS.to_string(),
-            fill(&words.agents, &[("why", &sentence(why))]),
+            fill(&words.agents, &[("why", &sentence(&why))]),
             what,
         );
     }
@@ -1110,6 +1116,7 @@ mod tests {
         let work = Work::default();
         let cannot = Shared {
             cannot_run: Some("No account is in use: choose one on the Settings view."),
+            met_under: None,
         };
         let waits = of_with(&work, &going("write"), None, cannot);
         assert_eq!(keys(&waits), [AGENTS]);

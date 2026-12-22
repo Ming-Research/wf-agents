@@ -897,9 +897,9 @@ fn held_accounts<'a>(works: impl Iterator<Item = (u64, &'a Now)>) -> BTreeMap<&'
                 Waited::UsageCeiling { account, .. } | Waited::ProviderLimit { account, .. } => {
                     (account.as_str(), None)
                 }
-                Waited::Agents { outage } => match &outage.account {
+                Waited::Agents { outage } => match outage.down_account() {
                     Some(account) if outage.own && outage.down().0 == Failure::UsageLimit => {
-                        (account.as_str(), Some((outage.since, outage.resets)))
+                        (account, Some((outage.since, outage.resets)))
                     }
                     _ => continue,
                 },
@@ -1010,8 +1010,7 @@ pub(crate) fn gather(
                 things.push(thing(
                     Line::Agents {
                         since: since.0,
-                        outage: Outage::of(&outage, at_once.gate().holds_agents())
-                            .with_windows(outage.account.as_ref().and_then(|account| at_once.refused.get(account))),
+                        outage: Outage::of(&outage, at_once.gate().holds_agents()).with_windows(&at_once.refused),
                         mend,
                     },
                     0,
@@ -2602,6 +2601,7 @@ mod tests {
             since: 100,
             checked: Some(Checked {
                 at: 200 + u64::from(taken),
+                account: None,
                 taken,
                 found: Found::Well,
             }),
@@ -3283,6 +3283,7 @@ mod tests {
         };
         outage.checked = Some(Checked {
             at: 400,
+            account: None,
             taken: 2,
             found: Found::Down {
                 failure: Failure::Offline,

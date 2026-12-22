@@ -699,12 +699,6 @@ impl PingReply {
         self.send(spent, Some(why));
     }
 
-    /// The agents' service said this of the usage of the account of this name, which the ping ran under.
-    pub fn usage(&self, account: String, said: Said) {
-        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
-        let _ = self.to.send(Message::Usage { account, said });
-    }
-
     pub fn usage_observed(&self, account: &Account, observations: Vec<(Time, Said)>) {
         send_usage(&self.to, &account.name, account.addition, observations);
     }
@@ -2108,12 +2102,6 @@ impl Teller {
             run: self.run,
             versions,
         });
-    }
-
-    /// The agents' service said this of the usage of the account of this name, which the round runs under.
-    pub fn usage(&self, account: String, said: Said) {
-        // default: the send fails only where the loop has ended and the process is stopping, so no one is left to tell.
-        let _ = self.to.send(Message::Usage { account, said });
     }
 
     pub fn usage_observed(&self, account: &Account, at: Time, said: Said) {

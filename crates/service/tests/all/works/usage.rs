@@ -100,10 +100,7 @@ async fn an_uncapped_accounts_usage_report_does_not_stop_dispatch_or_move() {
     trial.set_moving_on(true);
     let resets = Time(1_795_399_200_000);
     let refusal = week(0.91).with_refusal(Some(resets));
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: refusal.clone(),
-    });
+    trial.take(trial.reading("first", refusal.clone()));
     assert_eq!(said(&trial, "first"), Some(refusal));
     let (_, work) = trial.add("Use the account the owner took", &[]);
     trial.let_on(work);
@@ -128,16 +125,10 @@ async fn a_candidates_weekly_reset_survives_a_later_five_hour_report_without_rep
         account(&mut trial, name, AccountAct::Added);
     }
     account(&mut trial, "first", AccountAct::Taken);
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: week(0.91),
-    });
+    trial.take(trial.reading("first", week(0.91)));
     set_ceiling(&mut trial, "first", Some(90.0));
     let old_reset = Time(START.0 + 20_000);
-    trial.take(Message::Usage {
-        account: "later-reset".to_string(),
-        said: weekly_reading(0.20, old_reset),
-    });
+    trial.take(trial.reading("later-reset", weekly_reading(0.20, old_reset)));
     set_ceiling(&mut trial, "later-reset", Some(90.0));
     let (_, work) = trial.add("Take the candidate whose weekly quota lapses first", &[]);
     trial.let_on(work);
@@ -163,10 +154,7 @@ async fn an_account_taken_by_the_owner_is_checked_before_candidates_for_its_repo
     account(&mut trial, "eligible", AccountAct::Added);
     account(&mut trial, "refused", AccountAct::Added);
     account(&mut trial, "eligible", AccountAct::Taken);
-    trial.take(Message::Usage {
-        account: "refused".to_string(),
-        said: week(0.20).with_refusal(Some(Time(1_795_399_200_000))),
-    });
+    trial.take(trial.reading("refused", week(0.20).with_refusal(Some(Time(1_795_399_200_000)))));
     set_ceiling(&mut trial, "refused", Some(95.0));
     account(&mut trial, "refused", AccountAct::Taken);
     let (_, work) = trial.add("Wait for the account the owner took to be checked", &[]);
@@ -187,10 +175,7 @@ async fn an_eligible_account_with_pinned_work_can_take_waiting_unpinned_work() {
     let mut trial = Trial::with_outside(trial_script(), outside.clone());
     for name in ["first", "capped", "refused", "eligible"] {
         account(&mut trial, name, AccountAct::Added);
-        trial.take(Message::Usage {
-            account: name.to_string(),
-            said: week(0.1),
-        });
+        trial.take(trial.reading(name, week(0.1)));
     }
     account(&mut trial, "first", AccountAct::Taken);
     set_ceiling(&mut trial, "first", Some(90.0));
@@ -202,10 +187,7 @@ async fn an_eligible_account_with_pinned_work_can_take_waiting_unpinned_work() {
     pin_to(&mut trial, item, "eligible");
     trial.let_on(eligible_work);
     trial.until_the_owners_call(eligible_work).await;
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: week(0.9),
-    });
+    trial.take(trial.reading("first", week(0.9)));
     let (_, plain) = trial.add("Go on with the account in use", &[]);
     for work in [pinned, plain] {
         trial.let_on(work);
@@ -251,10 +233,7 @@ async fn two_usage_ceilings_release_independently_and_survive_restart() {
     short.lapses = false;
     short.utilization = Some(0.91);
     readings.push(short);
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: Said::Windows(readings),
-    });
+    trial.take(trial.reading("first", Said::Windows(readings)));
     set_ceiling(&mut trial, "first", Some(89.0));
     set_window_ceiling(&mut trial, "first", "five_hour", Some(90.0));
     let addition = trial.service.driver().accounts().addition("first");
@@ -376,10 +355,7 @@ async fn a_provider_recovery_with_no_reading_keeps_the_ceiling_until_the_next_cy
     let resets = Time(now.0 + 3_600_000);
     let reading = weekly_reading(0.91, resets);
     let addition = trial.service.driver().accounts().addition(&account);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: reading.clone().with_refusal(Some(resets)),
-    });
+    trial.take(trial.reading(&account, reading.clone().with_refusal(Some(resets))));
     set_ceiling(&mut trial, &account, Some(90.0));
     set_ceiling(&mut trial, &account, None);
     assert!(
@@ -462,10 +438,7 @@ async fn a_new_cycle_releases_the_previous_ceiling_and_a_late_old_reading_cannot
     trial.account(&account, AccountAct::Taken);
     let early = Time(START.0 + 5_000);
     let late = Time(early.0 + 1_000);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: weekly_reading(0.90, late),
-    });
+    trial.take(trial.reading(&account, weekly_reading(0.90, late)));
     set_ceiling(&mut trial, &account, Some(90.0));
     let addition = trial.service.driver().accounts().addition(&account);
     let observe = |at, said| Message::UsageObserved {
@@ -528,23 +501,19 @@ async fn a_fractional_ceiling_holds_at_equality_and_accepts_the_next_lower_share
     let mut trial = Trial::open();
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
-    let report = |share| Message::Usage {
-        account: "first".to_string(),
-        said: week(share),
-    };
     let equal = 0.8954_f64;
-    trial.take(report(equal.next_down()));
+    trial.take(trial.reading("first", week(equal.next_down())));
     set_ceiling(&mut trial, "first", Some(89.54));
     assert!(!trial.service.driver().gate().holds_agents());
-    trial.take(report(equal));
+    trial.take(trial.reading("first", week(equal)));
     assert!(trial.service.driver().gate().holds_agents());
 
     // The percentage lies between the decimal values of two adjacent provider shares.
     let below = 0.5000000000000001_f64;
-    trial.take(report(below));
+    trial.take(trial.reading("first", week(below)));
     set_ceiling(&mut trial, "first", Some(50.000000000000014));
     assert!(!trial.service.driver().gate().holds_agents());
-    trial.take(report(below.next_up()));
+    trial.take(trial.reading("first", week(below.next_up())));
     assert!(trial.service.driver().gate().holds_agents());
 }
 
@@ -704,10 +673,10 @@ async fn a_failed_read_without_a_current_measurement_leaves_dispatch_to_the_prov
     let addition = trial.service.driver().accounts().addition(&account);
     let mut window = weekly_reading(0.91, Time(START.0 + 20_000)).windows()[0].clone();
     window.utilization = None;
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: Said::Windows(vec![window]).with_refusal(Some(Time(START.0 + 20_000))),
-    });
+    trial.take(trial.reading(
+        &account,
+        Said::Windows(vec![window]).with_refusal(Some(Time(START.0 + 20_000))),
+    ));
     set_ceiling(&mut trial, &account, Some(90.0));
     let why = "The provider did not return usage.";
     trial.take(Message::UsageRead {
@@ -788,10 +757,7 @@ async fn a_saved_provider_refusal_still_holds_after_the_ceiling_reading_expires_
     trial.account(&account, AccountAct::Taken);
     let reset = Time(START.0 + 5_000);
     let provider_reset = Time(START.0 + 20_000);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: weekly_reading(0.91, reset).with_refusal(Some(provider_reset)),
-    });
+    trial.take(trial.reading(&account, weekly_reading(0.91, reset).with_refusal(Some(provider_reset))));
     set_ceiling(&mut trial, &account, Some(90.0));
     let expiry = trial.next_message().await.expect("the reading expires");
     assert!(matches!(expiry, Message::UsageExpired { at } if at == reset));
@@ -878,10 +844,7 @@ async fn clearing_a_ceiling_does_not_release_a_refusal_from_a_standalone_read() 
     let mut trial = Trial::open();
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: week(0.91),
-    });
+    trial.take(trial.reading("first", week(0.91)));
     set_ceiling(&mut trial, "first", Some(90.0));
     let addition = trial.service.driver().accounts().addition("first");
     let resets = Time(START.0 + 20_000);
@@ -917,10 +880,7 @@ async fn a_provider_refusal_already_holding_dispatch_survives_clearing_the_last_
     trial.account(&account, AccountAct::Taken);
     let resets = Time(START.0 + 20_000);
     let current = weekly_reading(0.91, resets);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: current.clone(),
-    });
+    trial.take(trial.reading(&account, current.clone()));
     set_ceiling(&mut trial, &account, Some(90.0));
     let addition = trial.service.driver().accounts().addition(&account);
     trial.take(Message::UsageRead {
@@ -977,10 +937,7 @@ async fn a_retained_provider_refusal_that_ends_while_the_engine_is_stopped_is_ta
     trial.account(&account, AccountAct::Taken);
     let resets = Time(START.0 + 20_000);
     let current = weekly_reading(0.91, resets);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: current.clone(),
-    });
+    trial.take(trial.reading(&account, current.clone()));
     set_ceiling(&mut trial, &account, Some(90.0));
     let addition = trial.service.driver().accounts().addition(&account);
     trial.take(Message::UsageRead {
@@ -1018,10 +975,7 @@ async fn a_retained_provider_refusal_does_not_outlive_the_removal_of_its_account
     trial.account(&account, AccountAct::Taken);
     let resets = Time(START.0 + 20_000);
     let current = weekly_reading(0.91, resets);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: current.clone(),
-    });
+    trial.take(trial.reading(&account, current.clone()));
     set_ceiling(&mut trial, &account, Some(90.0));
     let addition = trial.service.driver().accounts().addition(&account);
     trial.take(Message::UsageRead {
@@ -1057,10 +1011,7 @@ async fn only_a_current_report_of_the_refused_window_can_release_it_by_reading()
     let addition = trial.service.driver().accounts().addition(&account);
     let resets = Time(START.0 + 20_000);
     let allowed = weekly_reading(0.91, resets);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: allowed.clone(),
-    });
+    trial.take(trial.reading(&account, allowed.clone()));
     set_ceiling(&mut trial, &account, Some(95.0));
     let mut week = allowed.windows()[0].clone();
     week.refused = true;
@@ -1117,10 +1068,7 @@ async fn a_saved_window_refusal_and_its_recovery_survive_restart() {
     window.refused = true;
     window.allowed = false;
     let refused = Said::Windows(vec![window]);
-    trial.take(Message::Usage {
-        account: account.clone(),
-        said: refused.clone(),
-    });
+    trial.take(trial.reading(&account, refused.clone()));
     set_ceiling(&mut trial, &account, Some(95.0));
     trial.restart();
 
@@ -1168,10 +1116,7 @@ async fn adding_an_account_with_a_reading_dispatches_work_whose_ceiling_expired(
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let resets = Time(START.0 + 5_000);
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: weekly_reading(0.91, resets),
-    });
+    trial.take(trial.reading("first", weekly_reading(0.91, resets)));
     set_ceiling(&mut trial, "first", Some(90.0));
     let (_, work) = trial.add("Wait for the first account's reset", &[]);
     trial.let_on(work);
@@ -1205,10 +1150,7 @@ async fn expiry_releases_the_account_in_use_even_when_a_candidate_check_would_wa
         let deadline = Time(START.0 + 5_000);
         for name in ["first", "second"] {
             account(&mut trial, name, AccountAct::Added);
-            trial.take(Message::Usage {
-                account: name.to_string(),
-                said: weekly_reading(0.91, deadline),
-            });
+            trial.take(trial.reading(name, weekly_reading(0.91, deadline)));
         }
         account(&mut trial, "first", AccountAct::Taken);
         set_ceiling(&mut trial, "first", Some(90.0));
@@ -1237,10 +1179,7 @@ async fn a_candidate_read_releases_its_pinned_work_after_switching_is_turned_off
     let mut trial = Trial::open();
     for (name, share) in [("first", 0.91), ("second", 0.2)] {
         account(&mut trial, name, AccountAct::Added);
-        trial.take(Message::Usage {
-            account: name.to_string(),
-            said: week(share),
-        });
+        trial.take(trial.reading(name, week(share)));
         set_ceiling(&mut trial, name, Some(90.0));
     }
     account(&mut trial, "first", AccountAct::Taken);
@@ -1249,10 +1188,7 @@ async fn a_candidate_read_releases_its_pinned_work_after_switching_is_turned_off
     trial.set_moving_on(true);
     let wake = trial.service.driver().wake().expect("a candidate check is due");
     assert_eq!(wake.candidate.as_ref().unwrap().account, "second");
-    trial.take(Message::Usage {
-        account: "second".to_string(),
-        said: week(0.91),
-    });
+    trial.take(trial.reading("second", week(0.91)));
     trial.set_moving_on(false);
     let (item, pinned) = trial.add("Wait on the second account", &[]);
     pin_to(&mut trial, item, "second");
@@ -1279,15 +1215,9 @@ async fn an_idle_accounts_low_reading_expires_and_notifies_settings_at_the_estab
     account(&mut trial, "first", AccountAct::Added);
     let early = Time(START.0 + 4_000);
     let late = Time(early.0 + 1_000);
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: weekly_reading(0.2, late),
-    });
+    trial.take(trial.reading("first", weekly_reading(0.2, late)));
     set_ceiling(&mut trial, "first", Some(90.0));
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: weekly_reading(0.3, early),
-    });
+    trial.take(trial.reading("first", weekly_reading(0.3, early)));
     let mut changes = trial.service.handle().changes();
     let expiry = trial
         .next_message()
@@ -1310,18 +1240,14 @@ async fn the_usage_ceiling_uses_the_measured_share_with_its_full_precision() {
     account(&mut trial, "first", AccountAct::Added);
     account(&mut trial, "first", AccountAct::Taken);
     let resets = Time(START.0 + 302_400_000);
-    let report = |share| Message::Usage {
-        account: "first".to_string(),
-        said: weekly_reading(share, resets),
-    };
-    trial.take(report(0.89));
+    trial.take(trial.reading("first", weekly_reading(0.89, resets)));
     set_ceiling(&mut trial, "first", Some(90.0));
     let (_, running) = trial.add("Greet the user", &[]);
     trial.let_on(running);
     let first_round = trial.work(running).records.rounds.len();
     assert!(first_round > 0, "a round starts at 89%");
 
-    trial.take(report(0.8999));
+    trial.take(trial.reading("first", weekly_reading(0.8999, resets)));
     let (_, fractional) = trial.add("Greet a second user", &[]);
     trial.let_on(fractional);
     assert!(
@@ -1329,7 +1255,7 @@ async fn the_usage_ceiling_uses_the_measured_share_with_its_full_precision() {
         "a round starts at 89.99%"
     );
 
-    trial.take(report(0.90));
+    trial.take(trial.reading("first", weekly_reading(0.90, resets)));
     let (_, held) = trial.add("Greet a third user", &[]);
     trial.let_on(held);
     assert!(trial.work(held).records.rounds.is_empty(), "a new round is held at 90%");
@@ -1339,7 +1265,7 @@ async fn the_usage_ceiling_uses_the_measured_share_with_its_full_precision() {
     let completed = trial.work(running);
     assert_eq!(completed.records.returned[0].ended, decide::Ending::CameBack);
     assert_eq!(completed.records.rounds.len(), first_round);
-    trial.take(report(0.91));
+    trial.take(trial.reading("first", weekly_reading(0.91, resets)));
     assert!(
         trial.work(held).records.rounds.is_empty(),
         "work is still held above the ceiling"
@@ -1375,18 +1301,12 @@ async fn the_ceiling_waits_for_its_established_deadline_and_then_dispatches_with
         account(&mut trial, name, AccountAct::Added);
     }
     account(&mut trial, "first", AccountAct::Taken);
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: weekly_reading(0.89, late),
-    });
+    trial.take(trial.reading("first", weekly_reading(0.89, late)));
     let mut short = weekly_reading(0.91, late).windows()[0].clone();
     short.name = "five_hour".to_string();
     short.lapses = false;
     short.length = Some(18_000_000);
-    trial.take(Message::Usage {
-        account: "first".to_string(),
-        said: Said::Windows(vec![short]),
-    });
+    trial.take(trial.reading("first", Said::Windows(vec![short])));
     set_ceiling(&mut trial, "first", Some(90.0));
     set_window_ceiling(&mut trial, "first", "five_hour", Some(90.0));
     let addition = trial.service.driver().accounts().addition("first");
@@ -1667,17 +1587,13 @@ async fn the_usage_a_call_says_is_kept_under_the_account_it_was_handed_out_with(
     account(&mut trial, "first", AccountAct::Taken);
     account(&mut trial, "second", AccountAct::Taken);
     assert!(told_accounts(&mut changes), "taken");
-    let usage = |account: &str, said: Said| Message::Usage {
-        account: account.to_string(),
-        said,
-    };
-    trial.take(usage("first", week(0.67)));
+    trial.take(trial.reading("first", week(0.67)));
     assert!(told_accounts(&mut changes));
     assert_eq!(said(&trial, "first"), Some(week(0.67)), "under the call's account");
     assert_eq!(said(&trial, "second"), None, "not under the one in use");
-    trial.take(usage("first", week(0.67)));
+    trial.take(trial.reading("first", week(0.67)));
     assert!(!told_accounts(&mut changes), "the same said again is no news");
-    trial.take(usage("gone", week(0.5)));
+    trial.take(trial.reading("gone", week(0.5)));
     assert!(!told_accounts(&mut changes), "no such account");
 }
 
@@ -1690,10 +1606,7 @@ async fn a_reading_of_usage_tells_the_accounts_and_not_the_items() {
     account(&mut trial, "plan", AccountAct::Added);
     let mut changes = trial.service.handle().changes();
     for used in [0.1, 0.5, 0.9] {
-        trial.take(Message::Usage {
-            account: "plan".to_string(),
-            said: week(used),
-        });
+        trial.take(trial.reading("plan", week(used)));
         assert_eq!(told_accounts_and_items(&mut changes), (true, false), "{used} used");
     }
 }
@@ -1891,5 +1804,120 @@ async fn calls_made_under_an_account_make_one_read_of_its_usage_in_the_spacing_a
     assert!(
         told_accounts(&mut changes),
         "the same usage read again is said changed: the pages show the time it was read at"
+    );
+}
+
+// A usage limit is met by rounds under the account it was added as. Once that account is removed, another added under
+// its name has met none. Fails where the limit is carried to it by the name.
+#[tokio::test(start_paused = true)]
+async fn an_account_added_again_under_a_removed_name_has_no_usage_limit_of_the_removed_one() {
+    let mut trial = Trial::opened(failing_as("usage_limit", Some(3_600_000)), Some(Pings::default()), None);
+    account(&mut trial, "first", AccountAct::Added);
+    account(&mut trial, "first", AccountAct::Taken);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    while !trial.service.driver().limits().contains_key("first") {
+        assert!(trial.step().await.is_some(), "the provider refuses the round");
+    }
+    account(&mut trial, "second", AccountAct::Added);
+    account(&mut trial, "second", AccountAct::Taken);
+    account(&mut trial, "first", AccountAct::Removed);
+    tokio::time::advance(Duration::from_millis(1)).await;
+    account(&mut trial, "first", AccountAct::Added);
+    assert_eq!(trial.service.driver().limit_of("first"), None, "added again");
+    trial.restart();
+    assert_eq!(trial.service.driver().limit_of("first"), None, "read from the records");
+}
+
+// A check to move to an account that comes back after that account was removed and another added under its name is no
+// check of the one added: it moves nothing, and the one added is checked. The same word, said of the one added, moves,
+// so the setup would have moved on the old one. Reference: crates/driver/src/outage.rs (an account added again is
+// another account). Fails where the check is taken by the name. Milliseconds of the paused clock, nothing run.
+#[tokio::test(start_paused = true)]
+async fn a_check_of_a_removed_candidate_that_comes_back_late_moves_nothing_to_the_one_added_again() {
+    let mut trial = Trial::open();
+    account(&mut trial, "first", AccountAct::Added);
+    account(&mut trial, "second", AccountAct::Added);
+    account(&mut trial, "first", AccountAct::Taken);
+    let addition = trial.service.driver().accounts().addition("first");
+    let observed = trial.clock.now().unwrap();
+    trial.take(Message::UsageObserved {
+        account: "first".to_string(),
+        addition,
+        observations: vec![(observed, week(0.91))],
+    });
+    set_ceiling(&mut trial, "first", Some(90.0));
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.set_moving_on(true);
+    let wake = trial.service.driver().wake().expect("a candidate check is due");
+    assert_eq!(wake.candidate.as_ref().unwrap().account, "second");
+    let removed = trial.service.driver().accounts().addition("second");
+    account(&mut trial, "second", AccountAct::Removed);
+    tokio::time::advance(Duration::from_millis(1)).await;
+    account(&mut trial, "second", AccountAct::Added);
+    let found = |addition| Message::Tick {
+        wake: wake.clone(),
+        heard: Some(Found::Well.into()),
+        under: Some("second".to_string()),
+        addition,
+        host_reached: None,
+    };
+    trial.take(found(removed));
+    assert_eq!(trial.service.driver().accounts().in_use(), Some("first"));
+    let added = trial.service.driver().accounts().addition("second");
+    trial.take(found(added));
+    assert_eq!(trial.service.driver().accounts().in_use(), Some("second"));
+}
+
+// The work a removed account's usage limit held, the check of the account taken since having found it down and the next
+// not yet due, is not left behind once the name is added again: the limit is gone with the removed account, so the loop
+// hands out its round, or keeps a wait with a check still to come. Here neither a check is under way nor a round, so
+// nothing else would make the engine look at the work. Fails where the wait is lifted as the account is added and the
+// work is not looked at. Milliseconds of the paused clock, the scripted rounds.
+#[tokio::test(start_paused = true)]
+async fn a_work_held_by_a_removed_accounts_limit_goes_on_once_the_name_is_added_again() {
+    let looks = Arc::new(Looks::default());
+    // The rounds say the account they ran under only where the carriers hold pings.
+    let script = failing_as("usage_limit", Some(3_600_000));
+    let mut trial = Trial::opened(script, Some(Pings::default()), Some(looks.clone()));
+    account(&mut trial, "first", AccountAct::Added);
+    account(&mut trial, "first", AccountAct::Taken);
+    let (_, work) = trial.add("Greet the user", &[]);
+    trial.let_on(work);
+    trial.until_the_owners_call(work).await;
+    trial.let_go_on(work);
+    while !trial.service.driver().limits().contains_key("first") {
+        assert!(trial.step().await.is_some(), "the provider refuses the round");
+    }
+    let rounds = trial.work(work).records.rounds.len();
+    // The checks of `away` find the network not reaching the service.
+    account(&mut trial, "away", AccountAct::Added);
+    account(&mut trial, "away", AccountAct::Taken);
+    while trial
+        .service
+        .driver()
+        .outage()
+        .is_none_or(|outage| outage.checked.is_none())
+    {
+        assert!(trial.step().await.is_some(), "the check of `away` answers");
+    }
+    assert_eq!(trial.work(work).records.rounds.len(), rounds, "held after the check");
+    account(&mut trial, "first", AccountAct::Removed);
+    tokio::time::advance(Duration::from_millis(1)).await;
+    account(&mut trial, "first", AccountAct::Added);
+    let added = trial.clock.now().unwrap();
+    while trial.work(work).records.rounds.len() == rounds && trial.service.driver().outage().is_none() {
+        assert!(
+            trial.step().await.is_some(),
+            "the work is left with no round and nothing holds it"
+        );
+    }
+    let waited = trial.clock.now().unwrap().0 - added.0;
+    assert!(
+        waited < 60_000,
+        "the round or a wait came only {waited} ms after the account was added"
     );
 }

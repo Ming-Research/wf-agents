@@ -154,9 +154,13 @@ pub(crate) fn outside_differ(a: &[OutsideSpan], b: &[OutsideSpan]) -> Option<Tim
         |x| (x.from, (x.service, x.account.as_deref())),
         |x, y| {
             let (a, b) = (&x.failures, &y.failures);
-            let differing = (0..a.len().max(b.len()))
-                .find(|&i| a.get(i) != b.get(i))
-                .and_then(|i| [a.get(i), b.get(i)].into_iter().flatten().map(|(at, _, _)| *at).min());
+            let differing = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i)).and_then(|i| {
+                [a.get(i), b.get(i)]
+                    .into_iter()
+                    .flatten()
+                    .map(|failed| failed.time)
+                    .min()
+            });
             earlier(ended(x.until, y.until), differing)
         },
     )
@@ -275,7 +279,7 @@ mod tests {
     use work::Stand;
 
     use super::*;
-    use crate::Service;
+    use crate::{OutsideFailure, Service};
 
     // The earliest time what holds every work at once differs is the start of a stretch one holds and the other does
     // not, the end of a stretch that ends otherwise, the first cause of a held service that differs, and the start of
@@ -288,7 +292,12 @@ mod tests {
             from: Time(7_000),
             until: until.map(Time),
             failures: (failures.iter())
-                .map(|at| (Time(*at), decide::run::Failure::UsageLimit, String::new()))
+                .map(|at| OutsideFailure {
+                    time: Time(*at),
+                    failure: decide::run::Failure::UsageLimit,
+                    why: String::new(),
+                    tried: Time(*at),
+                })
                 .collect(),
         };
         let turn = |stand: Stand, until: Option<u64>| {

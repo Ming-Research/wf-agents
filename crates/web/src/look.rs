@@ -1002,8 +1002,8 @@ impl Said<'_> {
             Waited::Agents { outage } => {
                 let (failure, why) = outage.down();
                 let said = self.free(why, short);
-                // default: a cause that is no usage limit, or one that names no account, is said as it was found.
-                let why = match (&outage.account, failure) {
+                // default: a cause that is no account's, or one that names no account, is said as it was found.
+                let why = match (outage.down_account(), failure) {
                     (Some(account), Failure::UsageLimit) => {
                         let windows = if outage.windows.is_empty() {
                             String::new()
@@ -1022,6 +1022,7 @@ impl Said<'_> {
                         };
                         format!("the usage limit of account {account}{windows} was reached{resets}{own}: {said}")
                     }
+                    (Some(account), Failure::CannotRun) => format!("met under account {account}: {said}"),
                     _ => said,
                 };
                 self.text("waited_agents", &[("since", &self.moment(outage.since)), ("why", &why)])
@@ -1350,6 +1351,7 @@ mod tests {
         let overtaken = Outage {
             checked: Some(Checked {
                 at: 1_799_990_000_000,
+                account: None,
                 taken: 2,
                 found: Found::Down {
                     failure: Failure::Offline,
@@ -1361,6 +1363,43 @@ mod tests {
         assert_eq!(
             said.waited(&Waited::Agents { outage: overtaken }, false),
             "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): no network"
+        );
+        // A command line that cannot run is said with the account it was found under: the check's where the check
+        // found it, the round's where the round did.
+        let cannot_run = Outage {
+            failure: Failure::CannotRun,
+            why: "not logged in".to_string(),
+            ..outage.clone()
+        };
+        assert_eq!(
+            said.waited(
+                &Waited::Agents {
+                    outage: cannot_run.clone()
+                },
+                false
+            ),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): met under account codex: not logged in"
+        );
+        let checked_elsewhere = Outage {
+            checked: Some(Checked {
+                at: 1_799_990_000_000,
+                account: Some("other".to_string()),
+                taken: 1,
+                found: Found::Down {
+                    failure: Failure::CannotRun,
+                    why: "no key".to_string(),
+                },
+            }),
+            ..cannot_run
+        };
+        assert_eq!(
+            said.waited(
+                &Waited::Agents {
+                    outage: checked_elsewhere
+                },
+                false
+            ),
+            "the agents' service, down since 2027-01-15T05:00:00Z (3h 00m ago): met under account other: no key"
         );
         let offline = Outage {
             failure: Failure::Offline,
