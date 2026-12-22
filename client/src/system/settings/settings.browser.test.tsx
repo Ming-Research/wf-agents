@@ -24,6 +24,7 @@ import type { Engine } from '../../works-api';
 import { type AccountAsked, type ProjectSettings, type SettingsPage, type SystemSource, SystemSourceContext } from '../api';
 import {
   fixtureAccounts,
+  fixtureModels,
   fixtureProjects,
   fixtureSettings,
   fixtureSettingsOf,
@@ -82,6 +83,7 @@ async function drawn(
     loadAccounts: async () => fixtureAccounts(),
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
+    askModels: async (program) => fixtureModels(program),
     ...accounts,
   };
   const works: Source = { ...sourceOf(''), changes: () => () => undefined, loadEngine: async () => ENGINE };

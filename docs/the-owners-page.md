@@ -223,12 +223,16 @@ and those of its look.
     from N" once it is; the levels no round runs at have their number and words faint. The last 7 days are read from the
     engine's own records, and where they cannot be read the head says so and no level says nothing was spent. Each
     program's table, two side by side as in item 23, says whether the program is the one in use or has no account yet,
-    whether it reports what a round costs, and for each level its model (picked among the models the file names, or typed
-    after Other), the reasoning effort its rounds run at, its prices where it reports none, in the numbers the file
+    whether it reports what a round costs, and for each level its model (picked among the models the program says it runs
+    and those the file names), the reasoning effort its rounds run at (picked among those the program says the model runs
+    at, and marked where the level has another), its prices where it reports none, in the numbers the file
     writes, and the context its session is compacted at, in steps of 50,000 within what the program takes. A program the engine runs that the file has no table
     of has a table too, tagged "no table in the file", with its command in Others and, for each level, a model, an
     effort and a context that say "to give" until they are given; the keys given are saved together, and the engine takes the table as
-    it starts again. The same holds for a level the file names that a program's table has no model, effort and context of. A
+    it starts again. Refresh models, in the head of a program's table, has the engine ask the program which models it runs,
+    with no account and no request to a model; it changes no level. A program the file has a table of, which was not asked
+    since the engine started, is asked as the page opens. Where the program gives no list, the last one stays and why
+    stands beside the button. The same holds for a level the file names that a program's table has no model, effort and context of. A
     model's prices belong to the model: a level that has a model an earlier level has says in which row they are. A value
     that is wrong is said under the tables, by its key.
 

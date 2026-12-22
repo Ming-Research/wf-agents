@@ -203,6 +203,7 @@ fn install(dir: &Path, text: &str) -> Install {
         keys: keys(),
         start: Box::new(|_, _| StartReading::default()),
         apply: Box::new(|_| Box::pin(async { Ok(()) })),
+        ask_models: Box::new(|_, _| Box::pin(async { Err("no program is asked here".to_string()) })),
     }
 }
 

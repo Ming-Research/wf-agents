@@ -278,6 +278,15 @@ impl program::Program for StandIn {
         "stand-in.invalid:443".to_string()
     }
 
+    fn models_start(&self) -> Start {
+        claude::Claude.models_start()
+    }
+    fn models_answered(&self, line: &[u8]) -> bool {
+        claude::Claude.models_answered(line)
+    }
+    fn models_read(&self, output: &[u8]) -> Result<Vec<program::Model>, String> {
+        claude::Claude.models_read(output)
+    }
     fn knows_model(&self, model: &str) -> bool {
         !model.is_empty()
     }

@@ -7,12 +7,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use service::{Scripted, Service, TokioClock};
 use store::Store;
 use web::settings::Install;
 
-use crate::routes::{START, get_json, trial_flow, trial_has, trial_script};
+use crate::routes::{START, get_json, post, trial_flow, trial_has, trial_script};
 
 /// The route of the settings.
 const PATH: &str = "/api/v1/settings";
@@ -62,6 +63,19 @@ fn serving() -> (Router, tempfile::TempDir) {
 
 /// [`serving`], the page asking the engine which projects it holds by this.
 fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::TempDir) {
+    serving_asking(
+        shown,
+        Vec::new(),
+        Box::new(|_, _| Box::pin(async { Err("no program is asked here".to_string()) })),
+    )
+}
+
+/// [`serving_with`], the engine knowing these agents' programs and asking them their models by this.
+fn serving_asking(
+    shown: web::settings::ShownDeclarations,
+    programs: Vec<web::settings::Registered>,
+    ask_models: web::settings::AskModels,
+) -> (Router, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(dir.path().join("store.sqlite")).unwrap();
     let flow = flow::compile(&trial_flow(), &trial_has(&flow::Source::default())).unwrap();
@@ -106,11 +120,12 @@ fn serving_with(shown: web::settings::ShownDeclarations) -> (Router, tempfile::T
                 stderr: stderr.as_bytes().to_vec(),
             })
         }),
-        programs: Vec::new(),
+        programs,
         raised: Vec::new(),
         keys: Vec::new(),
         start: Box::new(|_, _| web::settings::StartReading::default()),
         apply: Box::new(|_| Box::pin(async { Ok(()) })),
+        ask_models,
     };
     (web::settings::router(install, handle), dir)
 }
@@ -216,4 +231,46 @@ async fn a_project_the_engine_holds_later_is_shown_held_with_its_reason_as_the_e
         Some(json!("its declaration cannot be read"))
     );
     assert_eq!(held_of(&after, "notes"), None);
+}
+
+// The owner has a program asked its models: the answer is what it said, the page is given it from then on, and an asking
+// that fails leaves the list before it, with why. A program the engine does not know is refused, and is started by nothing.
+#[tokio::test(start_paused = true)]
+async fn the_models_a_program_says_are_kept_for_the_page_and_stay_where_it_later_says_none() {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let record = asked.clone();
+    let ask: web::settings::AskModels = Box::new(move |program, command| {
+        let mut asked = record.lock().unwrap();
+        asked.push((program, command));
+        let first = asked.len() == 1;
+        Box::pin(async move {
+            match first {
+                true => Ok((7, vec![program::Model::at("claude-opus-5-6", ["high"].into_iter())])),
+                false => Err("claude cannot be run".to_string()),
+            }
+        })
+    });
+    let claude = web::settings::Registered {
+        name: "claude".to_string(),
+        priced: false,
+        compact_range: (100_000, 1_000_000),
+        logins: false,
+        cache_minutes: None,
+    };
+    let (router, _dir) = serving_asking(Box::new(BTreeMap::new), vec![claude], ask);
+    let path = "/api/v1/settings/models";
+    assert_eq!(get_json(&router, PATH).await["models"], json!([]));
+    let models = json!([{ "name": "claude-opus-5-6", "efforts": ["high"] }]);
+    let said = json!({ "program": "claude", "models": models, "saidAt": 7, "failed": null });
+    let (status, answer) = post(&router, path, &json!({ "program": "claude" })).await;
+    assert_eq!((status, answer), (StatusCode::OK, said.clone()));
+    assert_eq!(get_json(&router, PATH).await["models"], json!([said]));
+    let failed = json!({ "program": "claude", "models": models, "saidAt": 7, "failed": "claude cannot be run" });
+    let (_, answer) = post(&router, path, &json!({ "program": "claude" })).await;
+    assert_eq!(answer, failed);
+    assert_eq!(get_json(&router, PATH).await["models"], json!([failed]));
+    let (status, _) = post(&router, path, &json!({ "program": "rm" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let claude = ("claude".to_string(), "claude".to_string());
+    assert_eq!(*asked.lock().unwrap(), [claude.clone(), claude]);
 }

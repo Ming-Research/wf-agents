@@ -13,10 +13,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { type Source, SourceContext, sourceOf } from '../works/source';
 import { type SystemSource, SystemSourceContext } from './api';
-import { fixtureAccounts, fixtureSettings, fixtureSystem } from './fixtures';
+import { fixtureAccounts, fixtureModels, fixtureSettings, fixtureSystem } from './fixtures';
 import type { AccountsPage, SettingsPage } from './api';
 import { SettingsView } from './SettingsView';
-import { OTHER } from './settings/ProgramLevels';
 
 let host: HTMLDivElement | undefined;
 let root: Root | undefined;
@@ -52,6 +51,7 @@ async function drawn(
     loadAccounts: async () => accounts,
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
+    askModels: async (program) => fixtureModels(program),
   };
   const works: Source = {
     ...sourceOf(''),
@@ -229,6 +229,9 @@ describe('the program an account is added for', () => {
 describe('the keys of a program that reports no cost', () => {
   it('keep, inside a narrow window, a model long as it may be and its prices beside it', async () => {
     const settings = fixtureSettings();
+    const long = 'gpt-6.2-a-model-with-a-rather-long-name';
+    const longer = 'a-model-' + 'with-a-very-long-name-'.repeat(6);
+    settings.models.push({ program: 'codex', models: [long, longer].map((name) => ({ name, efforts: [] })), saidAt: 1, failed: null });
     settings.programs = [
       ...settings.programs,
       { name: 'codex', priced: true, compactRange: [50_000, 1_000_000], logins: true, cacheMinutes: null },
@@ -241,16 +244,10 @@ describe('the keys of a program that reports no cost', () => {
     const page = await drawn(420, 'codex login', settings, withLogin('codex login'), false);
     const view = page.querySelector<HTMLElement>('.view-page')!;
     const pick = () => page.querySelector<HTMLSelectElement>('select[aria-label="agents.programs.codex.models.1"]');
-    const model = () => page.querySelector<HTMLInputElement>('input[aria-label="agents.programs.codex.models.1"]');
     await expect.poll(pick, { interval: 5 }).not.toBeNull();
-    // A model the file does not name is typed where the pick says Other.
     const chosen = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
-    chosen.call(pick()!, OTHER);
+    chosen.call(pick()!, long);
     pick()!.dispatchEvent(new Event('change', { bubbles: true }));
-    await expect.poll(model, { interval: 5 }).not.toBeNull();
-    const typed = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    typed.call(model()!, 'gpt-6.2-a-model-with-a-rather-long-name');
-    model()!.dispatchEvent(new Event('input', { bubbles: true }));
     const prices = () => page.querySelectorAll('[aria-label^="agents.programs.codex.prices."]');
     await expect.poll(() => prices().length, { interval: 5 }).toBe(3);
     const room = page.getBoundingClientRect();
@@ -262,9 +259,8 @@ describe('the keys of a program that reports no cost', () => {
     }
     // A longer model name makes the view no wider: a price's key is cut at the edge of its cell, whole on pointing at it.
     const named = view.scrollWidth;
-    const longer = 'a-model-' + 'with-a-very-long-name-'.repeat(6);
-    typed.call(model()!, longer);
-    model()!.dispatchEvent(new Event('input', { bubbles: true }));
+    chosen.call(pick()!, longer);
+    pick()!.dispatchEvent(new Event('change', { bubbles: true }));
     await expect
       .poll(() => [...prices()].some((box) => box.getAttribute('aria-label')?.includes(longer)))
       .toBe(true);

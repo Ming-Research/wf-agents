@@ -22,6 +22,7 @@ use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceSha
 
 pub mod account;
 pub mod failure;
+pub mod models;
 pub mod read;
 pub mod shown;
 pub mod start;
@@ -209,6 +210,18 @@ impl program::Program for Codex {
 
     fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
         host(env("OPENAI_BASE_URL").as_deref())
+    }
+
+    fn models_start(&self) -> Start {
+        models::start()
+    }
+
+    fn models_answered(&self, line: &[u8]) -> bool {
+        usage::answered(line)
+    }
+
+    fn models_read(&self, output: &[u8]) -> Result<Vec<program::Model>, String> {
+        models::read(output)
     }
 
     fn knows_model(&self, model: &str) -> bool {

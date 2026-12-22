@@ -500,8 +500,7 @@ td.unsaved-row,
   text-decoration: line-through;
 }
 
-/* The tables of the agents' programs: a model's pick as wide as its column up to a limit, a model typed in the same room,
-   the three prices side by side, each box as wide as a price needs. */
+/* The tables of the agents' programs: a model's pick as wide as its column up to a limit, the three prices side by side, each box as wide as a price needs. */
 .program-head {
   display: flex;
   flex-wrap: wrap;
@@ -520,15 +519,8 @@ td.unsaved-row,
   border-top: var(--hairline) solid var(--line);
 }
 
-.program-levels .select,
-.model-typing {
+.program-levels .select {
   max-width: var(--model-pick);
-}
-
-.model-typing {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
 }
 
 .field.session-limit {
@@ -549,7 +541,8 @@ td.unsaved-row,
   min-width: 0;
 }
 
-.field[aria-invalid='true'] {
+.field[aria-invalid='true'],
+.select[aria-invalid='true'] {
   border-color: var(--red);
 }
 

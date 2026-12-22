@@ -1603,6 +1603,15 @@ mod tests {
         fn service(&self, env: &dyn Fn(&str) -> Option<String>) -> String {
             claude::Claude.service(env)
         }
+        fn models_start(&self) -> program::Start {
+            claude::Claude.models_start()
+        }
+        fn models_answered(&self, line: &[u8]) -> bool {
+            claude::Claude.models_answered(line)
+        }
+        fn models_read(&self, output: &[u8]) -> Result<Vec<program::Model>, String> {
+            claude::Claude.models_read(output)
+        }
         fn knows_model(&self, model: &str) -> bool {
             claude::Claude.knows_model(model)
         }

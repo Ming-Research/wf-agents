@@ -15,6 +15,7 @@ import type {
   Figure,
   Going,
   Load,
+  ProgramModels,
   ProjectSettings,
   SettingsKey,
   SettingsPage,
@@ -299,6 +300,24 @@ export function fixtureUnderWay(): Going[] {
   );
 }
 
+/// What an agents' program of the fixtures says of the models it runs: for each program a model the file does not name,
+/// and for each a model that runs at fewer efforts than the others.
+export function fixtureModels(program: string): ProgramModels {
+  const all = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const models =
+    program === 'claude'
+      ? [
+          { name: 'claude-opus-5-6', efforts: all },
+          { name: 'claude-sonnet-5-6', efforts: ['low', 'medium', 'high'] },
+        ]
+      : [
+          { name: 'gpt-6.9-new', efforts: all },
+          { name: 'gpt-6.2-sol', efforts: all },
+          { name: 'gpt-6-luna', efforts: ['low', 'medium'] },
+        ];
+  return { program, models, saidAt: Date.UTC(2026, 10, 9, 14, 2), failed: null };
+}
+
 /// The settings page as the engine gives it: every key its table of keys lets the page change, each in the table the file
 /// has it in or, where the file leaves it out, in a table left out, with the limits and the default the table gives it.
 /// `claude` keeps a session in its cache 60 minutes; `codex`, which the file gives no table of, keeps none.
@@ -329,6 +348,7 @@ export function fixtureSettings(): SettingsPage {
       },
     ],
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    models: [fixtureModels('claude')],
     git: { committed: true },
     projects: fixtureProjects(),
     tables: [
@@ -482,6 +502,7 @@ export function fixtureSettingsWithCodex(): SettingsPage {
     ['1.00', '0.05', '5.00'],
     ['2.0', '0.1', '10'],
   ];
+  page.models.push(fixtureModels('codex'));
   page.programs.push({
     name: 'codex',
     priced: true,
@@ -525,6 +546,7 @@ export function fixtureSettingsWithUnwrittenCodex(): SettingsPage {
     running: null,
     change,
   });
+  page.models.push(fixtureModels('codex'));
   page.programs.push({ name: 'codex', priced: true, compactRange: [50_000, 1_000_000], logins: false, cacheMinutes: null });
   page.tables.push(
     { name: 'agents.programs.codex', leftOut: true, keys: [absent('command', { kind: 'name' })] },

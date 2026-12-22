@@ -13,7 +13,7 @@ import { fixtureCopies, fixtureItems, fixtureWork } from '../works/fixtures';
 import { type Source, SourceContext } from '../works/source';
 import type { Spent } from '../works-api';
 import { FIXTURES, type ProjectSpent, type SystemSource, SystemSourceContext } from './api';
-import { fixtureAccounts, fixtureSettings, fixtureSystem, fixtureUnderWay, withWhole } from './fixtures';
+import { fixtureAccounts, fixtureModels, fixtureSettings, fixtureSystem, fixtureUnderWay, withWhole } from './fixtures';
 import { standingOf, weekStarts } from './standing';
 import { SPAN_EVERY_MS } from './paced';
 import { SystemView } from './SystemView';
@@ -99,6 +99,7 @@ function sources(
     loadAccounts: async () => fixtureAccounts(),
     account: async () => ({ atLimit: false, resets: null, notLetGo: null }),
     look: async () => ({ looking: [] }),
+    askModels: async (program) => fixtureModels(program),
   };
   return {
     works,

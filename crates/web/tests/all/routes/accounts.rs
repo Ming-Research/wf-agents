@@ -285,6 +285,7 @@ fn settings_over(dir: &tempfile::TempDir, handle: service::Handle) -> Router {
         keys: Vec::new(),
         start: Box::new(|_, _| web::settings::StartReading::default()),
         apply: Box::new(|_| Box::pin(async { Ok(()) })),
+        ask_models: Box::new(|_, _| Box::pin(async { Err("no program is asked here".to_string()) })),
     };
     web::settings::router(install, handle)
 }

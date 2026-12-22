@@ -2542,8 +2542,15 @@ export const SETTINGS_LEVEL_WORDS = {
     `The file has no table of ${program}: give its command (in Others), the model and effort of each level, and the prices of each model, and save them together`,
   /// What stands in a box of a table the file leaves out until the owner gives its value.
   toGive: 'to give',
-  /// The entry of a model's pick that opens a box to type another model in, and what takes the box away.
-  otherModel: 'Other…',
+  /// The button that asks a program again which models it runs, and what it says on pointing at it.
+  refreshModels: 'Refresh models',
+  refreshTitle: (program: string): string => `Ask ${program} which models it runs, to pick a level's model from`,
+  refreshedTitle: (program: string, at: string): string => `Ask ${program} again which models it runs: it last said so at ${at}`,
+  askingModels: (program: string): string => `${program} is being asked which models it runs`,
+  /// What stands beside the button where the program gave no list.
+  modelsNotSaid: (why: string): string => `The models were not refreshed: ${why}`,
+  /// What an effort's pick says on pointing at it where the level's model does not run at the effort.
+  notAtEffort: (model: string, effort: string): string => `${model} does not run at the effort ${effort}: pick another`,
   /// What the list of what is not saved names the keys of the levels by.
   itemsLabel: 'Items go up to level',
   roundsLabel: 'Rounds go up to level',
@@ -2559,7 +2566,6 @@ export const SETTINGS_LEVEL_WORDS = {
   tableLabel: 'The levels',
   /// What stands beside the head of the week's column where it could not be read.
   notReadTag: 'not read',
-  pickModel: 'Pick from the models the file names',
 };
 
 /// The words of the accounts on the Settings view that say which agents' program an account is for.

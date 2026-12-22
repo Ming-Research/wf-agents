@@ -90,6 +90,11 @@ pub enum Purpose<'a> {
     /// start already made carries it; and it is the one start more a check or a call makes, at the pace of the check or of
     /// the usage's spacing.
     OutsideUsage(&'a str),
+    /// An agents' program, for the models it runs: one short start that asks it ([`program::Program::models_start`]),
+    /// made as the owner opens the settings and the engine has not asked since it started, and as the owner presses
+    /// Refresh models. The list is in the program itself, which names it nowhere a file could be read, so only a start
+    /// of it can say it; it ends in under a second and asks no model anything.
+    Models(&'a str),
     /// `sh`, running a command a project's declaration names, such as the local host's checks or a lock command: the
     /// command is the project's own text for a shell, which only a shell runs.
     Declared,
@@ -259,6 +264,7 @@ impl<'a> Purpose<'a> {
             | Purpose::Round(name)
             | Purpose::OutsideCheck(name)
             | Purpose::OutsideUsage(name)
+            | Purpose::Models(name)
             | Purpose::ProcessTable(name)
             | Purpose::ProcessLook(name)
             | Purpose::WorkingDirectory(name) => Program::Named(name),

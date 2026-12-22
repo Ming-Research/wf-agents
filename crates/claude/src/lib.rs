@@ -21,6 +21,7 @@ use program::{Begin, CheckStart, Done, Ending, Failure, Fields, Naming, PriceSha
 
 pub mod account;
 pub mod failure;
+pub mod models;
 pub mod permissions;
 pub mod read;
 pub mod shown;
@@ -29,8 +30,8 @@ pub mod start;
 /// The name the installation's settings and the records give the program.
 pub const NAME: &str = "claude";
 
-/// The families of models the command line knows, each also its alias for the family's latest model.
-const FAMILIES: [&str; 5] = ["haiku", "sonnet", "opus", "fable", "mythos"];
+/// The aliases the command line takes, each for its family's latest model.
+const ALIASES: [&str; 5] = ["haiku", "sonnet", "opus", "fable", "mythos"];
 
 /// What the program writes after a model's name to run it with its larger context window.
 const WINDOW: &str = "[1m]";
@@ -48,11 +49,12 @@ pub struct Claude;
 
 /// Whether the command line takes a model by this name, in the forms its `--model` takes: the alias of a family's
 /// latest model (`opus`) or a model's full name (`claude-opus-5-5`, `claude-3-5-sonnet-20241022`), each with `[1m]`
-/// after it or not; a family it does not know, or a name in no such form, it does not take.
+/// after it or not; a name in no such form it does not take. A full name's family is any one word, so that a model of a
+/// new family, which the program says it runs ([`models`]), needs no change here.
 pub fn knows_model(model: &str) -> bool {
     // default: a name without the `[1m]` suffix is the usual case and is checked as it stands.
     let name = model.strip_suffix(WINDOW).unwrap_or(model);
-    if FAMILIES.contains(&name) {
+    if ALIASES.contains(&name) {
         return true;
     }
     let Some(rest) = name.strip_prefix("claude-") else {
@@ -62,7 +64,9 @@ pub fn knows_model(model: &str) -> bool {
     let numbers = (parts.iter())
         .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
         .count();
-    let families = parts.iter().filter(|p| FAMILIES.contains(p)).count();
+    let families = (parts.iter())
+        .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_lowercase()))
+        .count();
     families == 1 && numbers > 0 && numbers + 1 == parts.len()
 }
 
@@ -216,6 +220,18 @@ impl program::Program for Claude {
         host(env("ANTHROPIC_BASE_URL").as_deref())
     }
 
+    fn models_start(&self) -> Start {
+        models::start()
+    }
+
+    fn models_answered(&self, line: &[u8]) -> bool {
+        models::answered(line)
+    }
+
+    fn models_read(&self, output: &[u8]) -> Result<Vec<program::Model>, String> {
+        models::read(output)
+    }
+
     fn knows_model(&self, model: &str) -> bool {
         knows_model(model)
     }
@@ -275,13 +291,16 @@ mod tests {
             "claude-opus-5-5",
             "claude-haiku-5-5[1m]",
             "claude-3-5-sonnet-20241022",
+            "claude-poem-5",
         ] {
             assert!(knows_model(model), "{model}");
         }
         for model in [
             "gpt-5",
             "claude-opus",
-            "claude-poem-5",
+            "poem",
+            "claude-5",
+            "claude-Poem-5",
             "Opus",
             "claude-opus-sonnet-5",
             "",

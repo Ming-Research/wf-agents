@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { fixtureSettings, fixtureSettingsWithCodex, fixtureSettingsWithUnwrittenCodex, fixtureSystem } from '../fixtures';
 import type { SettingsKey, SettingsPage, System } from '../api';
-import { OTHER } from './ProgramLevels';
 import {
   box,
   cleanUp,
@@ -388,10 +387,10 @@ describe("the Settings view's Levels section: a table for each agents' program",
     const [claude, codex] = programs(page);
     expect(programs(page).map((p) => p.querySelector('.program-head b')?.textContent)).toEqual(['claude', 'codex']);
     expect(claude.querySelector('.program-head')?.textContent).toBe(
-      'claudein usereports what each round costs, so no prices are set',
+      'claudein usereports what each round costs, so no prices are setRefresh models',
     );
     expect(codex.querySelector('.program-head')?.textContent).toBe(
-      'codexno account yetreports no cost, so the engine works it out from these prices',
+      'codexno account yetreports no cost, so the engine works it out from these pricesRefresh models',
     );
     expect([...codex.querySelectorAll('th')].map((h) => h.textContent)).toEqual([
       'Level',
@@ -450,23 +449,24 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(box(codex, 'agents.programs.codex.prices."gpt-6.2-sol".input').getAttribute('inputmode')).toBe('decimal');
   });
 
-  it('gives a level its model as a pick of the models the file names, whose width is cut, and accepts an exact session limit', async () => {
+  it('gives a level its model as a pick of the models the program says and the file names, whose width is cut, and accepts an exact session limit', async () => {
     const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
     await settle();
     const [claude, codex] = programs(page);
     const pick = box(claude, 'agents.programs.claude.models.2') as unknown as HTMLSelectElement;
     expect([...pick.options].map((o) => o.textContent)).toEqual([
+      'claude-opus-5-6',
+      'claude-sonnet-5-6',
       'claude-haiku-5-5',
       'claude-sonnet-5-5',
       'claude-opus-5-5',
-      'Other…',
     ]);
     expect(pick.value).toBe('claude-sonnet-5-5');
     expect([...(box(codex, 'agents.programs.codex.models.1') as unknown as HTMLSelectElement).options].map((o) => o.textContent)).toEqual([
+      'gpt-6.9-new',
+      'gpt-6.2-sol',
       'gpt-6-luna',
       'gpt-6.1-terra',
-      'gpt-6.2-sol',
-      'Other…',
     ]);
     expect(page.querySelectorAll('[aria-label$=".new_session_at"]')).toHaveLength(3);
     expect(programs(page).every((p) => !p.querySelector('.session-limit[aria-label*="new_session_at"]'))).toBe(true);
@@ -566,26 +566,79 @@ describe("the Settings view's Levels section: a table for each agents' program",
     expect(programs(one)).toHaveLength(1);
   });
 
-  // A model is picked among those the file names, or another is typed where the pick says Other: the box that opens has a
-  // cross that goes back to the pick, and what was typed is a change like any other.
-  it('lets a model the file does not name be typed, where the pick says Other, and goes back to the pick', async () => {
+  // The model a program says and the file does not name is picked like any other, and there is nothing to type a model in.
+  it('offers the models the program says before those only the file names, and saves the one picked', async () => {
     const s = settingsSource(fixtureSettingsWithCodex());
     const page = draw(s.source);
     await settle();
     const claude = programs(page)[0];
-    const pick = () => box(claude, 'agents.programs.claude.models.1') as unknown as HTMLSelectElement;
-    type(pick(), OTHER);
-    expect(pick().tagName).toBe('INPUT');
-    expect(pick().value).toBe('claude-haiku-5-5');
-    type(pick(), 'claude-sonnet-5-6');
+    const pick = box(claude, 'agents.programs.claude.models.1') as unknown as HTMLSelectElement;
+    type(pick, 'claude-sonnet-5-6');
     expect(listed(page)).toEqual([expect.stringContaining('claude, level 1 model')]);
-    act(() => (claude.querySelector('button[aria-label="Pick from the models the file names"]') as HTMLButtonElement).click());
-    expect(pick().tagName).toBe('SELECT');
-    expect(pick().value).toBe('claude-sonnet-5-6');
-    expect([...pick().options].map((o) => o.value)).toContain('claude-sonnet-5-6');
     act(() => save(page).click());
     await settle();
     expect(s.sent[0].set).toEqual([{ key: 'agents.programs.claude.models.1', value: 'claude-sonnet-5-6' }]);
+  });
+
+  // An effort is picked among those its model runs at, as the program says: a level moved to a model that does not run at
+  // the effort it has says so, and any effort may be picked for a model the program says nothing of.
+  it('offers a level the efforts its model runs at, and marks one it does not run at', async () => {
+    const page = draw(settingsSource(fixtureSettingsWithCodex()).source);
+    await settle();
+    const claude = programs(page)[0];
+    const effort = () => box(claude, 'agents.programs.claude.efforts.1') as unknown as HTMLSelectElement;
+    expect(effort().value).toBe('xhigh');
+    expect(effort().getAttribute('aria-invalid')).toBe('false');
+    type(box(claude, 'agents.programs.claude.models.1'), 'claude-sonnet-5-6');
+    expect([...effort().options].map((o) => o.value)).toEqual(['xhigh', 'low', 'medium', 'high']);
+    expect(effort().getAttribute('aria-invalid')).toBe('true');
+    expect(effort().title).toBe('claude-sonnet-5-6 does not run at the effort xhigh: pick another');
+    type(effort(), 'high');
+    expect(effort().getAttribute('aria-invalid')).toBe('false');
+    expect([...effort().options].map((o) => o.value)).toEqual(['low', 'medium', 'high']);
+  });
+
+  // The button asks the program again: its new models are there to pick, no level is changed by it, and a program that
+  // gives no list leaves the models it gave before, with why beside the button.
+  it('asks a program its models again on Refresh models, changing no level, and keeps the last list where it says none', async () => {
+    const s = settingsSource(fixtureSettingsWithCodex());
+    const page = draw(s.source);
+    await settle();
+    expect(s.modelsAsked, 'both had said their models before the page was opened').toEqual([]);
+    const claude = programs(page)[0];
+    const button = () => [...claude.querySelectorAll('button')].find((b) => b.textContent === 'Refresh models')!;
+    const offered = () =>
+      [...(box(claude, 'agents.programs.claude.models.1') as unknown as HTMLSelectElement).options].map((o) => o.value);
+    s.models = async (program) => ({ program, models: [{ name: 'claude-opus-6', efforts: ['low'] }], saidAt: 1, failed: null });
+    act(() => button().click());
+    expect(button().disabled).toBe(true);
+    await settle();
+    expect(s.modelsAsked).toEqual(['claude']);
+    expect(button().disabled).toBe(false);
+    expect(offered()).toEqual(['claude-opus-6', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(dock(page)).toBeNull();
+    s.models = async () => {
+      throw new Error('the engine does not answer');
+    };
+    act(() => button().click());
+    await settle();
+    expect(claude.querySelector('.program-head [role="alert"]')?.textContent).toBe(
+      'The models were not refreshed: the engine does not answer',
+    );
+    expect(offered()).toContain('claude-opus-6');
+  });
+
+  // Fails where the owner must press the button before a model can be picked, or where a program the file has no table of,
+  // which may not be installed, is asked unbidden.
+  it('asks each program the file has a table of, and that said nothing yet, once as the page opens', async () => {
+    const unasked = fixtureSettingsWithUnwrittenCodex();
+    unasked.models = [];
+    const s = settingsSource(unasked);
+    const page = draw(s.source);
+    await settle();
+    expect(s.modelsAsked).toEqual(['claude']);
+    const pick = box(programs(page)[0], 'agents.programs.claude.models.1') as unknown as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.value)).toContain('claude-opus-5-6');
   });
 
   // The prices are the model's: levels that run one model draw its three boxes once, in the first of them, and each later
@@ -615,7 +668,6 @@ describe("the Settings view's Levels section: a table for each agents' program",
     await settle();
     const codex = programs(page)[1];
     const sol = 'agents.programs.codex.prices."gpt-6.9-new"';
-    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6.9-new');
     expect(
       [...cells(programRows(codex)[0])[3].querySelectorAll('input')].map((i) => [i.getAttribute('aria-label'), i.value, i.placeholder]),
@@ -640,7 +692,6 @@ describe("the Settings view's Levels section: a table for each agents' program",
     await settle();
     const codex = programs(page)[1];
     const sol = 'agents.programs.codex.prices."gpt-6.9-new"';
-    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6.9-new');
     type(box(codex, `${sol}.input`), '1.25');
     type(box(codex, `${sol}.cached`), '0.125');
@@ -693,7 +744,6 @@ describe("the Settings view's Levels section: a table for each agents' program",
     await settle();
     const codex = programs(page)[1];
     type(box(page, 'agents.programs.codex.command'), 'codex');
-    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
     type(box(codex, 'agents.programs.codex.models.1'), 'gpt-6-luna');
     type(box(codex, 'agents.programs.codex.efforts.1'), 'low');
     type(box(page, 'agents.levels.1.new_session_at'), '100000');
@@ -735,26 +785,5 @@ describe("the Settings view's Levels section: a table for each agents' program",
     type(box(codex, key), '0.2');
     expect(box(codex, key).getAttribute('aria-invalid')).toBe('false');
     expect(levels(page).querySelector('[role="alert"]')).toBeNull();
-  });
-
-  // Each program's box sends its key as the file writes it, the model typed with spaces round it under the same name in its
-  // key and in its prices.
-  it('sends a model typed with spaces round it under the same name in its key and in its prices', async () => {
-    const s = settingsSource(fixtureSettingsWithCodex());
-    const page = draw(s.source);
-    await settle();
-    const codex = programs(page)[1];
-    type(box(codex, 'agents.programs.codex.models.1'), OTHER);
-    type(box(codex, 'agents.programs.codex.models.1'), '  big  ');
-    for (const price of ['input', 'cached', 'output']) type(box(codex, `agents.programs.codex.prices.big.${price}`), '1');
-    act(() => save(page).click());
-    await settle();
-    expect(s.sent[0].set.map((x) => x.key)).toEqual([
-      'agents.programs.codex.models.1',
-      'agents.programs.codex.prices.big.input',
-      'agents.programs.codex.prices.big.cached',
-      'agents.programs.codex.prices.big.output',
-    ]);
-    expect(s.sent[0].set[0].value).toBe('big');
   });
 });

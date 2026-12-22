@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 /// The id of the request `initialize`.
 const INITIALIZE: u64 = 0;
 
-/// The id of the request that reads the usage, whose answer is what the start waits for.
+/// The id of the request made after `initialize`, whose answer is what the start waits for.
 const READ: u64 = 1;
 
 /// The length of the service's shorter window, in minutes.
@@ -31,6 +31,15 @@ const SLACK_MS: i64 = 60_000;
 /// The start that asks the app-server for the usage of the account it runs under: the arguments of the program, and
 /// the three messages on its standard input, each a line.
 pub fn start() -> Start {
+    asking("account/rateLimits/read", Value::Null)
+}
+
+/// The start that gives the app-server one request, of this method with these parameters, none where they are null.
+pub(crate) fn asking(method: &str, params: Value) -> Start {
+    let mut request = json!({ "id": READ, "method": method });
+    if !params.is_null() {
+        request["params"] = params;
+    }
     let messages = [
         json!({
             "id": INITIALIZE,
@@ -38,7 +47,7 @@ pub fn start() -> Start {
             "params": { "clientInfo": { "name": "wf-agents", "title": "wf-agents", "version": env!("CARGO_PKG_VERSION") } },
         }),
         json!({ "method": "initialized", "params": {} }),
-        json!({ "id": READ, "method": "account/rateLimits/read" }),
+        request,
     ];
     let mut stdin = messages
         .iter()
@@ -55,7 +64,7 @@ pub fn start() -> Start {
     }
 }
 
-/// Whether this message is the response to the request that reads the usage, whether it holds the usage or an error: of
+/// Whether this message is the response to the request made, whether it holds a result or an error: of
 /// the id of the request, with a `result` or an `error` and no `method`, which a request of the server's own with the
 /// same id holds.
 fn is_answer(value: &Value) -> bool {
@@ -64,10 +73,26 @@ fn is_answer(value: &Value) -> bool {
         && (value.get("result").is_some() || value.get("error").is_some())
 }
 
-/// Whether this line is the answer to the request that reads the usage, whether it holds the usage or an error.
+/// Whether this line is the answer to the request made, whether it holds a result or an error.
 pub fn answered(line: &[u8]) -> bool {
     // default: a line that is no JSON is not the answer, and what is read of the output says so where none came.
     serde_json::from_slice::<Value>(line).is_ok_and(|value| is_answer(&value))
+}
+
+/// The result the app-server answered the request with; or why it gave none, the request being one for `what`.
+pub(crate) fn result(output: &[u8], what: &str) -> Result<Value, String> {
+    let text = String::from_utf8_lossy(output);
+    let mut answer = (text.lines())
+        // default: a line that is no JSON is not the answer, which is looked for among the lines that are.
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(is_answer)
+        .ok_or_else(|| format!("the app-server gave no answer to the request for {what}"))?;
+    if let Some(error) = answer.get("error") {
+        // default: an error that gives no message is said to give no reason.
+        let said = error["message"].as_str().unwrap_or("it gave no reason");
+        return Err(format!("the app-server refused the request for {what}: {said}"));
+    }
+    Ok(answer["result"].take())
 }
 
 /// What all that the app-server printed says of the account's usage: each window `rateLimits` names, by the length it
@@ -76,25 +101,13 @@ pub fn answered(line: &[u8]) -> bool {
 /// which a window's reset is held to.
 pub fn read(output: &[u8], now: u64) -> Result<UsageSaid, String> {
     let now = i64::try_from(now).map_err(|_| "the time now is out of the range the read can check".to_string())?;
-    let text = String::from_utf8_lossy(output);
-    let answer = (text.lines())
-        // default: a line that is no JSON is not the answer, which is looked for among the lines that are.
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(is_answer)
-        .ok_or_else(|| "the app-server gave no answer to the request for the account's usage".to_string())?;
-    if let Some(error) = answer.get("error") {
-        // default: an error that gives no message is said to give no reason.
-        let said = error["message"].as_str().unwrap_or("it gave no reason");
-        return Err(format!(
-            "the app-server refused the request for the account's usage: {said}"
-        ));
-    }
-    let limits = &answer["result"]["rateLimits"];
+    let answered = result(output, "the account's usage")?;
+    let limits = &answered["rateLimits"];
     if !limits.is_object() {
         return Err("the app-server's answer holds no rateLimits".to_string());
     }
     // The service's word, where it gives one, that the account's ordinary usage is let through or not.
-    let permitted = answer["result"]["ordinaryUsageAllowed"].as_bool();
+    let permitted = answered["ordinaryUsageAllowed"].as_bool();
     let mut windows = Vec::new();
     for role in ["primary", "secondary"] {
         let window = &limits[role];
