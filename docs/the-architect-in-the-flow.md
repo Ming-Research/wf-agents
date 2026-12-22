@@ -98,9 +98,9 @@ Its task asks it to use `look`, and it reads the code and the design tree with i
 Learn where the project stands before you keep its items. Ask `look` in one return for the project's `items`, what
 changed in the last seven days (`recent`), the open pull requests (`pulls`) and the observations no item has taken in.
 Read an item whole (`item`) where the list of items or the changes leave you unsure of it. Read the code and the design
-tree only where an item needs it. Then read the policy and the notes. Where an item fits none of the policy's classes,
-or the reasoning of a class no longer holds, write in `policy_change` what should change and why. Keep the notes by
-their rules, and hand them in whole if you changed them.
+tree only where an item needs it. Then read the policy and the notes. Where there is no policy, or an item fits none of
+its classes, or the reasoning of a class no longer holds, write in `policy_change` what should change and why. Keep the
+notes by their rules, and hand them in whole if you changed them.
 ```
 
 Its `[do]` for `session`: "Do the whole task: this session holds nothing of the project yet."
@@ -244,7 +244,7 @@ release the overseer relays for the owner waits no ten minutes.
 | `answering` | the engine | whether the owner has switched on that the architects answer the questions put to the owner, in the work of each project's root | the latest |
 | `session` | the engine | a new session of the line begins, and why | the latest |
 | `policy` | P2 | the kinds of work that go first, next and wait for now, each with its reason | the latest; at most fifty lines |
-| `policy_change` | L1, K1 | what of the policy should change, and why: an item that fits none of its classes, or a class whose reasoning no longer holds | the latest |
+| `policy_change` | L1, K1 | what of the policy should change, and why | the latest |
 | `policy_draft` | P1 | the new policy, waiting for the owner's answer | the latest |
 | `p1_questions` | the engine, P1, the owner | the engine's question whether to follow the draft, any question of P1's, and the owner's answers | to every agent cell: those open, and the one answered since the cell last ran; K1 watches them |
 | `notes` | L1, K1 | the architect's notes: the class of each item not ended, and what no item can hold | the latest; at most twenty lines |

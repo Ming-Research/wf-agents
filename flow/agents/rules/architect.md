@@ -143,9 +143,9 @@ got in the way and what would have helped.
 6. Arrange the tree layer by layer, each part something the whole is not delivered without. More than
    `items.children_warn` open side by side means the arrangement is wrong: the few of them that make one thing go
    under one deliver item that says that thing.
-7. The children of an item do not wait for each other; where one must come first, it goes under the one that waits for
-   it. A last measurement, comparison or wrapping up of everything under an item is that item's own work: the item is
-   then a work item, and what is under it is what it waits for.
+7. A last measurement or wrapping up of everything under an item, and trying from end to end the steps a person takes
+   to use its result, is a work item under it that depends on its other parts. The item's background lists those steps.
+   A deliver item is delivered with nothing checked.
 8. A deliver item has at least two items under it; one whose parts make one work item is that work item. One right
    under the root may have one item under it, or none yet. A deliver item not yet understood well enough to split has
    only a study item under it: its background says what is known to be needed, and its parts are added when the study

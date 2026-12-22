@@ -7,9 +7,10 @@ line = "study"
 task = '''
 Study what the item asks. Read the design tree as its rules say, beyond `tree_entries`, for what the study reaches.
 Where the study reaches entries that `tree_entries` does not name, hand in `tree_entries` again, the whole list. Check
-each fact the item rests on where it can be seen, and research every approach that could work. Where a fact can be
-checked only by changing code, say in `conclusion` which item is to check it. Ask the owner about a choice only where
-the conclusion turns on it, in a question of its own, with each approach as an option and what it gains and costs.
+each fact the item rests on where it can be seen, and research every approach that could work. The item ends with your
+conclusion: do here all it asks, and give each thing you cannot do here to a new item, saying why. Ask the owner about a
+choice only where the conclusion turns on it, in a question of its own, with each approach as an option and what it
+gains and costs.
 Before handing in, ask yourself where the conclusion is most likely wrong, and check that point.
 '''
 watches = ["background", "r1_questions", "study_owner_messages", "study_agent_messages"]

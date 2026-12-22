@@ -16,6 +16,10 @@ An item depends on another where it uses the other's result, or where the two ca
 - rejected: an agent proposed that, of two works changing the same code, the one that fewer items wait for depend on the other; the owner rejected it, because whether one depends on another is a matter of logic, not of code.
 - replaced: Two works touching the same code being no dependency, only a reason for the architect not to let them on side by side, was on main; the owner changed it, because works no longer wait to be let on, so what must not run beside another is said by what it depends on.
 
+### decision a-result-used-by-steps-is-tried-by-a-work-item-under-it
+Where a person uses an item's result by several steps, a work item under it, depending on its other parts, tries them end to end, and its background lists the steps.
+- rejected: an agent proposed trying only the results the owner asks for by name; the architect rejected it for the owner, because what the architect arranges on its own would still be delivered unchecked.
+
 ### decision every-merge-is-an-item
 Every piece of work that ends in a merge or in a conclusion is an item and waits nowhere else, and work seen outside the items, such as an open pull request, is given an item that continues it.
 - rejected: an agent proposed saying that pull requests the owner and the assistant work on by hand do not count as work outside the items; the owner rejected it, because that will not keep happening, and the architect can say so when it comes across one.
