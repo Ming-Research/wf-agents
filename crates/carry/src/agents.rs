@@ -5215,6 +5215,8 @@ mod tests {
         let kept = Work::default();
         let mut looking = branch::Looking::of(&flow, &kept, reading, None);
         let mut came = Came::default();
+        // The return says why of the protected file it changes, so that the round's end finds nothing wrong with it.
+        let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
         let end = async {
             read_at_the_end(&of.project(), &place, &mut looking, false, &teller()).await?;
             looks_at_the_end(
@@ -5222,7 +5224,7 @@ mod tests {
                 &place,
                 (&flow, &cell, &kept),
                 &mut came,
-                (&BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new()),
+                (&reasons, &BTreeMap::new(), &BTreeMap::new()),
                 (&tests_only::Counted::default(), None),
             )
             .await
