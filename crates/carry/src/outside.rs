@@ -189,9 +189,8 @@ impl Check {
     /// What is heard under the account: with none, that none is in use, nothing run; its credential not given, a command
     /// line that cannot run; else as [`Check::found`] finds it.
     async fn under(&self, account: Option<Account>) -> Heard {
-        let named = account.as_ref().map(|account| account.name.as_str());
         match account::credential_of(&self.tokens, account.as_ref(), &self.said.no_account).await {
-            Ok(credential) => self.found(&credential, named).await,
+            Ok(credential) => self.found(&credential).await,
             Err(why) => Check::cannot(why),
         }
     }
@@ -206,16 +205,15 @@ impl Check {
         })
         .await;
         match entered {
-            Ok(Ok(login)) => self.found(&Credential::Login(login), None).await,
+            Ok(Ok(login)) => self.found(&Credential::Login(login)).await,
             Ok(Err(why)) => Check::cannot(format!("the login of the account {account} cannot be run in: {why}")),
             Err(e) => Check::cannot(format!("the login of the account {account} could not be read: {e}")),
         }
     }
 
     /// What is down, of the network and the service, in that order, under this credential, with what the service said
-    /// of its usage; well where neither is. `account` is the account's name where the credential is of one added, which
-    /// an observation of what the check heard says it by.
-    async fn found(&self, credential: &Credential, account: Option<&str>) -> Heard {
+    /// of its usage; well where neither is.
+    async fn found(&self, credential: &Credential) -> Heard {
         let network = self.network.clone();
         let down = |why: String| {
             Heard::from(Found::Down {
@@ -226,7 +224,7 @@ impl Check {
         };
         // A look that panicked says so, and is not taken for a network that does not reach the service.
         match tokio::task::spawn_blocking(move || network.reached()).await {
-            Ok(true) => self.request(credential, account).await,
+            Ok(true) => self.request(credential).await,
             Ok(false) => down(self.said.offline.clone()),
             Err(e) => down(format!("{} (the look at the network failed: {e})", self.said.offline)),
         }
@@ -239,7 +237,7 @@ impl Check {
     /// gives the usage the stream does not say, or why it could not be read. A request that met the usage limit, where
     /// what was read names no window the service refuses, says the account is at its limit, as the request did, and
     /// the check says that of itself in an observation.
-    async fn request(&self, credential: &Credential, account: Option<&str>) -> Heard {
+    async fn request(&self, credential: &Credential) -> Heard {
         let request = async {
             let asked = self.asked(credential).await;
             (asked, self.clock.now())
@@ -260,23 +258,12 @@ impl Check {
             },
             (found, _) => found,
         };
-        let (mut not_read, mut observed) = (None, None);
+        let mut not_read = None;
         match read {
             Some(Ok((at, read))) => {
                 let read = cli::usage(read);
                 observations.push((at, read.clone()));
                 observations.sort_by_key(|(at, _)| *at);
-                let refuses = read.refusal().is_some() || read.windows().iter().any(|window| window.refused);
-                let met = matches!(
-                    &found,
-                    Found::Down {
-                        failure: decide::run::Failure::UsageLimit,
-                        ..
-                    }
-                );
-                if met && !refuses {
-                    observed = account.map(|account| self.unlike(account));
-                }
                 said = Some(read);
             }
             Some(Err(why)) => not_read = Some(why),
@@ -313,7 +300,6 @@ impl Check {
             usage,
             observations: Some(observations),
             not_read,
-            observed,
         }
     }
 
@@ -354,16 +340,6 @@ impl Check {
                     false => format!("{why}; the program said: {said}"),
                 }
             })
-    }
-
-    /// The observation that says, of the account of this name, that the service refused the short request at its usage
-    /// limit while what was read of its usage names no window the service refuses: its title and its text.
-    fn unlike(&self, account: &str) -> (String, String) {
-        let slots = [("account", account)];
-        (
-            flow::agents::fill(&self.said.unlike_title, &slots),
-            flow::agents::fill(&self.said.unlike_text, &slots),
-        )
     }
 
     /// What the short request found: well where the service answered it with a message that is no error, else what
@@ -539,7 +515,7 @@ impl Outside for Check {
     }
 
     fn check_token(&self, _: &str, token: Token) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
-        Box::pin(async move { self.found(&Credential::Token(token), None).await })
+        Box::pin(async move { self.found(&Credential::Token(token)).await })
     }
 
     fn check_login(&self, _: &str, account: String) -> Pin<Box<dyn Future<Output = Heard> + Send + '_>> {
@@ -1078,8 +1054,6 @@ mod tests {
                     no_account: limit.clone(),
                     offline: limit.clone(),
                     request: limit.clone(),
-                    unlike_title: limit.clone(),
-                    unlike_text: limit.clone(),
                 };
                 for text in [
                     &mut check.words.exited,
@@ -1266,7 +1240,7 @@ mod tests {
         let check = check_plan(dir.path(), &script);
         let heard = check.check(Some(login_account("plan"))).await;
         assert_eq!(heard.found, Found::Well);
-        assert_eq!((heard.not_read, heard.observed), (None, None));
+        assert_eq!(heard.not_read, None);
         let window = |name: &str, used: f64, resets: u64, lapses: bool| Window {
             name: name.to_string(),
             utilization: Some(used),
@@ -1300,7 +1274,7 @@ mod tests {
         let (check, _) = check_codex(dir.path(), &script);
         let heard = check.check_token("codex", Token::new("sk-proj-key".to_string())).await;
         assert_eq!(heard.found, Found::Well);
-        assert_eq!((heard.usage, heard.not_read, heard.observed), (None, None, None));
+        assert_eq!((heard.usage, heard.not_read), (None, None));
         let made = calls(dir.path());
         assert_eq!(made.len(), 1, "{made:?}");
         assert!(made[0].starts_with("exec "), "{made:?}");
@@ -1407,13 +1381,12 @@ mod tests {
                 ("seven_day", true, Some(Time(1_793_458_400_000)))
             ]
         );
-        assert_eq!((heard.not_read, heard.observed), (None, None));
+        assert_eq!(heard.not_read, None);
     }
 
-    // A refusal that the windows do not explain keeps both the refusal and the measurements and still reports the
-    // disagreement.
+    // A refusal that the windows do not explain keeps both the refusal and the measurements.
     #[tokio::test]
-    async fn a_usage_limit_the_windows_read_do_not_show_is_kept_and_says_so_in_an_observation() {
+    async fn a_usage_limit_the_windows_read_do_not_show_is_kept_with_them() {
         let dir = tempfile::tempdir().unwrap();
         let exec = format!("{}\nexit 1", answering(CODEX_LIMITED));
         let check = check_plan(dir.path(), &codex_script(&exec, &answering(APP_ANSWER)));
@@ -1440,15 +1413,6 @@ mod tests {
                 .iter()
                 .any(|(_, said)| *said == Said::Limit { resets: None })
         );
-        let slots = [("account", "plan")];
-        assert_eq!(
-            heard.observed,
-            Some((
-                flow::agents::fill(&words().check.unlike_title, &slots),
-                flow::agents::fill(&words().check.unlike_text, &slots)
-            ))
-        );
-        assert!(heard.observed.unwrap().0.contains("plan"));
     }
 
     // What the program says of a time is held to the time now: an answer whose reset is in another unit than the one it
@@ -1490,7 +1454,7 @@ mod tests {
         let check = check_plan(dir.path(), &codex_script(&answering(CODEX_ANSWERED), app));
         let heard = check.check(Some(login_account("plan"))).await;
         assert_eq!(heard.found, Found::Well);
-        assert_eq!((heard.usage, heard.observed), (None, None));
+        assert_eq!(heard.usage, None);
         let why = heard.not_read.expect("the read failed");
         assert!(why.contains("no answer"), "{why}");
         assert!(why.contains("unrecognized subcommand"), "{why}");

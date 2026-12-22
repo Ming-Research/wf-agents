@@ -236,7 +236,6 @@ export function lineWords(line: Line): string {
     cell: 'rounds of its cell',
     flow: "agents' rounds of its flow",
     tool: 'calls of its tool',
-    works: 'other works of its flow',
     line: 'rounds of its line',
     days: 'past days of its own',
   };

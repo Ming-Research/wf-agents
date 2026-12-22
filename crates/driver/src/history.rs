@@ -104,8 +104,6 @@ pub enum Scope {
     Cell,
     /// Every round of the flow.
     Flow,
-    /// The other works of the flow.
-    Works,
     /// The rounds of the line.
     Line,
     /// The calls of the tool.
@@ -621,8 +619,6 @@ pub struct Tally {
     spent: u64,
     /// How long its rounds took in all, in milliseconds.
     ms: u64,
-    /// Whether a cost of it is not known.
-    unpriced: bool,
     /// What each of its rounds that came back, keep-warm pings and forks cost, with when it ended and whether some of
     /// its cost is not known, in the order of those times: what it spent in a stretch of time is read from here
     /// ([`Tally::lately`]).
@@ -1155,12 +1151,6 @@ impl Tally {
         (self.spent as f64, self.ms as f64)
     }
 
-    /// Whether a call of the work, a round, a keep-warm ping or a fork, has a cost that is not known: what
-    /// [`Tally::totals`] gives of it is then no more than what is known of it.
-    pub fn unpriced(&self) -> bool {
-        self.unpriced
-    }
-
     /// What the work's rounds that came back, its keep-warm pings and its forks took in all, with how long its rounds
     /// took in all, in milliseconds; or the first record that cannot be counted, and why.
     pub fn took(&self) -> Result<(InAll, u64), &str> {
@@ -1512,7 +1502,6 @@ impl Tally {
             // The engine records a round's spend with its return.
             if let Some(spent) = work.spent.get(&(ended.run, number)) {
                 self.spent += spent.took.usd_micros;
-                self.unpriced |= spent.took.unpriced;
                 keep_spend(&mut self.spends, work.time_of(ended.at), &spent.took);
                 let (rounds, broken) = self.took.rounds.and(&spent.took);
                 self.took.rounds = rounds;
@@ -1738,7 +1727,6 @@ impl Tally {
                 called.insert(called.partition_point(|at| *at <= ping.at), ping.at);
             }
             self.spent += ping.spent.took.usd_micros;
-            self.unpriced |= ping.spent.took.unpriced;
             let (pinged, broken) = self.took.pinged.and(&ping.spent.took);
             self.took.pinged = pinged;
             if let Some(why) = broken {
@@ -1759,7 +1747,6 @@ impl Tally {
         }
         for fork in forked {
             self.spent += fork.took.usd_micros;
-            self.unpriced |= fork.took.unpriced;
             let (forked, broken) = self.took.forked.and(&fork.took);
             self.took.forked = forked;
             if let Some(why) = broken {
@@ -2614,10 +2601,6 @@ pub struct Lines {
     pub cost: Option<Line>,
     /// How long it takes, in milliseconds.
     pub time: Option<Line>,
-    /// What a work of the flow spends in all, in millionths of a dollar, as the flow's other works have.
-    pub work_spent: Option<Line>,
-    /// How long the rounds of a work of the flow take in all, in milliseconds, as the flow's other works' have.
-    pub work_time: Option<Line>,
     /// For the engine's own rounds: how long one test of the project's CI may run before it is stopped, in
     /// milliseconds, as the history of the project's merged checks says it ([`crate::timed::test_time`]).
     pub test_time: Option<f64>,
@@ -2671,8 +2654,6 @@ impl Lines {
             jump_per_char: whole(&Sample::jump_per_char),
             cost: judged(&on_model(&own), &on_model(&every), least, Scope::Cell, Scope::Flow),
             time: whole(&|s| s.ms.map(|ms| ms as f64)),
-            work_spent: None,
-            work_time: None,
             test_time: None,
             act_time: None,
             suites: Suites::default(),
@@ -2803,15 +2784,6 @@ impl InOrder {
             whole_flow: line.scope == Scope::Flow,
         })
     }
-}
-
-/// Whether any call of the work, a round, a keep-warm ping or a fork, has a cost that is not known, read from the whole
-/// of its records: what [`totals`] gives of the work is then no more than what is known of it. The driver reads it from
-/// its [`Tally`] of the work; this reading of the whole is what the tests hold the tally to.
-#[cfg(test)]
-pub(crate) fn has_unpriced(work: &Work) -> bool {
-    work.spent.values().any(|s| s.took.unpriced)
-        || (work.spent_beside_rounds().iter()).any(|call| call.spent.took.unpriced)
 }
 
 /// How many of the work's rounds that began were given what the round before handed in, sent back, as
@@ -3135,12 +3107,6 @@ fn line_of_run<'a>(flow: &'a Compiled, work: &Work, run: RunId) -> Option<&'a st
         .and_then(|c| c.line.as_deref())
 }
 
-/// The line of what works of a flow come to, from what each of the others came to: none where fewer than `least`
-/// tell it.
-pub fn works_line(others: &[f64], least: usize) -> Option<Line> {
-    judged(others, &[], least, Scope::Works, Scope::Works)
-}
-
 #[cfg(test)]
 mod tests {
     use work::Took;
@@ -3176,18 +3142,6 @@ mod tests {
             },
         });
         assert_eq!(totals(&work).0, 1_320_000.0, "a fork counts in what the work spent");
-        assert!(!has_unpriced(&work), "every cost is known");
-        work.spent.insert((decide::RunId(1), 2), work::Spent::not_known());
-        assert!(has_unpriced(&work), "a round whose cost is not known");
-        work.spent.remove(&(decide::RunId(1), 2));
-        work.pinged.push(work::Pinged {
-            at: decide::Seq(7),
-            line: "engineer".to_string(),
-            session: 0,
-            spent: work::Spent::not_known(),
-            failed: None,
-        });
-        assert!(has_unpriced(&work), "a ping whose cost is not known");
     }
 
     #[test]
@@ -4160,11 +4114,6 @@ mod tests {
         );
         assert_eq!(tally.totals(), totals(work), "the totals, {what}");
         assert_eq!(
-            tally.unpriced(),
-            has_unpriced(work),
-            "whether a cost is not known, {what}"
-        );
-        assert_eq!(
             tally.streaks(),
             streaks_read(work, now).as_slice(),
             "the rows of runs that only ask for calls, {what}"
@@ -4342,7 +4291,6 @@ mod tests {
             "rounds that went on in their session are told the context before them: {:?}",
             tally.samples()
         );
-        assert!(tally.unpriced(), "a round whose cost is not known");
         assert!(
             !crate::cache::misses(&grown.work, &tally, LIFE_MS).is_empty(),
             "a round that missed its session's cache"

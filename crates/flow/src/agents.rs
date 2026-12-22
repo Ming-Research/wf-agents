@@ -1176,11 +1176,6 @@ pub struct CheckWords {
     pub offline: String,
     /// What the check asks the agents' service, which it answers: the whole request.
     pub request: String,
-    /// The title of the observation the engine adds where the service refused the check's short request at the
-    /// account's usage limit and the usage the program read names no window it refuses: `{account}` the account.
-    pub unlike_title: String,
-    /// The text of that observation: `{account}` the account.
-    pub unlike_text: String,
 }
 
 /// What a keep-warm ping sends, and why one failed.
@@ -1208,7 +1203,6 @@ pub struct ForkWords {
 pub struct ScopeWords {
     pub cell: String,
     pub flow: String,
-    pub works: String,
     pub line: String,
 }
 
@@ -1229,17 +1223,13 @@ pub struct GuardWords {
     pub no_tools: String,
 }
 
-/// Why the engine paused a work whose spend or time is past the line of the flow's other works.
+/// Why the engine paused a work for its spending.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct WorkWords {
-    pub spent: String,
-    pub time: String,
     /// What it has spent is over the budget the settings give.
     pub budget: String,
     /// What some of what it has spent cost is not known.
     pub unpriced: String,
-    pub started: String,
-    pub let_on: String,
     /// That the round failed too, where the work is paused for its budget as well: `{why}` its cause.
     pub failed: String,
 }
@@ -4884,8 +4874,6 @@ fn cost_file(from: &Reading, path: &Path, unknown: &mut Vec<String>) -> Result<C
             ("program.unregistered", &program.unregistered),
             ("program.stopped", &program.stopped),
             ("check.request", &check.request),
-            ("check.unlike_title", &check.unlike_title),
-            ("check.unlike_text", &check.unlike_text),
             ("work.failed", &work.failed),
         ],
     )?;

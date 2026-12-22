@@ -752,7 +752,7 @@ is given are in the data's table above; the page's are in part 2.
   it, and a line reads its places with no sort (`history::InOrder`). A read after one more round reads that round's
   values alone; only where a tally starts over, as where a work is read again from the store, or a work leaves the flow,
   is the flow's history read anew from every tally. Each read still asks every work on the flow how far its tally
-  stands, and what the flow's other works spent in all is sorted at each round handed out.
+  stands.
 - The waits every work shares: what they read of each work's rounds (the latest round that came back under each
   account, each round that did not, and when each began) is caught up with the entries the work adds after each step,
   not read again from every round (`outage::Rounds`); what came back of a round that failed is shared with the work,

@@ -2024,107 +2024,26 @@ impl Inner {
         }
     }
 
-    /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, what
-    /// some of its spend cost is not known, or its spend or time since it last waited for the owner is past what the
-    /// flow's other works explain; each that holds. A work whose flow never ends waits for none of them (decision
+    /// Why the work is to wait for the owner as the round ends, where it does: the round took it over its budget, or
+    /// what some of its spend cost is not known; each that holds. A work whose flow never ends waits for neither (decision
     /// a-work-that-never-ends-is-held-to-no-budget): each counts over a life that has no end, and the work's project's
     /// root card shows what it spent over the last 24 hours instead.
     fn to_wait(&self, round: &Round, spent: &Spent) -> Option<String> {
         if round.flow.flow.never_ends() {
             return None;
         }
-        let (spent_past, time_past) = self.past_history(round, spent);
-        let reasons: Vec<String> = [
-            self.over_budget(round, spent),
-            self.unpriced(round, spent),
-            spent_past,
-            time_past,
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let reasons: Vec<String> = [self.over_budget(round, spent), self.unpriced(round, spent)]
+            .into_iter()
+            .flatten()
+            .collect();
         // Two reasons are joined in the words beside the flows.
         (!reasons.is_empty()).then(|| reasons.join(&round.flow.waits.paused.between))
-    }
-
-    /// Why the work is to wait for the owner, where what it has spent, or the time its rounds have taken, since it
-    /// started or was last let on after the engine paused it, this round with them, is past the line the flow's other
-    /// works give (principle `judged-by-own-history`): what it spent, then the time, each where it is.
-    fn past_history(&self, round: &Round, spent: &Spent) -> (Option<String>, Option<String>) {
-        let work = &round.kept;
-        let since = stretch(work);
-        let ended = |at: decide::Seq| at > since;
-        let mut usd = spent.took.usd_micros;
-        let mut ms = 0u64;
-        let mut counted: Vec<RunId> = Vec::new();
-        for r in &work.records.rounds {
-            counted.push(r.run);
-            let k = counted.iter().filter(|x| **x == r.run).count();
-            let end = (work.records.returned.iter()).filter(|e| e.run == r.run).nth(k - 1);
-            let Some(end) = end.filter(|end| ended(end.at)) else {
-                continue;
-            };
-            // default: a round with no spend record yet has taken nothing known, and an unread cost is marked unpriced
-            // on the Spent itself.
-            usd += work.spent.get(&(r.run, k)).map_or(0, |s| s.took.usd_micros);
-            if let (Some(from), Some(to)) = (work.time_of(r.at), work.time_of(end.at)) {
-                ms += to.0.saturating_sub(from.0);
-            }
-        }
-        usd += (work.spent_beside_rounds().iter())
-            .filter(|call| ended(call.at))
-            .map(|call| call.spent.took.usd_micros)
-            .sum::<u64>();
-        // The round under way, from its beginning to now; where the clock cannot be read the time is not known, and a
-        // work that a line of time judges waits for the owner for it.
-        let began = work::sessions::began_at(work, round.run, round.number).and_then(|at| work.time_of(at));
-        let mut unread = None;
-        if let Some(began) = began {
-            match self.clock.now() {
-                Ok(now) => ms += now.0.saturating_sub(began.0),
-                Err(why) => unread = Some(why),
-            }
-        }
-        // default: the words are the project's; a work whose project the settings no longer have says nothing of its
-        // history.
-        let Ok(of) = self.of(&round.item) else {
-            return (None, None);
-        };
-        let words = &of.beside.cost.work;
-        let since_words = match since {
-            decide::Seq(0) => &words.started,
-            _ => &words.let_on,
-        };
-        let told = |said: &str, value: f64, line: &driver::history::Line, unit: Unit| {
-            flow::agents::fill(
-                said,
-                &[
-                    ("value", &unit.say(value)),
-                    ("line", &unit.say(line.value)),
-                    ("works", &line.samples.to_string()),
-                    ("since", since_words),
-                ],
-            )
-        };
-        let lines = &round.lines;
-        let spent_past = (lines.work_spent.as_ref())
-            .filter(|line| usd as f64 > line.value)
-            .map(|line| told(&words.spent, usd as f64, line, Unit::Dollars));
-        let time_past = match (lines.work_time.as_ref(), unread) {
-            (Some(_), Some(why)) => Some(format!(
-                "the time the work has gone on cannot be told, as the clock cannot be read: {why}"
-            )),
-            (line, _) => line
-                .filter(|line| ms as f64 > line.value)
-                .map(|line| told(&words.time, ms as f64, line, Unit::Minutes)),
-        };
-        (spent_past, time_past)
     }
 
     /// Why the work is to wait for the owner, where what some of what it spent since it started, or was last let on
     /// after the engine paused it, cost is not known: of the round, or of a keep-warm ping or fork that ended since,
     /// calls the program reported no cost of, of a model no earlier report of the work prices. What the work has spent
-    /// then cannot be held to its budget or its history, so it goes on only where the owner lets it; in the project's
+    /// then cannot be held to its budget, so it goes on only where the owner lets it; in the project's
     /// words, or, where the project has none, in why it has none.
     fn unpriced(&self, round: &Round, spent: &Spent) -> Option<String> {
         let work = &round.kept;
@@ -3573,7 +3492,7 @@ async fn removed(project: &Project, place: &git::Place, work: WorkNumber) {
     }
 }
 
-/// Where the work's spend and time are counted from, as its history judges them: the place where it was last let on
+/// Where a cost of the work's that is not known is looked for from: the place where it was last let on
 /// after the engine paused it, or its start.
 fn stretch(work: &Work) -> decide::Seq {
     let pauses = &work.records.pauses;
@@ -3590,25 +3509,6 @@ fn stretch(work: &Work) -> decide::Seq {
         .max()
         // default: a work never let on after an engine pause counts from its start, as the doc says.
         .unwrap_or(decide::Seq(0))
-}
-
-/// The unit a work's spend or time is said in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Unit {
-    /// Dollars, of millionths of a dollar.
-    Dollars,
-    /// Minutes, of milliseconds.
-    Minutes,
-}
-
-impl Unit {
-    /// A value as the words say it in the unit.
-    fn say(self, value: f64) -> String {
-        match self {
-            Unit::Dollars => format!("{:.2}", value / 1_000_000.0),
-            Unit::Minutes => format!("{:.0}", value / 60_000.0),
-        }
-    }
 }
 
 /// The rounds of the run before the one of this number that ran to an end of their own, newest first: those that
@@ -4628,12 +4528,6 @@ mod tests {
         assert!(!let_run(&ended, run, 3, guard));
         let flagged = failed(&[Some(Failure::Flagged)], let_on());
         assert!(!let_run(&flagged, run, 2, guard), "stopped for another cause");
-    }
-
-    #[test]
-    fn a_line_is_said_in_its_unit() {
-        assert_eq!(Unit::Dollars.say(2_500_000.0), "2.50");
-        assert_eq!(Unit::Minutes.say(180_000.0), "3");
     }
 
     #[test]
@@ -8676,22 +8570,13 @@ mod tests {
         );
     }
 
-    // A work whose flow never ends waits for nothing of its spend or its time as its round ends: not over its budget,
-    // not for a cost not known, and not for a spend or a time past the lines of its flow's other works, each of which
-    // makes a work of the engineer's flow wait. Seven checks on a carrier with no program run: a few milliseconds.
+    // A work whose flow never ends waits for nothing of its spend as its round ends: not over its budget and not for a
+    // cost not known, each of which makes a work of the engineer's flow wait. Five checks on a carrier with no program
+    // run: a few milliseconds.
     #[test]
-    fn a_work_whose_flow_never_ends_waits_for_nothing_of_its_spend_or_its_time() {
-        let line = |value: f64| driver::history::Line {
-            value,
-            samples: 3,
-            scope: driver::history::Scope::Works,
-        };
-        let lines = driver::history::Lines {
-            work_spent: Some(line(500_000.0)),
-            ..Default::default()
-        };
+    fn a_work_whose_flow_never_ends_waits_for_nothing_of_its_spend() {
         let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_of(dir.path(), Work::default(), lines);
+        let (agents, round) = given_round_of(dir.path(), Work::default(), Default::default());
         let costly = Spent {
             took: Took {
                 usd_micros: 9_000_000,
@@ -8699,10 +8584,7 @@ mod tests {
             },
             ..Spent::NOTHING
         };
-        assert!(
-            agents.inner.to_wait(&round, &costly).is_some(),
-            "over its budget and its flow's line"
-        );
+        assert!(agents.inner.to_wait(&round, &costly).is_some(), "over its budget");
         assert!(
             agents.inner.to_wait(&round, &Spent::not_known()).is_some(),
             "a cost not known"
@@ -8718,90 +8600,6 @@ mod tests {
         };
         assert_eq!(agents.inner.to_wait(&round, &costly), None);
         assert_eq!(agents.inner.to_wait(&round, &Spent::not_known()), None);
-        // A round of it under way past the line of time its flow's other works give, of a millisecond.
-        let mut kept = Work::default();
-        kept.records.push_started(decide::Started {
-            run: round.run,
-            cell: decide::CellId::from("keep"),
-            at: Seq(1),
-            because: Vec::new(),
-            basis: Default::default(),
-        });
-        kept.records.push_rounds(decide::Round {
-            run: round.run,
-            at: Seq(2),
-        });
-        kept.moments.push(work::Moment {
-            from: Seq(1),
-            at: work::Time(1),
-            launch: None,
-            applied: None,
-        });
-        let long = Round {
-            kept: Arc::new(kept),
-            lines: driver::history::Lines {
-                work_time: Some(line(1.0)),
-                ..Default::default()
-            },
-            ..round
-        };
-        assert_eq!(agents.inner.to_wait(&long, &Spent::NOTHING), None);
-        let engineer = Round {
-            flow: given_round_of(dir.path(), Work::default(), Default::default()).1.flow,
-            ..long
-        };
-        assert!(
-            agents.inner.to_wait(&engineer, &Spent::NOTHING).is_some(),
-            "a round of the engineer's flow past the line of time waits"
-        );
-    }
-
-    // What the work spent on forks since the engine last paused it and the owner let it on counts against the line of
-    // what the flow's other works spent, as a keep-warm ping's spend does, and what it spent on forks before that does
-    // not. One round of $1 against a line of $2.50: alone it is under it; with $3 of forks after the letting-on it is
-    // over, and with them before it is not. Three checks on a carrier with no program run: a few milliseconds.
-    #[test]
-    fn what_the_work_spent_on_forks_since_it_was_let_on_counts_against_the_line_of_its_flows_works() {
-        let line = driver::history::Line {
-            value: 2_500_000.0,
-            samples: 3,
-            scope: driver::history::Scope::Works,
-        };
-        let lines = driver::history::Lines {
-            work_spent: Some(line),
-            ..Default::default()
-        };
-        let past = |forks: &[u64]| {
-            let dir = tempfile::tempdir().unwrap();
-            let mut kept = Work::default();
-            kept.records
-                .extend_pauses([pause(4, true, Pauser::Engine), pause(5, false, Pauser::Person)]);
-            for at in forks {
-                kept.forked.push(work::Forked {
-                    at: Seq(*at),
-                    run: RunId(7),
-                    round: 1,
-                    took: Took {
-                        usd_micros: 3_000_000,
-                        ..Took::NOTHING
-                    },
-                });
-            }
-            let (agents, round) = given_round_of(dir.path(), kept, lines.clone());
-            let spent = Spent {
-                took: Took {
-                    usd_micros: 1_000_000,
-                    ..Took::NOTHING
-                },
-                ..Spent::NOTHING
-            };
-            agents.inner.past_history(&round, &spent)
-        };
-        assert_eq!(past(&[]), (None, None));
-        assert_eq!(past(&[3]), (None, None), "a fork before the letting-on is not since it");
-        let over = past(&[8]);
-        assert!(over.0.as_deref().is_some_and(|said| said.contains("4.00")), "{over:?}");
-        assert_eq!(over.1, None);
     }
 
     /// A line of a stream: the program's first, which says it took its message in.
@@ -9192,48 +8990,6 @@ mod tests {
             .failed_and_over(&round, "the network failed", "it spent too much");
         let between = &round.flow.waits.paused.between;
         assert_eq!(failed, format!("the network failed.{between}it spent too much ({not})"));
-    }
-
-    // The time a round under way has taken, where the clock cannot be read, is not known, so that a work judged by a
-    // line of time waits for the owner for it, and one with no line of time does not. Fails where the unreadable clock
-    // adds no time to the round, which leaves it under every line. Well under a second alone; no other test reads the
-    // clock of the history.
-    #[tokio::test]
-    async fn the_time_a_round_has_taken_where_the_clock_cannot_be_read_is_said_not_left_out() {
-        struct Broken;
-        impl Clock for Broken {
-            fn now(&self) -> Result<work::Time, String> {
-                Err("the clock is set before 1970".to_string())
-            }
-        }
-        let line = driver::history::Line {
-            value: 60_000.0,
-            samples: 3,
-            scope: driver::history::Scope::Works,
-        };
-        let judged = driver::history::Lines {
-            work_time: Some(line),
-            ..Default::default()
-        };
-        let timed = || {
-            let mut work = left_work();
-            work.moments.push(work::Moment {
-                from: Seq(0),
-                at: work::Time(1_000),
-                launch: None,
-                applied: None,
-            });
-            work
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_where(dir.path(), timed(), judged, Ok(()), Arc::new(Broken));
-        let past = agents.inner.past_history(&round, &Spent::NOTHING);
-        let said = past.1.as_deref().expect("the time is not known");
-        assert!(said.contains("the clock is set before 1970"), "{said}");
-        // No line of time judges the work: no time to tell.
-        let dir = tempfile::tempdir().unwrap();
-        let (agents, round) = given_round_where(dir.path(), timed(), Default::default(), Ok(()), Arc::new(Broken));
-        assert_eq!(agents.inner.past_history(&round, &Spent::NOTHING), (None, None));
     }
 
     // A stream kept before the start of each call was kept with it says what the calls cost and not their prompts: no

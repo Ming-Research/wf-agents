@@ -29,6 +29,10 @@ The driver works out what each round of a work adds to the history of the lines,
 - replaced: Working out every round of a work again after each step of it was on main; the owner changed it, because a work that never ends would read its whole history at every step, which grew faster than the square of its rounds (data: `research/round-history-kept-measured.md`).
 - replaced: Reading a work's sessions, the rounds its lines try again and its rounds' misses by going through every round at each step was on main; the owner changed it, because no path the engine takes at every step may read a work's whole history.
 
+### decision only-its-budget-or-an-unknown-cost-pauses-a-work-for-its-spending
+A work is paused for its spending only where it is over its budget or a cost of it is not known; what the flow's other works spent or took pauses none.
+- replaced: Pausing a work whose spend or time went past the line of its flow's other works was on main; the owner changed it, because it paused 13 works, most about 1% past, and each was let go on, while the budget stands (data: `research/work-line-and-unlike-usage-measured.md`).
+
 ### decision a-work-that-never-ends-is-held-to-no-budget
 A work whose flow never ends waits for none of its spend or time; its root card shows its last 24 hours' spend in place of its age, in the warning colour past its own days' line, from day 20 on.
 - replaced: Holding every work to the installation's budget, and to its spend and time since a let-on past the flow's other works' lines, was on main; the owner changed it, because an item over its budget stops alone, while the architect stopped stops the whole project.

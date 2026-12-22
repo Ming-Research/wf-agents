@@ -4859,41 +4859,6 @@ impl Driver {
         self.usage.not_read(&self.accounts, account, why)
     }
 
-    /// Adds the observation of the engine's own project that says the windows read of this account's usage did not show
-    /// the usage limit its check met, with this title and text and of no work, unless the latest observation kept for the
-    /// account is not handled yet: the engine says it once while whoever plans the work has not taken it in. Gives
-    /// whether it added one. Where the store fails, the driver stops.
-    pub fn note_unlike_usage(
-        &mut self,
-        now: Time,
-        engine_project: &str,
-        account: &str,
-        title: String,
-        text: String,
-    ) -> Result<bool, Fault> {
-        let new = NewObservation {
-            text,
-            title: Some(title),
-            tags: Vec::new(),
-            project: engine_project.to_string(),
-            reported_by: engine_project.to_string(),
-            engine_work: None,
-        };
-        match self.store.add_unlike_usage_observation(&new, now, account) {
-            Ok(added) => {
-                if let Some(number) = added {
-                    self.engine_observed(&new, number);
-                }
-                Ok(added.is_some())
-            }
-            Err(fault) => {
-                let fault = Fault::Store(fault);
-                self.stop(fault.clone(), true);
-                Err(fault)
-            }
-        }
-    }
-
     /// Takes what a look the owner's opening of the accounts asked for found, as [`Driver::looked`] does, the look
     /// having begun at `began`; a look that found the account well is a check that did, so it ends the usage limit the
     /// account met before it began, for every work, and the rounds that limit held begin at once. Gives whether what is
@@ -5187,17 +5152,6 @@ impl Driver {
             return history::Lines::default();
         };
         let mut lines = self.in_order(&held.head.flow).lines(&cell.id, &model, policy.samples);
-        // What the flow's other works have come to in all, which a work is judged by as each of its rounds ends.
-        let others: Vec<(f64, f64)> = (self.works.iter())
-            .filter(|(number, other)| **number != work && other.head.flow == held.head.flow)
-            .filter(|(_, other)| !other.tally.unpriced())
-            .map(|(_, other)| other.tally.totals())
-            .filter(|(spent, _)| *spent > 0.0)
-            .collect();
-        let spent: Vec<f64> = others.iter().map(|(spent, _)| *spent).collect();
-        let time: Vec<f64> = others.iter().map(|(_, ms)| *ms).collect();
-        lines.work_spent = history::works_line(&spent, policy.samples);
-        lines.work_time = history::works_line(&time, policy.samples);
         // The engine's own rounds run the project's tests, which a test past its own history's line is stopped in.
         if cell.kind == flow::Kind::Engine {
             lines.act_time = self.act_time(work, &cell.id);
@@ -10416,8 +10370,6 @@ mod tests {
             let lines = driver.lines(work, cell);
             read += history::IN_ORDER_READ.with(|read| read.replace(0));
             let whole = history::Lines {
-                work_spent: lines.work_spent,
-                work_time: lines.work_time,
                 test_time: lines.test_time,
                 act_time: lines.act_time,
                 suites: lines.suites.clone(),

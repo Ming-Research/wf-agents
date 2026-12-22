@@ -1419,10 +1419,6 @@ impl Service {
                     });
                     self.driver.tick(now, check, host_reached).map_err(Fault::Driver)?
                 };
-                if let (Some(account), Some(heard)) = (&under, &heard) {
-                    let said = self.say_heard(now, account, heard)?;
-                    self.observed |= said;
-                }
                 // An account the engine took is the pages' to be told.
                 accounts |= self.driver.accounts().in_use() != in_use.as_deref();
                 // What a check to move to an account found is the engine's own state, which no work's record holds.
@@ -1557,8 +1553,6 @@ impl Service {
                     .map_err(Fault::Driver)?;
                 accounts |= changed;
                 accounts |= self.driver.usage_not_read(&account, heard.not_read.clone());
-                let said = self.say_heard(now, &account, &heard)?;
-                self.observed |= said;
                 self.hand(now, todos)?;
                 if engine {
                     let todos = self.driver.tick(now, None, None).map_err(Fault::Driver)?;
@@ -3453,17 +3447,6 @@ impl Service {
             nightly: true,
             main,
         });
-    }
-
-    /// Adds the observation of the engine's own project that a check under this account says of what it heard, where it
-    /// says one; gives whether it added one.
-    fn say_heard(&mut self, now: Time, account: &str, heard: &Heard) -> Result<bool, Fault> {
-        let Some((title, text)) = heard.observed.clone() else {
-            return Ok(false);
-        };
-        (self.driver)
-            .note_unlike_usage(now, &self.carriers.engine_project, account, title, text)
-            .map_err(Fault::Driver)
     }
 
     /// Tells whoever listens that the accounts or their usage changed, and nothing else.
