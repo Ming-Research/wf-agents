@@ -240,8 +240,8 @@ pub(crate) struct Stands {
     pub anew: bool,
     /// Whether it ended merged.
     pub landed: bool,
-    /// Whether it can be listed with other works: its flow has a block of the lot. One that cannot takes the turn
-    /// alone.
+    /// Whether it can be listed with other works: its flow has a block of the lot, and no merge request of it may be on
+    /// main. One that cannot takes the turn alone, or stays with the list it has.
     pub listable: bool,
     /// Whether its check, past on its latest list, waits for main, as where its lot's verdict held it
     /// ([`Checking::waits`]).

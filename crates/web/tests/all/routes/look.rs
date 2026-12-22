@@ -1129,6 +1129,7 @@ fn the_view_of_an_item_says_a_wait_still_to_come_as_a_time_to_come() {
         failure: decide::run::Failure::Passing,
         resets: None,
         hindrance: None,
+        outside: Vec::new(),
         spent: engine::Spent::NOTHING,
         stopped_after_ms: None,
     };

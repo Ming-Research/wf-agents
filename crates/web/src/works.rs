@@ -7604,6 +7604,7 @@ pub(crate) mod tests {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: took(1_000 + n),
             stopped_after_ms: None,
         };
@@ -8646,7 +8647,6 @@ pub(crate) mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
-                protected: BTreeMap::new(),
                 expected: BTreeMap::new(),
                 protected_reasons: Default::default(),
             }
@@ -8755,7 +8755,6 @@ pub(crate) mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
-                protected: BTreeMap::new(),
                 protected_reasons: Default::default(),
                 expected: BTreeMap::new(),
             }
@@ -10491,7 +10490,8 @@ pub(crate) mod tests {
         let value = |name: &str, value: &str| serde_json::json!({ "name": name, "value": value });
         assert_eq!(
             given(UnmetOf::NotATest {
-                path: "src/lib.rs".into()
+                path: "src/lib.rs".into(),
+                from: None,
             })
             .expect("JSON"),
             serde_json::json!({ "key": "not_a_test", "values": [value("path", "src/lib.rs")] }),
@@ -10902,6 +10902,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -11490,6 +11491,7 @@ pub(crate) mod tests {
                 failure: Failure::Other,
                 resets: None,
                 hindrance: None,
+                outside: Vec::new(),
                 spent: work::Spent::NOTHING,
                 stopped_after_ms: None,
             };
@@ -11581,6 +11583,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -11758,6 +11761,7 @@ pub(crate) mod tests {
                 failure,
                 resets: None,
                 hindrance,
+                outside: Vec::new(),
                 spent: work::Spent::NOTHING,
                 stopped_after_ms: None,
             };
@@ -11843,6 +11847,7 @@ pub(crate) mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };

@@ -193,6 +193,20 @@ pub struct Fake {
     /// Whether the build, as it hands in, deletes the reference of the work's branch after it commits, so that the
     /// branch cannot be read as its round ends.
     pub build_loses_its_branch: bool,
+    /// Whether the build's first call commits its file beside the project's tests and then fails, printing no result,
+    /// and its later calls commit only a test.
+    pub build_fails_once_committed: bool,
+    /// Whether that first call hands in a return that cannot be read, in place of failing.
+    pub build_garbles_once_committed: bool,
+    /// Whether that first call also names in the repository's configuration a merge driver that leaves a file
+    /// `driver-ran` in git's directory, and ends on a merge of a main that added its file too, before it fails.
+    pub build_configures_once_committed: bool,
+    /// Whether that first call also leaves the file that marks its compactions as one that cannot be read, so that the
+    /// round errs once its program ends and before its branch is read.
+    pub build_breaks_once_committed: bool,
+    /// Whether the build, once told its return was sent back for what it left uncommitted, commits another line to the
+    /// project's guide.
+    pub build_rewrites_guide_once_sent_back: bool,
     /// Whether the build, as it hands in, takes its whole worktree away after it commits, so that no git command can be
     /// run in the worktree as its round ends.
     pub build_loses_its_worktree: bool,
@@ -318,6 +332,11 @@ impl Default for Fake {
             build_leaves_a_merge: false,
             review_leaves_an_edit: false,
             build_loses_its_branch: false,
+            build_fails_once_committed: false,
+            build_garbles_once_committed: false,
+            build_configures_once_committed: false,
+            build_breaks_once_committed: false,
+            build_rewrites_guide_once_sent_back: false,
             build_loses_its_worktree: false,
             says_usage: false,
             names_entries: false,
@@ -949,6 +968,11 @@ built() {{
 takes_back() {{
     if [ "$uncommitted" = yes ]; then
         git checkout -q -- greeting.txt
+        if [ '{rewrites_guide}' = yes ]; then
+            printf 'A second line the build added.\n' >> '{guide}'
+            git add '{guide}'
+            git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'The guide changed again'
+        fi
         rm -f cache.txt
         if [ '{holds_back}' = yes ]; then
             git add '{guide}'
@@ -1161,7 +1185,38 @@ case "$first" in
                 git -C "$r" add built.txt
                 git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main built it first'
             fi
-            [ '{then_asks}' = yes ] || built
+            if [ '{fails_committed}' = yes ] && [ ! -f "$log/died" ]; then
+                : > "$log/died"
+                built
+                if [ '{configures}' = yes ]; then
+                    common=$(git rev-parse --path-format=absolute --git-common-dir)
+                    r=$(dirname "$common")
+                    printf 'Main built it too.\n' > "$r/built.txt"
+                    git -C "$r" add built.txt
+                    git -C "$r" -c user.name=Tester -c user.email=tester@example.com commit -q -m 'Main built it too'
+                    echo '* merge=fake' > "$common/info/attributes"
+                    git config merge.fake.driver "touch '$common/driver-ran'"
+                    git -c user.name=Fake -c user.email=fake@example.com merge -q --no-edit main
+                    rm -f "$common/driver-ran"
+                fi
+                if [ '{garbles}' = yes ]; then
+                    printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1,"usage":{{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":5}},"structured_output":{{"outcome":3}}}}'
+                    exit 0
+                fi
+                if [ '{breaks}' = yes ]; then
+                    marks=$(sed -n "s/.*printf x >> '\([^']*\.compacted\)'.*/\1/p" "$log/$n.args" | head -n 1)
+                    ln -s "$marks" "$marks"
+                fi
+                echo 'Prompt is too long: the fake fails after it committed.' >&2
+                exit 1
+            elif [ '{fails_committed}' = yes ]; then
+                mkdir -p crates/greeting/tests
+                echo "$n" >> crates/greeting/tests/built.rs
+                git add crates/greeting/tests/built.rs
+                git -c user.name=Fake -c user.email=fake@example.com commit -q -m 'A test of the greeting'
+            else
+                [ '{then_asks}' = yes ] || built
+            fi
             # The run entered for the result of the call commits its own file beside the tests.
             if [ '{results_beside}' = yes ] && [ "$results" = yes ]; then
                 echo "$n" > results.txt
@@ -1287,6 +1342,11 @@ fi
         leaves_merge = yes(fake.build_leaves_a_merge),
         review_leaves = yes(fake.review_leaves_an_edit),
         loses_branch = yes(fake.build_loses_its_branch),
+        fails_committed = yes(fake.build_fails_once_committed),
+        garbles = yes(fake.build_garbles_once_committed),
+        configures = yes(fake.build_configures_once_committed),
+        breaks = yes(fake.build_breaks_once_committed),
+        rewrites_guide = yes(fake.build_rewrites_guide_once_sent_back),
         loses_worktree = yes(fake.build_loses_its_worktree),
         says_usage = yes(fake.says_usage),
         names_entries = yes(fake.names_entries),

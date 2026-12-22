@@ -323,7 +323,6 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
     let (mut protected, mut expected) = (BTreeMap::new(), BTreeMap::new());
     if let Some(mut outcome) = r.outcome {
         let said = std::mem::take(&mut outcome.protected_changes);
-        came.protected = said.clone();
         protected = said;
         expected = std::mem::take(&mut outcome.expected_changes);
         let (dealt_with, none) = cell.dealt_with(&outcome.dealt_with);
@@ -364,7 +363,6 @@ pub fn came(structured: &Value, flow: &Compiled, cell: &CellSpec, words: &Agents
         came.asks = asks(tools, cell, &mut found, words)?;
         // A return of both kinds is sent back; what its work's kind says stands.
         if !both {
-            came.protected = said.clone();
             protected = said;
             expected = said_expected;
         }

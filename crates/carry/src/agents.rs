@@ -636,10 +636,27 @@ impl Rounds for Agents {
         (self.inner.said.lock().expect("the tellings' lock")).insert(key, Arc::default());
         let inner = self.inner.clone();
         tokio::spawn(within_the_settings_in_force_now(inner.settings.clone(), async move {
-            let carried = inner.carry(&round, &teller, &mut stop).await;
+            let mut counted = None;
+            let carried = inner.carry(&round, &teller, &mut stop, &mut counted).await;
             // What the owner said that the round's hook gave it is said before the round's end, so that the round
             // consumes it and its session is not given it again.
             inner.heard(&round, &teller).await;
+            // A round that failed has no return to send back: what its run changed outside the tests is kept with the
+            // failure instead.
+            let looked = match (&carried, &counted) {
+                // default: only what the failed round left is looked for; why it failed is told by the reply below.
+                (Ok(Carried::Failed(..)) | Err(_), Some(counted)) => inner.left_outside(&round, counted).await,
+                // default: a round that returned, was stopped, or was of another line keeps nothing with a failure.
+                _ => Ok(Vec::new()),
+            };
+            // A look that cannot be made keeps no file, and the round's failure says so, as no file found would not.
+            let (outside, unlooked) = match looked {
+                Ok(outside) => (outside, String::new()),
+                Err(why) => {
+                    let said = "The files this run changed outside the project's tests could not be looked for";
+                    (Vec::new(), format!("\n{said}: {why}"))
+                }
+            };
             match carried {
                 Ok(Carried::Came(came, spent)) => {
                     let Some(reply) = inner.held.take(key) else {
@@ -658,6 +675,8 @@ impl Rounds for Agents {
                 Ok(Carried::Failed(why, failure, said, spent)) => match inner.held.fail(key) {
                     // Where the round took the work over its budget, the work is paused for that whatever the kind.
                     Some(Failing::Fail(reply)) => {
+                        let reply = reply.outside_tests(outside);
+                        let why = why + &unlooked;
                         // Told by what the program reported where the round was carried, as its kind is.
                         let resets = (failure == Failure::UsageLimit)
                             .then_some(said.resets)
@@ -678,7 +697,9 @@ impl Rounds for Agents {
                 },
                 // What a round took whose carrying failed, which may have been after its program ran, is not known.
                 Err(why) => match inner.held.fail(key) {
-                    Some(Failing::Fail(reply)) => reply.failed(why, Spent::not_known()),
+                    Some(Failing::Fail(reply)) => {
+                        reply.outside_tests(outside).failed(why + &unlooked, Spent::not_known())
+                    }
                     Some(Failing::End(reply)) => reply.ended(Came::hands_in(Vec::new()), Spent::not_known()),
                     None => {}
                 },
@@ -970,7 +991,13 @@ impl Inner {
 
     /// Runs the round's program, and gives what came back and what it took; or that the round failed, why, of what
     /// kind and what it took; or, where it could not be run for a cause before its program, only why.
-    async fn carry(&self, round: &Round, teller: &Teller, stop: &mut Stop) -> Result<Carried, String> {
+    async fn carry(
+        &self,
+        round: &Round,
+        teller: &Teller,
+        stop: &mut Stop,
+        counted: &mut Option<tests_only::Counted>,
+    ) -> Result<Carried, String> {
         let (flow, work) = (&*round.flow, &*round.kept);
         let place = git::place(&self.data, &git::tag(&self.installation), round.work);
         let base = self.kept(round);
@@ -1126,6 +1153,9 @@ impl Inner {
             }
             false => None,
         };
+        if round.cell.tests_only {
+            *counted = Some(tests_only::Counted::of(work, (round.run, round.number), round_start));
+        }
         if let Some(parent) = base.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -1506,16 +1536,11 @@ impl Inner {
                 let ended = looking.head().map(str::to_string);
                 came.read = committed;
                 // What the returns of the run sent back before this one, which it completes, said and was not told was
-                // wrong, which the look at the protected paths holds what it says to as well as what it says itself
-                // (`decide::run::carried`). A return that asks for calls completes nothing and takes only the reasons
-                // those returns gave for protected files, which count beside its own: what else stood before it is kept
-                // by the deciding code, without what the faults name (`decide::run::together`).
+                // wrong (`decide::run::carried`). A return that asks for calls completes nothing: what stood before it
+                // is kept by the deciding code, without what the faults name (`decide::run::together`).
                 let mut carried = engine::carried(flow, work, round.run);
                 if !came.asks.is_empty() {
-                    carried = decide::run::Together {
-                        protected: carried.protected,
-                        ..Default::default()
-                    };
+                    carried = decide::run::Together::default();
                 }
                 // While another cell that may change the work waits for results, nothing of the branch is taken, but a
                 // return that deals with what an act of the engine's after the cell wrote, itself or in the returns it
@@ -1533,21 +1558,15 @@ impl Inner {
                 {
                     return Ok(branch_unreadable(&why, read.spent));
                 }
-                let mut said_why = reading.protected.clone();
-                for (path, why) in &carried.protected {
-                    said_why.entry(path.clone()).or_insert_with(|| why.clone());
-                }
-                let counted = match round.cell.tests_only {
-                    true => tests_only::Counted::of(work, (round.run, round.number), round_start),
-                    false => tests_only::Counted::default(),
-                };
+                // default: a round of a line that may change more than its tests is counted from nothing.
+                let counted = counted.clone().unwrap_or_default();
                 let ends = (&counted, ended.as_deref());
                 if let Err(why) = looks_at_the_end(
                     of,
                     &place,
                     (flow, &round.cell, round.kept.as_ref()),
                     &mut came,
-                    (&said_why, &reading.expected),
+                    (&reading.protected, &reading.expected),
                     ends,
                 )
                 .await
@@ -1571,6 +1590,26 @@ impl Inner {
                 read.spent,
             )),
         }
+    }
+
+    /// What a failed round of a line that changes only the project's tests left changed outside them, as
+    /// [`tests_only::outside_in_run`] finds it from the branch as it now stands; or why the look cannot be made, which
+    /// the failure of the round says, the round having failed already.
+    async fn left_outside(&self, round: &Round, counted: &tests_only::Counted) -> Result<Vec<String>, String> {
+        let look = async {
+            let of = self.of(&round.item)?.frozen();
+            let place = git::place(&self.data, &git::tag(&self.installation), round.work);
+            let (project, main) = (of.project(), of.main());
+            // The round's agent may have rewritten the configuration before it failed, as every read of the branch
+            // allows for.
+            git::configuration(&project, &place).await?;
+            let now = head::now(&place, &main).await?;
+            let declared = of.declared();
+            let tests = tests_only::paths(&declared.declaration);
+            tests_only::outside_in_run(&project, &place, &main, counted, now.as_deref(), tests).await
+        };
+        let found: Result<Vec<tests_only::Outside>, String> = look.await;
+        Ok(found?.into_iter().map(|file| file.path).collect())
     }
 
     /// The program's command line for a start of it, `start`, as the program in use makes it, in the worktree `dir`,
@@ -3376,6 +3415,22 @@ pub(crate) async fn looks_at_the_end(
     let expecting = !cell.reads_only && !expected_paths.is_empty();
     let forming = !cell.reads_only && !cell.tests_only;
     let unreadable = |why: String| format!("the change under the protected paths could not be looked at: {why}");
+    // What the worktree holds uncommitted is read once; a reason is for the content it was given with, committed or not.
+    let left = match cell.reads_only {
+        true => Vec::new(),
+        false => uncommitted_in(place).await?,
+    };
+    let snapshot = match left.as_slice() {
+        [Unmet::Uncommitted { .. }] if protecting || expecting => {
+            let mut listed = paths.clone();
+            listed.extend_from_slice(expected_paths);
+            git::snapshot(&place.dir, &place.reference(), &listed)
+                .await
+                .map_err(unreadable)?
+        }
+        // default: a worktree with nothing uncommitted, or one in a merge, has no other content to keep a reason with.
+        _ => None,
+    };
     let base = match protecting || expecting || forming {
         true => {
             let base = git::git(Git::Read, &place.dir, &["merge-base", &of.main(), &place.reference()]).await;
@@ -3391,7 +3446,16 @@ pub(crate) async fn looks_at_the_end(
         let answers_here =
             came.asks.is_empty() && flow.engine_asks_in.as_ref().is_none_or(|asks_in| *asks_in == cell.id);
         let of_paths = (paths.as_slice(), judging.as_ref());
-        let looked = protected::look(place, base.as_deref(), of_paths, words, kept, (given, answers_here)).await;
+        let looked = protected::look(
+            place,
+            base.as_deref(),
+            of_paths,
+            words,
+            kept,
+            (given, answers_here),
+            snapshot.as_deref(),
+        )
+        .await;
         let looked = looked.map_err(unreadable)?;
         came.engine.extend(looked.asks);
         came.protected_reasons = looked.reasons;
@@ -3401,7 +3465,7 @@ pub(crate) async fn looks_at_the_end(
     }
     if let (true, Some(base)) = (expecting, &base) {
         let at = (base.as_str(), expected_paths);
-        look_at_the_expected(place, kept, came, given_expected, at).await?;
+        look_at_the_expected(place, kept, came, given_expected, at, snapshot.as_deref()).await?;
     }
     // A return that writes a block whose lines name entries of the design tree is held to lines that each name an
     // entry the tree holds at the head of the work's branch, as the tree's format finds it.
@@ -3435,7 +3499,10 @@ pub(crate) async fn looks_at_the_end(
     if cell.tests_only {
         let tests = tests_only::paths(&declared.declaration);
         let outside = tests_only::outside_in_run(&of.project(), place, &of.main(), counted, ended, tests).await?;
-        (came.found).extend(outside.into_iter().map(|path| Unmet::NotATest { path }));
+        (came.found).extend(outside.into_iter().map(|file| Unmet::NotATest {
+            path: file.path,
+            from: file.from,
+        }));
     }
     // Every return of a line that may change the work is held to commits by the installation's identity, one that asks
     // for calls as well, since what it asks for may push them: each commit of the branch that main does not hold,
@@ -3454,9 +3521,7 @@ pub(crate) async fn looks_at_the_end(
     // the worktree but what git ignores: its agent is here to put it right, which nothing later can, since nothing runs
     // a cell for the worktree, and another cell may run in it while this one waits for its results, which would be
     // held to what it left and could commit it as its own.
-    if !cell.reads_only {
-        came.found.extend(uncommitted_in(place).await?);
-    }
+    came.found.extend(left);
     Ok(())
 }
 
@@ -3470,10 +3535,11 @@ async fn look_at_the_expected(
     came: &mut Came,
     given: &BTreeMap<String, String>,
     (base, paths): (&str, &[String]),
+    snapshot: Option<&str>,
 ) -> Result<(), String> {
     let unreadable =
         |why: String| format!("the change under the project's expected values could not be looked at: {why}");
-    let looked = (expected::look(place, base, paths, kept, given).await).map_err(unreadable)?;
+    let looked = (expected::look(place, base, paths, kept, given, snapshot).await).map_err(unreadable)?;
     let unexplained = looked
         .unexplained
         .into_iter()
@@ -4982,6 +5048,7 @@ mod tests {
         let explained = work::Explained {
             why: "The plan says two.".to_string(),
             told: serde_json::to_string(&change.files[0].told).unwrap(),
+            worktree: None,
         };
         let mut work = Work::default();
         crate::reasons::tests::came_back(
@@ -4997,7 +5064,6 @@ mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
-                protected: Default::default(),
                 expected: [("data/a.txt".to_string(), explained)].into(),
                 protected_reasons: Default::default(),
             },
@@ -5299,7 +5365,7 @@ mod tests {
             let mut looking = branch::Looking::of(&self.flow, kept, reading, None);
             came.read = looking.handed_in(&self.place).await.expect("the branch is read");
             let at = (self.base.as_str(), paths);
-            let looked = look_at_the_expected(&self.place, kept, &mut came, &given, at).await;
+            let looked = look_at_the_expected(&self.place, kept, &mut came, &given, at, None).await;
             looked.expect("the look is made");
             let listed = looking.lists_handed_in(&self.place, false, &mut came).await;
             listed.expect("the lists are made");
@@ -5348,7 +5414,6 @@ mod tests {
                     waits_for: None,
                     read: Vec::new(),
                     seen: Vec::new(),
-                    protected: Default::default(),
                     expected: came.expected.clone(),
                     protected_reasons: Default::default(),
                 },
@@ -6304,6 +6369,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 failure: Failure::Passing,
                 resets: None,
                 hindrance: None,
+                outside: Vec::new(),
             }),
         );
         for (round, calls) in [
@@ -9370,7 +9436,7 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         let (to, told) = tokio::sync::mpsc::unbounded_channel();
         let teller = RoundReply::new(round.work, round.run, to).teller();
         let carried = (agents.inner)
-            .carry(round, &teller, &mut Stop::never())
+            .carry(round, &teller, &mut Stop::never(), &mut None)
             .await
             .expect("the round is carried");
         (carried, told)

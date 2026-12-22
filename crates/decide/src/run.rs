@@ -232,8 +232,6 @@ pub enum Return {
         /// cell's run hands the branch in as its round ends, which runs the act. What is seen may be the waiting cell's
         /// own commit, which does not change that. None where the carrier looked at nothing.
         seen: Vec<BlockId>,
-        /// Why it says the work changes each file the project protects, by the file's path.
-        protected: BTreeMap<String, String>,
     },
     /// The round failed: nothing came back, for this kind of cause, said so.
     Failed {
@@ -604,7 +602,13 @@ pub enum Unmet {
     /// The run's rounds changed the file of this path on the work's branch, as the work's own change, and it is none
     /// of the project's tests, which are all the cell's line changes: as the engine found it, looking at the branch as
     /// the round ended.
-    NotATest { path: String },
+    NotATest {
+        path: String,
+        /// The commit or tree whose content of the file clears it, none where the file has none in it: the send-back
+        /// names it. Reasons kept before it was kept have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
     /// The work's branch, as the round left it, holds this commit, not on main, whose author or committer is not the
     /// installation's identity, `identity`, as git writes each (`Name <email>`): as the engine found it, looking at the
     /// branch as the round ended (decision every-commit-is-by-the-installations-identity).
@@ -733,7 +737,8 @@ impl Unmet {
             Unmet::Unexplained { .. } => "unexplained",
             Unmet::Refused { .. } => "refused",
             Unmet::UnexplainedExpected { .. } => "unexplained_expected",
-            Unmet::NotATest { .. } => "not_a_test",
+            Unmet::NotATest { from: None, .. } => "not_a_test",
+            Unmet::NotATest { from: Some(_), .. } => "not_a_test_from",
             Unmet::NotByIdentity { .. } => "not_by_identity",
             Unmet::Uncommitted { .. } => "uncommitted",
             Unmet::Merging { .. } => "merging",
@@ -820,9 +825,10 @@ impl Unmet {
             Unmet::Unexplained { path }
             | Unmet::Refused { path }
             | Unmet::UnexplainedExpected { path }
-            | Unmet::NotATest { path } => {
+            | Unmet::NotATest { path, from: None } => {
                 vec![text("path", path)]
             }
+            Unmet::NotATest { path, from: Some(from) } => vec![text("path", path), text("from", from)],
             Unmet::NotByIdentity {
                 commit,
                 author,
@@ -914,7 +920,6 @@ pub struct Together {
     pub questions: Vec<Asking>,
     pub read: Vec<BlockId>,
     pub seen: Vec<BlockId>,
-    pub protected: BTreeMap<String, String>,
 }
 
 impl Unmet {
@@ -1052,7 +1057,6 @@ impl Together {
         self.questions
             .retain(|q| !later.questions.iter().any(|l| l.name == q.name));
         self.questions.extend(later.questions);
-        self.protected.extend(later.protected);
         self.waits = self.questions.iter().any(|q| q.waits && !q.withdrawn) || later.waits;
         self.calls = later.calls;
         self.found = later.found;
@@ -1069,7 +1073,6 @@ impl Together {
         self.questions
             .retain(|q| !later.questions.iter().any(|l| l.name == q.name));
         self.questions.extend(later.questions);
-        self.protected.extend(later.protected);
         self.waits = self.questions.iter().any(|q| q.waits && !q.withdrawn) || later.waits;
         self.calls = later.calls;
         self.found = later.found;
@@ -1095,7 +1098,6 @@ fn fold<'r>(rounds: &'r [Round], asked_in: Option<&BlockId>) -> Option<(Together
             questions,
             read,
             seen,
-            protected,
         }) = &round.returned
         else {
             continue;
@@ -1109,7 +1111,6 @@ fn fold<'r>(rounds: &'r [Round], asked_in: Option<&BlockId>) -> Option<(Together
             questions: questions.clone(),
             read: read.clone(),
             seen: seen.clone(),
-            protected: protected.clone(),
         };
         let now = match (last.take(), now.calls) {
             (Some((before, faults)), 0) => before.carried(faults, asked_in).completed_by(now),

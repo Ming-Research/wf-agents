@@ -83,8 +83,8 @@ pub struct Planned {
     pub merging: bool,
     /// Whether a round of that run is under way: the work's merge is being made, and what it comes to is not known.
     pub merge_under_way: bool,
-    /// Whether, of that run, the latest merge request the engine sent has no answer, or its answer is that it landed:
-    /// the merge may be on main ([`work::Work::merge_may_have_landed`]).
+    /// Whether a merge request the engine sent has no answer, or the answer of one is that it landed, whether or not a
+    /// run that sent it is still open: the merge may be on main ([`work::Work::merge_may_have_landed`]).
     pub merge_may_have_landed: bool,
     /// How its work ended, where it has.
     pub ended: Option<End>,
@@ -114,7 +114,8 @@ pub enum Unchangeable {
     /// judged as any.
     MergeUnderWay,
     /// The engine sent a merge request for its work's pull request and has no answer to it: the merge may be on main, so
-    /// a cancel is not taken. The next round of the merge reads the pull request, which answers the request.
+    /// a cancel is not taken. A round of the merge, or a look of the check or of completion at a main that has moved past
+    /// the commit, answers the request.
     MergeInDoubt,
     /// Its work has made its branch: what an item continues is what its branch was made from.
     Placed,
@@ -555,13 +556,6 @@ pub fn merging(flow: &Compiled, work: &Work) -> bool {
 /// that came now would meet it ([`Unchangeable::MergeUnderWay`]).
 pub fn merge_under_way(flow: &Compiled, work: &Work) -> bool {
     work.records.ending_round(flow.flow.ending())
-}
-
-/// Whether the merge of a work with a run open of a cell that ends it may be on main: a merge request the engine sent
-/// has no answer, or the answer of one is that it landed ([`Unchangeable::MergeInDoubt`]); a work whose merge landed
-/// ends as merged, which every change refuses ([`Unchangeable::Ended`]).
-pub fn merge_may_have_landed(flow: &Compiled, work: &Work) -> bool {
-    merging(flow, work) && work.merge_may_have_landed()
 }
 
 /// Whether the work has made its branch: a run of a cell whose act starts a work has handed in its return. A run that

@@ -1029,6 +1029,10 @@ pub struct Explained {
     /// What tells the file's change from any other, in the engine's own form: the engine reads it back and nothing else
     /// does.
     pub told: String,
+    /// The same of the change as the worktree held it, where the round ended with more or other of the file there than
+    /// its branch held: the reason holds for either. Reasons kept before it was kept have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
 }
 
 /// A file the work changes under the protected paths as a look at it found it: the file's change as the engine told it,
@@ -1038,6 +1042,9 @@ pub struct Reasoned {
     pub why: Option<String>,
     /// As [`Explained::told`].
     pub told: String,
+    /// As [`Explained::worktree`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
 }
 
 /// What came back at the end of a round.
@@ -1080,11 +1087,6 @@ pub enum Back {
         /// written as no version. Returns kept before it was kept have none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seen: Vec<Handed>,
-        /// Why the return says the work changes each file the project protects, by the file's path, where it says; a
-        /// return sent back is completed by the returns after it, which need not say it again. Returns kept before it
-        /// was kept have none.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        protected: BTreeMap<String, String>,
         /// Each file of the project's expected values that the work's branch changed as the round ended, and of which
         /// the return, or an earlier return of the work for the file's change as it then was, says why: kept, so that a
         /// later return need not say it again while the file's change is the same. Returns kept before it was kept have
@@ -1114,6 +1116,11 @@ pub enum Back {
         /// none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hindrance: Option<Hindrance>,
+        /// Of a round of a line that changes only the project's tests that failed after its program started, the files
+        /// its run changed outside the tests as it failed, which the run's later rounds are held to
+        /// ([`began_on::sent_back_for`]). Failures kept before it was kept have none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        outside: Vec<String>,
     },
 }
 

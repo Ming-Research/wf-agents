@@ -698,7 +698,6 @@ mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
-                protected: Default::default(),
                 expected: Default::default(),
                 protected_reasons: Default::default(),
             }

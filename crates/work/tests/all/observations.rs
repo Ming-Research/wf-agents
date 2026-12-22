@@ -21,7 +21,6 @@ fn returned(observations: &[&str]) -> Back {
         waits_for: None,
         read: Vec::new(),
         seen: Vec::new(),
-        protected: BTreeMap::new(),
         expected: BTreeMap::new(),
         protected_reasons: Default::default(),
     }

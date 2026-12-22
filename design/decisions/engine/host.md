@@ -211,5 +211,5 @@ The engine makes the commit a merge lands, by the installation's identity, befor
 - replaced: Accepting `rebase` as a project's merge method was on main; the owner changed it, because a rebase may land a tree other than the one the check judged, and GitHub's rebase writes itself as every commit's committer.
 
 ### decision a-merge-request-is-kept-before-it-is-sent
-The engine keeps each merge request before it pushes, a lot's push waiting for all of them, and each answer it learns for certain: a refusal, the push taken, its commit on main, or a close.
+The engine keeps each merge request before it pushes, a lot's push waiting for all of them, and each answer learnt for certain: refused, push taken, on main, main moved past it, or closed.
 - rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.

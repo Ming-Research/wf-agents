@@ -2248,7 +2248,6 @@ mod tests {
             waits_for: None,
             read: Vec::new(),
             seen: Vec::new(),
-            protected: BTreeMap::new(),
             expected: BTreeMap::new(),
             protected_reasons: Default::default(),
         }
@@ -2361,6 +2360,7 @@ mod tests {
                 failure: Failure::UsageLimit,
                 resets: None,
                 hindrance: None,
+                outside: Vec::new(),
             })
         };
         let first = growing.start("a", 1_000);
@@ -2404,6 +2404,7 @@ mod tests {
                             failure: draw.pick(&KINDS),
                             resets: (draw.below(2) == 0).then_some(Time(clock + 100)),
                             hindrance: None,
+                            outside: Vec::new(),
                         }),
                     };
                     work.end(run, round, back, clock);
@@ -2785,6 +2786,7 @@ mod tests {
                 failure: Failure::UsageLimit,
                 resets: Some(Time(resets)),
                 hindrance: None,
+                outside: Vec::new(),
             }),
             at,
         );
@@ -2899,6 +2901,7 @@ mod tests {
                 failure: Failure::UsageLimit,
                 resets: Some(Time(4_500)),
                 hindrance: None,
+                outside: Vec::new(),
             };
             growing.end(run, round, Some(failed), 2_600);
             rounds
@@ -3039,6 +3042,7 @@ mod tests {
                 failure: Failure::Offline,
                 resets: None,
                 hindrance: None,
+                outside: Vec::new(),
             };
             growing.end(run, round, Some(offline), 1_001);
             let round = growing.begin(run, &[None], 1_002);
@@ -3075,6 +3079,7 @@ mod tests {
             failure: Failure::Offline,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         };
         growing.end(run, round, Some(failed.clone()), 3_001);
         let work = growing.work;
@@ -3242,6 +3247,7 @@ mod tests {
                     failure: Failure::Offline,
                     resets: None,
                     hindrance: None,
+                    outside: Vec::new(),
                 };
                 growing.end(run, round, Some(failed), at + 10);
             };

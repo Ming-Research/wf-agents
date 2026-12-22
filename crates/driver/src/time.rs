@@ -2065,6 +2065,7 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -2118,6 +2119,7 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -2982,6 +2984,7 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -3054,6 +3057,7 @@ mod tests {
             failure: Failure::Held,
             resets: None,
             hindrance: Some(Hindrance { obstacle, retry: None }),
+            outside: Vec::new(),
         };
         work.back = BTreeMap::from([
             ((RunId(2), 1), std::sync::Arc::new(held_back(Obstacle::NoRunner))),
@@ -3385,6 +3389,7 @@ mod tests {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: Spent::NOTHING,
             stopped_after_ms: None,
         };
@@ -3547,6 +3552,7 @@ mod tests {
                         obstacle: Obstacle::NoRunner,
                         retry: None,
                     }),
+                    outside: Vec::new(),
                 }
                 .into(),
             );

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use decide::{BlockId, Holder};
+use decide::{BlockId, End, Holder};
 use driver::changes::Refused;
 use driver::{Asked, NotMade, Unchangeable};
 use flow::{Compiled, Source, compile};
@@ -291,6 +291,79 @@ fn cancel_refused(h: &mut H, item: ItemNumber) -> Failed {
     h.refused(|driver, now| {
         (driver.change(now, Some("why not"), &work::Actor::Owner, vec![(item, Asked::Cancel)])).map(drop)
     })
+}
+
+/// The merge request a round of the work's merge sends.
+fn sent() -> Event {
+    Event::MergeSent {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+    }
+}
+
+// A work with a merge request that has no answer may be on main already, so no other work is checked beside it: it is
+// listed alone though two others want the turn and the lot has room, and the others take the turn after it. Fails where
+// it is listed with them.
+#[test]
+fn a_work_with_an_unanswered_merge_request_takes_the_turn_alone() {
+    let mut h = H::with_slots(vec![lots_flow()], 8);
+    declare(&mut h, 3);
+    let added: Vec<_> = (0..3)
+        .map(|n| h.add_let_on(new_item(&format!("work {n}"), &[], "lots")))
+        .collect();
+    let [a, b, c] = [added[0].1, added[1].1, added[2].1];
+    h.on(a, sent());
+    let todos = h.outside("main", "Main is at 1.");
+    assert_eq!(begun(&todos), [(a, "check")]);
+    assert_eq!(lists(&h, a), [listed(&[a])]);
+    assert_eq!(kept_from(&h, b), Some(a));
+    checked(&mut h, a, "yes", None);
+    let todos = h.hands_in(a, &[("merged", None)]);
+    assert_eq!(begun_sorted(&todos), [(b, "check"), (c, "check")]);
+    assert_eq!(lists(&h, b), [listed(&[b, c])]);
+}
+
+// The whole lot sent its requests and its one push landed with the answer lost: each merge round failed in passing, main
+// moved, and the check, which passes a work main holds, lets each merge settle it. Every work ends as merged, one paused
+// meanwhile too, once it is let on. Fails where a work of the lot is left waiting for the others.
+#[test]
+fn every_work_of_a_lot_whose_push_landed_with_its_answer_lost_ends_as_merged() {
+    let (mut h, added, _) = due(2, 2);
+    let works = [added[0].1, added[1].1];
+    for work in works {
+        checked(&mut h, work, "yes", None);
+        h.on(work, sent());
+    }
+    let waits = works.map(|work| fails(&mut h, work));
+    let last = works[1];
+    h.outside("main", "Main is at 2.");
+    for work in works {
+        // The last is paused before it goes on, and is let on.
+        if work == last {
+            pauses(&mut h, last);
+            h.let_on(last);
+        }
+        checked(&mut h, work, "yes", None);
+    }
+    // Each merge's wait ends, its round begins again, and it learns that main holds its commit.
+    for (work, wait) in works.into_iter().zip(waits) {
+        assert_eq!(begun(&h.answer(work, wait)), [(work, "land")], "{work}");
+        h.on(
+            work,
+            Event::MergeSettled {
+                pull: 7,
+                checked: "c0ffee".to_string(),
+                landed: true,
+            },
+        );
+        // A merge round still under way once its request is settled hands in what it merged.
+        if h.decision(work) != Decision::Ended(End::Merged) {
+            h.hands_in(work, &[("merged", None)]);
+        }
+    }
+    for work in works {
+        assert_eq!(h.decision(work), Decision::Ended(End::Merged), "{work}");
+    }
 }
 
 // With three works let be in a lot and four due to check at once, the three that have wanted the turn longest, the

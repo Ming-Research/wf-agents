@@ -1322,11 +1322,14 @@ fn a_round_told_to_give_a_return_whole_again_says_so_in_its_situation_and_the_pa
 macro_rules! reasons {
     ($($variant:ident $({ $($field:ident: $value:expr),* })? => $key:literal,)*) => {
         fn reasons() -> Vec<Unmet> {
-            vec![$(Unmet::$variant $({ $($field: $value),* })?),*]
+            let named = Unmet::NotATest { path: "x".into(), from: Some("abc".into()) };
+            vec![$(Unmet::$variant $({ $($field: $value),* })?,)* named]
         }
 
         fn written(unmet: &Unmet) -> &'static str {
             match unmet {
+                // The one variant with two sentences: the other names the object to restore from.
+                Unmet::NotATest { from: Some(_), .. } => "not_a_test_from",
                 $(Unmet::$variant $({ $($field: _),* })? => $key),*
             }
         }
@@ -1367,7 +1370,7 @@ reasons! {
     Unexplained { path: "x".into() } => "unexplained",
     Refused { path: "x".into() } => "refused",
     UnexplainedExpected { path: "x".into() } => "unexplained_expected",
-    NotATest { path: "x".into() } => "not_a_test",
+    NotATest { path: "x".into(), from: None } => "not_a_test",
     NotByIdentity { commit: "c".into(), author: "a".into(), committer: "a".into(), identity: "i".into() } => "not_by_identity",
     Uncommitted { changes: "x".into() } => "uncommitted",
     Merging { changes: "x".into() } => "merging",
@@ -1490,7 +1493,10 @@ fn a_return_whose_run_changed_a_file_that_is_no_test_on_a_line_of_tests_is_sent_
     sim.tries(&round, 1, entered.fills);
     let mut came = Came::hands_in(Vec::new());
     came.found = ["src/greeting.rs", "Cargo.lock"]
-        .map(|path| Unmet::NotATest { path: path.to_string() })
+        .map(|path| Unmet::NotATest {
+            path: path.to_string(),
+            from: None,
+        })
         .to_vec();
     sim.returns(&round, came, 0);
     let again = sim.round().expect("the build's round after it was sent back");

@@ -1135,6 +1135,97 @@ pub(crate) async fn left_in(dir: &Path) -> Result<String, String> {
     .await
 }
 
+/// The tree of `head` with the files under `paths` that are not committed as the worktree `dir` holds them; none where
+/// none is. The tree is made through an index of its own and each file is written as its bytes are, so that neither the
+/// worktree's index nor a configured filter is touched. A few starts of git for each such file, only where a round ends
+/// with one; nothing cheaper gives git's content of what is not committed.
+pub(crate) async fn snapshot(dir: &Path, head: &str, paths: &[String]) -> Result<Option<String>, String> {
+    let mut args = vec![
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--",
+    ];
+    args.extend(paths.iter().map(String::as_str));
+    let listed = bytes_with(dir, &verbatim(), &args).await?;
+    let mut changed = Vec::new();
+    for entry in listed.split(|byte| *byte == 0).filter(|entry| entry.len() > 3) {
+        let path = std::str::from_utf8(&entry[3..])
+            .map_err(|_| "a file the worktree changes has a name that is not UTF-8".to_string())?;
+        changed.push(path.to_string());
+    }
+    if changed.is_empty() {
+        return Ok(None);
+    }
+    let scratch = tempfile::tempdir().map_err(|e| format!("no directory for an index: {e}"))?;
+    let index = scratch.path().join("index");
+    let index = (index.to_str()).ok_or_else(|| format!("{} is not UTF-8", index.display()))?;
+    let with = With {
+        env: vec![("GIT_INDEX_FILE".to_string(), index.to_string())],
+        ..With::default()
+    };
+    git_with(Git::Change, dir, &with, &["read-tree", head]).await?;
+    for path in &changed {
+        let file = dir.join(path);
+        // Git tracks nothing under a path that is a file or a symlink in the worktree, so such a path is gone.
+        let beneath_a_directory = Path::new(path)
+            .ancestors()
+            .skip(1)
+            .filter(|above| !above.as_os_str().is_empty())
+            .all(|above| std::fs::symlink_metadata(dir.join(above)).is_ok_and(|m| m.is_dir()));
+        let found = match beneath_a_directory {
+            true => std::fs::symlink_metadata(&file),
+            false => Err(std::io::ErrorKind::NotFound.into()),
+        };
+        let (mode, content) = match found {
+            Ok(found) if found.is_symlink() => {
+                let target = std::fs::read_link(&file).map_err(|e| format!("{path}: {e}"))?;
+                ("120000", target.into_os_string().into_encoded_bytes())
+            }
+            Ok(found) if found.is_file() => {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = match found.permissions().mode() & 0o111 {
+                    0 => "100644",
+                    _ => "100755",
+                };
+                (mode, std::fs::read(&file).map_err(|e| format!("{path}: {e}"))?)
+            }
+            // A directory git lists is a repository inside this one, which is left as the head has it.
+            Ok(_) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                git_with(Git::Change, dir, &with, &["update-index", "--force-remove", "--", path]).await?;
+                continue;
+            }
+            Err(e) => return Err(format!("{path}: {e}")),
+        };
+        let hash = command(
+            Git::Change,
+            dir,
+            &with,
+            &["hash-object", "-w", "--no-filters", "--stdin"],
+        );
+        let hashed = crate::process::output_given(hash, &content, LIMIT).await?;
+        if !hashed.status.success() {
+            return Err(format!(
+                "git hash-object failed for {path}: {}",
+                String::from_utf8_lossy(&hashed.stderr).trim_end()
+            ));
+        }
+        let object = String::from_utf8_lossy(&hashed.stdout);
+        let entry = format!("{mode},{},{path}", object.trim());
+        git_with(
+            Git::Change,
+            dir,
+            &with,
+            &["update-index", "--add", "--replace", "--cacheinfo", &entry],
+        )
+        .await?;
+    }
+    git_with(Git::Change, dir, &with, &["write-tree"]).await.map(Some)
+}
+
 /// What the worktree holds that is not committed, as [`uncommitted`] lists it, with what is given beside git's
 /// arguments, which must keep the names as written.
 pub(crate) async fn uncommitted_with(dir: &Path, with: &With) -> Result<String, String> {

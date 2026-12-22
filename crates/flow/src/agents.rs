@@ -3005,6 +3005,7 @@ pub struct SentBackFaults {
     pub refused: String,
     /// `{path}` a file that the run of a line that changes only the project's tests changed, and that is none of them.
     pub not_a_test: String,
+    pub not_a_test_from: String,
     /// `{commit}` a commit of the work's branch, not on main, whose author, `{author}`, or committer, `{committer}`,
     /// is not the installation's identity, `{identity}`, each as git writes it.
     pub not_by_identity: String,
@@ -4274,6 +4275,9 @@ pub struct Check {
     pub note: String,
     /// The project declares no full workflows for the check to run: nothing was run.
     pub no_full: String,
+    /// Main already holds the commit a merge request with no answer asked for: nothing was run and the merge settles
+    /// it.
+    pub landed: String,
     /// What the check before a merge says where its full workflows failed tests alone, which it runs again by the fast
     /// workflow: why they were not run again, `{why}`; what the run on the commit found, `{run}` as a result says it;
     /// what the run on the head of main found of what failed again, `{main}` the main branch's name, `{head}` its head,

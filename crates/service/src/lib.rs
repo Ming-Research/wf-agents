@@ -5926,6 +5926,7 @@ mod tests {
                             failure: decide::run::Failure::Passing,
                             resets: None,
                             hindrance: None,
+                            outside: Vec::new(),
                         }),
                     );
                 }
@@ -6067,6 +6068,7 @@ mod tests {
                     failure: decide::run::Failure::UsageLimit,
                     resets: Some(Time(time + 100)),
                     hindrance: None,
+                    outside: Vec::new(),
                 }),
             );
             work.records.push_abandoned(decide::Abandoned {
@@ -6526,6 +6528,7 @@ mod tests {
                         failure: decide::run::Failure::Passing,
                         resets: None,
                         hindrance: None,
+                        outside: Vec::new(),
                     }
                 } else {
                     work::Back::HandedIn(Vec::new())
@@ -6805,6 +6808,7 @@ mod tests {
             failure: decide::run::Failure::Passing,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: work::Spent::NOTHING,
             stopped_after_ms: None,
         };

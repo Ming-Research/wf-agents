@@ -19,26 +19,6 @@ fn not_handed_in(block: &str) -> Unmet {
     Unmet::NotHandedIn { block: block.into() }
 }
 
-/// A round whose return dealt with nothing and said why it changes these protected files.
-fn saying(protected: &[(&str, &str)]) -> Round {
-    Round {
-        returned: Some(Return::Came {
-            dealt_with: vec![],
-            writes: vec![],
-            calls: 0,
-            found: vec![],
-            waits: false,
-            questions: Vec::new(),
-            read: Vec::new(),
-            seen: Vec::new(),
-            protected: (protected.iter())
-                .map(|(file, why)| (file.to_string(), why.to_string()))
-                .collect(),
-        }),
-        sent_back: Vec::new(),
-    }
-}
-
 #[test]
 fn a_return_that_gives_only_what_the_one_before_lacked_completes_it() {
     let before = told(vec![not_handed_in("verdict")], handed_in(vec![prose("plan")]));
@@ -181,7 +161,6 @@ fn nothing_is_carried_out_of_a_return_that_asks_for_calls_beside_work() {
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: vec![Unmet::AsksAndWorks],
     };
@@ -254,7 +233,6 @@ fn a_return_that_asks_for_calls_and_writes_beside_them_is_still_sent_back_where_
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     };
@@ -351,21 +329,6 @@ fn a_block_a_fault_names_is_left_out_at_each_return_it_stands_through_to_a_call(
         step(vec![first, tool, asks(1)], &spec()),
         finish_asking_with(vec![prose("plan")])
     );
-}
-
-#[test]
-fn the_reasons_for_the_protected_files_stand_and_a_file_said_again_has_the_later_reason() {
-    let before = told(
-        vec![Unmet::DealtWithNothing],
-        saying(&[("AGENTS.md", "one"), ("flow/cell.toml", "two")]),
-    );
-    let rounds = [before, saying(&[("AGENTS.md", "three")])];
-    let taken = together(&rounds, None).expect("a return came back");
-    let expected: BTreeMap<String, String> = [("AGENTS.md", "three"), ("flow/cell.toml", "two")]
-        .into_iter()
-        .map(|(file, why)| (file.to_string(), why.to_string()))
-        .collect();
-    assert_eq!(taken.protected, expected);
 }
 
 #[test]

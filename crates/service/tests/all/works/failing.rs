@@ -137,6 +137,7 @@ async fn a_round_that_fails_pauses_its_work_with_the_reason_and_hands_out_nothin
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         })
     );
     let pause = decide::pause(&kept.records).expect("the work is paused");

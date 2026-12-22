@@ -2722,7 +2722,7 @@ impl Driver {
                     item: held.item.clone(),
                     merging: changes::merging(&held.flow, &held.work),
                     merge_under_way: changes::merge_under_way(&held.flow, &held.work),
-                    merge_may_have_landed: changes::merge_may_have_landed(&held.flow, &held.work),
+                    merge_may_have_landed: held.work.merge_may_have_landed(),
                     ended: match held.standing {
                         Standing::Ended(end) => Some(end),
                         _ => None,
@@ -9022,7 +9022,9 @@ impl Held {
             list: self.lot.clone(),
             anew: self.anew,
             landed: self.standing == Standing::Ended(End::Merged),
-            listable: lot::block_of(&self.flow).is_some(),
+            // A work with a merge request that may be on main takes the turn alone, or with the works of its own
+            // push, which all landed or none did: a work beside it could be checked on a main that already holds it.
+            listable: lot::block_of(&self.flow).is_some() && !self.work.merge_may_have_landed(),
             waits: self.checking.is_some_and(|checking| checking.waits),
         }
     }
@@ -10693,6 +10695,7 @@ mod tests {
             failure: decide::run::Failure::Guarded,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent: writers_spend(),
             stopped_after_ms: None,
         };

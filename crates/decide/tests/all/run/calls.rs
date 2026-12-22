@@ -26,7 +26,6 @@ fn a_return_that_asks_for_calls_and_deals_with_something_or_writes_a_block_is_se
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     };
@@ -41,7 +40,6 @@ fn a_return_that_asks_for_calls_and_deals_with_something_or_writes_a_block_is_se
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     };
@@ -76,7 +74,6 @@ fn a_return_found_of_both_kinds_as_it_was_read_is_said_so_once() {
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     };
@@ -104,7 +101,6 @@ fn a_return_that_asks_for_calls_beside_writes_is_sent_back_for_what_is_wrong_wit
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     };
@@ -142,7 +138,6 @@ fn a_return_that_asks_for_calls_and_writes_again_a_block_that_stood_is_not_said_
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     };

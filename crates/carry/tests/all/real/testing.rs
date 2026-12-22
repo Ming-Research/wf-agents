@@ -13,11 +13,23 @@ use work::{Back, Given};
 
 use crate::real::{FORMED_FILE, Fake, On, Real, ended, git_in};
 
-/// The file the fake's build commits beside the project's tests, as the send-back names it.
-fn beside() -> Unmet {
-    Unmet::NotATest {
-        path: "built.txt".to_string(),
-    }
+/// The files outside the project's tests that the round was sent back for, each send-back naming an object to restore
+/// it from; none where the round was not sent back for only such files.
+fn not_tests(given: Option<&Given>) -> Option<Vec<&str>> {
+    let Some(Given::SentBack(found)) = given else {
+        return None;
+    };
+    (found.iter())
+        .map(|unmet| match unmet {
+            Unmet::NotATest { path, from: Some(_) } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The file the fake's build commits beside the project's tests.
+fn beside() -> Option<Vec<&'static str>> {
+    Some(vec!["built.txt"])
 }
 
 #[tokio::test]
@@ -33,7 +45,7 @@ async fn a_build_on_a_line_of_tests_that_commits_beside_them_is_sent_back_until_
     let kept = real.work(work);
     let build = real.run_of(work, "build");
     // The build's first return left its file beside the tests: it was sent back for it, naming the file.
-    assert_eq!(kept.given.get(&(build, 2)), Some(&Given::SentBack(vec![beside()])));
+    assert_eq!(not_tests(kept.given.get(&(build, 2))), beside());
     assert_eq!(
         kept.given.get(&(build, 3)),
         None,
@@ -43,7 +55,7 @@ async fn a_build_on_a_line_of_tests_that_commits_beside_them_is_sent_back_until_
     let builds: Vec<_> = calls.iter().filter(|call| call.of("Build")).collect();
     assert_eq!(builds.len(), 2);
     let sent_back = "- `built.txt` is not one of the project's tests, which are the only files your line changes: take \
-                     back what this run changed in it.";
+                     back what this run changed in it, giving it the content it has in `";
     assert!(builds[1].stdin.contains(sent_back), "{}", builds[1].stdin);
     // The line's agents are told the paths of the tests in their system prompt, and no lock command.
     let told = |text: &str| builds[0].args.iter().any(|arg| arg.contains(text));
@@ -75,7 +87,7 @@ async fn a_build_that_commits_beside_the_tests_and_then_asks_for_a_call_is_sent_
         panic!("the build ran twice: {runs:?}");
     };
     // The run that asked was sent back for the file, and its next round, which took it back, had its call made.
-    assert_eq!(kept.given.get(&(asked, 2)), Some(&Given::SentBack(vec![beside()])));
+    assert_eq!(not_tests(kept.given.get(&(asked, 2))), beside());
     assert_eq!(kept.given.get(&(asked, 3)), None, "the round changed only tests");
     assert!(
         matches!(kept.given.get(&(results, 1)), Some(Given::Results(_))),
@@ -127,7 +139,7 @@ async fn what_another_cell_commits_while_the_build_waits_for_its_call_is_none_of
     let [asked, results] = runs[..] else {
         panic!("the build ran twice: {runs:?}");
     };
-    assert_eq!(kept.given.get(&(asked, 2)), Some(&Given::SentBack(vec![beside()])));
+    assert_eq!(not_tests(kept.given.get(&(asked, 2))), beside());
     assert_eq!(
         kept.given.get(&(asked, 3)),
         None,
@@ -239,15 +251,10 @@ async fn a_build_on_a_line_of_tests_that_commits_a_tree_out_of_its_forms_is_sent
     real.until(sent_back).await;
     let kept = real.work(work);
     let build = real.run_of(work, "build");
-    let not_tests = [
-        Unmet::NotATest {
-            path: "built.txt".to_string(),
-        },
-        Unmet::NotATest {
-            path: FORMED_FILE.to_string(),
-        },
-    ];
-    assert_eq!(kept.given.get(&(build, 2)), Some(&Given::SentBack(not_tests.to_vec())));
+    assert_eq!(
+        not_tests(kept.given.get(&(build, 2))),
+        Some(vec!["built.txt", FORMED_FILE])
+    );
 }
 
 // Nothing after the round holds the line to its tests: a round whose branch cannot be read as it ends fails as a cause
@@ -270,6 +277,119 @@ async fn a_round_of_a_line_of_tests_whose_branch_cannot_be_read_as_it_ends_fails
     assert_eq!(*failure, Failure::Other);
     assert!(why.contains("the work's branch could not be read: "), "{why}");
     assert!(decide::pause(&kept.records).is_some(), "the work waits");
+}
+
+// What a failed round of the line committed stays the run's change. The build commits a file beside the tests and its
+// call fails; the next round fails before the work keeps a head for it; the one after commits only a test. That round's
+// return is sent back for the first round's file (git's own list of the branch's files against main is the oracle).
+// Fails where the count begins on a head that already holds the file.
+#[tokio::test]
+async fn what_a_failed_round_of_a_line_of_tests_committed_is_still_held_to_the_tests() {
+    let fake = Fake {
+        build_fails_once_committed: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Testing, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    real.until(|real| real.failures == 1).await;
+    real.let_on(work);
+    let Message::HappenedAndKept {
+        event: Event::BeganOn { .. },
+        kept: answer,
+        ..
+    } = real.until_asked_to_keep_the_head_a_round_began_on().await
+    else {
+        panic!("the head was not asked of the loop");
+    };
+    answer.send(false).expect("the carrier waits for the answer");
+    real.until(|real| real.failures == 2).await;
+    real.let_on(work);
+    let third = |real: &Real| {
+        let kept = real.work(work);
+        build_runs(real, work)
+            .first()
+            .is_some_and(|run| kept.given.contains_key(&(*run, 4)))
+    };
+    real.until(|real| third(real) || ended(&real.decision(work))).await;
+    let kept = real.work(work);
+    let build = real.run_of(work, "build");
+    assert_eq!(not_tests(kept.given.get(&(build, 4))), beside(), "{:?}", kept.given);
+}
+
+// A return that cannot be read is a failed round too: what it committed beside the tests is kept with it (git's own list
+// of the branch's files against main is the oracle). Fails where nothing is kept, or the file is not named.
+#[tokio::test]
+async fn what_a_round_of_a_line_of_tests_committed_before_a_return_nothing_reads_is_kept() {
+    let fake = Fake {
+        build_fails_once_committed: true,
+        build_garbles_once_committed: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Testing, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    let failed = |real: &Real| {
+        (real.work(work).back.values()).find_map(|back| match &**back {
+            Back::Failed { outside, .. } => Some(outside.clone()),
+            _ => None,
+        })
+    };
+    real.until(|real| failed(real).is_some()).await;
+    assert_eq!(failed(&real), Some(vec!["built.txt".to_string()]));
+}
+
+// A round that errs once its program has ended, before its branch is read, keeps what it committed beside the tests
+// too: here the marks of its compactions cannot be read (git's own list of the branch's files against main is the
+// oracle). Fails where only a failure told once the branch was read keeps anything.
+#[tokio::test]
+async fn what_a_round_of_a_line_of_tests_committed_before_it_errs_with_its_branch_unread_is_kept() {
+    let fake = Fake {
+        build_fails_once_committed: true,
+        build_breaks_once_committed: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Testing, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    let failed = |real: &Real| {
+        (real.work(work).back.values()).find_map(|back| match &**back {
+            Back::Failed { why, outside, .. } => Some((why.clone(), outside.clone())),
+            _ => None,
+        })
+    };
+    real.until(|real| failed(real).is_some()).await;
+    let (why, outside) = failed(&real).expect("the round failed");
+    assert!(why.contains(".compacted"), "the round erred elsewhere: {why}");
+    assert_eq!(outside, vec!["built.txt".to_string()]);
+}
+
+// A failed round's branch is not read in a repository whose configuration could run a program: finding the head of a
+// branch that ends on a merge of main works the merge out, which runs its merge driver (git's own behaviour), so the
+// driver leaving no file says that nothing did, nothing is kept of the round, and its failure says that the files could
+// not be looked for. Fails where the look reads the branch before it refuses the configuration, or where nothing says
+// that the look was not made.
+#[tokio::test]
+async fn a_failed_round_in_a_repository_that_could_run_a_program_runs_none() {
+    let fake = Fake {
+        build_fails_once_committed: true,
+        build_configures_once_committed: true,
+        ..Fake::default()
+    };
+    let mut real = Real::open(On::Testing, fake, None, "true");
+    let work = real.add().await;
+    real.let_on(work);
+    let failed = |real: &Real| {
+        (real.work(work).back.values()).find_map(|back| match &**back {
+            Back::Failed { why, outside, .. } => Some((why.clone(), outside.clone())),
+            _ => None,
+        })
+    };
+    real.until(|real| failed(real).is_some()).await;
+    let (why, outside) = failed(&real).expect("the round failed");
+    assert_eq!(outside, Vec::<String>::new());
+    assert!(why.contains("could not be looked for: "), "{why}");
+    assert!(!real.repo.join(".git/driver-ran").exists(), "the merge driver ran");
 }
 
 /// The `build` runs of the work, in the order they began.
@@ -324,12 +444,7 @@ async fn the_run_entered_for_the_results_is_sent_back_for_its_own_file_and_not_f
         panic!("the build ran twice: {runs:?}");
     };
     assert!(matches!(kept.given.get(&(results, 1)), Some(Given::Results(_))));
-    assert_eq!(
-        kept.given.get(&(results, 2)),
-        Some(&Given::SentBack(vec![Unmet::NotATest {
-            path: "results.txt".to_string()
-        }]))
-    );
+    assert_eq!(not_tests(kept.given.get(&(results, 2))), Some(vec!["results.txt"]));
     let began = |run: RunId| -> Vec<(usize, Option<String>)> {
         (kept.began_on.iter())
             .filter(|b| b.run == run)

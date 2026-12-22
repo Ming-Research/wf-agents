@@ -383,13 +383,13 @@ fn the_reasons_a_return_gave_for_expected_files_are_kept_with_it_and_load_back()
             waits_for: None,
             read: vec![],
             seen: vec![],
-            protected: BTreeMap::new(),
             protected_reasons: Default::default(),
             expected: BTreeMap::from([(
                 "data/a.txt".to_string(),
                 work::Explained {
                     why: "The plan says two.".to_string(),
                     told: "{\"lines\":\"1\"}".to_string(),
+                    worktree: None,
                 },
             )]),
         }),
@@ -446,7 +446,6 @@ fn a_question_kept_with_its_tree_mark_loads_back_without_it_and_its_row_stays_as
             waits_for: None,
             read: vec![],
             seen: vec![],
-            protected: BTreeMap::new(),
             protected_reasons: Default::default(),
             expected: BTreeMap::new(),
         }),
@@ -705,7 +704,6 @@ fn a_return_and_its_reason_kept_before_a_held_branch_was_looked_at_read_back_wit
         waits_for: None,
         read: Vec::new(),
         seen,
-        protected: BTreeMap::new(),
         protected_reasons: Default::default(),
         expected: BTreeMap::new(),
     };
@@ -745,6 +743,7 @@ fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_rea
         failure: Failure::Held,
         resets: None,
         hindrance: Some(kept),
+        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });
@@ -775,6 +774,7 @@ fn a_round_the_host_kept_from_running_keeps_what_kept_it_and_one_kept_before_rea
             failure: Failure::Passing,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         }
     );
     let text = serde_json::to_string(&read).expect("it is JSON");

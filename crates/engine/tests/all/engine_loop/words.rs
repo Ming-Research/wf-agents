@@ -164,6 +164,7 @@ fn a_line_closes_before_the_push_and_reopens_only_after_a_definite_refusal() {
         failure: decide::run::Failure::Other,
         resets: None,
         hindrance: None,
+        outside: Vec::new(),
         spent: spent(1),
         stopped_after_ms: None,
     });

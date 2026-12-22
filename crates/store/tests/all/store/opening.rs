@@ -1321,6 +1321,7 @@ fn a_file_before_a_round_kept_the_line_of_calls_is_migrated_and_each_return_it_k
         failure: decide::run::Failure::Guarded,
         resets: None,
         hindrance: None,
+        outside: Vec::new(),
         spent,
         stopped_after_ms: None,
     });
@@ -1458,7 +1459,6 @@ fn before_the_text_was_kept_in_the_row(minute: &str) -> Connection {
         waits_for: None,
         read: Vec::new(),
         seen: Vec::new(),
-        protected: Default::default(),
         expected: Default::default(),
         protected_reasons: Default::default(),
     };

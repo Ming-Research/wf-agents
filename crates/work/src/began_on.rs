@@ -80,22 +80,27 @@ pub fn run_began_on(work: &Work, run: RunId) -> Option<Option<String>> {
     first_entry(work, run).map(|b| b.head.clone())
 }
 
-/// The path of each file the returns of the run's rounds before this number, from its first round with an entry, said
-/// was changed outside the project's tests, in the order they were said, each once. A round that failed has no return
-/// and names none; a run with no entry names none.
+/// The path of each file the run's rounds before this number, from its first round with an entry, found changed
+/// outside the project's tests, as a return was sent back for or a failure kept, in the order they were found, each
+/// once. A run with no entry names none.
 pub fn sent_back_for(work: &Work, run: RunId, round: usize) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     let Some(first) = first_entry(work, run) else {
         return paths;
     };
     for number in first.round..round {
-        let Some(Back::Returned { found, .. }) = work.back.get(&(run, number)).map(|back| &**back) else {
-            continue;
+        let found: Vec<&String> = match work.back.get(&(run, number)).map(|back| &**back) {
+            Some(Back::Returned { found, .. }) => (found.iter())
+                .filter_map(|unmet| match unmet {
+                    Unmet::NotATest { path, .. } => Some(path),
+                    _ => None,
+                })
+                .collect(),
+            Some(Back::Failed { outside, .. }) => outside.iter().collect(),
+            _ => continue,
         };
-        for unmet in found {
-            if let Unmet::NotATest { path } = unmet
-                && !paths.contains(path)
-            {
+        for path in found {
+            if !paths.contains(path) {
                 paths.push(path.clone());
             }
         }
@@ -136,14 +141,16 @@ mod tests {
             asks: Vec::new(),
             found: paths
                 .iter()
-                .map(|path| Unmet::NotATest { path: path.to_string() })
+                .map(|path| Unmet::NotATest {
+                    path: path.to_string(),
+                    from: None,
+                })
                 .collect(),
             said: Box::default(),
             engine: Vec::new(),
             waits_for: None,
             read: Vec::new(),
             seen: Vec::new(),
-            protected: std::collections::BTreeMap::new(),
             expected: std::collections::BTreeMap::new(),
             protected_reasons: Default::default(),
         }

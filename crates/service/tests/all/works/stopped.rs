@@ -1813,6 +1813,7 @@ async fn cancelling_a_work_that_holds_an_unsaved_end_of_a_wait_adds_no_observati
                 failure: decide::run::Failure::Passing,
                 resets: None,
                 hindrance: None,
+                outside: Vec::new(),
                 spent: work::Spent::NOTHING,
                 stopped_after_ms: None,
             },

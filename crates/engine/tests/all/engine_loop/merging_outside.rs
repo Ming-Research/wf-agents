@@ -97,6 +97,7 @@ fn failed_in_passing(run: RunId) -> Event {
         failure: decide::run::Failure::Passing,
         resets: None,
         hindrance: None,
+        outside: Vec::new(),
         spent: spent(1),
         stopped_after_ms: None,
     }

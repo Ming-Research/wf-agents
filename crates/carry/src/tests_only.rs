@@ -18,9 +18,10 @@
 //! committed before the run is not the run's.
 //! After a round of another run, what that run committed is not the run's: the round begins on the branch as it then
 //! stands, and the files the run was sent back for stay its own until they are as the run began ([`outside_in_run`]).
-//! A round that failed has no return to send back, so no file it left changed outside the tests is held to the run:
-//! where a round of another run came after it, the next round begins on a branch that holds that file, and no record
-//! says where the failed round ended, which alone would tell the file from what the other run committed.
+//! A round that failed after its program started has no return to send back: the files its run then had changed
+//! outside the tests are kept with the failure, and the run's later rounds are held to them as to files sent back for.
+//! Not covered: a run abandoned after such a failure, and a failed round whose branch or look could not be read: it
+//! keeps no file, and its failure says that they could not be looked for, and why.
 //! A return that asks for calls is held to it as well: taken, it ends its run, and the run entered for the results
 //! begins on the branch as it stands.
 //!
@@ -48,7 +49,15 @@ pub(crate) fn paths(declared: &flow::agents::Declaration) -> &[String] {
     }
 }
 
-/// The path of each file the run changed that none of the paths of the project's `tests` takes in, in the order git
+/// A file the run changed that is none of the project's tests, and the commit or tree whose content of it clears it;
+/// none where no one version is known to clear it and keep what others committed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Outside {
+    pub(crate) path: String,
+    pub(crate) from: Option<String>,
+}
+
+/// Each file the run changed that none of the paths of the project's `tests` takes in, in the order git
 /// gives them; or why it cannot be said. The run changed what the work itself changed from the head of the work it
 /// `began` on, none where the branch held no change of its own, to its head `now` as the round ended, none where the
 /// branch holds no change of its own; main being where the reference `main` holds it. A project that names no tests keeps the engine from
@@ -60,7 +69,7 @@ pub(crate) async fn outside(
     began: Option<&str>,
     now: Option<&str>,
     tests: &[String],
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Outside>, String> {
     if tests.is_empty() {
         return Err("wf-agents.toml names no paths of the project's tests in [tests]".to_string());
     }
@@ -76,7 +85,7 @@ pub(crate) async fn outside(
     let base = head::base(dir, main, &began, now).await?;
     let changed = names(dir, base.taken_from(), now, &[]).await?;
     if changed.is_empty() {
-        return Ok(changed);
+        return Ok(Vec::new());
     }
     let within: BTreeSet<String> = names(dir, base.taken_from(), now, tests).await?.into_iter().collect();
     // Of the whole change against main, the run's are those the two heads differ in.
@@ -84,8 +93,17 @@ pub(crate) async fn outside(
         Base::Work(_) => None,
         Base::Main(_) => Some(names(dir, &began, now, &[]).await?.into_iter().collect()),
     };
+    // Where the diff is the whole change against main, what clears a file is what it was as the round began, not main.
+    let from = match &base {
+        Base::Work(from) => from.clone(),
+        Base::Main(_) => began.clone(),
+    };
     Ok((changed.into_iter())
         .filter(|path| !within.contains(path) && ran.as_ref().is_none_or(|ran| ran.contains(path)))
+        .map(|path| Outside {
+            path,
+            from: Some(from.clone()),
+        })
         .collect())
 }
 
@@ -98,7 +116,8 @@ pub(crate) struct Counted {
     pub(crate) round: Option<String>,
     /// The head of the work the run's first round began on.
     pub(crate) run: Option<String>,
-    /// The path of each file the run's earlier rounds were sent back for ([`work::began_on::sent_back_for`]).
+    /// The path of each file the run's earlier rounds were sent back for, or left outside the tests as they failed
+    /// ([`work::began_on::sent_back_for`]).
     pub(crate) sent_back: Vec<String>,
 }
 
@@ -123,8 +142,7 @@ impl Counted {
 /// were sent back for stays named while it is not as the run began (`outside` from the run's own start), and is named no
 /// longer once it is, and what the round itself changed is named as it is found. A file that the run was sent back for
 /// and another cell changed too is named however the run answers: the run began on a head from which only its own
-/// start tells the two apart. What a round that failed left changed is not held to the run there, as the account of
-/// this module says.
+/// start tells the two apart; no content is named for it then, since that start's would take back the other's commits.
 pub(crate) async fn outside_in_run(
     project: &Project,
     place: &Place,
@@ -132,21 +150,52 @@ pub(crate) async fn outside_in_run(
     counted: &Counted,
     now: Option<&str>,
     tests: &[String],
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Outside>, String> {
     let found = outside(project, place, main, counted.round.as_deref(), now, tests).await?;
     if counted.round == counted.run || counted.sent_back.is_empty() {
         return Ok(found);
     }
     let still = outside(project, place, main, counted.run.as_deref(), now, tests).await?;
-    let mut named: Vec<String> = (found.into_iter())
-        .filter(|path| !counted.sent_back.contains(path))
+    let mut named: Vec<Outside> = (found.into_iter())
+        .filter(|file| !counted.sent_back.contains(&file.path))
         .collect();
-    for path in still {
-        if counted.sent_back.contains(&path) && !named.contains(&path) {
-            named.push(path);
+    for mut file in still {
+        if counted.sent_back.contains(&file.path) && !named.iter().any(|n| n.path == file.path) {
+            // Held to the run's start, an earlier content than others may have committed since.
+            if let (Some(since), Some(now)) = (counted.run.as_deref(), now)
+                && changed_more_than_once(&place.dir, since, now, &file.path).await?
+            {
+                file.from = None;
+            }
+            named.push(file);
         }
     }
     Ok(named)
+}
+
+/// Whether more than one commit from `since` to `now` changed the file. The run changed it, since it was sent back for
+/// it, so where one commit did, the content before is the run's to restore; where more did, some may be another cell's,
+/// which that content would take back. A merge commit changes the file where it holds it as neither parent does, as a
+/// conflict resolved in it, and not where it takes a parent's, whose commit is counted. One start of git for each file
+/// the run is still held to after another run's round, which the diff of the two ends does not tell.
+async fn changed_more_than_once(dir: &Path, since: &str, now: &str, path: &str) -> Result<bool, String> {
+    let range = format!("{since}..{now}");
+    let path = format!(":(literal){path}");
+    let args = [
+        "log",
+        "--full-history",
+        "--diff-merges=combined",
+        "--no-show-signature",
+        "--no-renames",
+        "--name-only",
+        "--format=",
+        &range,
+        "--",
+        &path,
+    ];
+    let listed = git::git(Git::Read, dir, &args).await?;
+    // The path once for each commit that changed it.
+    Ok(listed.lines().filter(|line| !line.is_empty()).count() != 1)
 }
 
 /// The path of each file that differs between the two, a commit or a tree first and a commit second, of those the
@@ -224,7 +273,12 @@ mod tests {
     /// What the run changed outside the tests, as a round of it ends, from the work's head it began on.
     async fn found(repo: &Repo, place: &Place, began: Option<&str>) -> Result<Vec<String>, String> {
         let now = work_head(place).await;
-        outside(&repo.project, place, "main", began, now.as_deref(), &tests()).await
+        paths_of(outside(&repo.project, place, "main", began, now.as_deref(), &tests()).await)
+    }
+
+    /// The paths of the files found, where the look was made.
+    fn paths_of(found: Result<Vec<Outside>, String>) -> Result<Vec<String>, String> {
+        found.map(|found| found.into_iter().map(|file| file.path).collect())
     }
 
     // A work with no change of its own begins where its branch left main.
@@ -251,7 +305,7 @@ mod tests {
         let (now, tests) = (work_head(&place).await, tests());
         let look = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests);
         let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
-        let mut named = named.unwrap();
+        let mut named = paths_of(named).unwrap();
         named.sort();
         assert_eq!(named, ["Cargo.lock", "greeting.txt", "src/lib.rs"]);
         // As a round of the line ends, as `crate::git::tests::starts` counts an operation's starts: the configuration of
@@ -342,6 +396,41 @@ mod tests {
         );
     }
 
+    /// Restores a file the run changed beside the tests from the object the look names, after a later main was taken in
+    /// where `main_moves`, and looks again.
+    async fn restores_from_the_named_object(main_moves: bool) {
+        let (repo, place) = started().await;
+        commits(&place.dir, "src/lib.rs", "pub fn greet() {}\n");
+        let began = work_head(&place).await;
+        commits(&place.dir, "src/lib.rs", "pub fn greet() { todo!() }\n");
+        if main_moves {
+            commits(&repo.project.repo, "README.md", "Read me.\n");
+            run(&place.dir, &["merge", "-q", "--no-edit", "main"]);
+        }
+        let now = work_head(&place).await;
+        let tests = tests();
+        let named = outside(&repo.project, &place, "main", began.as_deref(), now.as_deref(), &tests);
+        let named = named.await.unwrap();
+        assert_eq!(named.len(), 1, "{named:?}");
+        let from = named[0].from.as_deref().expect("a content to restore from");
+        run(&place.dir, &["checkout", from, "--", &named[0].path]);
+        run(&place.dir, &["commit", "-q", "-m", "Restore"]);
+        assert_eq!(found(&repo, &place, began.as_deref()).await, Ok(Vec::new()));
+    }
+
+    // What is named to restore from clears the path when the file is given its content of it. Fails where the object
+    // named is not what the look counts from.
+    #[tokio::test]
+    async fn giving_a_file_the_content_of_the_named_object_clears_it() {
+        restores_from_the_named_object(false).await;
+    }
+
+    // The same with a later main taken in between.
+    #[tokio::test]
+    async fn giving_a_file_the_content_of_the_named_object_clears_it_past_a_later_main() {
+        restores_from_the_named_object(true).await;
+    }
+
     // A file is named by its path as it is, whatever it holds, never quoted or escaped as git quotes a path it prints
     // a line for; and a directory of tests whose name reads as a pattern is still the tests' directory.
     #[tokio::test]
@@ -372,14 +461,16 @@ mod tests {
             handed: Vec::new(),
             asks: Vec::new(),
             found: (paths.iter())
-                .map(|path| decide::run::Unmet::NotATest { path: path.to_string() })
+                .map(|path| decide::run::Unmet::NotATest {
+                    path: path.to_string(),
+                    from: None,
+                })
                 .collect(),
             said: Box::default(),
             engine: Vec::new(),
             waits_for: None,
             read: Vec::new(),
             seen: Vec::new(),
-            protected: std::collections::BTreeMap::new(),
             expected: std::collections::BTreeMap::new(),
             protected_reasons: Default::default(),
         }
@@ -461,7 +552,7 @@ mod tests {
     /// What the round changed outside the tests as it ends, counted from `counted`.
     async fn found_in_run(repo: &Repo, place: &Place, counted: &Counted) -> Result<Vec<String>, String> {
         let now = work_head(place).await;
-        outside_in_run(&repo.project, place, "main", counted, now.as_deref(), &tests()).await
+        paths_of(outside_in_run(&repo.project, place, "main", counted, now.as_deref(), &tests()).await)
     }
 
     // The case of a run that began before heads were kept and was sent back, round after round, for what other cells
@@ -576,13 +667,13 @@ mod tests {
         let same = counted(&run, &run, &["notes.md"]);
         let look = outside_in_run(&repo.project, &place, "main", &same, now.as_deref(), &tests);
         let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
-        assert_eq!(named, Ok(vec!["notes.md".to_string()]));
+        assert_eq!(paths_of(named), Ok(vec!["notes.md".to_string()]));
         crate::git::tests::starts::made(&starts, &[("git read", 6)]);
         // Where another run came between but the run was sent back for nothing, one look is made as well.
         let none = counted(&mid, &run, &[]);
         let look = outside_in_run(&repo.project, &place, "main", &none, now.as_deref(), &tests);
         let (named, starts) = crate::git::tests::starts::counted(&repo, look).await;
-        assert_eq!(named, Ok(Vec::new()));
+        assert_eq!(paths_of(named), Ok(Vec::new()));
         crate::git::tests::starts::made(&starts, &[("git read", 6)]);
     }
 

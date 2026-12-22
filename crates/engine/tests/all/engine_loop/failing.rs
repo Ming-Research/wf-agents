@@ -19,6 +19,7 @@ fn failed(run: RunId) -> Event {
         failure: Failure::Other,
         resets: None,
         hindrance: None,
+        outside: Vec::new(),
         spent: spent(1),
         stopped_after_ms: None,
     }
@@ -39,6 +40,7 @@ fn a_round_that_fails_ends_and_pauses_its_work_with_the_reason_in_one_moment() {
             failure: Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         })
     );
     assert_eq!(w.work.spent.get(&(write, 1)), Some(&spent(1)));

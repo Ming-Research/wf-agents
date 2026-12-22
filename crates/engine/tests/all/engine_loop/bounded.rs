@@ -156,6 +156,7 @@ fn pauses(w: &mut W) -> Reads {
         failure: Failure::Other,
         resets: None,
         hindrance: None,
+        outside: Vec::new(),
         spent: spent(1),
         stopped_after_ms: None,
     };

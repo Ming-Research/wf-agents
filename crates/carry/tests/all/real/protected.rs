@@ -97,3 +97,42 @@ async fn a_return_sent_back_for_another_fault_keeps_the_reason_it_gave_for_the_g
         .count();
     assert_eq!(asked, 1, "asked once");
 }
+
+// A reason is for the change it was given with. The build says why it changes the guide, is sent back for an edit it
+// left, and changes the guide again saying nothing: it is sent back until it says why of the guide as it now is. Fails
+// where the earlier reason is taken for the later change.
+#[tokio::test]
+async fn a_reason_given_for_a_guide_that_changed_since_is_asked_for_again() {
+    let fake = Fake {
+        build_changes_guide: true,
+        build_explains_the_guide: true,
+        build_leaves_an_edit: true,
+        build_rewrites_guide_once_sent_back: true,
+        ..Fake::default()
+    };
+    let mut real = Real::trial(fake);
+    let work = real.add().await;
+    real.let_on(work);
+    // The first return asks the owner as it ends, sent back as it is: the wait is for the round that changed the guide
+    // again to have ended, by the round after it or by the run's end.
+    let judged = |real: &Real| {
+        let kept = real.work(work);
+        (kept.records.started.iter())
+            .find(|run| run.cell.0 == "build")
+            .is_some_and(|run| {
+                kept.given.contains_key(&(run.run, 3)) || kept.records.finished.iter().any(|f| f.run == run.run)
+            })
+    };
+    real.until(judged).await;
+    let kept = real.work(work);
+    let build = real.run_of(work, "build");
+    let unsaid = Unmet::Unexplained {
+        path: "AGENTS.md".to_string(),
+    };
+    assert_eq!(
+        kept.given.get(&(build, 3)),
+        Some(&Given::SentBack(vec![unsaid])),
+        "{:?}",
+        kept.given
+    );
+}

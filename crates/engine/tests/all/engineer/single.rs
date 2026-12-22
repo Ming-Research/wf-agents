@@ -1087,6 +1087,7 @@ fn the_better_way_cell_runs_until_it_has_handed_in_once() {
         failure: decide::run::Failure::Other,
         resets: None,
         hindrance: None,
+        outside: Vec::new(),
         spent: Spent::NOTHING,
         stopped_after_ms: None,
     });

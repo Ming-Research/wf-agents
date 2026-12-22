@@ -3133,7 +3133,6 @@ pub(crate) mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
-                protected: Default::default(),
                 expected: Default::default(),
                 protected_reasons: Default::default(),
             }
@@ -3143,6 +3142,7 @@ pub(crate) mod tests {
                 failure: Failure::Passing,
                 resets: None,
                 hindrance: None,
+                outside: Vec::new(),
             }
         }
     }
@@ -3949,24 +3949,28 @@ pub(crate) mod tests {
             failure: Failure::Passing,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         };
         let guarded = || Back::Failed {
             why: "its context grew past its lines".to_string(),
             failure: Failure::Guarded,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         };
         let flagged = || Back::Failed {
             why: "the safety check flagged it".to_string(),
             failure: Failure::Flagged,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         };
         let too_long = || Back::Failed {
             why: "the prompt is too long".to_string(),
             failure: Failure::PromptTooLong,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
         };
         vec![
             Box::new(|g: &mut Grown| g.wrote("request", decide::Outsider::Person)),

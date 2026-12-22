@@ -633,6 +633,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     failure: Failure::Other,
                     resets: None,
                     hindrance: None,
+                    outside: Vec::new(),
                     spent,
                     stopped_after_ms: None,
                 },
@@ -695,7 +696,6 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                     waits_for: came.waits_for,
                     read: came.read,
                     seen: came.seen,
-                    protected: came.protected,
                     expected: came.expected,
                     protected_reasons: Box::new(came.protected_reasons),
                 };
@@ -709,6 +709,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
             failure,
             resets,
             hindrance,
+            outside,
             stopped_after_ms,
             spent,
         } => {
@@ -745,6 +746,7 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
                         failure,
                         resets,
                         hindrance,
+                        outside,
                     }
                     .into(),
                 );
@@ -2172,10 +2174,8 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             said,
             read,
             seen,
-            protected,
             ..
         } => run::Return::Came {
-            protected: protected.clone(),
             dealt_with: dealt_with.clone(),
             writes: writes(handed),
             calls: asks.len(),
@@ -2208,7 +2208,6 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: BTreeMap::new(),
         },
         Back::HandedIn(handed) => run::Return::Came {
             dealt_with: told.ran_by.clone(),
@@ -2219,7 +2218,6 @@ pub(crate) fn log(flow: &Compiled, work: &Work, run: RunId, told: &Told) -> run:
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: BTreeMap::new(),
         },
         Back::Failed {
             why,
@@ -2584,6 +2582,7 @@ mod tests {
                 failure: Failure::Passing,
                 resets: None,
                 hindrance: None,
+                outside: Vec::new(),
             }
             .into(),
         );

@@ -1686,6 +1686,8 @@ pub struct RoundReply {
     work: WorkNumber,
     run: RunId,
     to: mpsc::UnboundedSender<Message>,
+    /// The files a failed round's run changed outside the project's tests, which its failure keeps.
+    outside: Vec<String>,
 }
 
 /// The way to give a call its result, once.
@@ -1700,7 +1702,18 @@ impl RoundReply {
     /// The reply that says what came of it down this channel, as the loop makes it; whoever tests a carrier makes one
     /// to read what the carrier says.
     pub fn new(work: WorkNumber, run: RunId, to: mpsc::UnboundedSender<Message>) -> Self {
-        RoundReply { work, run, to }
+        RoundReply {
+            work,
+            run,
+            to,
+            outside: Vec::new(),
+        }
+    }
+
+    /// The files the round's run changed outside the project's tests, for a failure said after this to keep them.
+    pub fn outside_tests(mut self, outside: Vec<String>) -> Self {
+        self.outside = outside;
+        self
     }
 
     /// The way to say, while the round is under way, what each of its tries runs on and which session of its line it
@@ -1832,6 +1845,7 @@ impl RoundReply {
             failure,
             resets,
             hindrance,
+            outside: self.outside,
             spent,
             stopped_after_ms,
         };

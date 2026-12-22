@@ -13,6 +13,8 @@ first = "Checked commit {commit}"
 checked = "The work's branch was checked against {main} at {head}{by}"
 by = " by {by}"
 passed = "{checked}: it passed."
+# Where main already holds the commit `{commit}`, which a merge request with no answer asked for: nothing is run.
+landed = "The main branch {main} at {head} already holds the commit {commit}, which a merge request asked for: nothing was run, and the merge settles it."
 failed = "{checked}: it did not pass."
 why = "{checked}. {why}"
 held = "{checked}: it did not pass, and what fails here also fails on {main}. The work waits for {main} to pass, and is checked again each time {main} moves.\n\n{why}"

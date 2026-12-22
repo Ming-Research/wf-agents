@@ -223,6 +223,7 @@ fn a_cancel_asked_once_the_merge_round_has_failed_is_taken() {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent,
             stopped_after_ms: None,
         },
@@ -265,6 +266,7 @@ fn merge_round_failed_after_sending(h: &mut H, work: WorkNumber, answered: Optio
             failure: decide::run::Failure::Passing,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent,
             stopped_after_ms: None,
         },
@@ -284,6 +286,7 @@ fn merge_round_failed_before_sending(h: &mut H, work: WorkNumber) {
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent,
             stopped_after_ms: None,
         },
@@ -408,6 +411,7 @@ fn a_work_whose_merge_landed_and_whose_round_failed_for_good_after_it_is_read_as
             failure: decide::run::Failure::Other,
             resets: None,
             hindrance: None,
+            outside: Vec::new(),
             spent,
             stopped_after_ms: None,
         },
@@ -534,6 +538,99 @@ fn a_cancel_is_still_refused_where_the_owner_wrote_the_request_again_while_the_m
         h.decision(wa)
     );
     assert!(h.d().work(wa).unwrap().work.records.cancelled().is_none());
+}
+
+/// As `plain`, where a new version of the request stops the merge's round under way, as a new list of a lot does.
+fn stopping() -> flow::compile::Compiled {
+    let flow = r#"
+        name = "stopping"
+        order = ["write", "merge"]
+        [limits]
+        runs = 2
+        returns = 2
+        calls = 3
+        leaves = 3
+    "#;
+    let parts = [
+        ("lines/main.toml", ""),
+        ("blocks/request.toml", "from = \"main\"\nstops_acts = true\n"),
+        ("blocks/text.toml", ""),
+        ("blocks/merged.toml", "shown = true\n"),
+        START_BLOCK,
+        RUNNING_BLOCK,
+    ];
+    let write = r#"
+        title = "Write"
+        kind = "agent"
+        line = "main"
+        task = "Write the text the request asks for."
+        watches = ["start", "request"]
+        outputs = ["text"]
+
+        [kinds]
+        start = "last_and_latest"
+        request = "last_and_latest"
+    "#;
+    let merge = r#"
+        title = "Merge"
+        kind = "engine"
+        act = "merge"
+        watches = ["text", "request"]
+        outputs = ["merged"]
+    "#;
+    compiled(flow, &parts, &[("write", write), ("merge", merge)])
+}
+
+// The merge round sent its request and was stopped by a new version of what it watches, so that its run is abandoned: the request has no answer and may still land, and a cancel is refused. Reference: decision
+// `a-cancel-meeting-a-merge-under-way-is-refused`, "or the merge request the engine sent has no answer". Fails where the
+// doubt is held by the open run and not by the request.
+#[test]
+fn a_cancel_is_refused_while_the_request_of_an_abandoned_merge_run_has_no_answer() {
+    let mut h = H::with(vec![stopping()]);
+    let (a, wa) = h.add(new_item("a", &[], "stopping"));
+    h.let_on(wa);
+    h.hands_in(wa, &[("text", None)]);
+    let (run, cell, ..) = h.round(wa);
+    assert_eq!(cell, "merge");
+    h.on(
+        wa,
+        Event::MergeSent {
+            pull: 7,
+            checked: "c0ffee".to_string(),
+        },
+    );
+    h.on(wa, wrote("request", Outsider::Outside, None));
+    let spent = h.spent();
+    h.on(
+        wa,
+        Event::Returned {
+            run,
+            came: Came::default(),
+            spent,
+        },
+    );
+    let kept = &h.d().work(wa).expect("the work").work;
+    assert!(
+        kept.records.abandoned.iter().any(|a| a.run == run),
+        "the run of the merge was abandoned: {:?}",
+        h.decision(wa)
+    );
+    assert_eq!(
+        refused(&mut h, vec![(a, Asked::Cancel)]),
+        unchangeable(a, Unchangeable::MergeInDoubt)
+    );
+    // The request answered as not landed, as the check answers one main moved past, the doubt is gone with no run of
+    // the merge ever open again.
+    h.on(
+        wa,
+        Event::MergeSettled {
+            pull: 7,
+            checked: "c0ffee".to_string(),
+            landed: false,
+        },
+    );
+    let (changed, _) = h.changes(vec![(a, Asked::Cancel)]).expect("the cancel is taken");
+    assert_eq!(changed, [true]);
 }
 
 #[test]

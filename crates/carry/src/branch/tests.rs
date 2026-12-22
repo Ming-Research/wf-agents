@@ -862,7 +862,6 @@ fn kept(
         waits_for: None,
         read: Vec::new(),
         seen: Vec::new(),
-        protected: Default::default(),
         expected,
         protected_reasons: Box::new(protected_reasons),
     }
@@ -877,6 +876,7 @@ async fn the_reason_of_an_expected_value_given_last_is_listed_where_runs_returne
         let explained = work::Explained {
             why: why.to_string(),
             told,
+            worktree: None,
         };
         kept([("data/a.txt".to_string(), explained)].into(), BTreeMap::new())
     })
@@ -891,6 +891,7 @@ async fn the_reason_of_a_protected_file_given_last_is_listed_where_runs_returned
         let reasoned = work::Reasoned {
             why: Some(why.to_string()),
             told,
+            worktree: None,
         };
         kept(BTreeMap::new(), [("AGENTS.md".to_string(), reasoned)].into())
     })

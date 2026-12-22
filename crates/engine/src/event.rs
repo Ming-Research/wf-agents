@@ -120,6 +120,9 @@ pub enum Event {
         failure: Failure,
         resets: Option<Time>,
         hindrance: Option<Hindrance>,
+        /// Of a round of a line that changes only the project's tests that failed after its program started, the files
+        /// its run changed outside the tests as it failed.
+        outside: Vec<String>,
         /// The time limit, in milliseconds, at which the engine stopped the round, where it did.
         stopped_after_ms: Option<u64>,
         spent: Spent,
@@ -360,9 +363,6 @@ pub struct Came {
     /// in, which the commit seen may be the waiting cell's own does not change. It is kept with the round, in the shape
     /// of `read`, so that what let the return pass is known without looking at the branch.
     pub seen: Vec<Handed>,
-    /// Why the return says the work changes each file the project protects, by the file's path, as the agent wrote it:
-    /// kept with the return, so that a return after it that is sent back for something else need not say it again.
-    pub protected: BTreeMap<String, String>,
     /// Each file of the project's expected values that the work's branch changes as the round ends, of which the return,
     /// or an earlier return of the work for the file's change as it was then, says why, kept with the return so that a
     /// later one need not say it again while the file's change is the same.

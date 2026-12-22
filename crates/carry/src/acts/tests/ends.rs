@@ -632,6 +632,174 @@ async fn a_check_whose_run_has_no_time_in_the_records_fails_saying_so() {
     assert_eq!(acts.inner.host.asked(), []);
 }
 
+/// Checks the work, whose merge request for `requested` has no answer, and gives what the check said: whether it told
+/// the request landed, the value and words of its choice, and what it asked of the host.
+async fn checked_with_a_request(repo: &Repo, requested: &str) -> (Vec<bool>, Option<(String, String)>, Vec<Asked>) {
+    let head = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let code = format!("Greets the user, in commit {head}.");
+    let mut kept = written(&[("code", code.as_str())]);
+    let at = kept.tick();
+    kept.records.push_merge_sent(decide::MergeSent {
+        at,
+        pull: 7,
+        checked: requested.to_string(),
+    });
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(repo, Fake::new(&main).judges(Ok(Some(Verdict::default()))));
+    let round = checking(item("Greet the user"), kept);
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    acts.give(round, RoundReply::new(WORK, RunId(4), to));
+    let (mut settled, mut choice) = (Vec::new(), None);
+    loop {
+        let message = told.recv().await.expect("the round ends");
+        let service::Message::Happened { event, .. } = message else {
+            continue;
+        };
+        match event {
+            engine::Event::MergeSettled { landed, .. } => settled.push(landed),
+            engine::Event::Returned { came, .. } => {
+                choice = (came.writes.iter())
+                    .find(|h| h.block.to_string() == "passed")
+                    .and_then(|h| Some((h.value.clone()?, h.content.to_string())));
+                break;
+            }
+            engine::Event::Failed { .. } => break,
+            _ => {}
+        }
+    }
+    (settled, choice, acts.inner.host.asked())
+}
+
+/// A started work whose branch has a commit of its own, and that commit.
+async fn built(repo: &Repo) -> String {
+    started(repo).await;
+    commit(&repo.place(WORK).dir, "weather.txt", "Bye.\n")
+}
+
+/// A commit holding the tree of `of`, made on `parent` and on no branch, as the check makes the commit a merge lands.
+fn made_on(repo: &Repo, of: &str, parent: &str) -> String {
+    let tree = format!("{of}^{{tree}}");
+    run(
+        &repo.project.repo,
+        &["commit-tree", &tree, "-p", parent, "-m", "Made to be landed"],
+    )
+}
+
+/// The check run again over a request whose commit main holds, main having moved on in the same file where `moved_on`.
+async fn passes_the_work_main_holds(moved_on: bool) {
+    let repo = Repo::new("true");
+    let head = built(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let requested = made_on(&repo, &head, &main);
+    run(&repo.project.repo, &["merge", "-q", "--ff-only", &requested]);
+    if moved_on {
+        commit(&repo.project.repo, "weather.txt", "Bye now.\n");
+    }
+    let (settled, choice, asked) = checked_with_a_request(&repo, &requested).await;
+    let (value, words) = choice.expect("the check says");
+    assert_eq!(value, "yes", "{words}");
+    assert!(
+        words.contains(&format!("already holds the commit {requested}")),
+        "{words}"
+    );
+    assert_eq!(settled, Vec::<bool>::new(), "the merge settles it");
+    assert_eq!(asked, [Asked::Main]);
+}
+
+// A merge request the engine sent and has no answer to, whose commit main holds (git's own merge in the project's
+// repository is the oracle: the push landed and its answer was lost): the check run again passes the work, naming the
+// commit, and asks the host nothing but main's head. Fails where the check judges by the empty difference from main, or
+// judges the work again.
+#[tokio::test]
+async fn a_check_does_not_fail_a_work_whose_unanswered_merge_request_main_holds() {
+    passes_the_work_main_holds(false).await;
+}
+
+// The same where main has moved on in the same file since.
+#[tokio::test]
+async fn a_check_does_not_fail_a_work_main_holds_and_has_moved_on_from() {
+    passes_the_work_main_holds(true).await;
+}
+
+/// The check over a request main has moved past, the work then conflicting with main where `conflicting`, else
+/// changing nothing against it: it is answered as not landed, before the check's own verdict.
+async fn answers_a_request_main_moved_past(conflicting: bool) {
+    let repo = Repo::new("true");
+    let head = built(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let requested = made_on(&repo, &head, &main);
+    match conflicting {
+        true => commit(&repo.project.repo, "weather.txt", "Ta-ta.\n"),
+        // Both files the branch adds, so that its merge changes nothing against main.
+        false => {
+            commit(&repo.project.repo, "farewell.txt", "Bye.\n");
+            commit(&repo.project.repo, "weather.txt", "Bye.\n")
+        }
+    };
+    let (settled, choice, _) = checked_with_a_request(&repo, &requested).await;
+    assert_eq!(settled, [false]);
+    // A conflict with a main the round's records do not say is no verdict: the round fails in passing.
+    let verdict = if conflicting { None } else { Some("no") };
+    assert_eq!(choice.map(|(value, _)| value).as_deref(), verdict);
+}
+
+// A request whose commit main has moved past can no longer land (git refuses the push that is not forced), so the check
+// answers it as not landed where the work then turns out to conflict, before the round ends. Fails where only a merge round answers a request,
+// or the answer is told after the verdict.
+#[tokio::test]
+async fn a_check_answers_a_request_main_moved_past_as_not_landed_before_its_verdict() {
+    answers_a_request_main_moved_past(true).await;
+}
+
+// The same where the change is empty.
+#[tokio::test]
+async fn a_check_answers_a_request_main_moved_past_of_a_change_now_empty() {
+    answers_a_request_main_moved_past(false).await;
+}
+
+/// Checks a work whose merge request has no answer and may still have landed or may still land, as `case` says, and
+/// gives what the check told of it.
+async fn told_of_a_request_that_may_still_land(case: &str) -> Vec<bool> {
+    let repo = Repo::new("true");
+    let head = built(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let below = match case {
+        "made on others" => made_on(&repo, &head, &main),
+        _ => main.clone(),
+    };
+    let requested = made_on(&repo, &head, &below);
+    if case == "a later parent" {
+        commit(&repo.project.repo, "other.txt", "Other.\n");
+        run(
+            &repo.project.repo,
+            &["merge", "-q", "--no-ff", "-m", "Merged by hand", &requested],
+        );
+    }
+    checked_with_a_request(&repo, &requested).await.0
+}
+
+// While main's head is an ancestor of the requested commit the push may still land: nothing is told. Fails where the
+// request is told as not landed.
+#[tokio::test]
+async fn a_check_leaves_a_request_unanswered_while_main_is_below_its_commit() {
+    assert_eq!(told_of_a_request_that_may_still_land("next").await, Vec::<bool>::new());
+}
+
+// The same of a commit made on others in a lot, whose push puts them on main together.
+#[tokio::test]
+async fn a_check_leaves_a_request_unanswered_whose_commit_stands_on_others_of_its_lot() {
+    let told = told_of_a_request_that_may_still_land("made on others").await;
+    assert_eq!(told, Vec::<bool>::new());
+}
+
+// A commit main holds only as a later parent did not land by the request: nothing is told. Fails where it is told as
+// not landed, or landed.
+#[tokio::test]
+async fn a_check_leaves_a_request_unanswered_whose_commit_main_holds_only_as_a_later_parent() {
+    let told = told_of_a_request_that_may_still_land("a later parent").await;
+    assert_eq!(told, Vec::<bool>::new());
+}
+
 // A verdict that holds the work, what failed failing on main as well, writes the check's choice alone, saying so, and
 // none of the blocks a failure is written into, so that no cell is told of a failure that is not the work's; and what
 // the host found beyond the work is handed in as the check's observations. Well under a second alone: a repository on
@@ -1022,6 +1190,7 @@ fn what_the_host_says_beside_its_verdict_is_written_with_the_check() {
         asks: None,
         lot: None,
         hold: None,
+        landed: false,
         reasons: Default::default(),
     };
     let outputs = vec![
@@ -1474,6 +1643,7 @@ fn after_failures(mut round: Round, failures: usize) -> Round {
                     failure: decide::run::Failure::Passing,
                     resets: None,
                     hindrance: None,
+                    outside: Vec::new(),
                 }
                 .into(),
             );
@@ -1981,6 +2151,7 @@ async fn explaining(repo: &Repo, head: &str) -> work::Back {
     let explained = work::Explained {
         why: "The plan says two.".to_string(),
         told: serde_json::to_string(&change.files[0].told).unwrap(),
+        worktree: None,
     };
     work::Back::Returned {
         dealt_with: Vec::new(),
@@ -1992,7 +2163,6 @@ async fn explaining(repo: &Repo, head: &str) -> work::Back {
         waits_for: None,
         read: Vec::new(),
         seen: Vec::new(),
-        protected: Default::default(),
         expected: [("data/a.txt".to_string(), explained)].into(),
         protected_reasons: Default::default(),
     }
@@ -2040,7 +2210,6 @@ async fn a_protected_change_with_no_reason_is_listed_and_reviewed_once_the_owner
         waits_for: None,
         read: Vec::new(),
         seen: Vec::new(),
-        protected: Default::default(),
         expected: Default::default(),
         protected_reasons: Box::new(came.protected_reasons),
     };

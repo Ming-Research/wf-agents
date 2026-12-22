@@ -65,6 +65,29 @@ pub(crate) fn told(told: &str) -> Option<Told> {
     serde_json::from_str(told).ok()
 }
 
+/// Whether a reason kept with the change `told`, and `worktree` as the worktree held it, holds for the file's change as
+/// it is.
+pub(crate) fn holds(told: &str, worktree: Option<&str>, file: &File) -> bool {
+    [Some(told), worktree]
+        .into_iter()
+        .flatten()
+        .filter_map(self::told)
+        .any(|kept| kept.is(&file.told))
+}
+
+/// The reason the latest return of the work that gave one for the file's change as it is gave of a protected file, and
+/// whether the change it was kept with is that very change and not only the one the worktree held.
+pub(crate) fn kept_protected(work: &Work, file: &File) -> Option<(String, bool)> {
+    work.returns_latest_first().find_map(|back| {
+        let Back::Returned { protected_reasons, .. } = back else {
+            return None;
+        };
+        let kept = protected_reasons.get(&file.path)?;
+        let why = kept.why.as_ref().filter(|why| !why.trim().is_empty())?;
+        holds(&kept.told, kept.worktree.as_deref(), file).then(|| (why.clone(), holds(&kept.told, None, file)))
+    })
+}
+
 impl Lists {
     /// The lists the flow has of the paths the project declares, with what the records of the work keep for them. Where
     /// it has none, the records are not read.
@@ -383,6 +406,7 @@ protected_reasons = "latest"
         let explained = Explained {
             why: why.to_string(),
             told: told.to_string(),
+            worktree: None,
         };
         [("data/a.txt".to_string(), explained)].into()
     }
@@ -391,6 +415,7 @@ protected_reasons = "latest"
         let reasoned = Reasoned {
             why: why.map(str::to_string),
             told: told.to_string(),
+            worktree: None,
         };
         [("AGENTS.md".to_string(), reasoned)].into()
     }
@@ -637,7 +662,6 @@ protected_reasons = "latest"
             waits_for: None,
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
             expected,
             protected_reasons: Default::default(),
         }

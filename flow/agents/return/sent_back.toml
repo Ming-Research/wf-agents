@@ -81,6 +81,8 @@ unexplained_expected = "`{path}` holds expected values of the project's tests. T
 # A file, `{path}`, that the run of a line that changes only the project's tests changed on the work's branch, and that
 # is none of the project's tests (`[tests]` of its declaration).
 not_a_test = "`{path}` is not one of the project's tests, which are the only files your line changes: take back what this run changed in it."
+# The same, where the engine says which commit or tree, `{from}`, holds the content that clears it.
+not_a_test_from = "`{path}` is not one of the project's tests, which are the only files your line changes: take back what this run changed in it, giving it the content it has in `{from}`, or removing it where `{from}` has none."
 # A commit of the work's branch as the round left it, `{commit}`, not on main, whose author `{author}` or committer
 # `{committer}` is not `{identity}`, the one every commit of the work is by.
 not_by_identity = "The commit {commit} is by {author}, committed by {committer}; every commit of the work is by {identity}: make it again as that."

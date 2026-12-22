@@ -419,13 +419,8 @@ fn why_a_return_changes_each_protected_file_is_read_for_the_look_at_the_branch()
         ("flow/cell.toml".to_string(), " Needed. ".to_string()),
     ]);
     assert_eq!(said.protected, expected);
-    // The reasons stand in what the run keeps of the return, for a return that completes it to be held to them, and
-    // nothing else of the reading changes.
-    let kept = Came {
-        protected: expected.clone(),
-        ..worked()
-    };
-    assert_eq!(said.came, kept, "it changes nothing else of the reading");
+    // Nothing else of the reading changes.
+    assert_eq!(said.came, worked(), "it changes nothing else of the reading");
     // Left out, null, or written as a string that holds it.
     assert_eq!(reading(&work()).protected, BTreeMap::new());
     r["outcome"]["protected_changes"] = Value::Null;
@@ -457,13 +452,10 @@ fn why_a_return_that_asks_for_tools_changes_files_is_read_beside_its_calls() {
     let protected = BTreeMap::from([("AGENTS.md".to_string(), "The guide must say it.".to_string())]);
     let expected = BTreeMap::from([("data/a.txt".to_string(), "The plan says two.".to_string())]);
     assert_eq!((said.protected, said.expected), (protected.clone(), expected));
-    let asked = Came {
-        protected,
-        ..Came::asks(vec![Ask::Tool {
-            name: "query".to_string(),
-            input: r#"{"sql":"select 1"}"#.to_string(),
-        }])
-    };
+    let asked = Came::asks(vec![Ask::Tool {
+        name: "query".to_string(),
+        input: r#"{"sql":"select 1"}"#.to_string(),
+    }]);
     assert_eq!(said.came, asked);
     // A reason that is no text is not of the form.
     let not_text = json!({"tools": {"protected_changes": {"AGENTS.md": 3}}});

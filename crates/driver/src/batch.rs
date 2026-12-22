@@ -1988,7 +1988,7 @@ impl OnCopies<'_> {
                 let begins = room.is_some_and(|room| Self::begins_merge(held, room));
                 item.merging = changes::merging(&held.flow, &held.work) || begins;
                 item.merge_under_way = changes::merge_under_way(&held.flow, &held.work);
-                item.merge_may_have_landed = changes::merge_may_have_landed(&held.flow, &held.work);
+                item.merge_may_have_landed = held.work.merge_may_have_landed();
             }
         }
         planned

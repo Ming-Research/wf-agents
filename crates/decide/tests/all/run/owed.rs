@@ -42,7 +42,6 @@ fn committed(read: &[&str]) -> Round {
             questions: Vec::new(),
             read: read.iter().map(|&b| b.into()).collect(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     }

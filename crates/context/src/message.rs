@@ -1136,7 +1136,8 @@ impl Build<'_> {
             Unmet::Unexplained { path } => vec![("path", path.clone())],
             Unmet::Refused { path } => vec![("path", path.clone())],
             Unmet::UnexplainedExpected { path } => vec![("path", path.clone())],
-            Unmet::NotATest { path } => vec![("path", path.clone())],
+            Unmet::NotATest { path, from: None } => vec![("path", path.clone())],
+            Unmet::NotATest { path, from: Some(from) } => vec![("path", path.clone()), ("from", from.clone())],
             Unmet::NotByIdentity {
                 commit,
                 author,

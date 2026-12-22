@@ -477,7 +477,7 @@ impl<H: Host> Inner<H> {
         if !decide::view::reviews_cover(&round.flow.flow, &round.kept.records, &round.cell.id, submission_block) {
             return Ok(fail(words.reviews_stale.clone()));
         }
-        if round.kept.merge_may_have_landed() {
+        if self.merge_in_doubt(round, place, stop).await? {
             return Err(Failed::refused(words.pending_merge.clone()));
         }
         let _held = working_in(&self.repository, stop).await;
@@ -506,6 +506,21 @@ impl<H: Host> Inner<H> {
         ]))
     }
 
+    /// Whether a merge request of the work may be on main. Where one is in doubt, main is read and each request it
+    /// has moved past is answered as not landed ([`answered_from_main`]); a landed one is left to the merge, which
+    /// settles it.
+    async fn merge_in_doubt(&self, round: &Round, place: &git::Place, stop: &Stop) -> Result<bool, Failed> {
+        if !round.kept.merge_may_have_landed() {
+            return Ok(false);
+        }
+        let _held = working_in(&self.repository, stop).await;
+        let project = &self.project;
+        git::configuration(project, place).await?;
+        let main = self.host.main().await?;
+        git::configuration(project, place).await?;
+        Ok(answered_from_main(&project.repo, &main, &round.kept, stop).await?.doubt)
+    }
+
     pub(super) async fn complete_unchanged(
         &self,
         round: &Round,
@@ -523,7 +538,7 @@ impl<H: Host> Inner<H> {
         else {
             return Err(Failed::passing(words.proof_changed.clone()));
         };
-        if round.kept.merge_may_have_landed() {
+        if self.merge_in_doubt(round, place, stop).await? {
             return Err(Failed::refused(words.pending_merge.clone()));
         }
         let _held = working_in(&self.repository, stop).await;
@@ -917,6 +932,66 @@ mod tests {
             "moving to main added no new normalized head"
         );
         assert_eq!(host.asked(), [Asked::Main, Asked::Main]);
+    }
+
+    // A merge request with no answer stops no-change completion only while its commit may still land: once main has
+    // moved past it, completion answers it from main and goes on. Git's ancestry is the oracle. Fails where completion
+    // refuses a request main moved past, or goes on over one that may still land.
+    #[tokio::test]
+    async fn completion_goes_on_over_a_request_main_moved_past_and_not_over_one_that_may_still_land() {
+        for moved_past in [true, false] {
+            let repo = Repo::new("true");
+            let place = repo.place(WorkNumber(7));
+            let head = run(&repo.project.repo, &["rev-parse", "main"]);
+            git::start(&repo.project, &place, &head, &head, ()).await.unwrap();
+            let tree = format!("{head}^{{tree}}");
+            let requested = run(
+                &repo.project.repo,
+                &["commit-tree", &tree, "-p", &head, "-m", "Made to be landed"],
+            );
+            let main = match moved_past {
+                true => commit(&repo.project.repo, "weather.txt", "Main's weather.\n"),
+                false => head.clone(),
+            };
+            let mut round = ending(&Proof {
+                head,
+                main: main.clone(),
+                basis: Basis::Numbered {
+                    version_numbers: BTreeMap::new(),
+                },
+            });
+            let kept = Arc::make_mut(&mut round.kept);
+            let at = kept.tick();
+            kept.records.push_merge_sent(decide::MergeSent {
+                at,
+                pull: 7,
+                checked: requested,
+            });
+            let acts = Acts::new(
+                Arc::new(Fake::new(&main)),
+                repo.project.clone(),
+                repo.data.clone(),
+                TAG.to_string(),
+                super::super::words(),
+            );
+            let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+            let reply = RoundReply::new(round.work, round.run, to);
+            acts.give(round, reply);
+            let mut settled = Vec::new();
+            let done = loop {
+                let service::Message::Happened { event, .. } = told.recv().await.expect("the round ends") else {
+                    continue;
+                };
+                match event {
+                    engine::Event::MergeSettled { landed, .. } => settled.push(landed),
+                    engine::Event::Returned { .. } => break true,
+                    engine::Event::Failed { .. } => break false,
+                    _ => {}
+                }
+            };
+            assert_eq!(done, moved_past);
+            assert_eq!(settled, if moved_past { vec![false] } else { Vec::new() });
+        }
     }
 
     #[tokio::test]

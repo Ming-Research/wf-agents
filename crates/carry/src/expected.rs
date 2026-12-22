@@ -5,9 +5,9 @@
 //!
 //! The work's own change under those paths is told as [`crate::file_changes`] tells it. As a round of a line that may
 //! change the work ends, a file of the change is explained where the return says why of it, or where any earlier return
-//! of the work gave a reason for the file's change as it is now ([`Told::is`]), the latest such return's reason
-//! standing, so that a change taken back and made again has its earlier reason: a file of neither is unexplained, and
-//! the return is sent back for it. The reasons are kept with the return that gave
+//! of the work gave a reason for the file's change as it is now ([`Told::is`], committed or as the worktree then held
+//! it), the latest such return's reason standing, so that a change taken back and made again has its earlier reason: a
+//! file of neither is unexplained, and the return is sent back for it. The reasons are kept with the return that gave
 //! them, each with the change it was given for ([`work::Explained`]); what is judged is read from those records alone,
 //! never from the text of the datum, which is written for its reader and holds words an agent wrote.
 
@@ -36,9 +36,7 @@ fn standing(work: &Work, file: &File) -> Option<String> {
         };
         let kept = expected.get(&file.path)?;
         // default: a reason kept in a form this cannot read stands for nothing.
-        crate::reasons::told(&kept.told)?
-            .is(&file.told)
-            .then(|| kept.why.clone())
+        crate::reasons::holds(&kept.told, kept.worktree.as_deref(), file).then(|| kept.why.clone())
     })
 }
 
@@ -49,18 +47,49 @@ type Explaining<'c> = (Vec<(&'c File, Explained)>, Vec<String>);
 /// The explained files of a change and the paths of those that are not, as the return `given` says why of each file and
 /// the work's earlier returns say it. Fails where the change of a file cannot be kept in the form the engine reads it
 /// back in.
-fn explaining<'c>(work: &Work, change: &'c Change, given: &BTreeMap<String, String>) -> Result<Explaining<'c>, String> {
+fn explaining<'c>(
+    work: &Work,
+    change: &'c Change,
+    worktree: &'c [File],
+    given: &BTreeMap<String, String>,
+) -> Result<Explaining<'c>, String> {
     let (mut explained, mut unexplained) = (Vec::new(), Vec::new());
+    let kept = |file: &File| {
+        serde_json::to_string(&file.told).map_err(|e| format!("the change of {} could not be kept: {e}", file.path))
+    };
     for file in &change.files {
         let said = given.get(&file.path).map(|why| why.trim());
         let said = said.filter(|why| !why.is_empty());
+        // The worktree's content is the one a reason was given with, and no later round's that gave none.
+        let given_now = said.is_some();
         match said.map(str::to_string).or_else(|| standing(work, file)) {
             Some(why) => {
-                let told = serde_json::to_string(&file.told)
-                    .map_err(|e| format!("the change of {} could not be kept: {e}", file.path))?;
-                explained.push((file, Explained { why, told }));
+                let other = worktree
+                    .iter()
+                    .find(|w| given_now && w.path == file.path && w.told != file.told);
+                let told = kept(file)?;
+                let worktree = other.map(kept).transpose()?;
+                explained.push((file, Explained { why, told, worktree }));
             }
             None => unexplained.push(file.path.clone()),
+        }
+    }
+    // A file only the worktree changes is sent back as uncommitted; a reason given for it is kept with that change.
+    for file in worktree
+        .iter()
+        .filter(|w| change.files.iter().all(|f| f.path != w.path))
+    {
+        if let Some(why) = given
+            .get(&file.path)
+            .map(|why| why.trim())
+            .filter(|why| !why.is_empty())
+        {
+            let explanation = Explained {
+                why: why.to_string(),
+                told: kept(file)?,
+                worktree: None,
+            };
+            explained.push((file, explanation));
         }
     }
     Ok((explained, unexplained))
@@ -74,9 +103,15 @@ pub(crate) async fn look(
     paths: &[String],
     work: &Work,
     given: &BTreeMap<String, String>,
+    snapshot: Option<&str>,
 ) -> Result<Looked, String> {
     let changed = change(place, base, &place.reference(), paths).await?;
-    let (explained, unexplained) = explaining(work, &changed, given)?;
+    let worktree = match snapshot {
+        Some(tree) => change(place, base, tree, paths).await?.files,
+        // default: a round that ends with nothing uncommitted under the paths has no other change to keep a reason with.
+        None => Vec::new(),
+    };
+    let (explained, unexplained) = explaining(work, &changed, &worktree, given)?;
     Ok(Looked {
         explained: (explained.into_iter())
             .map(|(file, explained)| (file.path.clone(), explained))
@@ -143,7 +178,7 @@ mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(place, &base, &paths(), work, given).await
+        look(place, &base, &paths(), work, given, None).await
     }
 
     /// What the look finds where the return says nothing of why.
@@ -168,12 +203,32 @@ mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
-                protected: Default::default(),
                 expected: looked.explained.clone(),
                 protected_reasons: Default::default(),
             },
         );
         work
+    }
+
+    // A reason given for a change not committed yet stands once that very content is committed, and for no other. Fails
+    // where the reason is kept with no content, or stands for whatever the file holds later.
+    #[tokio::test]
+    async fn a_reason_given_for_an_expected_value_not_committed_holds_for_that_content_alone() {
+        let (repo, place) = started_on(&[("data/a.txt", "1\n")]).await;
+        std::fs::write(place.dir.join("data/a.txt"), "2\n").unwrap();
+        let tree = git::snapshot(&place.dir, &place.reference(), &paths()).await.unwrap();
+        let base = run(&repo.project.repo, &["rev-parse", "main"]);
+        let said = because(&[("data/a.txt", "The sum grew.")]);
+        let first = look(&place, &base, &paths(), &Work::default(), &said, tree.as_deref())
+            .await
+            .unwrap();
+        let work = after(&first);
+        commits(&place.dir, "data/a.txt", "3\n");
+        let other = found_saying_nothing(&repo, &place, &work).await;
+        assert_eq!(other.unexplained, ["data/a.txt"]);
+        commits(&place.dir, "data/a.txt", "2\n");
+        let same = found_saying_nothing(&repo, &place, &work).await;
+        assert_eq!(same.unexplained, Vec::<String>::new());
     }
 
     // A file the work changes under the expected values, of which nothing says why, is unexplained: the return that does

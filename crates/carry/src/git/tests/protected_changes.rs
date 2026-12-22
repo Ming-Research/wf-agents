@@ -69,7 +69,16 @@ async fn found(
     let base = git::git(Git::Read, &repo.project.repo, &args).await.unwrap();
     let paths = paths();
     let of_paths = (paths.as_slice(), None);
-    let looked = look(place, Some(&base), of_paths, &words(), work, (given, answers_here)).await;
+    let looked = look(
+        place,
+        Some(&base),
+        of_paths,
+        &words(),
+        work,
+        (given, answers_here),
+        None,
+    )
+    .await;
     looked.expect("the round's end looks")
 }
 
@@ -138,7 +147,6 @@ fn asked_in_turn(questions: &[(&Question, Option<u64>)]) -> Work {
             waits_for: None,
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
             expected: Default::default(),
             protected_reasons: Default::default(),
         };

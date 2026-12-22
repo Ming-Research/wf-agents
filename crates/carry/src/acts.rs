@@ -26,7 +26,7 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -153,6 +153,53 @@ pub struct Checked {
     pub hold: Option<Question>,
     /// What the check says of the lot the work was checked in, where the lot holds more than the work.
     pub lot: Option<Lotted>,
+    /// Whether main already holds [`Checked::commit`], which a merge request with no answer asked for: nothing was
+    /// judged, and the merge settles the request.
+    pub landed: bool,
+}
+
+/// What a head of main just read says of the work's merge requests.
+#[derive(Debug, Default)]
+pub(crate) struct Answered {
+    /// The commit of a request with no answer that main's line of first parents holds, which the merge settles.
+    pub(crate) landed: Option<String>,
+    /// Whether a request is still in doubt, or landed.
+    pub(crate) doubt: bool,
+}
+
+/// Answers each of the work's merge requests that has none from `main`, a head of main just read: one whose commit
+/// main's line of first parents holds landed, which the merge settles; one where neither main's head nor the commit
+/// is an ancestor of the other can no longer land, the push being never forced and main only moving forward, and is
+/// told as not landed; any other stays, as one git cannot read. Starts git only for a request with no answer, since
+/// nothing cheaper knows ancestry.
+pub(crate) async fn answered_from_main(repo: &Path, main: &str, work: &Work, stop: &Stop) -> Result<Answered, String> {
+    let mut answered = Answered::default();
+    let records = &work.records;
+    for sent in records.merge_sent.iter() {
+        match records.merge_settled.iter().find(|s| s.sent == sent.at) {
+            Some(settled) => answered.doubt |= settled.landed,
+            None => {
+                let checked = sent.checked.as_str();
+                let held = git::said(Git::Read, repo, &["merge-base", "--is-ancestor", checked, main]).await?;
+                if held.ok {
+                    if git::standing(repo, main, checked).await? == git::Standing::Landed {
+                        answered.landed = Some(checked.to_string());
+                    }
+                    answered.doubt = true;
+                } else if held.code == Some(1)
+                    && git::said(Git::Read, repo, &["merge-base", "--is-ancestor", main, checked])
+                        .await?
+                        .code
+                        == Some(1)
+                {
+                    stop.merge_settled(sent.pull, checked, false);
+                } else {
+                    answered.doubt = true;
+                }
+            }
+        }
+    }
+    Ok(answered)
 }
 
 /// What the check says of a work checked in a lot of more than one, the works checked and merged together.
@@ -1381,6 +1428,27 @@ pub(crate) async fn check(
         // which runs the merge drivers the configuration names, and another work's agent may have written it while the
         // host was read.
         git::configuration(project, place).await?;
+        if let Some(commit) = answered_from_main(&project.repo, &main, gate.work, stop).await?.landed {
+            gate.branch.read(place).await?;
+            for (block, content) in gate.branch.latest() {
+                (gate.wrote)(block, content);
+            }
+            return Ok(Some(Checked {
+                commit,
+                main,
+                failed: None,
+                held: None,
+                by: None,
+                made: false,
+                notes: Vec::new(),
+                observations: Vec::new(),
+                asks: None,
+                reasons: Default::default(),
+                lot: None,
+                hold: None,
+                landed: true,
+            }));
+        }
         let head = git::git(Git::Read, &project.repo, &["rev-parse", &place.reference()]).await?;
         let found = |failed: String| Checked {
             commit: head.clone(),
@@ -1395,6 +1463,7 @@ pub(crate) async fn check(
             reasons: Default::default(),
             lot: None,
             hold: None,
+            landed: false,
         };
         let tree = match merged_tree(project, &main, &head, words).await? {
             Ok(tree) => tree,
@@ -1441,6 +1510,7 @@ pub(crate) async fn check(
             ..Lotted::default()
         }),
         hold: None,
+        landed: false,
     };
     // The change the merge makes against main under the protected paths waits for the owner's yes: the host is not
     // asked while it does, nor where it cannot be looked at.
@@ -1471,7 +1541,7 @@ pub(crate) async fn check(
             let bare: Vec<&file_changes::File> = (held.iter().copied())
                 .filter(|file| !reasons.contains_key(&file.path))
                 .collect();
-            checked.reasons = protected::entries(gate.work, ask, &bare, &Default::default(), true)?;
+            checked.reasons = protected::entries(gate.work, ask, &bare, &[], &Default::default(), true)?;
         }
         if !held.is_empty() {
             let files: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
@@ -1965,6 +2035,15 @@ fn checked_in(
     if let Some(last) = lotted.and_then(|lotted| lotted.last.as_deref()) {
         after.insert(0, fill(&words.lot.together, &[("works", works), ("last", last)]));
     }
+    if checked.landed {
+        let landed = fill(&words.landed, &slots);
+        return Ok(vec![Handed {
+            block: choice.clone(),
+            content: [first, landed].join("\n\n"),
+            matters: true,
+            value: Some(words.values.passed.clone()),
+        }]);
+    }
     let content = |line: String| [vec![first.clone(), line], after.clone()].concat().join("\n\n");
     let (value, line) = match (&checked.failed, &checked.held) {
         (None, None) => (&words.values.passed, fill(&words.passed, &[("checked", &said)])),
@@ -2192,6 +2271,7 @@ pub(crate) mod tests {
             reasons: Default::default(),
             lot: None,
             hold: None,
+            landed: false,
         }
     }
 
@@ -3567,6 +3647,7 @@ pub(crate) mod tests {
                 reasons: Default::default(),
                 lot: None,
                 hold: None,
+                landed: false,
             }
         );
         assert_eq!(

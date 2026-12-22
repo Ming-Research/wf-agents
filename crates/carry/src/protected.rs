@@ -25,7 +25,8 @@
 //!
 //! Why a file is changed is the work's, said in the field `protected_changes` of a return of either kind,
 //! under the file's path, and it stands for the file as it then is: the question asked carries it, and a later version
-//! asks with it again while the file's change is as it was. As a round of a line that may change the work ends, a file
+//! asks with it again while the file's change is as it was; a return that says nothing of the file takes the reason the
+//! latest return of the work gave for its change as it is, committed or as the worktree then held it. As a round of a line that may change the work ends, a file
 //! of the change that neither its return nor the question that stands says why of, and that the owner did not let
 //! merge, is unexplained: its return is sent back for it, and nothing is asked until no
 //! file is, so that the owner is asked once, with the reasons.
@@ -318,42 +319,78 @@ pub(crate) fn held<'c>(work: &Work, words: &AskProtected, change: &'c Change) ->
 fn kept_by_a_return(work: &Work, file: &File) -> bool {
     (work.back.values()).any(|back| match &**back {
         work::Back::Returned { protected_reasons, .. } => (protected_reasons.get(&file.path))
-            .and_then(|r| crate::reasons::told(&r.told))
-            .is_some_and(|told| told.is(&file.told)),
+            .is_some_and(|r| crate::reasons::holds(&r.told, r.worktree.as_deref(), file)),
         _ => false,
     })
 }
 
 /// What a return keeps of these files of a change: each with its change, and why the work changes it as `given` says,
 /// none where it says nothing; a file of which it says nothing only where no return and no question of the engine's
-/// holds its change yet, unless `every` one is to be kept.
+/// holds its change yet, unless `every` one is to be kept. `worktree` is the files of the change as the worktree holds
+/// them, where it holds more or other than the branch: a file whose change there is another is kept with that too, and
+/// a file only the worktree changes is kept only where a reason is given. A reason found for the worktree's change
+/// alone is kept again with the change as it now is.
 pub(crate) fn entries(
     work: &Work,
     words: &AskProtected,
     files: &[&File],
+    worktree: &[File],
     given: &BTreeMap<String, String>,
     every: bool,
 ) -> Result<BTreeMap<String, work::Reasoned>, String> {
     let approvals = Approvals::of(work, words);
     let mut entries = BTreeMap::new();
-    for file in files {
-        let why = (given.get(&file.path))
+    let said = |path: &str| {
+        (given.get(path))
             .map(|why| why.trim().to_string())
-            .filter(|why| !why.is_empty());
-        if why.is_none() && !every && (approvals.holds(file) || kept_by_a_return(work, file)) {
-            continue;
+            .filter(|why| !why.is_empty())
+    };
+    for file in files {
+        let mut why = said(&file.path);
+        if why.is_none() {
+            match crate::reasons::kept_protected(work, file) {
+                Some((kept, false)) => why = Some(kept),
+                Some((_, true)) if !every => continue,
+                _ if !every && (approvals.holds(file) || kept_by_a_return(work, file)) => continue,
+                _ => {}
+            }
         }
-        let told = serde_json::to_string(&file.told)
-            .map_err(|e| format!("the change of {} could not be kept: {e}", file.path))?;
-        entries.insert(file.path.clone(), work::Reasoned { why, told });
+        // The worktree's content is the one a reason was given with, and no later round's that gave none.
+        let given_now = said(&file.path).is_some();
+        let other = worktree
+            .iter()
+            .find(|w| given_now && w.path == file.path && w.told != file.told);
+        entries.insert(file.path.clone(), reasoned(file, other, why)?);
+    }
+    for file in worktree.iter().filter(|w| files.iter().all(|f| f.path != w.path)) {
+        if let Some(why) = said(&file.path) {
+            entries.insert(file.path.clone(), reasoned(file, None, Some(why))?);
+        }
     }
     Ok(entries)
 }
 
+fn reasoned(file: &File, worktree: Option<&File>, why: Option<String>) -> Result<work::Reasoned, String> {
+    let kept = |file: &File| {
+        serde_json::to_string(&file.told).map_err(|e| format!("the change of {} could not be kept: {e}", file.path))
+    };
+    Ok(work::Reasoned {
+        why,
+        told: kept(file)?,
+        worktree: worktree.map(kept).transpose()?,
+    })
+}
+
 /// Why the work changes each of these files, by its path: as `given` says it, a return's `protected_changes`, where it
-/// says it; else as the question that stands says it of the file's change as it is. A file of which neither says, or
+/// says it; else as the latest return that gave a reason for the file's change as it is said it; else as the question
+/// that stands says it of that change. A file of which neither says, or
 /// says nothing but whitespace, has none.
-fn reasons(standing: Option<&Standing>, files: &[&File], given: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+fn reasons(
+    work: &Work,
+    standing: Option<&Standing>,
+    files: &[&File],
+    given: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
     let said = |why: &&String| !why.trim().is_empty();
     let mut reasons = BTreeMap::new();
     for file in files {
@@ -361,7 +398,8 @@ fn reasons(standing: Option<&Standing>, files: &[&File], given: &BTreeMap<String
         let standing_says = (standing.filter(|s| s.of(file)))
             .and_then(|s| s.reasons.get(&file.path))
             .filter(said);
-        if let Some(why) = returned.or(standing_says) {
+        let kept = crate::reasons::kept_protected(work, file).map(|(why, _)| why);
+        if let Some(why) = returned.or(kept.as_ref()).or(standing_says) {
             reasons.insert(file.path.clone(), why.trim().to_string());
         }
     }
@@ -384,7 +422,7 @@ pub(crate) fn asking(
 ) -> Option<Question> {
     let standing = standing(work, words);
     let held = held(work, words, change);
-    let reasons = reasons(standing.as_ref(), &held, given);
+    let reasons = reasons(work, standing.as_ref(), &held, given);
     let before = before(&turned_down(work, words, &held));
     let shown = Shown {
         files: &held,
@@ -512,6 +550,7 @@ pub(crate) async fn look(
     words: &AskProtected,
     work: &Work,
     (given, answers_here): (&BTreeMap<String, String>, bool),
+    snapshot: Option<&str>,
 ) -> Result<Looked, String> {
     let mut change = match base {
         Some(base) => change(place, base, &place.reference(), paths).await?,
@@ -521,9 +560,14 @@ pub(crate) async fn look(
         }
     };
     carry(place, work, words, &mut change).await?;
+    let worktree = match (base, snapshot) {
+        (Some(base), Some(tree)) => crate::file_changes::change(place, base, tree, paths).await?.files,
+        // default: a round that ends with nothing uncommitted under the paths has no other change to keep a reason with.
+        _ => Vec::new(),
+    };
     let standing = standing(work, words);
     let mut held = held(work, words, &change);
-    let mut reasons = reasons(standing.as_ref(), &held, given);
+    let mut reasons = reasons(work, standing.as_ref(), &held, given);
     let past = turned_down(work, words, &held);
     let before = before(&past);
     let mut refused = Vec::new();
@@ -539,7 +583,10 @@ pub(crate) async fn look(
             .filter(|s| !s.answered && s.of(file))
             .and_then(|s| s.reasons.get(&file.path))
             .filter(|why| new(why));
-        match returned.or(standing_says) {
+        let kept = crate::reasons::kept_protected(work, file)
+            .map(|(why, _)| why)
+            .filter(|why| new(why));
+        match returned.or(kept.as_ref()).or(standing_says) {
             Some(why) => {
                 reasons.insert(file.path.clone(), why.trim().to_string());
                 true
@@ -557,7 +604,7 @@ pub(crate) async fn look(
         .collect();
     let refused_here = if answers_here { refused } else { Vec::new() };
     let files: Vec<&File> = change.files.iter().collect();
-    let kept_now = entries(work, words, &files, given, false)?;
+    let kept_now = entries(work, words, &files, &worktree, given, false)?;
     if !unexplained.is_empty() || !refused_here.is_empty() {
         return Ok(Looked {
             asks: None,
@@ -696,7 +743,7 @@ pub(crate) mod tests {
             &["merge-base", "main", &place.reference()],
         )
         .await?;
-        look(place, Some(&base), (&paths(), None), &words(), work, said).await
+        look(place, Some(&base), (&paths(), None), &words(), work, said, None).await
     }
 
     /// What the engine asks as a round ends with the work's branch as it is, its return saying why of every file the
@@ -762,7 +809,6 @@ pub(crate) mod tests {
                 waits_for: None,
                 read: Vec::new(),
                 seen: Vec::new(),
-                protected: Default::default(),
                 expected: Default::default(),
                 protected_reasons: Default::default(),
             };
@@ -1279,6 +1325,143 @@ pub(crate) mod tests {
         );
     }
 
+    /// What the engine finds as a round ends with the worktree as it is, the files it does not commit among it.
+    async fn left(repo: &Repo, place: &Place, work: &Work, given: &[(&str, &str)]) -> Looked {
+        let base = git::git(
+            Git::Read,
+            &repo.project.repo,
+            &["merge-base", "main", &place.reference()],
+        )
+        .await
+        .unwrap();
+        let tree = git::snapshot(&place.dir, &place.reference(), &paths()).await.unwrap();
+        let said = (&because(given), true);
+        look(
+            place,
+            Some(&base),
+            (&paths(), None),
+            &words(),
+            work,
+            said,
+            tree.as_deref(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Keeps in the work's records a round whose return was looked at.
+    fn round_kept(work: &mut Work, looked: &Looked) {
+        let back = Back::Returned {
+            dealt_with: Vec::new(),
+            handed: Vec::new(),
+            asks: Vec::new(),
+            found: Vec::new(),
+            said: Default::default(),
+            engine: Vec::new(),
+            waits_for: None,
+            read: Vec::new(),
+            seen: Vec::new(),
+            expected: Default::default(),
+            protected_reasons: Box::new(looked.reasons.clone()),
+        };
+        crate::reasons::tests::came_back(work, RunId(9), back);
+    }
+
+    // A reason given for a change not committed is for that content: committed as it was, it stands; edited before the
+    // commit, it is asked for again. Fails where the reason is for the path alone, or only for what is committed.
+    #[tokio::test]
+    async fn a_reason_given_for_a_change_not_committed_holds_for_that_content_alone() {
+        for (committed, unexplained) in [("Rules.\n", vec![]), ("Other rules.\n", vec!["AGENTS.md".to_string()])] {
+            let (repo, place) = started().await;
+            std::fs::write(place.dir.join("AGENTS.md"), "Rules.\n").unwrap();
+            let first = left(
+                &repo,
+                &place,
+                &Work::default(),
+                &[("AGENTS.md", "The guide must say it.")],
+            )
+            .await;
+            commits(&place.dir, "AGENTS.md", committed);
+            let mut work = Work::default();
+            round_kept(&mut work, &first);
+            let later = left(&repo, &place, &work, &[]).await;
+            assert_eq!(later.unexplained, unexplained, "{committed}");
+        }
+    }
+
+    // A reason given for a committed change with a stray edit beside it holds for both: the edit restored, and the edit
+    // committed, after which it is kept with the change as it is. Fails where the reason is asked for again.
+    #[tokio::test]
+    async fn a_reason_given_with_a_stray_edit_holds_with_the_edit_restored() {
+        a_reason_given_with_a_stray_edit_holds(true).await;
+    }
+
+    #[tokio::test]
+    async fn a_reason_given_with_a_stray_edit_holds_with_the_edit_committed() {
+        a_reason_given_with_a_stray_edit_holds(false).await;
+    }
+
+    async fn a_reason_given_with_a_stray_edit_holds(restored: bool) {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        std::fs::write(place.dir.join("AGENTS.md"), "Rules.\nStray.\n").unwrap();
+        let first = left(
+            &repo,
+            &place,
+            &Work::default(),
+            &[("AGENTS.md", "The guide must say it.")],
+        )
+        .await;
+        match restored {
+            true => {
+                run(&place.dir, &["checkout", "-q", "--", "AGENTS.md"]);
+            }
+            false => commits(&place.dir, "AGENTS.md", "Rules.\nStray.\n"),
+        }
+        let mut work = Work::default();
+        round_kept(&mut work, &first);
+        let later = left(&repo, &place, &work, &[]).await;
+        assert_eq!(later.unexplained, Vec::<String>::new());
+        let asked = later.asks.expect("the owner is asked");
+        assert!(
+            matches!(&asked, Question::Asked { reasons, .. } if reasons["AGENTS.md"] == "The guide must say it."),
+            "{asked:?}"
+        );
+        if !restored {
+            // The review's list of the head with the edit in, from what the records keep and what this round adds.
+            let head = run(&place.dir, &["rev-parse", "HEAD"]);
+            let (flow, paths) = (crate::reasons::tests::flow(), crate::reasons::tests::paths());
+            let mut lists = crate::reasons::Lists::of(&flow, &work, paths);
+            lists.add(&Default::default(), &later.reasons);
+            let listed = lists.read(&place, "refs/heads/main", &head, true).await.unwrap();
+            assert!(
+                (listed.iter()).any(
+                    |(_, text)| text.ends_with("words): The guide must say it.") && text.starts_with("`AGENTS.md`")
+                ),
+                "{listed:?}"
+            );
+        }
+    }
+
+    // A change turned down and left as it was is sent back where the only reason a return kept for it is one it was
+    // asked with. Fails where a kept reason passes for a new one.
+    #[tokio::test]
+    async fn a_kept_reason_already_asked_with_is_nothing_new_for_a_change_turned_down() {
+        let (repo, place) = started().await;
+        commits(&place.dir, "AGENTS.md", "Rules.\n");
+        let first = left(
+            &repo,
+            &place,
+            &Work::default(),
+            &[("AGENTS.md", "The guide must say it.")],
+        )
+        .await;
+        let mut work = asked_with(first.asks.clone().expect("asked"), Some(options().1));
+        round_kept(&mut work, &first);
+        let later = left(&repo, &place, &work, &[]).await;
+        assert_eq!(later.refused, ["AGENTS.md"]);
+    }
+
     /// The reason of the guide the tests' rounds give.
     fn every_reason_of_the_guide() -> [(&'static str, &'static str); 1] {
         [("AGENTS.md", "The guide must say it.")]
@@ -1593,6 +1776,7 @@ pub(crate) mod tests {
             &words(),
             &Work::default(),
             (&BTreeMap::new(), true),
+            None,
         )
         .await;
         assert_eq!(asked, Ok(Looked::default()));

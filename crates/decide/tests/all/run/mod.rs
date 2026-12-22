@@ -253,7 +253,6 @@ fn came(dealt_with: &[&str], writes: Vec<Write>, found: Vec<Unmet>, waits: bool)
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     }
@@ -276,7 +275,6 @@ fn asks_beside(dealt_with: &[&str], writes: Vec<Write>, waits: bool) -> Round {
             }],
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     }
@@ -316,7 +314,6 @@ fn asks(calls: usize) -> Round {
             questions: Vec::new(),
             read: Vec::new(),
             seen: Vec::new(),
-            protected: Default::default(),
         }),
         sent_back: Vec::new(),
     }
