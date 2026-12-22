@@ -4,7 +4,7 @@
 //! (measured with version 0.177.3). It leaves out the models it hides from its own pick.
 
 use program::{Model, Start};
-use serde_json::{Value, json};
+use serde_json::json;
 
 /// The method of the request for the models.
 const LIST: &str = "model/list";

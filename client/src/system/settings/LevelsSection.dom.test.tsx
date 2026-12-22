@@ -387,10 +387,10 @@ describe("the Settings view's Levels section: a table for each agents' program",
     const [claude, codex] = programs(page);
     expect(programs(page).map((p) => p.querySelector('.program-head b')?.textContent)).toEqual(['claude', 'codex']);
     expect(claude.querySelector('.program-head')?.textContent).toBe(
-      'claudein usereports what each round costs, so no prices are set',
+      'claudein usereports what each round costs, so no prices are setRefresh models',
     );
     expect(codex.querySelector('.program-head')?.textContent).toBe(
-      'codexno account yetreports no cost, so the engine works it out from these prices',
+      'codexno account yetreports no cost, so the engine works it out from these pricesRefresh models',
     );
     expect([...codex.querySelectorAll('th')].map((h) => h.textContent)).toEqual([
       'Level',

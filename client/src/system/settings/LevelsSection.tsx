@@ -77,6 +77,7 @@ export function LevelsSection(props: SectionProps) {
     setAsking((now) => [...now, program]);
     void source
       .askModels(program)
+      // default: an asking that fails leaves the models said before it, with why, which stands beside the button.
       .catch((e: unknown): ProgramModels => ({
         program,
         models: before === null ? [] : before.models,
