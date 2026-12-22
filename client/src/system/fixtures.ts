@@ -306,6 +306,7 @@ export function fixtureSettings(): SettingsPage {
   const name = { kind: 'name' } as const;
   const count = { kind: 'count' } as const;
   const level = { kind: 'level' } as const;
+  const effort = { kind: 'effort' } as const;
   const names = { kind: 'names' } as const;
   const standard = (text: string) => ({ kind: 'value', value: text }) as const;
   return {
