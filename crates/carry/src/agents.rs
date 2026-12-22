@@ -5263,6 +5263,7 @@ mod tests {
             .clone();
         let reasons = BTreeMap::from([(flow::agents::DECLARATION.to_string(), "A table.".to_string())]);
         let kept = Work::default();
+        let nothing = BTreeMap::new();
         let asked = async |of: &Frozen| {
             let mut came = Came::default();
             let ends = (&tests_only::Counted::default(), None);
@@ -5271,7 +5272,7 @@ mod tests {
                 &place,
                 (&flow, &cell, &kept),
                 &mut came,
-                (&reasons, &BTreeMap::new(), &BTreeMap::new()),
+                (&reasons, &nothing, &nothing),
                 ends,
             );
             looked.await.expect("the round's end looks");
@@ -5319,6 +5320,7 @@ mod tests {
                 .clone()
         };
         let reasons = BTreeMap::from([("AGENTS.md".to_string(), "It must.".to_string())]);
+        let nothing = BTreeMap::new();
         let found = async |cell: &flow::CellSpec, kept: &Work| {
             let mut came = Came::default();
             let ends = (&tests_only::Counted::default(), None);
@@ -5328,7 +5330,7 @@ mod tests {
                 &place,
                 (&flow, cell, kept),
                 &mut came,
-                (&reasons, &BTreeMap::new(), &BTreeMap::new()),
+                (&reasons, &nothing, &nothing),
                 ends,
             );
             looked.await.expect("the round's end looks");

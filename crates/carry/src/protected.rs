@@ -939,7 +939,7 @@ pub(crate) mod tests {
                 seen: Vec::new(),
                 protected: said.clone(),
                 expected: Default::default(),
-                protected_reasons: looked.reasons,
+                protected_reasons: Box::new(looked.reasons),
             },
         );
         let nothing = BTreeMap::new();
