@@ -38,7 +38,7 @@ use service::{
     Teller,
 };
 use store::{ItemNumber, WorkNumber};
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, MutexGuard, Notify};
 use work::{Handed, Question, Said, Spent, Work};
 
 mod adopt;
@@ -350,7 +350,8 @@ fn act_limit(round: &Round) -> Option<(Duration, u32)> {
 
 /// Runs the act until it ends, or until its own time passes the `limit` ([`act_limit`]), `before` being how many tries
 /// failed in passing before it: then it fails in passing, naming the act. Its own time is what the `clock` read: a wait
-/// for the other works of its lot does not count, so that a round whose lot is slow is not stopped for it.
+/// for the other works of its lot or for the project's repository ([`working_in`]) does not count, so that a round is
+/// not stopped for what others do.
 async fn within(
     acting: impl Future<Output = Result<Done, Failed>>,
     clock: &crate::held::Clock,
@@ -373,6 +374,15 @@ async fn within(
             () = tokio::time::sleep(left) => {}
         }
     }
+}
+
+/// Holds the project's repository for a round of an act, once those that asked for it before have let it go, the round's
+/// clock not running while it waits ([`Stop::waiting`]): as main moves, each open work looks at it at once, and the last
+/// of them would be stopped at its line for the time the others took. The wait ends, as every holder lets go: it runs only
+/// programs that are each stopped at a limit ([`git::LIMIT`] for git), and a round of an act that has a line is stopped
+/// at it besides.
+async fn working_in<'r>(repository: &'r Mutex<()>, stop: &Stop) -> MutexGuard<'r, ()> {
+    stop.waiting(repository.lock()).await
 }
 
 /// Forgets the rounds of the work the loop has taken the end of, as its records show them.
@@ -411,8 +421,8 @@ impl<H: Host> Rounds for Acts<H> {
             };
             match done {
                 Ok(Done::HandsIn(mut came)) => {
-                    // The time the round waited for the other works of its lot is kept with its end, so that the
-                    // history of its cell takes the round's time without it.
+                    // The time the round waited for the other works of its lot and for the repository is kept with its
+                    // end, so that the history of its cell takes the round's time without it.
                     let waited = clock.waited_ms();
                     came.waited = (waited > 0).then_some(waited);
                     if let Some(reply) = inner.held.take(key) {
@@ -593,12 +603,18 @@ impl<H: Host> Inner<H> {
                 let words = words.completion.as_ref().ok_or("the completion words are missing")?;
                 match act {
                     "prepare_completion" => completion::prepare(round, project, &outputs, words),
-                    "check_completion" => self.check_completion(round, &place, &outputs, words, teller).await,
-                    _ => self.complete_unchanged(round, &place, &outputs, words, teller).await,
+                    "check_completion" => {
+                        self.check_completion(round, &place, &outputs, words, teller, stop)
+                            .await
+                    }
+                    _ => {
+                        self.complete_unchanged(round, &place, &outputs, words, teller, stop)
+                            .await
+                    }
                 }
             }
             "start" => {
-                let started = start(project, &host, &branch, &self.repository).await?;
+                let started = start(project, &host, &branch, &self.repository, stop).await?;
                 looking().tell(&started.place, teller, false).await?;
                 let (reference, worktree) = (started.place.reference(), started.place.dir.display().to_string());
                 let mut parts = vec![
@@ -619,7 +635,7 @@ impl<H: Host> Inner<H> {
                 Ok(Done::HandsIn(Box::new(Came::hands_in(prose(&outputs, &content)))))
             }
             "place" => {
-                let placed = make_place(project, &host, &place, &self.repository).await?;
+                let placed = make_place(project, &host, &place, &self.repository, stop).await?;
                 // The design tree is read from the directory as the work's branch is read after `start`.
                 looking().tell(&placed.place, teller, false).await?;
                 let content = placed_in(&placed, &project.main, &words.place);
@@ -711,7 +727,7 @@ impl<H: Host> Inner<H> {
             "mergeable" => {
                 let kept = self.host.kept_main();
                 let tree = (&words.tree, protecting.tree.as_str());
-                let found = mergeable(project, &place, &kept, &self.repository, &words.check, tree).await?;
+                let found = mergeable(project, &place, &kept, &self.repository, stop, &words.check, tree).await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
             "landable" => {
@@ -721,7 +737,7 @@ impl<H: Host> Inner<H> {
                 let listed = lot::list_of(&round.flow, &round.kept);
                 let beneath = lot::beneath(listed.as_ref().map(|(_, list)| list.as_slice()), round.work);
                 let checked = checked.as_deref().map(|checked| (checked, beneath));
-                let found = landable(project, checked, &kept, &self.repository, &words.landable).await?;
+                let found = landable(project, checked, &kept, &self.repository, stop, &words.landable).await?;
                 Ok(Done::HandsIn(Box::new(Came::hands_in(found_in(&outputs, found)))))
             }
             "merge" => {
@@ -937,7 +953,7 @@ pub(crate) async fn merge(
     repository: &Mutex<()>,
     stop: &mut Stop,
 ) -> Result<String, NotMerged> {
-    let _held = repository.lock().await;
+    let _held = working_in(repository, stop).await;
     let commit = host.merge(branch, checked, stop).await?;
     main_read(host).await?;
     Ok(commit)
@@ -978,13 +994,13 @@ pub(crate) async fn merge_in_lot(
     // A hold of this work's merge is taken away as its round is tried again.
     lot.unhold();
     let readied = {
-        let _held = repository.lock().await;
+        let _held = working_in(repository, stop).await;
         host.ready(branch, checked, at, stop).await
     };
     let ready = match readied {
         Ok(Readied::Ready(ready)) => ready,
         Ok(Readied::Landed(commit)) => {
-            let _held = repository.lock().await;
+            let _held = working_in(repository, stop).await;
             main_read(host).await?;
             return Ok(Some(commit));
         }
@@ -1056,13 +1072,22 @@ pub(crate) async fn merge_in_lot(
         None if lot.last() => {
             joined.pushing();
             let pushed = {
-                let _held = repository.lock().await;
+                let _held = working_in(repository, stop).await;
+                joined.sending();
                 host.land(&lot_ready).await
             };
             joined.pushed(pushed)
         }
-        // The push is waited for as the round's own: a push that does not end stops every round of the lot at its line.
-        None => gather.until(|shared| shared.landings[landing].ended.clone()).await,
+        // The push is waited for as the round's own once it is made: a push that does not end stops every round of the
+        // lot at its line. The last round's wait for the repository before it is no round's own time.
+        None => {
+            let made = |shared: &lot::State| {
+                let landing = &shared.landings[landing];
+                (landing.sent || landing.ended.is_some()).then_some(())
+            };
+            stop.waiting(gather.until(made)).await;
+            gather.until(|shared| shared.landings[landing].ended.clone()).await
+        }
     };
     match ended {
         lot::Landed::Unkept(by) => {
@@ -1077,7 +1102,7 @@ pub(crate) async fn merge_in_lot(
         // round reads main.
         lot::Landed::Pushed(Err(failed)) => Err(NotMerged::Failed(failed)),
         lot::Landed::Pushed(Ok(pushed)) => {
-            let _held = repository.lock().await;
+            let _held = working_in(repository, stop).await;
             let commit = host.settle(branch, &ready, at, &pushed, stop).await?;
             main_read(host).await?;
             Ok(Some(commit))
@@ -1098,8 +1123,9 @@ pub(crate) async fn start(
     host: &impl Host,
     branch: &Branch<'_>,
     repository: &Mutex<()>,
+    stop: &Stop,
 ) -> Result<Started, Failed> {
-    let _held = repository.lock().await;
+    let _held = working_in(repository, stop).await;
     let place = branch.place;
     // The configuration is refused before the host's reads, a fetch on GitHub, and again by the start itself, just
     // before the worktree is made: making it runs the filters the configuration names, which another work's agent may
@@ -1129,8 +1155,9 @@ pub(crate) async fn make_place(
     host: &impl Host,
     place: &git::Place,
     repository: &Mutex<()>,
+    stop: &Stop,
 ) -> Result<git::OnMain, Failed> {
-    let _held = repository.lock().await;
+    let _held = working_in(repository, stop).await;
     git::configuration(project, place).await?;
     let main = host.main().await?;
     let placed = git::place_on_main(project, place, &main).await?;
@@ -1571,10 +1598,11 @@ pub(crate) async fn mergeable(
     place: &git::Place,
     kept_main: &str,
     repository: &Mutex<()>,
+    stop: &Stop,
     words: &CheckWords,
     design: (&flow::agents::Tree, &str),
 ) -> Result<Option<String>, Failed> {
-    let _held = repository.lock().await;
+    let _held = working_in(repository, stop).await;
     git::configuration(project, place).await?;
     // Main's head and the branch's, read in one start of git.
     let kept = format!("{kept_main}^{{commit}}");
@@ -1599,12 +1627,13 @@ async fn landable(
     checked: Option<(&str, usize)>,
     kept_main: &str,
     repository: &Mutex<()>,
+    stop: &Stop,
     words: &flow::agents::Landable,
 ) -> Result<Option<String>, Failed> {
     let Some((checked, beneath)) = checked else {
         return Ok(None);
     };
-    let _held = repository.lock().await;
+    let _held = working_in(repository, stop).await;
     let kept = format!("{kept_main}^{{commit}}");
     let main = git::git(Git::Read, &project.repo, &["rev-parse", "--verify", &kept]).await?;
     Ok(match git::standing_on(&project.repo, &main, checked, beneath).await? {
@@ -2793,7 +2822,7 @@ pub(crate) mod tests {
     /// Starts the work in the repository with the host.
     async fn start_with(repo: &Repo, host: &impl Host) -> Result<git::Started, Failed> {
         let place = repo.place(WORK);
-        start(&repo.project, host, &branch(&place), &Mutex::new(())).await
+        start(&repo.project, host, &branch(&place), &Mutex::new(()), &Stop::never()).await
     }
 
     /// Commits a file on a branch of its own in the repository, leaving its checkout on main, and gives the commit.
@@ -3011,7 +3040,7 @@ pub(crate) mod tests {
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let place = repo.place(WORK);
         let host = Fake::new(&main);
-        let placed = make_place(&repo.project, &host, &place, &Mutex::new(()))
+        let placed = make_place(&repo.project, &host, &place, &Mutex::new(()), &Stop::never())
             .await
             .expect("the directory is made");
         let made_at = git::OnMain {
@@ -3045,14 +3074,26 @@ pub(crate) mod tests {
         let repo = Repo::new("true");
         let main = run(&repo.project.repo, &["rev-parse", "main"]);
         let place = repo.place(WORK);
-        make_place(&repo.project, &Fake::new(&main), &place, &Mutex::new(()))
-            .await
-            .expect("the directory is made");
+        make_place(
+            &repo.project,
+            &Fake::new(&main),
+            &place,
+            &Mutex::new(()),
+            &Stop::never(),
+        )
+        .await
+        .expect("the directory is made");
         std::fs::remove_file(crate::follows::kept_at(&place)).expect("what was kept is taken away");
         let moved = commit(&repo.project.repo, "weather.txt", "Sunny.\n");
-        let again = make_place(&repo.project, &Fake::new(&moved), &place, &Mutex::new(()))
-            .await
-            .expect("the directory there is taken");
+        let again = make_place(
+            &repo.project,
+            &Fake::new(&moved),
+            &place,
+            &Mutex::new(()),
+            &Stop::never(),
+        )
+        .await
+        .expect("the directory there is taken");
         assert_eq!(again.at, main, "the directory is taken at the commit it holds");
         let listed = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
         let worktrees = listed.lines().filter(|line| line.starts_with("worktree ")).count();
@@ -3063,9 +3104,15 @@ pub(crate) mod tests {
         git::start(&repo.project, &other, "main", "main")
             .await
             .expect("a work with a branch starts");
-        let refused = make_place(&repo.project, &Fake::new(&moved), &other, &Mutex::new(()))
-            .await
-            .expect_err("a directory on a branch is refused");
+        let refused = make_place(
+            &repo.project,
+            &Fake::new(&moved),
+            &other,
+            &Mutex::new(()),
+            &Stop::never(),
+        )
+        .await
+        .expect_err("a directory on a branch is refused");
         assert!(refused.why.contains("is on refs/heads/"), "{}", refused.why);
     }
 
@@ -3112,7 +3159,7 @@ pub(crate) mod tests {
             continues: Some(continues),
             ..branch(&place)
         };
-        start(&repo.project, host, &branch, &Mutex::new(())).await
+        start(&repo.project, host, &branch, &Mutex::new(()), &Stop::never()).await
     }
 
     #[tokio::test]
@@ -3408,6 +3455,7 @@ pub(crate) mod tests {
             &place,
             main,
             &Mutex::new(()),
+            &Stop::never(),
             &words().check,
             (&tree, "design/"),
         )
@@ -3471,7 +3519,15 @@ pub(crate) mod tests {
         main: &str,
         checked: Option<(&str, usize)>,
     ) -> Result<Option<String>, Failed> {
-        landable(&repo.project, checked, main, &Mutex::new(()), &words().landable).await
+        landable(
+            &repo.project,
+            checked,
+            main,
+            &Mutex::new(()),
+            &Stop::never(),
+            &words().landable,
+        )
+        .await
     }
 
     /// A commit of the tree of the work's head made on `parent`, as the check makes the commit a merge lands.

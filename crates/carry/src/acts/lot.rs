@@ -154,6 +154,8 @@ pub(crate) struct Landing {
     pub(crate) ready: BTreeMap<usize, Ready>,
     /// Whether the engine kept each work's request to merge, which is sent only once every work's is kept.
     pub(crate) kept: BTreeMap<usize, bool>,
+    /// Whether the lot's last round holds the repository and makes the push.
+    pub(crate) sent: bool,
     /// How the landing ended, once it has.
     pub(crate) ended: Option<Landed>,
 }
@@ -267,6 +269,12 @@ impl<'g> Joined<'g> {
     /// The round makes the lot's push.
     pub(crate) fn pushing(&mut self) {
         self.step = Step::Pushing;
+    }
+
+    /// The round holds the repository and sends the push now.
+    pub(crate) fn sending(&self) {
+        let landing = self.landing;
+        self.gather.set(|shared| shared.landings[landing].sent = true);
     }
 
     /// The push answered so, which ends the landing for every round of it.

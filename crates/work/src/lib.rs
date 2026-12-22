@@ -98,8 +98,8 @@ pub struct Work {
     /// rounds ended ([`Keyed`]). Rows a store kept before it kept that order come back in the order of their keys
     /// within each save that kept them.
     pub spent: Keyed<(RunId, usize), Spent>,
-    /// How long each round of an act that came back waited for the other works of the lot its work merges with, in
-    /// milliseconds, by its run and its number in the run, in the order the rounds ended ([`Keyed`]): the history of
+    /// How long each round of an act that came back waited for the other works of the lot its work merges with and for
+    /// the project's repository, in milliseconds, by its run and its number in the run, in the order the rounds ended ([`Keyed`]): the history of
     /// the act's time takes the round's time without it, as the round's limit did. A round that waited for none has no
     /// entry.
     pub waited: Keyed<(RunId, usize), u64>,

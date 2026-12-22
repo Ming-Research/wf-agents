@@ -35,7 +35,15 @@ async fn started(repo: &Repo, works: &[(u64, &str, &str)]) -> (Vec<WorkNumber>, 
         let number = WorkNumber(*n);
         let place = repo.place(number);
         let branch = branch_of(&place, number);
-        (start(&repo.project, &Fake::new(&main), &branch, &Mutex::new(())).await).expect("the work starts");
+        (start(
+            &repo.project,
+            &Fake::new(&main),
+            &branch,
+            &Mutex::new(()),
+            &Stop::never(),
+        )
+        .await)
+            .expect("the work starts");
         commit(&place.dir, file, text);
         numbers.push(number);
         places.push(place);

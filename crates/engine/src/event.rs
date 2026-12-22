@@ -351,8 +351,8 @@ pub struct Came {
     /// for calls and deal with nothing: kept with the round's end, where the walk reads it. None where the history
     /// gives none.
     pub calls_line: Option<decide::CallsLine>,
-    /// How long the round of an act waited for the other works of the lot its work merges with, in milliseconds: kept
-    /// with the round's end, so that the history of the act's time takes the round's time without it. None where it
+    /// How long the round of an act waited for the other works of the lot its work merges with and for the project's
+    /// repository, in milliseconds: kept with the round's end, so that the history of the act's time takes the round's time without it. None where it
     /// waited for none, as every agent's round.
     pub waited: Option<u64>,
 }

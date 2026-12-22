@@ -30,6 +30,8 @@ pub(crate) struct Fake {
     squashes: bool,
     /// What lets each verdict go, where it is held until then.
     holding: Option<Arc<Notify>>,
+    /// Whether a read of the head of main and a merge never end once asked for.
+    stuck: bool,
     /// Why letting go fails, where it does.
     ending: Mutex<Option<String>>,
     /// Why reading the head of main fails, where it does.
@@ -146,6 +148,7 @@ impl Fake {
             manifests: Mutex::new(Vec::new()),
             squashes: false,
             holding: None,
+            stuck: false,
             ending: Mutex::new(None),
             unreadable: Mutex::new(None),
             asked: Mutex::new(Vec::new()),
@@ -257,6 +260,12 @@ impl Fake {
         self
     }
 
+    /// Never ends a read of the head of main nor a merge, as a host whose program does not end.
+    pub(crate) fn stuck(mut self) -> Fake {
+        self.stuck = true;
+        self
+    }
+
     /// Says these words of the tests it is asked to run.
     pub(crate) fn runs(self, said: &str) -> Fake {
         *lock(&self.tests) = Some(said.to_string());
@@ -307,6 +316,9 @@ impl Host for Fake {
 
     async fn main(&self) -> Result<String, String> {
         lock(&self.asked).push(Asked::Main);
+        if self.stuck {
+            std::future::pending::<()>().await;
+        }
         match lock(&self.unreadable).clone() {
             Some(why) => Err(why),
             None => Ok(lock(&self.main).clone()),
@@ -367,6 +379,9 @@ impl Host for Fake {
     async fn merge(&self, branch: &Branch<'_>, checked: Option<&str>, _: &mut Stop) -> Result<String, NotMerged> {
         self.given(branch);
         lock(&self.asked).push(Asked::Merge(checked.map(str::to_string)));
+        if self.stuck {
+            std::future::pending::<()>().await;
+        }
         Ok(lock(&self.main).clone())
     }
 

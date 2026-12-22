@@ -100,12 +100,12 @@ pub(crate) struct Stop {
     turns_without_end: Vec<store::TurnTaken>,
     ended_turns: Vec<store::MachineHold>,
     measurement: Option<MeasurementWatch>,
-    /// How long what is carried out has run, and how long of it it waited for the other works of its lot.
+    /// How long what is carried out has run, and how long of it it waited for others.
     clock: Clock,
 }
 
-/// How long what is carried out has run, less the time it waited for the other works of its lot ([`Stop::waiting`]):
-/// the time the limit of a round of an act judges, which the history of its cell keeps (decision
+/// How long what is carried out has run, less the time it waited for the other works of its lot or for the project's
+/// repository ([`Stop::waiting`]): the time the limit of a round of an act judges, which the history of its cell keeps (decision
 /// an-act-round-that-waits-for-no-ci-run-is-stopped-at-the-line-of-its-cells-history). Shared by the copies taken of it.
 #[derive(Clone, Debug)]
 pub(crate) struct Clock(Arc<Mutex<Ticking>>);
@@ -254,7 +254,8 @@ impl Stop {
         ready
     }
 
-    /// Waits for `wait`, what is carried out waiting meanwhile for the other works of its lot: its clock does not run.
+    /// Waits for `wait`, what is carried out waiting meanwhile for the other works of its lot or for the project's
+    /// repository: its clock does not run.
     pub(crate) async fn waiting<T>(&self, wait: impl std::future::Future<Output = T>) -> T {
         self.clock.ticking().since = Some(tokio::time::Instant::now());
         let waited = wait.await;
