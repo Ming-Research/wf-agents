@@ -841,8 +841,7 @@ fn read_test(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, co
         picked: None,
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
-            unit: "carry".to_string(),
-            name: "t".to_string(),
+            test: work::timed::NamedTest::of("carry", "t"),
             passed,
             millis: Some(10),
             over_line: false,
@@ -1014,8 +1013,7 @@ fn a_test_red_on_main_only_for_its_time_is_said_with_what_it_took_and_the_declar
         measured_slice: None,
     };
     slow.tests.push(work::timed::Test {
-        unit: "carry".to_string(),
-        name: "t".to_string(),
+        test: work::timed::NamedTest::of("carry", "t"),
         passed: true,
         millis: Some(535),
         over_line: true,
@@ -1229,8 +1227,7 @@ fn read_tests(h: &mut H, work: WorkNumber, asking: &str, source: work::Source, c
         jobs: Vec::new(),
         tests: (tests.iter())
             .map(|(name, passed)| work::timed::Test {
-                unit: "carry".to_string(),
-                name: name.to_string(),
+                test: work::timed::NamedTest::of("carry", name),
                 passed: *passed,
                 millis: Some(10),
                 over_line: false,

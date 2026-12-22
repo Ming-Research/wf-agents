@@ -112,7 +112,7 @@ fn merge(work: u64, tests: &[u64]) -> Merge {
         time: Some(work::Time(work)),
         jobs: BTreeMap::new(),
         tests: (tests.iter().enumerate())
-            .map(|(n, millis)| (("unit".to_string(), format!("t{n}")), *millis))
+            .map(|(n, millis)| (work::timed::NamedTest::of("unit", &format!("t{n}")), *millis))
             .collect(),
         machines: BTreeMap::new(),
     }
@@ -140,6 +140,6 @@ fn a_tests_stop_is_the_same_whichever_checks_before_the_latest_ones_were_slow() 
     assert!(line_of_latest.is_some());
     checks[2]
         .tests
-        .insert(("unit".to_string(), "slow".to_string()), 9_000_000);
+        .insert(work::timed::NamedTest::of("unit", "slow"), 9_000_000);
     assert_eq!(test_time(&checks, 19), line_of_latest);
 }

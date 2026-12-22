@@ -18,8 +18,8 @@ use serde::de::DeserializeOwned;
 use work::observations::Observations;
 use work::talk::ItemAnswer;
 use work::timed::{
-    Base, Job, MeasuredRow, MeasuredRule, MeasuredSlice, Picked, Reading, Short, ShortHow, ShortOfTime, Source, Status,
-    Step, Test,
+    Base, Job, MachineName, MeasuredRow, MeasuredRule, MeasuredSlice, NamedTest, Picked, Reading, Short, ShortHow,
+    ShortOfTime, Source, Status, Step, Test,
 };
 use work::{
     Acted, Ask, BeganOn, Filled, ForkBegan, Forked, Halt, KeptTime, Keyed, LaunchId, LeftBehind, LotCheck, LotChecked,
@@ -1556,11 +1556,10 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
             Ok((
                 Seq(row.get(0)?),
                 Test {
-                    unit: row.get(1)?,
-                    name: row.get(2)?,
+                    test: NamedTest::of(row.get_ref(1)?.as_str()?, row.get_ref(2)?.as_str()?),
                     passed: row.get(3)?,
                     millis: row.get(4)?,
-                    machine: row.get(5)?,
+                    machine: row.get_ref(5)?.as_str_or_null()?.map(MachineName::of),
                     over_line: row.get(6)?,
                 },
             ))
@@ -1568,6 +1567,8 @@ fn read(db: &Connection, work: WorkNumber, part: Part) -> Result<Work, Fault> {
     )? {
         tests.entry(at).or_default().push(test);
     }
+    // A work's readings are held for as long as the engine runs, so their lists keep no spare room.
+    tests.values_mut().for_each(Vec::shrink_to_fit);
     let mut steps: BTreeMap<Seq, Vec<Step>> = BTreeMap::new();
     for (at, step) in rows(
         db,
@@ -2920,7 +2921,7 @@ fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(),
     let mut rows: Vec<(i64, Option<i64>, &Test)> = Vec::with_capacity(tests.len());
     for test in tests {
         let known = cached(db, "SELECT test FROM tests_ever_reported WHERE unit = ?1 AND name = ?2")?
-            .query_row(params![test.unit, test.name], |row| row.get(0))
+            .query_row(params![test.test.unit, test.test.name], |row| row.get(0))
             .optional()?;
         let number = match known {
             Some(number) => number,
@@ -2928,12 +2929,12 @@ fn keep_tests(db: &Connection, work: u64, at: u64, tests: &[Test]) -> Result<(),
                 execute(
                     db,
                     "INSERT INTO tests_ever_reported (unit, name) VALUES (?1, ?2)",
-                    params![test.unit, test.name],
+                    params![test.test.unit, test.test.name],
                 )?;
                 db.last_insert_rowid()
             }
         };
-        let machine = match test.machine.as_deref() {
+        let machine = match test.machine.map(MachineName::name) {
             None => None,
             Some(name) => match machines.get(name) {
                 Some(&machine) => Some(machine),

@@ -5130,8 +5130,8 @@ impl Pinging {
 /// is, the check before a merge being such a cell's, and the tests are read from the driver for no other.
 fn known_for(
     kind: Kind,
-    merged: impl FnOnce() -> Arc<BTreeSet<driver::timed::Key>>,
-) -> Arc<BTreeSet<driver::timed::Key>> {
+    merged: impl FnOnce() -> Arc<BTreeSet<work::timed::NamedTest>>,
+) -> Arc<BTreeSet<work::timed::NamedTest>> {
     match kind {
         Kind::Engine => merged(),
         Kind::Agent => Arc::default(),
@@ -5769,7 +5769,7 @@ mod tests {
     // agent's round, for which they are not even read. Milliseconds.
     #[test]
     fn the_tests_of_the_merged_checks_are_given_to_a_round_of_the_engine_only_and_read_for_no_other() {
-        let merged = || Arc::new(BTreeSet::from([("carry".to_string(), "tools::tests::a".to_string())]));
+        let merged = || Arc::new(BTreeSet::from([work::timed::NamedTest::of("carry", "tools::tests::a")]));
         assert_eq!(known_for(Kind::Engine, merged).len(), 1);
         let agent = known_for(Kind::Agent, || panic!("the tests are read for an agent's round"));
         assert!(agent.is_empty());

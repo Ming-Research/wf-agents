@@ -680,16 +680,14 @@ fn history(d: &mut Driver) {
         ],
         tests: vec![
             work::timed::Test {
-                unit: "carry".to_string(),
-                name: "tools::tests::b".to_string(),
+                test: work::timed::NamedTest::of("carry", "tools::tests::b"),
                 passed: false,
                 millis: Some(2_500),
                 over_line: false,
                 machine: None,
             },
             work::timed::Test {
-                unit: "carry".to_string(),
-                name: "tools::tests::a".to_string(),
+                test: work::timed::NamedTest::of("carry", "tools::tests::a"),
                 passed: true,
                 millis: Some(120),
                 over_line: false,

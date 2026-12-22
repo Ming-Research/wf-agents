@@ -4,6 +4,7 @@
 
 use super::super::api::{Check, Outcome};
 use super::*;
+use work::timed::{MachineName, NamedTest};
 
 /// A check of a GitHub Actions job of this id, at its own link.
 fn job(name: &str, id: u64, outcome: Outcome) -> Check {
@@ -154,8 +155,7 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
             }),
             jobs: vec![job("lint"), job("test")],
             tests: vec![work::timed::Test {
-                unit: "carry".to_string(),
-                name: "tools::tests::a".to_string(),
+                test: NamedTest::of("carry", "tools::tests::a"),
                 passed: true,
                 millis: Some(120),
                 over_line: false,
@@ -169,14 +169,14 @@ async fn the_check_says_how_long_the_jobs_and_tests_of_its_run_took_as_the_full_
 /// The merged checks of a machine `m`, each with the one test the full workflows of the tests' project report, which took
 /// 100 ms in each.
 pub(super) fn history_of_m(checks: u64) -> Vec<driver::timed::Merge> {
-    let key = ("carry".to_string(), "tools::tests::a".to_string());
+    let key = NamedTest::of("carry", "tools::tests::a");
     (1..=checks)
         .map(|n| driver::timed::Merge {
             work: store::WorkNumber(n),
             time: None,
             jobs: std::collections::BTreeMap::new(),
-            tests: std::collections::BTreeMap::from([(key.clone(), 100)]),
-            machines: std::collections::BTreeMap::from([(key.clone(), "m".to_string())]),
+            tests: std::collections::BTreeMap::from([(key, 100)]),
+            machines: std::collections::BTreeMap::from([(key, MachineName::of("m"))]),
         })
         .collect()
 }
@@ -314,12 +314,12 @@ async fn the_check_says_where_a_machines_checks_share_no_test_with_the_commit() 
     );
     let place = hub.place();
     let main = hub.main_on_github();
-    let key = ("carry".to_string(), "tools::tests::renamed".to_string());
+    let key = NamedTest::of("carry", "tools::tests::renamed");
     let history: Vec<driver::timed::Merge> = history_of_m(20)
         .into_iter()
         .map(|mut merge| {
-            merge.tests = std::collections::BTreeMap::from([(key.clone(), 100)]);
-            merge.machines = std::collections::BTreeMap::from([(key.clone(), "m".to_string())]);
+            merge.tests = std::collections::BTreeMap::from([(key, 100)]);
+            merge.machines = std::collections::BTreeMap::from([(key, MachineName::of("m"))]);
             merge
         })
         .collect();
@@ -1003,9 +1003,9 @@ async fn the_check_names_each_machine_whose_tests_took_longer_than_its_own_histo
                 machines: std::collections::BTreeMap::new(),
             };
             for (test, machine, millis) in rows {
-                let key = ("carry".to_string(), format!("tools::tests::{test}"));
-                check.tests.insert(key.clone(), millis);
-                check.machines.insert(key, machine.to_string());
+                let key = NamedTest::of("carry", &format!("tools::tests::{test}"));
+                check.tests.insert(key, millis);
+                check.machines.insert(key, MachineName::of(machine));
             }
             check
         })

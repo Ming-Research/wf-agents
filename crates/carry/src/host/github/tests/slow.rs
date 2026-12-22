@@ -8,6 +8,7 @@
 //! repository on disk and GitHub in memory, and is the only one that holds the verdict to the time a test took.
 
 use std::collections::BTreeSet;
+use work::timed::NamedTest;
 
 use super::red::runs;
 use super::*;
@@ -103,9 +104,7 @@ impl Hub {
     ) -> (Verdict, Vec<work::Reading>) {
         let (to, mut said) = tokio::sync::mpsc::unbounded_channel();
         let reply = service::RoundReply::new(WORK, RunId(1), to);
-        let known: BTreeSet<(String, String)> = (known.iter())
-            .map(|(unit, name)| (unit.to_string(), name.to_string()))
-            .collect();
+        let known: BTreeSet<NamedTest> = (known.iter()).map(|(unit, name)| NamedTest::of(unit, name)).collect();
         let mut stop = Stop::never()
             .hosting(reply.hosting())
             .known_tests(Arc::new(known))
@@ -136,7 +135,7 @@ pub(super) fn run_of(workflow: &str, commit: &str, tests: &str) -> (String, Stri
 /// reading has no such test.
 pub(super) fn of_test(reading: &work::Reading, unit: &str, name: &str) -> Option<(bool, bool)> {
     (reading.tests.iter())
-        .find(|t| t.unit == unit && t.name == name)
+        .find(|t| t.test.unit == unit && t.test.name == name)
         .map(|t| (t.passed, t.over_line))
 }
 

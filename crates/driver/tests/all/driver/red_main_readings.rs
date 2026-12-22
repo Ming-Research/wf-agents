@@ -153,8 +153,7 @@ fn test_of(read: Read, head: usize) -> Test {
         Read::Passed(millis) => (true, millis, false),
     };
     Test {
-        unit: "unit".to_string(),
-        name: "t".to_string(),
+        test: work::timed::NamedTest::of("unit", "t"),
         passed,
         millis,
         over_line,

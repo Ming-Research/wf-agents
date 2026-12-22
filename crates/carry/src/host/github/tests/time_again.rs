@@ -13,14 +13,14 @@ use super::*;
 
 /// The merged checks of the machine `machine`: `checks` of them, each with the one test `tools::tests::a` at 100 ms.
 fn history_of(machine: &str, checks: u64) -> driver::timed::Suites {
-    let key = ("carry".to_string(), "tools::tests::a".to_string());
+    let key = work::timed::NamedTest::of("carry", "tools::tests::a");
     let merges: Vec<driver::timed::Merge> = (1..=checks)
         .map(|n| driver::timed::Merge {
             work: store::WorkNumber(n),
             time: None,
             jobs: BTreeMap::new(),
-            tests: BTreeMap::from([(key.clone(), 100)]),
-            machines: BTreeMap::from([(key.clone(), machine.to_string())]),
+            tests: BTreeMap::from([(key, 100)]),
+            machines: BTreeMap::from([(key, work::timed::MachineName::of(machine))]),
         })
         .collect();
     driver::timed::suites(&merges, 19)

@@ -204,6 +204,7 @@ use store::{
 use turn::{Turned, Turns};
 use versions::Installed;
 pub use versions::{Misread, On};
+use work::timed::NamedTest;
 use work::{Acted, Actor, Ask, Halt, KeptTime, LaunchId, Moment, Taken, Time, TurnSpan, Work};
 
 pub use budget::Budget;
@@ -5342,7 +5343,7 @@ impl Driver {
     /// The tests the merged checks of the work's project have, by their unit and their name ([`timed::History::names`]):
     /// those the check before the work's merge does not take for new. Empty where the work is not held, and where the
     /// project has no merged check, which takes every test for new.
-    pub fn merged_tests(&self, work: WorkNumber) -> Arc<BTreeSet<timed::Key>> {
+    pub fn merged_tests(&self, work: WorkNumber) -> Arc<BTreeSet<NamedTest>> {
         let Some(held) = self.works.get(&work) else {
             return Arc::default();
         };
@@ -9852,12 +9853,11 @@ mod tests {
             picked: None,
             jobs: Vec::new(),
             tests: vec![work::timed::Test {
-                unit: "unit".to_string(),
-                name: "a".to_string(),
+                test: NamedTest::of("unit", "a"),
                 passed: true,
                 millis: Some(100 + work.0),
                 over_line: false,
-                machine: Some("m".to_string()),
+                machine: Some(work::timed::MachineName::of("m")),
             }],
             measured_slice: None,
         };
@@ -10059,7 +10059,7 @@ mod tests {
 
     /// Each merged work's check with the time of each of its tests, read plainly from all the records, in the order of
     /// their times.
-    fn plain_checks(driver: &Driver) -> Vec<(WorkNumber, BTreeMap<timed::Key, u64>)> {
+    fn plain_checks(driver: &Driver) -> Vec<(WorkNumber, BTreeMap<NamedTest, u64>)> {
         let mut checks = Vec::new();
         for (number, held) in &driver.works {
             if held.standing != Standing::Ended(End::Merged) {
@@ -10067,10 +10067,10 @@ mod tests {
             }
             // A work's check is the runs its latest asking asked for.
             let latest = held.work.timed.last().expect("a reading");
-            let tests: BTreeMap<timed::Key, u64> = (held.work.timed.iter())
+            let tests: BTreeMap<NamedTest, u64> = (held.work.timed.iter())
                 .filter(|t| t.reading.asking == latest.reading.asking)
                 .flat_map(|t| &t.reading.tests)
-                .filter_map(|t| t.millis.map(|millis| ((t.unit.clone(), t.name.clone()), millis)))
+                .filter_map(|t| t.millis.map(|millis| (t.test, millis)))
                 .collect();
             checks.push((held.work.time_of(latest.at), *number, tests));
         }
@@ -10080,13 +10080,13 @@ mod tests {
 
     /// Where the latest of these checks stands, all of them of one machine, against the three before it, as the
     /// project's two samples have it judged.
-    fn plain_standing(checks: &[(WorkNumber, BTreeMap<timed::Key, u64>)]) -> timed::LatestStanding {
+    fn plain_standing(checks: &[(WorkNumber, BTreeMap<NamedTest, u64>)]) -> timed::LatestStanding {
         let ((work, last), earlier) = checks.split_last().expect("a check");
         if earlier.len() < 2 {
             return timed::LatestStanding::TooFew;
         }
         let suite = &earlier[earlier.len().saturating_sub(3)..];
-        let common: Vec<&timed::Key> = (last.keys())
+        let common: Vec<&NamedTest> = (last.keys())
             .filter(|key| suite.iter().all(|(_, tests)| tests.contains_key(*key)))
             .collect();
         if common.is_empty() {
@@ -10121,9 +10121,9 @@ mod tests {
         let going = written(&mut driver, &mut now);
         let agrees = |driver: &Driver, when: &str| {
             let checks = plain_checks(driver);
-            let mut plain: BTreeMap<timed::Key, Vec<u64>> = BTreeMap::new();
+            let mut plain: BTreeMap<NamedTest, Vec<u64>> = BTreeMap::new();
             for (key, millis) in checks.iter().flat_map(|(_, tests)| tests) {
-                plain.entry(key.clone()).or_default().push(*millis);
+                plain.entry(*key).or_default().push(*millis);
             }
             let tested = driver.tested();
             assert_eq!(tested[0].checks, checks.len(), "{when}: checks");
@@ -10152,14 +10152,14 @@ mod tests {
                 (slowest.len() == 2).then(|| crate::history::line(&slowest)).flatten(),
                 "{when}: the longest one test may take"
             );
-            let names: Vec<&timed::Key> = plain.keys().collect();
+            let names: Vec<&NamedTest> = plain.keys().collect();
             assert_eq!(
                 driver.merged_tests(going).iter().collect::<Vec<_>>(),
                 names,
                 "{when}: names"
             );
             let suites = driver.suites(going);
-            let given: BTreeMap<timed::Key, Vec<u64>> =
+            let given: BTreeMap<NamedTest, Vec<u64>> =
                 (suites.of.iter()).flat_map(|suite| suite.tests.clone()).collect();
             assert_eq!(given, plain, "{when}: the tests' times by machine");
         };
@@ -10172,7 +10172,7 @@ mod tests {
 
         let mut again = reading(works[1], "run/again", work::Source::Full);
         if let Event::Timed { reading } = &mut again {
-            reading.tests[0].name = "b".to_string();
+            reading.tests[0].test = NamedTest::of("unit", "b");
         }
         let changed = driver.works.get_mut(&works[1]).expect("the work");
         let held = &mut *changed.held;
@@ -10214,8 +10214,8 @@ mod tests {
             "a check that has not merged is no merged check"
         );
         hands_in(&mut driver, &mut now, first, "merged");
-        let known: Vec<(String, String)> = driver.merged_tests(going).iter().cloned().collect();
-        assert_eq!(known, [("unit".to_string(), "a".to_string())]);
+        let known: Vec<NamedTest> = driver.merged_tests(going).iter().copied().collect();
+        assert_eq!(known, [NamedTest::of("unit", "a")]);
         assert!(driver.merged_tests(WorkNumber(999)).is_empty(), "no such work");
     }
 
@@ -10477,7 +10477,7 @@ mod tests {
             ("m", 3),
             "the latest samples + 1 = 3 checks"
         );
-        let key = ("unit".to_string(), "a".to_string());
+        let key = NamedTest::of("unit", "a");
         let wanted: Vec<u64> = works.iter().skip(1).map(|work| 100 + work.0).collect();
         assert_eq!(
             suite.tests[&key], wanted,

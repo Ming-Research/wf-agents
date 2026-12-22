@@ -3,6 +3,13 @@
 //! checks are judged by what earlier ones took (principle `judged-by-own-history`), so the times are kept as the host
 //! read them, never as the words an agent was told.
 
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::ops::Deref;
+use std::sync::{Mutex, PoisonError};
+
 use decide::{HaltId, RunId, Seq};
 use serde::{Deserialize, Serialize};
 
@@ -115,13 +122,163 @@ pub struct Job {
     pub failed_step: Option<String>,
 }
 
-/// What a test came to in a run, in the run's own results: the unit it is in (a test binary, a test file), its name,
-/// whether it passed, its time in milliseconds where the results give one, and the machine it ran on. A test the run
-/// did not run has no reading and is not here.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What a test is called: the unit it is in (a test binary, a test file) and its name.
+#[derive(Debug)]
+pub struct Named {
+    pub unit: &'static str,
+    pub name: &'static str,
+}
+
+/// A test by its unit and name, held once for the process: every row of every reading that is of the test points at the
+/// same entry, and so do the merged checks and whatever else keeps tests. Only [`NamedTest::of`] makes one, so no reader
+/// or maker of a row can hold a copy of the texts. An entry lives as long as the process, as the store keeps every name
+/// for good too. Equal handles are one entry; they sort as the pairs of unit and name do.
+#[derive(Clone, Copy)]
+pub struct NamedTest(&'static Named);
+
+/// The tests named so far, by unit and then by name, the keys borrowed from the entries.
+static TESTS: Mutex<BTreeMap<&'static str, BTreeMap<&'static str, NamedTest>>> = Mutex::new(BTreeMap::new());
+
+impl NamedTest {
+    /// The one entry for the test of this unit and name, made where this is the first time it is named.
+    pub fn of(unit: &str, name: &str) -> NamedTest {
+        // default: an entry is put in whole, so a poisoned lock is taken over.
+        let mut tests = TESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&test) = tests.get(unit).and_then(|names| names.get(name)) {
+            return test;
+        }
+        let unit: &'static str = match tests.get_key_value(unit) {
+            Some((&held, _)) => held,
+            None => Box::leak(unit.into()),
+        };
+        let name: &'static str = Box::leak(name.into());
+        let test = NamedTest(Box::leak(Box::new(Named { unit, name })));
+        tests.entry(unit).or_default().insert(name, test);
+        test
+    }
+}
+
+impl Deref for NamedTest {
+    type Target = Named;
+
+    fn deref(&self) -> &Named {
+        self.0
+    }
+}
+
+impl PartialEq for NamedTest {
+    fn eq(&self, other: &NamedTest) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl Eq for NamedTest {}
+
+impl Ord for NamedTest {
+    fn cmp(&self, other: &NamedTest) -> Ordering {
+        if self == other {
+            return Ordering::Equal;
+        }
+        (self.unit, self.name).cmp(&(other.unit, other.name))
+    }
+}
+
+impl PartialOrd for NamedTest {
+    fn partial_cmp(&self, other: &NamedTest) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for NamedTest {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.unit, self.name).hash(state);
+    }
+}
+
+impl fmt::Debug for NamedTest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// The name of a machine a test ran on, held once for the process, as [`NamedTest`] holds a test's.
+#[derive(Clone, Copy)]
+pub struct MachineName(&'static Machine);
+
+/// The entry a [`MachineName`] points at, so that the handle is one pointer wide.
+struct Machine {
+    name: &'static str,
+}
+
+/// The machines named so far.
+static MACHINES: Mutex<BTreeMap<&'static str, MachineName>> = Mutex::new(BTreeMap::new());
+
+impl MachineName {
+    /// The one entry for the machine of this name, made where this is the first time it is named.
+    pub fn of(name: &str) -> MachineName {
+        // default: an entry is put in whole, so a poisoned lock is taken over.
+        let mut machines = MACHINES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(&machine) = machines.get(name) {
+            return machine;
+        }
+        let name: &'static str = Box::leak(name.into());
+        let machine = MachineName(Box::leak(Box::new(Machine { name })));
+        machines.insert(name, machine);
+        machine
+    }
+
+    /// The name, which lives as long as the process.
+    pub fn name(self) -> &'static str {
+        self.0.name
+    }
+}
+
+impl Deref for MachineName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.0.name
+    }
+}
+
+impl PartialEq for MachineName {
+    fn eq(&self, other: &MachineName) -> bool {
+        std::ptr::eq(self.0, other.0)
+    }
+}
+
+impl Eq for MachineName {}
+
+impl Ord for MachineName {
+    fn cmp(&self, other: &MachineName) -> Ordering {
+        self.name().cmp(other.name())
+    }
+}
+
+impl PartialOrd for MachineName {
+    fn partial_cmp(&self, other: &MachineName) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Hash for MachineName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
+    }
+}
+
+impl fmt::Debug for MachineName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.name().fmt(f)
+    }
+}
+
+/// What a test came to in a run, in the run's own results: which test it is, whether it passed, its time in
+/// milliseconds where the results give one, and the machine it ran on. A test the run did not run has no reading and is
+/// not here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Test {
-    pub unit: String,
-    pub name: String,
+    pub test: NamedTest,
     /// Whether the run's results say it passed, as they say it and for no other reason.
     pub passed: bool,
     pub millis: Option<u64>,
@@ -130,13 +287,11 @@ pub struct Test {
     /// completes them, over the limit as the two before it were. False for every test it did not judge, for a reading
     /// that completes none, and for a reading kept before the check judged by three readings, which was marked where
     /// this run alone was over the limit.
-    #[serde(default)]
     pub over_line: bool,
     /// The machine the job that ran it ran on, as its name: the declared runner name of a self-hosted runner, or what
     /// a job on a machine of the host's says of itself; none where the run did not say and for a test read before this
     /// was kept.
-    #[serde(default)]
-    pub machine: Option<String>,
+    pub machine: Option<MachineName>,
 }
 
 /// A call of `run_tests` that the budget of the project's fast workflow kept tests of from running to their end: the
@@ -299,7 +454,7 @@ impl Asked {
 /// workflow on main belongs to no work: its `asking` is `nightly/<GitHub's number of the run>`, its `commit` and the
 /// commit of its `base` are the commit of main the steps were measured at, its `again` is none, and it has no job and no
 /// test.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
     /// What asked for the run, as the host names it (`call/<call>` or `run/<run>/round/<round>`): the same asking
     /// given again after the engine started again reads the same run, and is kept once. The asking of the check before
@@ -316,39 +471,31 @@ pub struct Reading {
     /// Which run again of the commit this is: none for the run the check or the call first asked for, and one more for
     /// each run it asks for again of the same tests on the same commit, so that each is a run of its own. Kept as zero
     /// for a reading kept before it was.
-    #[serde(default)]
     pub again: u32,
     /// The name of the measurement the run is of, as the project declares it, for a run of the source `measure`: a
     /// request may name several, which share the workflow's file, so the name tells their runs apart; empty for every
     /// other run, and for a reading kept before it was.
-    #[serde(default)]
     pub measure: String,
     /// Which slice of a measurement's runs this is, from 0: a measurement runs in slices, each a run of its own; 0 for
     /// every other run, and for a reading kept before it was.
-    #[serde(default)]
     pub slice: u32,
     pub jobs: Vec<Job>,
     pub tests: Vec<Test>,
     /// The commit of main the run's commit stood on, for a run of the fast workflow whose commit is known to stand on one;
     /// none for every other run, and for a reading kept before it was.
-    #[serde(default)]
     pub base: Option<Base>,
     /// What each step of the run's commands took, where the run reported it; none for a reading kept before it was.
-    #[serde(default)]
     pub steps: Vec<Step>,
     /// The machine the engine placed the run on, and why; none for a host's own command, and for a reading kept before it
     /// was.
-    #[serde(default)]
     pub picked: Option<Picked>,
     /// The number GitHub gives the run, which tells a run from every other however many readings read it: a round of
     /// the check tried again reads the runs of the round before it, each as a reading of its own asking, and all of them
     /// have this number. None for a host's own command, which is no run of GitHub's, and for a reading kept before it
     /// was, which cannot read a run twice, as every round then asked for runs of its own.
-    #[serde(default)]
     pub run: Option<u64>,
     /// The rows of the slice of a measurement, where the engine took them to judge it: the run finished with every job
     /// passed and its file read; none for every other run, and for a reading kept before it was.
-    #[serde(default)]
     pub measured_slice: Option<MeasuredSlice>,
 }
 
@@ -400,7 +547,7 @@ pub struct Picked {
 }
 
 /// A [`Reading`] at its place in the order of what happened to the work.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timed {
     /// The place of the entry in the order of what happened to the work.
     pub at: Seq,
@@ -414,9 +561,9 @@ impl Reading {
     pub fn normalised(mut self) -> Reading {
         self.jobs.sort_by(|a, b| a.name.cmp(&b.name));
         self.jobs.dedup_by(|later, first| later.name == first.name);
-        self.tests.sort_by(|a, b| (&a.unit, &a.name).cmp(&(&b.unit, &b.name)));
-        self.tests
-            .dedup_by(|later, first| later.unit == first.unit && later.name == first.name);
+        self.tests.sort_by_key(|t| t.test);
+        self.tests.dedup_by(|later, first| later.test == first.test);
+        self.tests.shrink_to_fit();
         self.steps.sort_by(|a, b| {
             (&a.command, &a.step, &a.unit, &a.machine).cmp(&(&b.command, &b.step, &b.unit, &b.machine))
         });
@@ -510,12 +657,35 @@ pub fn asked_tests(input: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    // Each test and each machine is one entry, so that a row holds no text of its own, and the entries sort as their
+    // texts do. Fails where naming a test again makes another entry, where two units share one, or where the order is
+    // that of the entries' making.
+    #[test]
+    fn a_test_named_again_is_the_same_entry_and_tests_sort_by_unit_and_then_name() {
+        let later = NamedTest::of("named-unit-b", "a");
+        let earlier = NamedTest::of("named-unit-a", "z");
+        let again = NamedTest::of(&String::from("named-unit-b"), &String::from("a"));
+        assert!(std::ptr::eq(later.name, again.name) && std::ptr::eq(later.unit, again.unit));
+        assert!(later == again && later != NamedTest::of("named-unit-a", "a"));
+        assert!(earlier < later, "by unit before name");
+        assert!(
+            NamedTest::of("named-unit-a", "a") < earlier,
+            "and by name within a unit"
+        );
+        let machine = MachineName::of("named-machine");
+        assert!(std::ptr::eq(
+            machine.name(),
+            MachineName::of(&String::from("named-machine")).name()
+        ));
+        assert!(MachineName::of("named-machine-a") > machine);
+        assert!(std::mem::size_of::<Test>() <= 40, "{}", std::mem::size_of::<Test>());
+    }
+
     // A reading is kept in the order the store gives it back in, each name once, its first reading kept.
     #[test]
     fn a_reading_is_normalised_to_the_order_the_store_gives_back_with_each_name_once() {
         let test = |unit: &str, name: &str, millis| Test {
-            unit: unit.to_string(),
-            name: name.to_string(),
+            test: NamedTest::of(unit, name),
             passed: true,
             millis: Some(millis),
             over_line: false,
@@ -566,6 +736,7 @@ mod tests {
             measured_slice: None,
         }
         .normalised();
+        assert_eq!(reading.tests.capacity(), reading.tests.len(), "no spare room is held");
         assert_eq!(
             reading.jobs.iter().map(|j| j.name.as_str()).collect::<Vec<_>>(),
             ["a", "b"]

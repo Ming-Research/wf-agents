@@ -23,8 +23,7 @@ fn large(asking: &str, bytes: usize) -> Reading {
         picked: None,
         jobs: Vec::new(),
         tests: vec![Test {
-            unit: "carry".to_string(),
-            name: format!("{asking}{}", "x".repeat(bytes)),
+            test: work::timed::NamedTest::of("carry", &format!("{asking}{}", "x".repeat(bytes))),
             passed: true,
             millis: Some(1),
             over_line: false,

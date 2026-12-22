@@ -105,8 +105,7 @@ pub(super) fn reading(asking: &str) -> Reading {
         picked: None,
         jobs: Vec::new(),
         tests: vec![Test {
-            unit: "carry".to_string(),
-            name: "a".to_string(),
+            test: work::timed::NamedTest::of("carry", "a"),
             passed: true,
             millis: Some(120),
             over_line: false,
@@ -580,7 +579,7 @@ fn a_changed_number_of_values_judges_the_kept_checks_by_the_new_one() {
         let mut full = reading(&format!("run/{n}"));
         full.source = work::Source::Full;
         full.tests[0].millis = Some(100 * n);
-        full.tests[0].machine = Some("m".to_string());
+        full.tests[0].machine = Some(work::timed::MachineName::of("m"));
         h.on(work, Event::Timed { reading: full });
         h.hands_in(work, &[("text", None)]);
         h.hands_in(work, &[("merged", None)]);

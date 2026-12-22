@@ -425,12 +425,11 @@ fn every_list() -> Work {
                 failed_step: None,
             }],
             tests: vec![work::timed::Test {
-                unit: "store".to_string(),
-                name: "parts".to_string(),
+                test: work::timed::NamedTest::of("store", "parts"),
                 passed: true,
                 millis: Some(12),
                 over_line: false,
-                machine: Some("m1".to_string()),
+                machine: Some(work::timed::MachineName::of("m1")),
             }],
             base: Some(work::timed::Base {
                 commit: "cafe".to_string(),

@@ -86,7 +86,7 @@ fn a_work_saved_after_each_thing_that_happens_loads_back_as_it_was_with_an_entry
         "its jobs, by name"
     );
     let tests: Vec<(&str, bool, Option<u64>)> = (reading.tests.iter())
-        .map(|t| (t.name.as_str(), t.passed, t.millis))
+        .map(|t| (t.test.name, t.passed, t.millis))
         .collect();
     assert_eq!(
         tests,
@@ -1197,8 +1197,7 @@ fn a_run_again_of_a_commit_and_a_test_judged_over_the_line_load_back_as_kept() {
         picked: None,
         jobs: Vec::new(),
         tests: vec![work::timed::Test {
-            unit: "carry".to_string(),
-            name: "tools::tests::a".to_string(),
+            test: work::timed::NamedTest::of("carry", "tools::tests::a"),
             passed: true,
             millis: Some(300),
             over_line,
@@ -1244,8 +1243,7 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         failed_step: None,
     };
     let test = |name: &str, passed, millis| work::timed::Test {
-        unit: "carry".to_string(),
-        name: name.to_string(),
+        test: work::timed::NamedTest::of("carry", name),
         passed,
         millis,
         over_line: false,
@@ -1338,9 +1336,8 @@ fn a_jobs_conclusion_a_test_with_no_time_and_a_merge_load_back_as_they_were() {
         ],
         "each job's machine, runner and creation time as they were, none where the host said none"
     );
-    let tests: Vec<(&str, bool, Option<u64>)> = (kept.tests.iter())
-        .map(|t| (t.name.as_str(), t.passed, t.millis))
-        .collect();
+    let tests: Vec<(&str, bool, Option<u64>)> =
+        (kept.tests.iter()).map(|t| (t.test.name, t.passed, t.millis)).collect();
     assert_eq!(
         tests,
         [("tools::tests::a", false, None), ("tools::tests::b", true, Some(40))],

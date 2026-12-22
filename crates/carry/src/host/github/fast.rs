@@ -75,7 +75,9 @@ use crate::host::{Asking, Budgets, Failed, Measure, Named, NewTest, Part, Verdic
 use crate::programs::Git;
 use decide::Obstacle;
 use service::{Along, Queued};
-use work::timed::{Base, Job, MeasuredRow, MeasuredRule, MeasuredSlice, Picked, Reading, Source, Step, Test};
+use work::timed::{
+    Base, Job, MachineName, MeasuredRow, MeasuredRule, MeasuredSlice, NamedTest, Picked, Reading, Source, Step, Test,
+};
 
 /// How many runs again a call is above the run it follows where the check runs the full workflows again for how long the
 /// tests took. A run again for a job is one above its run, and a run asked for anew after a check the project runs first
@@ -1588,15 +1590,16 @@ fn reading(
         Ok(run) => (run.cases.iter())
             .filter(|case| !matches!(case.outcome, results::Outcome::Skipped | results::Outcome::NotStarted))
             .map(|case| Test {
-                unit: case.test.unit.clone(),
-                name: case.test.name.clone(),
+                test: NamedTest::of(&case.test.unit, &case.test.name),
                 passed: case.outcome == results::Outcome::Passed,
                 millis: case.millis,
                 machine: machine_of(
                     ran.jobs.iter().find(|job| job.name == case.job),
                     declared,
                     case.machine.as_ref(),
-                ),
+                )
+                .as_deref()
+                .map(MachineName::of),
                 over_line: judged_the_code
                     && judging.is_some_and(|judging| {
                         case.millis.is_some_and(|millis| millis > judging.limit)
@@ -6779,7 +6782,7 @@ mod machines {
         };
         let read = reading(&ran, Source::Full, "ci.yml", request, &[], None);
         let machines: Vec<(&str, Option<&str>)> = (read.tests.iter())
-            .map(|t| (t.name.as_str(), t.machine.as_deref()))
+            .map(|t| (t.test.name, t.machine.map(MachineName::name)))
             .collect();
         assert_eq!(
             machines,

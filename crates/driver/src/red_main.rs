@@ -281,7 +281,7 @@ fn says_of(reading: &Reading) -> (Vec<TestSaid<'_>>, Vec<CheckSaid<'_>>) {
                 (true, true) => Outcome::Marked(t.millis.unwrap_or_default()),
                 (true, false) => Outcome::Passed(t.millis),
             };
-            (t.unit.as_str(), t.name.as_str(), outcome)
+            (t.test.unit, t.test.name, outcome)
         })
         .collect();
     let checks = (reading.jobs.iter())
@@ -372,7 +372,7 @@ fn merge_said<'a>(
     let failed_tests: BTreeSet<(&str, &str)> = (full.iter())
         .flat_map(|r| r.tests.iter())
         .filter(|t| !t.passed)
-        .map(|t| (t.unit.as_str(), t.name.as_str()))
+        .map(|t| (t.test.unit, t.test.name))
         .collect();
     let failed_checks: BTreeSet<&str> = (full.iter())
         .flat_map(|r| r.jobs.iter())
@@ -383,9 +383,9 @@ fn merge_said<'a>(
     let mut slowest: BTreeMap<(&str, &str), Option<u64>> = BTreeMap::new();
     let passed = (full.iter())
         .flat_map(|r| r.tests.iter())
-        .filter(|t| t.passed && test(&t.unit, &t.name) && !failed_tests.contains(&(t.unit.as_str(), t.name.as_str())));
+        .filter(|t| t.passed && test(t.test.unit, t.test.name) && !failed_tests.contains(&(t.test.unit, t.test.name)));
     for t in passed {
-        let at = slowest.entry((t.unit.as_str(), t.name.as_str())).or_insert(None);
+        let at = slowest.entry((t.test.unit, t.test.name)).or_insert(None);
         *at = (*at).max(t.millis);
     }
     let tests: Vec<TestSaid<'_>> = (slowest.into_iter())
@@ -1175,7 +1175,7 @@ impl Driver {
 
 #[cfg(test)]
 mod tests {
-    use work::timed::{Job, Reading, Test, Timed};
+    use work::timed::{Job, NamedTest, Reading, Test, Timed};
     use work::{Merged, Moment, OnFlow};
 
     use super::*;
@@ -1201,8 +1201,7 @@ mod tests {
             jobs: Vec::new(),
             tests: (tests.iter())
                 .map(|(name, passed)| Test {
-                    unit: "unit".to_string(),
-                    name: name.to_string(),
+                    test: NamedTest::of("unit", name),
                     passed: *passed,
                     millis: Some(10),
                     over_line: false,

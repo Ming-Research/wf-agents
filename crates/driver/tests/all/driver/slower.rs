@@ -8,16 +8,17 @@ use std::collections::BTreeMap;
 
 use driver::timed::{self, Judged, Merge};
 use store::WorkNumber;
+use work::timed::{MachineName, NamedTest};
 
 /// A merged check whose tests, each given as its name, the machine it ran on and its time, all passed.
 fn check(work: u64, rows: &[(&str, Option<&str>, u64)]) -> Merge {
     let mut tests = BTreeMap::new();
     let mut machines = BTreeMap::new();
     for (name, machine, millis) in rows {
-        let key = ("unit".to_string(), name.to_string());
-        tests.insert(key.clone(), *millis);
+        let key = NamedTest::of("unit", name);
+        tests.insert(key, *millis);
         if let Some(machine) = machine {
-            machines.insert(key, machine.to_string());
+            machines.insert(key, MachineName::of(machine));
         }
     }
     Merge {

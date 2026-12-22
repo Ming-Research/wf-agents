@@ -8,12 +8,11 @@ use super::*;
 
 fn test(name: &str, machine: Option<&str>) -> Test {
     Test {
-        unit: "carry".to_string(),
-        name: name.to_string(),
+        test: work::timed::NamedTest::of("carry", name),
         passed: true,
         millis: Some(120),
         over_line: false,
-        machine: machine.map(str::to_string),
+        machine: machine.map(work::timed::MachineName::of),
     }
 }
 
@@ -80,6 +79,43 @@ fn a_measurement_recovery_survives_reopening_until_its_own_check_clears() {
     );
 }
 
+// Reference: a test's name and a machine's are held once for the process: every row loaded of the same test points at
+// the entry a name read from elsewhere gives, and a loaded list keeps no spare room for the engine to hold. Five rows,
+// past the four a list first makes room for. Fails where the load keeps a list as it grew.
+#[test]
+fn the_tests_of_two_loaded_readings_share_their_names_and_their_lists_have_no_spare_room() {
+    let db = Db::new();
+    let mut d = Driver::new();
+    let mut reading = run();
+    reading.tests.push(test("e", Some("14900k")));
+    d.on(Event::Timed {
+        reading: reading.clone(),
+    });
+    d.on(Event::Timed {
+        reading: Reading {
+            asking: "run/2/round/1".to_string(),
+            ..reading
+        },
+    });
+    let mut store = db.open();
+    let number = first_work(&mut store);
+    store.save(number, &d.work).expect("the work is saved");
+    let kept = db.open().load(number).expect("the work loads");
+    let lists: Vec<&Vec<Test>> = kept.timed.iter().map(|t| &t.reading.tests).collect();
+    assert_eq!(lists.len(), 2);
+    let named = work::timed::NamedTest::of("carry", "a");
+    let machine = work::timed::MachineName::of("14900k");
+    for tests in lists {
+        assert_eq!((tests.len(), tests.capacity()), (5, 5));
+        assert!(std::ptr::eq(tests[0].test.name, named.name));
+        assert!(std::ptr::eq(tests[0].test.unit, named.unit));
+        assert!(std::ptr::eq(
+            tests[0].machine.expect("a machine").name(),
+            machine.name()
+        ));
+    }
+}
+
 // Reference: the schema's own words (db/schema.sql, `machines` and `timed_tests.machine`): a test is kept with the
 // machine it ran on, a machine once by name however many tests ran on it, and none for a test that named none. Fails
 // where a machine is lost or kept for every test, or a test with none is given one.
@@ -93,7 +129,7 @@ fn the_machine_a_test_ran_on_is_kept_with_it_and_each_machine_once() {
     store.save(number, &d.work).expect("the work is saved");
     let kept = db.open().load(number).expect("the work loads");
     let machines: Vec<(&str, Option<&str>)> = (kept.timed[0].reading.tests.iter())
-        .map(|t| (t.name.as_str(), t.machine.as_deref()))
+        .map(|t| (t.test.name, t.machine.map(work::timed::MachineName::name)))
         .collect();
     assert_eq!(
         machines,
@@ -711,7 +747,7 @@ fn a_runs_tests_are_written_in_the_order_of_their_numbers_and_the_first_reading_
     );
     let kept = db.open().load(number).expect("the work loads");
     let machines: Vec<(&str, Option<&str>)> = (kept.timed[1].reading.tests.iter())
-        .map(|t| (t.name.as_str(), t.machine.as_deref()))
+        .map(|t| (t.test.name, t.machine.map(work::timed::MachineName::name)))
         .collect();
     assert_eq!(machines, [("a", Some("14900k")), ("b", Some("14900k")), ("c", None)]);
 }

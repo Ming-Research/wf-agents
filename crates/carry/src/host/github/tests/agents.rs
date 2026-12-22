@@ -151,8 +151,7 @@ async fn the_agents_run_says_how_long_its_jobs_and_tests_took_as_the_fast_workfl
         .expect("run")
         .expect("nothing stopped it");
     let test = |name: &str, passed, millis| work::timed::Test {
-        unit: "carry".to_string(),
-        name: name.to_string(),
+        test: work::timed::NamedTest::of("carry", name),
         passed,
         millis,
         over_line: false,

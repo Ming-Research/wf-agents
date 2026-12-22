@@ -1065,16 +1065,14 @@ fn main_red_by_a_test_only_over_the_limit_is_told_as_taking_longer_and_not_as_fa
     let mut on_main = checked(asking, false, &head);
     on_main.tests = vec![
         work::timed::Test {
-            unit: "unit".to_string(),
-            name: "broken".to_string(),
+            test: work::timed::NamedTest::of("unit", "broken"),
             passed: false,
             millis: Some(10),
             over_line: false,
             machine: None,
         },
         work::timed::Test {
-            unit: "unit".to_string(),
-            name: "slow".to_string(),
+            test: work::timed::NamedTest::of("unit", "slow"),
             passed: true,
             millis: Some(535),
             over_line: true,
@@ -1132,8 +1130,7 @@ fn checked(asking: &str, full: bool, commit: &str) -> work::timed::Reading {
         jobs: Vec::new(),
         tests: (0..50)
             .map(|n| work::timed::Test {
-                unit: "unit".to_string(),
-                name: format!("test_{n}"),
+                test: work::timed::NamedTest::of("unit", &format!("test_{n}")),
                 passed: true,
                 millis: Some(10),
                 over_line: false,

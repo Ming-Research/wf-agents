@@ -44,8 +44,7 @@ fn job(name: &str, created: u64, queued: u64, millis: u64) -> Job {
 /// A test the results name, with no time, as a project whose results give none reports it.
 fn test(name: &str, millis: Option<u64>) -> Test {
     Test {
-        unit: "u".to_string(),
-        name: name.to_string(),
+        test: work::timed::NamedTest::of("u", name),
         passed: true,
         millis,
         over_line: false,

@@ -3078,7 +3078,7 @@ async fn the_tests_a_run_stopped_or_did_not_start_for_its_budget_are_said_apart_
             _ => None,
         })
         .collect();
-    let tests: Vec<&str> = timed[0].tests.iter().map(|t| t.name.as_str()).collect();
+    let tests: Vec<&str> = timed[0].tests.iter().map(|t| t.test.name).collect();
     assert_eq!(tests, ["slow", "tools::tests::a"], "a test not started has no time");
     let short: Vec<&engine::Event> = (events.iter())
         .filter(|e| matches!(e, engine::Event::ShortOfTime { .. }))

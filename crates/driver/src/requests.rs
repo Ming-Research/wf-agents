@@ -76,9 +76,9 @@ impl Request {
             .map(|(name, _, _, millis)| (name.to_string(), *millis))
             .collect();
         jobs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let names: BTreeSet<&String> = match asked.is_empty() {
-            true => reading.tests.iter().map(|test| &test.name).collect(),
-            false => asked.iter().collect(),
+        let names: BTreeSet<&str> = match asked.is_empty() {
+            true => reading.tests.iter().map(|test| test.test.name).collect(),
+            false => asked.iter().map(String::as_str).collect(),
         };
         Some(Request {
             work,
@@ -89,9 +89,9 @@ impl Request {
             ran: ended.saturating_sub(began),
             took,
             jobs,
-            names: names.into_iter().cloned().collect(),
+            names: names.into_iter().map(str::to_string).collect(),
             tests: (reading.tests.iter())
-                .map(|test| (test.name.clone(), test.millis))
+                .map(|test| (test.test.name.to_string(), test.millis))
                 .collect(),
         })
     }

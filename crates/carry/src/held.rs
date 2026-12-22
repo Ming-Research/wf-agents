@@ -22,6 +22,7 @@ use driver::timed::Suites;
 use service::{Along, Hosting, MeasurementWatch, Saying};
 use tokio::sync::watch;
 use work::Left;
+use work::timed::NamedTest;
 
 use crate::host::Asking;
 
@@ -77,7 +78,7 @@ pub(crate) struct Stop {
     /// The tests the merged checks of the work's project have, by their unit and their name: a test of the check before
     /// a merge that is not among them is new to the project, and is judged by the limit for one test unless it is
     /// already over it on the head of main ([`Stop::is_known`]). Empty where none was given.
-    known_tests: Arc<BTreeSet<(String, String)>>,
+    known_tests: Arc<BTreeSet<NamedTest>>,
     /// The tests that are red on the main of the work's project, which a failed test of a result of the tests an agent
     /// asked for is said to be among.
     red_on_main: Vec<RedTest>,
@@ -339,7 +340,7 @@ impl Stop {
     }
 
     /// The stop, which gives the host the tests the project's merged checks have.
-    pub(crate) fn known_tests(mut self, known_tests: Arc<BTreeSet<(String, String)>>) -> Stop {
+    pub(crate) fn known_tests(mut self, known_tests: Arc<BTreeSet<NamedTest>>) -> Stop {
         self.known_tests = known_tests;
         self
     }
@@ -350,11 +351,10 @@ impl Stop {
     /// the limit or less), so that it is already slow on main's head, however it reached main. A test a reading there
     /// ran within the limit is still judged: a work that makes it slow fails.
     pub(crate) fn is_known(&self, head: &str, unit: &str, name: &str) -> bool {
-        let test = (unit.to_string(), name.to_string());
-        self.known_tests.contains(&test)
+        self.known_tests.contains(&NamedTest::of(unit, name))
             || self
                 .known_on(head)
-                .is_some_and(|known| known.over_limit.contains(&test))
+                .is_some_and(|known| known.over_limit.contains(&(unit.to_string(), name.to_string())))
     }
 
     /// The median of a test's times in the project's earlier fast runs, in milliseconds; none where no fast run timed
@@ -816,7 +816,7 @@ mod tests {
 
     #[test]
     fn a_stop_knows_the_tests_it_was_given_by_their_unit_and_their_name_and_no_other() {
-        let given = Arc::new(BTreeSet::from([("carry".to_string(), "tools::tests::a".to_string())]));
+        let given = Arc::new(BTreeSet::from([NamedTest::of("carry", "tools::tests::a")]));
         let stop = Stop::never().known_tests(given);
         assert!(stop.is_known("m1", "carry", "tools::tests::a"));
         assert!(

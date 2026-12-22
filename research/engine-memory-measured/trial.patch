@@ -1,0 +1,545 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index ada823888d..167e85550a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,7 +11,7 @@ publish = false
+ repository = "https://github.com/Ming-Research/wf-agents"
+ 
+ [workspace.lints.rust]
+-unsafe_code = "forbid"
++unsafe_code = "deny"
+ 
+ [workspace.lints.clippy]
+ all = { level = "warn", priority = -1 }
+diff --git a/crates/driver/src/history.rs b/crates/driver/src/history.rs
+index b35c2fac1b..17281f830e 100644
+--- a/crates/driver/src/history.rs
++++ b/crates/driver/src/history.rs
+@@ -998,6 +998,18 @@ impl TookInAll {
+ }
+ 
+ impl Tally {
++    /// For the memory trial alone.
++    #[cfg(test)]
++    pub(crate) fn trial_drop_samples(&mut self) {
++        self.samples = Vec::new();
++    }
++
++    /// For the memory trial alone.
++    #[cfg(test)]
++    pub(crate) fn trial_drop_detail(&mut self) {
++        self.detail = Detail::default();
++    }
++
+     /// Reads the entries the work added since the tally was last caught up, and works out each round that has both
+     /// begun and come back since: `by` is the version of its flow the work is on, none where none was kept, and how many
+     /// readings its records were read through; the line of each round's cell is as `line_was` tells it at the place the
+diff --git a/crates/driver/src/lib.rs b/crates/driver/src/lib.rs
+index dd371da3ba..91a6b59b1e 100644
+--- a/crates/driver/src/lib.rs
++++ b/crates/driver/src/lib.rs
+@@ -130,6 +130,9 @@ pub mod fork_reads;
+ 
+ pub mod held_all;
+ 
++#[cfg(test)]
++mod memory_trial;
++
+ pub mod history;
+ 
+ pub mod judged;
+diff --git a/crates/driver/src/memory_trial.rs b/crates/driver/src/memory_trial.rs
+new file mode 100644
+index 0000000000..37b166e993
+--- /dev/null
++++ b/crates/driver/src/memory_trial.rs
+@@ -0,0 +1,489 @@
++//! How many bytes and allocations each part of a held work takes, and what a list of tests takes with each test's name
++//! kept once: the trial of `research/engine-memory-measured.md`. It ends in a failure whose words are the numbers. It is
++//! in no commit of main.
++#![allow(unsafe_code, clippy::all, reason = "the allocator that counts, in this trial alone")]
++
++use std::alloc::{GlobalAlloc, Layout, System};
++use std::collections::BTreeMap;
++use std::fmt::Write as _;
++use std::path::Path;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
++
++use decide::{BlockId, Cause, CellId, HaltId, Outsider, RunId, Seq, Write};
++use work::timed::{MachineName, NamedTest};
++use work::{Ask, Back, Given, Halt, Handed, Measures, Moment, RanOn, Spent, Time, Work};
++
++use super::*;
++
++static BYTES: AtomicI64 = AtomicI64::new(0);
++static BLOCKS: AtomicI64 = AtomicI64::new(0);
++static PEAK: AtomicI64 = AtomicI64::new(0);
++
++/// What an allocator of size classes gives for a request: steps of 16 bytes up to 256, then of an eighth of the power
++/// of two below.
++fn given(size: usize) -> i64 {
++    let step = if size <= 256 {
++        16
++    } else {
++        (size.next_power_of_two() / 16).max(16)
++    };
++    size.div_ceil(step).max(1).saturating_mul(step) as i64
++}
++
++struct Counting;
++
++unsafe impl GlobalAlloc for Counting {
++    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
++        let now = BYTES.fetch_add(given(layout.size()), Relaxed) + given(layout.size());
++        PEAK.fetch_max(now, Relaxed);
++        BLOCKS.fetch_add(1, Relaxed);
++        unsafe { System.alloc(layout) }
++    }
++    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
++        BYTES.fetch_sub(given(layout.size()), Relaxed);
++        BLOCKS.fetch_sub(1, Relaxed);
++        unsafe { System.dealloc(ptr, layout) }
++    }
++}
++
++#[global_allocator]
++static COUNTING: Counting = Counting;
++
++fn live() -> (i64, i64) {
++    (BYTES.load(Relaxed), BLOCKS.load(Relaxed))
++}
++
++/// Drops what `drop` drops, and says what that gave back.
++fn freed(said: &mut String, name: &str, drop: impl FnOnce()) {
++    let before = live();
++    drop();
++    let after = live();
++    writeln!(
++        said,
++        "  {name}: {} bytes, {} blocks",
++        before.0 - after.0,
++        before.1 - after.1
++    )
++    .unwrap();
++}
++
++struct Growing {
++    work: Work,
++    place: u64,
++}
++
++impl Growing {
++    fn next(&mut self) -> Seq {
++        self.place += 1;
++        let from = Seq(self.place);
++        self.work.moments.push(Moment {
++            from,
++            at: Time(1_700_000_000_000 + 1_000 * self.place),
++            launch: None,
++            applied: None,
++        });
++        from
++    }
++
++    fn wrote(&mut self, block: &BlockId) -> Seq {
++        let at = self.next();
++        self.work.records.push_written(decide::Written {
++            block: block.clone(),
++            by: Outsider::Outside,
++            matters: true,
++            value: None,
++            empty: false,
++            said_to: None,
++            exchange: None,
++            at,
++        });
++        self.work.contents.insert((block.clone(), at), "x".into());
++        at
++    }
++}
++
++/// A work of this many runs at the proportions of the owner's store on 2026-12-22, its texts one byte long.
++fn work_of(flow: &Compiled, runs: usize) -> Work {
++    let cells: Vec<CellId> = flow.cells.iter().map(|c| c.id.clone()).collect();
++    let blocks: Vec<BlockId> = flow.blocks.keys().cloned().take(10).collect();
++    let mut g = Growing {
++        work: Work::default(),
++        place: 0,
++    };
++    for k in 0..runs {
++        let run = RunId(k as u64 + 1);
++        let cell = cells[k % cells.len()].clone();
++        // 109 versions from outside for 43 runs.
++        let mut last = Seq(0);
++        for n in 0..(2 + usize::from(k % 2 == 0)) {
++            last = g.wrote(&blocks[(k + n) % blocks.len()]);
++        }
++        let at = g.next();
++        g.work.records.push_started(decide::Started {
++            run,
++            cell,
++            at,
++            because: (0..2)
++                .map(|n| Cause::Changed {
++                    block: blocks[(k + n) % blocks.len()].clone(),
++                    was: None,
++                    worked: None,
++                    behind: false,
++                })
++                .collect(),
++            basis: blocks.iter().map(|b| (b.clone(), Some(last))).collect(),
++        });
++        let at = g.next();
++        g.work.records.push_rounds(decide::Round { run, at });
++        g.work.given.insert((run, 1), Given::Task);
++        if k % 8 != 0 {
++            let at = g.next();
++            g.work.ran.push(work::Ran {
++                at,
++                run,
++                round: 1,
++                attempt: 1,
++                on: RanOn {
++                    program: "claude".into(),
++                    level: "2".into(),
++                    model: "claude-opus-5-5".into(),
++                    effort: Some("high".into()),
++                    directory: None,
++                    account: Some("account-one".into()),
++                },
++            });
++            let digest = "0123456789abcdef0123456789abcdef";
++            let at = g.next();
++            g.work.filled.push(work::Filled {
++                at,
++                run,
++                round: 1,
++                attempt: 1,
++                fills: vec![
++                    work::Fill::Part {
++                        part: "work".into(),
++                        digest: digest.into(),
++                    },
++                    work::Fill::Part {
++                        part: "task".into(),
++                        digest: digest.into(),
++                    },
++                    work::Fill::Whole {
++                        block: blocks[0].clone(),
++                        version: last,
++                    },
++                    work::Fill::Whole {
++                        block: blocks[1].clone(),
++                        version: last,
++                    },
++                ],
++            });
++            let at = g.next();
++            g.work.measured.push(work::Measured {
++                at,
++                run,
++                round: 1,
++                attempt: 1,
++                measures: Measures {
++                    model_calls: 20,
++                    received: true,
++                    before: (["system", "tools", "form", "settings"].iter())
++                        .map(|name| (name.to_string(), digest.to_string()))
++                        .collect(),
++                    ..Measures::default()
++                },
++            });
++        }
++        let at = g.next();
++        g.work.records.push_returned(decide::Returned {
++            run,
++            at,
++            ended: decide::Ending::CameBack,
++            calls_line: None,
++            failed: None,
++        });
++        g.work.spent.insert((run, 1), Spent::NOTHING);
++        g.work.back.insert(
++            (run, 1),
++            Arc::new(Back::Returned {
++                dealt_with: blocks[..2].to_vec(),
++                handed: vec![Handed {
++                    block: blocks[2].clone(),
++                    content: "x".into(),
++                    matters: true,
++                    value: None,
++                }],
++                asks: Vec::new(),
++                found: Vec::new(),
++                said: Default::default(),
++                engine: Vec::new(),
++                waits_for: None,
++                read: Vec::new(),
++                seen: Vec::new(),
++                protected: Default::default(),
++                expected: Default::default(),
++                protected_reasons: Default::default(),
++            }),
++        );
++        // 36 halts and 22 results for 43 runs.
++        if k % 6 != 0 {
++            let at = g.next();
++            let halt = HaltId(at.0);
++            g.work.records.push_halted(decide::Halted {
++                halt,
++                run,
++                on: None,
++                at,
++            });
++            g.work.halts.insert(
++                halt,
++                Halt::Asked(Ask::Tool {
++                    name: "run_tests".into(),
++                    input: "x".into(),
++                }),
++            );
++            let at = g.next();
++            g.work.records.push_done(decide::Done { halt, at });
++            if k % 2 == 0 {
++                g.work.results.insert(halt, "x".into());
++            }
++        }
++        let at = g.next();
++        g.work.records.push_finished(decide::Finished {
++            run,
++            at,
++            writes: vec![Write {
++                block: blocks[2].clone(),
++                meaning_unchanged: false,
++                value: None,
++                empty: false,
++            }],
++            dealt_with: Some(blocks[..2].to_vec()),
++            waits_for: None,
++        });
++        g.work.contents.insert((blocks[2].clone(), at), "x".into());
++        if k % 10 == 0 {
++            let at = g.next();
++            g.work.pinged.push(work::Pinged {
++                at,
++                line: "engineer".into(),
++                session: 0,
++                spent: Spent::NOTHING,
++                failed: None,
++            });
++        }
++    }
++    g.work
++}
++
++fn engineer() -> Compiled {
++    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/engineer");
++    let source = flow::read(&dir).expect("the engineer's flow is read");
++    let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
++    let has = flow::Has {
++        sources: names(&[
++            "completion_hold",
++            "answer",
++            "asked",
++            "handed_in",
++            "conversation",
++            "words",
++            DEPENDENCIES,
++            "main",
++            "start",
++            "running",
++            "head",
++            "test_times",
++            "expected_files",
++            "protected_reasons",
++            "lot",
++            "fork_runs",
++            "test_runs",
++            "tree",
++        ]),
++        acts: names(&[
++            "start",
++            "check",
++            "mergeable",
++            "landable",
++            "merge",
++            "prepare_completion",
++            "check_completion",
++            "complete_unchanged",
++        ]),
++        tools: names(&["fork", "item_text", "query", "run_tests", "version", "conversation"]),
++        ..Default::default()
++    };
++    flow::compile(&source, &has).expect("the engineer's flow compiles")
++}
++
++fn parts(said: &mut String, flow: &Arc<Compiled>, on: &On, runs: usize) {
++    let head = WorkHead {
++        number: WorkNumber(1),
++        item: ItemNumber(1),
++        flow: flow.name.clone(),
++        added: Time(1),
++    };
++    let first = store::First {
++        title: "x".into(),
++        level: Some("1".into()),
++        project: Some("one".into()),
++        depends_on: Vec::new(),
++        tags: Vec::new(),
++        continues: None,
++    };
++    let item = store::Item::new(ItemNumber(1), Time(1), first, Vec::new());
++    let start = live();
++    let work = work_of(flow, runs);
++    let loaded = live();
++    let taken = Taken {
++        at: Time(1),
++        launch: None,
++        applied: None,
++        round: None,
++    };
++    let (mut held, refused) = Held::opened(
++        head,
++        item,
++        flow.clone(),
++        on.clone(),
++        Vec::new(),
++        work,
++        (None, taken, &mut []),
++    );
++    let end = live();
++    writeln!(
++        said,
++        "{runs} runs: {} bytes, {} blocks; as loaded {} bytes, {} blocks; refused: {refused:?}; Held is {} bytes, Work {}",
++        end.0 - start.0,
++        end.1 - start.1,
++        loaded.0 - start.0,
++        loaded.1 - start.1,
++        std::mem::size_of::<Held>(),
++        std::mem::size_of::<Work>(),
++    )
++    .unwrap();
++    freed(said, "tally: samples", || {
++        held.tally = {
++            let mut tally = std::mem::take(&mut held.tally);
++            tally.trial_drop_samples();
++            tally
++        }
++    });
++    freed(said, "tally: detail", || held.tally.trial_drop_detail());
++    freed(said, "tally: the rest", || drop(std::mem::take(&mut held.tally)));
++    freed(said, "words and card", || {
++        held.words = Default::default();
++        held.card = Default::default();
++    });
++    freed(said, "rounds of the waits", || held.rounds = Default::default());
++    freed(said, "learned, turned, actors, stored", || {
++        held.learned = Default::default();
++        held.turned = Default::default();
++        held.actors = Default::default();
++        held.stored = Default::default();
++        held.alone = Default::default();
++    });
++    let work = &mut held.work;
++    freed(said, "records: index", || work.records.forget_index());
++    freed(said, "records: lists", || drop(std::mem::take(&mut work.records)));
++    freed(said, "contents (keys and pointers)", || {
++        work.contents = Default::default()
++    });
++    freed(said, "back (no text)", || work.back = Default::default());
++    freed(said, "given", || work.given = Default::default());
++    freed(said, "spent", || work.spent = Default::default());
++    freed(said, "halts (no text)", || work.halts = Default::default());
++    freed(said, "results (no text)", || work.results = Default::default());
++    freed(said, "moments", || work.moments = Default::default());
++    freed(said, "ran", || work.ran = Default::default());
++    freed(said, "filled", || work.filled = Default::default());
++    freed(said, "measured", || work.measured = Default::default());
++    freed(said, "all else", || drop(held));
++}
++
++const TESTS: usize = 9_400;
++
++fn names() -> Vec<(String, String)> {
++    (0..TESTS)
++        .map(|n| (format!("{:0>15}", "unit"), format!("{n:0>86}")))
++        .collect()
++}
++
++fn readings(said: &mut String) {
++    let names = names();
++    let start = live();
++    for (unit, name) in &names {
++        NamedTest::of(unit, name);
++    }
++    MachineName::of("nuc-runner-1");
++    let end = live();
++    writeln!(
++        said,
++        "the names of {TESTS} tests and a machine, held once for the process: {} bytes, {} blocks",
++        end.0 - start.0,
++        end.1 - start.1
++    )
++    .unwrap();
++    let start = live();
++    let mut reading = Vec::new();
++    for (unit, name) in &names {
++        reading.push(work::timed::Test {
++            test: NamedTest::of(unit, name),
++            passed: true,
++            millis: Some(5),
++            over_line: false,
++            machine: Some(MachineName::of("nuc-runner-1")),
++        });
++    }
++    reading.shrink_to_fit();
++    let end = live();
++    writeln!(
++        said,
++        "a reading of {TESTS} tests of names held: {} bytes, {} blocks, a row {} bytes",
++        end.0 - start.0,
++        end.1 - start.1,
++        std::mem::size_of::<work::timed::Test>()
++    )
++    .unwrap();
++    drop(reading);
++    for checks in [25_u64, 150] {
++        let start = live();
++        PEAK.store(start.0, Relaxed);
++        let merges = (0..checks)
++            .map(|n| timed::Merge {
++                work: WorkNumber(n + 1),
++                time: Some(Time(n)),
++                jobs: BTreeMap::new(),
++                tests: names.iter().map(|(u, n)| (NamedTest::of(u, n), 5)).collect(),
++                machines: (names.iter())
++                    .map(|(u, n)| (NamedTest::of(u, n), MachineName::of("nuc-runner-1")))
++                    .collect(),
++            })
++            .collect();
++        let history = timed::History::of(20, merges);
++        let end = live();
++        writeln!(
++            said,
++            "the history of {checks} merged checks: {} bytes, {} blocks, peak {} bytes",
++            end.0 - start.0,
++            end.1 - start.1,
++            PEAK.load(Relaxed) - start.0
++        )
++        .unwrap();
++        drop(history);
++    }
++}
++
++#[test]
++fn what_a_held_work_takes() {
++    let flow = Arc::new(engineer());
++    let on = On::installed_flow(&flow);
++    let mut said = String::from("\n");
++    for runs in [1, 43, 430] {
++        parts(&mut said, &flow, &on, runs);
++    }
++    readings(&mut said);
++    panic!("{said}");
++}

@@ -1563,7 +1563,7 @@ pub struct Round {
     /// For a round of an engine's own cell: the tests the merged checks of the work's project have, by unit and name,
     /// which a test of the check before the merge is new to the project without (crate `driver`, module `timed`);
     /// empty for any other round.
-    pub known_tests: Arc<BTreeSet<driver::timed::Key>>,
+    pub known_tests: Arc<BTreeSet<work::timed::NamedTest>>,
     /// The account the round runs under: the one in use as it was handed out, every try of it running under it. Where
     /// none was, the round fails as its credential cannot be given (decision no-default-credential).
     pub account: Option<Account>,

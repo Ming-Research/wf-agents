@@ -868,7 +868,7 @@ async fn a_failed_test_with_no_time_and_how_each_job_ended_are_said_among_the_re
         .collect();
     assert_eq!(jobs, [("lint", Some(true), true), ("test", Some(false), false)]);
     let tests: Vec<_> = (full.tests.iter())
-        .map(|test| (test.name.as_str(), test.passed, test.millis))
+        .map(|test| (test.test.name, test.passed, test.millis))
         .collect();
     assert_eq!(
         tests,
