@@ -99,7 +99,7 @@ function SettingsForm({ page, failed, said, onSaid, reread }: {
     efforts: page.efforts,
     programs: page.programs,
     configured: new Set(page.programs.filter((p) => page.tables.some((t) => t.name === `agents.programs.${p.name}` && !t.leftOut)).map((p) => p.name)),
-  }), [page.levels, page.programs, page.tables]);
+  }), [page.levels, page.efforts, page.programs, page.tables]);
   // What was typed is kept as it was typed, the file read anew under it: each key it changes stays changed. The keys a
   // model typed opens are among the keys while it stays typed.
   const [typed, setTyped] = useState<Draft>(keptDraft);
