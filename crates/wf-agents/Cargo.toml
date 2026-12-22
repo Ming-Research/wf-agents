@@ -25,8 +25,9 @@ hyper-util = { workspace = true, features = ["tokio"] }
 # The owner's page, which the program carries and gives to the crate that serves it.
 page = { path = "../page" }
 program = { path = "../program" }
-# The processor time the engine's own process has used, which its sampling of its load reads.
-rustix = { workspace = true, features = ["time"] }
+# The processor time the engine's own process has used, which its sampling of its load reads, and the limit of the files
+# it may hold open, which it raises as it starts.
+rustix = { workspace = true, features = ["process", "time"] }
 serde.workspace = true
 serde_json.workspace = true
 service = { path = "../service" }

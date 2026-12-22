@@ -17,6 +17,10 @@ The engine needs git 2.43 or newer on the machine it runs on: it reads what a fe
 than 2.41 each fetch from GitHub fails, saying that git 2.41 or newer is needed, and with 2.41 or 2.42 the look at a
 protected file whose change main has moved fails, saying git's words.
 
+The engine raises its own limit of open files to 10,240 as it starts, or as far as the system lets it, and says in
+its log where it cannot. macOS starts a login item with a limit of 256, which about forty agents' rounds that begin together go past.
+Nothing has to be set for it on the machine.
+
 ## Installing
 
 Run `wf-agents install --data <the data directory>` with the installed program, which the command replaces. It reads

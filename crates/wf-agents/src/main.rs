@@ -4,6 +4,7 @@
 //! - `running`: `wf-agents run`, the engine as a process.
 //! - `installing`: `wf-agents install`, the build of main's head put in the place of this program.
 //! - `carried`: the flows the program carries, which `wf-agents run` takes out to run.
+//! - `open_files`: the limit of the files the engine may hold open, which it raises as it starts.
 //! - `talk`: the commands that talk to a running engine.
 //! - `situations`: `wf-agents flow situations`, what each agent's cell is sent in every situation a search of works of
 //!   the flow found it in.
@@ -31,6 +32,7 @@ mod installing;
 #[cfg(test)]
 #[path = "tests/names.rs"]
 mod names;
+mod open_files;
 mod processor;
 #[cfg(test)]
 #[path = "tests/progress_tools.rs"]
