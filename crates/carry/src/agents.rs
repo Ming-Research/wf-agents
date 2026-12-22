@@ -205,6 +205,8 @@ struct Inner {
     /// A lock for each line of a work that the forks of its sessions hold, each for its whole run, so that the forks
     /// of one line run one after another: the first of a round's forks writes the session into the prompt cache for
     /// those after it to read, and the number each takes is free while it holds it. No round and no ping takes it.
+    /// Beside them, under the empty name, which no line has, is each work's lock of the place of its worktree
+    /// ([`Inner::place_lock`]).
     forks: std::sync::Mutex<Locks>,
     /// What the owner said to each round given and not yet ended that its hook is to give it, by the round; one
     /// telling of a round, or its end, at a time, so that what waits for its hook is known.
@@ -394,6 +396,9 @@ pub struct Of {
     /// in takes in. It is asked of the host each time, so that a name the settings give the clone for the repository on
     /// GitHub, which the host takes in place, is the name the rounds use.
     main: Arc<dyn Fn() -> String + Send + Sync>,
+    /// The lock of the project's repository that its acts hold ([`crate::acts::Acts::repository`]), held while a
+    /// worktree is named or taken away there.
+    repository: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Of {
@@ -408,22 +413,31 @@ impl Of {
     /// As [`Of::new`], reading the declaration from a cell the project's refresh of the declaration replaces, and
     /// holding the reference of main as it was given.
     pub fn sharing(project: Project, beside: Beside, declared: Arc<Swap<OfDeclaration>>, main: String) -> Of {
-        Of::following(Swap::new(project), beside, declared, Arc::new(move || main.clone()))
+        let repository = Arc::default();
+        Of::following(
+            Swap::new(project),
+            beside,
+            declared,
+            Arc::new(move || main.clone()),
+            repository,
+        )
     }
 
     /// As [`Of::sharing`], reading the project from a cell the settings put in force replace, and the reference of main
-    /// from what the host says it is now.
+    /// from what the host says it is now; and the lock of the project's repository that its acts hold.
     pub fn following(
         project: Arc<Swap<Project>>,
         beside: Beside,
         declared: Arc<Swap<OfDeclaration>>,
         main: Arc<dyn Fn() -> String + Send + Sync>,
+        repository: Arc<tokio::sync::Mutex<()>>,
     ) -> Of {
         Of {
             project,
             beside: Arc::new(beside),
             declared,
             main,
+            repository,
         }
     }
 
@@ -446,6 +460,7 @@ impl Of {
             beside: self.beside.clone(),
             declared: Swap::pinned(self.declared()),
             main: Arc::new(move || main.clone()),
+            repository: self.repository.clone(),
         })
     }
 
@@ -2172,6 +2187,13 @@ impl Inner {
         locks.entry((work, line.to_string())).or_default().clone()
     }
 
+    /// The lock of the place of the work's worktree, which the forks of an ended work hold beside their line's, whatever
+    /// their lines, from their look there until what stands in is taken away: they share that one place. Kept among the
+    /// forks' locks under the empty name, which no line has.
+    fn place_lock(&self, work: WorkNumber) -> Arc<tokio::sync::Mutex<()>> {
+        self.fork_lock(work, "")
+    }
+
     /// The lock the forks of the line of the work hold, made where it has none.
     fn fork_lock(&self, work: WorkNumber, line: &str) -> Arc<tokio::sync::Mutex<()>> {
         // default: recovers the map of fork locks from a poisoned lock, whose data is still sound.
@@ -2636,40 +2658,52 @@ impl Inner {
         // with no branch, taken away after: one made now, or one an earlier fork could not take away. The work's own
         // worktree, on its branch, is left to the work's end.
         let checkout = |why| ForkFailed::before_start(why, ForkPreparation::WorktreeUnavailable);
-        let standing = if trial.is_none() && fork.ended {
+        // The forks of an ended work stand in at the one place of its worktree, whatever their lines, so that one at a
+        // time looks there, makes what stands in, runs in it and takes it away. Taken after the line's turn, and by no
+        // one who then waits for a turn.
+        let mut stand_in = None;
+        if trial.is_none() && fork.ended {
+            let at_place = {
+                let waiting = self.place_lock(fork.work).lock_owned();
+                tokio::select! {
+                    at_place = waiting => at_place,
+                    () = given_up(fork.cut.clone()) => return Err(ForkFailed::before_start(
+                        "The fork was given up before its turn.", ForkPreparation::GivenUp,
+                    )),
+                }
+            };
+            let held = tokio::select! {
+                held = of.repository.lock() => held,
+                () = given_up(fork.cut.clone()) => return Err(ForkFailed::before_start(
+                    "The fork was given up before its turn.", ForkPreparation::GivenUp,
+                )),
+            };
             git::configuration(&of.project(), &place).await.map_err(checkout)?;
             // A worktree of an ended work whose checkout was cut is no worktree to run in: it is taken away, and a
             // checkout is made in its place. The worktree of a work that goes on was made whole by its start.
             git::clear_unfinished(&of.project(), &place.dir)
                 .await
                 .map_err(checkout)?;
-            !place.dir.exists()
+            let standing = !place.dir.exists()
                 || !git::said(Git::Read, &place.dir, &["symbolic-ref", "--quiet", "HEAD"])
                     .await
                     .map_err(checkout)?
-                    .ok
-        } else {
-            false
-        };
-        let mut stand_in = standing.then(|| StandIn {
-            project: (*of.project()).clone(),
-            place: place.clone(),
-            work: fork.work,
-            holding: holding.take(),
-            gone: false,
-        });
-        if trial.is_none() && !place.dir.exists() {
-            // A worktree whose directory was taken away is named by the repository until it is pruned.
-            git::git(Git::Change, &of.project().repo, &["worktree", "prune"])
-                .await
-                .map_err(checkout)?;
-            let dir = place.dir.to_string_lossy().to_string();
-            let added = git::worktree_add(&of.project().repo, &["--detach", &dir, &place.reference()]).await;
-            added.map_err(|why| {
-                checkout(format!(
-                    "The work's worktree is gone, and its branch could not stand in: {why}"
-                ))
-            })?;
+                    .ok;
+            stand_in = standing.then(|| StandIn {
+                project: (*of.project()).clone(),
+                repository: of.repository.clone(),
+                place: place.clone(),
+                work: fork.work,
+                holding: Some((holding.take(), at_place)),
+                gone: false,
+            });
+            if !place.dir.exists() {
+                git::stand_in(&of.project(), &place, held).await.map_err(|why| {
+                    checkout(format!(
+                        "The work's worktree is gone, and its branch could not stand in: {why}"
+                    ))
+                })?;
+            }
         }
         // At the session's end the last return or successful ping refreshed the cache. At an earlier round the
         // next call could read that prompt only if the cache still held it.
@@ -3226,16 +3260,23 @@ struct Forking {
 /// where the fork is given up before, as it is dropped; the work held until it is.
 struct StandIn {
     project: Project,
+    repository: Arc<tokio::sync::Mutex<()>>,
     place: git::Place,
     work: WorkNumber,
-    holding: Option<tokio::sync::OwnedMutexGuard<()>>,
+    /// The fork's turn in its line, and at the work's place.
+    holding: Option<Holding>,
     gone: bool,
 }
+
+type Holding = (
+    Option<tokio::sync::OwnedMutexGuard<()>>,
+    tokio::sync::OwnedMutexGuard<()>,
+);
 
 impl StandIn {
     /// Takes the checkout away, then lets the work go; given up halfway, its drop takes it away again.
     async fn take_away(&mut self) {
-        removed(&self.project, &self.place, self.work).await;
+        removed(&self.project, &self.repository, &self.place, self.work).await;
         self.gone = true;
         self.holding = None;
     }
@@ -3251,10 +3292,15 @@ impl Drop for StandIn {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let (project, place, work, holding) =
-            (self.project.clone(), self.place.clone(), self.work, self.holding.take());
+        let (project, repository, place, work, holding) = (
+            self.project.clone(),
+            self.repository.clone(),
+            self.place.clone(),
+            self.work,
+            self.holding.take(),
+        );
         runtime.spawn(async move {
-            removed(&project, &place, work).await;
+            removed(&project, &repository, &place, work).await;
             drop(holding);
         });
     }
@@ -3532,8 +3578,10 @@ pub(crate) async fn uncommitted_in(place: &git::Place) -> Result<Vec<Unmet>, Str
     Ok(vec![Unmet::Uncommitted { changes }])
 }
 
-/// Takes away the checkout at the place a fork of the work ran in, saying where it cannot; one already gone is passed.
-async fn removed(project: &Project, place: &git::Place, work: WorkNumber) {
+/// Takes away the checkout at the place a fork of the work ran in, holding the repository, saying where it cannot; one
+/// already gone is passed.
+async fn removed(project: &Project, repository: &tokio::sync::Mutex<()>, place: &git::Place, work: WorkNumber) {
+    let _held = repository.lock().await;
     if let Err(why) = git::remove(project, place).await {
         engine_log::say!("The checkout {work} was forked in could not be taken away: {why}");
     }
@@ -4788,7 +4836,7 @@ mod tests {
             Arc::new(move || remote.get().to_string())
         };
         let declared = Swap::new(OfDeclaration::of(&settings, &beside, declaration));
-        let of = Of::following(project.clone(), beside, declared, main);
+        let of = Of::following(project.clone(), beside, declared, main, Arc::default());
         let begun = of.frozen();
         remote.set("refs/remotes/upstream/main".to_string());
         let mut changed = repo.project.clone();
@@ -5860,7 +5908,11 @@ mod tests {
     }
 
     fn keep_fork_session(data: &Path, work: WorkNumber) {
-        let session = session::session(Uuid::nil(), work, "engineer", 0);
+        keep_fork_session_of(data, work, "engineer");
+    }
+
+    fn keep_fork_session_of(data: &Path, work: WorkNumber, line: &str) {
+        let session = session::session(Uuid::nil(), work, line, 0);
         for (what, text) in [
             (system::Begun::System, "THE SYSTEM PROMPT"),
             (system::Begun::Form, FORK_FORM),
@@ -7492,6 +7544,174 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
             ForkAttempt::NotStarted(ForkPreparation::WorktreeUnavailable)
         );
         assert!(failed.took.is_none());
+    }
+
+    /// An ended work's fork with the branch there and no worktree: what stands in is made for it.
+    fn ended_with_its_branch(data: &Path) -> (Agents, git::tests::Repo, Fork, git::Place) {
+        let (agents, repo, mut fork) = forking(data);
+        fork.ended = true;
+        let place = git::place(data, &git::tag(&Uuid::nil()), fork.work);
+        std::fs::remove_dir(&place.dir).expect("removed the empty checkout");
+        git::tests::run(&repo.project.repo, &["branch", &place.branch, "main"]);
+        (agents, repo, fork, place)
+    }
+
+    fn repository_of(agents: &Agents, fork: &Fork) -> Arc<tokio::sync::Mutex<()>> {
+        agents.inner.of(&fork.item).expect("the project").repository.clone()
+    }
+
+    // A fork of an ended work names its checkout holding the repository: none is made while another holds it. Fails
+    // where the fork adds the worktree without the lock. About a hundred milliseconds, 50 of them the wait that shows
+    // that nothing is made.
+    #[tokio::test]
+    async fn a_fork_of_an_ended_work_makes_no_checkout_while_the_repository_is_held() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork, place) = ended_with_its_branch(&data);
+        let repository = repository_of(&agents, &fork);
+        let held = repository.lock().await;
+        let asked = agents.inner.fork(&fork);
+        tokio::pin!(asked);
+        tokio::select! {
+            _ = &mut asked => panic!("the fork ran while the repository was held"),
+            () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+        }
+        assert!(!place.dir.exists(), "a checkout was made while the repository was held");
+        drop(held);
+        asked.await.expect("the fork answers");
+        assert!(!place.dir.exists(), "what stood in was taken away");
+    }
+
+    // A fork of an ended work that its asker gives up while it waits, for the turn at the work's place or for the
+    // repository, ends then, while the other still holds what it waited for, and makes no checkout. Fails where either
+    // wait does not give way, as the two seconds it is given run out. Tens of milliseconds.
+    #[tokio::test]
+    async fn a_fork_of_an_ended_work_given_up_while_it_waits_ends_and_makes_no_checkout() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, mut fork, place) = ended_with_its_branch(&data);
+        let ends = std::time::Duration::from_secs(2);
+        let soon = std::time::Duration::from_millis(1);
+
+        let at_place = agents.inner.place_lock(fork.work);
+        let held = at_place.clone().lock_owned().await;
+        let (cut, told) = tokio::sync::watch::channel(false);
+        fork.cut = told;
+        {
+            let asked = agents.inner.fork(&fork);
+            tokio::pin!(asked);
+            // The map of turns, this clone and the guard above hold the turn; a fourth holder is the fork, waiting.
+            while Arc::strong_count(&at_place) < 4 {
+                tokio::select! {
+                    _ = &mut asked => panic!("the fork did not wait for the turn at the place"),
+                    () = tokio::time::sleep(soon) => {}
+                }
+            }
+            cut.send(true).expect("the fork listens");
+            let ended = tokio::time::timeout(ends, asked)
+                .await
+                .expect("it ends waiting for the turn");
+            let failed = ended.expect_err("given up");
+            assert_eq!(
+                failed.diagnostic.attempt,
+                ForkAttempt::NotStarted(ForkPreparation::GivenUp)
+            );
+        }
+        drop(held);
+
+        let repository = repository_of(&agents, &fork);
+        let _held = repository.lock().await;
+        let (cut, told) = tokio::sync::watch::channel(false);
+        fork.cut = told;
+        let asked = agents.inner.fork(&fork);
+        tokio::pin!(asked);
+        // With the turn at the place taken, the fork waits for the repository.
+        while agents.inner.place_lock(fork.work).try_lock().is_ok() {
+            tokio::select! {
+                _ = &mut asked => panic!("the fork did not wait for the repository"),
+                () = tokio::time::sleep(soon) => {}
+            }
+        }
+        cut.send(true).expect("the fork listens");
+        let ended = tokio::time::timeout(ends, asked)
+            .await
+            .expect("it ends waiting for the repository");
+        let failed = ended.expect_err("given up");
+        assert_eq!(
+            failed.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::GivenUp)
+        );
+        assert!(!place.dir.exists(), "a checkout was made");
+    }
+
+    // The files of what stands in are written without the repository: what waits for it behind the fork is given it
+    // while the checkout is still named as one being added. Fails where they are written holding it. Tens of
+    // milliseconds.
+    #[tokio::test]
+    async fn a_fork_of_an_ended_work_writes_its_checkouts_files_without_the_repository() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, repo, fork, place) = ended_with_its_branch(&data);
+        let repository = repository_of(&agents, &fork);
+        let asked = agents.inner.fork(&fork);
+        let waiter = async {
+            loop {
+                let held = repository.lock().await;
+                let listed = git::tests::run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
+                if listed.contains(place.dir.file_name().and_then(|n| n.to_str()).expect("a name")) {
+                    return listed;
+                }
+                drop(held);
+                tokio::task::yield_now().await;
+            }
+        };
+        let (forked, listed) = tokio::join!(asked, waiter);
+        forked.expect("the fork answers");
+        assert!(listed.contains("locked initializing"), "{listed}");
+    }
+
+    // Two forks of one ended work, on two lines, use one place: the second begins only once the first has taken what
+    // stood in away, and each runs in a whole checkout. Fails where the forks take turns by line, and the second runs
+    // beside the first in its checkout. Under two hundred milliseconds.
+    #[tokio::test]
+    async fn the_forks_of_an_ended_work_stand_in_at_its_place_one_at_a_time_whatever_their_lines() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork, place) = ended_with_its_branch(&data);
+        let mut other = fork.clone();
+        let origin = other.origin.as_mut().expect("the origin");
+        assert_eq!(origin.session, 0, "the line's first session");
+        origin.line = "plan_reviewer".to_string();
+        keep_fork_session_of(&data, other.work, "plan_reviewer");
+        std::fs::write(data.join("hold"), "").expect("the gate is shut");
+        let first = agents.inner.fork(&fork);
+        let second = async {
+            until_started(&data).await;
+            std::fs::remove_file(data.join("args")).expect("the first one's arguments");
+            let second = agents.inner.fork(&other);
+            tokio::pin!(second);
+            // Until the second waits for the turn at the work's place: the map of turns, this clone and the first's
+            // guard hold it, and a fourth holder is one that waits.
+            let at_place = agents.inner.place_lock(other.work);
+            while Arc::strong_count(&at_place) < 4 {
+                tokio::select! {
+                    _ = &mut second => panic!("the second fork ran beside the first"),
+                    () = tokio::time::sleep(std::time::Duration::from_millis(1)) => {}
+                }
+                assert!(
+                    !data.join("args").exists(),
+                    "the second fork's program ran beside the first's"
+                );
+            }
+            std::fs::remove_file(data.join("hold")).expect("the gate is opened");
+            second.await
+        };
+        let (first, second) = tokio::join!(first, second);
+        first.expect("the first fork answers");
+        second.expect("the second fork answers");
+        let listed = std::fs::read_to_string(data.join("listed")).expect("what the program saw");
+        assert!(listed.contains("greeting.txt"), "{listed}");
+        assert!(!place.dir.exists(), "what stood in was taken away");
     }
 
     // A fork that ran and made no return says what it cost: what its two results say they spent, and the tokens of both

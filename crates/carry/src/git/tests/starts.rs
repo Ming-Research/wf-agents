@@ -568,7 +568,7 @@ async fn the_unchecked_merge_on_the_local_host_with_a_split_index() {
 }
 
 /// The end of a work whose worktree is taken away already lists no worktree: only a directory that is there is looked for
-/// in git's listing, so that the checkouts of calls, which are taken away each time, cost nothing more.
+/// among git's records of its worktrees, so that the checkouts of calls, which are taken away each time, cost nothing more.
 #[tokio::test]
 async fn the_removal_of_a_worktree_taken_away_already_lists_no_worktrees() {
     let repo = Repo::new("true");
@@ -576,7 +576,7 @@ async fn the_removal_of_a_worktree_taken_away_already_lists_no_worktrees() {
     let (removed, starts) = counted(&repo, git::remove(&repo.project, &place)).await;
     removed.expect("nothing is to be taken away");
     assert!(
-        starts.iter().all(|start| !start.said.contains("worktree list")),
+        starts.iter().all(|start| !start.said.contains("--git-common-dir")),
         "a listing of the worktrees was started:\n{}",
         starts
             .iter()

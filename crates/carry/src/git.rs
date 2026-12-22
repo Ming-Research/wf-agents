@@ -686,6 +686,18 @@ pub async fn place_on_main(project: &Project, place: &Place, at: &str, held: imp
     })
 }
 
+/// Makes the checkout that stands in for the worktree of an ended work at its place, on no branch, at the head of the
+/// work's branch; the caller has seen that nothing is there. `held` is let go before the files are written, as [`start`]
+/// lets it go.
+pub(crate) async fn stand_in(project: &Project, place: &Place, held: impl Send) -> Result<(), String> {
+    // A worktree whose directory was taken away is named by the repository until it is pruned.
+    git(Git::Change, &project.repo, &["worktree", "prune"]).await?;
+    let dir = text(&place.dir);
+    name_worktree(&project.repo, &["--detach", &dir, &place.reference()]).await?;
+    drop(held);
+    fill(&project.repo, &place.dir).await
+}
+
 /// Puts the directory of a work that follows main, which is on no branch, at `commit`, a commit of main named by its
 /// whole id, what the directory holds taken back to it: no merge, no commit and no branch is made, and nothing piles
 /// up however often main moves. One start of git, which must make the change: the files and the index of a worktree
@@ -769,27 +781,73 @@ impl Listed {
     }
 }
 
-/// The worktrees git names in the repository, one for each, as `git worktree list --porcelain -z` gives them: its
-/// records end each field with a NUL, so that a path holding a line break is read whole.
+/// The linked worktrees git names in the repository, one for each, read from the records git keeps of them in the
+/// repository's `worktrees` directory (gitrepository-layout): `gitdir` names the worktree's `.git`, and `locked`, where
+/// it is there, holds the reason. `git worktree list` is not run: it looks whether a lock file is there and then reads
+/// it, and exits where another process, as the unlock that ends the writing of another worktree's files, takes the file
+/// away in between. Here a lock file gone as it is read is no lock. An entry with no `gitdir`, as one that is being
+/// added or taken away, is left out, as git leaves it out. The main worktree is not among them.
 pub(crate) async fn listed(repo: &Path) -> Result<Vec<Listed>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     use std::os::unix::ffi::OsStrExt;
-    let said = bytes(repo, &["worktree", "list", "--porcelain", "-z"]).await?;
-    let mut found: Vec<Listed> = Vec::new();
-    for field in said.split(|byte| *byte == 0) {
-        if let Some(path) = field.strip_prefix(b"worktree ") {
-            found.push(Listed {
-                path: PathBuf::from(std::ffi::OsStr::from_bytes(path)),
-                locked: None,
-            });
-        } else if let Some(last) = found.last_mut() {
-            if field == b"locked" {
-                last.locked = Some(String::new());
-            } else if let Some(reason) = field.strip_prefix(b"locked ") {
-                last.locked = Some(String::from_utf8_lossy(reason).into_owned());
-            }
+    let said = bytes(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).await?;
+    // default: a path given with no line break after it is the whole of what git said.
+    let said = said.strip_suffix(b"\n").unwrap_or(&said);
+    let common = Path::new(std::ffi::OsStr::from_bytes(said));
+    let records = common.join("worktrees");
+    let unread = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let entries = match std::fs::read_dir(&records) {
+        Ok(entries) => entries,
+        // Git takes the directory away with the last worktree it records.
+        Err(e) if e.kind() == NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(unread(&records, e)),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let admin = entry.map_err(|e| unread(&records, e))?.path();
+        let gitdir = admin.join("gitdir");
+        let named = match std::fs::read(&gitdir) {
+            Ok(named) => named,
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => continue,
+            Err(e) => return Err(unread(&gitdir, e)),
+        };
+        let named = named.trim_ascii_end();
+        if named.is_empty() {
+            continue;
         }
+        // default: git takes the `/.git` off where the path ends with it, and reads any other path as it is.
+        let named = named.strip_suffix(b"/.git").unwrap_or(named);
+        let lock = admin.join("locked");
+        let locked = match std::fs::read(&lock) {
+            Ok(reason) => Some(String::from_utf8_lossy(reason.trim_ascii()).into_owned()),
+            Err(e) if e.kind() == NotFound => None,
+            Err(e) => return Err(unread(&lock, e)),
+        };
+        found.push(Listed {
+            path: joined(&admin, Path::new(std::ffi::OsStr::from_bytes(named))),
+            locked,
+        });
     }
     Ok(found)
+}
+
+/// The path `named` says from the directory `from`: itself where it is absolute, and else, as git writes it where its
+/// worktrees are linked by relative paths, `from` with it, each `..` taking away the part before it.
+fn joined(from: &Path, named: &Path) -> PathBuf {
+    if named.is_absolute() {
+        return named.to_path_buf();
+    }
+    let mut path = from.to_path_buf();
+    for part in named.components() {
+        match part {
+            std::path::Component::ParentDir => {
+                path.pop();
+            }
+            std::path::Component::CurDir => {}
+            part => path.push(part),
+        }
+    }
+    path
 }
 
 /// The directories git names as worktrees of the repository, one for each ([`listed`]).
@@ -816,7 +874,7 @@ fn resolved(dir: &Path) -> PathBuf {
 /// Whether the repository names a worktree at this directory whose files are not all written: one a `git worktree add`,
 /// or the engine's writing after it, began and did not end, as one the engine stopped, or that it was cut off in,
 /// leaves: the directory holds part of the files and an empty index, or is gone, and git refuses to add a worktree there
-/// again. Read from git's own listing, which sees both. A link at the directory is no worktree of the engine's, as
+/// again. Read from git's own records ([`listed`]), which see both. A link at the directory is no worktree of the engine's, as
 /// [`take_away`] holds, and is not looked through.
 pub(crate) async fn unfinished(repo: &Path, dir: &Path) -> Result<bool, String> {
     if a_link(dir) {
@@ -894,7 +952,8 @@ async fn take_away(project: &Project, place_dir: &Path) -> Result<(), String> {
         let dir = tokio::fs::canonicalize(place_dir)
             .await
             .map_err(|e| format!("{}: {e}", place_dir.display()))?;
-        // Asked of git's list rather than read from what it answers, which is in the language of the machine's locale.
+        // Asked of git's records rather than read from what git answers, which is in the language of the machine's
+        // locale.
         let (mut ours, mut cut) = (false, false);
         for named in listed(repo).await? {
             let here = match tokio::fs::canonicalize(&named.path).await {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use store::WorkNumber;
 
 use super::{Repo, WORK, commit, run};
-use crate::git::{Place, check_out, checking, place_on_main, remove, start, unfinished, worktree_add};
+use crate::git::{Place, check_out, checking, listed, place_on_main, remove, start, unfinished, worktree_add};
 
 /// What the filter of a cut add holds the checkout with: it says it has begun, and then waits for the kill.
 const HOLD: &str = "touch {marker}; sleep 30; cat";
@@ -460,4 +460,169 @@ async fn a_worktree_is_added_with_the_messages_in_english_whatever_the_locale() 
         .await
         .expect("the worktree is added");
     assert_eq!(std::fs::read_to_string(&seen).expect("the filter ran").trim(), "C");
+}
+
+// The state a reader meets where another process takes a lock away between its look and its read, made with no timing: a
+// lock file that is there to a look and gone to a read, a link to nothing. Fails where the engine asks git for its
+// list, which exits there.
+#[tokio::test]
+async fn works_start_and_end_beside_a_lock_that_goes_as_it_is_read() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let sibling = repo.data.join("sibling").display().to_string();
+    run(
+        &repo.project.repo,
+        &["worktree", "add", "-q", "--detach", &sibling, "main"],
+    );
+    let lock = repo.project.repo.join(".git/worktrees/sibling/locked");
+    std::os::unix::fs::symlink("nowhere", lock).expect("a lock that goes as it is read");
+    let (place, followed) = (place_of(&repo), repo.place(WorkNumber(2)));
+    start(&repo.project, &place, "main", "main", ())
+        .await
+        .expect("the work starts");
+    place_on_main(&repo.project, &followed, &main, ())
+        .await
+        .expect("the directory is made");
+    for place in [&place, &followed] {
+        assert!(place.dir.join("greeting.txt").is_file());
+        remove(&repo.project, place).await.expect("the worktree is taken away");
+        assert!(!place.dir.exists());
+    }
+}
+
+/// The linked worktrees `git worktree list` gives, with the reason each is locked for.
+fn listed_by_git(repo: &Repo) -> Vec<(String, Option<String>)> {
+    let said = run(&repo.project.repo, &["worktree", "list", "--porcelain", "-z"]);
+    let mut found: Vec<(String, Option<String>)> = Vec::new();
+    for field in said.split('\0') {
+        if let Some(path) = field.strip_prefix("worktree ") {
+            found.push((path.to_string(), None));
+        } else if field == "locked" {
+            found.last_mut().expect("a worktree").1 = Some(String::new());
+        } else if let Some(reason) = field.strip_prefix("locked ") {
+            found.last_mut().expect("a worktree").1 = Some(reason.to_string());
+        }
+    }
+    found.remove(0);
+    found.sort();
+    found
+}
+
+async fn listed_by_the_engine(repo: &Repo) -> Vec<(String, Option<String>)> {
+    let mut found: Vec<(String, Option<String>)> = (listed(&repo.project.repo).await.expect("listed").into_iter())
+        .map(|worktree| (worktree.path.display().to_string(), worktree.locked))
+        .collect();
+    found.sort();
+    found
+}
+
+// Git's own list is the reference: worktrees unlocked, locked with a reason and with none, with a line break in the
+// path and with the directory gone. Beside it, a `gitdir` written by a relative path, as newer gits write it, and an
+// entry with none, as one being added has, which git does not list either. Fails where a path or a reason is read
+// otherwise than git reads it.
+#[tokio::test]
+async fn the_worktrees_listed_from_gits_records_are_those_git_lists() {
+    let repo = Repo::new("true");
+    assert!(listed_by_the_engine(&repo).await.is_empty(), "no worktree yet");
+    let at = |name: &str| repo.data.join(name).display().to_string();
+    for name in ["plain", "said", "bare", "two\nlines", "gone"] {
+        run(
+            &repo.project.repo,
+            &["worktree", "add", "-q", "--detach", &at(name), "main"],
+        );
+    }
+    run(
+        &repo.project.repo,
+        &["worktree", "lock", "--reason", "mine", &at("said")],
+    );
+    run(&repo.project.repo, &["worktree", "lock", &at("bare")]);
+    std::fs::remove_dir_all(at("gone")).expect("taken away");
+    std::fs::create_dir(repo.project.repo.join(".git/worktrees/half")).expect("an entry being added");
+    let gits = listed_by_git(&repo);
+    assert_eq!(gits.len(), 5, "{gits:?}");
+    assert_eq!(listed_by_the_engine(&repo).await, gits);
+    // From `<repository>/.git/worktrees/plain` up to the directory the repository and the data directory share.
+    let records = std::fs::canonicalize(repo.project.repo.join(".git/worktrees/plain")).expect("the entry");
+    let plain = std::fs::canonicalize(at("plain")).expect("the worktree");
+    let shared = records
+        .ancestors()
+        .find(|above| plain.starts_with(above))
+        .expect("shared");
+    let up = records.strip_prefix(shared).expect("below").components().count();
+    let relative = Path::new(&"../".repeat(up))
+        .join(plain.strip_prefix(shared).expect("below"))
+        .join(".git");
+    std::fs::write(records.join("gitdir"), format!("{}\n", relative.display())).expect("written");
+    assert_eq!(listed_by_the_engine(&repo).await, gits);
+}
+
+/// The linked worktrees `git worktree list` gives from `dir`, the first it gives being the main one, their paths as
+/// the bytes git says.
+fn linked_by_git(dir: &Path) -> Vec<(std::path::PathBuf, Option<String>)> {
+    use std::os::unix::ffi::OsStrExt;
+    let said = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["worktree", "list", "--porcelain", "-z"])
+        .output()
+        .expect("git runs");
+    assert!(said.status.success(), "{said:?}");
+    let mut found: Vec<(std::path::PathBuf, Option<String>)> = Vec::new();
+    for field in said.stdout.split(|byte| *byte == 0) {
+        if let Some(path) = field.strip_prefix(b"worktree ") {
+            found.push((std::ffi::OsStr::from_bytes(path).into(), None));
+        } else if let Some(reason) = field.strip_prefix(b"locked") {
+            let reason = reason.strip_prefix(b" ").unwrap_or(reason);
+            found.last_mut().expect("a worktree").1 = Some(String::from_utf8_lossy(reason).into_owned());
+        }
+    }
+    found.remove(0);
+    found.sort();
+    found
+}
+
+// Git's own list is the reference, for what the list above does not hold: a lock's reason with a line break in it and
+// spaces around it, a worktree added through a link and one whose name ends in a space, on Linux a path that is not
+// UTF-8, and the list asked from a repository that is itself a linked worktree. Fails where one of these is read
+// otherwise than git reads it. About a tenth of a second.
+#[tokio::test]
+async fn the_worktrees_listed_keep_the_reasons_and_paths_git_gives_wherever_they_are_asked_from() {
+    let repo = Repo::new("true");
+    let real = repo.data.join("real");
+    std::fs::create_dir(&real).expect("made");
+    std::os::unix::fs::symlink(&real, repo.data.join("link")).expect("a link");
+    let through = repo.data.join("link/through").display().to_string();
+    let spaced = repo.data.join("ends in a space ").display().to_string();
+    for dir in [&through, &spaced] {
+        run(&repo.project.repo, &["worktree", "add", "-q", "--detach", dir, "main"]);
+    }
+    run(
+        &repo.project.repo,
+        &["worktree", "lock", "--reason", " \ttwo\nlines of it \n", &through],
+    );
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = repo.data.join(std::ffi::OsStr::from_bytes(b"not-\xff-utf8"));
+        let added = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo.project.repo)
+            .args(["worktree", "add", "-q", "--detach"])
+            .arg(&odd)
+            .arg("main")
+            .status()
+            .expect("git runs");
+        assert!(added.success());
+    }
+    for asked in [repo.project.repo.clone(), through.clone().into()] {
+        let gits = linked_by_git(&asked);
+        assert!(gits.len() >= 2, "{gits:?}");
+        let main = std::fs::canonicalize(&repo.project.repo).expect("the repository");
+        let mut ours: Vec<(std::path::PathBuf, Option<String>)> = (listed(&asked).await.expect("listed").into_iter())
+            .filter(|worktree| worktree.path != main)
+            .map(|worktree| (worktree.path, worktree.locked))
+            .collect();
+        ours.sort();
+        assert_eq!(ours, gits, "asked from {}", asked.display());
+    }
 }

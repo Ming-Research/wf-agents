@@ -212,8 +212,8 @@ struct Inner<H> {
     data: PathBuf,
     /// The installation's part of the names of the works' branches and worktrees.
     tag: String,
-    /// Held while an act, the watch of main or a call of the tool `run_tests` works in the repository; the tools are
-    /// given it ([`Acts::repository`]).
+    /// Held while an act, the watch of main or a call of the tool `run_tests` works in the repository; the tools and the
+    /// forks of the agents are given it ([`Acts::repository`]).
     repository: Arc<Mutex<()>>,
     held: Held<(WorkNumber, RunId, usize), RoundReply>,
     /// Told after each merge, so that the watch of main looks at once.
@@ -264,7 +264,8 @@ impl<H: Host> Acts<H> {
     }
 
     /// The lock the acts hold while they work in the project's repository, which the tools take as they make and take
-    /// away a checkout there, so that only one of them works there at a time.
+    /// away a checkout there, and a fork of an ended work as it names and takes away what stands in for the work's
+    /// worktree, so that only one of them works there at a time.
     pub fn repository(&self) -> Arc<Mutex<()>> {
         self.inner.repository.clone()
     }
