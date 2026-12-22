@@ -1534,6 +1534,51 @@ async fn a_round_of_the_act_that_looks_at_the_merge_is_stopped_at_the_line_of_it
     assert!(why.contains("the mergeable did not end within 1 seconds"), "{why}");
 }
 
+// Rounds of the acts that work in the project's repository, held behind another act that works there far past the line of
+// their cells, are not stopped: each goes on once the repository is free, and the time it waited is kept with its end, so
+// that the history of its cell takes the round's time without it. Fails where a round's wait for the repository counts as
+// its own time, which stopped the looks of the works that waited one behind another as main moved. The clock is stopped
+// while they wait; the acts then run git in a repository on disk, well under a second in all.
+#[tokio::test]
+async fn rounds_that_wait_for_the_repository_past_their_line_are_not_stopped() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let checked = run(&repo.project.repo, &["rev-parse", &repo.place(WORK).reference()]);
+    let acts = acts(&repo, Fake::new(&main));
+    let mut looks = merging("abc");
+    looks.cell.act = Some("mergeable".to_string());
+    let lands = checked_before(round_of(acts_flow_with_look(), "landable", &checked), &checked);
+    let rounds = [looks.clone(), looks, lands, starting(item("Greet the user"))];
+    let of = rounds.len();
+    let held = acts.inner.repository.lock().await;
+    tokio::time::pause();
+    let (to, mut told) = tokio::sync::mpsc::unbounded_channel();
+    for (mut round, run) in rounds.into_iter().zip(11..) {
+        round.run = RunId(run);
+        round.lines.act_time = Some(60_000.0);
+        acts.give(round, RoundReply::new(WORK, RunId(run), to.clone()));
+    }
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    // The acts run git from here on, which a stopped clock would time out.
+    tokio::time::resume();
+    drop(held);
+    let mut waited = Vec::new();
+    while waited.len() < of {
+        if let service::Message::Happened { event, .. } = told.recv().await.expect("each round ends") {
+            match event {
+                engine::Event::Returned { came, .. } => waited.push(came.waited),
+                engine::Event::Failed { why, .. } => panic!("a round that waited was stopped: {why}"),
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        waited.iter().all(|ms| ms.is_some_and(|ms| ms >= 600_000)),
+        "each round's wait is kept with its end: {waited:?}"
+    );
+}
+
 /// What the round of the look at whether the commit lands hands in, after the work's check passed `checked`: the blocks
 /// it wrote, each with its content.
 async fn what_the_landing_look_hands_in(repo: &Repo, main: &str, checked: &str) -> Vec<(String, String)> {

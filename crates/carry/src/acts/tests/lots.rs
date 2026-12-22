@@ -693,6 +693,58 @@ async fn a_round_waits_through_another_works_round_that_failed_in_passing_and_bo
     assert!(clock.run() < Duration::from_secs(1), "{:?}", clock.run());
 }
 
+// The clock of each round of a lot's merge stands still while the repository is held by another act: as the rounds make
+// their merges ready, and as the lot's last round waits to push, which the other round waits through. Fails where a wait
+// for the repository, a round's own or that of the round that pushes for it, is taken as the round's own time.
+#[tokio::test]
+async fn the_clocks_of_a_lots_merge_rounds_do_not_run_while_the_repository_is_held() {
+    let repo = Repo::new("true");
+    let works = [(1, "one.txt", "One.\n"), (2, "two.txt", "Two.\n")];
+    let (list, places, main) = started(&repo, &works).await;
+    // The clock is stopped once git has made the works; the fake host runs no git, which a stopped clock would time out.
+    tokio::time::pause();
+    let (c1, c2) = ("c1".to_string(), "c2".to_string());
+    let host = Arc::new(Fake::new(&main));
+    let (lots, repository) = (lot::Lots::default(), Mutex::new(()));
+    let (mut one, mut two) = (Stop::never(), Stop::never());
+    let clocks = [one.clock(), two.clock()];
+    let wait = Duration::from_secs(600);
+    let held = repository.lock().await;
+    let other = async {
+        // The other act asks for the repository again behind both rounds, so that it holds it before the push.
+        let again = repository.lock();
+        tokio::pin!(again);
+        tokio::select! {
+            biased;
+            _ = &mut again => panic!("the repository was free"),
+            () = tokio::time::sleep(wait) => {}
+        }
+        drop(held);
+        let held = again.await;
+        tokio::time::sleep(wait).await;
+        assert_eq!(
+            pushes(&host),
+            Vec::<Vec<String>>::new(),
+            "the push waits for the repository"
+        );
+        drop(held);
+    };
+    let (first, second, ()) = tokio::join!(
+        merged(&host, &places[0], (&lots, &list, list[0]), &c1, &repository, &mut one),
+        merged(&host, &places[1], (&lots, &list, list[1]), &c2, &repository, &mut two),
+        other,
+    );
+    assert_eq!(
+        (first.expect("it lands"), second.expect("it lands")),
+        (Some(c1.clone()), Some(c2.clone()))
+    );
+    assert_eq!(pushes(&host), [vec![c1, c2]], "one push of both");
+    for clock in clocks {
+        assert!(clock.run() < Duration::from_secs(1), "{:?}", clock.run());
+        assert!(clock.waited_ms() >= 1_200_000, "{}", clock.waited_ms());
+    }
+}
+
 // The limit of a round judges its own time: a round that waits for its lot past its line is not stopped, and one whose
 // own step does not end is stopped at the line, as before there were lots. Fails where the wait counts toward the
 // limit, or where a step that does not end is no longer stopped.
