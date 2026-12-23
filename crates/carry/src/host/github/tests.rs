@@ -1186,9 +1186,14 @@ async fn until(what: &str, held: impl FnMut() -> bool) {
 
 /// [`until`] with the bound given, looking every millisecond.
 async fn until_within(what: &str, bound: Duration, mut held: impl FnMut() -> bool) {
-    let began = tokio::time::Instant::now();
+    let (began, real) = (tokio::time::Instant::now(), std::time::Instant::now());
     while !held() {
-        assert!(began.elapsed() < bound, "{bound:?} passed and still not: {what}");
+        assert!(
+            began.elapsed() < bound,
+            "{bound:?} passed and still not: {what} ({:?} of real time; if the test stopped the clock, a program \
+             started meanwhile is a likely cause, see stopped_once_asked)",
+            real.elapsed()
+        );
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
@@ -1199,6 +1204,19 @@ async fn until_within(what: &str, bound: Duration, mut held: impl FnMut() -> boo
 #[should_panic(expected = "still not: a thing that never happens")]
 async fn a_wait_for_what_never_happens_fails_saying_what_it_waited_for() {
     until_within("a thing that never happens", Duration::from_millis(50), || false).await;
+}
+
+/// Fails where 30 seconds or more passed since `began` on the clock of a test that stopped it, saying also how long
+/// passed in real time since `real`, taken beside it: a program started while the clock is stopped lets the clock jump
+/// to the next timer ([`stopped_once_asked`]), so that much time on the test's clock and little of real time.
+fn assert_within_stopped(began: tokio::time::Instant, real: std::time::Instant) {
+    let took = began.elapsed();
+    assert!(
+        took < Duration::from_secs(30),
+        "{took:?} passed on the test's clock and {:?} of real time: a program started while the clock was stopped is a \
+         likely cause, as the clock then jumps to the next timer (see stopped_once_asked)",
+        real.elapsed()
+    );
 }
 
 /// Stops the runtime's clock once GitHub has been asked for this many runs in all: the fake stops it in the dispatch that

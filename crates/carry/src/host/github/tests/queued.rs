@@ -146,7 +146,8 @@ async fn a_run_that_waits_where_no_runner_of_its_kind_is_online_is_cancelled_say
 // run of the second workflow is not left queued behind the first's refusal. The failure said is the first workflow's
 // in declared order. Reference: each run is cancelled where no runner of its label is online; and decision
 // `the-check-before-the-merge-is-the-full-workflows-once`. The window passes on the stopped clock, on which two cancels
-// that come together come at the same time.
+// that come together come at the same time; it stops at the first ask, so the real time between the asks does not reach
+// them.
 #[tokio::test]
 async fn two_full_runs_no_runner_takes_are_each_cancelled_as_never_started_after_one_window_not_two() {
     let window = Duration::from_millis(600);
@@ -159,7 +160,7 @@ async fn two_full_runs_no_runner_takes_are_each_cancelled_as_never_started_after
     hub.github().lists_runners(Ok(Vec::new()), Some(Ok(Vec::new())));
     hub.github().queue_runs();
     let began = tokio::time::Instant::now();
-    let (why, ()) = tokio::join!(hub.verdict(&head), stopped_once_asked(&hub, 2));
+    let (why, ()) = tokio::join!(hub.verdict(&head), stopped_once_asked(&hub, 1));
     let took = began.elapsed();
     tokio::time::resume();
     let why = why.expect_err("not run");

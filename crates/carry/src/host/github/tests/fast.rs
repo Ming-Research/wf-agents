@@ -1809,7 +1809,7 @@ async fn a_completed_run_whose_jobs_still_read_in_progress_is_read_again_until_t
 // for a run cancelled and not ended.
 #[tokio::test]
 async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_may_take_with_its_jobs_as_they_stand() {
-    let began = tokio::time::Instant::now();
+    let (began, real) = (tokio::time::Instant::now(), std::time::Instant::now());
     let hub = Hub::new().with(|config| config.ci.as_mut().expect("a declaration").fast.too_long = "1s".to_string());
     let head = hub.committed().await;
     hub.github().runs_go_on();
@@ -1831,7 +1831,7 @@ async fn a_run_whose_cancel_never_takes_effect_is_given_back_after_the_time_it_m
         "{said}"
     );
     assert!(said.contains("- lint: not complete"), "{said}");
-    assert!(began.elapsed() < Duration::from_secs(30), "{:?}", began.elapsed());
+    super::assert_within_stopped(began, real);
 }
 
 // A job is said not complete only where the run was given back before it ended: the word for a job in progress and one
