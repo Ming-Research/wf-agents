@@ -415,10 +415,6 @@ fn refusal_words(why: &Refusal) -> String {
         Refusal::ItemCancelled(item) => {
             format!("{item} is cancelled, and an observation it took in would be lost with it")
         }
-        Refusal::ItemOfAnotherProject(item) => format!(
-            "{item} is of another project than the observation, and only an item of the project an observation is of \
-             takes it in"
-        ),
         Refusal::BadTag(tag) => format!(
             "{tag:?} is no tag: a tag is a name of 1 to {} characters with no space and no comma",
             store::TAG_CHARS

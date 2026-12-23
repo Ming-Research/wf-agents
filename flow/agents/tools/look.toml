@@ -21,13 +21,14 @@ words = '''
   - `{"search": "words"}`: matches in your project's items not ended, their talks and its observations not taken in;
     `"ended": true` takes every one, and `"project"` names another project, whose titles and backgrounds it reads.
   - `{"observations": 0}`: your project's observations no item has taken in, newest first, those of one `tag` where
-    it is given; with `"oldest": true` the oldest first, and `"after": n` only those numbered above n;
-    `{"observations": n}`, On whole.
+    it is given; with `"oldest": true` the oldest first, `"after": n` only those numbered above n, and `"count": n`
+    at most n; `{"observations": n}`, On.
   - `{"owner": 0}`: what in your project waits on the owner. Add `"wait": "reference"` to check a delivered wait or one you marked. Find your current mark in the item's `now` part.
     Use `{"owner": 0, "reserved": true}` for open questions handed to the owner, including those answerable ahead.
     Copy the next request to continue after the last question read, even if you have already dealt with it.
   - `{"pulls": 0}`: your project's open pull requests, each with its branch and the items that continue it, then its
     branches on the host with no pull request and no item, as the host says when you ask.
+    `"after": n` starts after PRn, `"after_branch": "name"` after that branch.
   - `{"main": 0}`: main's head; whether it is red, green or not known; when red, what fails, the commits it came in
     by and the works waiting for main; and each nightly workflow's latest run.
   - `{"accounts": 0}`: the registered accounts of every program, which is in use, which are at a usage limit and
@@ -55,9 +56,8 @@ new_request_is_progress = true
 # many of the latest entries of those parts an item's view gives, `message` the bytes of each talk message it gives and
 # `datum` those of each datum of its card, which comes after the talk, so that a long card does not push the talk out;
 # `reason` the characters of a text someone wrote that a line of the tree gives, and `line_chars` those of a reason or
-# of a line of an observation's text that a line of the other lists gives; `days` how far back `recent` looks where it
-# is asked 0; `around` the characters a match of a search gives on either side; `lines` the first lines of an
-# observation's text its line in the list gives.
+# of a title a line of the other lists gives; `days` how far back `recent` looks where it is asked 0; `around` the
+# characters a match of a search gives on either side.
 [bounds]
 views = 10
 total = 98304
@@ -79,7 +79,6 @@ layer = 16384
 search = 16384
 around = 100
 observations = 16384
-lines = 3
 owner = 16384
 accounts = 16384
 line_chars = 160
@@ -95,8 +94,8 @@ line_chars = 160
 # `worked_out` first; `view` before each view, `{view}` the view as asked; `past_count` and `past_total` last, `{views}`
 # the views not run, `{most}` the most views of a request, `{bytes}` the most bytes of it. Of a view that is not given:
 # `refused`, `{why}` one of `no_view` (`{views}` the views there are), `two_views` (`{views}` the views it names),
-# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `from_without_part`, `before_not_course`,
-# `after_without_oldest` or `to_with_oldest`),
+# `not_taken` (`{view}` its view and `{keys}` the keys it does not take, or `after_with_after_branch`,
+# `from_without_part`, `before_not_course`, `after_without_oldest` or `to_with_oldest`),
 # `not_a_value` (`{key}` and `{value}`, a value of a kind the key does not take), `not_with` (`{key}` a key the view
 # takes only with another value than `{value}`), `no_part` (`{part}` the part asked for, `{parts}` the item's parts),
 # `no_block`, `no_item`, `no_words` and `no_project_named`. `left` where lines of a list are left out past its bound,
@@ -126,6 +125,7 @@ refused = "Not given: {why}."
 no_view = "it names no view: the views are {views}"
 two_views = "it names more than one view: {views}"
 not_taken = "`{view}` takes no {keys}"
+after_with_after_branch = "`after` with `after_branch`"
 from_without_part = "`from` without `part`"
 before_not_course = "`before` without the part `course`"
 after_without_oldest = "`after` without `oldest`"
@@ -338,7 +338,8 @@ no_text = "{named} has no version {version} of `{block}`; it has {count}."
 no_versions = "{named} has no version of `{block}`."
 
 # What happened in the project: `recent_head` of the project `{project}` from `{from}` to `{to}`, or `recent_none`; a
-# line `recent_line`, `{what}` what happened: `recent_added` under the items `{items}`, or `recent_root` where it stands
+# line `recent_line`, or, of what was made together, `recent_batch` once over a line `recent_member` for each;
+# `{what}` what happened: `recent_added` under the items `{items}`, or `recent_root` where it stands
 # under none; `recent_changed`, `{change}` one of the `course_` texts; `course_paused`, `course_resumed`, `course_wrote`
 # (a text someone wrote with a reason), `course_merged`, where a merge request the engine sent landed, `recent_ended`,
 # where its work ended at the cell `{cell}`, `{title}` its title, with no merge, as a study ends, `recent_outside`
@@ -348,6 +349,8 @@ no_versions = "{named} has no version of `{block}`."
 recent_head = "What happened to the items of {project} from {from} to {to}, newest first:"
 recent_none = "Nothing happened to the items of {project} from {from} to {to}."
 recent_line = "- {at}: {named} {what}, by {by}{why}"
+recent_batch = "- {at}, by {by}{why}"
+recent_member = "  - {named} {what}"
 recent_added = "added under {items}"
 recent_root = "added at the top of its project's tree"
 recent_changed = "changed: {change}"
@@ -412,8 +415,8 @@ search_left = "(Matches left out: {count}; narrow the search.)"
 # The observations: `observation` writes one's number, and `observation_named` one with its `{title}`.
 # `observations_head` of `{project}`, `{tag}` as `tagged` says it or nothing, `{first}` as `newest_first` or
 # `oldest_first` says it, `{count}` how many stand, or `observations_none`; a line `observation_line`, `{tags}` its tags, `{by}` who reported it, as `reported_run` (`{cell}`,
-# `{work}` and `{run}` the run whose return carried it) or `reported_project` says it, then its first lines, each
-# `text_line`, and `more_lines` where more are left; `observations_cut` where observations are left out. One whole:
+# `{work}` and `{run}` the run whose return carried it) or `reported_project` says it, then the lines of its text, each
+# `text_line`; `observations_cut` where observations are left out. One whole:
 # `observation_head`, `{taken}` as `taken_in` or `not_taken_in` says it, `{bytes}` the bytes of its text, then its text;
 # `no_observation` where there is none of that number. `observations_unread` where the store could not be read.
 observation = "O{number}"
@@ -427,7 +430,6 @@ observation_line = "- {named}: tags {tags}; reported by {by} at {at}"
 reported_run = "{cell} of {work}, run {run}"
 reported_project = "the project {project}"
 text_line = "  {line}"
-more_lines = "  (Lines left out: {count}; ask `{ask}`.)"
 observations_cut = "(Observations left out: {count}; ask `{ask}`.)"
 observation_head = "{named}: of {project}, tags {tags}; reported by {by} at {at}; {taken}; {bytes} bytes:"
 taken_in = "taken in by {named}"
@@ -449,7 +451,9 @@ reserved_cut = "Ask for this page of reserved questions alone."
 reserved_bound = "The {bytes}-byte limit is too small for this page of reserved questions."
 # A view of the asking work's project, `pulls` or `main`: `no_own_project` where its item is of none. After the lines
 # that fit, `{count}` the lines left out and `{bytes}` the room the view had: `left_bound` where that was its bound,
-# and `left_alone` where the request's other views left it less.
+# and `left_alone` where the request's other views left it less. `pulls_left` in their place where the view of the host
+# gave some, `{ask}` the view that gives the rest.
+pulls_left = "({count} more not given: ask `{ask}`.)"
 no_own_project = "Not given: the asking work's item is of no project, and this view is of its project."
 left_bound = "({count} more lines not given, past the {bytes} bytes this view gives.)"
 left_alone = "({count} more lines not given, past the {bytes} bytes the request left it: ask it alone in a request.)"
@@ -578,4 +582,4 @@ accounts_cannot_run = "; the program cannot run under the account"
 # One request: a list of views, each an object naming one view by its key, with what that view takes.
 [request]
 type = "array"
-items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }
+items = { type = "object", properties = { item = { type = "integer" }, items = { type = "integer" }, text = { type = "integer" }, recent = { type = "integer" }, order = { type = "integer" }, layer = { type = "integer" }, search = { type = "string" }, observations = { type = "integer" }, owner = { type = "integer" }, wait = { type = "string" }, reserved = { type = "boolean" }, after_reservation = { type = "string" }, pulls = { type = "integer" }, main = { type = "integer" }, accounts = { type = "integer" }, part = { type = "string" }, from = { type = "integer" }, before = { type = "integer" }, block = { type = "string" }, version = { type = "integer" }, to = { type = "integer" }, after = { type = "integer" }, oldest = { type = "boolean" }, count = { type = "integer" }, after_branch = { type = "string" }, ended = { type = "boolean" }, project = { type = "string" }, tag = { type = "string" } }, additionalProperties = false }

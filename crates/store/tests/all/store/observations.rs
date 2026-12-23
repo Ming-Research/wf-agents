@@ -1120,17 +1120,10 @@ fn an_item_of(project: Option<&str>) -> store::First {
     }
 }
 
-/// The refusal of taking observation 1 in by this item, as the one change asked for.
-fn of_another_project(item: u64) -> Result<Result<Vec<bool>, Vec<NotMade>>, store::Fault> {
-    Ok(Err(vec![NotMade {
-        at: 0,
-        observation: 1,
-        why: Refusal::ItemOfAnotherProject(ItemNumber(item)),
-    }]))
-}
-
+// Which project an item is of does not bear on what it takes in: an item of another project, or of none, takes an
+// observation in. Fails where the take-in is refused.
 #[test]
-fn an_item_of_another_project_or_of_none_takes_no_observation_in() {
+fn an_item_of_another_project_or_of_none_takes_an_observation_in() {
     let (db, mut store, _) = with_an_item();
     for project in [Some("other"), None] {
         store
@@ -1148,17 +1141,14 @@ fn an_item_of_another_project_or_of_none_takes_no_observation_in() {
     for item in [2, 3] {
         let taken = [(1, ObservationChange::TakenIn(ItemNumber(item)))];
         assert_eq!(
-            observations.change("Not its project.", &taken, Time(2)),
-            of_another_project(item)
+            observations.change("Another's item.", &taken, Time(2)),
+            Ok(Ok(vec![true]))
         );
     }
-    // An item of the project it is of takes it in.
-    let taken = [(1, ObservationChange::TakenIn(ItemNumber(1)))];
-    assert_eq!(observations.change("Its project.", &taken, Time(3)), Ok(Ok(vec![true])));
 }
 
 #[test]
-fn an_observation_a_run_kept_is_taken_in_only_by_an_item_of_its_items_project() {
+fn an_observation_a_run_kept_is_of_its_items_project_and_taken_in_by_any_items() {
     let mut d = Driver::saved();
     d.wrote("request", Outsider::Person, None);
     d.end(handing_in(&[("text", None)], &["From the run."]));
@@ -1178,8 +1168,8 @@ fn an_observation_a_run_kept_is_taken_in_only_by_an_item_of_its_items_project() 
     let observations = Observations::open(&path).expect("the observations open");
     let by_other = [(1, ObservationChange::TakenIn(ItemNumber(2)))];
     assert_eq!(
-        observations.change("Not its project.", &by_other, Time(2)),
-        of_another_project(2)
+        observations.change("Another's item.", &by_other, Time(2)),
+        Ok(Ok(vec![true]))
     );
     let by_its_item = [(1, ObservationChange::TakenIn(ItemNumber(1)))];
     assert_eq!(

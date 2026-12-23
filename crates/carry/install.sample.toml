@@ -14,7 +14,7 @@ language = "Chinese"
 [engine]
 # The project the engine's own observations are of: where a work that had ended, or whose round is being stopped,
 # refuses what happened to it, there is no pause to say it, and the engine adds an observation, which `wf-agents wait`
-# reports until it is handled and which an item of this project may take in. One of the names of [projects.<name>]
+# reports until it is handled and which this project's architect sorts. One of the names of [projects.<name>]
 # below. There is no default: an installation that does not write it is refused as the engine starts.
 project = "example"
 

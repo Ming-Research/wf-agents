@@ -39,7 +39,8 @@
 //! the project's root, an item on a flow whose items stand at a root. On an item that stands at a root on such a flow
 //! it only says something in the item's talk and changes which items the item depends on, which adds or removes the
 //! items under it; any other act there is refused. Another project's item is only depended on by an item of the
-//! project's own, and is never drawn under it. No item is added on a flow whose items stand at a root, and a work the
+//! project's own, and is never drawn under it, or takes in an observation of the project, which changes nothing of
+//! it. No item is added on a flow whose items stand at a root, and a work the
 //! engine paused is let on or reopened by the owner alone, whatever pause was made over the engine's since, until the
 //! owner has switched on that the architects answer; the same switch lets the architect let a work go on past a limit
 //! it waits at ([`BatchAct::GoOn`]). An item ends as merged outside the engine only by a pull request the host of the
@@ -1075,7 +1076,6 @@ fn of_the_store(observation: u64, why: store::Refusal) -> BatchRefused {
         }
         store::Refusal::NoSuchItem(item) => BatchRefused::Failed(Failed::NoSuchItem(item)),
         store::Refusal::ItemCancelled(item) => BatchRefused::OutOfReach(OutOfReach::Cancelled(item)),
-        store::Refusal::ItemOfAnotherProject(item) => BatchRefused::OutOfReach(OutOfReach::OtherProject(item)),
         store::Refusal::BadTag(tag) => BatchRefused::Failed(Failed::BadTag(tag)),
         store::Refusal::BlankTitle => BatchRefused::Failed(Failed::BlankTitle),
     }
@@ -1652,8 +1652,15 @@ impl OnCopies<'_> {
             BatchAct::Observe(observing) => self.observe(observing, copies),
             // Whether the item is cancelled is judged by what the whole batch leaves, as the store judges it
             // ([`OnCopies::refused_by_what_it_leaves`]).
+            // Any project's item takes one in, as nothing of the item is changed by it.
             BatchAct::TakeIn { observation, item } => {
-                let item = self.reached(copies, adds, item)?;
+                let item = self.named(copies, adds, item)?;
+                if self.project_of(copies, item).is_none() {
+                    return Err(BatchRefused::Failed(Failed::NoSuchItem(item)));
+                }
+                if self.at_root(copies, item) {
+                    return Err(BatchRefused::OutOfReach(OutOfReach::OnRoot(item)));
+                }
                 self.untaken(observation, copies)?;
                 copies
                     .observations

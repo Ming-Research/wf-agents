@@ -858,7 +858,9 @@ CREATE TABLE contents (
 -- The versions of a work's blocks by the place that wrote them, so that the latest is found as one row.
 CREATE INDEX contents_by_version ON contents (work, version);
 
--- What a round of a run was given (JSON), the first round being one.
+-- What a round of a run was given (JSON), the first round being one. Of a return sent back, the next round was given
+-- why, `{"SentBack":[...]}`, each entry a kind's name or `{"Kind":{..}}`; some are too long to read but with
+-- `part('given','given',rowid,1,n)`. One sent back with no next round is not here.
 CREATE TABLE given (
     work INTEGER NOT NULL,
     run INTEGER NOT NULL,
@@ -888,7 +890,7 @@ CREATE TABLE filled (
 );
 
 -- What came back at the end of a round of a run (JSON), the first round being one. A round that ended after its run
--- was abandoned has none: what came back from it was dropped.
+-- was abandoned has none: what came back from it was dropped. Why a return was sent back is in `given`.
 CREATE TABLE back (
     work INTEGER NOT NULL,
     run INTEGER NOT NULL,
@@ -1940,8 +1942,9 @@ CREATE TABLE acted (
 -- whole. The row names that return's `work`, `run`, `round` and `n`, with its `text` for queries. Its cell and
 -- when it was kept are in the work's records, the project it is of and the one that reported it are its work's item's,
 -- and it has no `title`. One an architect added has no work, run, round or `n`; it has `project` (the project it is of:
--- whose items may take it in), `reported_by` (the project that reported it), `added_at` and, where it was given one,
--- the `title` it was added with. One the engine added is shaped as an architect's, and has in `engine_work` the work it
+-- whose architect sorts it, though any project's item may take it in), `reported_by` (the project that reported it),
+-- `added_at` and, where it was given one, the `title` it was added with. One the engine added is shaped as an
+-- architect's, and has in `engine_work` the work it
 -- was added for, a work that had ended or whose records the engine could not read as it started, which had no pause to
 -- say what happened to it, or the work whose merge made a step of a run slower, where its commit names one; it is null
 -- for every other. One that says a step became slower, of a fast run or of a nightly run, is the engine's with a work or

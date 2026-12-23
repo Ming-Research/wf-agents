@@ -132,6 +132,8 @@ enum View {
     Observations {
         tag: Option<String>,
         order: observations::Order,
+        /// At most this many, where named.
+        count: Option<usize>,
     },
     /// One observation whole, from a byte of its text on.
     Observation {
@@ -145,8 +147,8 @@ enum View {
     Reserved {
         after: Option<owner::ReservationCursor>,
     },
-    /// The open pull requests and the branches of the asking work's project on its host.
-    Pulls,
+    /// The open pull requests and the branches of the asking work's project on its host, from where one is named.
+    Pulls(pulls::From),
     /// Main of the asking work's project: its head, whether it is red, and its nightly workflows.
     Main,
     /// The accounts the agents' programs run under, whichever project asks.
@@ -312,10 +314,10 @@ impl Looking {
                 (&text, ended, project.as_deref()),
                 left.min(self.bounds.search),
             ),
-            Ok(View::Observations { tag, order }) => observations::list(
+            Ok(View::Observations { tag, order, count }) => observations::list(
                 driver,
                 said,
-                (tag.as_deref(), order),
+                (tag.as_deref(), order, count),
                 left.min(self.bounds.observations),
             ),
             Ok(View::Observation { number, from }) => observations::one(
@@ -376,7 +378,7 @@ impl Looking {
                 waits.extend(proof);
                 line
             }
-            Ok(View::Pulls) => pulls::view(driver, said, (left.min(self.bounds.pulls), self.bounds.pulls)),
+            Ok(View::Pulls(from)) => pulls::view(driver, said, &from, (left.min(self.bounds.pulls), self.bounds.pulls)),
             Ok(View::Main) => main::view(driver, said, (left.min(self.bounds.main), self.bounds.main)),
             Ok(View::Accounts) => accounts::view(driver, &account_programs, said, left.min(self.bounds.accounts)),
         }
@@ -401,7 +403,8 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
         "recent" => &["to"],
         "search" => &["ended", "project"],
         "owner" => &["wait", "reserved", "after_reservation"],
-        "observations" => &["tag", "to", "from", "oldest", "after"],
+        "observations" => &["tag", "to", "from", "oldest", "after", "count"],
+        "pulls" => &["after", "after_branch"],
         _ => &[],
     };
     let more: Vec<&str> = (object.keys().map(String::as_str))
@@ -491,7 +494,19 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
                 wait: named_by("wait")?,
             }),
         },
-        "pulls" => Ok(View::Pulls),
+        "pulls" => {
+            let from = pulls::From {
+                after: whole("after")?,
+                after_branch: named_by("after_branch")?,
+            };
+            match (&from.after, &from.after_branch) {
+                (Some(_), Some(_)) => {
+                    let keys = said.text("after_with_after_branch", &[]);
+                    Err(said.text("not_taken", &[("view", name), ("keys", &keys)]))
+                }
+                _ => Ok(View::Pulls(from)),
+            }
+        }
         "main" => Ok(View::Main),
         "accounts" => Ok(View::Accounts),
         "search" => {
@@ -532,12 +547,18 @@ fn read(said: &Said<'_>, view: &Value) -> Result<View, String> {
                     }
                     (false, to, None) => observations::Order::Newest { to },
                 };
+                let count = match whole("count")? {
+                    Some(0) => return Err(not_a_value(said, "count", &object["count"])),
+                    // default: a count past what memory holds is past every list.
+                    count => count.map(|count| usize::try_from(count).unwrap_or(usize::MAX)),
+                };
                 Ok(View::Observations {
                     tag: named_by("tag")?,
                     order,
+                    count,
                 })
             }
-            _ => match ["tag", "to", "oldest", "after"]
+            _ => match ["tag", "to", "oldest", "after", "count"]
                 .into_iter()
                 .find(|key| object.contains_key(*key))
             {

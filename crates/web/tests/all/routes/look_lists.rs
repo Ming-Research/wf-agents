@@ -202,19 +202,21 @@ fn what_happened_is_given_newest_first_with_who_and_why_and_only_of_the_project(
             format!("{a_named} changed: put on hold: Wait for the farewell, by the owner: Its turn has not come."),
             format!("{a_named} changed: titled \"Write the greeting plainly\", by the owner: A plainer title."),
             format!("{a_named} added under {trial}, by the owner\n"),
-            format!("{old} \"Keep the old list\" added under {trial}, by the owner\n"),
-            format!("{trial} \"Deliver trial\" added at the top of its project's tree, by the owner"),
+            // The root and the item under it were added at one moment, so they say who once; neither gives a reason, as
+            // an add takes none.
+            ", by the owner\n".to_string(),
+            format!("  - {old} \"Keep the old list\" added under {trial}\n"),
+            format!("  - {trial} \"Deliver trial\" added at the top of its project's tree"),
         ],
     );
-    // The root's adding, the view's last line, gives no reason, as an add takes none.
-    let root = format!("{trial} \"Deliver trial\" added at the top of its project's tree, by the owner");
+    let root = format!("  - {trial} \"Deliver trial\" added at the top of its project's tree");
     assert!(view.lines().any(|line| line.ends_with(&root)), "{view}");
     assert!(!view.contains("made to depend on"), "{view}");
     assert!(
         !view.contains(&hidden.to_string()) && !view.contains(&other.to_string()),
         "{view}"
     );
-    let lines = entries(view);
+    let lines = happenings(view);
     assert_eq!(lines.iter().collect::<BTreeSet<_>>().len(), lines.len(), "{view}");
     let result = look(&driver, &looking, now, "trial", r#"[{"recent": 1}]"#);
     let view = first_view(&result);
@@ -253,14 +255,296 @@ fn what_happened_past_its_bound_goes_on_from_a_moment_and_gives_each_line_once()
     }
     let now = START + 2 * DAY;
     let whole = look(&driver, &looking(|_| {}), now, "trial", r#"[{"recent": 0}]"#);
-    let whole = entries(first_view(&whole));
+    let whole = happenings(first_view(&whole));
     assert!(whole.len() > 20, "{whole:?}");
     let bound = 1200;
     let looking = looking(|bounds| bounds.recent = bound);
     let pieces = pieces(&driver, &looking, now, r#"[{"recent": 0}]"#, bound);
     assert!(pieces.len() > 2, "{pieces:?}");
-    let given: Vec<String> = pieces.iter().flat_map(|piece| entries(piece)).collect();
+    let given: Vec<String> = pieces.iter().flat_map(|piece| happenings(piece)).collect();
     assert_eq!(given, whole);
+}
+
+/// The things a view of what happened says happened, each with who and why where its line or the line over it says so.
+fn happenings(view: &str) -> Vec<String> {
+    let lines: Vec<&str> = view.lines().collect();
+    let mut over = "";
+    let mut happenings = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let heads = lines.get(at + 1).is_some_and(|next| next.starts_with("  - "));
+        match line.strip_prefix("  - ") {
+            Some(member) => happenings.push(format!("{over} {member}")),
+            None if line.starts_with("- ") && heads => over = line,
+            None if line.starts_with("- ") => happenings.push(line.to_string()),
+            None => {}
+        }
+    }
+    happenings
+}
+
+// What was made together, at one moment by one maker for one reason, says who and why once, over each thing done;
+// what was made for another reason at that moment says its own. Fails where the reason stands on each line, or a thing
+// done is left out.
+#[test]
+fn what_was_made_together_says_who_and_why_once() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let day = START + DAY;
+    let items: Vec<ItemNumber> = (0..3)
+        .map(|n| add_at(&mut driver, day, (&format!("Write part {n}"), "trial"), (&[trial], &[])).0)
+        .collect();
+    let tagged = |item: &ItemNumber| {
+        (
+            *item,
+            driver::Asked::Item(store::ItemChange::Tagged("words".to_string())),
+        )
+    };
+    change(
+        &mut driver,
+        day + HOUR,
+        "All are about words.",
+        items.iter().map(tagged).collect(),
+    );
+    let looking = looking(|_| {});
+    let result = look(&driver, &looking, START + 2 * DAY, "trial", r#"[{"recent": 0}]"#);
+    let view = first_view(&result);
+    assert_eq!(view.matches("All are about words.").count(), 1, "{view}");
+    let [a, b, c] = [items[0], items[1], items[2]];
+    in_order(
+        view,
+        &[
+            ", by the owner: All are about words.\n".to_string(),
+            format!("  - {c} \"Write part 2\" changed: tagged words\n"),
+            format!("  - {b} \"Write part 1\" changed: tagged words\n"),
+            format!("  - {a} \"Write part 0\" changed: tagged words\n"),
+        ],
+    );
+}
+
+// More made together than one piece holds is given under its one reason as far as it fits, with how many more of that
+// moment are left out, and the view goes on from before it. Fails where the piece passes the bound, loses who and why,
+// counts what is left out wrongly, or does not reach what happened before.
+#[test]
+fn more_made_together_than_a_piece_holds_says_how_many_are_left_out_and_goes_on() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let day = START + DAY;
+    let items: Vec<ItemNumber> = (0..8)
+        .map(|n| {
+            let title = format!("Write part {n}");
+            add_at(&mut driver, day + n * S, (&title, "trial"), (&[trial], &[])).0
+        })
+        .collect();
+    let tagged = |item: &ItemNumber| {
+        (
+            *item,
+            driver::Asked::Item(store::ItemChange::Tagged("words".to_string())),
+        )
+    };
+    change(
+        &mut driver,
+        day + HOUR,
+        "All are about words.",
+        items.iter().map(tagged).collect(),
+    );
+    let bound = 600;
+    let looking = looking(|bounds| bounds.recent = bound);
+    let pieces = pieces(&driver, &looking, START + 2 * DAY, r#"[{"recent": 0}]"#, bound);
+    let first = &pieces[0];
+    assert!(first.contains(", by the owner: All are about words.\n  - "), "{first}");
+    let given = first.lines().filter(|line| line.starts_with("  - ")).count();
+    assert!(given > 0 && given < items.len(), "{first}");
+    let left = items.len() - given;
+    assert!(
+        first.contains(&format!("than one view holds: {left}.)")),
+        "{given} given of {}: {first}",
+        items.len()
+    );
+    let earlier: Vec<String> = pieces[1..].iter().flat_map(|piece| happenings(piece)).collect();
+    // The eight adds and the root's.
+    assert_eq!(earlier.len(), items.len() + 1, "{pieces:?}");
+    assert!(earlier.iter().all(|line| line.contains(" added ")), "{earlier:?}");
+}
+
+// What fits its bound is given whole (oracle: the bound is the most bytes of the view, so a view of no more than it
+// loses nothing). The lines of what was made together are short, shorter than the note a cut adds. Fails where a view
+// that fits is cut, or a line of it is said to be left out.
+#[test]
+fn what_happened_that_fits_its_bound_is_given_whole() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let items: Vec<ItemNumber> = (0..8)
+        .map(|n| add_at(&mut driver, START, (&format!("p{n}"), "trial"), (&[trial], &[])).0)
+        .collect();
+    let tagged = |item: &ItemNumber| (*item, driver::Asked::Item(store::ItemChange::Tagged("w".to_string())));
+    let at = START + 2 * DAY;
+    change(&mut driver, at, "Words.", items.iter().map(tagged).collect());
+    let now = at + HOUR;
+    // A day back leaves only the changes made together.
+    let input = r#"[{"recent": 1}]"#;
+    let result = look(&driver, &looking(|_| {}), now, "trial", input);
+    let whole = first_view(&result).to_string();
+    assert_eq!(whole.matches("tagged w").count(), items.len(), "{whole}");
+    // The view's last line ends the view, so one byte more than what is shown holds it.
+    for spare in 1..=40 {
+        let bound = whole.len() + spare;
+        let result = look(&driver, &looking(|bounds| bounds.recent = bound), now, "trial", input);
+        assert_eq!(first_view(&result), whole, "bound {bound}");
+    }
+}
+
+// What was made at one moment for two reasons says each reason once, over its own things; the same reason at another
+// moment is said again (oracle: made together is the same moment, maker and reason). Fails where two reasons or two
+// moments are merged, or a reason stands on each line.
+#[test]
+fn what_was_made_for_two_reasons_or_at_two_moments_says_each_apart() {
+    let (_dir, mut driver) = opened();
+    let trial = home(&mut driver, "trial");
+    let items: Vec<ItemNumber> = (0..6)
+        .map(|n| add_at(&mut driver, START, (&format!("Part {n}"), "trial"), (&[trial], &[])).0)
+        .collect();
+    let tagged =
+        |item: &ItemNumber, tag: &str| (*item, driver::Asked::Item(store::ItemChange::Tagged(tag.to_string())));
+    let first = START + DAY;
+    let second = first + HOUR;
+    let two = |from: usize, tag: &str| vec![tagged(&items[from], tag), tagged(&items[from + 1], tag)];
+    change(&mut driver, first, "Reason one.", two(0, "one"));
+    change(&mut driver, first, "Reason two.", two(2, "two"));
+    change(&mut driver, second, "Reason one.", two(4, "three"));
+    let result = look(&driver, &looking(|_| {}), second + HOUR, "trial", r#"[{"recent": 1}]"#);
+    let view = first_view(&result);
+    assert_eq!(view.matches("Reason one.").count(), 2, "{view}");
+    assert_eq!(view.matches("Reason two.").count(), 1, "{view}");
+    let happened = happenings(view);
+    assert_eq!(happened.len(), 6, "{view}");
+    for (at, reason, tag) in [(0, "one", "one"), (2, "two", "two"), (4, "one", "three")] {
+        for item in &items[at..at + 2] {
+            let under = (happened.iter())
+                .find(|line| line.contains(&format!(" {item} \"")))
+                .unwrap_or_else(|| panic!("{item} is given: {view}"));
+            assert!(under.contains(&format!("Reason {reason}.")), "{under}: {view}");
+            assert!(under.ends_with(&format!("tagged {tag}")), "{under}: {view}");
+        }
+    }
+}
+
+// A long observation in Chinese, past the list's bound, is read whole by following the views its notes ask for, under
+// any bound: every piece within the bound, and the pieces together the text as it was added (oracle: the text given to
+// the store). Fails where a piece passes the bound, a character is lost or given twice, or a note asks past the end.
+#[test]
+fn a_long_observation_in_chinese_is_read_whole_by_its_notes_under_any_bound() {
+    let (dir, driver) = opened();
+    let text: String = (0..60)
+        .map(|n| {
+            format!(
+                "第{n}行：观察的内容很长，需要分页读取。\n{}",
+                if n % 7 == 0 { "\n" } else { "" }
+            )
+        })
+        .collect();
+    let text = text.trim_end();
+    let number = observe(&dir, START, ("长观察", &[], "trial", text));
+    let now = START + HOUR;
+    for bound in (600..1500).step_by(37) {
+        let looking = looking(|bounds| bounds.observations = bound);
+        let result = look(&driver, &looking, now, "trial", r#"[{"observations": 0}]"#);
+        let view = first_view(&result);
+        assert!(view.len() <= bound, "bound {bound}: {} bytes: {view}", view.len());
+        let note = (view.lines().last()).expect("a note");
+        let ask = asked_in(note).expect("the rest of the text is asked");
+        let value: Value = serde_json::from_str(&ask).expect("a request");
+        let mut from = usize::try_from(value[0]["from"].as_u64().expect("a byte")).expect("a byte");
+        let shown: Vec<&str> = (view.lines()).filter_map(|line| line.strip_prefix("  ")).collect();
+        assert_eq!(shown.join("\n"), text[..from].trim_end(), "bound {bound}");
+        let mut read = text[..from].to_string();
+        let mut next = Some(ask);
+        for asked in 1.. {
+            assert!(asked < 100, "bound {bound}: the pieces end");
+            let Some(input) = next else { break };
+            let result = look(&driver, &looking, now, "trial", &input);
+            let view = first_view(&result);
+            assert!(view.len() <= bound, "bound {bound}: {} bytes: {view}", view.len());
+            assert!(view.starts_with(&format!("O{number} ")), "{view}");
+            let (_, body) = view.split_once('\n').expect("a body");
+            let last = body.rfind('\n');
+            next = body.lines().last().and_then(asked_in);
+            let body = match (&next, last) {
+                (Some(_), Some(at)) => &body[..at],
+                _ => body,
+            };
+            read.push_str(body);
+            if let Some(input) = &next {
+                let value: Value = serde_json::from_str(input).expect("a request");
+                let after = usize::try_from(value[0]["from"].as_u64().expect("a byte")).expect("a byte");
+                assert!(after > from, "bound {bound}: the pieces advance");
+                from = after;
+            }
+        }
+        assert_eq!(read, text, "bound {bound}");
+    }
+}
+
+// Under any bound, following the list's notes gives every observation of the tag once, in the order asked, each piece
+// within the bound, with a count or without (oracle: the observations added to the store). Fails where a piece passes
+// the bound, one is lost or given twice, or the list stops short.
+#[test]
+fn the_observations_are_each_given_once_under_any_bound() {
+    let (dir, driver) = opened();
+    let added: Vec<u64> = (0..9)
+        .map(|n| {
+            let text = "观察内容。\n".repeat(1 + usize::try_from(n * 7 % 11).expect("small"));
+            observe(
+                &dir,
+                START + n * S,
+                (&format!("观察{n}"), &["perf"], "trial", text.trim_end()),
+            )
+        })
+        .collect();
+    observe(&dir, START + HOUR / 2, ("Other", &["docs"], "trial", "Another tag."));
+    let now = START + HOUR;
+    for bound in (700..2000).step_by(211) {
+        let looking = looking(|bounds| bounds.observations = bound);
+        for (first, oldest) in [
+            (r#"[{"observations": 0, "tag": "perf"}]"#, false),
+            (r#"[{"observations": 0, "tag": "perf", "oldest": true}]"#, true),
+            (r#"[{"observations": 0, "tag": "perf", "count": 4}]"#, false),
+            (
+                r#"[{"observations": 0, "tag": "perf", "oldest": true, "count": 4}]"#,
+                true,
+            ),
+        ] {
+            let pieces = pieces(&driver, &looking, now, first, bound);
+            let given: Vec<u64> = pieces.iter().flat_map(|piece| numbers(piece)).collect();
+            let mut expected = added.clone();
+            if !oldest {
+                expected.reverse();
+            }
+            assert_eq!(given, expected, "bound {bound}, {first}: {pieces:?}");
+        }
+    }
+}
+
+// A note that says a text is cut asks for bytes the text has: a title too long for a line of a list is shortened, but
+// where the text then fits, nothing is said to be left (oracle: a cut note names what is not yet given). Fails where a
+// note says 0 bytes are left and asks from past the end.
+#[test]
+fn a_shortened_title_does_not_ask_for_a_rest_the_text_has_not() {
+    let (dir, driver) = opened();
+    let title = "长".repeat(200);
+    let text = "Short enough to fit once the title is shortened.";
+    observe(&dir, START, (&title, &[], "trial", text));
+    let now = START + HOUR;
+    for bound in (500..1200).step_by(5) {
+        let result = look(
+            &driver,
+            &looking(|bounds| bounds.observations = bound),
+            now,
+            "trial",
+            r#"[{"observations": 0}]"#,
+        );
+        let view = first_view(&result);
+        assert!(!view.contains("Cut here, 0 more bytes"), "bound {bound}: {view}");
+    }
 }
 
 // The view of the project's order gives its items that have not ended, but its root, in the order its free slots go to
@@ -808,14 +1092,10 @@ fn the_observations_no_item_took_in_are_listed_newest_first_and_one_asked_by_num
             format!("\n- O{later} \"Second slow step\": tags perf; reported by the project trial at "),
             "\n  Slow again.".to_string(),
             format!("\n- O{slow} \"Slow step\": tags perf; reported by the project trial at "),
-            "\n  Line one.\n  Line two.\n  Line three.\n".to_string(),
-            format!("  (Lines left out: 2; ask `{{\"observations\":{slow}}}`.)"),
+            "\n  Line one.\n  Line two.\n  Line three.\n  Line four.\n  Line five.".to_string(),
         ],
     );
-    assert!(
-        !view.contains("Line four.") && !view.contains(&format!("O{taken} ")),
-        "{view}"
-    );
+    assert!(!view.contains(&format!("O{taken} ")), "{view}");
     assert!(!view.contains(&format!("O{elsewhere} ")), "{view}");
     let result = look(
         &driver,
@@ -1091,6 +1371,130 @@ fn the_oldest_observations_past_their_bound_go_on_after_the_last_given_and_give_
         })
         .collect();
     assert_eq!(given, added);
+}
+
+/// The numbers of the observations a view of the list gives, in its order.
+fn numbers(view: &str) -> Vec<u64> {
+    (entries(view).iter())
+        .filter_map(|line| line.strip_prefix("- O")?.split(' ').next()?.parse().ok())
+        .collect()
+}
+
+// A list of observations asked with `count` gives at most that many, each with its whole text however long its line,
+// and asks for the ones after them; a count that does not fit one piece is asked on for what is left of it. Fails
+// where a text is cut, more than the count is given, or one is lost or given twice.
+#[test]
+fn the_observations_are_given_whole_and_at_most_as_many_as_asked() {
+    let (dir, driver) = opened();
+    let text = format!("A finding told in one long line, {}that ends here.", "word ".repeat(60));
+    let added: Vec<u64> = (0..12)
+        .map(|n| observe(&dir, START + n * S, (&format!("Finding {n}"), &[], "trial", &text)))
+        .collect();
+    let now = START + HOUR;
+    let input = r#"[{"observations": 0, "oldest": true, "count": 2}]"#;
+    let result = look(&driver, &looking(|_| {}), now, "trial", input);
+    let view = first_view(&result);
+    assert_eq!(numbers(view), added[..2], "{view}");
+    assert_eq!(view.matches(&text).count(), 2, "{view}");
+    let next = (view.lines().last()).and_then(asked_in).expect("the rest is asked");
+    let result = look(&driver, &looking(|_| {}), now, "trial", &next);
+    assert_eq!(numbers(first_view(&result)), added[2..4], "{result}");
+
+    // Room for two entries or so: a count of five takes several pieces, and the list goes on past it.
+    let bound = 1200;
+    let looking = looking(|bounds| bounds.observations = bound);
+    for first in [
+        r#"[{"observations": 0, "oldest": true, "count": 5}]"#,
+        r#"[{"observations": 0, "count": 5}]"#,
+    ] {
+        let pieces = pieces(&driver, &looking, now, first, bound);
+        let given: Vec<u64> = pieces.iter().flat_map(|piece| numbers(piece)).collect();
+        // Until the five are given, each continuation asks for what is left of them.
+        let mut so_far = 0;
+        for piece in &pieces {
+            so_far += numbers(piece).len();
+            if so_far >= 5 {
+                assert_eq!(so_far, 5, "{pieces:?}");
+                break;
+            }
+            let next = (piece.lines().last()).and_then(asked_in).expect("the rest is asked");
+            let next: Value = serde_json::from_str(&next).expect("a request");
+            assert_eq!(next[0]["count"], 5 - so_far, "{pieces:?}");
+        }
+        let mut expected = added.clone();
+        if !first.contains("oldest") {
+            expected.reverse();
+        }
+        assert_eq!(given, expected, "{pieces:?}");
+        assert!(pieces.iter().all(|piece| piece.contains(&text)), "{pieces:?}");
+    }
+    let result = look(&driver, &looking, now, "trial", r#"[{"observations": 0, "count": 0}]"#);
+    assert!(
+        result.ends_with("Not given: `count` holds 0, which it does not take."),
+        "{result}"
+    );
+    let input = format!(r#"[{{"observations": {}, "count": 1}}]"#, added[0]);
+    let result = look(&driver, &looking, now, "trial", &input);
+    let refused = format!("Not given: `count` is not taken with `observations` of {}.", added[0]);
+    assert!(result.ends_with(&refused), "{result}");
+}
+
+// An observation that alone does not fit the list is cut there, says the view that gives the rest of its text, and
+// the list goes on after it. Fails where the piece passes the bound, the text is not made whole by the two, or the list
+// does not advance.
+#[test]
+fn an_observation_past_the_lists_bound_says_how_to_read_the_rest_and_the_list_goes_on() {
+    let (dir, driver) = opened();
+    let short = observe(&dir, START, ("Short", &[], "trial", "Short."));
+    let text: String = (0..100).map(|n| format!("Line {n:03} of a long finding.\n")).collect();
+    let long = observe(&dir, START + S, ("Long", &[], "trial", text.trim_end()));
+    let now = START + HOUR;
+    let bound = 1200;
+    let looking = looking(|bounds| bounds.observations = bound);
+    let result = look(&driver, &looking, now, "trial", r#"[{"observations": 0}]"#);
+    let view = first_view(&result);
+    assert!(view.len() <= bound, "{} bytes: {view}", view.len());
+    assert_eq!(numbers(view), [long], "{view}");
+    let asks: Vec<String> = view.lines().filter_map(asked_in).collect();
+    let [rest, list] = asks.as_slice() else {
+        panic!("the rest of the text and of the list are asked: {view}");
+    };
+    let rest: Value = serde_json::from_str(rest).expect("a request");
+    let from = usize::try_from(rest[0]["from"].as_u64().expect("a byte")).expect("a byte");
+    assert!(from > 0, "{rest}");
+    let given: String = (view.lines())
+        .filter_map(|line| line.strip_prefix("  "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(given, text[..from].trim_end(), "{view}");
+    let result = look(&driver, &looking, now, "trial", list);
+    assert_eq!(numbers(first_view(&result)), [short], "{result}");
+}
+
+// An observation an item of another project took in is given with that item and its project. Fails where the take-in is
+// refused, or the view names no item or not whose it is.
+#[test]
+fn an_observation_taken_in_by_another_projects_item_names_the_item_and_its_project() {
+    let (dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let other = home(&mut driver, "other");
+    let (theirs, _) = add(&mut driver, ("Their fix", "other", "Fix it."), &[other], &[]);
+    let number = observe(&dir, START + S, ("Docs gap", &[], "trial", "A gap."));
+    let observations = Observations::open(dir.path().join("store.sqlite")).unwrap();
+    assert_eq!(
+        observations.change(
+            "Their item takes it up.",
+            &[(number, ObservationChange::TakenIn(theirs))],
+            Time(START + 2 * S),
+        ),
+        Ok(Ok(vec![true]))
+    );
+    let input = format!(r#"[{{"observations": {number}}}]"#);
+    let result = look(&driver, &looking(|_| {}), START + HOUR, "trial", &input);
+    assert!(
+        first_view(&result).contains(&format!("; taken in by {theirs} \"Their fix\", of other")),
+        "{result}"
+    );
 }
 
 // Each piece of a long observation names the cancelled item, even when its title would fill the view. The pieces

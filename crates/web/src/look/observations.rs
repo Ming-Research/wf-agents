@@ -1,5 +1,6 @@
 //! The asking project's observations available to take in, newest or oldest first, by tag when asked. Each entry
-//! gives its number, title, tags, reporter, time and first lines. The list continues from the first omitted number.
+//! gives its number, title, tags, reporter, time and whole text. The list holds as many as asked, or as fit, and
+//! continues from the first omitted number; a first entry that alone does not fit is cut, and says how to read the rest.
 //! The detail of one observation, from any project, previews a long taking item's title. It marks omitted titles
 //! and other fields when space runs short, or gives only a notice if the abbreviated heading and text cannot fit.
 //! The text continues from the next byte when it needs another page.
@@ -8,7 +9,7 @@ use driver::Driver;
 use serde_json::json;
 use store::{Item, Observation, ObservationStatus, Selection};
 
-use super::{Said, char_start, cut_at, fit, shortened};
+use super::{Said, char_start, cut_at, shortened};
 
 /// The order a list of the observations is given in, and where it starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,8 +21,13 @@ pub(super) enum Order {
 }
 
 /// What the list of the observations gives, in at most `room` bytes: of the tag where one is named, in the order and
-/// from the number the order says.
-pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, order): (Option<&str>, Order), room: usize) -> String {
+/// from the number the order says, at most `count` of them where that is named.
+pub(super) fn list(
+    driver: &Driver,
+    said: &Said<'_>,
+    (tag, order, count): (Option<&str>, Order, Option<usize>),
+    room: usize,
+) -> String {
     let project = said.project_name();
     let tagged = match tag {
         Some(tag) => said.text("tagged", &[("tag", tag)]),
@@ -46,7 +52,11 @@ pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, order): (Option<&str>
             Order::Newest { to } => to,
             Order::Oldest { .. } => None,
         },
-        limit: said.project.map(|_| room / (shortest.len() + 1) + 1),
+        limit: said.project.map(|_| {
+            let held = room / (shortest.len() + 1) + 1;
+            // default: with no count asked, as many as the room can hold.
+            count.map_or(held, |count| count.min(held))
+        }),
         oldest: matches!(order, Order::Oldest { .. }),
         after: match order {
             Order::Newest { .. } => None,
@@ -60,17 +70,20 @@ pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, order): (Option<&str>
             return said.text("observations_unread", &[("why", &why)]);
         }
     };
-    let shown: Vec<&Observation> = (listing.shown.iter())
+    let mut shown: Vec<&Observation> = (listing.shown.iter())
         .filter(|observation| observation.project.as_deref() == said.project)
         .collect();
     if shown.is_empty() {
         return said.text("observations_none", &[("project", &project), ("tag", &tagged)]);
     }
     // How many stand, and how many of them the order's start leaves; of a work of no project, those of none.
-    let (count, down) = match said.project {
+    let (standing, down) = match said.project {
         Some(_) => (listing.matching, listing.down),
         None => (shown.len(), shown.len()),
     };
+    if let Some(count) = count {
+        shown.truncate(count);
+    }
     let first = said.text(
         match order {
             Order::Newest { .. } => "newest_first",
@@ -84,28 +97,93 @@ pub(super) fn list(driver: &Driver, said: &Said<'_>, (tag, order): (Option<&str>
             ("project", &project),
             ("tag", &tagged),
             ("first", &first),
-            ("count", &count.to_string()),
+            ("count", &standing.to_string()),
         ],
     );
-    let entries: Vec<String> = shown.iter().map(|observation| entry(said, observation)).collect();
-    fit(&head, &entries, room, |at| {
-        // The entries the store did not give past its limit are counted with those the room left out.
-        let left = down.saturating_sub(at);
-        // The rest starts at the first left out, whichever way the list runs.
+    // The note after the first `given` entries: how many the order's start leaves past them, those the store did not
+    // give past its limit among them, and the view that gives them. It starts after the last given, whichever way the
+    // list runs, and asks for what is left of the count, or for as many again once the count is met.
+    let rest = |given: usize| {
+        if given >= down {
+            return None;
+        }
+        let last = given.checked_sub(1).and_then(|last| shown.get(last));
+        let first_left = shown.get(given);
         let mut ask = match order {
-            Order::Newest { .. } => json!({ "observations": 0, "to": shown[at].number }),
-            Order::Oldest { .. } => {
-                json!({ "observations": 0, "oldest": true, "after": shown[at].number.saturating_sub(1) })
+            Order::Newest { .. } => {
+                let to = first_left.map(|left| left.number);
+                // default: past the last shown, the rest is numbered under it.
+                let to = to.or(last.map(|last| last.number.saturating_sub(1)));
+                json!({ "observations": 0, "to": to })
+            }
+            Order::Oldest { after } => {
+                let after = last.map(|last| last.number).or(after);
+                // default: with nothing given and no start named, the rest is every one.
+                json!({ "observations": 0, "oldest": true, "after": after.unwrap_or(0) })
             }
         };
         if let Some(tag) = tag {
             ask["tag"] = json!(tag);
         }
-        said.text(
-            "observations_cut",
-            &[("count", &left.to_string()), ("ask", &ask.to_string())],
-        )
-    })
+        if let Some(count) = count {
+            let left = count.saturating_sub(given);
+            ask["count"] = json!(if left == 0 { count } else { left });
+        }
+        let left = (down - given).to_string();
+        Some(said.text("observations_cut", &[("count", &left), ("ask", &ask.to_string())]))
+    };
+    // default: with nothing left past the entries given, no note takes room.
+    let note_room = |given: usize| rest(given).map_or(0, |note| note.len() + 1);
+    let mut out = format!("{head}\n");
+    let mut given = 0;
+    for observation in &shown {
+        let entry = entry(said, observation);
+        if out.len() + entry.len() + 1 + note_room(given + 1) > room {
+            break;
+        }
+        out.push_str(&entry);
+        out.push('\n');
+        given += 1;
+    }
+    if given == 0
+        && let Some(first) = shown.first()
+    {
+        let room = room.saturating_sub(out.len() + note_room(1) + 1);
+        out.push_str(&cut_entry(said, first, room));
+        out.push('\n');
+        given = 1;
+    }
+    if let Some(note) = rest(given) {
+        out.push_str(&note);
+        out.push('\n');
+    }
+    out
+}
+
+/// The entry of an observation that alone does not fit the list, in at most `room` bytes: as much of its text as fits
+/// after its line, and the view that gives the rest. A title too long for a line of a list is shortened.
+fn cut_entry(said: &Said<'_>, observation: &Observation, room: usize) -> String {
+    let title = (observation.title.as_deref()).map(|title| shortened(title, said.bounds.line_chars));
+    let line = line(said, observation, title.as_deref());
+    let text = observation.text.as_str();
+    // With its title shortened, the whole text may fit: then nothing is left to ask for.
+    let whole = format!("{line}{}", indented(said, text));
+    if whole.len() <= room {
+        return whole;
+    }
+    let ask = |from: usize| json!({ "observations": observation.number, "from": from });
+    let note = said.cut(text.len(), &ask(text.len())).len() + 1;
+    let room = room.saturating_sub(line.len() + note);
+    let mut taken = cut_at(text, room);
+    loop {
+        let body = indented(said, &text[..taken]);
+        if body.len() <= room || taken == 0 {
+            let body = if body.len() <= room { body } else { String::new() };
+            return format!("{line}{body}\n{}", said.cut(text.len() - taken, &ask(taken)));
+        }
+        // The indent of each line takes room of its own, so the text taken shrinks by what did not fit.
+        taken = cut_at(text, taken.saturating_sub(body.len() - room));
+    }
 }
 
 /// Who reported an observation: the run whose return carried it, or the project that reported it.
@@ -124,35 +202,33 @@ fn reported(said: &Said<'_>, observation: &Observation) -> String {
     }
 }
 
-/// An observation's entry in the list: its line, then its first lines, each cut at the characters a line of a list
-/// gives, and how many lines more there are.
+/// An observation's entry in the list: its line, then its whole text.
 fn entry(said: &Said<'_>, observation: &Observation) -> String {
-    let line = said.text(
+    let line = line(said, observation, observation.title.as_deref());
+    format!("{line}{}", indented(said, &observation.text))
+}
+
+/// The line an observation's entry begins with, under this title.
+fn line(said: &Said<'_>, observation: &Observation, title: Option<&str>) -> String {
+    said.text(
         "observation_line",
         &[
-            (
-                "named",
-                &said.observation(observation.number, observation.title.as_deref()),
-            ),
+            ("named", &said.observation(observation.number, title)),
             ("tags", &said.tags(&observation.tags)),
             ("by", &reported(said, observation)),
             ("at", &said.moment(observation.kept.0)),
         ],
-    );
-    let lines: Vec<&str> = observation.text.trim_end().lines().collect();
-    let mut entry = line;
-    for text in lines.iter().take(said.bounds.lines) {
-        entry.push('\n');
-        let text = super::shortened(text, said.bounds.line_chars);
-        entry.push_str(&said.text("text_line", &[("line", &text)]));
+    )
+}
+
+/// A text as the lines of an entry, each after a line's end.
+fn indented(said: &Said<'_>, text: &str) -> String {
+    let mut indented = String::new();
+    for line in text.trim_end().lines() {
+        indented.push('\n');
+        indented.push_str(&said.text("text_line", &[("line", line)]));
     }
-    if lines.len() > said.bounds.lines {
-        let more = (lines.len() - said.bounds.lines).to_string();
-        let ask = json!({ "observations": observation.number }).to_string();
-        entry.push('\n');
-        entry.push_str(&said.text("more_lines", &[("count", &more), ("ask", &ask)]));
-    }
-    entry
+    indented
 }
 
 /// What the view of one observation gives, in at most `room` bytes: its head and its text from the byte `from` on.

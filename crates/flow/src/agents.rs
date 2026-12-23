@@ -536,6 +536,10 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "recent_head",
             "recent_none",
             "recent_line",
+            "recent_batch",
+            "recent_member",
+            "after_with_after_branch",
+            "pulls_left",
             "recent_added",
             "recent_root",
             "recent_changed",
@@ -591,7 +595,6 @@ pub const TOOL_TEXTS: &[(&str, &[&str])] = &[
             "reported_run",
             "reported_project",
             "text_line",
-            "more_lines",
             "observations_cut",
             "observation_head",
             "taken_in",
@@ -3348,8 +3351,6 @@ pub struct ViewBounds {
     pub around: usize,
     /// The most bytes the view of the observations gives, a list of them or one whole.
     pub observations: usize,
-    /// How many of the first lines of an observation's text its line in the list gives.
-    pub lines: usize,
     /// The most bytes the view of what waits on the owner gives.
     pub owner: usize,
     /// The most bytes the view of the accounts the agents' programs run under gives.

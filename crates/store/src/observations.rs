@@ -99,7 +99,7 @@ pub struct Observation {
     /// The tags it carries, in the order of their names: those it was added with, with each it came to carry since, but
     /// those it no longer carries.
     pub tags: Vec<String>,
-    /// The project it is of, whose items may take it in; for one a run kept, the project of its work's item. None for
+    /// The project it is of, whose architect sorts it; for one a run kept, the project of its work's item. None for
     /// one kept from an item that was kept before items had projects.
     pub project: Option<String>,
     /// The project that reported it; for one a run kept, the project of its work's item, as it is.
@@ -221,9 +221,6 @@ pub enum Refusal {
     NoSuchItem(ItemNumber),
     /// The item's work is cancelled, and an observation it took in would be lost with it.
     ItemCancelled(ItemNumber),
-    /// The item is of another project than the observation: only an item of the project an observation is of takes it
-    /// in.
-    ItemOfAnotherProject(ItemNumber),
     /// The tag is not one that may be carried: it is empty, longer than [`crate::TAG_CHARS`], or holds a space or a
     /// comma.
     BadTag(String),
@@ -383,7 +380,7 @@ fn insert_unless_standing(
     if let Some(latest) = latest {
         let handled = match standing_of(db, latest)? {
             // An observation that was deleted stands no more: it is not waiting for anyone.
-            Some((standing, _)) if !standing.deleted => match standing.taken_in_by {
+            Some(standing) if !standing.deleted => match standing.taken_in_by {
                 Some(item) => !cancelled_items(db)?.contains(&item.0),
                 None => false,
             },
@@ -1095,7 +1092,7 @@ impl Observations {
         changes: &[(u64, ObservationChange)],
         at: Time,
     ) -> Result<Result<Vec<bool>, Vec<NotMade>>, Fault> {
-        let mut standing: BTreeMap<u64, Option<(Standing, Option<String>)>> = BTreeMap::new();
+        let mut standing: BTreeMap<u64, Option<Standing>> = BTreeMap::new();
         let mut flags = Vec::new();
         let mut refused = Vec::new();
         let mut made: Vec<(u64, &ObservationChange)> = Vec::new();
@@ -1106,11 +1103,11 @@ impl Observations {
             };
             let judged = match state.as_ref() {
                 None => Err(Refusal::NoSuchObservation),
-                Some((standing, project)) => judge(db, standing, project.as_deref(), change)?,
+                Some(standing) => judge(db, standing, change)?,
             };
             match judged {
                 Ok(alters) => {
-                    if alters && let Some((standing, _)) = state.as_mut() {
+                    if alters && let Some(standing) = state.as_mut() {
                         standing.made(change);
                         made.push((*number, change));
                     }
@@ -1193,24 +1190,17 @@ impl Observations {
     }
 }
 
-/// What the observation of this number stands as, with the project it is of; none where there is no such observation. The
-/// project of one a run kept is its work's item's, and is none for an item kept before items had projects.
-fn standing_of(db: &Connection, number: u64) -> Result<Option<(Standing, Option<String>)>, Fault> {
+/// What the observation of this number stands as; none where there is no such observation.
+fn standing_of(db: &Connection, number: u64) -> Result<Option<Standing>, Fault> {
     if i64::try_from(number).is_err() {
         return Ok(None);
     }
-    let added: Option<(Option<String>, Option<String>)> = db
-        .query_row(
-            "SELECT o.title, COALESCE(o.project, i.project)
-             FROM observations o
-             LEFT JOIN works w ON w.number = o.work
-             LEFT JOIN items i ON i.number = w.item
-             WHERE o.number = ?1",
-            [number],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
+    let added: Option<Option<String>> = db
+        .query_row("SELECT title FROM observations WHERE number = ?1", [number], |row| {
+            row.get(0)
+        })
         .optional()?;
-    let Some((title, project)) = added else {
+    let Some(title) = added else {
         return Ok(None);
     };
     let mut standing = Standing {
@@ -1227,16 +1217,11 @@ fn standing_of(db: &Connection, number: u64) -> Result<Option<(Standing, Option<
     for change in query.query_map([number], |row| row.get::<_, String>(0))? {
         standing.made(&parse(&change?)?);
     }
-    Ok(Some((standing, project)))
+    Ok(Some(standing))
 }
 
 /// Whether the change makes the observation other than it stands, or why it is refused.
-fn judge(
-    db: &Connection,
-    standing: &Standing,
-    project: Option<&str>,
-    change: &ObservationChange,
-) -> Result<Result<bool, Refusal>, Fault> {
+fn judge(db: &Connection, standing: &Standing, change: &ObservationChange) -> Result<Result<bool, Refusal>, Fault> {
     if standing.deleted {
         return Ok(Err(Refusal::Deleted));
     }
@@ -1250,12 +1235,6 @@ fn judge(
             }
             if cancelled_items(db)?.contains(&item.0) {
                 return Ok(Err(Refusal::ItemCancelled(*item)));
-            }
-            let of: Option<String> = db.query_row("SELECT project FROM items WHERE number = ?1", [item.0], |row| {
-                row.get(0)
-            })?;
-            if of.as_deref() != project {
-                return Ok(Err(Refusal::ItemOfAnotherProject(*item)));
             }
         }
         _ => {}
@@ -1273,7 +1252,7 @@ fn has(db: &Connection, sql: &str, number: u64) -> Result<bool, Fault> {
 fn is_handled(db: &Connection, observation: u64) -> Result<bool, Fault> {
     Ok(match standing_of(db, observation)? {
         // An observation that was deleted stands no more: it is not waiting for anyone.
-        Some((standing, _)) if !standing.deleted => match standing.taken_in_by {
+        Some(standing) if !standing.deleted => match standing.taken_in_by {
             Some(item) => !cancelled_items(db)?.contains(&item.0),
             None => false,
         },

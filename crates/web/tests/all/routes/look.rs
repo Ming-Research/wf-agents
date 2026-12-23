@@ -785,32 +785,108 @@ fn the_view_of_the_host_says_what_the_host_could_not_say_and_never_takes_it_for_
     );
 }
 
-// The view of the host past its bound gives the lines that fit and says how many it left out, within the bound. Fails
-// where the view passes its bound, or drops lines without saying so.
+// Under any bound that holds a line, following the view's notes gives every pull request and every branch no item has
+// once, those on a pull request's branch never, whatever the titles' and names' bytes (oracle: the lists the host said).
+// Fails where a piece passes the bound, or one is lost, given twice or given out of order.
 #[test]
-fn the_view_of_the_host_past_its_bound_says_how_many_lines_it_left_out() {
+fn the_view_of_the_host_gives_each_once_under_any_bound() {
     let (_dir, mut driver) = opened();
     home(&mut driver, "trial");
-    let branches = (0..300)
+    let pulls = (1..=7)
+        .map(|n| {
+            open_pull(
+                n * 3,
+                &"试一试".repeat(usize::try_from(n).expect("small")),
+                &format!("分支-{n}"),
+                n % 2 == 0,
+                START,
+            )
+        })
+        .collect();
+    let mut branches: Vec<HostBranch> = (1..=7).map(|n| host_branch(&format!("分支-{n}"), 'a', None)).collect();
+    let free: Vec<String> = (0..11)
+        .map(|n| format!("想法-{}-{n:02}", "长".repeat(n % 4 * 5)))
+        .collect();
+    branches.extend(free.iter().map(|name| host_branch(name, 'b', None)));
+    branches.reverse();
+    let host = HostRead {
+        project: "trial".to_string(),
+        pulls: Ok(Some(pulls)),
+        branches: Ok(Some(branches)),
+    };
+    let mut names = free.clone();
+    names.sort();
+    let expected: Vec<String> = ((1..=7).map(|n| format!("PR{}", n * 3))).chain(names).collect();
+    for bound in (700..2000).step_by(47) {
+        let looking = looking(|bounds| bounds.pulls = bound);
+        let mut input = r#"[{"pulls": 0}]"#.to_string();
+        let mut given = Vec::new();
+        for asked in 1.. {
+            assert!(asked < 40, "bound {bound}: the pieces end");
+            let result = look_hosted(&driver, &looking, START, &host, &input);
+            let view = first_view(&result);
+            assert!(view.len() <= bound, "bound {bound}: {} bytes: {view}", view.len());
+            given.extend(
+                (view.lines())
+                    .filter(|line| line.starts_with("- PR") || line.starts_with("- 想法"))
+                    .map(|line| line[2..].split([' ', ',']).next().expect("a name").to_string()),
+            );
+            match (view.lines().last()).and_then(asked_in) {
+                Some(next) => input = next,
+                None => break,
+            }
+        }
+        assert_eq!(given, expected, "bound {bound}");
+    }
+}
+
+// The view of the host past its bound gives the lines that fit and the view that gives the rest: asked in turn, the
+// pieces give every pull request, the smallest number first, and every branch no item has, by name, once. A branch
+// listed out of order by the host is given in its place. Fails where a piece passes the bound, no view is asked for,
+// or a pull request or branch is lost or given twice.
+#[test]
+fn the_view_of_the_host_past_its_bound_goes_on_and_gives_each_pull_request_and_branch_once() {
+    let (_dir, mut driver) = opened();
+    home(&mut driver, "trial");
+    let pulls = (1..=40)
+        .map(|n| open_pull(n, "Try it", &format!("try-{n}"), false, START))
+        .collect();
+    let branches = (0..100)
+        .rev()
         .map(|n| host_branch(&format!("idea-{n:03}"), 'b', None))
         .collect();
     let host = HostRead {
         project: "trial".to_string(),
-        pulls: Ok(Some(Vec::new())),
+        pulls: Ok(Some(pulls)),
         branches: Ok(Some(branches)),
     };
-    let looking = looking(|bounds| bounds.pulls = 3000);
-    let result = look_hosted(&driver, &looking, START, &host, r#"[{"pulls": 0}]"#);
-    let view = first_view(&result);
-    assert!(view.len() <= 3000, "{} bytes", view.len());
-    let given = view.lines().filter(|line| line.starts_with("- idea-")).count();
-    assert!(given > 0, "{view}");
+    let looking = looking(|bounds| bounds.pulls = 1500);
+    let mut input = r#"[{"pulls": 0}]"#.to_string();
+    let mut given = Vec::new();
+    for asked in 1.. {
+        assert!(asked < 40, "the pieces end");
+        let result = look_hosted(&driver, &looking, START, &host, &input);
+        let view = first_view(&result);
+        assert!(view.len() <= 1500, "{} bytes: {view}", view.len());
+        given.extend(
+            (view.lines())
+                .filter(|line| line.starts_with("- PR") || line.starts_with("- idea-"))
+                .map(|line| line[2..].split([' ', ',']).next().expect("a name").to_string()),
+        );
+        match (view.lines().last()).and_then(asked_in) {
+            Some(next) => input = next,
+            None => break,
+        }
+    }
+    let expected: Vec<String> = ((1..=40).map(|n| format!("PR{n}")))
+        .chain((0..100).map(|n| format!("idea-{n:03}")))
+        .collect();
+    assert_eq!(given, expected);
+    let input = r#"[{"pulls": 0, "after": 1, "after_branch": "a"}]"#;
+    let result = look_hosted(&driver, &looking, START, &host, input);
     assert!(
-        view.ends_with(&format!(
-            "({} more lines not given, past the 3000 bytes this view gives.)",
-            300 - given
-        )),
-        "{view}"
+        result.ends_with("Not given: `pulls` takes no `after` with `after_branch`."),
+        "{result}"
     );
 }
 

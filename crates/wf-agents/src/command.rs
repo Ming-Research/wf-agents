@@ -319,7 +319,7 @@ pub(super) enum Command {
         #[command(flatten)]
         at: At,
     },
-    /// Adds an observation: what an architect came across, of the project whose items may take it in, and reported
+    /// Adds an observation: what an architect came across, of the project whose architect is to sort it, and reported
     /// by the project it came from, which may be the same; both among those the settings name. A fault of the flow or
     /// the engine found in another project is added as of wf-agents. It is given a title and tags as it is added, or
     /// later with `wf-agents change-observations`, and has the next number.

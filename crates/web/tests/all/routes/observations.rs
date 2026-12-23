@@ -357,7 +357,7 @@ async fn adding_an_observation_checks_both_projects_and_the_title_length() {
 #[tokio::test(start_paused = true)]
 async fn changes_are_refused_whole_with_every_reason() {
     let running = planned().await;
-    // An item of the other project, which does not take in an observation of the first.
+    // An item of the other project, which takes in an observation of the first as any item does.
     let other = json!({
         "title": "Another project's item",
         "dependsOn": [],
@@ -384,12 +384,12 @@ async fn changes_are_refused_whole_with_every_reason() {
         "Change 2 (O99): there is no such observation",
         "change 3 (O2): \"two words\" is no tag",
         "change 4 (O1): there is no item #7",
-        "change 5 (O1): #4 is of another project than the observation",
         "none of the changes was made",
     ] {
         assert!(error.contains(said), "{error:?} lacks {said:?}");
     }
     assert!(!error.contains("change 1"), "{error:?} refuses the good change");
+    assert!(!error.contains("change 5"), "{error:?} refuses another project's item");
     // The first, which was good, was not made.
     let listed = get_json(&running.router, "/api/v1/observations").await;
     assert_eq!(listed["observations"][1]["title"], Value::Null);

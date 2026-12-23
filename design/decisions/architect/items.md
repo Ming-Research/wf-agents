@@ -29,10 +29,12 @@ Work is joined into as few items as it can be, and size bounds a work neither wa
 - replaced: A work of at most one engineer's day, small being no reason to join and the architect splitting what was too large, was on main; the owner changed it, because every work costs the whole flow whatever its size, and its engineer asks how to split one too large.
 
 ### decision observations-are-an-inbox-emptied-at-every-wake
-At each wake the architect sorts the observations no item has taken in: a repeat goes where its first went, a work's own state is deleted, and the rest joins its topic's work item.
+Each wake the architect sorts observations: repeats follow their first, work states go, ones told to another architect go into the item they name, the rest into their topic's work item.
 - replaced: Dealing with the five oldest observations at each wake, and keeping only what other work would not meet, was on main; the owner changed it, because 65% of wf-agents' observations and 79% of Whitefoot's had never been handled (data: `research/observation-triage/summary.md`).
 - rejected: an agent proposed making items only of the policy's first class, faults seen and what the owner asks; the owner rejected it, because the policy orders the items and does not decide which exist.
 - rejected: an agent proposed ignoring untidy code, guesses at speed and faults only inferred; the owner rejected it, because untidiness is a debt that causes faults as it piles up, and a guess at speed may be a real fault.
+- replaced: Only an item of its own project taking an observation in, one for another project being deleted, was on main; the architect changed it for the owner, because the observation then shows what took it up and its outcome, and returns to the open list if that item is cancelled.
+- rejected: an agent proposed naming the taking item when the observation is deleted; the architect rejected it for the owner, because it is a new kind of record, and the observation would not return if that item were cancelled, so the problem might be lost.
 
 ### decision a-step-outside-the-engine-is-an-item
 A step no work of the engine can do is an item on the flow `outside`, which the overseer does and hands to the owner only where it cannot; it is never left in another item's talk.

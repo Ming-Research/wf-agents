@@ -58,8 +58,8 @@ words = '''
     `"tell": "overseer"`, your words to the overseer.
   - `{"observe": "title", "text": "...", "tags": [...]}`: adds an observation of your project; `"engine": true` for a
     fault of the flow or the engine.
-  - `{"observations": ["O12"], "take_into": "#n"}` or `{"observations": ["O12"], "delete": true}`: of observations no
-    item has taken in.
+  - `{"observations": ["O12"], "take_into": "#n"}` (any project's item) or
+    `{"observations": ["O12"], "delete": true}`: of observations no item has taken in.
   - `{"close_pull": 12, "comment": "..."}`: closes the pull request, saying `comment` on it, or else the batch's `why`.
   The result gives the number each `as` got, and what the host did of each `close_pull`; or every refusal, nothing
   being done. One batch a return.'''

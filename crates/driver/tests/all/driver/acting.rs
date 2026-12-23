@@ -2437,6 +2437,57 @@ fn observations_are_taken_in_or_deleted_and_only_the_projects_own_that_no_item_t
     assert!(of(b).is_none(), "the observation deleted is listed");
 }
 
+// The architect takes an observation of its project into an item of another project, which changes nothing of that
+// item, but not into another project's root; once that item is cancelled, the observation is its project's to take in
+// again. Fails where the batch is refused for the item's project, the root takes one in, an item there is none of goes
+// unsaid beside another refusal, or a cancelled item keeps it.
+#[test]
+fn an_observation_is_taken_into_an_item_of_another_project_but_not_into_its_root() {
+    let mut h = harness();
+    let (_, keeper) = root(&mut h);
+    let (their_root, _) = h.add(NewItem {
+        project: "two".to_string(),
+        root: true,
+        ..new_item("Keep the other project", &[], "keeper")
+    });
+    let (other, _) = h.add(NewItem {
+        project: "two".to_string(),
+        under: vec![their_root],
+        ..new_item("Say goodbye", &[], "plain")
+    });
+    let a = an_observation(&mut h, PROJECT, "a");
+    let call = asks(&mut h, keeper);
+    let take = |item| {
+        vec![BatchAct::TakeIn {
+            observation: a,
+            item: Named::Item(item),
+        }]
+    };
+    // An item there is none of is refused with the batch's other refusals, not only once they are mended.
+    let none = ItemNumber(999);
+    let acts = [take(their_root), take(none)].concat();
+    let batched = h.act_batch(keeper, call, "Their root has it.", acts);
+    assert_eq!(
+        refusals(&batched),
+        [
+            out(0, OutOfReach::OnRoot(their_root)),
+            (Some(1), BatchRefused::Failed(Failed::NoSuchItem(none))),
+        ]
+    );
+    let call = asks(&mut h, keeper);
+    let batched = h.act_batch(keeper, call, "Their goodbye takes it up.", take(other));
+    assert!(batched.made(), "{batched:?}");
+    assert_eq!(untaken(&h), Vec::<u64>::new());
+    let all = Observations::open(&h.db.path).expect("the observations open").all();
+    let all = all.expect("the observations are read");
+    assert_eq!(
+        all.iter().find(|o| o.number == a).and_then(|o| o.taken_in_by),
+        Some(other)
+    );
+    h.changes(vec![(other, Asked::Cancel)]).expect("the item is cancelled");
+    assert_eq!(untaken(&h), [a]);
+}
+
 // An observation taken into an item that a later act of the same batch cancels is refused at the take-in, as one taken
 // into an item an earlier act cancels is: the store judges the take-in by what the whole batch leaves. Nothing is kept,
 // the call is answered with the refusal, and the driver goes on. Fails where a take-in is judged only against the acts

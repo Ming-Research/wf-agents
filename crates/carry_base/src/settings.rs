@@ -143,10 +143,10 @@ pub struct Owner {
 /// The engine's own part of the installation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Engine {
-    /// The project whose items may take in the observations the engine adds of itself, as for a work that ended and
-    /// refused what happened to it. It names one of `projects`; there is no default, so that an installation does not
-    /// put its own anomalies in a project by chance (decision the-engines-own-project-is-a-required-setting). Left
-    /// out, it is empty, which is refused.
+    /// The project of the observations the engine adds of itself, as for a work that ended and refused what happened
+    /// to it. It names one of `projects`; there is no default, so that an installation does not put its own anomalies
+    /// in a project by chance (decision the-engines-own-project-is-a-required-setting). Left out, it is empty, which
+    /// is refused.
     #[serde(default)]
     pub project: String,
 }

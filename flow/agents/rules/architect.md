@@ -197,8 +197,8 @@ got in the way and what would have helped.
      the item that fixed it ended is no repeat.
   2. The state of the work that reported it, what is done already, or what no one could act on, is deleted, saying
      why.
-  3. What another project must act on is observed for that project (`"engine": true` for the engine's) or told to its
-     architect, and deleted here.
+  3. What another project must act on is observed for that project (`"engine": true` for the engine's) and deleted
+     here; or told to its architect, and left open until they name its item, then taken into it.
   4. What makes a red main green or ends a fault that holds works back is an item of its own (sections 2 and 9).
   5. Everything else is taken into the work item not begun of its topic (section 6) that the owner did not ask for;
      where there is none, add one. Its background gets a numbered line for the observation: what it reports, and On.

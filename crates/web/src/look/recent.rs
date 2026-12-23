@@ -1,6 +1,7 @@
 //! The view of what happened to the asking work's project's items in the last days, newest first, one line each: when,
 //! which item, what (added under which items, changed, paused, let on, a text written with a reason, merged, ended at
 //! the cell that ends its work, ended as merged outside the engine, cancelled, reopened), who, and the start of why.
+//! What was made together, at one moment by one maker for one reason, says who and why once.
 //! It reads what the item's course reads ([`super::item`]): the item's changes and its work's records.
 //!
 //! Past the view's room the lines are cut where one moment ends, and the note asks for the rest from the moment the
@@ -18,11 +19,58 @@ use crate::works::{ItemChanged, actor_of, add_pause, added_by};
 /// One day, in milliseconds.
 const DAY_MS: u64 = 86_400_000;
 
-/// A line of the view: when it happened, of which item, and the line as it is written.
+/// Something that happened: when, to which item, the item as it is named, what, by whom, and the reason as a line says
+/// it. Those of one moment with one maker and one reason were made together.
 struct Line {
     time: u64,
     item: u64,
-    text: String,
+    named: String,
+    what: String,
+    by: String,
+    why: String,
+}
+
+impl Line {
+    fn together(&self, other: &Line) -> bool {
+        (self.time, &self.by, &self.why) == (other.time, &other.by, &other.why)
+    }
+}
+
+/// The lines as the view writes them, each ending in a line's end: one made alone says all of it, and those made
+/// together say who and why once, over each thing done.
+fn written(said: &Said<'_>, lines: &[Line]) -> String {
+    let mut written = String::new();
+    for batch in lines.chunk_by(Line::together) {
+        match batch {
+            [one] => {
+                written.push_str(&said.text(
+                    "recent_line",
+                    &[
+                        ("at", &said.moment(one.time)),
+                        ("named", &one.named),
+                        ("what", &one.what),
+                        ("by", &one.by),
+                        ("why", &one.why),
+                    ],
+                ));
+                written.push('\n');
+            }
+            [first, ..] => {
+                written.push_str(&said.text(
+                    "recent_batch",
+                    &[("at", &said.moment(first.time)), ("by", &first.by), ("why", &first.why)],
+                ));
+                written.push('\n');
+                for line in batch {
+                    written.push_str(&said.text("recent_member", &[("named", &line.named), ("what", &line.what)]));
+                    written.push('\n');
+                }
+            }
+            // default: `chunk_by` gives no empty batch.
+            [] => {}
+        }
+    }
+    written
 }
 
 /// What the view of what happened gives, in at most `room` bytes: the last `days` days, the bound's where it is 0, up
@@ -41,9 +89,14 @@ pub(super) fn view(driver: &Driver, said: &Said<'_>, (days, to): (u64, Option<u6
         .into_iter()
         .filter(|line| (from..=to).contains(&line.time))
         .collect();
-    // Newest first; of one moment, the later item first, and of one item, the later line first.
+    // Newest first; of one moment, those made together stand together, the later item first, and of one item, the
+    // later line first.
     lines.reverse();
-    lines.sort_by_key(|line| std::cmp::Reverse((line.time, line.item)));
+    lines.sort_by(|a, b| {
+        (b.time.cmp(&a.time))
+            .then_with(|| (&a.by, &a.why).cmp(&(&b.by, &b.why)))
+            .then_with(|| b.item.cmp(&a.item))
+    });
     if lines.is_empty() {
         return said.text(
             "recent_none",
@@ -68,29 +121,23 @@ fn cut(said: &Said<'_>, head: &str, lines: &[Line], days: u64, room: usize) -> S
         said.text("recent_cut", &[("count", &count), ("ask", &ask(lines[at].time))])
     };
     let room = room.saturating_sub(head.len() + 1);
-    let mut size = 0;
+    let given = |count: usize| written(said, &lines[..count]);
+    // Judged first: a line of what was made together is shorter than the note a cut adds, so all of them can fit where
+    // one fewer with its note would not.
+    let whole = given(lines.len());
+    if whole.len() <= room {
+        return format!("{head}\n{whole}");
+    }
     let mut fits = 0;
     while fits < lines.len() {
         let after = match fits + 1 < lines.len() {
             true => note(fits + 1).len() + 1,
             false => 0,
         };
-        if size + lines[fits].text.len() + 1 + after > room {
+        if given(fits + 1).len() + after > room {
             break;
         }
-        size += lines[fits].text.len() + 1;
         fits += 1;
-    }
-    let given = |count: usize| {
-        let mut given = String::new();
-        for line in &lines[..count] {
-            given.push_str(&line.text);
-            given.push('\n');
-        }
-        given
-    };
-    if fits == lines.len() {
-        return format!("{head}\n{}", given(fits));
     }
     let moment = lines[fits].time;
     let mut ends = fits;
@@ -187,20 +234,13 @@ impl Found<'_, '_> {
         let said = self.said;
         let item = self.kept.item;
         let named = said.named(item.number.0, &item.title, item.project.as_deref());
-        let text = said.text(
-            "recent_line",
-            &[
-                ("at", &said.moment(time)),
-                ("named", &named),
-                ("what", &what),
-                ("by", &by),
-                ("why", &said.reason(why)),
-            ],
-        );
         self.lines.push(Line {
             time,
             item: item.number.0,
-            text,
+            named,
+            what,
+            by,
+            why: said.reason(why),
         });
     }
 
