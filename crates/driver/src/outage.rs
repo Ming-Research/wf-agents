@@ -70,7 +70,9 @@ use crate::accounts::Accounts;
 use crate::history::ListRead;
 
 mod limits;
+mod waits;
 pub(crate) use limits::Limits;
+pub(crate) use waits::Waits;
 
 #[cfg(test)]
 thread_local! {
@@ -1143,7 +1145,22 @@ pub fn outage<'a>(
     well: &decide::Map<Option<String>, Time>,
     added: &dyn Fn(&str) -> Option<Time>,
 ) -> Option<Outage> {
-    outage_in(service, works, answered, in_use, (well, added), false)
+    outage_in(service, works, answered, in_use, (well, added), None, false)
+}
+
+/// [`outage`] of the works [`Waits::may_stand`] keeps and those of the rounds answered, the latest to come back of
+/// every work read from what `waits` keeps.
+pub(crate) fn outage_kept<'a>(
+    service: Service,
+    works: impl Iterator<Item = &'a Rounds> + Clone,
+    waits: &'a Waits,
+    answered: &BTreeSet<(WorkNumber, RunId, usize)>,
+    in_use: Option<&str>,
+    well: &decide::Map<Option<String>, Time>,
+    added: &dyn Fn(&str) -> Option<Time>,
+) -> Option<Outage> {
+    let latest = waits.latest(service);
+    outage_in(service, works, answered, in_use, (well, added), Some(latest), false)
 }
 
 /// The wait the rounds of the items pinned to an account share, which is the account's: its usage limit, and every
@@ -1158,7 +1175,36 @@ pub fn outage_under<'a>(
     well: &decide::Map<Option<String>, Time>,
     added: &dyn Fn(&str) -> Option<Time>,
 ) -> Option<Outage> {
-    outage_in(Service::Agents, works, answered, Some(account), (well, added), true)
+    outage_in(
+        Service::Agents,
+        works,
+        answered,
+        Some(account),
+        (well, added),
+        None,
+        true,
+    )
+}
+
+/// [`outage_under`] of the works [`outage_kept`] reads.
+pub(crate) fn outage_under_kept<'a>(
+    works: impl Iterator<Item = &'a Rounds> + Clone,
+    waits: &'a Waits,
+    answered: &BTreeSet<(WorkNumber, RunId, usize)>,
+    account: &str,
+    well: &decide::Map<Option<String>, Time>,
+    added: &dyn Fn(&str) -> Option<Time>,
+) -> Option<Outage> {
+    let latest = waits.latest(Service::Agents);
+    outage_in(
+        Service::Agents,
+        works,
+        answered,
+        Some(account),
+        (well, added),
+        Some(latest),
+        true,
+    )
 }
 
 /// What is known of the accounts beside their rounds: when a check last found each well, and when each name was added.
@@ -1171,6 +1217,7 @@ fn outage_in<'a>(
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     in_use: Option<&str>,
     (well, added): OfAccounts,
+    latest: Option<Vec<(Option<&'a str>, Time)>>,
     own: bool,
 ) -> Option<Outage> {
     #[cfg(test)]
@@ -1187,7 +1234,9 @@ fn outage_in<'a>(
         m.failure == Failure::UsageLimit
             && (m.round.account.as_deref().and_then(added)).is_some_and(|at| m.round.tried < at)
     };
-    let standing: Vec<Met> = (standing(service, works.clone(), answered, &cleared).into_iter())
+    // default: a caller that gives every work's rounds gives nothing of what came back beside them.
+    let latest = latest.unwrap_or_default();
+    let standing: Vec<Met> = (standing(service, works.clone(), latest, answered, &cleared).into_iter())
         .filter(|m| !removed(m))
         .filter(|m| m.failure != Failure::UsageLimit || m.round.account.as_deref() == in_use || (!own && !m.later))
         // The usage limit of an account an item is pinned to, which is not the one in use, holds the rounds of the items
@@ -1628,13 +1677,14 @@ impl<'a> Failed<'a> {
 fn standing<'r>(
     service: Service,
     works: impl Iterator<Item = &'r Rounds> + Clone,
+    latest: Vec<(Option<&'r str>, Time)>,
     answered: &BTreeSet<(WorkNumber, RunId, usize)>,
     cleared: &dyn Fn(&Met<'r>) -> bool,
 ) -> Vec<Met<'r>> {
     let served = works.map(move |rounds| rounds.served(service));
-    // When the latest round that came back, or that the service answered while under way, began under each account, of
-    // any work.
-    let mut latest: Vec<(Option<&str>, Time)> = Vec::new();
+    // `latest` is when the latest round that came back, or that the service answered while under way, began under each
+    // account, of any work: what the caller gives of it, and what these works say.
+    let mut latest: Vec<(Option<&str>, Time)> = latest.into_iter().collect();
     for (account, began, _) in (served.clone()).flat_map(|served| served.back(answered)) {
         match (latest.iter_mut()).find(|(of, _)| *of == account) {
             Some((_, time)) => *time = (*time).max(began),

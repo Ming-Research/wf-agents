@@ -1019,6 +1019,15 @@ pub trait Storage {
     /// Every observation the engine added, as [`Observations::all`] gives them: those not deleted, the newest first.
     /// Nothing but those is read.
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault>;
+    /// Those of [`Store::engine_observations`] that are not handled, which a store may read without the handled ones.
+    fn open_engine_observations(&self) -> Result<Vec<Observation>, Fault> {
+        let observations = self.engine_observations()?.into_iter();
+        Ok(observations.filter(|observation| !observation.handled).collect())
+    }
+
+    /// How far the observations and their changes have come, the writes of other connections with them: rows are only
+    /// added, so what is read of the observations is the same while these two places are.
+    fn observations_place(&self) -> Result<(u64, u64), Fault>;
 
     /// The observations a selection gives, as [`Observations::list`] gives them, read on the store's own connection: what
     /// the engine's loop reads of them for a view an agent asks for, which sees what a scope of the store that is open
@@ -2267,6 +2276,18 @@ impl Storage for Store {
 
     fn engine_observations(&self) -> Result<Vec<Observation>, Fault> {
         Observations::read_kept(&self.db, true, &crate::Selection::everything()).map(|listing| listing.shown)
+    }
+
+    fn open_engine_observations(&self) -> Result<Vec<Observation>, Fault> {
+        // A selection left as it is made gives the open ones.
+        Observations::read_kept(&self.db, true, &Selection::default()).map(|listing| listing.shown)
+    }
+
+    fn observations_place(&self) -> Result<(u64, u64), Fault> {
+        const PLACE: &str = "SELECT (SELECT coalesce(max(rowid), 0) FROM observations), \
+                             (SELECT coalesce(max(rowid), 0) FROM observation_changes)";
+        let mut statement = self.db.prepare_cached(PLACE)?;
+        Ok(statement.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?)
     }
 
     fn observations(&self, selection: &Selection) -> Result<Listing, Fault> {

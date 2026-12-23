@@ -663,6 +663,11 @@ pub(crate) struct Beside {
     ended_waits: BTreeMap<WorkNumber, BTreeMap<WaitKey, String>>,
     /// The latest unconsumed entry for each wait, by the receiving work.
     wait_queues: BTreeMap<WorkNumber, WaitQueue>,
+    /// The place of the latest change of a work that was worked out ([`crate::works::Works::changed_since`]).
+    seen: u64,
+    /// The architects' own works as they were then: one that is no longer among them is worked out again, though
+    /// nothing of it changed.
+    architects: BTreeSet<WorkNumber>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -963,7 +968,7 @@ impl Driver {
     pub(crate) fn notice_with(&mut self, now: Time, handoff: Handoff<'_>, todos: &mut Vec<Todo>) -> Result<(), Fault> {
         let mut told = self.told_now(now, &handoff)?;
         let mut batch = BTreeMap::new();
-        for (&work, held) in &self.works {
+        for (&work, held) in self.works.unsettled_numbered() {
             if held.standing != Standing::Going || held.item.project.is_none() {
                 continue;
             }
@@ -1480,7 +1485,7 @@ impl Driver {
         if keeping.is_empty() {
             return watching;
         }
-        for held in self.works.values() {
+        for held in self.works.unsettled() {
             let Some(project) = &held.item.project else {
                 continue;
             };
@@ -1526,7 +1531,15 @@ impl Driver {
         }
         let mut back = Vec::new();
         let mut to_judge = BTreeSet::new();
-        for (number, held) in &self.works {
+        // Only a work that changed since, or stopped being an architect's own, is worked out: every work is, the first
+        // time.
+        let (changed, seen) = self.works.changed_since(self.beside_watched.seen);
+        let mut to_work_out: BTreeSet<WorkNumber> = changed.collect();
+        to_work_out.extend(self.beside_watched.architects.difference(&architects));
+        for number in &to_work_out {
+            let Some(held) = self.works.get(number) else {
+                continue;
+            };
             if architects.contains(number) {
                 continue;
             }
@@ -1608,6 +1621,8 @@ impl Driver {
         self.of_works = of_works;
         self.beside_watched.told_ended = told_ended;
         self.beside_watched.ended_waits = ended_waits;
+        self.beside_watched.seen = seen;
+        self.beside_watched.architects = architects;
         for told in &back {
             self.told_before(told);
         }
@@ -1650,7 +1665,7 @@ impl Driver {
                 .filter(|held| !matches!(adder(held), Some(Actor::Architect { project: by, .. }) if by == project))
                 .map(|held| held.item.number)
                 .collect();
-            set.on_hold = (self.works.values()).any(|held| {
+            set.on_hold = (self.works.unsettled()).any(|held| {
                 held.item.project.as_deref() == Some(project.as_str())
                     && held.item.hold.is_some()
                     && !matches!(held.standing, Standing::Ended(_))
@@ -1823,33 +1838,59 @@ impl Driver {
     }
 
     /// Each round of these works that ended past a line drawn from the rounds before it ([`judged`]), by the work.
-    /// None without a policy, which says how many rounds a line is drawn from, as no round is judged without one.
+    /// None without a policy, which says how many rounds a line is drawn from, as no round is judged without one. What
+    /// was judged is kept ([`judged::kept`]), and the works that changed since are taken into the history of their flow
+    /// first, so that a round that ended is judged once.
     fn past_lines(&self, works: &BTreeSet<WorkNumber>, now: Time) -> BTreeMap<WorkNumber, Vec<Past>> {
         let mut past: BTreeMap<WorkNumber, Vec<Past>> = BTreeMap::new();
         let Some(policy) = &self.policy else {
             return past;
         };
-        // The works of the flows of those judged alone: the part of a work on another flow, as an architect's own, is no
-        // history of theirs, and is not worked out.
-        let flows: BTreeSet<&str> = (works.iter())
+        let mut kept = self.judgments.borrow_mut();
+        if kept.of != (policy.samples, self.applied) {
+            // The count of values read goes on over the judging anew, so that what it costs is seen.
+            let read = kept.read;
+            *kept = judged::kept::Judgments::default();
+            kept.read = read;
+            kept.of = (policy.samples, self.applied);
+        }
+        let model = crate::model_of(Some(policy));
+        let (changed, seen) = self.works.changed_since(kept.seen);
+        for number in changed {
+            if let Some(held) = (self.works.get(&number)).filter(|held| kept.taken.contains(&held.head.flow)) {
+                kept.put(number, &held.head.flow, held.part(model));
+            }
+        }
+        kept.seen = seen;
+        let new: BTreeSet<&str> = (works.iter())
             .filter_map(|work| self.works.get(work))
             .map(|held| held.head.flow.as_str())
+            .filter(|flow| !kept.taken.contains(*flow))
             .collect();
-        let of: Vec<judged::Of<'_>> = (self.shown())
-            .filter(|held| flows.contains(held.head.flow.as_str()))
-            .map(|held| judged::Of {
-                number: held.head.number,
-                flow: &held.head.flow,
-                part: held.part(crate::model_of(Some(policy))),
-            })
-            .collect();
-        let judged = judged::judged(&of, |number| works.contains(&number), policy.samples, now);
-        for ((work, run, number), round) in judged.rounds {
-            let cost = round.cost.is_some_and(|cost| cost.past());
-            let time = round.time.is_some_and(|time| time.past());
-            // A round under way is told once it ended, as its judgment then stands.
-            if round.rest.is_none() && (cost || time) {
-                past.entry(work).or_default().push((run, number, cost, time));
+        if !new.is_empty() {
+            // A flow asked of for the first time: every work of it is taken in, and the works asked of are judged all
+            // at once. A work of a flow no one is asked of has nothing of it worked out.
+            let of: Vec<judged::Of<'_>> = (self.shown())
+                .filter(|held| new.contains(held.head.flow.as_str()))
+                .map(|held| judged::Of {
+                    number: held.head.number,
+                    flow: &held.head.flow,
+                    part: held.part(model),
+                })
+                .collect();
+            for work in &of {
+                kept.put(work.number, work.flow, work.part);
+            }
+            kept.seed(&of, works, now);
+            kept.taken.extend(new.iter().map(|flow| flow.to_string()));
+        }
+        for &number in works {
+            if let Some(held) = self.works.get(&number).filter(|_| self.fault().is_none()) {
+                kept.judge(number, &held.head.flow, held.part(model), now);
+                let rounds: Vec<Past> = kept.past(number).collect();
+                if !rounds.is_empty() {
+                    past.insert(number, rounds);
+                }
             }
         }
         past

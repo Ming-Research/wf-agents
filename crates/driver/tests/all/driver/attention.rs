@@ -1183,6 +1183,11 @@ fn a_work_that_ended_and_could_not_let_go_of_what_it_held_rests_for_a_person() {
             since: Time(h.clock),
         }]
     );
+    // It is read on every look, though nothing more happens to it: a person is asked about it.
+    let driver = h.driver.as_ref().unwrap();
+    let (_, seen) = driver.works_to_look_at(0);
+    let (read, _) = driver.works_to_look_at(seen);
+    assert!(read.contains(&w), "{read:?}");
 }
 
 #[test]

@@ -141,13 +141,147 @@ impl Driver {
     /// most pressing first, then the longest standing, then by the work's number. None where the driver stopped, by
     /// the fault that stopped it. What was worked out of a work is kept for the next read ([`Stood`]).
     pub fn attention(&self) -> Result<Vec<Line>, Fault> {
-        self.attention_by(&mut self.stood.borrow_mut())
+        self.attention_since(Some(Time(0)))
+    }
+
+    /// The lines of [`Driver::attention`], with those of the settled works that ended only from the time `from` on, and
+    /// none of them where there is none: what an answer to a mark gives, at a cost that does not grow with the works
+    /// that ended before it.
+    pub fn attention_since(&self, from: Option<Time>) -> Result<Vec<Line>, Fault> {
+        self.bring_settled();
+        self.attention_by(&mut self.stood.borrow_mut(), Some(from))
     }
 
     /// The same lines ([`Driver::attention`]), with nothing that was kept used and nothing kept: what the lines read
     /// from what was kept must equal.
     pub fn attention_afresh(&self) -> Result<Vec<Line>, Fault> {
-        self.attention_by(&mut BTreeMap::new())
+        self.attention_by(&mut BTreeMap::new(), None)
+    }
+
+    /// The works the lines for what waits are read of: those not settled, and the settled ones that stand otherwise than
+    /// ended, as one with a question put to a person.
+    pub fn listening_works(&self) -> BTreeSet<WorkNumber> {
+        self.bring_settled();
+        let settled = self.settled_lines.borrow();
+        (self.works.unsettled_numbered().map(|(number, _)| *number))
+            .chain(settled.other.keys().copied())
+            .collect()
+    }
+
+    /// When the settled work ended; none for a work that is not settled or stands otherwise than ended.
+    pub fn settled_ended_at(&self, number: WorkNumber) -> Option<Time> {
+        self.bring_settled();
+        self.settled_lines.borrow().ended_at.get(&number).copied()
+    }
+
+    /// The settled works that ended from this time on, each with when it ended.
+    pub fn settled_ended_since(&self, from: Time) -> Vec<(WorkNumber, Time)> {
+        self.bring_settled();
+        let settled = self.settled_lines.borrow();
+        (settled.ended.range((from, WorkNumber(0))..))
+            .map(|(&(at, work), _)| (work, at))
+            .collect()
+    }
+
+    /// The items that stand at a root with no parent ([`crate::parentless`]), each with the works of the items of its
+    /// project that depend on it and have ended.
+    pub fn parentless_items(&self) -> Vec<(ItemNumber, Vec<WorkNumber>)> {
+        self.bring_settled();
+        let settled = self.settled_lines.borrow();
+        (settled.parentless.iter())
+            .map(|item| {
+                let ended = (self.dependents_in_project(*item))
+                    .filter(|(_, held)| has_ended(held))
+                    .map(|(number, _)| number)
+                    .collect();
+                (*item, ended)
+            })
+            .collect()
+    }
+
+    /// The works of the items of the item's project that depend on it.
+    fn dependents_in_project(&self, item: ItemNumber) -> impl Iterator<Item = (WorkNumber, &Held)> {
+        let project = (self.of_item.get(&item))
+            .and_then(|work| self.works.get(work))
+            .map(|held| held.item.project.as_deref());
+        (self.works.items.dependents(item).iter())
+            .filter_map(|on| self.of_item.get(on))
+            .filter_map(|number| self.works.read(*number).map(|held| (*number, held)))
+            .filter(move |(_, held)| Some(held.item.project.as_deref()) == project)
+    }
+
+    /// Whether the item stands at a root with no parent, as [`crate::parentless`] has it.
+    fn stands_alone(&self, item: ItemNumber) -> bool {
+        let Some(held) = (self.of_item.get(&item)).and_then(|work| self.works.read(*work)) else {
+            return false;
+        };
+        let over = has_ended(held);
+        !held.on.stands_at_root()
+            && !(self.dependents_in_project(item)).any(|(_, dependent)| over || !has_ended(dependent))
+    }
+
+    /// Takes what the works changed since gained into what is kept of the settled works and of the items at a root.
+    fn bring_settled(&self) {
+        let mut kept = self.settled_lines.borrow_mut();
+        let kept = &mut *kept;
+        let (changed, seen) = self.works.changed_since(kept.seen);
+        let changed: Vec<WorkNumber> = changed.collect();
+        kept.seen = seen;
+        let mut recheck = BTreeSet::new();
+        for number in changed {
+            if let Some(at) = kept.ended_at.remove(&number) {
+                kept.ended.remove(&(at, number));
+            }
+            kept.other.remove(&number);
+            let was = kept.depends.remove(&number);
+            let now = self.works.get(&number).map(|held| Taken {
+                item: held.item.number,
+                depends_on: held.item.depends_on.clone(),
+                ended: has_ended(held),
+            });
+            // What an item stands over is read again only where it came to stand over it or ceased to, or where the
+            // item ended or was reopened, so that a change of one that holds many reads none of them.
+            recheck.extend(was.iter().chain(&now).map(|taken| taken.item));
+            match (&was, &now) {
+                (Some(was), Some(now)) if was.ended == now.ended => {
+                    let was: BTreeSet<&ItemNumber> = was.depends_on.iter().collect();
+                    let now: BTreeSet<&ItemNumber> = now.depends_on.iter().collect();
+                    recheck.extend(was.symmetric_difference(&now).map(|item| **item));
+                }
+                _ => recheck.extend(
+                    was.iter()
+                        .chain(&now)
+                        .flat_map(|taken| taken.depends_on.iter().copied()),
+                ),
+            }
+            let (Some(held), Some(now)) = (self.works.get(&number), now) else {
+                continue;
+            };
+            kept.depends.insert(number, now);
+            if self.works.is_unsettled(&number) || self.fault().is_some() {
+                continue;
+            }
+            let mut stood = BTreeMap::new();
+            let mut reader = self.reader_of(&mut stood, std::iter::once(held));
+            let Some((rank, line)) = reader.line(number) else {
+                continue;
+            };
+            match line.heed {
+                Heed::Ended { end, .. } => {
+                    kept.ended.insert((line.since, number), end);
+                    kept.ended_at.insert(number, line.since);
+                }
+                _ => {
+                    kept.other.insert(number, (rank, line));
+                }
+            }
+        }
+        for item in recheck {
+            match self.stands_alone(item) {
+                true => kept.parentless.insert(item),
+                false => kept.parentless.remove(&item),
+            };
+        }
     }
 
     /// The works among `live` that wait for items none of which is going on, each with why each of those is not. Only
@@ -158,10 +292,11 @@ impl Driver {
             .filter_map(|number| self.works.get(number))
             .flat_map(|held| &held.item.depends_on)
             .filter_map(|item| self.of_item.get(item).copied())
+            .filter(|number| self.works.is_unsettled(number))
             .collect();
         read.extend(waited);
         let held = (read.iter())
-            .filter_map(|number| self.works.get(number))
+            .filter_map(|number| self.works.read(*number))
             .filter(|_| self.fault().is_none());
         let mut stood = self.stood.borrow_mut();
         let reader = self.reader_of(&mut stood, held);
@@ -194,6 +329,15 @@ impl Driver {
         let works: BTreeMap<WorkNumber, Kept<'_>> = (of.into_iter())
             .map(|held| (held.head.number, held.kept().with_accounts(&self.accounts)))
             .collect();
+        // What a work depends on that is settled has ended, and is not read.
+        let skipped = (works.values())
+            .flat_map(|kept| &kept.item.depends_on)
+            .filter(|item| {
+                (self.of_item.get(item))
+                    .is_some_and(|number| !works.contains_key(number) && !self.works.is_unsettled(number))
+            })
+            .copied()
+            .collect();
         let mut reader = Reader {
             of_item: works
                 .values()
@@ -201,6 +345,8 @@ impl Driver {
                 .collect(),
             works,
             stood,
+            skipped,
+            skipped_at: BTreeMap::new(),
             not_going_on: BTreeMap::new(),
             since: BTreeMap::new(),
         };
@@ -214,11 +360,35 @@ impl Driver {
 
     /// Every line for the planner ([`Driver::attention`]), by how each work stood as these keep it, which are brought
     /// up to the works as the driver holds them now.
-    fn attention_by(&self, stood: &mut BTreeMap<WorkNumber, Stood>) -> Result<Vec<Line>, Fault> {
+    fn attention_by(
+        &self,
+        stood: &mut BTreeMap<WorkNumber, Stood>,
+        kept: Option<Option<Time>>,
+    ) -> Result<Vec<Line>, Fault> {
         if let Some(fault) = self.fault() {
             return Err(fault.clone());
         }
-        let mut reader = self.reader(stood);
+        // Where what was kept of the settled works gives their lines, only the works not settled are read, and what
+        // they depend on.
+        let mut reader = match kept {
+            None => self.reader(stood),
+            Some(_) => {
+                let waited = (self.works.unsettled())
+                    .flat_map(|held| &held.item.depends_on)
+                    .filter_map(|item| self.of_item.get(item).copied())
+                    .filter(|number| self.works.is_unsettled(number));
+                let read: BTreeSet<WorkNumber> = (self.works.unsettled_numbered())
+                    .map(|(number, _)| *number)
+                    .chain(waited)
+                    .collect();
+                let mut reader = self.reader_of(stood, read.iter().filter_map(|number| self.works.read(*number)));
+                let settled = self.settled_lines.borrow();
+                reader.skipped_at = (reader.skipped.iter())
+                    .filter_map(|item| Some((*item, *settled.ended_at.get(self.of_item.get(item)?)?)))
+                    .collect();
+                reader
+            }
+        };
         let reds = (self.red_main().into_iter()).map(|red| {
             let runs: BTreeSet<u64> = red.runs.values().copied().collect();
             let runs = (runs.into_iter())
@@ -255,33 +425,72 @@ impl Driver {
                     },
                 )
             });
-        let observed = (self.store.engine_observations().map_err(Fault::Store)?.into_iter())
-            .filter(|observation| !observation.handled)
-            .map(|observation| {
-                let line = Line {
-                    heed: Heed::Observed {
-                        observation: observation.number,
-                        title: observation.title,
-                        work: observation.engine_work,
-                    },
-                    since: observation.kept,
-                };
-                (2, line)
-            });
+        let observed = (self.store.open_engine_observations().map_err(Fault::Store)?.into_iter()).map(|observation| {
+            let line = Line {
+                heed: Heed::Observed {
+                    observation: observation.number,
+                    title: observation.title,
+                    work: observation.engine_work,
+                },
+                since: observation.kept,
+            };
+            (2, line)
+        });
         let mut lines: Vec<(u8, Line)> = (reds)
             .chain(unknown)
             .chain(reader.shared(self.outage()))
             .chain(observed)
             .collect();
-        let numbers: Vec<WorkNumber> = reader.works.keys().copied().collect();
+        let numbers: Vec<WorkNumber> = (reader.works.keys().copied())
+            .filter(|number| kept.is_none() || self.works.is_unsettled(number))
+            .collect();
         for number in &numbers {
             if let Some(line) = reader.line(*number) {
                 lines.push(line);
             }
         }
+        if let Some(from) = kept {
+            let settled = self.settled_lines.borrow();
+            lines.extend(settled.other.values().cloned());
+            if let Some(from) = from {
+                let ended = settled.ended.range((from, WorkNumber(0))..);
+                lines.extend(ended.map(|(&(since, work), &end)| {
+                    let heed = Heed::Ended { work, end };
+                    (4, Line { heed, since })
+                }));
+            }
+        }
         lines.sort_by_key(|(rank, line)| (*rank, line.since, work_of(&line.heed)));
         Ok(lines.into_iter().map(|(_, line)| line).collect())
     }
+}
+
+/// What is kept of the settled works and of the items at a root, brought up as works change.
+#[derive(Default)]
+pub(crate) struct Settled {
+    /// The place in the works' changes up to which they have been taken in.
+    seen: u64,
+    /// The settled works that ended, in the order of when and of their numbers, each with how it ended.
+    ended: BTreeMap<(Time, WorkNumber), End>,
+    ended_at: BTreeMap<WorkNumber, Time>,
+    /// The lines of the settled works that stand otherwise, each with how pressing it is.
+    other: BTreeMap<WorkNumber, (u8, Line)>,
+    /// What of each work says which items stand at a root, as it was taken in.
+    depends: BTreeMap<WorkNumber, Taken>,
+    /// The items that stand at a root with no parent.
+    parentless: BTreeSet<ItemNumber>,
+}
+
+/// The item of a work, what it depended on and whether it had ended.
+struct Taken {
+    item: ItemNumber,
+    depends_on: Vec<ItemNumber>,
+    ended: bool,
+}
+
+/// Whether the work has ended: one at a fault has not.
+fn has_ended(held: &Held) -> bool {
+    matches!(held.standing, crate::Standing::Ended(_))
 }
 
 /// How a work stands, and since when where a read asked, as worked out of the work as the driver held it at this
@@ -583,6 +792,9 @@ struct Reader<'a> {
     of_item: BTreeMap<ItemNumber, WorkNumber>,
     /// How each work stands, and since when where a read asked.
     stood: &'a mut BTreeMap<WorkNumber, Stood>,
+    /// The settled items the works read depend on, which are not read, and when each ended.
+    skipped: BTreeSet<ItemNumber>,
+    skipped_at: BTreeMap<ItemNumber, Time>,
     /// For each work, the items it waits for where none of them is going on.
     not_going_on: BTreeMap<WorkNumber, Option<Vec<NotGoingOn>>>,
     /// Since when each work asked of so far has stood as it does ([`Reader::since`]): a work that several others wait
@@ -663,6 +875,10 @@ impl Reader<'_> {
         let mut since = self.stood_from(number);
         for on in self.rests_on(number) {
             since = since.max(self.since(on));
+        }
+        if matches!(self.not_going_on.get(&number), Some(Some(_))) {
+            let ended = (self.works[&number].item.depends_on.iter()).filter_map(|item| self.skipped_at.get(item));
+            since = ended.fold(since, |since, at| since.max(*at));
         }
         self.since.insert(number, since);
         since
@@ -758,7 +974,12 @@ impl Reader<'_> {
         }
         let mut items = Vec::new();
         for item in &self.works[&number].item.depends_on {
-            let on = self.of_item.get(item)?;
+            let Some(on) = self.of_item.get(item) else {
+                match self.skipped.contains(item) {
+                    true => continue,
+                    false => return None,
+                }
+            };
             let why = match self.standing(*on) {
                 // A cancelled item is waited for no more than a merged one.
                 Standing::Ended(_) => continue,

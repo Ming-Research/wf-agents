@@ -862,6 +862,7 @@ pub(crate) fn answer(mut things: Vec<Thing>, mut all_told: Vec<Told>, mark: Opti
 
 /// Every thing for the planner, as the items the page counts from and the driver's records say them at this time, and
 /// the first time after it at which one comes to stand by time alone, where one will.
+#[derive(Clone)]
 pub(crate) struct Gathered {
     pub(crate) things: Vec<Thing>,
     pub(crate) told: Vec<Told>,
@@ -939,10 +940,21 @@ fn limit_line(
     })
 }
 
-/// Gathers every thing for the planner from the items as the page reads them, checked against the driver first, and
-/// from the driver's own lines and records, and from how the items' talks and the overseer's messages stand, at this
-/// time, going by these times. The moves of the agents to another account are read only as far back as the mark gives:
-/// from where it has told up to ([`Mark::moved_from`]), and none where there is no mark.
+/// What the things for every planner were made from: what the driver had taken and the pages had been given when they
+/// were gathered, how far the observations had come, and how the talks and the overseer's messages stood.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    taken: u64,
+    rev: u64,
+    observations: (u64, u64),
+    talks: Vec<store::TalkStanding>,
+    overseer: Vec<store::OverseerStanding>,
+}
+
+/// Gathers every thing for the planner, checking the items as the page reads them against the driver first: what stands
+/// for every planner is gathered once for each change and kept, and what a mark alone is told, the moves of the agents
+/// to another account and the settled works that ended, is read from where the mark has told up to
+/// ([`Mark::moved_from`]), and none of it where there is no mark.
 pub(crate) fn gather(
     cache: &Arc<ItemsCache>,
     driver: &Driver,
@@ -951,11 +963,83 @@ pub(crate) fn gather(
     times: &Times,
     (talks, overseer): (&[store::TalkStanding], &[store::OverseerStanding]),
 ) -> Result<Gathered, Failed> {
-    let heeds = driver.attention().map_err(Failed::Stopped)?;
+    if let Some(fault) = driver.fault() {
+        return Err(Failed::Stopped(fault.clone()));
+    }
     cache.check(driver, now, None).map_err(Failed::Broken)?;
-    let items = cache.items();
-    let by_work: BTreeMap<u64, &Item> = items.iter().map(|item| (item.work.number, item)).collect();
-    let by_item: BTreeMap<u64, &Item> = items.iter().map(|item| (item.number, item)).collect();
+    let stamp = Stamp {
+        taken: driver.taken(),
+        rev: cache.revision_of_items(),
+        observations: driver.observations_place().map_err(Failed::Stopped)?,
+        talks: talks.to_vec(),
+        overseer: overseer.to_vec(),
+    };
+    let mut gathered = cache.gathered(stamp, now, || every(cache, driver, now, times, (talks, overseer)))?;
+    let Some(from) = mark.map(Mark::moved_from) else {
+        return Ok(gathered);
+    };
+    // The engine's moves alone are told: an account the owner took is the owner's own act, and no news to the owner.
+    let moves = driver.moves_since(from);
+    for moved in moves
+        .into_iter()
+        .filter(|moved| moved.by == store::AccountTaker::Engine)
+    {
+        gathered.told.push(Told {
+            line: Line::Moved {
+                since: moved.at.0,
+                from: moved.from,
+                to: moved.to,
+                left_resets: moved.left_resets.map(|at| at.0),
+                left_ceiling: moved.left_ceiling,
+            },
+            came: moved.at,
+            work: 0,
+        });
+    }
+    for (work, since) in driver.settled_ended_since(from) {
+        let item = item_of_work(cache, driver, work.0)?;
+        let line = Line::Ended {
+            of: of_item(&item),
+            since: since.0,
+            now: item.work.now.clone(),
+        };
+        gathered.told.push(Told {
+            line,
+            came: since,
+            work: work.0,
+        });
+    }
+    Ok(gathered)
+}
+
+/// The item of the work of this number, as the pages are given it.
+fn item_of_work(cache: &ItemsCache, driver: &Driver, work: u64) -> Result<Arc<Item>, Failed> {
+    (driver.work(WorkNumber(work)))
+        .and_then(|kept| cache.item(kept.item.number.0))
+        .ok_or_else(|| {
+            let work = WorkNumber(work);
+            Failed::Broken(Broken(format!("there is no item of work {work}")))
+        })
+}
+
+/// Every thing for any planner, from the items as the page reads them, the driver's own lines and records, and how the
+/// items' talks and the overseer's messages stand, at this time, going by these times.
+fn every(
+    cache: &Arc<ItemsCache>,
+    driver: &Driver,
+    now: Time,
+    times: &Times,
+    (talks, overseer): (&[store::TalkStanding], &[store::OverseerStanding]),
+) -> Result<Gathered, Failed> {
+    let heeds = driver.attention_since(None).map_err(Failed::Stopped)?;
+    // Only the works not settled are read, and the settled ones that stand otherwise than ended: what ended and is
+    // settled says nothing to an answer but its own line, which is told by the mark, and is read by its number where
+    // another names it.
+    let item_of_work = |work: u64| item_of_work(cache, driver, work);
+    let mut items: Vec<std::sync::Arc<Item>> = (driver.listening_works().into_iter())
+        .map(|work| item_of_work(work.0))
+        .collect::<Result<_, _>>()?;
+    items.sort_by_key(|item| item.number);
     let at_once = driver.at_once();
     let outages = Outages::of(&at_once);
     let mut things = Vec::new();
@@ -987,21 +1071,6 @@ pub(crate) fn gather(
             ));
         }
     }
-    // The engine's moves alone are told: an account the owner took is the owner's own act, and no news to the owner.
-    let moves = mark.into_iter().flat_map(|mark| driver.moves_since(mark.moved_from()));
-    for moved in moves.filter(|moved| moved.by == store::AccountTaker::Engine) {
-        told.push(Told {
-            line: Line::Moved {
-                since: moved.at.0,
-                from: moved.from,
-                to: moved.to,
-                left_resets: moved.left_resets.map(|at| at.0),
-                left_ceiling: moved.left_ceiling,
-            },
-            came: moved.at,
-            work: 0,
-        });
-    }
     for heeded in heeds {
         let since = heeded.since;
         match heeded.heed {
@@ -1030,7 +1099,7 @@ pub(crate) fn gather(
                 runs,
             } => {
                 let works = (works.iter())
-                    .map(|work| item_of(&by_work, work.0).map(of_item))
+                    .map(|work| item_of_work(work.0).map(|item| of_item(&item)))
                     .collect::<Result<_, _>>()?;
                 things.push(thing(
                     Line::MainRed {
@@ -1071,7 +1140,7 @@ pub(crate) fn gather(
                 work,
             } => {
                 let of = match work {
-                    Some(work) => Some(of_item(item_of(&by_work, work.0)?)),
+                    Some(work) => Some(of_item(&*item_of_work(work.0)?)),
                     None => None,
                 };
                 let line = Line::Observed {
@@ -1085,18 +1154,18 @@ pub(crate) fn gather(
                 things.push(thing(line, 2, work.map_or(0, |work| work.0)));
             }
             Heed::Fault { work } => {
-                let item = item_of(&by_work, work.0)?;
+                let item = item_of_work(work.0)?;
                 let line = Line::Fault {
-                    of: of_item(item),
+                    of: of_item(&item),
                     since: since.0,
                     now: item.work.now.clone(),
                 };
                 things.push(thing(line, 1, work.0));
             }
             Heed::Stalled { work } => {
-                let item = item_of(&by_work, work.0)?;
+                let item = item_of_work(work.0)?;
                 let line = Line::Stalled {
-                    of: of_item(item),
+                    of: of_item(&item),
                     since: since.0,
                     now: item.work.now.clone(),
                 };
@@ -1106,23 +1175,23 @@ pub(crate) fn gather(
                 owner_since.insert(work.0, since);
             }
             Heed::ForTheOverseer { work, blocks, items } => {
-                let item = item_of(&by_work, work.0)?;
+                let item = item_of_work(work.0)?;
                 let behind = (items.iter())
                     .map(|on| {
-                        let waited = by_item.get(&on.0).copied().ok_or_else(|| {
+                        let waited = cache.item(on.0).ok_or_else(|| {
                             Failed::Broken(Broken(format!(
                                 "there is no item {on}, which item {waiting} waits for",
                                 waiting = store::ItemNumber(item.number)
                             )))
                         })?;
                         Ok(Behind {
-                            of: of_item(waited),
+                            of: of_item(&waited),
                             now: waited.work.now.clone(),
                         })
                     })
                     .collect::<Result<_, Failed>>()?;
                 let line = Line::ForTheOverseer {
-                    of: of_item(item),
+                    of: of_item(&item),
                     since: since.0,
                     blocks,
                     behind,
@@ -1130,9 +1199,9 @@ pub(crate) fn gather(
                 things.push(thing(line, 2, work.0));
             }
             Heed::ItemsNotGoingOn { work, items } => {
-                let item = item_of(&by_work, work.0)?;
+                let item = item_of_work(work.0)?;
                 let line = Line::ItemsNotGoingOn {
-                    of: of_item(item),
+                    of: of_item(&item),
                     since: since.0,
                     now: item.work.now.clone(),
                     items: (items.iter())
@@ -1150,9 +1219,9 @@ pub(crate) fn gather(
             }
             Heed::Ended { work, .. } => {
                 ended.insert(work.0, since);
-                let item = item_of(&by_work, work.0)?;
+                let item = item_of_work(work.0)?;
                 let line = Line::Ended {
-                    of: of_item(item),
+                    of: of_item(&item),
                     since: since.0,
                     now: item.work.now.clone(),
                 };
@@ -1280,7 +1349,7 @@ pub(crate) fn gather(
                 continue;
             }
             let behind = match wait.behind {
-                Some(holder) => Some(of_item(item_of(&by_work, holder)?)),
+                Some(holder) => Some(of_item(&*item_of_work(holder)?)),
                 None => None,
             };
             let line = Line::Machine {
@@ -1295,31 +1364,26 @@ pub(crate) fn gather(
     }
     // The items that stand at a root with no parent of their own project, in one line: an item on a flow whose items
     // stand at a root, as a project's root is, stands there rightly and is none of them.
-    let nodes: Vec<driver::Node<'_, u64, Option<&str>>> = (items.iter())
-        .map(|item| {
-            let ended = matches!(
-                item.work.now,
-                Now::Merged { .. } | Now::Cancelled { .. } | Now::Completed { .. }
-            );
-            (
-                item.number,
-                item.project.as_deref(),
-                item.depends_on.as_slice(),
-                ended,
-                item.work.root,
-            )
+    let parentless = driver.parentless_items();
+    let dependents: Vec<(std::sync::Arc<Item>, Time)> = (parentless.iter())
+        .flat_map(|(_, dependents)| dependents)
+        .filter_map(|work| {
+            let at = (ended.get(&work.0).copied()).or_else(|| driver.settled_ended_at(*work))?;
+            Some(item_of_work(work.0).map(|item| (item, at)))
         })
-        .collect();
-    let parentless = driver::parentless(&nodes);
-    let ends = (items.iter()).filter_map(|other| {
-        let at = *ended.get(&other.work.number)?;
-        Some((other.depends_on.as_slice(), other.project.as_deref(), at))
-    });
+        .collect::<Result<_, _>>()?;
+    let ends = (dependents.iter()).map(|(other, at)| (other.depends_on.as_slice(), other.project.as_deref(), *at));
     // Since when each item has stood at a root, read of one entry of the ends of the items that depend on it and one of
     // what the driver keeps of the changes that stopped items depending on it.
     let under = ended_under(ends);
-    let roots: Vec<Rooted> = (items.iter())
-        .filter(|item| parentless.contains(&item.number))
+    let alone: Vec<std::sync::Arc<Item>> = (parentless.iter())
+        .map(|(item, _)| {
+            cache
+                .item(item.0)
+                .ok_or_else(|| Failed::Broken(Broken(format!("there is no item {item}, which stands at a root"))))
+        })
+        .collect::<Result<_, _>>()?;
+    let roots: Vec<Rooted> = (alone.iter())
         .map(|item| {
             let project = item.project.as_deref();
             let released = driver.released_since(store::ItemNumber(item.number), project);
@@ -1342,29 +1406,29 @@ pub(crate) fn gather(
         let Some(owner) = talk.owner else {
             continue;
         };
-        let item = by_item.get(&talk.item.0).ok_or_else(|| {
+        let item = cache.item(talk.item.0).ok_or_else(|| {
             Failed::Broken(Broken(format!(
                 "item {number} has a talk and the engine has no such item",
                 number = talk.item
             )))
         })?;
         let line = Line::Talk {
-            of: of_item(item),
+            of: of_item(&item),
             since: owner.first.0,
             messages: owner.count,
         };
         things.push(thing(line, 2, item.work.number));
     }
     things.extend(requests(overseer, |work| {
-        let item = item_of(&by_work, work)?;
+        let item = item_of_work(work)?;
         let ended = matches!(
             item.work.now,
             Now::Merged { .. } | Now::Cancelled { .. } | Now::Completed { .. }
         );
-        Ok((of_item(item), ended))
+        Ok((of_item(&item), ended))
     })?);
     for (holder, waiting) in turns {
-        let held = item_of(&by_work, holder)?;
+        let held = item_of_work(holder)?;
         let Some(under_way) = under_way(&held.work.now) else {
             continue;
         };
@@ -1378,21 +1442,13 @@ pub(crate) fn gather(
         let line = Line::Turn {
             since: under_way.0,
             project: held.project.clone(),
-            holder: of_item(held),
+            holder: of_item(&held),
             now: held.work.now.clone(),
             waiting: waiting.into_iter().map(|(of, _)| of).collect(),
         };
         things.push(thing(line, 3, holder));
     }
     Ok(Gathered { things, told, next })
-}
-
-/// The item whose work is of this number.
-fn item_of<'a>(by_work: &BTreeMap<u64, &'a Item>, work: u64) -> Result<&'a Item, Failed> {
-    (by_work.get(&work).copied()).ok_or_else(|| {
-        let work = WorkNumber(work);
-        Failed::Broken(Broken(format!("there is no item of work {work}")))
-    })
 }
 
 /// The lines of the requests the overseer has not answered, one for each project whose architect made one, as the

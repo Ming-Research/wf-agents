@@ -35,11 +35,12 @@ impl Driver {
     /// The items of the works the driver holds, read for where each stands among the others ([`store::standing`]):
     /// those whose works have ended as ended, and the scope as the driver holds it.
     pub fn standings(&self) -> Items<'_> {
-        let ended: BTreeSet<ItemNumber> = (self.works.values())
-            .filter(|held| matches!(held.standing, Standing::Ended(_)))
-            .map(|held| held.item.number)
-            .collect();
-        Items::new(self.works.values().map(|held| &held.item), ended, self.scope.clone())
+        let lookup = |item| {
+            (self.of_item.get(&item))
+                .and_then(|work| self.works.get(work))
+                .map(|held| &held.item)
+        };
+        Items::kept(lookup, &self.works.items, &self.scope)
     }
 
     /// The place of each work in the order its slots are given in: the place of its item in its project's order
@@ -47,7 +48,7 @@ impl Driver {
     /// project with no root, or of no project, comes after them all.
     pub(crate) fn places(&self, items: &Items<'_>) -> BTreeMap<WorkNumber, usize> {
         let mut places = BTreeMap::new();
-        let roots = (self.works.values()).filter(|held| held.flow.root && held.standing == Standing::Going);
+        let roots = (self.works.unsettled()).filter(|held| held.flow.root && held.standing == Standing::Going);
         for root in roots {
             for (item, place) in items.positions(root.item.number) {
                 if let Some(work) = self.of_item.get(&item) {
@@ -91,7 +92,7 @@ impl Driver {
     pub(crate) fn bring_running(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
         let writes: Vec<(WorkNumber, Event)> = {
             let items = self.standings();
-            (self.works.iter())
+            (self.works.unsettled_numbered())
                 .filter(|(_, held)| held.standing == Standing::Going)
                 .filter_map(|(number, held)| self.running_wanted(&items, held).map(|event| (*number, event)))
                 .collect()
@@ -114,7 +115,7 @@ impl Driver {
     /// its free slots go in ([`Items::positions`]), each with how it stands; none where the project has no root.
     pub fn project_order(&self, project: &str) -> Vec<Ordered> {
         let items = self.standings();
-        let root = (self.works.values()).find(|held| {
+        let root = (self.works.unsettled()).find(|held| {
             held.flow.root && held.standing == Standing::Going && held.item.project.as_deref() == Some(project)
         });
         let Some(root) = root.map(|held| held.item.number) else {
@@ -176,7 +177,7 @@ impl Driver {
     /// The roots of the projects, the items of the works of flows whose items stand at a root that have not ended: what
     /// opening everything opens.
     pub fn roots(&self) -> BTreeSet<ItemNumber> {
-        (self.works.values())
+        (self.works.unsettled())
             .filter(|held| held.flow.root && held.standing == Standing::Going)
             .map(|held| held.item.number)
             .collect()
@@ -297,7 +298,7 @@ impl Driver {
     /// ([`goes_on_as_running`]), or that waits for items, gives back the one it holds once no such round of it is under
     /// way. What is to be done is added to `todos`.
     pub(crate) fn settle_slots(&mut self, now: Time, todos: &mut Vec<Todo>) -> Result<(), Fault> {
-        let changes: Vec<(WorkNumber, bool)> = (self.works.iter())
+        let changes: Vec<(WorkNumber, bool)> = (self.works.unsettled_numbered())
             .filter(|(_, held)| held.standing == Standing::Going && held.on.installed())
             .filter_map(|(number, held)| {
                 let given = given_slot(&held.work);

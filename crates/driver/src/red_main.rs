@@ -59,7 +59,10 @@ use work::timed::{Reading, Source};
 use work::{Time, Work};
 
 use crate::nightly::Failure;
-use crate::{Driver, MAIN, Standing, UnreadableMain};
+use crate::{Driver, Held, MAIN, Standing, UnreadableMain};
+use index::Index;
+
+mod index;
 
 /// A test that is red on the head of main: the unit it is in, its name, and the head of main it was red on, as the latest
 /// reading of it has it; and, where that reading passed and is red only as the check judged it to have taken longer than
@@ -228,19 +231,8 @@ impl Stand {
     }
 }
 
-/// What one reading of a test, a check or a full workflow on the head of main said, when it was kept and where.
-struct Seen {
-    time: Time,
-    /// The place of the entry that kept it, which orders the readings kept in one moment.
-    place: Seq,
-    work: WorkNumber,
-    outcome: Outcome,
-    /// Whether the commit is the head of main that the works have been told last.
-    current: bool,
-    head: String,
-    /// GitHub's number of the run, where the reading is of one.
-    run: Option<u64>,
-}
+/// When and where a reading was kept: its time, the work and its place.
+type Kept = (Time, WorkNumber, Seq);
 
 /// A test a reading says, by its unit and its name, and what the reading said of it.
 type TestSaid<'a> = (&'a str, &'a str, Outcome);
@@ -425,159 +417,6 @@ fn merge_said<'a>(
     })
 }
 
-/// Where the readings of a test, a check or a full workflow on main stand as the merges are read in order: the readings
-/// in order, how many have been taken in, and whether it is red at that point.
-#[derive(Default)]
-struct Track {
-    readings: Vec<(Kept, Outcome)>,
-    read: usize,
-    stand: Stand,
-    /// Whether any reading of it is on the head main has.
-    on_head: bool,
-}
-
-/// A test, by its unit and its name, a named check, or a full workflow.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Name<'a> {
-    Test(&'a str, &'a str),
-    Check(&'a str),
-    Workflow(&'a str),
-}
-
-/// When and where a reading was kept: its time, the work and its place.
-type Kept = (Time, WorkNumber, Seq);
-
-impl Track {
-    /// Takes in the readings kept before this moment.
-    fn until(&mut self, key: Kept, limit: Option<u64>) {
-        while let Some((at, outcome)) = self.readings.get(self.read) {
-            if *at >= key {
-                break;
-            }
-            self.stand = self.stand.after(*outcome, limit);
-            self.read += 1;
-        }
-    }
-}
-
-/// The merges of the project that give a head a pass that matters, each with the passes that do: a pass matters where
-/// the test, the check or the workflow is red when the merge is made, which it may end, or where the merge landed the
-/// head main has, which every reading of main stands on. The merges are read in the order of their time, each only from
-/// its first red on main to the first merge that ends it, so that what is read does not grow with every merge made after
-/// a red was fixed, and the merges made while nothing is red are not read at all. A test red for its time stays red
-/// through the merges that read it over the limit. One that no reading on the head main has says anything of, and that
-/// no merge landing that head passes, has no span to give: it is not red, and the head has no reading of it. So no merge
-/// is read for it. `limit` is the project's limit for one test, none where it declares none.
-fn carried<'a>(
-    members: &[Member<'a>],
-    readings: &[(WorkNumber, Vec<Said<'a>>)],
-    current: &dyn Fn(&str) -> bool,
-    limit: Option<u64>,
-) -> Vec<(WorkNumber, Said<'a>)> {
-    let mut tracks: BTreeMap<Name<'a>, Track> = BTreeMap::new();
-    for (work, saids) in readings {
-        for said in saids {
-            let key = (said.time, *work, said.place);
-            let on_head = current(said.commit);
-            let tests = (said.tests.iter()).map(|&(unit, name, outcome)| (Name::Test(unit, name), outcome));
-            let checks = (said.checks.iter()).map(|&(name, passed)| (Name::Check(name), Outcome::of_check(passed)));
-            let workflows =
-                (said.workflows.iter()).map(|&(name, passed)| (Name::Workflow(name), Outcome::of_check(passed)));
-            for (name, outcome) in tests.chain(checks).chain(workflows) {
-                let track = tracks.entry(name).or_default();
-                track.readings.push((key, outcome));
-                track.on_head |= on_head;
-            }
-        }
-    }
-    // A name no run on main made red has no red for a pass to end.
-    tracks.retain(|_, track| {
-        (track.readings.iter()).any(|(_, outcome)| matches!(outcome, Outcome::Failed | Outcome::Marked(_)))
-    });
-    if tracks.is_empty() {
-        return Vec::new();
-    }
-    let mut merges: Vec<(Kept, &Member<'a>, &'a work::Merged)> = Vec::new();
-    for member in members {
-        for merged in &member.work.merges {
-            // default: the store refuses a work with an entry no moment covers, so the time of an entry's place is
-            // always known.
-            let time = member.work.time_of(merged.at).unwrap_or_default();
-            merges.push(((time, member.number, merged.at), member, merged));
-        }
-    }
-    merges.sort_by_key(|(key, ..)| *key);
-    // What no reading on the head main has says anything of is anchored to it only by a merge that landed it.
-    let loose: BTreeSet<Name<'a>> = (tracks.iter())
-        .filter(|(_, track)| !track.on_head)
-        .map(|(name, _)| *name)
-        .collect();
-    if !loose.is_empty() {
-        let mut anchored: BTreeSet<Name<'a>> = BTreeSet::new();
-        for &(_, member, merged) in merges.iter().filter(|&&(_, _, merged)| current(&merged.commit)) {
-            let said = merge_said(
-                member.work,
-                merged,
-                &|unit, name| loose.contains(&Name::Test(unit, name)),
-                &|name| loose.contains(&Name::Check(name)),
-                &|name| loose.contains(&Name::Workflow(name)),
-            );
-            if let Some(said) = said {
-                anchored.extend(said.tests.iter().map(|&(unit, name, _)| Name::Test(unit, name)));
-                anchored.extend(said.checks.iter().map(|&(name, _)| Name::Check(name)));
-                anchored.extend(said.workflows.iter().map(|&(name, _)| Name::Workflow(name)));
-            }
-        }
-        tracks.retain(|name, track| track.on_head || anchored.contains(name));
-        if tracks.is_empty() {
-            return Vec::new();
-        }
-    }
-    for track in tracks.values_mut() {
-        track.readings.sort_by_key(|(key, _)| *key);
-    }
-    let mut found = Vec::new();
-    for (key, member, merged) in merges {
-        for track in tracks.values_mut() {
-            track.until(key, limit);
-        }
-        // What is read of the merge: what is red, or all that has been red where it landed the head main has.
-        let lands = current(&merged.commit);
-        let wanted: BTreeSet<Name<'a>> = (tracks.iter())
-            .filter(|(_, track)| lands || track.stand.is_red())
-            .map(|(name, _)| *name)
-            .collect();
-        if wanted.is_empty() {
-            continue;
-        }
-        let said = merge_said(
-            member.work,
-            merged,
-            &|unit, name| wanted.contains(&Name::Test(unit, name)),
-            &|name| wanted.contains(&Name::Check(name)),
-            &|name| wanted.contains(&Name::Workflow(name)),
-        );
-        let Some(said) = said else { continue };
-        for &(unit, name, outcome) in &said.tests {
-            if let Some(track) = tracks.get_mut(&Name::Test(unit, name)) {
-                track.stand = track.stand.after(outcome, limit);
-            }
-        }
-        for &(name, passed) in &said.checks {
-            if let Some(track) = tracks.get_mut(&Name::Check(name)) {
-                track.stand = track.stand.after(Outcome::of_check(passed), limit);
-            }
-        }
-        for &(name, passed) in &said.workflows {
-            if let Some(track) = tracks.get_mut(&Name::Workflow(name)) {
-                track.stand = track.stand.after(Outcome::of_check(passed), limit);
-            }
-        }
-        found.push((member.number, said));
-    }
-    found
-}
-
 /// The latest version of the block of main of a work, which is where the head of main it was last told stands.
 fn latest_main(member: &Member<'_>) -> Option<Arc<str>> {
     let block = member.main?;
@@ -587,83 +426,6 @@ fn latest_main(member: &Member<'_>) -> Option<Arc<str>> {
     // default: words that cannot be read name no head here; that they cannot be read is said by
     // [`Driver::unreadable_main`].
     text.read().ok()
-}
-
-/// When the red that goes on now began, from the spans of time in which a test failed, each from its first failure to
-/// the pass that ended it, or open where it has not: the start of the run of spans that overlap or touch and that the
-/// open ones end. A test that recovers while another goes on failing so leaves the start where it was, and main having
-/// been green between two spans, because every span before it had ended, makes the later one a start of its own.
-fn began(mut spans: Vec<(Time, Option<Time>)>) -> Time {
-    spans.sort_by_key(|(from, _)| *from);
-    let mut chain: Option<(Time, Option<Time>)> = None;
-    for (from, until) in spans {
-        chain = Some(match chain {
-            Some((start, end)) if end.is_none_or(|end| from <= end) => {
-                let ends = match (end, until) {
-                    (Some(end), Some(until)) => Some(end.max(until)),
-                    _ => None,
-                };
-                (start, ends)
-            }
-            _ => (from, until),
-        });
-    }
-    // default: an empty chain gives Time default, but its only caller returns before when no test is red, so spans are
-    // never empty; the `_` arms are open spans and a new start.
-    chain.map(|(start, _)| start).unwrap_or_default()
-}
-
-/// What the readings of one test or one check say: the spans of time it was red in, each pushed to `spans` as it came to
-/// be, from the reading that made it red to the reading that ended it ([`Stand::after`]), and the head it is red on
-/// where it stands red at the latest reading on the head main has, with what the reading that judged it took where it is
-/// red only for its time. None where no reading is on that head, which says nothing of whether it is red, or where it
-/// does not stand red there.
-fn judged(mut list: Vec<Seen>, limit: Option<u64>, spans: &mut Vec<(Time, Option<Time>)>) -> Option<Judged> {
-    list.sort_by_key(|s| (s.time, s.work, s.place));
-    // Of the readings on the head main has, the latest decides: one that left it not red there is not red. Where none is
-    // on it, it last was red on a head main has left, which is not known to be red, or last was not.
-    let at = list.iter().rposition(|s| s.current)?;
-    // The spans it was red in up to that reading: each ended by the reading that left it not red, the last open where it
-    // stands red, which is the one that makes it red.
-    let mut stand = Stand::Not;
-    let mut red: Option<Kept> = None;
-    for reading in &list[..=at] {
-        stand = stand.after(reading.outcome, limit);
-        match (stand.is_red(), red) {
-            (true, None) => red = Some((reading.time, reading.work, reading.place)),
-            (false, Some((from, _, _))) => {
-                spans.push((from, Some(reading.time)));
-                red = None;
-            }
-            _ => {}
-        }
-    }
-    let first = red?;
-    spans.push((first.0, None));
-    let over_limit = match stand {
-        Stand::Time(millis) => Some(millis),
-        Stand::Failed | Stand::Not => None,
-    };
-    let run = (list[..=at].iter().rev())
-        .find(|reading| matches!(reading.outcome, Outcome::Failed | Outcome::Marked(_)))
-        .and_then(|reading| reading.run);
-    Some(Judged {
-        head: list[at].head.clone(),
-        over_limit,
-        first,
-        run,
-    })
-}
-
-/// What the readings of one test, check or workflow that stands red on the head main has say of it.
-struct Judged {
-    head: String,
-    /// What the reading that judged it took, where it is red only for its time.
-    over_limit: Option<u64>,
-    /// The reading that first made it red in the spans still open.
-    first: Kept,
-    /// GitHub's number of the run of the latest reading that found it failing or slow, where it was one.
-    run: Option<u64>,
 }
 
 /// The project, typed subject and first failed reading identify the occurrence across changes of main's head.
@@ -690,63 +452,6 @@ fn commit_in(words: &str) -> Option<&str> {
     (words.split(|c: char| !c.is_ascii_hexdigit())).find(|run| run.len() == 40 || run.len() == 64)
 }
 
-/// What the readings on main of a project say, each with what each reading of it said: each test, by its unit and its
-/// name; each named check, by its name; and each full workflow, by its name.
-struct SeenOnMain<'a> {
-    tests: BTreeMap<(&'a str, &'a str), Vec<Seen>>,
-    checks: BTreeMap<&'a str, Vec<Seen>>,
-    workflows: BTreeMap<&'a str, Vec<Seen>>,
-}
-
-/// Each test, each named check and each full workflow the readings on main of a project say anything of, with what each
-/// reading of it said, in no order: the runs of the checks on the heads of main, and the passes of the merges that matter
-/// ([`carried`]). `current` says whether a commit is a head of main the works not ended were told last.
-fn seen_on_main<'a>(members: &[Member<'a>], current: &dyn Fn(&str) -> bool, limit: Option<u64>) -> SeenOnMain<'a> {
-    let mut seen_tests: BTreeMap<(&'a str, &'a str), Vec<Seen>> = BTreeMap::new();
-    let mut seen_checks: BTreeMap<&'a str, Vec<Seen>> = BTreeMap::new();
-    let mut seen_workflows: BTreeMap<&'a str, Vec<Seen>> = BTreeMap::new();
-    let mut readings: Vec<(WorkNumber, Vec<Said<'a>>)> = members
-        .iter()
-        .map(|m| (m.number, runs_on_main(m.work, &|_| true)))
-        .collect();
-    let given = carried(members, &readings, current, limit);
-    readings.extend(given.into_iter().map(|(work, said)| (work, vec![said])));
-    for (work, readings) in &readings {
-        for said in readings {
-            let on_head = current(said.commit);
-            let seen = |outcome: Outcome| Seen {
-                time: said.time,
-                place: said.place,
-                work: *work,
-                outcome,
-                current: on_head,
-                head: said.commit.to_string(),
-                run: said.run,
-            };
-            for (unit, name, outcome) in &said.tests {
-                seen_tests.entry((*unit, *name)).or_default().push(seen(*outcome));
-            }
-            for (name, passed) in &said.checks {
-                seen_checks
-                    .entry(*name)
-                    .or_default()
-                    .push(seen(Outcome::of_check(*passed)));
-            }
-            for (name, passed) in &said.workflows {
-                seen_workflows
-                    .entry(*name)
-                    .or_default()
-                    .push(seen(Outcome::of_check(*passed)));
-            }
-        }
-    }
-    SeenOnMain {
-        tests: seen_tests,
-        checks: seen_checks,
-        workflows: seen_workflows,
-    }
-}
-
 /// Where main is red in the project, if it is: of its works, with how each waits given by `waiting`, and the project's
 /// limit for one test in `limit`, none where it declares none. Where no work of it has not ended, nothing tells what the
 /// head of main is: nothing is red then, and one that last failed is not known to be red or green.
@@ -756,81 +461,12 @@ pub fn of_project(
     limit: Option<u64>,
     waiting: impl Fn(WorkNumber) -> bool,
 ) -> Option<Red> {
-    let going: Vec<&Member<'_>> = members.iter().filter(|m| !m.ended && m.main.is_some()).collect();
-    // The works of a project are mostly told one head, so the readings are matched against the distinct words.
-    let heads = told_heads(members);
-    let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    let seen = seen_on_main(members, &current, limit);
-    let mut tests = Vec::new();
-    let mut checks = Vec::new();
-    let mut workflows = Vec::new();
-    let mut spans: Vec<(Time, Option<Time>)> = Vec::new();
-    let mut occurrences = BTreeMap::new();
-    let mut runs = BTreeMap::new();
-    for ((unit, name), list) in seen.tests {
-        if let Some(Judged {
-            head,
-            over_limit,
-            first,
-            run,
-        }) = judged(list, limit, &mut spans)
-        {
-            let subject = Failing::Test {
-                unit: unit.to_string(),
-                name: name.to_string(),
-            };
-            occurrences.insert(subject.clone(), identity(project, &subject, first));
-            runs.extend(run.map(|run| (subject.clone(), run)));
-            tests.push(RedTest {
-                unit: unit.to_string(),
-                name: name.to_string(),
-                head,
-                // The limit is the declaration's, which these readings do not hold: the driver gives it.
-                over_limit: over_limit.map(|millis| OverLimit { millis, limit: None }),
-            });
-        }
-    }
-    for (name, list) in seen.checks {
-        if let Some(Judged { head, first, run, .. }) = judged(list, limit, &mut spans) {
-            let subject = Failing::Check { name: name.to_string() };
-            occurrences.insert(subject.clone(), identity(project, &subject, first));
-            runs.extend(run.map(|run| (subject.clone(), run)));
-            checks.push(RedCheck {
-                name: name.to_string(),
-                head,
-            });
-        }
-    }
-    for (name, list) in seen.workflows {
-        if let Some(Judged { head, first, run, .. }) = judged(list, limit, &mut spans) {
-            let subject = Failing::Workflow { name: name.to_string() };
-            occurrences.insert(subject.clone(), identity(project, &subject, first));
-            runs.extend(run.map(|run| (subject.clone(), run)));
-            workflows.push(RedWorkflow {
-                name: name.to_string(),
-                head,
-            });
-        }
-    }
-    if tests.is_empty() && checks.is_empty() && workflows.is_empty() {
-        return None;
-    }
-    let waiting = (going.iter())
+    let going = (members.iter())
+        .filter(|m| !m.ended && m.main.is_some())
         .map(|m| m.number)
         .filter(|number| waiting(*number))
         .collect();
-    let since = began(spans);
-    Some(Red {
-        project: project.to_string(),
-        since,
-        tests,
-        checks,
-        workflows,
-        occurrences,
-        runs,
-        waiting,
-        nightly: Vec::new(),
-    })
+    index_of(members, limit).red(project, &told_heads(members), going)
 }
 
 /// What the readings on each head of main the works have been told say of each test, each named check and each full
@@ -838,84 +474,8 @@ pub fn of_project(
 /// A head no reading ran on, and a reading of a head main has left, are not here. `limit` is the project's limit for one
 /// test, none where it declares none.
 pub fn known_of_project(members: &[Member<'_>], limit: Option<u64>) -> Vec<Known> {
-    let heads = told_heads(members);
-    let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    // Each test's latest reading on a head: whether it passed and was not judged over the limit.
-    let mut tests: BTreeMap<(&str, &str, &str), (Kept, bool)> = BTreeMap::new();
-    let mut checks: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
-    let mut workflows: BTreeMap<(&str, &str), (Kept, bool)> = BTreeMap::new();
-    for member in members {
-        let mut saids = runs_on_main(member.work, &current);
-        let landed = (member.work.merges.iter()).filter(|merged| current(&merged.commit));
-        saids.extend(landed.filter_map(|merged| merge_said(member.work, merged, &|_, _| true, &|_| true, &|_| true)));
-        for said in saids {
-            let key = (said.time, member.number, said.place);
-            for (unit, name, outcome) in &said.tests {
-                let read = (key, matches!(outcome, Outcome::Passed(_)));
-                let entry = tests.entry((said.commit, *unit, *name)).or_insert(read);
-                if key >= entry.0 {
-                    *entry = read;
-                }
-            }
-            for (name, passed) in &said.checks {
-                let entry = checks.entry((said.commit, *name)).or_insert((key, *passed));
-                if key >= entry.0 {
-                    *entry = (key, *passed);
-                }
-            }
-            for (name, passed) in &said.workflows {
-                let entry = workflows.entry((said.commit, *name)).or_insert((key, *passed));
-                if key >= entry.0 {
-                    *entry = (key, *passed);
-                }
-            }
-        }
-    }
-    let mut known: BTreeMap<String, Known> = BTreeMap::new();
-    for ((commit, _, name), (_, passed)) in tests {
-        let at = known.entry(commit.to_string()).or_insert_with(|| Known {
-            head: commit.to_string(),
-            ..Known::default()
-        });
-        let all = at.tests.entry(name.to_string()).or_insert(true);
-        *all = *all && passed;
-    }
-    for ((commit, name), (_, passed)) in checks {
-        let at = known.entry(commit.to_string()).or_insert_with(|| Known {
-            head: commit.to_string(),
-            ..Known::default()
-        });
-        at.checks.insert(name.to_string(), passed);
-    }
-    for ((commit, name), (_, passed)) in workflows {
-        let at = known.entry(commit.to_string()).or_insert_with(|| Known {
-            head: commit.to_string(),
-            ..Known::default()
-        });
-        at.workflows.insert(name.to_string(), passed);
-    }
-    // A test red for its time at the latest reading of it on a head: where the readings before it, of any head, left it.
-    for ((unit, name), mut list) in seen_on_main(members, &current, limit).tests {
-        list.sort_by_key(|s| (s.time, s.work, s.place));
-        let mut stand = Stand::Not;
-        let mut on_heads: BTreeMap<&str, Stand> = BTreeMap::new();
-        for reading in &list {
-            stand = stand.after(reading.outcome, limit);
-            if reading.current {
-                on_heads.insert(reading.head.as_str(), stand);
-            }
-        }
-        for (head, stand) in on_heads {
-            if matches!(stand, Stand::Time(_)) {
-                let at = known.entry(head.to_string()).or_insert_with(|| Known {
-                    head: head.to_string(),
-                    ..Known::default()
-                });
-                at.over_limit.insert((unit.to_string(), name.to_string()));
-            }
-        }
-    }
-    known.into_values().collect()
+    let works: BTreeMap<WorkNumber, &Work> = members.iter().map(|m| (m.number, m.work)).collect();
+    index_of(members, limit).known(&told_heads(members), &|number| works.get(&number).copied())
 }
 
 /// Where each test, each named check and each full workflow that is red on main of the project came to fail
@@ -923,65 +483,40 @@ pub fn known_of_project(members: &[Member<'_>], limit: Option<u64>) -> Vec<Known
 /// their names; read from the same readings as [`of_project`], so that what is red here is what is red there. `limit` is
 /// the project's limit for one test, none where it declares none.
 pub fn came_of_project(members: &[Member<'_>], limit: Option<u64>) -> Vec<Came> {
-    let heads = told_heads(members);
-    let current = |commit: &str| !commit.is_empty() && heads.iter().any(|head| head.contains(commit));
-    let seen = seen_on_main(members, &current, limit);
-    let mut came = Vec::new();
-    for ((unit, name), list) in seen.tests {
-        if let Some((passed, failed)) = came_in(list, limit) {
-            let failing = Failing::Test {
-                unit: unit.to_string(),
-                name: name.to_string(),
-            };
-            came.push(Came {
-                failing,
-                passed,
-                failed,
-            });
-        }
-    }
-    for (name, list) in seen.checks {
-        if let Some((passed, failed)) = came_in(list, limit) {
-            let failing = Failing::Check { name: name.to_string() };
-            came.push(Came {
-                failing,
-                passed,
-                failed,
-            });
-        }
-    }
-    for (name, list) in seen.workflows {
-        if let Some((passed, failed)) = came_in(list, limit) {
-            let failing = Failing::Workflow { name: name.to_string() };
-            came.push(Came {
-                failing,
-                passed,
-                failed,
-            });
-        }
-    }
-    came
+    index_of(members, limit).came(&told_heads(members))
 }
 
-/// Of the readings of one test or one check, where it is red as [`judged`] reads them: the head of the latest reading
-/// that left it not red before the run of readings that makes it red, none where none did, and the head of the first of
-/// those readings. None where it is not red: no reading is on the head main has, or it does not stand red there.
-fn came_in(mut list: Vec<Seen>, limit: Option<u64>) -> Option<(Option<String>, String)> {
-    list.sort_by_key(|s| (s.time, s.work, s.place));
-    let at = list.iter().rposition(|s| s.current)?;
-    let mut stand = Stand::Not;
-    let mut first: Option<usize> = None;
-    for (n, reading) in list[..=at].iter().enumerate() {
-        stand = stand.after(reading.outcome, limit);
-        match (stand.is_red(), first) {
-            (true, None) => first = Some(n),
-            (false, Some(_)) => first = None,
-            _ => {}
-        }
+/// The index of these works, read afresh.
+fn index_of(members: &[Member<'_>], limit: Option<u64>) -> Index {
+    let mut index = Index::new(limit);
+    // Every work is among the changed ones, so no other is asked for.
+    index.update(members, &[], &|_| None);
+    index
+}
+
+/// A work held, as far as whether main is red is read from it.
+fn member(held: &Held) -> Member<'_> {
+    let main = (held.on.outline()).and_then(|outline| {
+        (outline.from.iter())
+            .find(|(_, source)| source.as_str() == MAIN)
+            .map(|(block, _)| block)
+    });
+    Member {
+        number: held.head.number,
+        work: &held.work,
+        main,
+        ended: held.standing != Standing::Going,
     }
-    let first = first?;
-    let passed = first.checked_sub(1).map(|before| list[before].head.clone());
-    Some((passed, list[first].head.clone()))
+}
+
+/// The index of each project's readings on main, brought up to date as it is asked.
+#[derive(Default)]
+pub(crate) struct Book {
+    /// The place in the works' changes up to which they have been taken in.
+    seen: u64,
+    /// The project each work was taken into.
+    placed: BTreeMap<WorkNumber, String>,
+    projects: BTreeMap<String, Index>,
 }
 
 impl Driver {
@@ -1036,26 +571,22 @@ impl Driver {
     /// What the readings on the heads of main of the project say of each test, each named check and each full workflow
     /// ([`known_of_project`]).
     pub fn known_of(&self, project: &str) -> Vec<Known> {
-        let limit = self.test_limit_of(project);
-        (self.members(Some(project)).into_values())
-            .flat_map(|members| known_of_project(&members, limit))
-            .collect()
+        self.indexed(project, |index, heads| {
+            index.known(heads, &|number| self.works.get(&number).map(|held| &held.work))
+        })
     }
 
     /// Where each test, each named check and each full workflow that is red on the main of the project came to fail
     /// ([`came_of_project`]).
     pub fn red_came(&self, project: &str) -> Vec<Came> {
-        let limit = self.test_limit_of(project);
-        (self.members(Some(project)).into_values())
-            .flat_map(|members| came_of_project(&members, limit))
-            .collect()
+        self.indexed(project, |index, heads| index.came(heads))
     }
 
     /// The projects a work of which, not ended, was last told words of main's head that cannot be read now, since that
     /// version was written and why: what main stands at, and so whether it is red there, is not told by that work.
     pub(crate) fn lost_heads(&self) -> Vec<UnreadableMain> {
         let mut lost = Vec::new();
-        for (project, members) in self.members(None) {
+        for (project, members) in self.going_members(None) {
             let found = (members.iter()).filter(|member| !member.ended).find_map(|member| {
                 let block = member.main?;
                 let ((_, at), text) = (member.work.contents)
@@ -1079,7 +610,7 @@ impl Driver {
     /// order: mostly one, as the engine tells them all each head it reads. None where no work of it that has not ended
     /// has a block of main, as then nothing tells what the head is.
     pub fn main_heads(&self, project: &str) -> Vec<String> {
-        let members = self.members(Some(project));
+        let members = self.going_members(Some(project));
         let mut heads: Vec<String> = (members.values())
             .flat_map(|members| told_heads(members))
             .filter_map(|words| commit_in(&words).map(str::to_string))
@@ -1093,11 +624,61 @@ impl Driver {
     /// its head say ([`of_project`]): what the architect of the project watches ([`crate::watched`]). Neither the works
     /// that wait for main nor the nightly workflows are read: the nightly workflows are watched apart.
     pub(crate) fn red_of_checks(&self, project: &str) -> Option<Red> {
-        let members = self.members(Some(project));
-        let limit = self.test_limit_of(project);
-        let mut red = (members.get(project)).and_then(|members| of_project(project, members, limit, |_| false))?;
+        let mut red = self.indexed(project, |index, heads| index.red(project, heads, Vec::new()))?;
         self.give_limit(&mut red);
         Some(red)
+    }
+
+    /// Asks `ask` of the index of the project, brought up to date with the works changed since it was last asked, and of
+    /// the words of the blocks of main of its works not ended.
+    fn indexed<T: Default>(&self, project: &str, ask: impl FnOnce(&Index, &BTreeSet<Arc<str>>) -> T) -> T {
+        if self.fault.is_some() {
+            return T::default();
+        }
+        self.bring_up_to_date();
+        let members = self.going_members(Some(project));
+        let mut book = self.red_book.borrow_mut();
+        let Some(index) = book.projects.get_mut(project) else {
+            // default: a project with no work has no reading.
+            return T::default();
+        };
+        index.limit(self.test_limit_of(project));
+        let heads = members.get(project).map(|members| told_heads(members));
+        // default: a project with no work going has been told no head.
+        ask(index, &heads.unwrap_or_default())
+    }
+
+    /// Takes into the indexes what the works changed since they were last asked have gained.
+    fn bring_up_to_date(&self) {
+        let mut book = self.red_book.borrow_mut();
+        let book = &mut *book;
+        let (changed, seen) = self.works.changed_since(book.seen);
+        let changed: Vec<WorkNumber> = changed.collect();
+        book.seen = seen;
+        let mut by_project: BTreeMap<&str, (Vec<WorkNumber>, Vec<WorkNumber>)> = BTreeMap::new();
+        for number in changed {
+            let project = self.project_of(number);
+            let was = book.placed.get(&number).map(String::as_str);
+            if let Some(was) = was.filter(|was| Some(*was) != project) {
+                if let Some(index) = book.projects.get_mut(was) {
+                    index.update(&[], &[number], &|_| None);
+                }
+                book.placed.remove(&number);
+            }
+            if let Some(project) = project {
+                book.placed.insert(number, project.to_string());
+                by_project.entry(project).or_default().0.push(number);
+            }
+        }
+        for (project, (numbers, _)) in by_project {
+            let limit = self.test_limit_of(project);
+            let index = (book.projects.entry(project.to_string())).or_insert_with(|| Index::new(limit));
+            let members: Vec<Member<'_>> = (numbers.iter())
+                .filter_map(|number| self.works.get(number))
+                .map(member)
+                .collect();
+            index.update(&members, &[], &|number| self.works.get(&number).map(|held| &held.work));
+        }
     }
 
     /// The limit the project's declaration writes for one test, as last read; none where it writes none.
@@ -1118,10 +699,11 @@ impl Driver {
         (self.works.get(&work)).and_then(|held| held.item.project.as_deref())
     }
 
-    /// The works of each project, only the project named where one is, as far as whether main is red is read from them.
-    fn members(&self, only: Option<&str>) -> BTreeMap<&str, Vec<Member<'_>>> {
+    /// The works not settled of each project, only the project named where one is, as far as the heads of main they
+    /// were told are read from them: a work that has ended is told none.
+    fn going_members(&self, only: Option<&str>) -> BTreeMap<&str, Vec<Member<'_>>> {
         let mut by_project: BTreeMap<&str, Vec<Member<'_>>> = BTreeMap::new();
-        for held in self.shown() {
+        for held in self.works.unsettled().filter(|_| self.fault.is_none()) {
             let Some(project) = held
                 .item
                 .project
@@ -1130,30 +712,22 @@ impl Driver {
             else {
                 continue;
             };
-            let main = (held.on.outline()).and_then(|outline| {
-                (outline.from.iter())
-                    .find(|(_, source)| source.as_str() == MAIN)
-                    .map(|(block, _)| block)
-            });
-            by_project.entry(project).or_default().push(Member {
-                number: held.head.number,
-                work: &held.work,
-                main,
-                ended: held.standing != Standing::Going,
-            });
+            by_project.entry(project).or_default().push(member(held));
         }
         by_project
     }
 
     /// The projects whose main is red, only the project named where one is.
     fn red_in(&self, only: Option<&str>) -> Vec<Red> {
-        let mut reds: Vec<Red> = (self.members(only).into_iter())
-            .filter_map(|(project, members)| {
-                of_project(project, &members, self.test_limit_of(project), |number| {
-                    self.waits_for_main(number)
-                })
-            })
-            .collect();
+        let projects: Vec<String> = (self.going_members(only).into_keys()).map(str::to_string).collect();
+        let mut reds: Vec<Red> = Vec::new();
+        for project in projects {
+            let waiting: Vec<WorkNumber> = (self.going_members(Some(&project)).values().flatten())
+                .filter(|m| !m.ended && m.main.is_some() && self.waits_for_main(m.number))
+                .map(|m| m.number)
+                .collect();
+            reds.extend(self.indexed(&project, |index, heads| index.red(&project, heads, waiting)));
+        }
         for red in &mut reds {
             self.give_limit(red);
         }
@@ -1760,80 +1334,28 @@ mod tests {
         );
     }
 
-    // A merge is read only where it matters: for the tests and the named checks that are failing on main when it is made,
-    // which it ends, and, where it landed the head main has, for all that ever failed, so that every reading stands on a
-    // head. One made before a failure, or after a merge ended it, is not read however many pass what failed, and one
-    // made while another fails is read for that one alone. A test that failed only on a head main has left, and that no
-    // merge landing the head main has passes, is read for nowhere: it has no span to give. Well under a second alone; no
-    // other test holds which merges are read.
+    // A merge's pass is read where the test is red when the merge is made, or where the merge landed the head main has: a
+    // pass of one made while the test is not red is no head it last passed on. Fails where the head of that merge is
+    // given as the one the red came in after.
     #[test]
-    fn a_merge_is_read_only_for_what_is_failing_on_main_and_all_that_failed_where_it_landed_the_head_main_has() {
+    fn a_merge_pass_made_while_a_test_is_not_red_is_no_head_it_last_passed_on() {
         let block = BlockId(MAIN_BLOCK.to_string());
-        // The work that read main's head: `t` and the named check `lint` failed on a head main has left, then `s` and `r`
-        // on another, and `t` again a good while after.
         let mut found = work_of(100);
         says(&mut found, 1, "main at CUR");
-        check(&mut found, 5, "1", "own", "A", &[("t", false)], &[("t", false)]);
-        push(
-            &mut found,
-            8,
-            with_jobs(
-                reading("run/1/round/1", Source::Fast, "A", &[]),
-                vec![job("lint", false, true)],
-            ),
-        );
-        push(
-            &mut found,
-            9,
-            reading("run/1/round/1", Source::Fast, "B", &[("s", false), ("r", false)]),
-        );
-        check(&mut found, 30, "2", "own2", "A", &[("t", false)], &[("t", false)]);
-        // A work that merged at the place `at`, landing `head`, of a commit whose full workflows passed `t`, `lint`, a test
-        // that never failed, `r`, and `s` unless it is the one that landed the head main has.
-        let merging = |at: u64, head: &str| {
-            let mut work = work_of(100);
-            let mut tests = vec![("t", true), ("never failed", true), ("r", true)];
-            if head != "CUR" {
-                tests.push(("s", true));
-            }
-            let passed = with_jobs(
-                reading("run/9/round/1", Source::Full, "F", &tests),
-                vec![job("lint", true, true)],
-            );
-            push(&mut work, at - 1, passed);
-            work.merges.push(Merged {
-                at: Seq(at),
-                checked: "F".to_string(),
-                commit: head.to_string(),
-            });
-            work
-        };
-        // At the times 300 (before the first failure), 1000 (ends the first failures), 2000 (after they ended), 4000
-        // (ends the second failure, which is of `t` alone), 5000 (after it ended) and 6000 (lands the head main has).
-        let merges: Vec<Work> = [(3, "P0"), (10, "P1"), (20, "P2"), (40, "P3"), (50, "P4"), (60, "CUR")]
-            .iter()
-            .map(|(at, head)| merging(*at, head))
-            .collect();
-        let mut members = vec![member(1, &found, &block, false)];
-        members.extend(
-            merges
-                .iter()
-                .enumerate()
-                .map(|(i, work)| member(i as u64 + 2, work, &block, true)),
-        );
-        let readings: Vec<(WorkNumber, Vec<Said<'_>>)> = (members.iter())
-            .map(|m| (m.number, runs_on_main(m.work, &|_| true)))
-            .collect();
-        let read: Vec<(u64, &str, usize, usize)> =
-            (carried(&members, &readings, &|commit| commit == "CUR", Some(LIMIT)).iter())
-                .map(|(work, said)| (work.0, said.commit, said.tests.len(), said.checks.len()))
-                .collect();
-        assert_eq!(
-            read,
-            [(3, "P1", 2, 1), (5, "P3", 1, 0), (7, "CUR", 2, 1)],
-            "P0, P2 and P4 are not read; P1 is read for `t` and `r`, which the head main has passes, and `lint`, and not for \
-             `s`, which it has not; P3 only for `t`; the test that never failed is in none"
-        );
+        check(&mut found, 5, "1", "C", "A", &[("t", true)], &[("t", true)]);
+        check(&mut found, 30, "2", "D", "CUR", &[("t", false)], &[("t", false)]);
+        let mut fixer = work_of(100);
+        let passed = reading("run/9/round/1", Source::Full, "F", &[("t", true)]);
+        push(&mut fixer, 9, passed);
+        fixer.merges.push(Merged {
+            at: Seq(10),
+            checked: "F".to_string(),
+            commit: "M".to_string(),
+        });
+        let members = [member(1, &found, &block, false), member(2, &fixer, &block, true)];
+        let came = came_of_project(&members, Some(LIMIT));
+        assert_eq!(came.len(), 1, "{came:?}");
+        assert_eq!((came[0].passed.as_deref(), came[0].failed.as_str()), (Some("A"), "CUR"));
     }
 
     // What the work found before it merged is no reading of main: with main's head still the one that failed, the passes
@@ -2530,5 +2052,204 @@ mod tests {
                 failed: "A".to_string(),
             }]
         );
+    }
+    // The index kept by the driver is brought up to date a changed work at a time, and says what reading every work
+    // afresh says, whatever the order: a subject found failing after its passes were taken in has them read again.
+    #[test]
+    fn an_index_fed_a_work_at_a_time_says_what_reading_every_work_says() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let mut first = work_of(40);
+        let mut second = work_of(40);
+        says(&mut first, 1, "main is at A");
+        says(&mut second, 1, "main is at A");
+        let mut kept = Index::new(Some(LIMIT));
+        type Step = (u64, u64, &'static str, &'static str, &'static str, bool);
+        // Work, place, asking, commit, head, and whether the test passed on the head.
+        let steps: [Step; 6] = [
+            (1, 5, "1", "C", "A", true),
+            (2, 10, "2", "D", "A", true),
+            (1, 15, "3", "E", "A", false),
+            (2, 20, "4", "F", "A", true),
+            (2, 25, "5", "G", "A", false),
+            (1, 30, "6", "H", "A", false),
+        ];
+        for (by, at, asking, commit, head, passed) in steps {
+            let work = if by == 1 { &mut first } else { &mut second };
+            check(work, at, asking, commit, head, &[("t", passed)], &[("t", passed)]);
+            let members = [member(1, &first, &block, false), member(2, &second, &block, false)];
+            let changed = [member(by, if by == 1 { &first } else { &second }, &block, false)];
+            let works: BTreeMap<WorkNumber, &Work> = members.iter().map(|m| (m.number, m.work)).collect();
+            kept.update(&changed, &[], &|number| works.get(&number).copied());
+            let heads = told_heads(&members);
+            assert_eq!(
+                kept.red("project", &heads, Vec::new()),
+                of_project("project", &members, Some(LIMIT), |_| false),
+                "after place {at}"
+            );
+            assert_eq!(
+                kept.came(&heads),
+                came_of_project(&members, Some(LIMIT)),
+                "after place {at}"
+            );
+            assert_eq!(
+                kept.known(&heads, &|number| works.get(&number).copied()),
+                known_of_project(&members, Some(LIMIT)),
+                "after place {at}"
+            );
+        }
+        // A work that leaves the project takes its readings with it.
+        kept.update(&[], &[WorkNumber(1)], &|_| None);
+        let members = [member(2, &second, &block, false)];
+        let heads = told_heads(&members);
+        assert_eq!(
+            kept.red("project", &heads, Vec::new()),
+            of_project("project", &members, Some(LIMIT), |_| false)
+        );
+    }
+
+    // A reading put in costs what it and the readings after it cost, however many came before it.
+    #[test]
+    fn a_reading_put_into_the_index_reads_none_of_those_before_it() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let read_by_one_more = |earlier: u64| {
+            let mut work = work_of(5 * earlier + 10);
+            says(&mut work, 1, "main is at A");
+            let mut kept = Index::new(Some(LIMIT));
+            for n in 0..=earlier {
+                let before = kept.read;
+                let ask = n.to_string();
+                check(
+                    &mut work,
+                    5 * n + 5,
+                    &ask,
+                    &format!("C{n}"),
+                    "A",
+                    &[("t", false)],
+                    &[("t", false)],
+                );
+                kept.update(&[member(1, &work, &block, false)], &[], &|_| None);
+                if n == earlier {
+                    return kept.read - before;
+                }
+            }
+            unreachable!("the last check returns")
+        };
+        assert_eq!(read_by_one_more(30), read_by_one_more(3));
+    }
+
+    /// The next number of a sequence that is the same on every run.
+    fn next(seed: &mut u64, below: u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (*seed >> 33) % below
+    }
+
+    // The same over histories of every kind of reading: tests that pass, fail and are judged over the limit, named
+    // checks and full workflows, merges that land heads, heads that move on and back, a limit that changes and a work
+    // that leaves the project. Fails where reading again from the earliest changed reading gives another red, another
+    // start of it, another head it came after or another of what is known of a head than reading everything.
+    #[test]
+    fn the_index_says_what_reading_every_work_says_over_every_kind_of_reading() {
+        let block = BlockId(MAIN_BLOCK.to_string());
+        let heads = ["A", "B", "M1", "M2"];
+        let mut seed = 23;
+        let mut reds = 0;
+        for history in 0..12 {
+            let mut works: Vec<Option<Work>> = (0..3).map(|_| Some(work_of(400))).collect();
+            for work in works.iter_mut().flatten() {
+                says(work, 1, "main at A");
+            }
+            let mut limit = Some(LIMIT);
+            let mut kept = Index::new(limit);
+            let mut gone = None;
+            for step in 1..24_u64 {
+                let at = step * 10;
+                let by = next(&mut seed, 3) as usize;
+                let head = heads[next(&mut seed, 4) as usize];
+                // Main moves for every work, or for this one alone.
+                let moves = next(&mut seed, 3) == 0;
+                for (n, work) in works.iter_mut().enumerate() {
+                    if let Some(work) = work
+                        && (moves || n == by)
+                    {
+                        says(work, at + 9, &format!("main at {head}"));
+                    }
+                }
+                if let Some(work) = &mut works[by] {
+                    let asking = format!("run/{step}/round/1");
+                    let commit = format!("C{step}");
+                    let tests = |seed: &mut u64, asking: &str, source, on: &str| {
+                        let mut read = reading(asking, source, on, &[]);
+                        for name in ["t", "u"] {
+                            if next(seed, 3) == 0 {
+                                continue;
+                            }
+                            read.tests.push(Test {
+                                test: NamedTest::of("unit", name),
+                                passed: next(seed, 3) > 0,
+                                millis: Some([10, 300][next(seed, 2) as usize]),
+                                over_line: next(seed, 6) == 0,
+                                machine: None,
+                            });
+                        }
+                        read
+                    };
+                    let full = tests(&mut seed, &asking, Source::Full, &commit);
+                    push(work, at, full);
+                    push(work, at + 1, reading(&asking, Source::Fast, &commit, &[]));
+                    let mut on_main = tests(&mut seed, &asking, Source::Fast, head);
+                    if next(&mut seed, 2) == 0 {
+                        on_main.jobs = vec![job("lint", next(&mut seed, 2) == 0, true)];
+                    }
+                    push(work, at + 2, on_main);
+                    if next(&mut seed, 4) == 0 {
+                        let jobs = vec![job("all", next(&mut seed, 2) == 0, false)];
+                        push(
+                            work,
+                            at + 3,
+                            with_jobs(reading(&asking, Source::MainFull, head, &[]), jobs),
+                        );
+                    }
+                    if next(&mut seed, 3) == 0 {
+                        work.merges.push(Merged {
+                            at: Seq(at + 4),
+                            checked: commit,
+                            commit: ["M1", "M2"][next(&mut seed, 2) as usize].to_string(),
+                        });
+                    }
+                }
+                if step % 7 == 0 {
+                    limit = [Some(LIMIT), Some(500), None][next(&mut seed, 3) as usize];
+                    kept.limit(limit);
+                }
+                if step == 18 {
+                    gone = Some(by);
+                    works[by] = None;
+                }
+                let members: Vec<Member<'_>> = (works.iter().enumerate())
+                    .filter_map(|(n, work)| Some(member(n as u64 + 1, work.as_ref()?, &block, false)))
+                    .collect();
+                let by_number: BTreeMap<WorkNumber, &Work> = members.iter().map(|m| (m.number, m.work)).collect();
+                let changed: Vec<Member<'_>> = (members.iter())
+                    .filter(|m| m.number == WorkNumber(by as u64 + 1))
+                    .map(|m| member(m.number.0, m.work, &block, false))
+                    .collect();
+                let left: Vec<WorkNumber> = (gone.iter()).map(|n| WorkNumber(*n as u64 + 1)).collect();
+                kept.update(&changed, &left, &|number| by_number.get(&number).copied());
+                let told = told_heads(&members);
+                let red = kept.red("project", &told, Vec::new());
+                reds += usize::from(red.is_some());
+                let after = format!("history {history}, step {step}");
+                assert_eq!(red, of_project("project", &members, limit, |_| false), "{after}");
+                assert_eq!(kept.came(&told), came_of_project(&members, limit), "{after}");
+                assert_eq!(
+                    kept.known(&told, &|number| by_number.get(&number).copied()),
+                    known_of_project(&members, limit),
+                    "{after}"
+                );
+            }
+        }
+        assert!(reds > 40, "the histories make main red often enough to tell: {reds}");
     }
 }

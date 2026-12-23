@@ -32,7 +32,7 @@ impl Driver {
     /// text.
     pub fn texts_left(&self) -> TextsLeft {
         let mut left = TextsLeft::default();
-        for held in self.works.values() {
+        for held in self.works.every() {
             left.add(&held.work);
         }
         left

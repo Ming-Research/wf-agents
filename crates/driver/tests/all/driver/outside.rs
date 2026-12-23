@@ -228,3 +228,44 @@ fn a_head_of_main_that_cannot_be_read_holds_back_no_work_and_is_in_no_line_for_t
         "the failure is kept, as it is said on the System view"
     );
 }
+
+/// How many works the driver goes over as the head of main is said again, and as it moves, where this many works ran a
+/// round and ended.
+fn visits_where_ended(ended: usize) -> (u64, u64) {
+    let mut h = H::with(vec![watched()]);
+    h.checking = false;
+    let (_, target) = h.add(new_item("target", &[], "watched"));
+    h.outside("main", "Main is at 1.");
+    h.let_on(target);
+    for n in 0..ended {
+        // Under the home of the target, so that no home of its own, which never ends, is added beside it.
+        let (_, work) = h.add(NewItem {
+            under: vec![ItemNumber(2)],
+            ..new_item(&format!("ended {n}"), &[], "watched")
+        });
+        h.outside("main", "Main is at 1.");
+        h.let_on(work);
+        h.on(work, Event::Cancelled { why: None });
+        let todos = h.stops(work);
+        h.released(todos);
+    }
+    h.outside("main", "Main is at 2.");
+    let before = h.d().works_visited();
+    assert!(h.outside("main", "Main is at 2.").is_empty());
+    let again = h.d().works_visited() - before;
+    let before = h.d().works_visited();
+    h.outside("main", "Main is at 3.");
+    (again, h.d().works_visited() - before)
+}
+
+#[test]
+fn a_head_of_main_said_goes_over_no_ended_work_and_one_said_again_asks_no_work_to_begin() {
+    // Under a second on a store on disk: two histories, the second with one work more; a count of the works gone over
+    // does not grow with works held only if it is read from two histories.
+    let none = visits_where_ended(0);
+    assert_eq!(visits_where_ended(1), none);
+    // A head said again is compared with what each work going on holds, and no more: asking which may begin a round
+    // goes over them many times, as a head that moved does.
+    let (again, moved) = none;
+    assert!(again * 4 < moved, "said again {again}, moved {moved}");
+}

@@ -165,3 +165,43 @@ fn a_work_changed_in_the_store_behind_the_driver_that_no_call_touches_is_found_w
     change_the_first_thing_written(&h, changed);
     h.on(other, wrote("request", Outsider::Person, None));
 }
+
+/// How many works the driver goes over as a round of a running work is returned, where this many works ran a round and
+/// ended between that work's first round and the returned one.
+fn visits_where_ended(ended: usize) -> u64 {
+    let mut h = H::new();
+    h.checking = false;
+    let (_, target) = h.add(new_item("target", &[], "judged"));
+    h.on(target, wrote("request", Outsider::Person, None));
+    h.let_on(target);
+    h.hands_in(target, &[("verdict", Some("yes"))]);
+    for n in 0..ended {
+        // Under the home of the target, so that no home of its own, which never ends, is added beside it.
+        let (_, w) = h.add(driver::NewItem {
+            under: vec![ItemNumber(2)],
+            ..new_item(&format!("ended {n}"), &[], "judged")
+        });
+        h.on(w, wrote("request", Outsider::Person, None));
+        h.let_on(w);
+        h.hands_in(w, &[("verdict", Some("yes"))]);
+        h.on(w, Event::Cancelled { why: None });
+        let todos = h.stops(w);
+        h.released(todos);
+    }
+    // What the ended works changed is taken in once, by the first round returned after it, as much as they changed.
+    h.hands_in(target, &[("verdict", Some("yes"))]);
+    // The round is read before the count: the harness finds it by going over every work.
+    let (run, ..) = h.round(target);
+    let spent = h.spent();
+    let came = support::hands_in(&[("verdict", Some("yes"))]);
+    let before = h.d().works_visited();
+    h.on(target, Event::Returned { run, came, spent });
+    h.d().works_visited() - before
+}
+
+#[test]
+fn a_returned_round_goes_over_no_work_that_has_ended() {
+    // Under a second on a store on disk: two histories, the second with one work more; a count of the works gone over
+    // does not grow with works held only if it is read from two histories.
+    assert_eq!(visits_where_ended(1), visits_where_ended(0));
+}

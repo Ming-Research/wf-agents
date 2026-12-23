@@ -802,3 +802,88 @@ fn the_root_of_a_project_is_put_at_no_other_level_than_the_root_level_alone_or_a
         vec![(root, Asked::Item(ItemChange::Level("2".to_string()))), also],
     );
 }
+
+// An item at fault has not ended, so an item only it depends on has a parent, as the one definition of an item at a root
+// (`driver::parentless`, which the acts and `wait` share) has it. Fails where the items `wait` names at a root, kept as
+// the works change, take a work at fault for one that ended.
+#[test]
+fn an_item_only_an_item_at_fault_depends_on_has_a_parent() {
+    let mut h = H::new();
+    let (only, _) = h.add(new_item("only", &[], "plain"));
+    let (_, at_fault) = h.add(new_item("at fault", &[only], "plain"));
+    lose_home(&mut h, only);
+    super::attention::at_fault(&mut h, at_fault);
+    // No work of this history has ended.
+    let nodes: Vec<driver::Node<'_, ItemNumber, Option<&str>>> = (h.d().works())
+        .map(|kept| {
+            let item = kept.item;
+            let root = kept.on.stands_at_root();
+            (
+                item.number,
+                item.project.as_deref(),
+                item.depends_on.as_slice(),
+                false,
+                root,
+            )
+        })
+        .collect();
+    let expected = driver::parentless(&nodes);
+    assert_eq!(
+        expected,
+        Default::default(),
+        "every item has a parent or stands at a root"
+    );
+    let kept: std::collections::BTreeSet<ItemNumber> =
+        (h.d().parentless_items().into_iter()).map(|(item, _)| item).collect();
+    assert_eq!(kept, expected);
+}
+
+// An item whose only parent has ended, as records made before acts were held to this keep it, comes to have one that has
+// not: it stands at a root no longer. Its main dependency stays with the ended parent, so that nothing of its own
+// changes. Fails where a dependency added does not have the item checked at a root again.
+#[test]
+fn an_item_with_an_ended_main_parent_leaves_the_root_as_another_comes_to_depend_on_it() {
+    let mut h = H::new();
+    let (item, _) = h.add(new_item("item", &[], "plain"));
+    let (ended, ended_work) = h.add(new_item("ended", &[], "plain"));
+    let todos = h.on(ended_work, Event::MergedOutside { pull: 1, why: None });
+    h.released(todos);
+    let home = h.homes[&item];
+    let kept = [
+        (ended, ItemChange::DependsOn(item)),
+        (home, ItemChange::NoLongerDependsOn(item)),
+    ];
+    store::Storage::change(&mut h.db.open(), Time(h.clock), Some("Kept before."), &kept, &[], None)
+        .expect("the store keeps the changes");
+    h.reopen();
+    let parentless =
+        |h: &H| -> Vec<ItemNumber> { (h.d().parentless_items().into_iter()).map(|(item, _)| item).collect() };
+    assert_eq!(parentless(&h), [item]);
+    h.changes(vec![(home, Asked::Item(ItemChange::DependsOn(item)))])
+        .expect("the home takes the item up again");
+    assert_eq!(h.d().main_dependent(item), Some(ended), "the main dependency stays");
+    assert_eq!(parentless(&h), Vec::<ItemNumber>::new());
+}
+
+// An item at fault has not ended, so one whose only parent has ended, as records made before acts were held to this keep
+// it, stands at a root (`driver::parentless`). Fails where the items `wait` names at a root take it for one that ended,
+// which an ended parent would keep from a root.
+#[test]
+fn an_item_at_fault_whose_only_parent_has_ended_is_at_a_root() {
+    let mut h = H::new();
+    let (item, at_fault) = h.add(new_item("item", &[], "plain"));
+    let (ended, ended_work) = h.add(new_item("ended", &[], "plain"));
+    let todos = h.on(ended_work, Event::MergedOutside { pull: 1, why: None });
+    h.released(todos);
+    let home = h.homes[&item];
+    let kept = [
+        (ended, ItemChange::DependsOn(item)),
+        (home, ItemChange::NoLongerDependsOn(item)),
+    ];
+    store::Storage::change(&mut h.db.open(), Time(h.clock), Some("Kept before."), &kept, &[], None)
+        .expect("the store keeps the changes");
+    h.reopen();
+    super::attention::at_fault(&mut h, at_fault);
+    let parentless: Vec<ItemNumber> = (h.d().parentless_items().into_iter()).map(|(item, _)| item).collect();
+    assert_eq!(parentless, [item]);
+}

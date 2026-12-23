@@ -1199,3 +1199,203 @@ async fn pages_with_different_cursors_are_each_given_what_changed_since_their_ow
         (vec![2], json!("First"))
     );
 }
+
+// The main dependency of an ended item moves as the item that had it lets go of it: the ended item is given again, though
+// nothing of its own happened and no item that changed depends on it any more. Fails where the page keeps it under the
+// item it left.
+#[tokio::test(start_paused = true)]
+async fn an_ended_item_is_given_again_as_the_item_it_stood_under_lets_go_of_it() {
+    let (running, _, handle, _) = kept(trial_script(), BOUND_MS);
+    let router = &running.router;
+    let mut page = Page {
+        items: BTreeMap::new(),
+        cursor: None,
+    };
+    rooted(router, "trial").await;
+    add_item(router, &item("Depended on", json!([]), "trial")).await;
+    add_item(router, &item("Had it", json!([3]), "trial")).await;
+    let main = json!({ "why": "Say where it stands", "changes": [{ "kind": "main", "item": 5, "on": 3 }] });
+    assert_eq!(post(router, "/api/v1/items/changes", &main).await.0, StatusCode::OK);
+    let cancel = json!({ "kind": "cancel" });
+    assert_eq!(
+        post(router, "/api/v1/works/3/acts", &cancel).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(5000).await;
+    page.is_whole(router, &handle, "the depended on item ended").await;
+    assert_eq!(page.items[&3]["mainDependent"], json!(5));
+    let let_go = json!({ "why": "No longer needed", "changes": [{ "kind": "noLongerDependsOn", "item": 5, "on": 3 }] });
+    assert_eq!(post(router, "/api/v1/items/changes", &let_go).await.0, StatusCode::OK);
+    page.is_whole(router, &handle, "the dependency let go").await;
+    assert_ne!(page.items[&3]["mainDependent"], json!(5));
+}
+
+/// What a `wait` with a mark and a read of the items with a cursor go over, each the first after a change: the works
+/// gone over and the items a check looked at, for each, first in a history where no work has ended and again in the same
+/// history after one more item was added and cancelled. The change is a message in the talk of item #1, the root, or,
+/// where `of_their_home` says, a new title of the home the items stand under.
+async fn read_before_and_after_one_ends(of_their_home: bool) -> [[(u64, usize); 2]; 2] {
+    let (running, cache, handle, _) = kept(trial_script(), BOUND_MS);
+    let router = &running.router;
+    // One home for every item added, the project's root, so that no home of its own, which never ends, is added beside
+    // each. No item is let on: what a read goes over is the same whether or not a round is under way.
+    let home = crate::routes::rooted(router, "trial").await;
+    let under_home = async |title: &str| {
+        let mut new = item(title, json!([]), "trial");
+        new["under"] = json!([home]);
+        let (status, answer) = super::post(router, "/api/v1/items", &new).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        answer["work"].as_u64().expect("the item has a work")
+    };
+    under_home("Going").await;
+    pass(5000).await;
+    let visited = async || {
+        let visited = handle.read_at(|driver, _| driver.works_visited()).await;
+        visited.unwrap_or_else(|refusal| panic!("{refusal:?}"))
+    };
+    let waits = async |since: &str| {
+        let answer = super::get_json(router, &format!("/api/v1/attention?since={since}")).await;
+        answer["mark"].as_str().expect("a mark").to_string()
+    };
+    // A message in a talk, which starts no look at a repository: what it changed is all there is to take in.
+    let change = async |after: u64| {
+        if of_their_home {
+            let title = json!({ "kind": "title", "item": home, "title": format!("Home, change {after}") });
+            let asked = json!({ "why": "Say what it is", "changes": [title] });
+            assert_eq!(post(router, "/api/v1/items/changes", &asked).await.0, StatusCode::OK);
+            pass(2000).await;
+            return;
+        }
+        let said = json!({ "to": "architect", "after": after, "text": "Where is it?" });
+        let (status, answer) = super::post_as(router, "/api/v1/items/1/talk", &said, Some("owner")).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        pass(2000).await;
+    };
+    // The first reads start the looks at the repositories and take in what was added and cancelled; what follows each
+    // count of them is taken in the same way.
+    let first = read(router, None).await;
+    let mut cursor_now = cursor(&first);
+    let mut said = 0;
+    let mut counted = async || {
+        pass(2000).await;
+        let whole = super::get_json(router, "/api/v1/attention").await;
+        let since = waits(whole["mark"].as_str().expect("a mark")).await;
+        pass(2000).await;
+        cursor_now = cursor(&read(router, Some(&cursor_now)).await);
+        change(said).await;
+        let (before, looked) = (visited().await, cache.looked());
+        waits(&since).await;
+        let waited = (visited().await - before, cache.looked() - looked);
+        change(said + 1).await;
+        said += 2;
+        let (before, looked) = (visited().await, cache.looked());
+        cursor_now = cursor(&read(router, Some(&cursor_now)).await);
+        [waited, (visited().await - before, cache.looked() - looked)]
+    };
+    let none = counted().await;
+    let work = under_home("Ended").await;
+    let cancel = json!({ "kind": "cancel" });
+    assert_eq!(
+        post(router, &format!("/api/v1/works/{work}/acts"), &cancel).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(5000).await;
+    // Taken in by both kinds of read before the count, as what changed once is read once.
+    super::get_json(router, "/api/v1/attention").await;
+    read(router, None).await;
+    [none, counted().await]
+}
+
+// A `wait` with a mark and a read of the items after a change go over no work that has ended and has nothing under way.
+#[tokio::test(start_paused = true)]
+async fn a_read_of_the_items_goes_over_no_work_that_has_settled() {
+    let [none, one] = read_before_and_after_one_ends(false).await;
+    assert_eq!(one, none);
+}
+
+// A home is changed as any item is, as by a new title, and by each item of its own that ends: a `wait` and a read of the
+// items after it go over none of the items under it that ended and have nothing under way. Fails where a change of a
+// work has every item it depends on looked at again, those that have settled among them.
+#[tokio::test(start_paused = true)]
+async fn a_read_after_a_change_of_a_home_goes_over_no_settled_item_under_it() {
+    let [none, one] = read_before_and_after_one_ends(true).await;
+    assert_eq!(one, none);
+}
+
+// What stands for every planner is gathered once for each change, whatever the number of `wait`s that read it after it:
+// once the looks have ended, a read with nothing taken since gathers nothing, and the first after a change gathers
+// once.
+#[tokio::test(start_paused = true)]
+async fn what_stands_for_every_wait_is_gathered_once_for_each_change() {
+    let (running, cache, _, _) = kept(trial_script(), BOUND_MS);
+    let router = &running.router;
+    greeted(router).await;
+    pass(2000).await;
+    let wait = async || {
+        let answer = super::get_json(router, "/api/v1/attention").await;
+        assert!(answer["mark"].is_string(), "{answer}");
+    };
+    // The first starts the looks at the repositories, whose ends change what the pages are given.
+    wait().await;
+    pass(2000).await;
+    wait().await;
+    let gathered = cache.gathers();
+    wait().await;
+    wait().await;
+    assert_eq!(cache.gathers(), gathered, "nothing was taken since");
+    assert_eq!(
+        add_item(router, &item("Second", json!([]), "trial")).await.0,
+        StatusCode::OK
+    );
+    pass(2000).await;
+    wait().await;
+    pass(2000).await;
+    wait().await;
+    let settled = cache.gathers();
+    wait().await;
+    wait().await;
+    assert_eq!(cache.gathers(), settled, "nothing was taken since");
+    // A message in a talk, which starts no look at a repository.
+    let said = json!({ "to": "architect", "after": 0, "text": "Where is it?" });
+    let (status, answer) = super::post_as(router, "/api/v1/items/1/talk", &said, Some("owner")).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    pass(2000).await;
+    let before = cache.gathers();
+    wait().await;
+    wait().await;
+    assert_eq!(cache.gathers(), before + 1, "one change, gathered once");
+}
+
+// A request held open for `wait` is answered as the engine adds an observation, which no work's record keeps. Fails where
+// what was gathered for every planner is given again though the engine took something since.
+#[tokio::test(start_paused = true)]
+async fn a_held_wait_is_answered_as_the_engine_adds_an_observation() {
+    let (running, _, handle, _) = kept(trial_script(), BOUND_MS);
+    let router = running.router.clone();
+    greeted(&router).await;
+    pass(2000).await;
+    let whole = super::get_json(&router, "/api/v1/attention").await;
+    let marked = whole["mark"].as_str().expect("a mark").to_string();
+    let asking = router.clone();
+    let held =
+        tokio::spawn(
+            async move { super::get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=3600")).await },
+        );
+    pass(1000).await;
+    assert!(!held.is_finished(), "answered with nothing new standing");
+    handle.update_unfinished(
+        "trial",
+        store::UnfinishedUpdate {
+            checkout: "the checkout".to_string(),
+            commit: None,
+            why: "it was not clean".to_string(),
+        },
+    );
+    pass(1000).await;
+    assert!(held.is_finished(), "the observation did not wake the held request");
+    let answer = held.await.expect("the request is answered");
+    let kinds: Vec<&Value> = (answer["lines"].as_array().expect("the lines").iter())
+        .map(|line| &line["kind"])
+        .collect();
+    assert_eq!(kinds, [&json!("observed")], "{answer}");
+}

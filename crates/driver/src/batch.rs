@@ -874,7 +874,7 @@ impl Driver {
         // default: with no item held, the store numbers the first item 1.
         let item = self.of_item.keys().next_back().map_or(1, |last| last.0 + 1);
         // default: with no work held, the store numbers the first work 1.
-        let work = self.works.keys().next_back().map_or(1, |last| last.0 + 1);
+        let work = self.works.last_number().map_or(1, |last| last.0 + 1);
         (ItemNumber(item), WorkNumber(work))
     }
 
@@ -1035,7 +1035,7 @@ impl Driver {
         }
         // The main dependencies as the store keeps them after the batch, which may have moved some.
         match self.store.mains() {
-            Ok(mains) => self.mains = mains,
+            Ok(mains) => self.set_mains(mains),
             Err(fault) => return Err(self.stop(Fault::Store(fault), true)),
         }
         if let Err(fault) = self.keep_times(now) {
@@ -1797,7 +1797,7 @@ impl OnCopies<'_> {
     /// The item of the project whose work, as the whole batch leaves it, has not ended and has the pull request as its
     /// own, or whose item continues it; none where there is no such item.
     fn pull_of_work(&self, copies: &Copies, pull: u64) -> Option<ItemNumber> {
-        let works = (self.driver.works.iter())
+        let works = (self.driver.works.every_numbered())
             // default: a work no act of the batch reached is as the driver holds it.
             .map(|(number, held)| copies.works.get(number).unwrap_or(held))
             .chain(copies.added.iter().map(|new| &new.held));
@@ -2393,7 +2393,7 @@ impl OnCopies<'_> {
     /// on, cancelled or not, stays under that one.
     fn drawn_under(&self, leaves: &[Leave]) -> Vec<Refusal> {
         let driver = self.driver;
-        let mut items: Vec<Item> = driver.works.values().map(|held| held.item.clone()).collect();
+        let mut items: Vec<Item> = driver.works.every().map(|held| held.item.clone()).collect();
         let (mut ended, mut chosen) = (driver.ends(), Vec::new());
         self.leave(leaves, &mut items, &mut ended, &mut chosen);
         let cancelled = changes::cancelled(&ended, &driver.cancelled_unended());

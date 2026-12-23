@@ -45,7 +45,7 @@ fn harness() -> H {
 /// The writer's round of the work under way, which began as the last thing happened, ends `ms` after it began, at
 /// least three seconds, with what came back: its one try ran on the model, its calls grew its context by 100 tokens
 /// in two steps, and it cost `usd` millionths of a dollar.
-fn ends(h: &mut H, work: WorkNumber, ms: u64, usd: u64, came: Came) -> Vec<Todo> {
+pub(super) fn ends(h: &mut H, work: WorkNumber, ms: u64, usd: u64, came: Came) -> Vec<Todo> {
     let began = h.clock;
     let (run, ..) = h.round(work);
     h.on(

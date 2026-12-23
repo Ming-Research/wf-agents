@@ -227,6 +227,10 @@ impl Storage for Unreadable {
         self.store.engine_observations()
     }
 
+    fn observations_place(&self) -> Result<(u64, u64), Fault> {
+        self.store.observations_place()
+    }
+
     fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
         self.store.observations(selection)
     }

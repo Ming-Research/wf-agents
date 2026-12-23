@@ -1097,7 +1097,7 @@ fn main_red_by_a_test_only_over_the_limit_is_told_as_taking_longer_and_not_as_fa
         "Main of the project went red: broken failed, slow took longer than the project's limit for one test (535 ms) \
          on its head."
     );
-    let project = (driver.works.values())
+    let project = (driver.works.every())
         .find_map(|held| held.item.project.clone())
         .expect("the works' project");
     driver.test_limit.insert(project, Some(200));

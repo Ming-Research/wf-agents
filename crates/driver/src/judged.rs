@@ -29,6 +29,8 @@
 
 use std::collections::BTreeMap;
 
+pub(crate) mod kept;
+
 use decide::{CellId, HaltId, Reading, RunId, Seq};
 use flow::Compiled;
 use store::WorkNumber;
@@ -755,11 +757,10 @@ impl<'a> History<'a> {
                 act: true,
                 ..
             } => {
-                // An act is judged among the rounds of its own cell alone.
                 let own = self.list(self.acts.get(cell));
+                let (_, time_line) = round_lines(true, None::<(&Ordered, &Ordered)>, own, &self.empty, least);
                 let judged = Round {
-                    time: (judged_sorted(own, &self.empty, least, Scope::Cell, Scope::Cell))
-                        .map(|line| Against { value: time, line }),
+                    time: time_line.map(|line| Against { value: time, line }),
                     rest: under_way.then(|| rest(own, own, time, least)),
                     ..Round::default()
                 };
@@ -776,13 +777,15 @@ impl<'a> History<'a> {
                 cost,
             } => {
                 let on = model.as_deref();
-                let cost_line = on.and_then(|on| {
-                    let own = self.list(self.cost_of_cell.get(&(cell, on)));
-                    judged_sorted(own, self.list(self.cost.get(on)), least, Scope::Cell, Scope::Flow)
+                let costs = on.map(|on| {
+                    (
+                        self.list(self.cost_of_cell.get(&(cell, on))),
+                        self.list(self.cost.get(on)),
+                    )
                 });
                 let own = self.list(self.time_of_cell.get(cell));
                 let every = &self.lists[TIME];
-                let time_line = judged_sorted(own, every, least, Scope::Cell, Scope::Flow);
+                let (cost_line, time_line) = round_lines(false, costs, own, every, least);
                 let judged = Round {
                     cost: (cost.zip(cost_line)).map(|(value, line)| Against { value, line }),
                     time: time_line.map(|line| Against { value: time, line }),
@@ -807,6 +810,29 @@ impl<'a> History<'a> {
             }
         }
     }
+}
+
+/// The lines a round is judged by, of its cost and of its time: `costs` are what the agents' rounds of its cell on its
+/// model cost and those of every cell on it, `own` how long the rounds of its cell took and `every` how long every
+/// agent's round did, each sorted. An act is judged among the rounds of its own cell alone, and has no line of cost.
+fn round_lines<A, B, C, D>(
+    act: bool,
+    costs: Option<(&A, &B)>,
+    own: &C,
+    every: &D,
+    least: usize,
+) -> (Option<Line>, Option<Line>)
+where
+    A: Sorted + ?Sized,
+    B: Sorted + ?Sized,
+    C: Sorted + ?Sized,
+    D: Sorted + ?Sized,
+{
+    if act {
+        return (None, judged_sorted(own, &[][..], least, Scope::Cell, Scope::Cell));
+    }
+    let cost = costs.and_then(|(own, every)| judged_sorted(own, every, least, Scope::Cell, Scope::Flow));
+    (cost, judged_sorted(own, every, least, Scope::Cell, Scope::Flow))
 }
 
 /// The list of this key, made where there is none yet.

@@ -19,8 +19,8 @@
 //! starts no git. A look that failed gives no lines, as a look that cannot be made always has, and is made again when
 //! the work has a record. The rule for when what git says is old is here and nowhere else.
 
-use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -31,6 +31,7 @@ use service::{Handle, Levels, OfWork, Refusal, Seen};
 use store::WorkNumber;
 use work::Time;
 
+use crate::attention::{Failed, Gathered, Stamp};
 use crate::works::{Broken, EveryWork, Item, Items, Now, Others, Outages, Summary, asked};
 
 /// How long a summary of a work with something under way is kept before it is worked out again, for its time bar: the
@@ -107,6 +108,8 @@ enum LastLook {
 
 /// An item as the cache keeps it.
 struct Entry {
+    /// The work of the item.
+    number: WorkNumber,
     key: Inputs,
     built_at: Time,
     /// Of a work whose flow never ends, the next time its spend over the last 24 hours, or the line it is judged by,
@@ -117,6 +120,8 @@ struct Entry {
     live_bar: bool,
     /// The item as [`Item::of`] gives it, with no lines of what git says.
     base: Item,
+    /// The item as the pages are given it, shared with what reads every item.
+    given: Arc<Item>,
     looked: LastLook,
     /// Whether a look at the work is under way, off the loop.
     looking: bool,
@@ -137,6 +142,16 @@ struct Inner {
     /// How many changes of an item there have been.
     rev: u64,
     entries: BTreeMap<u64, Entry>,
+    /// The items by the place of their last change ([`Entry::rev`]).
+    by_rev: BTreeMap<u64, u64>,
+    /// Those with a time they are due at ([`Entry::due`]), by it.
+    due: BTreeSet<(Time, u64)>,
+    /// Those no look has ended for.
+    never: BTreeSet<u64>,
+    /// The works to look at once more though nothing of them changed: a look ended at what they had moved past.
+    again: BTreeSet<WorkNumber>,
+    /// The place of the latest change of a work a check looked at ([`Driver::works_to_look_at`]).
+    seen: u64,
     /// What holds every work at once as the last check found it, which every summary is made from.
     outages: Option<Outages>,
     /// The switch setting used to name who can end waits in the cached summaries.
@@ -159,6 +174,12 @@ pub struct ItemsCache {
     looked: tokio::sync::Notify,
     /// How many summaries have been worked out.
     built: AtomicUsize,
+    /// What the things for every planner were last gathered as, with what from.
+    gathered: Mutex<Option<(Stamp, Gathered)>>,
+    /// How many times they have been gathered.
+    gathers: AtomicUsize,
+    /// How many works' items a check has looked at, which the test of what a read costs reads.
+    items_looked: AtomicUsize,
 }
 
 impl ItemsCache {
@@ -188,6 +209,11 @@ impl ItemsCache {
                 boot: format!("{:x}", RandomState::new().build_hasher().finish()),
                 rev: 0,
                 entries: BTreeMap::new(),
+                by_rev: BTreeMap::new(),
+                due: BTreeSet::new(),
+                never: BTreeSet::new(),
+                again: BTreeSet::new(),
+                seen: 0,
                 outages: None,
                 architect_answers: false,
                 waking: None,
@@ -195,6 +221,9 @@ impl ItemsCache {
             }),
             looked: tokio::sync::Notify::new(),
             built: AtomicUsize::new(0),
+            gathered: Mutex::new(None),
+            gathers: AtomicUsize::new(0),
+            items_looked: AtomicUsize::new(0),
         }
     }
 
@@ -203,13 +232,51 @@ impl ItemsCache {
         self.built.load(Ordering::Relaxed)
     }
 
+    /// How many works' items the checks have looked at since the cache was made.
+    pub fn looked(&self) -> usize {
+        self.items_looked.load(Ordering::Relaxed)
+    }
+
+    /// How many times the things for every planner have been gathered since the cache was made.
+    pub fn gathers(&self) -> usize {
+        self.gathers.load(Ordering::Relaxed)
+    }
+
+    /// The place of the latest change of an item.
+    pub(crate) fn revision_of_items(&self) -> u64 {
+        self.lock().rev
+    }
+
+    /// What `gather` gives, kept and given again while it is asked of the same stamp and nothing has come to stand by
+    /// time alone since.
+    pub(crate) fn gathered(
+        &self,
+        stamp: Stamp,
+        now: Time,
+        gather: impl FnOnce() -> Result<Gathered, Failed>,
+    ) -> Result<Gathered, Failed> {
+        // default: what is kept is whole once it is in, so a poisoned lock is taken over.
+        let mut kept = self.gathered.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((of, gathered)) = &*kept
+            && *of == stamp
+            && gathered.next.is_none_or(|next| now < next)
+        {
+            return Ok(gathered.clone());
+        }
+        let gathered = gather()?;
+        self.gathers.fetch_add(1, Ordering::Relaxed);
+        *kept = Some((stamp, gathered.clone()));
+        Ok(gathered)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         // Each entry is whole once it is in.
         // default: each entry is whole once it is in, so a poisoned lock is taken over.
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Checks every item against the driver, as the loop's read does: works out again each whose inputs changed, and
+    /// Checks the items against the driver, as the loop's read does: only those that may say otherwise than at the
+    /// last check ([`Driver::works_to_look_at`]), unless what every summary is made from changed. works out again each whose inputs changed, and
     /// starts the looks at the repositories that are due. It reads nothing but the driver and the cache, and runs on the
     /// loop. A look is marked as under way and started together, here, so that a read the page gave up after the loop
     /// ran this leaves no item marked with no look under way.
@@ -222,10 +289,20 @@ impl ItemsCache {
         let architect_answers = driver.architect_answers();
         let wait_makers_changed = inner.architect_answers != architect_answers;
         let mut every: Option<EveryWork> = None;
-        let mut checked = Checked { never: Vec::new() };
         // The items as they stand among the others, read once for every item's hold.
         let standings = driver.standings();
-        for kept in driver.works() {
+        let (mut numbers, seen) = driver.works_to_look_at(inner.seen);
+        numbers.extend(inner.again.iter().copied());
+        let due = (inner.due.iter()).take_while(|(due, _)| now >= *due);
+        let named = bar.into_iter().chain(due.map(|(_, item)| *item).collect::<Vec<_>>());
+        numbers.extend(named.filter_map(|item| Some(inner.entries.get(&item)?.number)));
+        let every_work = everything_changed || wait_makers_changed;
+        let looked_at: Box<dyn Iterator<Item = driver::Kept<'_>>> = match every_work {
+            true => Box::new(driver.works()),
+            false => Box::new(numbers.iter().filter_map(|number| driver.work(*number))),
+        };
+        for kept in looked_at {
+            self.items_looked.fetch_add(1, Ordering::Relaxed);
             let (number, item) = (kept.head.number, kept.item.number.0);
             let moments = kept.work.moments.len();
             let key = Inputs::of(
@@ -271,26 +348,41 @@ impl ItemsCache {
                         || decide::first_let_go_on(&kept.flow.flow, &kept.work.records).is_some());
                 self.built.fetch_add(1, Ordering::Relaxed);
                 let (looked, looking, rev, old) = match inner.entries.remove(&item) {
-                    Some(entry) => (entry.looked, entry.looking, entry.rev, Some(entry.json)),
+                    Some(entry) => {
+                        if let Some(due) = entry.due {
+                            inner.due.remove(&(due, item));
+                        }
+                        (entry.looked, entry.looking, entry.rev, Some(entry.json))
+                    }
                     None => (LastLook::Never, false, 0, None),
                 };
                 let mut entry = Entry {
+                    number,
                     key,
                     built_at: now,
                     due: (driver.spent_lately(number, now)).and_then(|lately| lately.until),
                     live_bar,
+                    given: Arc::new(base.clone()),
                     base,
                     looked,
                     looking,
                     json: String::new(),
                     rev,
                 };
-                let json = written(&entry)?;
+                let json = write_out(&mut entry)?;
                 if old.as_ref() != Some(&json) {
                     inner.rev += 1;
+                    inner.by_rev.remove(&entry.rev);
                     entry.rev = inner.rev;
+                    inner.by_rev.insert(entry.rev, item);
                 }
                 entry.json = json;
+                if let Some(due) = entry.due {
+                    inner.due.insert((due, item));
+                }
+                if matches!(entry.looked, LastLook::Never) {
+                    inner.never.insert(item);
+                }
                 inner.entries.insert(item, entry);
             }
             let Some(entry) = inner.entries.get_mut(&item) else {
@@ -307,14 +399,16 @@ impl ItemsCache {
                 entry.looking = true;
                 self.look(item, moments, of);
             }
-            if matches!(entry.looked, LastLook::Never) {
-                checked.never.push(item);
-            }
         }
+        inner.seen = seen;
+        inner.again.clear();
+        let checked = Checked {
+            never: inner.never.iter().copied().collect(),
+        };
         inner.outages = Some(outages);
         inner.levels = Some(levels);
         inner.architect_answers = architect_answers;
-        let due = inner.entries.values().filter_map(|entry| entry.due).min();
+        let due = inner.due.first().map(|(due, _)| *due);
         if let Some(due) = due
             && inner.waking.is_none_or(|waking| due < waking)
         {
@@ -375,20 +469,31 @@ impl ItemsCache {
             };
             // An item that cannot be written out is not kept: the pages are told it changed, and the read they make
             // works it out again, where a failed write is the read's failure, said to the page (as in `fresh`).
-            let changed = match written(&entry) {
+            let changed = match write_out(&mut entry) {
                 Ok(json) => {
                     let changed = json != entry.json;
                     if changed {
                         inner.rev += 1;
+                        inner.by_rev.remove(&entry.rev);
                         entry.rev = inner.rev;
+                        inner.by_rev.insert(entry.rev, item);
                         entry.json = json;
+                    }
+                    inner.never.remove(&item);
+                    if moved {
+                        inner.again.insert(entry.number);
                     }
                     inner.entries.insert(item, entry);
                     changed
                 }
                 // default: an item that cannot be written out is not kept: the pages are told it changed, and the read
                 // they make says the failure.
-                Err(_) => true,
+                Err(_) => {
+                    inner.by_rev.remove(&entry.rev);
+                    inner.never.remove(&item);
+                    inner.again.insert(entry.number);
+                    true
+                }
             };
             (changed, moved)
         };
@@ -445,10 +550,17 @@ impl ItemsCache {
             let rev: u64 = rev.parse().ok()?;
             (boot == inner.boot && rev <= inner.rev).then_some(rev)
         });
-        let changed: Vec<&str> = (inner.entries.values())
-            .filter(|entry| after.is_none_or(|after| entry.rev > after))
-            .map(|entry| entry.json.as_str())
-            .collect();
+        let changed: Vec<&str> = match after {
+            None => inner.entries.values().map(|entry| entry.json.as_str()).collect(),
+            Some(after) => {
+                // In the order of the items' numbers, as the whole list is.
+                let items: BTreeSet<u64> = (inner.by_rev.range(after + 1..)).map(|(_, item)| *item).collect();
+                (items.iter())
+                    .filter_map(|item| inner.entries.get(item))
+                    .map(|entry| entry.json.as_str())
+                    .collect()
+            }
+        };
         let outage = inner.outages.as_ref().and_then(|outages| outages.agents.as_ref());
         let cursor = format!("{}.{}", inner.boot, inner.rev);
         let again = bar.is_none_or(|item| inner.entries.get(&item).is_some_and(|entry| entry.live_bar));
@@ -466,10 +578,10 @@ impl ItemsCache {
         ))
     }
 
-    /// Every item as the pages are given it, as the last check against the driver left it ([`ItemsCache::check`]), with
-    /// no wait for a look at a repository: what the pages count from.
-    pub(crate) fn items(&self) -> Vec<Item> {
-        self.lock().entries.values().map(shown).collect()
+    /// One item as the pages are given it, as the last check against the driver left it ([`ItemsCache::check`]), with no
+    /// wait for a look at a repository.
+    pub(crate) fn item(&self, item: u64) -> Option<Arc<Item>> {
+        self.lock().entries.get(&item).map(|entry| entry.given.clone())
     }
 
     /// Every item, as the pages are given them whole.
@@ -507,9 +619,10 @@ fn shown(entry: &Entry) -> Item {
     item
 }
 
-/// The item as the pages are given it, written out.
-fn written(entry: &Entry) -> Result<String, Broken> {
-    serde_json::to_string(&shown(entry)).map_err(|e| Broken(e.to_string()))
+/// Makes the item as the pages are given it now ([`Entry::given`]), and writes it out.
+fn write_out(entry: &mut Entry) -> Result<String, Broken> {
+    entry.given = Arc::new(shown(entry));
+    serde_json::to_string(&*entry.given).map_err(|e| Broken(e.to_string()))
 }
 
 /// A text as a JSON string.

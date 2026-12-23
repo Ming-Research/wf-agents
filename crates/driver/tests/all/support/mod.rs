@@ -883,6 +883,10 @@ impl Storage for Failing {
         self.store.engine_observations()
     }
 
+    fn observations_place(&self) -> Result<(u64, u64), store::Fault> {
+        self.store.observations_place()
+    }
+
     fn observations(&self, selection: &store::Selection) -> Result<store::Listing, store::Fault> {
         self.store.observations(selection)
     }
@@ -2445,6 +2449,15 @@ impl H {
     /// What must hold after every call the driver took.
     pub fn check(&self) {
         let d = self.d();
+        // What the driver keeps a change at a time is what every work and item gives read afresh.
+        assert!(
+            d.item_index_is_afresh(),
+            "the index of the items differs from one built afresh"
+        );
+        assert!(
+            d.outages_are_afresh(),
+            "a shared wait differs from the one every work's rounds give"
+        );
         let heads: Vec<WorkHead> = d.works().map(|k| k.head.clone()).collect();
         assert_eq!(
             self.reader.works().expect("the works are read"),

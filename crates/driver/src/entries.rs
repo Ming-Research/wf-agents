@@ -289,7 +289,7 @@ impl Driver {
         source: &str,
         said: &dyn Fn(&flow::Block) -> String,
     ) -> Vec<(WorkNumber, decide::BlockId, String)> {
-        (self.works.iter())
+        (self.works.unsettled_numbered())
             .filter(|(_, held)| held.standing == Standing::Going && held.item.project.as_deref() == Some(project))
             .filter_map(|(number, held)| {
                 let (block, declared) = record_of(&held.flow, source)?;
@@ -331,7 +331,7 @@ impl Driver {
     /// only in memory, so reloading from the store after a rollback would lose them.
     pub(super) fn copies_for_talk_answer(&self, item_work: WorkNumber, talk: &Talk) -> Vec<(WorkNumber, Held)> {
         self.works
-            .iter()
+            .every_numbered()
             .filter(|&(&number, held)| {
                 number == item_work
                     || (held.standing == Standing::Going

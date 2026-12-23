@@ -1456,7 +1456,7 @@ impl Service {
 
     /// Takes one thing: gives it to the driver, hands out what is to be done, and tells whoever listens what changed.
     fn take_it(&mut self, message: Message) -> Result<(), Fault> {
-        let before = self.sizes();
+        let before = self.driver.growth();
         // A keep-warm ping begins without a work record. The bar counts its item until the ping ends.
         let pinging = self.pinging.len();
         let mut items = false;
@@ -1465,6 +1465,9 @@ impl Service {
         let mut answered = false;
         // Whether the engine's own state changed, which no record of a work holds.
         let mut engine = false;
+        if !matches!(message, Message::Read(_)) {
+            self.driver.took();
+        }
         match message {
             Message::Read(reader) => {
                 let now = self.now()?;
@@ -2438,9 +2441,9 @@ impl Service {
         }
         self.finish_held()?;
         self.set_wake();
-        self.note_looped(&before)?;
+        self.note_looped(before)?;
         self.tell(
-            &before,
+            before,
             items,
             accounts,
             answered,
@@ -2453,12 +2456,8 @@ impl Service {
     /// the looped session began with, as the agents' carrier kept it, read only then. A stop between the step that began
     /// the next session and this loses nothing: the session's line goes on looping, and its next new session is found
     /// again.
-    fn note_looped(&mut self, before: &BTreeMap<WorkNumber, usize>) -> Result<(), Fault> {
-        let grew: Vec<WorkNumber> = (self.sizes().into_iter())
-            .filter(|(work, size)| before.get(work) != Some(size))
-            .map(|(work, _)| work)
-            .collect();
-        for work in grew {
+    fn note_looped(&mut self, before: u64) -> Result<(), Fault> {
+        for work in self.driver.grown_since(before) {
             for looped in self.driver.looped(work) {
                 let now = self.now()?;
                 // default: a system prompt the carrier kept none of, or could not read, is said not to be known.
@@ -4217,31 +4216,14 @@ impl Service {
         &**self.carriers.rounds(kind)
     }
 
-    /// How many things that happened each work has taken.
-    fn sizes(&self) -> BTreeMap<WorkNumber, usize> {
-        (self.driver.works())
-            .map(|kept| (kept.head.number, kept.work.moments.len()))
-            .collect()
-    }
-
-    /// Tells whoever listens which works grew since `before`, whether an item was added, whether an observation was
+    /// Tells whoever listens which works grew since `before` ([`Driver::growth`]), whether an item was added, whether an observation was
     /// added or changed, and whether the accounts changed, as `accounts` says or as the usage limits that stand
     /// did. The limits are worked out from every work's rounds and the rounds the service answered, so they are worked
     /// out again only where a work grew or, as `answered` says, the service answered a round. Where `engine` says the
     /// engine's own state changed, whoever listens is told even where nothing else changed: the notice says that
     /// something happened, on which the pages read the engine again.
-    fn tell(
-        &mut self,
-        before: &BTreeMap<WorkNumber, usize>,
-        items: bool,
-        accounts: bool,
-        answered: bool,
-        engine: bool,
-    ) {
-        let works: Vec<WorkNumber> = (self.sizes().into_iter())
-            .filter(|(work, size)| before.get(work) != Some(size))
-            .map(|(work, _)| work)
-            .collect();
+    fn tell(&mut self, before: u64, items: bool, accounts: bool, answered: bool, engine: bool) {
+        let works = self.driver.grown_since(before);
         let mut accounts = accounts;
         if !works.is_empty() || answered {
             let limits = self.driver.limits();
@@ -7005,8 +6987,8 @@ mod tests {
         going.hands(todo).expect("the loop goes on");
         assert_eq!(going.pause(), None, "it has ended, and a pause would say nothing");
         assert!(going.service.held_back.is_empty());
-        let before = going.service.sizes();
-        going.service.tell(&before, false, false, false, false);
+        let before = going.service.driver.growth();
+        going.service.tell(before, false, false, false, false);
         let told = changes.try_recv().expect("whoever listens is told");
         assert!(told.observations, "{told:?}");
         assert!(!going.service.observed);

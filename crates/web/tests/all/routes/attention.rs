@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::StatusCode;
+use decide::run::Failure;
 use serde_json::{Value, json};
 use service::{Along, CallReply, Queued, Round, RoundReply, Rounds, Scripted, ToolCall, Tools};
 use store::{AccountAct, AccountKind, AccountRecord, AccountTaker, ItemChange, Storage, Store, WorkNumber};
@@ -1298,6 +1299,22 @@ async fn the_items_at_a_root_are_one_line_with_those_that_ended_among_them() {
         }),
         "{answer}"
     );
+    // The home comes to depend on the one that has not ended: it stands at a root no longer, though neither item ended
+    // nor was reopened. Fails where the dependency added is not checked again.
+    let parented = json!({ "why": "Put it under its home.", "changes": [{ "kind": "dependsOn", "item": 1, "on": 3 }] });
+    let (status, said) = post(router, "/api/v1/items/changes", &parented).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    pass(100).await;
+    let answer = get_json(router, "/api/v1/attention").await;
+    assert_eq!(
+        roots_of(&answer),
+        Some(RootsLine {
+            items: vec![(2, true)],
+            more: 0,
+            others: vec![]
+        }),
+        "{answer}"
+    );
 }
 
 // An item only an item of another project depends on stands at a root of its own project, where its own page draws it:
@@ -1536,4 +1553,43 @@ async fn a_mark_is_told_the_moves_made_since_it_was_read_and_a_call_with_no_mark
     );
     assert_eq!(told(3_001).await, vec![], "a mark after the last move is told none");
     assert_eq!(told(0).await.len(), 3, "a mark before every move is told all three");
+}
+
+// A request held open for `wait` is answered as a round meets the account's usage limit, which holds every agent's round.
+// Fails where what was gathered for every planner is given again though the engine took something since.
+#[tokio::test(start_paused = true)]
+async fn a_held_wait_is_answered_as_a_round_meets_the_usage_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("store.sqlite")).unwrap();
+    let mut script = trial_script();
+    let plan = script.flows.get_mut("trial").unwrap();
+    let mut limited = plan.rounds[0].clone();
+    limited.round = 4;
+    unscripted(&mut limited);
+    limited.took = Default::default();
+    limited.fails = Some("You've hit your limit.".to_string());
+    limited.failure = Some(Failure::UsageLimit);
+    limited.resets = Some(START + 3_600_000);
+    plan.rounds.push(limited);
+    let running = running_scripted(Box::new(store), dir, script);
+    let router = running.router.clone();
+    greeted(&router).await;
+    let marked = mark(&get_json(&router, "/api/v1/attention").await);
+    let asking = router.clone();
+    let held =
+        tokio::spawn(async move { get_json(&asking, &format!("/api/v1/attention?since={marked}&wait=3600")).await });
+    pass(100).await;
+    assert!(!held.is_finished(), "answered with nothing new standing");
+    let go_on = json!({ "kind": "goOn", "halt": 2 });
+    assert_eq!(
+        post(&router, "/api/v1/works/2/acts", &go_on).await.0,
+        StatusCode::NO_CONTENT
+    );
+    pass(3000).await;
+    assert!(held.is_finished(), "the usage limit did not wake the held request");
+    let answer = held.await.unwrap();
+    let kinds: Vec<&Value> = (answer["lines"].as_array().unwrap().iter())
+        .map(|line| &line["kind"])
+        .collect();
+    assert_eq!(kinds, [&json!("agents")], "{answer}");
 }
