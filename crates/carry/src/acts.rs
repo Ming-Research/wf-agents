@@ -4178,18 +4178,51 @@ pub(crate) mod tests {
         }
     }
 
-    /// A repository whose main holds this repository's own design tree, and the research and the documents the tree
-    /// names as its data, as the checkout the tests run in has them, and a work started on it that adds an entry of its
-    /// own to the tree: the size, the nested directories and the rules of a real tree, which the small trees of the
-    /// other tests have none of.
+    /// The paths that the entries of the design tree under `design` name as their data, each from the root of the
+    /// repository, as the check reads them.
+    fn data_named_by(design: &std::path::Path) -> Vec<String> {
+        let mut paths = Vec::new();
+        let mut dirs = vec![design.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "md") {
+                    for line in std::fs::read_to_string(&path).unwrap().lines() {
+                        paths.extend(crate::tree::forms::data_of(line));
+                    }
+                }
+            }
+        }
+        paths
+    }
+
+    /// A repository whose main holds this repository's own design tree, the research and the documents, and the files
+    /// the tree names as its data, as the checkout the tests run in has them, and a work started on it that adds an
+    /// entry of its own to the tree: the size, the nested directories and the rules of a real tree, which the small
+    /// trees of the other tests have none of.
     async fn adding_to_the_design_tree_of_this_repository(repo: &Repo) -> (Place, String) {
         let dir = &repo.project.repo;
-        // The tree's rules want the files its entries name as their data to be in the repository too.
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for part in ["design", "research", "docs"] {
             copy_dir(&root.join(part), &dir.join(part));
         }
-        run(dir, &["add", "design", "research", "docs"]);
+        // The tree's rules want the files its entries name as their data in the repository too, wherever they are.
+        let data = data_named_by(&root.join("design"));
+        for path in &data {
+            let (from, to) = (root.join(path), dir.join(path));
+            match from.is_dir() {
+                true => copy_dir(&from, &to),
+                false => {
+                    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    std::fs::copy(&from, &to).unwrap();
+                }
+            }
+        }
+        let mut added = vec!["add", "design", "research", "docs"];
+        added.extend(data.iter().map(String::as_str));
+        run(dir, &added);
         run(dir, &["commit", "-q", "-m", "The design tree"]);
         let main = run(dir, &["rev-parse", "main"]);
         let started = start_with(repo, &Fake::new(&main)).await.unwrap();

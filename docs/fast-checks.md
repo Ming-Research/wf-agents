@@ -543,9 +543,14 @@ own (decision `a-ci-machines-load-is-judged-from-the-engines-own-waits-and-jobs`
 history (`history::line`: twice the largest value after the top twentieth is set aside, less the median; judged only from 19
 values of 19 separate hours):
 
-- A request's run time is the time from the first of its jobs starting to the last ending, without the wait for a runner.
-  When a request's reading arrives, it is judged against the run times of the project's earlier requests, and the project's
-  fast job seconds of the hour it is in, on the machine, against the same hour's seconds of the earlier hours. Either past its
+- A request's run time is how long its jobs ran, each counted from when GitHub created it, so a wait for a runner is not
+  in it: the time during which some job of the request ran, where jobs that ran at once count once. A job that waits for
+  another to end is created then, so it adds only its own run. The one limit: where a job waits for another job that had
+  waited for a runner, and a job it does not wait for overlaps the waiting job's run, whether that run is placed with
+  the wait or without it, the run time can be more or less than it would be without that wait. The current fast workflow
+  has no such job: none of its jobs waits for another (`.github/workflows/fast.yml` has no `needs`). When a request's
+  reading arrives, it is judged against the run times of the project's earlier requests, and the project's fast job
+  seconds of the hour it is in, on the machine, against the same hour's seconds of the earlier hours. Either past its
   line adds one observation of the machine, of the kind `requests`, and `wait` lists it; the engine adds no second for
   the machine while the latest is not handled. The hour is judged as it stands, so it can only be low, and a request
   that is long in an hour that is not is judged on its own.

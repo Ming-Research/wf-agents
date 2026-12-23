@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use decide::RunId;
 use driver::Driver;
+use driver::requests::covered;
 use serde::{Deserialize, Serialize};
 use service::Handle;
 use work::{Time, Work};
@@ -355,6 +356,8 @@ pub(super) struct Request {
     incomplete: bool,
     failed: BTreeSet<String>,
     run: Option<u64>,
+    /// Each timed job's run as (created, created + its time), so that a wait for a runner is not in it.
+    runs: Vec<(u64, u64)>,
 }
 
 impl Request {
@@ -378,6 +381,7 @@ impl Request {
         self.incomplete |= other.incomplete;
         self.failed.extend(other.failed.iter().cloned());
         self.run = self.run.or(other.run);
+        self.runs.extend_from_slice(&other.runs);
     }
 
     fn jobs(&mut self, r: &work::Reading) {
@@ -396,17 +400,28 @@ impl Request {
                 let end = start.saturating_add(queue).saturating_add(elapsed);
                 // default: the first timed job sets the end until a later job finishes.
                 self.last = Some(self.last.map_or(end, |t| t.max(end)));
+                self.runs.push((start, start.saturating_add(elapsed)));
             } else {
                 self.incomplete = true
             }
         }
     }
 
-    fn duration(&self) -> Option<u64> {
+    /// The wall time of a full check: from the first job's creation to the last job's end, the wait for a runner included.
+    fn wall(&self) -> Option<u64> {
         if self.incomplete {
             return None;
         }
         self.last?.checked_sub(self.first?)
+    }
+
+    /// The run time of a fast request: how long its jobs ran, each counted from when it was created, so the wait for a
+    /// runner is not in it. The same measure as the driver's requests, which the page shares.
+    fn duration(&self) -> Option<u64> {
+        if self.incomplete || self.runs.is_empty() {
+            return None;
+        }
+        Some(covered(self.runs.clone()))
     }
 }
 
@@ -425,7 +440,7 @@ fn checks(readings: &[Reading], until: u64, from: u64, out: &mut Vec<Check>) -> 
     for (full, request) in requests.into_values() {
         if full {
             if times.full.is_none_or(|(at, _)| request.at >= at) {
-                times.full = Some((request.at, request.duration()))
+                times.full = Some((request.at, request.wall()))
             }
         } else if let Some(t) = request.duration() {
             times.fast.push(t)
@@ -435,18 +450,6 @@ fn checks(readings: &[Reading], until: u64, from: u64, out: &mut Vec<Check>) -> 
         }
     }
     times
-}
-
-/// Concurrency within a work counts once.
-fn length(mut intervals: Vec<(u64, u64)>) -> u64 {
-    intervals.sort_unstable();
-    let mut end = 0;
-    let mut total = 0;
-    for (a, b) in intervals {
-        total += b.saturating_sub(a.max(end));
-        end = end.max(b)
-    }
-    total
 }
 
 /// What the merge of a work took, as its records tell it.
@@ -495,7 +498,7 @@ impl Merged {
             active.push((start.map_or(a.0, |s| a.0.max(s)), b.0.min(at)))
         }
         let elapsed = start.and_then(|t| at.checked_sub(t));
-        let agent = (!incomplete && !active.is_empty() && elapsed.is_some()).then(|| length(active.clone()));
+        let agent = (!incomplete && !active.is_empty() && elapsed.is_some()).then(|| covered(active.clone()));
         let spans = |cause| {
             part.stops
                 .iter()
@@ -505,7 +508,7 @@ impl Merged {
                 .map(|s| (start.map_or(s.from, |a| a.max(s.from)), s.until.min(at)))
                 .collect::<Vec<_>>()
         };
-        let queue = part.stops.as_ref().map(|_| length(spans(WaitReason::Turn)));
+        let queue = part.stops.as_ref().map(|_| covered(spans(WaitReason::Turn)));
         let delivery = elapsed.and_then(|ms| {
             part.stops.as_ref()?;
             let paused = spans(WaitReason::Paused);
@@ -515,9 +518,9 @@ impl Merged {
             if incomplete {
                 return None;
             }
-            let running = length(active.clone());
+            let running = covered(active.clone());
             active.extend(paused);
-            ms.checked_sub(length(active) - running)
+            ms.checked_sub(covered(active) - running)
         });
         let mut compactions = 0;
         for run in &part.runs {
@@ -555,10 +558,10 @@ mod tests {
     #[test]
     fn elapsed_intervals_count_overlaps_once() {
         assert_eq!(
-            length(vec![(30, 40), (10, 25), (12, 14), (20, 32), (49, 49), (57, 60)]),
+            covered(vec![(30, 40), (10, 25), (12, 14), (20, 32), (49, 49), (57, 60)]),
             33
         );
-        assert_eq!(length(Vec::new()), 0);
+        assert_eq!(covered(Vec::new()), 0);
     }
 
     #[test]
@@ -566,10 +569,97 @@ mod tests {
         let mut request = Request {
             first: Some(10),
             last: Some(48),
+            runs: vec![(10, 48)],
             ..Request::default()
         };
+        assert_eq!(request.wall(), Some(38));
         assert_eq!(request.duration(), Some(38));
         request.incomplete = true;
+        assert_eq!(request.wall(), None);
         assert_eq!(request.duration(), None)
+    }
+
+    #[test]
+    fn a_request_with_no_timed_job_has_no_run_time() {
+        assert_eq!(Request::default().duration(), None);
+    }
+
+    /// A job of this name, created at this time, that waited and ran this long.
+    fn timed_job(name: &str, created: u64, queued: u64, millis: u64) -> work::timed::Job {
+        work::timed::Job {
+            name: name.to_string(),
+            millis: Some(millis),
+            queued_millis: Some(queued),
+            passed: Some(true),
+            named_check: false,
+            machine: None,
+            runner: None,
+            created_at: Some(created),
+            failed_step: None,
+        }
+    }
+
+    /// The two jobs of a fast run that the record gives: `tests` created at 0 that waited 2,000 and ran 197,000, and
+    /// `results` created at 199,000, when `tests` ended, that waited 346,000 and ran 6,000.
+    fn two_jobs() -> work::Reading {
+        work::Reading {
+            asking: "call/76".to_string(),
+            source: work::Source::Fast,
+            commit: String::new(),
+            workflow: "fast.yml".to_string(),
+            again: 0,
+            measure: String::new(),
+            slice: 0,
+            jobs: vec![
+                timed_job("tests", 0, 2_000, 197_000),
+                timed_job("results", 199_000, 346_000, 6_000),
+            ],
+            tests: Vec::new(),
+            base: None,
+            steps: Vec::new(),
+            picked: None,
+            run: None,
+            measured_slice: None,
+        }
+    }
+
+    // The two jobs of the record, read as checks() reads them. A fast request takes 203,000 ms, each job counted from when
+    // it was created, so the wait for a runner is not in it. A full check takes 551,000 ms, from the first job's creation
+    // to the last job's end, the wait included. Fails where checks() takes the two measures the other way round, or where
+    // either measure is wrong.
+    #[test]
+    fn checks_takes_the_run_time_of_a_fast_request_and_the_wall_time_of_a_full_check() {
+        let readings = vec![
+            Reading {
+                full: false,
+                request: 0,
+                run: None,
+                says: Request::of(0, &two_jobs()),
+            },
+            Reading {
+                full: true,
+                request: 1,
+                run: None,
+                says: Request::of(0, &two_jobs()),
+            },
+        ];
+        let mut out = Vec::new();
+        let times = checks(&readings, u64::MAX, 0, &mut out);
+        assert_eq!(times.fast, vec![203_000]);
+        assert_eq!(times.full, Some((0, Some(551_000))));
+    }
+
+    // Two jobs created together that run 100,000 ms each count that time once. The second waited 50,000 ms for a runner,
+    // and its run is still counted from its creation. Fails where the runs are added up, or where a run is counted
+    // from when its runner was got.
+    #[test]
+    fn jobs_created_together_count_the_time_they_ran_once() {
+        let reading = work::Reading {
+            jobs: vec![timed_job("tests", 0, 0, 100_000), timed_job("lint", 0, 50_000, 100_000)],
+            ..two_jobs()
+        };
+        let mut request = Request::default();
+        request.include(&Request::of(0, &reading));
+        assert_eq!(request.duration(), Some(100_000));
     }
 }

@@ -553,7 +553,7 @@ fn matched(rest: &str, at_start: bool) -> Option<usize> {
 }
 
 /// Each path a line gives as its data, as `(data: `path`)`.
-fn data_of(line: &str) -> Vec<String> {
+pub(crate) fn data_of(line: &str) -> Vec<String> {
     const OPEN: &str = "(data: `";
     let mut paths = Vec::new();
     let mut from = 0;

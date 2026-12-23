@@ -3,10 +3,10 @@
 //! the line of its earlier hours draws. The expectations come from the rule the decisions state, never from the code's own
 //! output: a line stands past the largest value left once the top one in twenty is set aside (at least one), by as much
 //! as that is past the median, `2 x largest - median`, and a history gives one only from 19 values met in 19 separate
-//! hours. A request's run time is from when its first job started to when its last ended, its wait not counted; an hour
-//! is judged by the seconds the jobs of the requests that began in it took, how many they were and their median run
-//! time. Twenty earlier hours of one request of 10 s each draw the line 10 s for the seconds and the median run, and 1 for
-//! the number of requests.
+//! hours. A request's run time is how long its jobs ran, each counted from when it was created, its wait for a runner
+//! not counted; an hour is judged by the seconds the jobs of the requests that began in it took, how many they were and
+//! their median run time. Twenty earlier hours of one request of 10 s each draw the line 10 s for the seconds and the
+//! median run, and 1 for the number of requests.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,15 +97,16 @@ fn refs(all: &[Request]) -> Vec<&Request> {
     all.iter().collect()
 }
 
-// A request is the jobs of a run: it runs from when its first job started to when its last ended, and the wait for a
-// runner is not in it. Of two jobs, `lint` created at 1,000 ms that waited 4,000 ms and ran 3,000 (it started at 5,000 and
-// ended at 8,000) and `tests` created at 1,500 that waited 500 and ran 20,000 (2,000 to 22,000): the request began at
-// 1,000, ran 22,000 - 2,000 = 20,000 ms, its longest wait was 4,000 and its jobs took 23,000 together, the longest first.
-// The tests it names are those its call asked for, each once in order, and where none are given the ones its results
-// name. A job that gave no wait is left out, and a run none of whose jobs gave one is no request. Fails where the wait is
-// in the run time, where a job is left out that gave all it should, or where the names are not those asked for.
+// A request is the jobs of a run: it runs as long as its jobs run, each counted from when it was created, so the wait for
+// a runner is not in it. Of two jobs, `lint` created at 1,000 ms that waited 4,000 ms and ran 3,000 (1,000 to 4,000 once
+// its wait is left out) and `tests` created at 1,500 that waited 500 and ran 20,000 (1,500 to 21,500): the two runs overlap
+// from 1,500 to 4,000 and count once, so the request began at 1,000, ran 20,500 ms, its longest wait was 4,000 and its jobs
+// took 23,000 together, the longest first. The tests it names are those its call asked for, each once in order, and where
+// none are given the ones its results name. A job that gave no wait is left out, and a run none of whose jobs gave one is
+// no request. Fails where the wait is in the run time, where the run is from the first start to the last end (20,000 here),
+// where a job is left out that gave all it should, or where the names are not those asked for.
 #[test]
-fn a_request_runs_from_its_first_job_started_to_its_last_job_ended_without_the_wait() {
+fn a_request_runs_as_long_as_its_jobs_run_each_from_when_it_was_created() {
     let mut lint = job("lint", 1_000, 4_000, 3_000);
     lint.machine = None;
     let mut run = fast(1, 0, 0, &["b", "a"]);
@@ -115,7 +116,7 @@ fn a_request_runs_from_its_first_job_started_to_its_last_job_ended_without_the_w
     assert_eq!(request.asking, "call/1");
     assert_eq!(request.created, 1_000);
     assert_eq!(request.queued, 4_000);
-    assert_eq!(request.ran, 20_000);
+    assert_eq!(request.ran, 20_500);
     assert_eq!(request.took, 23_000);
     assert_eq!(
         request.jobs,
@@ -141,6 +142,61 @@ fn a_request_runs_from_its_first_job_started_to_its_last_job_ended_without_the_w
     run.jobs[1].queued_millis = None;
     run.jobs[0].created_at = None;
     assert_eq!(Request::of(WorkNumber(3), &run, None), None);
+}
+
+// A job that waited for a runner after another job ended, as `results` does after `tests`, is counted from when it was
+// created, so its wait is not in the run. `tests` created at 0 that waited 2,000 and ran 197,000, then `results` created at
+// 199,000, when `tests` ended, that waited 346,000 and ran 6,000: the request ran 197,000 + 6,000 = 203,000 ms, and its
+// longest wait was 346,000. Fails where the run is from the first start to the last end (549,000 here), which counts the
+// wait of `results`.
+#[test]
+fn a_job_that_waited_for_a_runner_after_another_ended_adds_only_its_own_run() {
+    let mut run = fast(1, 0, 0, &[]);
+    run.jobs = vec![job("tests", 0, 2_000, 197_000), job("results", 199_000, 346_000, 6_000)];
+    let request = Request::of(WorkNumber(1), &run, None).expect("a request");
+    assert_eq!(request.ran, 203_000);
+    assert_eq!(request.queued, 346_000);
+    assert_eq!(request.took, 203_000);
+}
+
+// Two jobs that ran at once are counted once: `lint` and `tests`, both created at 0 with no wait, ran 100,000 each. The
+// request ran 100,000 ms, not their sum of 200,000, though it took 200,000 together. Fails where the runs of jobs are
+// added together.
+#[test]
+fn jobs_that_ran_at_once_are_counted_once() {
+    let mut run = fast(1, 0, 0, &[]);
+    run.jobs = vec![job("lint", 0, 0, 100_000), job("tests", 0, 0, 100_000)];
+    let request = Request::of(WorkNumber(1), &run, None).expect("a request");
+    assert_eq!(request.ran, 100_000);
+    assert_eq!(request.took, 200_000);
+}
+
+// A wait for a runner does not shorten a longer job that ran beside the waiting one: `tests` created at 0 that ran 500,000,
+// and `lint` created at 0 that waited 400,000 and ran 10,000. The request ran 500,000 ms, the run of `tests`. Fails where
+// the run is the span from the first start to the last end less the longest wait (100,000 here), which hides how long
+// `tests` ran.
+#[test]
+fn a_wait_for_a_runner_does_not_shorten_a_longer_job_that_ran_beside_it() {
+    let mut run = fast(1, 0, 0, &[]);
+    run.jobs = vec![job("tests", 0, 0, 500_000), job("lint", 0, 400_000, 10_000)];
+    let request = Request::of(WorkNumber(1), &run, None).expect("a request");
+    assert_eq!(request.ran, 500_000);
+    assert_eq!(request.queued, 400_000);
+}
+
+// Six jobs of a minute each, all created at 0, on two runners: they waited 0, 0, 1, 1, 2 and 2 minutes for a runner. The
+// request ran 60,000 ms, as long as one of them ran, not the 180,000 ms from the first start to the last end. Fails where
+// the wait of the later jobs is in the run.
+#[test]
+fn six_jobs_created_at_once_run_as_long_as_one_of_them() {
+    let mut run = fast(1, 0, 0, &[]);
+    run.jobs = (0..6u64)
+        .map(|n| job(&format!("job{n}"), 0, (n / 2) * 60_000, 60_000))
+        .collect();
+    let request = Request::of(WorkNumber(1), &run, None).expect("a request");
+    assert_eq!(request.ran, 60_000);
+    assert_eq!(request.queued, 120_000);
+    assert_eq!(request.took, 360_000);
 }
 
 // The tests a call asked for are the strings of the `tests` of its request, each as it is run, trimmed and no blank one;

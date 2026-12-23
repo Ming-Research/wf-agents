@@ -2,9 +2,9 @@
 //! and kept nowhere (principle `state-from-records`), by the history of the project itself (principle
 //! `judged-by-own-history`): a fast request is the jobs of one run of the fast workflow.
 //!
-//! - A request's run time, from when its first job started to when its last ended, and how long it waited for a runner
-//!   before ([`Request`]). A request is judged by the line of the project's earlier requests that named the same checks
-//!   ([`judge_request`]).
+//! - A request's run time, how long its jobs ran with each counted from when it was created, so that a wait for a runner
+//!   is not in it, and how long it waited for a runner before ([`Request`]). A request is judged by the line of the
+//!   project's earlier requests that named the same checks ([`judge_request`]).
 //! - The seconds the project's fast jobs took of a machine in an hour, with how many requests that was and how long
 //!   they ran, judged by the project's earlier hours on that machine ([`states`]).
 //! - Which tests the requests asked for, and how long the requests that asked for each ran against those that did not
@@ -46,7 +46,10 @@ pub struct Request {
     pub created: u64,
     /// The longest a job of it waited for a runner, in milliseconds.
     pub queued: u64,
-    /// From when its first job started to when its last ended, in milliseconds: how long it ran, its wait not counted.
+    /// How long its jobs ran, in milliseconds: the time during which some job of it ran, each job counted from when it was
+    /// created, so a job's wait for a runner is not in it. Where a job waits for another job that had waited for a runner,
+    /// and a job it does not wait for overlaps the waiting job's run, whether that run is placed with the wait or without
+    /// it, the run time can be more or less than it would be without that wait (`docs/fast-checks.md`).
     pub ran: u64,
     /// The time its jobs took together, in milliseconds: what it took of the machine.
     pub took: u64,
@@ -76,11 +79,12 @@ impl Request {
             .filter_map(|job| Some((job.name.as_str(), job.created_at?, job.queued_millis?, job.millis?)))
             .collect();
         let created = timed.iter().map(|(_, created, _, _)| *created).min()?;
-        let began = timed.iter().map(|(_, created, queued, _)| created + queued).min()?;
-        let ended = timed
-            .iter()
-            .map(|(_, created, queued, millis)| created + queued + millis)
-            .max()?;
+        let ran = covered(
+            timed
+                .iter()
+                .map(|(_, created, _, millis)| (*created, created + millis))
+                .collect(),
+        );
         let queued = timed.iter().map(|(_, _, queued, _)| *queued).max()?;
         let took: u64 = timed.iter().map(|(_, _, _, millis)| *millis).sum();
         let mut jobs: Vec<(String, u64)> = (timed.iter())
@@ -97,7 +101,7 @@ impl Request {
             machine: reading.jobs.iter().find_map(|job| job.machine.clone()),
             created,
             queued,
-            ran: ended.saturating_sub(began),
+            ran,
             took,
             jobs,
             names: names.into_iter().map(str::to_string).collect(),
@@ -106,6 +110,20 @@ impl Request {
             timed: reading.tests.iter().any(|test| test.millis.is_some()),
         })
     }
+}
+
+/// The length of the time that some of these intervals cover, each given as its start and its end, in milliseconds: a
+/// time two intervals share is counted once. Sorted by start, each interval adds only the part past the end of those
+/// before it, which those before it cover from its start.
+pub fn covered(mut intervals: Vec<(u64, u64)>) -> u64 {
+    intervals.sort_unstable();
+    let mut total = 0;
+    let mut reached = 0;
+    for (start, end) in intervals {
+        total += end.saturating_sub(start.max(reached));
+        reached = reached.max(end);
+    }
+    total
 }
 
 /// What the call that asked for a fast reading named, as the work's records keep the call; none for a reading no call

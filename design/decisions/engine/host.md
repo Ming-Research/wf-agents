@@ -219,3 +219,14 @@ The engine makes the commit a merge lands, by the installation's identity, befor
 ### decision a-merge-request-is-kept-before-it-is-sent
 The engine keeps each merge request before it pushes, a lot's push waiting for all of them, and each answer learnt for certain: refused, push taken, on main, main moved past it, or closed.
 - rejected: an agent proposed telling the engine of a merge request once it is sent, as every telling is; the owner rejected it, because the engine stopping between the request and its record leaves none of a request in flight, and a cancel is taken with the merge on main.
+
+### decision a-fast-request-run-time-is-its-jobs-time-from-creation
+A fast request's run time is how long its jobs ran, each counted from its creation, so a wait for a runner is not in it; the time is recounted from the records each time it is read.
+- replaced: The span from the first job's start to the last job's end was on main; the architect changed it for the owner, because an observation of a fast request counted a runner wait as run time: two jobs that ran 203 s were read as 549 s (data: `crates/driver/tests/all/driver/requests.rs`).
+- rejected: an agent proposed the span less every job's wait; the architect rejected it for the owner, because a job that runs while another waits loses its own run: a 500 s job beside a 400 s wait gives 100 s.
+- rejected: an agent proposed counting each job from when its runner was got; the architect rejected it for the owner, because six 60 s jobs created together on two runners then take 180 s, though each ran 60 s.
+
+### decision a-fast-request-run-time-has-one-limit-no-current-fast-job-meets
+Where a job waits for a job that waited for a runner and an unwaited job overlaps its run, the run time can be off either way; no job link is recorded, and no fast job waits now.
+- rejected: an agent proposed a bound on that error, the waited job's wait plus the delay before the waiting job was created; the architect rejected it for the owner, because the run time can be less as well as more, so a bound on one side is false.
+- rejected: an agent proposed recording which job waits for which, to remove the limit; the architect rejected it for the owner, because no current fast request meets the limit, so the limit is written down instead.
