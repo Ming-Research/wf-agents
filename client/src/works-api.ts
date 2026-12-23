@@ -1891,6 +1891,13 @@ export async function send<T>(path: string, body: unknown, keepalive = false): P
   return response.status === 204 ? null : ((await response.json()) as T);
 }
 
+/// One part of a step that failed, and why: `works` is the push of the works' branches, any other step a part of the
+/// keeping of the database's copies.
+export interface CopiesFailure {
+  step: string;
+  why: string;
+}
+
 /// How the copies of the database stand: the engine works it out from its records of them and the time on its clock.
 export type CopiesState =
   | { kind: 'ok' }
@@ -1902,8 +1909,8 @@ export type CopiesState =
   | { kind: 'stale'; since: number | null }
   /// A copy is dated more than a day ahead of now: the clock is wrong.
   | { kind: 'clock' }
-  /// The last step that failed, and nothing done since mends it.
-  | { kind: 'failed'; at: number; step: string; why: string }
+  /// The last step that failed, and nothing done since mends it, with each part of it that did.
+  | { kind: 'failed'; at: number; failures: CopiesFailure[] }
   /// The engine keeps no copies: it runs from a script, which keeps none.
   | { kind: 'notKept' };
 
@@ -1914,7 +1921,7 @@ export interface Copies {
   lastTaken: number | null;
   lastUploaded: number | null;
   pending: number;
-  lastFailure: { at: number; step: string; why: string } | null;
+  lastFailure: { at: number; failures: CopiesFailure[] } | null;
 }
 
 export const loadCopies = () => read<Copies>('/api/v1/backup');

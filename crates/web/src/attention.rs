@@ -22,6 +22,11 @@
 //! messages ([`OverseerMessages`]): a line for each such project, which stands until the overseer answers or the
 //! architect's work ends.
 //!
+//! Beside them, the copies kept off the machine where they go on failing, two hourly steps or more in a row, read from
+//! the records of the copies ([`store::Backups::unmended`]): a line for the overseer, which stands until a step fails in
+//! nothing, and is given again only where the other part, the database's copies or the works' branches, comes to have
+//! failed twice too.
+//!
 //! Everything else stands until it is handled. A thing is given when the mark does not hold its fingerprint: a hash of
 //! what the architect acts on in it ([`Line::fingerprint`]), so that a thing is given once as it comes, again where
 //! what it says changed, and again where it went away, an answer was made without it, and it came back; and never again
@@ -57,7 +62,7 @@ use decide::questions::Standing;
 use driver::Driver;
 use driver::attention::{self as of, Heed};
 use serde::{Deserialize, Serialize};
-use service::{Changed, Handle};
+use service::{Changed, Handle, Swap};
 use store::WorkNumber;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
@@ -111,6 +116,14 @@ pub enum Line {
         words: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<u64>,
+    },
+    /// Keeping the copies has failed in two or more steps in a row, since the first of them: each part of the latest
+    /// step that failed, and which parts have failed twice or more. It is about no work.
+    Backup {
+        since: u64,
+        failures: Vec<backup::Cause>,
+        copies: bool,
+        works: bool,
     },
     /// Work is waiting because this account reached an owner's usage ceiling.
     UsageCeiling {
@@ -577,6 +590,7 @@ impl Line {
         let (kind, work, name): (u8, u64, &str) = match self {
             Line::UsageCeiling { account, .. } | Line::ProviderLimit { account, .. } => (24, 0, account.as_str()),
             Line::Agents { outage, .. } => (1, outage.work, ""),
+            Line::Backup { .. } => (26, 0, ""),
             Line::MainRed { project, .. } => (2, 0, project.as_str()),
             Line::NightlyUnknown { project, workflow, .. } => {
                 joined = format!("{project}\n{workflow}");
@@ -629,6 +643,10 @@ impl Line {
         let mut hash = Hash::new();
         let hash = hash.num(u64::from(self.key())).num(since);
         match self {
+            // Another part failing too is another thing to mend; why it fails, and at which step, move as it stands.
+            Line::Backup { copies, works, .. } => {
+                hash.num(u64::from(*copies)).num(u64::from(*works));
+            }
             Line::Agents { outage, .. } => {
                 hash.kind(&outage.service).kind(&outage.failure).num(outage.work);
             }
@@ -790,6 +808,7 @@ impl Line {
             Line::UsageCeiling { since, .. }
             | Line::ProviderLimit { since, .. }
             | Line::Agents { since, .. }
+            | Line::Backup { since, .. }
             | Line::MainRed { since, .. }
             | Line::NightlyUnknown { since, .. }
             | Line::Observed { since, .. }
@@ -1729,12 +1748,38 @@ pub struct Wanted {
     pub wait: Option<u64>,
 }
 
+/// The thing to be handled of the copies kept at this store, where they go on failing; read off the loop's thread. Why
+/// not, in words, where their records cannot be read.
+async fn failing_copies(copies: Option<&Arc<Swap<crate::Copies>>>) -> Result<Option<Thing>, String> {
+    let Some(copies) = copies.map(|copies| copies.get()) else {
+        return Ok(None);
+    };
+    let read = tokio::task::spawn_blocking(move || {
+        store::Backups::open(&copies.store)
+            .and_then(|backups| backups.unmended())
+            .map_err(|fault| service::store_fault_words(&fault))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok((read.as_ref().and_then(backup::failing)).map(|failing| Thing {
+        line: Line::Backup {
+            since: failing.since.0,
+            failures: failing.latest,
+            copies: failing.copies,
+            works: failing.works,
+        },
+        rank: 1,
+        work: 0,
+    }))
+}
+
 /// What needs the planner since the mark, held open as the request asks while there is nothing.
 pub(crate) async fn attention(
     State(handle): State<Handle>,
     cache: Arc<ItemsCache>,
     times: Times,
     (talks, overseer): (Talks, OverseerMessages),
+    copies: Option<Arc<Swap<crate::Copies>>>,
     asked: Result<Query<Wanted>, QueryRejection>,
 ) -> Response {
     let asked = match asked {
@@ -1788,6 +1833,15 @@ pub(crate) async fn attention(
                 );
             }
         };
+        let backup = match failing_copies(copies.as_ref()).await {
+            Ok(backup) => backup,
+            Err(words) => {
+                return fail(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("The records of the copies cannot be read: {words}."),
+                );
+            }
+        };
         let (cache, since) = (cache.clone(), mark.clone());
         let read = handle.read_at(move |driver, now| -> Result<(Given, Option<Time>, Time), Failed> {
             if let Some(since) = &since
@@ -1795,7 +1849,8 @@ pub(crate) async fn attention(
             {
                 return Err(Failed::Later);
             }
-            let gathered = gather(&cache, driver, now, since.as_ref(), &times, (&standing, &messages))?;
+            let mut gathered = gather(&cache, driver, now, since.as_ref(), &times, (&standing, &messages))?;
+            gathered.things.extend(backup);
             Ok((
                 answer(gathered.things, gathered.told, since.as_ref(), now),
                 gathered.next,

@@ -218,6 +218,124 @@ esac
         (clone, bare)
     }
 
+    fn works(project: &str, clone: std::path::PathBuf) -> KeptWorks {
+        KeptWorks {
+            project: project.to_string(),
+            clone,
+            main: "refs/remotes/origin/main".to_string(),
+        }
+    }
+
+    /// A clone with `count` branches `work-000-a` onwards at one commit, the place they are kept at, empty, and a hook
+    /// of it that logs the names of each push it is given and refuses the push where `refuse`, a command of the shell
+    /// over those names in `$refs` and their number in `$n`, succeeds.
+    fn crowded(count: usize, refuse: &str) -> (TempDir, GhOffsite, std::path::PathBuf, std::path::PathBuf) {
+        let (dir, place) = place();
+        let (clone, bare) = (dir.path().join("clone"), dir.path().join("kept.git"));
+        git(dir.path(), &["init", "-q", "-b", "main", "clone"]);
+        git(&clone, &["commit", "-q", "--allow-empty", "-m", "start"]);
+        let commit = git(&clone, &["rev-parse", "HEAD"]);
+        for n in 0..count {
+            std::fs::write(clone.join(format!(".git/refs/heads/work-{n:03}-a")), &commit).expect("a branch");
+        }
+        git(dir.path(), &["init", "-q", "--bare", "kept.git"]);
+        hook(&dir, &bare, refuse);
+        let place = place.keeping(vec![works("a", clone.clone())], &bare.display().to_string());
+        (dir, place, clone, bare)
+    }
+
+    fn hook(dir: &TempDir, bare: &Path, refuse: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = format!(
+            "#!/bin/sh\nrefs=$(cut -d' ' -f3)\nn=$(echo \"$refs\" | wc -l)\necho $refs >> '{log}'\n\
+             if {refuse}; then exit 1; fi\n",
+            log = dir.path().join("pushes").display()
+        );
+        let hook = bare.join("hooks").join("pre-receive");
+        std::fs::create_dir_all(bare.join("hooks")).expect("made");
+        std::fs::write(&hook, script).expect("written");
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    }
+
+    /// Has the place refuse any push of this reference from now on, and still list it: a reference kept that is sent
+    /// again is then a failure. A push of a reference as it stands reaches no hook, which therefore cannot tell it.
+    fn refuse_again(bare: &Path, name: &str) {
+        git(bare, &["config", "--add", "receive.hideRefs", name]);
+    }
+
+    /// The names each push the place was given held, a line a push.
+    fn pushes(dir: &TempDir) -> Vec<String> {
+        (std::fs::read_to_string(dir.path().join("pushes")).unwrap_or_default())
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn kept_branches(from: usize, to: usize) -> Vec<String> {
+        (from..to).map(|n| format!("refs/kept/a/heads/work-{n:03}-a")).collect()
+    }
+
+    // A reference the place refuses in a push of two is found by halving the push, on what git itself says of it. Fails
+    // where what git says of a refusal is not read. Reference: git's hook and refs of the destination. Three pushes.
+    #[tokio::test]
+    async fn a_push_git_says_is_refused_is_halved_and_the_refused_reference_is_named() {
+        let (dir, place, _clone, bare) = crowded(2, "echo \"$refs\" | grep -q '/work-000-'");
+        let why = place.keep_works().await.expect_err("one is refused");
+        assert!(why.contains("[remote rejected]") && why.contains("work-000-a"), "{why}");
+        assert!(!why.contains("work-001-a"), "{why}");
+        assert_eq!(refs(&bare), kept_branches(1, 2));
+        assert_eq!(pushes(&dir).len(), 3);
+    }
+
+    // Where a push cannot be made at all, as with a clone whose configuration has come to send the token elsewhere,
+    // the project ends there with why. Fails where the batch is halved as if the place had refused it, and why says the
+    // pushes kept nothing. Reference: the pushes the place got. A second.
+    #[tokio::test]
+    async fn a_push_that_cannot_be_made_ends_the_project_with_why_and_is_not_halved() {
+        let (dir, place, clone, _bare) = crowded(60, "true");
+        let rewrite = format!(
+            "git config -f '{}' url.https://elsewhere.example/.insteadOf https://github.com/ && true",
+            clone.join(".git/config").display()
+        );
+        hook(&dir, &dir.path().join("kept.git"), &rewrite);
+        let why = place.keep_works().await.expect_err("no second push is made");
+        assert!(why.contains("insteadof") && !why.contains("given up"), "{why}");
+        assert_eq!(pushes(&dir).len(), 1);
+    }
+
+    // What main as GitHub gave it holds is not sent, nor a kept head at its branch's commit; with no such main fetched,
+    // every branch is. Reference: git's refs of the destination. A second.
+    #[tokio::test]
+    async fn only_what_main_does_not_hold_is_sent_and_a_kept_head_only_where_it_is_not_its_branch() {
+        let (dir, place) = place();
+        let (clone, bare) = repos(dir.path());
+        git(&clone, &["update-ref", "refs/remotes/origin/main", "main"]);
+        git(&clone, &["checkout", "-q", "-b", "work-2-open"]);
+        git(&clone, &["commit", "-q", "--allow-empty", "-m", "the first"]);
+        git(&clone, &["update-ref", "refs/wf-agents/work-3-moved", "HEAD"]);
+        git(&clone, &["update-ref", "refs/wf-agents/work-2-open", "HEAD"]);
+        git(&clone, &["checkout", "-q", "-b", "work-3-moved"]);
+        git(&clone, &["commit", "-q", "--allow-empty", "-m", "the second"]);
+        let place = place.keeping(vec![works("a", clone.clone())], &bare.display().to_string());
+        place.keep_works().await.expect("pushed");
+        let mut unmerged = vec![
+            "refs/kept/a/heads/work-2-open".to_string(),
+            "refs/kept/a/heads/work-3-moved".to_string(),
+            "refs/kept/a/wf-agents/work-3-moved".to_string(),
+        ];
+        assert_eq!(refs(&bare), unmerged);
+        git(&clone, &["update-ref", "-d", "refs/remotes/origin/main"]);
+        // What is missing is sent, and nothing kept with it.
+        refuse_again(&bare, "refs/kept/a/heads/work-2-open");
+        place.keep_works().await.expect("only what is missing is sent");
+        unmerged.extend([
+            "refs/kept/a/heads/work-1-a".to_string(),
+            "refs/kept/a/wf-agents/kept/1".to_string(),
+        ]);
+        unmerged.sort();
+        assert_eq!(refs(&bare), unmerged);
+    }
+
     fn refs(bare: &Path) -> Vec<String> {
         git(bare, &["for-each-ref", "--format=%(refname)"])
             .lines()
@@ -234,7 +352,7 @@ esac
         let (dir, place) = place();
         let (clone, bare) = repos(dir.path());
         let url = bare.display().to_string();
-        let place = place.keeping(vec![("a b".to_string(), clone.clone())], &url);
+        let place = place.keeping(vec![works("a b", clone.clone())], &url);
         place.keep_works().await.expect("pushed");
         let kept = [
             "refs/kept/a=20b/heads/work-1-a".to_string(),
@@ -245,8 +363,9 @@ esac
         git(&clone, &["update-ref", "-d", "refs/wf-agents/kept/1"]);
         git(&clone, &["branch", "work-2-b"]);
         let gone = dir.path().join("gone");
-        let place = place.keeping(vec![("gone".to_string(), gone), ("a b".to_string(), clone)], &url);
+        let place = place.keeping(vec![works("gone", gone), works("a b", clone)], &url);
         let why = place.keep_works().await.expect_err("one project cannot be pushed");
+        assert!(why.starts_with("not kept for: gone\n"), "{why}");
         assert!(why.contains("project gone") && !why.contains("project a b"), "{why}");
         let mut all = kept.to_vec();
         all.push("refs/kept/a=20b/heads/work-2-b".to_string());
@@ -261,7 +380,7 @@ esac
         let (dir, place) = place();
         let (clone, bare) = repos(dir.path());
         let url = bare.display().to_string();
-        let place = place.keeping(vec![("a".to_string(), clone.clone())], &url);
+        let place = place.keeping(vec![works("a", clone.clone())], &url);
         git(
             &clone,
             &[
@@ -288,7 +407,7 @@ esac
             offsite: Some(place),
         };
         let out = backup::step(work::Time(1_700_000_000_000), &ground, &plan).await;
-        assert_eq!(out.failed.map(|f| f.0), Some("private".to_string()));
+        assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("private"));
         assert!(refs(&bare).is_empty());
     }
 
@@ -304,7 +423,7 @@ esac
         git(&clone, &["commit", "-q", "--allow-empty", "-m", "the work"]);
         git(&clone, &["checkout", "-q", "main"]);
         let work = git(&clone, &["rev-parse", "work-1-a"]).trim().to_string();
-        let place = place.keeping(vec![("a".to_string(), clone.clone())], &bare.display().to_string());
+        let place = place.keeping(vec![works("a", clone.clone())], &bare.display().to_string());
         place.keep_works().await.expect("pushed");
         git(&clone, &["branch", "-q", "-f", "work-1-a", "main"]);
         // The new branch goes beside the kept one, and the step does not fail, which nothing could mend.
@@ -314,6 +433,10 @@ esac
         let again = git(&clone, &["rev-parse", "work-1-a"]).trim().to_string();
         let aside = format!("refs/kept/a/aside/heads/work-1-a/{again}");
         assert_eq!(git(&bare, &["rev-parse", &aside]).trim(), again);
+        // What is kept beside is not sent again, to the branch's own name or beside it.
+        refuse_again(&bare, "refs/kept/a/heads/work-1-a");
+        refuse_again(&bare, &aside);
+        place.keep_works().await.expect("nothing is sent again");
     }
 
     // What the place itself refuses is the step's failure, and a branch made again is kept beside the old one all the
@@ -329,7 +452,7 @@ esac
         git(&clone, &["commit", "-q", "--allow-empty", "-m", "the work"]);
         git(&clone, &["checkout", "-q", "main"]);
         git(&clone, &["branch", "work-3-c"]);
-        let place = place.keeping(vec![("a".to_string(), clone.clone())], &bare.display().to_string());
+        let place = place.keeping(vec![works("a", clone.clone())], &bare.display().to_string());
         place.keep_works().await.expect("pushed");
         let hook = bare.join("hooks").join("update");
         std::fs::create_dir_all(bare.join("hooks")).expect("made");

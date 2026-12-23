@@ -106,9 +106,10 @@ async fn the_state_is_worked_out_with_the_time_of_the_loop_and_a_failure_is_give
     let report = get_json(&router, "/api/v1/backup").await;
     assert_eq!(
         report["state"],
-        json!({ "kind": "failed", "at": START - 500, "step": "upload", "why": "the place cannot be reached" })
+        json!({ "kind": "failed", "at": START - 500,
+                "failures": [{ "step": "upload", "why": "the place cannot be reached" }] })
     );
-    assert_eq!(report["lastFailure"]["step"], "upload");
+    assert_eq!(report["lastFailure"]["failures"][0]["step"], "upload");
     // An upload alone does not mend a failure: a step that ends with nothing failing does.
     records.uploaded(&name, work::Time(START - 100)).unwrap();
     let report = get_json(&router, "/api/v1/backup").await;
@@ -122,4 +123,44 @@ async fn the_state_is_worked_out_with_the_time_of_the_loop_and_a_failure_is_give
     let report = get_json(&router, "/api/v1/backup").await;
     assert_eq!(report["state"], json!({ "kind": "stale", "since": START - 1000 }));
     assert_eq!(report["now"], START + 25 * 60 * 60 * 1000 + 1);
+}
+
+// Copies that go on failing are a line of `wait` for the overseer: none after one failed step, one from the second,
+// naming every failure of the latest, not again from its mark while the same parts fail, again when the other part has
+// failed twice too, and none once a step fails in nothing. Fails where one failure is said, or the line is said at each
+// step. Reference: the records written. Milliseconds.
+#[tokio::test(start_paused = true)]
+async fn copies_that_go_on_failing_are_said_to_wait_once_for_each_part() {
+    let (router, records, _dir) = serving(true, 7);
+    let failed = |at, step| records.failed(work::Time(at), "-", step, "refused").unwrap();
+    let ask = |since: String| {
+        let router = router.clone();
+        async move { get_json(&router, &format!("/api/v1/attention{since}")).await }
+    };
+    let next = |answer: &serde_json::Value| format!("?since={}", answer["mark"].as_str().unwrap());
+
+    failed(START - 500, "prune");
+    failed(START - 500, "upload");
+    let answer = ask(String::new()).await;
+    assert_eq!(answer["lines"], json!([]), "one step");
+
+    failed(START - 400, "prune");
+    let answer = ask(next(&answer)).await;
+    assert_eq!(
+        answer["lines"],
+        json!([{ "kind": "backup", "since": START - 500, "copies": true, "works": false,
+                 "failures": [{ "step": "prune", "why": "refused" }] }])
+    );
+    failed(START - 300, "prune");
+    failed(START - 300, "works");
+    let answer = ask(next(&answer)).await;
+    assert_eq!(answer["lines"], json!([]), "the same part, and the other but once");
+
+    failed(START - 200, "works");
+    let answer = ask(next(&answer)).await;
+    assert_eq!(answer["lines"][0]["works"], true, "{answer}");
+
+    records.ended(work::Time(START - 100), 6).unwrap();
+    let answer = ask(String::new()).await;
+    assert_eq!(answer["lines"], json!([]), "a clean step ends it");
 }

@@ -87,7 +87,7 @@ use uuid::Uuid;
 
 pub use api::{Api, Pull, State};
 pub use app::{App, Credential, Named as AppNamed};
-pub use gh::{Gh, GhOffsite, UPLOAD_RATE};
+pub use gh::{Gh, GhOffsite, KeptWorks, UPLOAD_RATE};
 pub use looking::{Looked, look_together};
 pub use machines::Machines;
 pub use nightly::{Keeping, NIGHTLY_EVERY, Nightly, Starts};

@@ -625,7 +625,7 @@ function CopiesFacts({ copies }: { copies: ShownCopies }) {
         {COPIES_WORDS.factKept(copies.lastUploaded)}
         {copies.pending > 0 && COPIES_WORDS.factPending(copies.pending)}
         {copies.lastFailure !== null &&
-          COPIES_WORDS.factLastFailed(copies.lastFailure.at, copies.lastFailure.step, copies.lastFailure.why)}
+          COPIES_WORDS.factLastFailed(copies.lastFailure.at, copies.lastFailure.failures)}
       </span>
     </>
   );

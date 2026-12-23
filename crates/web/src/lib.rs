@@ -273,7 +273,7 @@ pub fn with_works_live(
     copies: Option<Arc<service::Swap<Copies>>>,
 ) -> Router {
     router(flows)
-        .merge(interface::router_live(handle.clone(), standing, read))
+        .merge(interface::router_live(handle.clone(), standing, read, copies.clone()))
         .merge(copies::router_live(handle, copies))
 }
 
@@ -287,7 +287,13 @@ pub fn with_works_and_copies(
     read: (talks::Talks, overseer_messages::OverseerMessages),
     copies: Option<Copies>,
 ) -> Router {
-    with_works(flows, handle.clone(), levels, projects, times, read).merge(copies::router(handle, copies))
+    with_works_live(
+        flows,
+        handle,
+        service::Standing::cell(levels, projects, times),
+        read,
+        copies.map(service::Swap::new),
+    )
 }
 
 /// The interface, over these definitions.

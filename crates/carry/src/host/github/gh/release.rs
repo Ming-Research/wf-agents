@@ -3,6 +3,7 @@
 //! directory of its own, a call that does not end stopped and killed, and nothing secret in a failure's words. The token
 //! is the engine's GitHub App's, as the host's is, got by an App of the copies' own.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use crate::git;
 use crate::host::github::{App, Credential, network_with};
 use crate::programs::Git;
 use crate::settings;
+use delivery::{Delivery, Spec, aside_of};
 
 /// The lowest rate, in bytes a second, that an upload of a copy is expected to go at. The limit of an upload is the
 /// runner's own limit, which fits an answer from GitHub, and the time the copy takes at this rate.
@@ -26,12 +28,35 @@ use crate::settings;
 /// under an hour. It is no setting: there is no value the owner needs to tune under so loose a bound.
 pub const UPLOAD_RATE: u64 = 64 * 1024;
 
+/// The works of a project on GitHub, as they are kept off the machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptWorks {
+    /// The name the installation gives the project.
+    project: String,
+    /// Its clone.
+    clone: PathBuf,
+    /// The reference of the clone that holds main's head as GitHub last gave it.
+    main: String,
+}
+
+impl KeptWorks {
+    /// The works of this project, none for one on no host but the machine, whose works are sent nowhere.
+    pub fn of(name: &str, project: &settings::Project) -> Option<KeptWorks> {
+        project.github.as_ref()?;
+        Some(KeptWorks {
+            project: name.to_string(),
+            clone: project.repo.clone(),
+            main: crate::host::kept_main(project),
+        })
+    }
+}
+
 /// A release of a private repository on GitHub, reached with `gh` and the token it is given, and that repository's
 /// refs under `refs/kept/`, where the works' branches of the projects are kept.
 pub struct GhOffsite {
     gh: Gh,
-    /// Each project on GitHub, by the name the installation gives it, with its clone, whose works' branches are kept.
-    works: Vec<(String, PathBuf)>,
+    /// The works of each project on GitHub.
+    works: Vec<KeptWorks>,
     /// The address git pushes the branches to.
     url: String,
 }
@@ -66,9 +91,41 @@ fn why_not<'a>(refused: impl Iterator<Item = &'a str>, err: &'a str) -> String {
     why.join("\n")
 }
 
-/// The lines of what `--porcelain` says that are of references refused.
-fn refusals(said: &str) -> impl Iterator<Item = &str> {
-    said.lines().filter(|line| line.starts_with('!'))
+/// The clone's works' branches and kept heads that its main, as GitHub last gave it, does not hold, the oldest commit
+/// first, a line `<commit> <name>` each; all of them where the clone holds no such main.
+async fn local_references(works: &KeptWorks) -> Result<String, String> {
+    let not_merged = format!("--no-merged={}", works.main);
+    let mut args = vec![
+        "for-each-ref",
+        "--sort=committerdate",
+        "--format=%(objectname) %(refname)",
+        &not_merged,
+        "refs/heads/work-*",
+        "refs/wf-agents",
+    ];
+    let listed = git::said(Git::Read, &works.clone, &args).await?;
+    if listed.ok {
+        return Ok(listed.out);
+    }
+    args.retain(|arg| *arg != not_merged);
+    let listed = git::said(Git::Read, &works.clone, &args).await?;
+    match listed.ok {
+        true => Ok(listed.out),
+        false => Err(listed.err),
+    }
+}
+
+/// Each listed reference to be kept, as its commit and name: all but a kept head that holds what its branch holds.
+fn to_keep(listed: &str) -> Vec<(&str, &str)> {
+    let all: Vec<(&str, &str)> = listed.lines().filter_map(|line| line.split_once(' ')).collect();
+    let branches: BTreeMap<&str, &str> = (all.iter())
+        .filter_map(|(commit, name)| Some((name.strip_prefix("refs/heads/")?, *commit)))
+        .collect();
+    (all.into_iter())
+        .filter(|(commit, name)| {
+            (name.strip_prefix("refs/wf-agents/")).is_none_or(|branch| branches.get(branch) != Some(commit))
+        })
+        .collect()
 }
 
 impl GhOffsite {
@@ -78,7 +135,7 @@ impl GhOffsite {
     pub fn new(
         backup: &settings::Backup,
         app: &settings::GitHubApp,
-        works: Vec<(String, PathBuf)>,
+        works: Vec<KeptWorks>,
         config_dir: &Path,
         clock: Arc<dyn Clock>,
     ) -> Result<GhOffsite, String> {
@@ -101,7 +158,7 @@ impl GhOffsite {
 
     /// The same, keeping the branches of these projects at this address.
     #[cfg(test)]
-    pub(crate) fn keeping(mut self, works: Vec<(String, PathBuf)>, url: &str) -> GhOffsite {
+    pub(crate) fn keeping(mut self, works: Vec<KeptWorks>, url: &str) -> GhOffsite {
         self.works = works;
         self.url = url.to_string();
         self
@@ -126,57 +183,66 @@ impl GhOffsite {
         &self.gh.repository
     }
 
-    /// Pushes the works' branches and kept heads of the project's clone under `refs/kept/<project>/`. Nothing kept is
-    /// lost there: a branch deleted here stays, and one that no longer holds what is kept of it, being made again under
-    /// its name or rewritten, is pushed beside it, under `aside/`, by its commit.
-    async fn keep_of(&self, project: &str, clone: &Path) -> Result<(), String> {
-        let with = network_with(clone, Some(&self.gh.credential))
-            .await
-            .map_err(|why| why.to_string())?;
-        let kept = format!("refs/kept/{}", in_ref(project));
-        let branches = format!("refs/heads/work-*:{kept}/heads/work-*");
-        let heads = format!("refs/wf-agents/*:{kept}/wf-agents/*");
-        let pushed = self.push(clone, &with, &[&branches, &heads]).await?;
-        if pushed.ok {
-            return Ok(());
+    /// Pushes under `refs/kept/<project>/` what the project's works' branches and kept heads hold that is not kept
+    /// there and that its main does not hold, oldest first, a batch at a time. Nothing kept is lost there: a branch
+    /// deleted here stays, and one that no longer holds what is kept of it, being made again under its name or
+    /// rewritten, is pushed beside it, under `aside/`, by its commit. A batch of which nothing was kept is halved and
+    /// tried again after the others.
+    async fn keep_of(&self, works: &KeptWorks) -> Result<(), String> {
+        let kept = format!("refs/kept/{}", in_ref(&works.project));
+        let listed = local_references(works).await?;
+        let with = self.access(&works.clone).await?;
+        let pattern = format!("{kept}/*");
+        let there = git::said_with(Git::Remote, &works.clone, &with, &["ls-remote", &self.url, &pattern]).await?;
+        if !there.ok {
+            return Err(why_not(std::iter::empty(), &there.err));
         }
-        // With `--porcelain`, git says on its output why it refused each reference.
-        // The references git itself did not push, as they do not hold what is kept of them, are pushed beside what is
-        // kept. Any other refusal, or a failure that names no reference, is the push's failure, said after that.
-        let refused: Vec<&str> = refusals(&pushed.out).collect();
-        let diverged: Vec<(&str, &str)> = (refused.iter())
-            .filter(|line| line.contains("\t[rejected]"))
-            .filter_map(|line| line.split('\t').nth(1)?.split_once(':'))
+        let there: BTreeMap<&str, &str> = (there.out.lines())
+            .filter_map(|line| line.split_once('\t').map(|(commit, name)| (name, commit)))
             .collect();
-        let only_diverged = !refused.is_empty() && diverged.len() == refused.len();
-        let why = why_not(
-            (refused.iter().copied()).filter(|line| !line.contains("\t[rejected]")),
-            &pushed.err,
-        );
-        if diverged.is_empty() {
-            return Err(why);
+        let wanted: Vec<Spec> = (to_keep(&listed).into_iter())
+            .filter_map(|(commit, name)| {
+                // default: every reference listed begins with `refs/`.
+                let under = name.strip_prefix("refs/").unwrap_or(name);
+                let to = format!("{kept}/{under}");
+                let aside = aside_of(&kept, &to, commit);
+                (there.get(to.as_str()) != Some(&commit) && !there.contains_key(aside.as_str())).then(|| Spec {
+                    commit: commit.to_string(),
+                    to,
+                })
+            })
+            .collect();
+        let mut delivery = Delivery::new(kept, wanted);
+        while let Some(batch) = delivery.next() {
+            // What keeps a push from being made at all ends the project here: a smaller batch would not mend it.
+            let with = self.access(&works.clone).await?;
+            let pushed = match self.push(&works.clone, &with, &batch).await {
+                Ok(pushed) => pushed,
+                Err(why) => git::Said {
+                    ok: false,
+                    code: None,
+                    out: String::new(),
+                    err: why,
+                },
+            };
+            delivery.settle(&batch, pushed);
         }
-        let mut aside = Vec::new();
-        for (from, to) in diverged {
-            let read = git::said(Git::Read, clone, &["rev-parse", "--verify", from]).await?;
-            if !read.ok {
-                return Err(read.err);
-            }
-            // default: every reference refused was pushed under the kept ones, which its name begins with.
-            let name = to.strip_prefix(&kept).unwrap_or(to);
-            aside.push(format!("{commit}:{kept}/aside{name}/{commit}", commit = read.out));
-        }
-        let aside: Vec<&str> = aside.iter().map(String::as_str).collect();
-        let pushed = self.push(clone, &with, &aside).await?;
-        match (pushed.ok, only_diverged) {
-            (true, true) => Ok(()),
-            (true, false) => Err(why),
-            (false, _) => Err(why_not(refusals(&pushed.out), &pushed.err)),
-        }
+        delivery.ended()
     }
 
-    /// Pushes these refspecs from the clone to the place the branches are kept, saying what came of each reference.
-    async fn push(&self, clone: &Path, with: &git::With, refspecs: &[&str]) -> Result<git::Said, String> {
+    /// What a command of git that reaches the place is given, made anew before each: the check of the clone's
+    /// configuration and a token that is still good.
+    async fn access(&self, clone: &Path) -> Result<git::With, String> {
+        network_with(clone, Some(&self.gh.credential))
+            .await
+            .map_err(|why| why.to_string())
+    }
+
+    /// Pushes these from the clone to the place the branches are kept, saying what came of each reference.
+    async fn push(&self, clone: &Path, with: &git::With, batch: &[Spec]) -> Result<git::Said, String> {
+        let refspecs: Vec<String> = (batch.iter())
+            .map(|spec| format!("{}:{}", spec.commit, spec.to))
+            .collect();
         let mut args = vec![
             "push",
             "--porcelain",
@@ -184,7 +250,7 @@ impl GhOffsite {
             "--recurse-submodules=no",
             &self.url,
         ];
-        args.extend(refspecs);
+        args.extend(refspecs.iter().map(String::as_str));
         git::said_with(Git::Remote, clone, with, &args).await
     }
 
@@ -226,6 +292,7 @@ impl GhOffsite {
     }
 }
 
+mod delivery;
 #[cfg(test)]
 mod tests;
 
@@ -282,15 +349,16 @@ impl Offsite for GhOffsite {
     }
 
     async fn keep_works(&self) -> Result<(), String> {
-        let mut failed = Vec::new();
-        for (project, clone) in &self.works {
-            if let Err(why) = self.keep_of(project, clone).await {
-                failed.push(format!("the works of the project {project}: {why}"));
+        let (mut projects, mut failed) = (Vec::new(), Vec::new());
+        for works in &self.works {
+            if let Err(why) = self.keep_of(works).await {
+                projects.push(works.project.as_str());
+                failed.push(format!("the works of the project {}: {why}", works.project));
             }
         }
         match failed.is_empty() {
             true => Ok(()),
-            false => Err(failed.join("; ")),
+            false => Err(format!("not kept for: {}\n{}", projects.join(", "), failed.join("; "))),
         }
     }
 

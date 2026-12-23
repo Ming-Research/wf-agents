@@ -1430,7 +1430,7 @@ fn unzipped(bytes: &[u8]) -> Result<Vec<File>, String> {
 
 mod release;
 
-pub use release::{GhOffsite, UPLOAD_RATE};
+pub use release::{GhOffsite, KeptWorks, UPLOAD_RATE};
 
 #[cfg(test)]
 mod tests;

@@ -75,8 +75,10 @@ that no work can begin, a work whose records or state the engine cannot read, a 
 waiting for a runner, and a measurement waiting for its machine. One line of `wait` no architect is told of by its own
 data: items standing at no root of their project. The overseer tells the project's architect of each with `tell`, and
 adds an observation of the engine's project, `engine.project`, that the architect is not told of it, unless one is
-open. Every other line of `wait` is a project's architect's, or the owner's where it waits on the owner, and the
-overseer leaves it, but a question to the owner that section 9 has it handle.
+open. One more line is the overseer's alone: keeping copies off this machine (the database's, or the works' branches)
+has failed in two or more hourly steps in a row. No architect holds the backup repository's credentials, so the overseer
+looks into it and mends it, or has it mended. Every other line of `wait` is a project's architect's, or the owner's
+where it waits on the owner, and the overseer leaves it, but a question to the owner that section 9 has it handle.
 
 The overseer tells an architect something it did not ask only where it must act on it, such as the engine being started
 again at a set time. Before telling an architect anything, the overseer settles whose matter it is. A matter of the

@@ -8,7 +8,7 @@
 //! copy taken twice and none left out. [`keep`] runs a step each hour; [`report`] says how the copies stand, from the
 //! records alone.
 //! Where a place off the machine is given, each step also puts the works' branches there ([`Offsite::keep_works`]), the
-//! rest of what only this machine holds.
+//! rest of what only this machine holds, though the database's copies failed.
 //!
 //! - `snapshot`: one copy, made whole in a file that is not yet the copy.
 //! - `ground`: the records and the files a step stands on, the real one and the seam a test stops a step at.
@@ -36,7 +36,7 @@ use work::Time;
 
 pub use ground::{Disk, Fail, Ground};
 pub use offsite::{Nowhere, Offsite, RELEASE};
-pub use state::{Report, Shown, State, not_kept, report};
+pub use state::{Cause, Failing, Report, Shown, State, failing, not_kept, report};
 
 /// How long a copy is the day's: a copy is taken when none was taken in this many milliseconds.
 pub const PERIOD: u64 = 24 * 60 * 60 * 1000;
@@ -69,8 +69,9 @@ pub struct Outcome {
     pub uploaded: Vec<String>,
     /// The copies it removed.
     pub removed: Vec<String>,
-    /// The step that failed and why, where one did: the step ended there.
-    pub failed: Option<(String, String)>,
+    /// Each part that failed and why: one of the database's copies, which ends their keeping there, and the push of the
+    /// works' branches.
+    pub failed: Vec<(String, String)>,
     /// Whether it was stopped where it was, as a test does: a stop is no failure, and nothing records it.
     pub stopped: bool,
 }
@@ -146,31 +147,77 @@ fn refused(name: &str, step: &'static str, why: String) -> EndedEarly {
     }
 }
 
-/// One step at `now`: works out from the records and the files what is to be done, and does it. It ends at the first
-/// failure, which it records, or at a stop; the next step goes on from the records and the files, which is all it has.
+/// One step at `now`: works out from the records and the files what is to be done, and does it. The database's copies
+/// are kept up to their first failure, and the works' branches are pushed all the same; each failure is recorded. A stop
+/// ends it at once; the next step goes on from the records and the files, which is all it has.
 pub async fn step<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>) -> Outcome {
     let mut out = Outcome::default();
-    match work(now, ground, plan, &mut out).await {
-        Ok(()) => {}
-        Err(EndedEarly::Stopped) => out.stopped = true,
-        Err(EndedEarly::Failed {
-            name,
-            step,
-            why,
-            record,
-        }) => {
-            // A failure that cannot be written down is still the step's end, and is said by the one who runs it.
-            if record && ground.failed(now, &name, step, &why) == Err(Fail::Stopped) {
-                out.stopped = true;
-            } else {
-                out.failed = Some((step.to_string(), why));
+    for ended in work(now, ground, plan, &mut out).await {
+        match ended {
+            EndedEarly::Stopped => out.stopped = true,
+            EndedEarly::Failed {
+                name,
+                step,
+                why,
+                record,
+            } => {
+                // A failure that cannot be written down is still the step's, and is said by the one who runs it.
+                if record && ground.failed(now, &name, step, &why) == Err(Fail::Stopped) {
+                    out.stopped = true;
+                    break;
+                }
+                out.failed.push((step.to_string(), why));
             }
         }
     }
     out
 }
 
-async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &mut Outcome) -> Result<(), EndedEarly> {
+/// What ended early in a step at `now`, in the order it did; nothing where all of it was done.
+async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &mut Outcome) -> Vec<EndedEarly> {
+    let (seen, mut ended) = match copies(now, ground, plan, out).await {
+        Ok(seen) => (Some(seen), Vec::new()),
+        Err(early) => {
+            // A stop, records that cannot be read, and a place that is not private end all of the step.
+            let all = match &early {
+                EndedEarly::Stopped => true,
+                EndedEarly::Failed { step, record, .. } => !record || *step == "private",
+            };
+            if all {
+                return vec![early];
+            }
+            (None, vec![early])
+        }
+    };
+    if let Some(offsite) = &plan.offsite {
+        let kept = match private(offsite, "-").await {
+            Ok(()) => offsite.keep_works().await.map_err(|why| refused("-", "works", why)),
+            Err(early) => Err(early),
+        };
+        ended.extend(kept.err());
+    }
+    // A step that ends with nothing failing mends the failures before it; it is recorded only when there is one.
+    // What is before it is told by the order of recording, not by time, which a clock that jumped makes wrong.
+    if let Some(seen) = seen.filter(|_| ended.is_empty()) {
+        let to_mend = seen
+            .failures
+            .last()
+            .filter(|f| seen.mended.is_none_or(|mended| f.seq > mended))
+            .map(|f| f.seq);
+        if let Some(seq) = to_mend {
+            ended.extend(ground.ended(now, seq).map_err(unrecorded).err());
+        }
+    }
+    ended
+}
+
+/// Keeps the database's copies, and gives the records as they were read for it.
+async fn copies<O: Offsite>(
+    now: Time,
+    ground: &dyn Ground,
+    plan: &Plan<O>,
+    out: &mut Outcome,
+) -> Result<Records, EndedEarly> {
     // Files not whole are the leavings of a stop in the middle of a copy.
     ground.clear_partial().map_err(ending("-", "snapshot"))?;
     let mut seen = ground.records().map_err(unrecorded)?;
@@ -216,22 +263,7 @@ async fn work<O: Offsite>(now: Time, ground: &dyn Ground, plan: &Plan<O>, out: &
         }
     }
     prune(ground, plan, &seen, out).await?;
-    // The works' branches last, so that a project that cannot be pushed keeps no copy of the database from being kept.
-    if let Some(offsite) = &plan.offsite {
-        private(offsite, "-").await?;
-        offsite.keep_works().await.map_err(|why| refused("-", "works", why))?;
-    }
-    // A step that ends with nothing failing mends the failures before it; it is recorded only when there is one.
-    // What is before it is told by the order of recording, not by time, which a clock that jumped makes wrong.
-    let to_mend = seen
-        .failures
-        .last()
-        .filter(|f| seen.mended.is_none_or(|mended| f.seq > mended))
-        .map(|f| f.seq);
-    if let Some(seq) = to_mend {
-        ground.ended(now, seq).map_err(unrecorded)?;
-    }
-    Ok(())
+    Ok(seen)
 }
 
 /// Ends the step, about this copy, where the place off the machine is not private or cannot say.
@@ -311,7 +343,7 @@ where
         match now().await {
             Ok(time) => said(&step(time, &ground, &plan).await),
             Err(why) => said(&Outcome {
-                failed: Some(("snapshot".to_string(), format!("the clock cannot be read: {why}"))),
+                failed: vec![("snapshot".to_string(), format!("the clock cannot be read: {why}"))],
                 ..Outcome::default()
             }),
         }

@@ -106,7 +106,7 @@ use work::{Actor, LaunchId, Text, TextKey, Time, Work};
 use crate::texts::TextsAt;
 
 pub use account_readings::AccountReading;
-pub use backups::{Backups, Failure, Kept, Records};
+pub use backups::{Backups, Failure, Kept, Records, Unmended};
 pub use checkpoints::Checkpoints;
 pub use declarations::{DeclarationReading, DeclarationRow};
 pub use flows::{KeptFlow, KeptOutline};

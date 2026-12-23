@@ -352,7 +352,7 @@ async fn a_step_that_mends_a_failure_stopped_at_each_write_comes_to_the_same() {
         let e = env(7, true);
         e.fake.inner().fail_uploads = true;
         let first = e.step(T0).await;
-        assert_eq!(first.failed.as_ref().map(|f| f.0.as_str()), Some("upload"));
+        assert_eq!(first.failed.first().map(|f| f.0.as_str()), Some("upload"));
         e.fake.inner().fail_uploads = false;
         let ground = Counting::over(&e.plan.store, &e.plan.dir, Some(n));
         let second = step(Time(T0 + HOUR), &ground, &e.plan).await;
@@ -376,13 +376,12 @@ async fn a_copy_is_taken_once_a_day_and_uploaded_when_the_upload_failed_before()
     e.fake.inner().fail_uploads = true;
     let first = e.step(T0).await;
     assert!(first.taken.is_some());
-    assert_eq!(first.failed.as_ref().map(|f| f.0.as_str()), Some("upload"));
+    assert_eq!(first.failed.first().map(|f| f.0.as_str()), Some("upload"));
     assert_eq!(
         e.report(T0).state,
         State::Failed {
             at: Time(T0),
-            step: "upload".to_string(),
-            why: "the upload is refused".to_string()
+            failures: vec![cause("upload", "the upload is refused")]
         }
     );
     // The retry an hour later takes no second copy.
@@ -464,7 +463,7 @@ async fn the_copies_kept_are_the_newest_recorded_and_what_is_not_the_engines_is_
     let first = e.rows().copies[0].name.clone();
     e.fake.inner().assets.remove(&first);
     let third = e.step(T0 + 2 * DAY + 2).await;
-    assert_eq!(third.failed, None);
+    assert_eq!(third.failed, []);
     assert_eq!(e.rows().copies.len(), 3);
     let kept: Vec<String> = e.rows().copies[1..].iter().map(|k| k.name.clone()).collect();
     assert_eq!(e.files(), kept);
@@ -484,7 +483,7 @@ async fn a_place_that_is_not_private_is_refused_before_every_upload() {
     let e = env(7, true);
     e.fake.inner().public = true;
     let out = e.step(T0).await;
-    assert_eq!(out.failed.as_ref().map(|f| f.0.as_str()), Some("private"));
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("private"));
     assert!(e.fake.inner().uploads.is_empty());
     assert_eq!(e.rows().failures.len(), 1);
     assert_eq!(e.rows().failures[0].step, "private");
@@ -522,7 +521,7 @@ async fn a_plan_with_no_place_is_typed_with_nowhere_and_keeps_the_copies_on_the_
     };
     let out = step(Time(T0), &e.disk, &plan).await;
     assert!(out.taken.is_some());
-    assert_eq!(out.failed, None);
+    assert_eq!(out.failed, []);
     assert!(!plan.configured());
 }
 
@@ -569,7 +568,7 @@ async fn a_copy_past_keeping_that_was_never_uploaded_costs_nothing() {
     e.fake.inner().fail_uploads = false;
     let at = T0 + 4 * (DAY + 1);
     let out = e.step(at).await;
-    assert_eq!(out.failed, None);
+    assert_eq!(out.failed, []);
     let kept: Vec<String> = e.rows().copies[e.rows().copies.len() - 2..]
         .iter()
         .map(|k| k.name.clone())
@@ -599,7 +598,7 @@ async fn keep_lowered_over_a_copy_not_uploaded_leaves_it_alone() {
     e.plan.keep = 1;
     let at = T0 + 3 * (DAY + 1) - DAY / 2;
     let out = e.step(at).await;
-    assert_eq!(out.failed, None);
+    assert_eq!(out.failed, []);
     assert_eq!(out.uploaded.len(), 1);
     assert_eq!(e.files().len(), 1);
     assert_eq!(e.rows().failures.len(), failures);
@@ -615,19 +614,15 @@ async fn a_works_branches_that_cannot_be_put_there_keep_no_copy_from_being_uploa
     e.fake.inner().fail_keeps = true;
     let out = e.step(T0).await;
     assert_eq!(out.uploaded.len(), 1, "the copy is off the machine");
-    assert_eq!(out.failed.as_ref().map(|f| f.0.as_str()), Some("works"));
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("works"));
     let again = e.step(T0 + HOUR).await;
-    assert_eq!(
-        again.failed.as_ref().map(|f| f.0.as_str()),
-        Some("works"),
-        "tried again"
-    );
+    assert_eq!(again.failed.first().map(|f| f.0.as_str()), Some("works"), "tried again");
     assert!(matches!(
         e.report(T0 + HOUR).state,
-        State::Failed { ref step, ref why, .. } if step == "works" && why.contains("project a")
+        State::Failed { ref failures, .. } if failures[0].step == "works" && failures[0].why.contains("project a")
     ));
     e.fake.inner().fail_keeps = false;
-    assert_eq!(e.step(T0 + 2 * HOUR).await.failed, None);
+    assert_eq!(e.step(T0 + 2 * HOUR).await.failed, []);
     assert_eq!(e.report(T0 + 2 * HOUR).state, State::Ok);
     assert_eq!(e.fake.inner().keeps, 3);
 }
@@ -641,14 +636,14 @@ async fn a_failed_prune_is_shown_even_in_the_step_that_took_a_copy_and_is_mended
     let out = e.step(T0 + DAY + 1).await;
     assert!(out.taken.is_some());
     assert_eq!(out.uploaded.len(), 1);
-    assert_eq!(out.failed.as_ref().map(|f| f.0.as_str()), Some("prune"));
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("prune"));
     assert!(matches!(
         e.report(T0 + DAY + 2).state,
-        State::Failed { ref step, .. } if step == "prune"
+        State::Failed { ref failures, .. } if failures[0].step == "prune"
     ));
     e.fake.inner().fail_removes = false;
     let again = e.step(T0 + DAY + HOUR).await;
-    assert_eq!(again.failed, None);
+    assert_eq!(again.failed, []);
     assert_eq!(e.report(T0 + DAY + HOUR).state, State::Ok);
     let newest = e.rows().copies[1].name.clone();
     assert_eq!(e.files(), std::slice::from_ref(&newest));
@@ -664,12 +659,19 @@ async fn a_failure_about_no_copy_is_mended_by_a_later_clean_step() {
         .failed(Time(T0 + 10), "-", "snapshot", "the directory cannot be read")
         .unwrap();
     assert!(matches!(e.report(T0 + 20).state, State::Failed { .. }));
-    assert_eq!(e.step(T0 + HOUR).await.failed, None);
+    assert_eq!(e.step(T0 + HOUR).await.failed, []);
     assert_eq!(e.report(T0 + HOUR).state, State::Ok);
     // A clean step with nothing to mend records nothing.
     let records = e.rows();
     e.step(T0 + 2 * HOUR).await;
     assert_eq!(e.rows(), records);
+}
+
+fn cause(step: &str, why: &str) -> Cause {
+    Cause {
+        step: step.to_string(),
+        why: why.to_string(),
+    }
 }
 
 fn kept(name: &str, seq: u64, taken: u64) -> store::Kept {
@@ -724,11 +726,13 @@ fn the_state_is_worked_out_from_the_records_and_the_time_now() {
         shown.state,
         State::Failed {
             at: Time(T0 + 10),
-            step: "upload".to_string(),
-            why: "because".to_string()
+            failures: vec![cause("upload", "because")]
         }
     );
-    assert_eq!(shown.last_failure.map(|f| f.step), Some("upload".to_string()));
+    assert_eq!(
+        shown.last_failure.map(|f| f.failures),
+        Some(vec![cause("upload", "because")])
+    );
     // An upload does not mend it, nor does a step that mended the failures before it; a step that mended it does.
     r.uploads.insert("another".to_string(), Time(T0 + 20));
     r.mended = Some(0);
@@ -862,7 +866,7 @@ async fn with_the_place_out_of_reach_the_copy_is_taken_the_failure_recorded_and_
     e.fake.inner().fail_at.extend(0..3);
     let out = e.step(T0).await;
     assert!(out.taken.is_some());
-    assert_eq!(out.failed.as_ref().map(|f| f.0.as_str()), Some("private"));
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("private"));
     assert_eq!(e.rows().failures.len(), 1);
     assert!(matches!(e.report(T0 + 1).state, State::Failed { .. }));
     // Each call fails once: the next two periods are tried and fail the same, each one a row, and no second copy is
@@ -871,7 +875,7 @@ async fn with_the_place_out_of_reach_the_copy_is_taken_the_failure_recorded_and_
         let again = e.step(T0 + k * HOUR).await;
         assert_eq!(again.taken, None);
         assert_eq!(
-            again.failed.as_ref().map(|f| f.0.as_str()),
+            again.failed.first().map(|f| f.0.as_str()),
             Some("private"),
             "period {k}"
         );
@@ -892,10 +896,10 @@ async fn a_failed_prune_in_the_step_that_took_a_copy_is_shown_and_mended_when_do
     e.fake.inner().fail_removes = true;
     e.step(T0 + DAY + 1).await;
     let out = e.step(T0 + DAY + HOUR).await;
-    assert_eq!(out.failed.as_ref().map(|f| f.0.as_str()), Some("prune"), "{out:?}");
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("prune"), "{out:?}");
     e.fake.inner().fail_removes = false;
     let out = e.step(T0 + DAY + 2 * HOUR).await;
-    assert_eq!(out.failed, None);
+    assert_eq!(out.failed, []);
     assert_eq!(e.files().len(), 1, "the prune was done");
     assert_eq!(e.report(T0 + DAY + 2 * HOUR).state, State::Ok);
 }
@@ -909,7 +913,7 @@ async fn an_asset_whose_local_file_is_gone_is_still_pruned_when_it_falls_past_ke
     let first = e.rows().copies[0].name.clone();
     std::fs::remove_file(e.plan.dir.join(&first)).expect("the file is removed");
     let out = e.step(T0 + DAY + 1).await;
-    assert_eq!(out.failed, None);
+    assert_eq!(out.failed, []);
     let second = e.rows().copies[1].name.clone();
     assert_eq!(
         e.fake.names(),
@@ -929,12 +933,12 @@ async fn a_failure_after_a_clean_step_is_shown_when_the_clock_has_come_back() {
     e.step(future).await;
     e.fake.inner().fail_uploads = false;
     let mended = e.step(future + HOUR).await;
-    assert_eq!(mended.failed, None);
+    assert_eq!(mended.failed, []);
     assert!(!matches!(e.report(future + HOUR).state, State::Failed { .. }));
     // The clock is back before them: a copy is taken and its upload fails.
     e.fake.inner().fail_uploads = true;
     let out = e.step(T0).await;
-    assert_eq!(out.failed.as_ref().map(|f| f.0.as_str()), Some("upload"), "{out:?}");
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("upload"), "{out:?}");
     let state = e.report(T0 + 1000).state;
     assert!(matches!(state, State::Failed { .. }), "{state:?}");
 }
@@ -953,7 +957,7 @@ fn a_failure_like_a_mended_one_in_time_copy_and_step_is_shown_again() {
     assert_eq!(records.failures[1].seq, 2);
     let state = e.report(T0 + 2).state;
     assert!(
-        matches!(&state, State::Failed { why, .. } if why == "the second"),
+        matches!(&state, State::Failed { failures, .. } if failures == &[cause("prune", "the second")]),
         "{state:?}"
     );
 }
@@ -974,4 +978,199 @@ fn before_the_first_copy_there_is_no_directory_and_that_is_no_fault() {
     let env = env(2, false);
     assert_eq!(env.disk.clear_partial(), Ok(()));
     assert_eq!(env.disk.files(), Ok(Vec::new()));
+}
+
+/// The records of the copies held in memory, with no file behind a copy: for a step whose records hold the day's copy
+/// already, which therefore takes none.
+#[derive(Default)]
+struct Memory {
+    records: Mutex<Records>,
+}
+
+impl Memory {
+    /// Records holding these copies, each taken at its time, those marked as uploaded.
+    fn holding(copies: &[(u64, bool)]) -> Memory {
+        let memory = Memory::default();
+        for &(at, uploaded) in copies {
+            let name = name_at(Time(at));
+            memory.taken(&name, Time(at)).expect("recorded");
+            if uploaded {
+                memory.uploaded(&name, Time(at)).expect("recorded");
+            }
+        }
+        memory
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Records> {
+        self.records.lock().expect("the records are not held by a failed test")
+    }
+}
+
+impl Ground for Memory {
+    fn records(&self) -> Result<Records, Fail> {
+        Ok(self.held().clone())
+    }
+
+    fn files(&self) -> Result<Vec<String>, Fail> {
+        Ok(Vec::new())
+    }
+
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        name.into()
+    }
+
+    fn clear_partial(&self) -> Result<(), Fail> {
+        Ok(())
+    }
+
+    fn finish(&self, _name: &str) -> Result<(), Fail> {
+        Ok(())
+    }
+
+    fn remove(&self, _name: &str) -> Result<bool, Fail> {
+        Ok(true)
+    }
+
+    fn taken(&self, name: &str, at: Time) -> Result<(), Fail> {
+        let mut records = self.held();
+        let seq = records.copies.len() as u64 + 1;
+        records.copies.push(store::Kept {
+            seq,
+            name: name.to_string(),
+            taken: at,
+        });
+        Ok(())
+    }
+
+    fn uploaded(&self, name: &str, at: Time) -> Result<(), Fail> {
+        self.held().uploads.insert(name.to_string(), at);
+        Ok(())
+    }
+
+    fn failed(&self, at: Time, name: &str, step: &str, why: &str) -> Result<(), Fail> {
+        let mut records = self.held();
+        let seq = records.failures.len() as u64 + 1;
+        records.failures.push(store::Failure {
+            seq,
+            at,
+            name: name.to_string(),
+            step: step.to_string(),
+            why: why.to_string(),
+        });
+        Ok(())
+    }
+
+    fn ended(&self, _at: Time, mended: u64) -> Result<(), Fail> {
+        self.held().mended = Some(mended);
+        Ok(())
+    }
+}
+
+/// A plan over a place that keeps `keep` copies, and the place; its ground is [`Memory`], so it has no file.
+fn in_memory(keep: usize) -> (Plan<Fake>, Fake) {
+    let fake = Fake::default();
+    let plan = Plan {
+        store: std::path::PathBuf::new(),
+        dir: std::path::PathBuf::new(),
+        keep,
+        offsite: Some(fake.clone()),
+    };
+    (plan, fake)
+}
+
+// A part of the database's copies that fails keeps no work's branch from being pushed, its failure is recorded, and a
+// push that fails too is recorded beside it, both at the step's time and both shown. Fails where the step ends at the
+// first failure, or says one of two. Reference: the calls the place got. Under a millisecond.
+#[tokio::test]
+async fn a_failed_upload_or_prune_still_pushes_the_branches_and_both_failures_are_kept() {
+    let (plan, fake) = in_memory(7);
+    let ground = Memory::holding(&[(T0, false)]);
+    fake.inner().fail_uploads = true;
+    let out = step(Time(T0), &ground, &plan).await;
+    assert_eq!(fake.inner().keeps, 1, "the branches are pushed");
+    assert_eq!(
+        out.failed,
+        [("upload".to_string(), "the upload is refused".to_string())]
+    );
+    fake.inner().fail_keeps = true;
+    let out = step(Time(T0 + HOUR), &ground, &plan).await;
+    assert_eq!(out.failed.len(), 2, "{out:?}");
+    let both = vec![
+        cause("upload", "the upload is refused"),
+        cause("works", "the works of the project a: refused"),
+    ];
+    let records = ground.records().expect("the records");
+    assert_eq!(
+        report(&records, Time(T0 + HOUR), plan.configured(), plan.keep).state,
+        State::Failed {
+            at: Time(T0 + HOUR),
+            failures: both
+        }
+    );
+    assert_eq!(records.mended, None, "a step with a failure mends nothing");
+
+    let (plan, fake) = in_memory(1);
+    let ground = Memory::holding(&[(T0, true), (T0 + DAY + 1, true)]);
+    fake.inner().assets.insert(name_at(Time(T0)), Vec::new());
+    fake.inner().fail_removes = true;
+    let out = step(Time(T0 + DAY + 1), &ground, &plan).await;
+    assert_eq!(fake.inner().keeps, 1, "the branches are pushed after a failed prune");
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("prune"));
+}
+
+// A place that is not private is said once, and nothing is pushed to it.
+#[tokio::test]
+async fn a_place_that_is_not_private_is_recorded_once_and_gets_no_branch() {
+    let (plan, fake) = in_memory(7);
+    let ground = Memory::holding(&[(T0, false)]);
+    fake.inner().public = true;
+    let out = step(Time(T0), &ground, &plan).await;
+    assert_eq!(out.failed.first().map(|f| f.0.as_str()), Some("private"));
+    assert_eq!(ground.records().expect("the records").failures.len(), 1);
+    assert_eq!(fake.inner().keeps, 0);
+}
+
+// Copies go on failing once two steps in a row have failed, two failures of one step being one; what has failed twice
+// is told apart, a place that is not private stopping both parts; and a clean step ends the run. Fails where a step's
+// two rows count as two steps, or a mended failure is counted. Reference: the rows recorded. Milliseconds.
+#[tokio::test]
+async fn copies_go_on_failing_from_the_second_failed_step_of_a_run() {
+    let e = env(7, true);
+    let failed = |at, step| e.disk.failed(Time(at), "-", step, "because").unwrap();
+    let records = store::Backups::open(&e.plan.store).expect("the records open");
+    let told = || {
+        let unmended = records.unmended().expect("read");
+        unmended.as_ref().and_then(failing)
+    };
+    assert_eq!(told(), None);
+    failed(T0, "prune");
+    failed(T0, "works");
+    assert_eq!(told(), None, "one step");
+    failed(T0 + HOUR, "prune");
+    assert_eq!(
+        told(),
+        Some(Failing {
+            since: Time(T0),
+            latest: vec![cause("prune", "because")],
+            copies: true,
+            works: false,
+        })
+    );
+    failed(T0 + 2 * HOUR, "upload");
+    failed(T0 + 2 * HOUR, "works");
+    assert_eq!(
+        told(),
+        Some(Failing {
+            since: Time(T0),
+            latest: vec![cause("upload", "because"), cause("works", "because")],
+            copies: true,
+            works: true,
+        })
+    );
+    e.disk.ended(Time(T0 + 3 * HOUR), 5).unwrap();
+    assert_eq!(told(), None, "a clean step ends the run");
+    failed(T0 + 4 * HOUR, "private");
+    failed(T0 + 5 * HOUR, "private");
+    let both = told().expect("two steps");
+    assert!(both.copies && both.works, "{both:?}");
 }

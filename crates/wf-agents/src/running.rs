@@ -871,12 +871,11 @@ pub(crate) enum Keeping {
     Off(backup::Plan<carry::GhOffsite>, backup::Disk),
 }
 
-/// The projects whose works' branches are kept off the machine: each on GitHub, by name, with its clone. A project on
-/// no host but the machine is kept from being sent anywhere.
-pub(crate) fn kept_works(projects: &BTreeMap<String, carry::settings::Project>) -> Vec<(String, PathBuf)> {
+/// The projects whose works' branches are kept off the machine: each on GitHub. A project on no host but the machine is
+/// kept from being sent anywhere.
+pub(crate) fn kept_works(projects: &BTreeMap<String, carry::settings::Project>) -> Vec<carry::KeptWorks> {
     (projects.iter())
-        .filter(|(_, project)| project.github.is_some())
-        .map(|(name, project)| (name.clone(), project.repo.clone()))
+        .filter_map(|(name, project)| carry::KeptWorks::of(name, project))
         .collect()
 }
 
@@ -886,7 +885,7 @@ pub(crate) fn keeping(
     data: &Path,
     settings: Option<&carry::settings::Backup>,
     app: Option<&carry::settings::GitHubApp>,
-    works: Vec<(String, PathBuf)>,
+    works: Vec<carry::KeptWorks>,
 ) -> Result<Keeping, String> {
     let (store, dir) = (data.join(store::FILE), data.join(COPIES));
     let ground = backup::Disk::open(&store, &dir)?;
@@ -963,13 +962,11 @@ fn said(out: &backup::Outcome) {
     for name in &out.uploaded {
         engine_log::say!("Kept the copy {name} off this machine");
     }
-    match &out.failed {
-        // The copies of the database were kept all the same.
-        Some((step, why)) if step == "works" => {
-            engine_log::say!("The branches of works could not be pushed to the backup repository: {why}");
+    for (step, why) in &out.failed {
+        match step.as_str() {
+            "works" => engine_log::say!("The branches of works could not be pushed to the backup repository: {why}"),
+            _ => engine_log::say!("Keeping the database's copies failed at {step}: {why}"),
         }
-        Some((step, why)) => engine_log::say!("Keeping the database's copies failed at {step}: {why}"),
-        None => {}
     }
 }
 
@@ -2011,10 +2008,8 @@ mod tests {
         let mut settings = settings(dir.path());
         with_project(&mut settings, dir.path(), "hosted", None, true);
         with_project(&mut settings, dir.path(), "local", None, false);
-        assert_eq!(
-            super::kept_works(&settings.projects),
-            [("hosted".to_string(), dir.path().join("hosted"))]
-        );
+        let hosted = carry::KeptWorks::of("hosted", &settings.projects["hosted"]).expect("on GitHub");
+        assert_eq!(super::kept_works(&settings.projects), [hosted]);
     }
 
     /// The sample's settings as a file in `dir`, its project on a repository of its own whose main holds the declaration,

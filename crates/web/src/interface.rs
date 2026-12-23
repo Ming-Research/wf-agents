@@ -53,15 +53,21 @@ pub fn router(
     times: Times,
     read: (Talks, OverseerMessages),
 ) -> Router {
-    router_live(handle, Standing::cell(levels, projects, times), read)
+    router_live(handle, Standing::cell(levels, projects, times), read, None)
 }
 
 /// [`router`], over the levels, the projects and the times in a cell that settings put in force while the engine runs
-/// replace: a request takes them as it begins.
-pub fn router_live(handle: Handle, standing: Arc<Swap<Standing>>, read: (Talks, OverseerMessages)) -> Router {
+/// replace: a request takes them as it begins. `wf-agents wait` tells of the copies the cell `copies` gives, none
+/// where the engine keeps none.
+pub fn router_live(
+    handle: Handle,
+    standing: Arc<Swap<Standing>>,
+    read: (Talks, OverseerMessages),
+    copies: Option<Arc<Swap<crate::Copies>>>,
+) -> Router {
     let levels = standing.clone();
     let cache = Arc::new(ItemsCache::live(handle.clone(), move || levels.get().levels.clone()));
-    router_over_live(cache, handle, standing, read)
+    router_over_live(cache, handle, standing, read, copies)
 }
 
 /// [`router`], reading the items through this cache, which the caller keeps to see what it has worked out.
@@ -73,7 +79,7 @@ pub fn router_over(
     times: Times,
     read: (Talks, OverseerMessages),
 ) -> Router {
-    router_over_live(cache, handle, Standing::cell(levels, projects, times), read)
+    router_over_live(cache, handle, Standing::cell(levels, projects, times), read, None)
 }
 
 /// [`router_over`], over the cell [`router_live`] says.
@@ -82,6 +88,7 @@ pub fn router_over_live(
     handle: Handle,
     standing: Arc<Swap<Standing>>,
     (talks, overseer): (Talks, OverseerMessages),
+    copies: Option<Arc<Swap<crate::Copies>>>,
 ) -> Router {
     let named = {
         let standing = standing.clone();
@@ -106,7 +113,7 @@ pub fn router_over_live(
         let (cache, talks, standing) = (cache.clone(), talks.clone(), standing.clone());
         move |handle: State<Handle>, asked: Result<Query<Wanted>, QueryRejection>| {
             let read = (talks.clone(), overseer.clone());
-            crate::attention::attention(handle, cache.clone(), standing.get().times, read, asked)
+            crate::attention::attention(handle, cache.clone(), standing.get().times, read, copies.clone(), asked)
         }
     };
     let did = {

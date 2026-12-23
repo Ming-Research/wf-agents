@@ -1983,8 +1983,8 @@ export const COPIES_WORDS = {
   factTaken: (time: number | null): string => ` · newest taken ${COPIES_WORDS.at(time)}`,
   factKept: (time: number | null): string => ` · newest kept off this machine ${COPIES_WORDS.at(time)}`,
   factPending: (n: number): string => ` · ${n} not yet kept off it`,
-  factLastFailed: (time: number, step: string, why: string): string =>
-    ` · last failed ${clock(time)}, at ${step}: ${why}`,
+  factLastFailed: (time: number, failures: { step: string; why: string }[]): string =>
+    ` · last failed ${clock(time)}, ${failures.map(({ step, why }) => `at ${step}: ${why}`).join('; ')}`,
 };
 
 /// The words of the Produced part: its tiles, the cost's notes and the heads of its lists.

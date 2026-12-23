@@ -98,7 +98,7 @@ pub use acts::{Head, Line, LineWatch, MAIN, RECENT, WATCH, Watch, Words, faults,
 pub use agents::{Agents, Of, ROUNDS};
 pub use branch::compared;
 pub use carrying::{Carrying, Changed, Prepared};
-pub use host::github::{GhOffsite, Keeping, NIGHTLY_EVERY, Nightly, Starts, UPLOAD_RATE, building};
+pub use host::github::{GhOffsite, Keeping, KeptWorks, NIGHTLY_EVERY, Nightly, Starts, UPLOAD_RATE, building};
 pub use process::{STOP_WAIT, TAIL, Unrun, output_blocking};
 pub use settings::{InstallNeeds, Programs, Settings, Wait};
 pub use tools::{Cancel, Limits, QUERY, Querying, RUN_TESTS};

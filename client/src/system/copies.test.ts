@@ -23,7 +23,7 @@ describe('the words of the copies of the database', () => {
     ['not yet kept off the machine', { kind: 'pending', n: 2 }, 'warn', '2 copies of the database not yet kept off this machine'],
     [
       'kept while the branches of works are not pushed',
-      { kind: 'failed', at: fixtureCopies().now - HOUR, step: 'works', why: 'the works of the project a: refused' },
+      { kind: 'failed', at: fixtureCopies().now - HOUR, failures: [{ step: 'works', why: 'the works of the project a: refused' }] },
       'failed',
       'The branches of works could not be pushed to the backup repository: the works of the project a: refused',
     ],
@@ -32,7 +32,7 @@ describe('the words of the copies of the database', () => {
     ['dated in the future', { kind: 'clock' }, 'warn', "the engine's clock is wrong"],
     [
       'failed',
-      { kind: 'failed', at: fixtureCopies().now - HOUR, step: 'upload', why: 'the place cannot be reached' },
+      { kind: 'failed', at: fixtureCopies().now - HOUR, failures: [{ step: 'upload', why: 'the place cannot be reached' }] },
       'failed',
       "Keeping the database's copies failed at upload: the place cannot be reached",
     ],
@@ -43,6 +43,17 @@ describe('the words of the copies of the database', () => {
       expect(copiesTone(copiesIn(state))).toBe(tone);
     });
   }
+
+  it('say each part of a step that failed in its own words', () => {
+    const failures = [
+      { step: 'prune', why: 'the removal is refused' },
+      { step: 'works', why: 'the works of the project a: refused' },
+    ];
+    expect(copiesWords(copiesIn({ kind: 'failed', at: fixtureCopies().now - HOUR, failures }))).toBe(
+      "Keeping the database's copies failed at prune: the removal is refused " +
+        'The branches of works could not be pushed to the backup repository: the works of the project a: refused',
+    );
+  });
 
   it('say one copy in the singular', () => {
     expect(copiesWords(copiesIn({ kind: 'pending', n: 1 }))).toBe('1 copy of the database not yet kept off this machine');

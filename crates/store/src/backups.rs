@@ -33,7 +33,7 @@ pub struct Failure {
     pub at: Time,
     /// The copy it was about.
     pub name: String,
-    /// Which step: `snapshot`, `private`, `upload` or `prune`.
+    /// Which step: `snapshot`, `private`, `upload`, `prune` or `works`.
     pub step: String,
     pub why: String,
 }
@@ -50,6 +50,22 @@ pub struct Records {
     /// The place of the newest failure that a step ending with nothing failing mended: the failures up to it are
     /// mended, by the order they were recorded in and not by time, which a clock that jumped makes wrong.
     pub mended: Option<u64>,
+}
+
+/// The failures no step ending with nothing failing has mended, as far as what tells of them needs: a run of failing
+/// steps, those of one step being those recorded at its time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unmended {
+    /// When the first step of the run failed.
+    pub first: Time,
+    /// When the second did; none while one step alone has failed.
+    pub second: Option<Time>,
+    /// The step and why of each failure of the latest failed step, in the order they were recorded in.
+    pub latest: Vec<(String, String)>,
+    /// How many steps of the run failed in keeping the database's copies.
+    pub copies_failed: u64,
+    /// How many steps of the run failed in pushing the works' branches, a place that is not private stopping both.
+    pub works_failed: u64,
 }
 
 /// The records of the copies, on connections of their own.
@@ -126,6 +142,55 @@ impl Backups {
             )?;
         }
         Ok(())
+    }
+
+    /// The run of failures not mended, none where there is none. It reads no failure that was mended, and the words of
+    /// the latest step's alone, so that what it reads does not grow with all that was ever recorded.
+    pub fn unmended(&self) -> Result<Option<Unmended>, Fault> {
+        let mut db = self.connect()?;
+        // One transaction, so that what is read is of one moment.
+        let db = db.transaction()?;
+        let mended: u64 = db.query_row("SELECT coalesce(max(mended), 0) FROM backup_steps", [], |row| {
+            row.get(0)
+        })?;
+        let first: Option<u64> = db
+            .query_row(
+                "SELECT at FROM backup_failures WHERE seq > ?1 ORDER BY seq LIMIT 1",
+                [mended],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(first) = first else {
+            return Ok(None);
+        };
+        let second: Option<u64> = db
+            .query_row(
+                "SELECT at FROM backup_failures WHERE seq > ?1 AND at <> ?2 ORDER BY seq LIMIT 1",
+                [mended, first],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let latest = db
+            .prepare(
+                "SELECT step, why FROM backup_failures WHERE seq > ?1
+                 AND at = (SELECT at FROM backup_failures ORDER BY seq DESC LIMIT 1) ORDER BY seq",
+            )?
+            .query_map([mended], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let (copies_failed, works_failed) = db.query_row(
+            "SELECT count(DISTINCT CASE WHEN step <> 'works' THEN at END),
+                    count(DISTINCT CASE WHEN step IN ('works', 'private') THEN at END)
+             FROM backup_failures WHERE seq > ?1",
+            [mended],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(Some(Unmended {
+            first: Time(first),
+            second: second.map(Time),
+            latest,
+            copies_failed,
+            works_failed,
+        }))
     }
 
     /// Everything recorded.

@@ -217,6 +217,9 @@ pub(super) fn heed(line: &Line, now: u64) -> String {
             let held = duration(now.saturating_sub(*since));
             return shared_wait(o, Some(&held), mend.as_deref());
         }
+        Line::Backup { since, failures, .. } => {
+            return backup_failing(failures, duration(now.saturating_sub(*since)));
+        }
         // How long first, as what a stall says ends as a sentence.
         Line::Fault { of, since, now: is }
         | Line::Broken { of, since, now: is }
@@ -518,6 +521,37 @@ fn still_waiting_for(work: u64, behind: &[Behind]) -> String {
     said.iter().map(|each| format!("; {each}")).collect()
 }
 
+/// How many characters of why a part of keeping the copies failed a line of `wait` gives.
+const WHY_SHOWN: usize = 300;
+
+/// That keeping the copies off the machine has gone on failing for this long, and which parts of the latest step failed
+/// and why, each cut to a bound.
+fn backup_failing(failures: &[backup::Cause], held: String) -> String {
+    let latest: Vec<String> = (failures.iter())
+        .map(|cause| {
+            let part = match cause.step.as_str() {
+                "works" => "the push of the works' branches".to_string(),
+                step => format!("the database's copies at {step}"),
+            };
+            let why = cause.why.trim().replace('\n', "; ");
+            let length = why.chars().count();
+            let why = match length <= WHY_SHOWN {
+                true => why,
+                false => {
+                    let shown: String = why.chars().take(WHY_SHOWN).collect();
+                    format!("{shown} (cut: {WHY_SHOWN} of {length} characters)")
+                }
+            };
+            format!("{part}: {why}")
+        })
+        .collect();
+    format!(
+        "Keeping copies off this machine has failed step after step, for {held}. The latest step failed in {}. The \
+         System view has the whole.",
+        latest.join(" | and in ")
+    )
+}
+
 /// What is red on main of a project, as a line of `wait` says it: the tests, the checks and the full workflows that fail
 /// on its head, the works that wait for it to pass, and the nightly workflows that failed on it.
 struct RedOnMain<'a> {
@@ -778,6 +812,36 @@ mod tests {
     use web::works::{Checked, Failure, Found, Outage, Until};
 
     use crate::talk::fixtures::{item, long_text};
+
+    // The line of copies that go on failing says for how long, each part of the latest step, and a bounded part of why,
+    // saying what was cut. Fails where a long reason is said whole. Microseconds.
+    #[test]
+    fn copies_that_go_on_failing_are_said_with_each_part_and_a_bounded_why() {
+        let line = Line::Backup {
+            since: 1_000,
+            failures: vec![
+                backup::Cause {
+                    step: "prune".to_string(),
+                    why: "the removal is refused".to_string(),
+                },
+                backup::Cause {
+                    step: "works".to_string(),
+                    why: format!("refused\n{}", "x".repeat(1000)),
+                },
+            ],
+            copies: true,
+            works: true,
+        };
+        let said = heed(&line, 3_601_000);
+        assert!(said.contains("for 1h 00m"), "{said}");
+        assert!(
+            said.contains("the database's copies at prune: the removal is refused"),
+            "{said}"
+        );
+        assert!(said.contains("the push of the works' branches: refused; xxx"), "{said}");
+        assert!(said.contains("(cut: 300 of 1009 characters)"), "{said}");
+        assert!(said.chars().count() < 700, "{said}");
+    }
 
     #[test]
     fn a_driver_fault_in_wait_says_the_cause_of_the_stop() {

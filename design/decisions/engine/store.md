@@ -58,5 +58,5 @@ Of a work that ended the engine holds what the passes over every work read; its 
 - rejected: an agent proposed keeping ended works whole in memory with their records packed tighter; the architect rejected it for the owner, because memory would still grow clearly with history.
 
 ### decision works-branches-are-kept-in-the-private-backup-repository
-Each hourly backup step also pushes every GitHub project's work branches and kept heads under `refs/kept/` of the private backup repository, deleting and overwriting nothing there.
+Each hourly backup step keeps under `refs/kept/` of the private backup repository what GitHub projects' work branches and kept heads hold and main lacks, deleting and overwriting nothing there.
 - rejected: an agent proposed pushing a work's branch to the project's own GitHub repository as it is cancelled; the architect rejected it for the owner, because unreviewed, abandoned code would show there, hard to take back, and works going on would stay on the machine alone.

@@ -337,7 +337,13 @@ plugins and connectors, its GitHub connector among them.
 Where the copies of the database are kept off the machine (`[backup]`), each hourly step also pushes to that private
 repository the work branches and the kept heads of every project on GitHub, from the project's clone, under
 `refs/kept/<project>/heads/work-*` and `refs/kept/<project>/wf-agents/*`, so that what a work committed outlives the
-machine before it is merged. A character of a project's name that is no letter, digit, `-` or `_` is written as `=` and
+machine before it is merged. It sends only what the backup repository lacks and what the project's main, as last
+fetched from GitHub, does not hold, oldest first, at most fifty references a push, since GitHub refuses a push of
+hundreds. A push of which nothing was kept is halved and tried again after the others; after sixteen such pushes a
+project waits for the next hour. A kept head at the same commit as its branch is not sent. So in a project that merges
+with merge commits a merged work's branch is not sent, and its commits are fetched from the project's own repository;
+in one that squashes, merged branches are kept too. The branches are pushed even when the database's copies failed.
+Where either goes on failing, two hourly steps in a row, `wf-agents wait` has a line for it. A character of a project's name that is no letter, digit, `-` or `_` is written as `=` and
 its bytes in hexadecimal. Nothing is removed or overwritten there, so a branch deleted on the machine stays, and one
 made again under its name, or rewritten, is kept beside it, as `refs/kept/<project>/aside/heads/work-<n>-<name>/<commit>`. A project on no host but
 the machine is not pushed, and without `[backup]` the commits of works not merged yet are on this machine only.

@@ -1,6 +1,6 @@
 //! What the records say of the copies, for the owner's page: a function of the records, the time now and the settings.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use store::{Kept, Records};
 use work::Time;
 
@@ -20,8 +20,8 @@ pub enum State {
     Stale { since: Option<Time> },
     /// A copy is recorded as taken after a day from now: the clock went ahead and came back, or it is wrong.
     Clock,
-    /// The last step that failed, with nothing done since to mend it.
-    Failed { at: Time, step: String, why: String },
+    /// The last step that failed, with nothing done since to mend it, and each part of it that did.
+    Failed { at: Time, failures: Vec<Cause> },
     /// The engine keeps no copies: it runs from a script, which keeps none.
     NotKept,
 }
@@ -43,12 +43,48 @@ pub struct Report {
     pub last_failure: Option<Shown>,
 }
 
-/// A failure, as the page is told of it.
+/// The failed step, as the page is told of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Shown {
     pub at: Time,
+    pub failures: Vec<Cause>,
+}
+
+/// One part of a step that failed, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cause {
     pub step: String,
     pub why: String,
+}
+
+/// Copies that go on failing: two steps or more in a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failing {
+    /// When the first of the steps failed.
+    pub since: Time,
+    /// The failures of the latest.
+    pub latest: Vec<Cause>,
+    /// Whether the database's copies failed in two or more of the steps.
+    pub copies: bool,
+    /// Whether the push of the works' branches did.
+    pub works: bool,
+}
+
+/// What the unmended failures say goes on failing; nothing while fewer than two steps have.
+pub fn failing(unmended: &store::Unmended) -> Option<Failing> {
+    // Where one step alone has failed, the next may well mend it.
+    unmended.second?;
+    Some(Failing {
+        since: unmended.first,
+        latest: (unmended.latest.iter())
+            .map(|(step, why)| Cause {
+                step: step.clone(),
+                why: why.clone(),
+            })
+            .collect(),
+        copies: unmended.copies_failed >= 2,
+        works: unmended.works_failed >= 2,
+    })
 }
 
 /// The copies that are kept: the `keep` newest in the order they were recorded in.
@@ -65,12 +101,20 @@ pub(crate) fn trusted(taken: Time, now: Time) -> bool {
 /// The failure that is still to be shown: the newest one, if no step ended with nothing failing after it. A step that
 /// ends clean has done everything that was to be done, so it mends every failure recorded before it, whatever step it
 /// was. What is before and after is told by the order of recording, not by time, which a clock that jumped makes wrong.
-fn failure(records: &Records) -> Option<&store::Failure> {
+fn failure(records: &Records) -> Option<Shown> {
     let newest = records.failures.last()?;
-    records
-        .mended
-        .is_none_or(|mended| newest.seq > mended)
-        .then_some(newest)
+    let unmended = |f: &&store::Failure| records.mended.is_none_or(|mended| f.seq > mended);
+    unmended(&newest).then(|| Shown {
+        at: newest.at,
+        failures: (records.failures.iter())
+            .filter(unmended)
+            .filter(|f| f.at == newest.at)
+            .map(|f| Cause {
+                step: f.step.clone(),
+                why: f.why.clone(),
+            })
+            .collect(),
+    })
 }
 
 /// How the copies stand at `now` where the engine keeps none.
@@ -98,11 +142,10 @@ pub fn report(records: &Records, now: Time, configured: bool, keep: usize) -> Re
     let trusted_taken = kept.iter().filter(|k| trusted(k.taken, now)).map(|k| k.taken).max();
     let last_uploaded = records.uploads.values().copied().max();
     let shown = failure(records);
-    let state = if let Some(f) = shown {
+    let state = if let Some(shown) = &shown {
         State::Failed {
-            at: f.at,
-            step: f.step.clone(),
-            why: f.why.clone(),
+            at: shown.at,
+            failures: shown.failures.clone(),
         }
     } else if kept.iter().any(|k| !trusted(k.taken, now)) {
         State::Clock
@@ -121,10 +164,6 @@ pub fn report(records: &Records, now: Time, configured: bool, keep: usize) -> Re
         last_taken: trusted_taken,
         last_uploaded,
         pending,
-        last_failure: shown.map(|f| Shown {
-            at: f.at,
-            step: f.step.clone(),
-            why: f.why.clone(),
-        }),
+        last_failure: shown,
     }
 }
