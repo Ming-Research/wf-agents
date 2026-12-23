@@ -429,6 +429,22 @@ pub(super) enum Online {
     Unknown(String),
 }
 
+/// Why a workflow cannot be run.
+pub(super) enum Unrunnable {
+    /// What the request or the declaration asks cannot be done: it is said to who asked.
+    Why(String),
+    /// Only a machine this installation lacks stands in the way, which the installation's settings can add: what asks
+    /// is held and asked again.
+    NoRunner(String),
+}
+
+impl Unrunnable {
+    fn why(&self) -> &String {
+        let (Unrunnable::Why(why) | Unrunnable::NoRunner(why)) = self;
+        why
+    }
+}
+
 /// Whether a run that has started waits for a runner: none of its jobs runs, and one waits for a runner to take it. A
 /// run whose jobs wait on one another, as one that needs the others, is not told apart by this: a job runs first.
 fn waits_for_a_runner(jobs: &[Check]) -> bool {
@@ -1960,6 +1976,15 @@ impl<A: Api> GitHub<A> {
         Ok(Some(refused_words(github, result, &refused, budget)))
     }
 
+    /// The failure of the check that cannot run the full workflows: held, where the only fault is a machine this
+    /// installation lacks, and otherwise refused. It says which reading of the declaration it comes of.
+    fn check_refused(&self, refused: Unrunnable, given: &super::Given) -> Result<Failed, String> {
+        Ok(match refused {
+            Unrunnable::Why(why) => Failed::refused(self.says_which_reading(why, given)?),
+            Unrunnable::NoRunner(why) => Failed::held(self.says_which_reading(why, given)?, Obstacle::NoRunner, None),
+        })
+    }
+
     /// Why a workflow's runners are not all ones this installation has, in the words of the tool's file, for the first
     /// that is not; none where each is.
     fn runner_missing(&self, runners: &[String]) -> Result<Option<String>, String> {
@@ -1975,15 +2000,14 @@ impl<A: Api> GitHub<A> {
             .map(|runner| fill(&words.runner_missing, &[("runner", runner), ("have", &have)])))
     }
 
-    /// Why a request that names tests or checks cannot be run by the project's fast workflow, in the words of the tool's
-    /// file, or that workflow. A request that names neither is refused by its caller, before this is asked.
+    /// Why a request that names tests or checks cannot be run by the project's fast workflow, or that workflow. A request that names neither is refused by its caller, before this is asked.
     pub(super) fn fast_role<'a>(
         &'a self,
         ci: Option<&'a Ci>,
         named: &Named,
-    ) -> Result<Result<&'a CiFast, String>, String> {
+    ) -> Result<Result<&'a CiFast, Unrunnable>, String> {
         if let Err(why) = test_names_on_one_line(&named.tests) {
-            return Ok(Err(why));
+            return Ok(Err(Unrunnable::Why(why)));
         }
         let words = self
             .tool()?
@@ -1991,7 +2015,7 @@ impl<A: Api> GitHub<A> {
             .as_ref()
             .ok_or("the words of run_tests have no [github]")?;
         let Some(ci) = ci else {
-            return Ok(Err(words.no_fast.clone()));
+            return Ok(Err(Unrunnable::Why(words.no_fast.clone())));
         };
         let fast = &ci.fast;
         let unknown: Vec<&str> = (named.checks.iter())
@@ -2000,14 +2024,15 @@ impl<A: Api> GitHub<A> {
             .collect();
         if !unknown.is_empty() {
             let (runs, unknown) = (fast.checks.join(", "), unknown.join(", "));
-            return Ok(Err(fill(
+            return Ok(Err(Unrunnable::Why(fill(
                 &words.unknown_checks,
                 &[("runs", &runs), ("unknown", &unknown)],
-            )));
+            ))));
         }
-        // default: map_or turns "no runner missing" into the fast workflow and a missing runner into the refusal, so both
-        // cases are handled.
-        Ok(self.runner_missing(&fast.runners)?.map_or(Ok(fast), Err))
+        match self.runner_missing(&fast.runners)? {
+            Some(why) => Ok(Err(Unrunnable::NoRunner(why))),
+            None => Ok(Ok(fast)),
+        }
     }
 
     /// A refusal that comes of the project's declaration, with which reading of the declaration it was made from: the
@@ -2046,7 +2071,7 @@ impl<A: Api> GitHub<A> {
         ci: Option<&'a Ci>,
         named: &'a [Measure],
         refused_on: &[NotPlaced],
-    ) -> Result<Result<Vec<Measuring<'a>>, String>, String> {
+    ) -> Result<Result<Vec<Measuring<'a>>, Unrunnable>, String> {
         let words = self
             .tool()?
             .github
@@ -2054,9 +2079,10 @@ impl<A: Api> GitHub<A> {
             .ok_or("the words of run_tests have no [github]")?;
         let declared = match ci {
             Some(ci) if !ci.measure.is_empty() => &ci.measure,
-            _ => return Ok(Err(words.no_measure.clone())),
+            _ => return Ok(Err(Unrunnable::Why(words.no_measure.clone()))),
         };
         let mut refused: Vec<String> = Vec::new();
+        let mut missing_runners: Vec<String> = Vec::new();
         let mut refuse = |why: String| {
             if !refused.contains(&why) {
                 refused.push(why);
@@ -2112,7 +2138,9 @@ impl<A: Api> GitHub<A> {
                 continue;
             }
             if let Some(missing) = self.runner_missing(&measurement.runners)? {
-                refuse(missing);
+                if !missing_runners.contains(&missing) {
+                    missing_runners.push(missing);
+                }
                 continue;
             }
             // A machine that takes the gate times only under it, and only an input that holds `{gate}` tells the
@@ -2166,9 +2194,15 @@ impl<A: Api> GitHub<A> {
                 again: named[..place].iter().filter(|before| before.name == asked.name).count() as u32,
             });
         }
-        Ok(match refused.is_empty() {
-            true => Ok(measuring),
-            false => Err(refused.join("\n")),
+        // A request with something else wrong is refused with every reason; one whose only fault is a machine this
+        // installation lacks waits for it.
+        Ok(match (refused.is_empty(), missing_runners.is_empty()) {
+            (true, true) => Ok(measuring),
+            (true, false) => Err(Unrunnable::NoRunner(missing_runners.join("\n"))),
+            (false, _) => {
+                refused.append(&mut missing_runners);
+                Err(Unrunnable::Why(refused.join("\n")))
+            }
         })
     }
 
@@ -2685,16 +2719,16 @@ impl<A: Api> GitHub<A> {
 
     /// Why the check before a merge cannot run the project's full workflows, in the words of the check's file, or those
     /// workflows.
-    pub(super) fn full_role<'a>(&'a self, ci: Option<&'a Ci>) -> Result<Result<&'a CiFull, String>, String> {
+    pub(super) fn full_role<'a>(&'a self, ci: Option<&'a Ci>) -> Result<Result<&'a CiFull, Unrunnable>, String> {
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
         let Some(ci) = ci else {
-            return Ok(Err(check.no_full.clone()));
+            return Ok(Err(Unrunnable::Why(check.no_full.clone())));
         };
         Ok(self
             .runner_missing(&ci.full.runners)?
-            // default: map_or turns a missing runner into the refusal and no missing runner into the full workflows.
-            .map_or(Ok(&ci.full), Err))
+            // default: map_or turns a missing runner into a hold and no missing runner into the full workflows.
+            .map_or(Ok(&ci.full), |why| Err(Unrunnable::NoRunner(why))))
     }
 
     /// Looks up the fast runs of this call without placing or starting one. None if told to stop. The call is named
@@ -3422,8 +3456,7 @@ impl<A: Api> GitHub<A> {
         let given = request.given;
         let full = match self.full_role(given.ci.as_ref())? {
             Ok(full) => full,
-            // The refusal comes of the declaration the engine goes on with, and says which reading that is.
-            Err(refused) => return Err(Failed::refused(self.says_which_reading(refused, given)?)),
+            Err(refused) => return Err(self.check_refused(refused, given)?),
         };
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
@@ -3435,7 +3468,8 @@ impl<A: Api> GitHub<A> {
             };
             match self.fast_role(given.ci.as_ref(), &named)? {
                 Ok(fast) => return self.judge_first(full, fast, &named, request, main, stop).await,
-                Err(why) => not_run = Some(fill(&check.first_checks_not_run, &[("why", &why)])),
+                // The first checks only save time, so without their machine the check goes on with the full workflows.
+                Err(refused) => not_run = Some(fill(&check.first_checks_not_run, &[("why", refused.why())])),
             }
         }
         let Some(ran) = self.execute_full(full, request, main, None, Vec::new(), stop).await? else {
@@ -3894,7 +3928,9 @@ impl<A: Api> GitHub<A> {
         };
         let fast = match self.fast_role(ci, &named)? {
             Ok(fast) => fast,
-            Err(why) => {
+            // What failed would be judged without the rerun, so the whole check waits for the machine.
+            Err(Unrunnable::NoRunner(why)) => return Err(Failed::held(why, Obstacle::NoRunner, None)),
+            Err(Unrunnable::Why(why)) => {
                 let said = lead(&first, vec![fill(&check.again_not_run, &[("why", &why)])]);
                 return Ok(Some(early(said, Vec::new())));
             }
@@ -4513,7 +4549,8 @@ impl<A: Api> GitHub<A> {
         };
         let fast = match self.fast_role(request.given.ci.as_ref(), &named)? {
             Ok(fast) => fast,
-            Err(why) => return Ok(Some(Searched::Unjudged(why))),
+            // The full workflows judge the step in its place.
+            Err(refused) => return Ok(Some(Searched::Unjudged(refused.why().clone()))),
         };
         let search = Request {
             runs: Runs::Search,
@@ -4594,8 +4631,7 @@ impl<A: Api> GitHub<A> {
         let given = request.given;
         let full = match self.full_role(given.ci.as_ref())? {
             Ok(full) => full,
-            // The refusal comes of the declaration the engine goes on with, and says which reading that is.
-            Err(refused) => return Err(Failed::refused(self.says_which_reading(refused, given)?)),
+            Err(refused) => return Err(self.check_refused(refused, given)?),
         };
         let check = (self.config.check.as_ref())
             .ok_or("the words of the check before a merge (agents/acts/check.toml) are not given")?;
@@ -4747,6 +4783,22 @@ impl<A: Api> GitHub<A> {
                 }
                 if !plan.measures && !self.config.machines.wait_for_recovery(plan.runner, stop).await? {
                     return Ok(None);
+                }
+                // A run of this call was cancelled, as one no runner took is: where no runner is online still, asking
+                // again would only be cancelled again. It costs one start of `gh` on such a retry, in place of a
+                // dispatch, its looks and a cancel; a first run asks for no listing.
+                if !cancelled.is_empty() && plan.runner != HOSTED {
+                    let (online, listed) = self.online_seen(plan.runner).await;
+                    if let Some(listed) = listed {
+                        stop.machine(plan.runner, OfMachine::Runners(listed));
+                    }
+                    if matches!(online, Online::No) {
+                        let why = fill(
+                            &said.no_runner_yet,
+                            &[("workflow", workflow), ("commit", commit), ("runner", plan.runner)],
+                        );
+                        return Err(Failed::held(why, Obstacle::NoRunner, None));
+                    }
                 }
                 // The inputs are made last, so that the time they may hold is that of the dispatch itself.
                 let inputs = plan.dispatch_inputs(|| self.config.machines.now())?;

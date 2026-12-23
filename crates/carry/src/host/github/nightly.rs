@@ -13,9 +13,12 @@
 //!   failed, whatever ran after it and judged nothing (a cancelled or skipped run); one that passed makes it passed, but
 //!   where a run after it ended without judging, nothing is known of the code now, which is said as the workflow not
 //!   having run as it usually does.
-//! - A workflow that passed is passed only while its latest run began no longer ago than the longest gap between its
-//!   recent runs, or than the time the declaration says the engine starts it after; later than that it has not run as it
-//!   usually does. With one run there is no gap to compare, and its pace is not known, unless the engine starts it. A
+//! - A workflow that passed, that the engine does not start and whose file on main names cron lines, has not run as it
+//!   usually does once the second time they name after its latest run began, or after main took those lines where that
+//!   is later, has passed ([`classify_scheduled`]): one scheduled run GitHub makes late or drops is waited for.
+//! - Any other workflow that passed is passed only while its latest run began no longer ago than the longest gap between
+//!   its recent runs, or than the time the declaration says the engine starts it after; later than that it has not run as
+//!   it usually does. With one run there is no gap to compare, and its pace is not known, unless the engine starts it. A
 //!   workflow that has not run as usual by these rules is asked its state on GitHub: one turned off by hand is off; an
 //!   active one with no run whose first scheduled run is not yet due is not due; any other has not run as it usually
 //!   does, with its state named where it is not active (`settle`).
@@ -119,30 +122,83 @@ fn not_run(newest: Option<&Past>, why: String) -> Verdict {
 /// least gap between its runs that it is late after, and the pace of a workflow that ran once. Pure: it knows nothing but
 /// the runs, the time and the declaration's time.
 pub(super) fn classify(runs: &[Past], now: u64, branch: &str, usual: Option<u64>) -> Verdict {
+    match judged(runs, branch) {
+        Ok((runs, passed)) => pace(&runs, passed, now, usual),
+        Err(verdict) => *verdict,
+    }
+}
+
+/// The cron lines of a workflow's schedule on main, and the time main took them, in milliseconds since 1970.
+pub(super) struct Schedule {
+    pub(super) since: u64,
+    pub(super) crons: Vec<String>,
+}
+
+/// What [`classify`] gives for a workflow the engine does not start whose file on main has the schedule `schedule`: a
+/// workflow that passed has not run as it usually does only once the second time the schedule names after its latest run
+/// began, or after main took the lines where that is later, is past. One run on record is enough to tell, and a gap its
+/// history holds allows nothing. Pure.
+pub(super) fn classify_scheduled(runs: &[Past], now: u64, branch: &str, schedule: &Schedule) -> Verdict {
+    let (runs, passed) = match judged(runs, branch) {
+        Ok(judged) => judged,
+        Err(verdict) => return *verdict,
+    };
+    // default: `judged` gives a run that passed only where there are runs, so the latest start is that of one of them.
+    let latest = runs.iter().map(|run| run.started).max().unwrap_or(passed.started);
+    let next = |after: u64| first_at_or_after(&schedule.crons, after + 1);
+    let due = next(latest.max(schedule.since)).and_then(|first| match first {
+        Some(first) => Ok(next(first)?.map(|second| (first, second))),
+        None => Ok(None),
+    });
+    match due {
+        Ok(Some((first, second))) if second < now => not_run(
+            runs.first().copied(),
+            format!(
+                "no run has begun since its schedule made one due at {} and again at {}",
+                utc_minute(first),
+                utc_minute(second)
+            ),
+        ),
+        Ok(_) => Verdict {
+            state: NightlyState::Passed,
+            run: Some(passed.clone()),
+            why: None,
+        },
+        Err(why) => Verdict {
+            state: NightlyState::Unreadable,
+            run: None,
+            why: Some(unreadable_schedule(&why)),
+        },
+    }
+}
+
+/// The verdict of a workflow whose runs decide it without its pace; where the latest run that judged anything passed
+/// and no later one ended without judging, the runs, latest first, and that run, for the pace to be told of.
+fn judged<'a>(runs: &'a [Past], branch: &str) -> Result<(Vec<&'a Past>, &'a Past), Box<Verdict>> {
     let mut runs: Vec<&Past> = runs.iter().collect();
     runs.sort_by_key(|run| std::cmp::Reverse(run.id));
     let Some(&newest) = runs.first() else {
-        return not_run(None, format!("it has no run on {branch}"));
+        return Err(Box::new(not_run(None, format!("it has no run on {branch}"))));
     };
     let mut nothing: Vec<String> = Vec::new();
     for run in runs.iter().copied().filter(|run| run.completed) {
         match judgment(run) {
             Judgment::Failed => {
-                return Verdict {
+                return Err(Box::new(Verdict {
                     state: NightlyState::Failed,
                     run: Some(run.clone()),
                     why: None,
-                };
+                }));
             }
-            Judgment::Passed if nothing.is_empty() => return pace(&runs, run, now, usual),
+            Judgment::Passed if nothing.is_empty() => return Ok((runs, run)),
             Judgment::Passed => {
-                return not_run(
+                return Err(Box::new(not_run(
                     Some(newest),
                     format!(
                         "its latest runs on {branch} did not judge the code ({}), and the run before them passed",
                         nothing.join(", ")
                     ),
-                );
+                )));
             }
             Judgment::Nothing(how) if !nothing.contains(&how) => nothing.push(how),
             Judgment::Nothing(_) => {}
@@ -156,7 +212,7 @@ pub(super) fn classify(runs: &[Past], now: u64, branch: &str, usual: Option<u64>
             nothing.join(", ")
         )
     };
-    not_run(Some(newest), why)
+    Err(Box::new(not_run(Some(newest), why)))
 }
 
 /// Whether a workflow whose latest run that judged anything passed has run as it usually does: its latest run, of any
@@ -373,7 +429,7 @@ fn due_from(versions: &[ScheduleVersion], now: u64) -> Due {
         };
         let crons = match &version.crons {
             Ok(crons) => crons,
-            Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(why))),
+            Err(why) => return Due::Unreadable(unreadable_schedule(why)),
         };
         if crons.is_empty() {
             continue;
@@ -381,7 +437,7 @@ fn due_from(versions: &[ScheduleVersion], now: u64) -> Due {
         match first_at_or_after(crons, version.since) {
             Ok(Some(at)) if at < next.since && at <= now => return Due::At(at),
             Ok(_) => {}
-            Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(&why))),
+            Err(why) => return Due::Unreadable(unreadable_schedule(&why)),
         }
     }
     let Some(current) = versions.last() else {
@@ -389,7 +445,7 @@ fn due_from(versions: &[ScheduleVersion], now: u64) -> Due {
     };
     let crons = match &current.crons {
         Ok(crons) => crons,
-        Err(why) => return Due::Unreadable(format!("its schedule cannot be read: {}", one_line(why))),
+        Err(why) => return Due::Unreadable(unreadable_schedule(why)),
     };
     if crons.is_empty() {
         return Due::NoSchedule;
@@ -400,8 +456,34 @@ fn due_from(versions: &[ScheduleVersion], now: u64) -> Due {
             "its schedule names no time in the five years after {}",
             utc_minute(current.since)
         )),
-        Err(why) => Due::Unreadable(format!("its schedule cannot be read: {}", one_line(&why))),
+        Err(why) => Due::Unreadable(unreadable_schedule(&why)),
     }
+}
+
+/// Why a schedule whose lines cannot be read is unreadable, as the reading says it.
+fn unreadable_schedule(why: &str) -> String {
+    format!("its schedule cannot be read: {}", one_line(why))
+}
+
+/// The schedule in force by the versions of a workflow file since main last added it, oldest first: the cron lines of
+/// the last, held since the first of the versions that run up to it with those lines. None where it names no cron line.
+fn in_force(versions: &[ScheduleVersion]) -> Result<Option<Schedule>, String> {
+    let Some(current) = versions.last() else {
+        return Ok(None);
+    };
+    let crons = current.crons.as_ref().map_err(|why| unreadable_schedule(why))?;
+    if crons.is_empty() {
+        return Ok(None);
+    }
+    let since = (versions.iter().rev())
+        .take_while(|version| version.crons.as_ref() == Ok(crons))
+        .last()
+        // default: the last version itself has its own lines, so there is one.
+        .map_or(current.since, |version| version.since);
+    Ok(Some(Schedule {
+        since,
+        crons: crons.clone(),
+    }))
 }
 
 /// The commits and their committer times, in seconds since 1970, that `git log --format=%H %ct` wrote, one to a line,
@@ -895,7 +977,35 @@ impl<A: Api> GitHub<A> {
     ) -> NightlyRead {
         let branch = &self.project.main;
         let usual = nightly.start_every_of(workflow).map(millis_of);
-        let verdict = classify(&seen.runs, now.0, branch, usual);
+        // The schedule is read only where the pace of a workflow the engine does not start is to be told.
+        let scheduled = usual.is_none() && judged(&seen.runs, branch).is_ok();
+        let judge = |schedule: Option<Schedule>| match schedule {
+            Some(schedule) => classify_scheduled(&seen.runs, now.0, branch, &schedule),
+            None => classify(&seen.runs, now.0, branch, usual),
+        };
+        let unread = |failed: Failed| {
+            let failed = told(failed);
+            let held = passes_by_itself(&failed);
+            unreadable_read(project, workflow, now, one_line(&failed.why), held)
+        };
+        let schedule = match scheduled {
+            true => match self.schedule_in_force(workflow).await {
+                Ok(Ok(schedule)) => schedule,
+                Ok(Err(why)) => return unreadable_read(project, workflow, now, why, false),
+                Err(failed) => return unread(failed),
+            },
+            false => None,
+        };
+        let mut verdict = judge(schedule);
+        // The clone's main may hold lines that main has since changed: before a scheduled workflow is said to be late,
+        // main is fetched and the lines are read again. It costs one fetch at each reading of a late workflow.
+        if scheduled && verdict.state == NightlyState::NotRun {
+            verdict = match self.schedule_after_fetch(workflow).await {
+                Ok(Ok(schedule)) => judge(schedule),
+                Ok(Err(why)) => return unreadable_read(project, workflow, now, why, false),
+                Err(failed) => return unread(failed),
+            };
+        }
         // A workflow that has not run as usual is asked what GitHub says it is, and when it is first due.
         let verdict = if verdict.state == NightlyState::NotRun {
             match self.settled(workflow, verdict, now.0, known).await {
@@ -1082,26 +1192,46 @@ impl<A: Api> GitHub<A> {
     }
 
     /// When the workflow is due to run first, from its file on main: the cron lines of its schedule, and the time the
-    /// file was last added to main. The clone is read first, and main is fetched only where the clone cannot answer.
-    /// After a fetch, a file or a schedule that main does not give is not held: a fetch would not change it.
+    /// file was last added to main.
     async fn first_due(&self, workflow: &str, now: u64) -> Result<Due, Failed> {
+        Ok(match self.schedule_versions(workflow).await? {
+            Ok(versions) => due_from(&versions, now),
+            Err(why) => Due::Unreadable(why),
+        })
+    }
+
+    /// The schedule of the workflow's file on main ([`in_force`]), or why it cannot be read.
+    async fn schedule_in_force(&self, workflow: &str) -> Result<Result<Option<Schedule>, String>, Failed> {
+        let versions = self.schedule_versions(workflow).await?;
+        Ok(versions.and_then(|versions| in_force(&versions)))
+    }
+
+    /// [`GitHub::schedule_in_force`] as main is on GitHub now.
+    async fn schedule_after_fetch(&self, workflow: &str) -> Result<Result<Option<Schedule>, String>, Failed> {
+        let path = format!(".github/workflows/{workflow}");
+        Host::main(self)
+            .await
+            .map_err(|words| main_unfetched(&self.project.main, &path, words))?;
+        self.schedule_in_force(workflow).await
+    }
+
+    /// The versions of the workflow's file on main ([`GitHub::file_history`]), or why main does not give them. The clone
+    /// is read first, and main is fetched only where the clone cannot answer. After a fetch, a file or a schedule that
+    /// main does not give is not held: a fetch would not change it.
+    async fn schedule_versions(&self, workflow: &str) -> Result<Result<Vec<ScheduleVersion>, String>, Failed> {
         let reference = super::kept_main(&self.tuned().remote, &self.project.main);
         let path = format!(".github/workflows/{workflow}");
-        let versions = match self.file_history(&reference, &path).await {
-            Ok(versions) => versions,
+        match self.file_history(&reference, &path).await {
+            Ok(versions) => Ok(Ok(versions)),
             // default: a history read that fails is no answer, so main is fetched and the read is made again; the first
             // failure's why is not kept, since the fetch is the next step, and a second failure is said as it is.
             Err(_) => {
                 Host::main(self)
                     .await
                     .map_err(|words| main_unfetched(&self.project.main, &path, words))?;
-                match self.file_history(&reference, &path).await {
-                    Ok(versions) => versions,
-                    Err(why) => return Ok(Due::Unreadable(why)),
-                }
+                Ok(self.file_history(&reference, &path).await)
             }
-        };
-        Ok(due_from(&versions, now))
+        }
     }
 
     /// The versions of the schedule of the file at `path` in the history `reference` names, oldest first, since main
@@ -1415,8 +1545,8 @@ impl<A: Api> GitHub<A> {
 
     /// The tests one run of a workflow that lists the project's tests ran, as the JUnit files in its artifact say, each
     /// with what it came to, how long it took and the machine it ran on, as the fast and the full workflows' are read.
-    /// The list is whole where no unit was left unbuilt and no job failed with no test of its own to say why: a run that
-    /// failed otherwise is red already, and says what it lacks.
+    /// The list is whole where no unit was left unbuilt, no job failed with no test of its own to say why and no job of a
+    /// failed run was cut short with no results: a run that failed otherwise is red already, and says what it lacks.
     async fn listed_in(&self, project: &str, workflow: &str, nightly: &CiNightly, run: &Past) -> Listing {
         let ended_well = run.conclusion.as_deref() == Some("success");
         let files = match self.api.artifact(run.id, &nightly.results).await {
@@ -1476,6 +1606,12 @@ impl<A: Api> GitHub<A> {
             Ok(read) => read,
             Err(why) => return Listing::Fault(one_line(&why)),
         };
+        // A job of a failed run that was cancelled and left no results ran no one knows which tests: the run's list
+        // would lack them.
+        let cut_short = |job: &Check| matches!(job.outcome, Outcome::Broken(_)) && !read.reported.contains(&job.name);
+        if !ended_well && jobs.iter().any(cut_short) {
+            return Listing::Nothing;
+        }
         let runners = self.declared_machines();
         let tests = (read.cases.iter())
             .map(|case| Listed {

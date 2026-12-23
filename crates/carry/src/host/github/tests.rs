@@ -126,6 +126,48 @@ fn tool() -> flow::agents::Tool {
     tool
 }
 
+/// Puts the file of each nightly workflow the hub's project declares on main of GitHub, with no schedule of its own, and
+/// gives the engine's clone that main, so that a reading of a workflow that passed reads its file there.
+fn on_main_without_schedule(hub: &Hub) {
+    let given = hub.host.given_cell().get();
+    let Some(nightly) = given.ci.as_ref().and_then(|ci| ci.nightly.as_ref()) else {
+        return;
+    };
+    let dir = hub.repo.data.join("nightly-files");
+    if dir.exists() {
+        return;
+    }
+    let bare = hub.github().bare.to_str().expect("a path in UTF-8").to_string();
+    run(&hub.repo.data, &["clone", "-q", &bare, "nightly-files"]);
+    std::fs::create_dir_all(dir.join(".github/workflows")).expect("the directory is made");
+    for workflow in &nightly.workflows {
+        let text = "name: nightly\non: workflow_dispatch\njobs:\n  check:\n    runs-on: x\n";
+        std::fs::write(dir.join(".github/workflows").join(workflow), text).expect("the file is written");
+    }
+    run(&dir, &["add", "."]);
+    let identity = ["-c", "user.name=Tester", "-c", "user.email=tester@example.com"];
+    run(
+        &dir,
+        &[&identity[..], &["commit", "-q", "-m", "Add the nightly workflows"]].concat(),
+    );
+    run(&dir, &["push", "-q", "origin", "HEAD:main"]);
+    run(
+        &hub.repo.project.repo,
+        &["fetch", "-q", &bare, "+main:refs/remotes/origin/main"],
+    );
+}
+
+/// Runs `watch` with the paused clock of a test held from passing by itself. A reading of a nightly workflow runs git,
+/// whose time limit such a clock would reach while nothing else runs.
+fn holding_the_clock<F: std::future::Future>(watch: F) -> impl std::future::Future<Output = F::Output> {
+    let (held, dropped) = std::sync::mpsc::channel::<()>();
+    tokio::task::spawn_blocking(move || dropped.recv());
+    async move {
+        let _held = held;
+        watch.await
+    }
+}
+
 /// What the tests' host says of a run that cannot be had, each with the places its key's doc names.
 fn run_said() -> flow::agents::RunWords {
     let words = |text: &str| text.to_string();
@@ -134,6 +176,7 @@ fn run_said() -> flow::agents::RunWords {
         not_listed: words("RUN-NOT-LISTED {workflow} {commit} after {waited}"),
         no_runner: words("RUN-NO-RUNNER {workflow} {commit} after {waited} ({url}) {runner}"),
         runner_unknown: words("RUN-RUNNER-UNKNOWN {workflow} {commit} after {waited} ({url}) {runner} ({why})"),
+        no_runner_yet: words("RUN-NO-RUNNER-YET {workflow} {commit} {runner}"),
         runs_unknown_began: words("RUN-UNKNOWN-BEGAN {workflow}"),
         runs_window_passed: words("RUN-WINDOW-PASSED {workflow} {most} {since}"),
         artifact_unreadable: words("RUN-ARTIFACT-UNREADABLE {name}: {why}"),
@@ -371,13 +414,18 @@ impl Hub {
     /// asked as the check asks it, after the host was asked what the commit a merge lands is made with, which pushes the
     /// work's head to its branch and opens its pull request.
     async fn failing(&self, commit: &str) -> Result<Option<Verdict>, Failed> {
+        self.failing_at(commit, self.round()).await
+    }
+
+    /// As [`Hub::failing`], asked by this round: the same round asking again is the check given again.
+    async fn failing_at(&self, commit: &str, round: Asking) -> Result<Option<Verdict>, Failed> {
         let place = self.place();
         let main = self.main_on_github();
         let head = run(&self.repo.project.repo, &["rev-parse", &place.reference()]);
         let mut stop = Stop::never();
         self.host.landing(&branch(&place), &main, &head, &mut stop).await?;
         (self.host)
-            .verdict_at(&branch(&place), commit, &main, self.round(), &Mutex::new(()), &mut stop)
+            .verdict_at(&branch(&place), commit, &main, round, &Mutex::new(()), &mut stop)
             .await
     }
 

@@ -30,7 +30,7 @@ fn acting_of(file: &str) -> Arc<service::Acting> {
 }
 
 /// The tool `act` as the repository's file says it.
-fn acting() -> Arc<service::Acting> {
+pub(super) fn acting() -> Arc<service::Acting> {
     acting_of(ACT_FILE)
 }
 

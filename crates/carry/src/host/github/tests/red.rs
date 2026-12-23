@@ -878,10 +878,9 @@ async fn a_failed_test_with_no_time_and_how_each_job_ended_are_said_among_the_re
 
 // What failed beside the tests is not run again by the fast workflow: a job that ended without judging the code, a unit
 // not built; the full workflow is run again once, as a job did not pass with no failed test of its own, and fails the
-// commit where that run does not pass either. Nor is anything run by the fast workflow where it runs where the
-// installation has no runner, which is said.
+// commit where that run does not pass either.
 #[tokio::test]
-async fn nothing_is_run_again_where_more_than_tests_failed_or_nothing_can_run_them() {
+async fn nothing_is_run_again_where_more_than_tests_failed() {
     let unbuilt = r#"<testsuites><testsuite name="carry"><testcase name="tools::tests::b"><failure/></testcase></testsuite>
 <testsuite name="db::rounds"><error message="build failed"/></testsuite></testsuites>"#;
     let unbuilt = vec![("junit.xml".to_string(), unbuilt.as_bytes().to_vec())];
@@ -902,27 +901,71 @@ async fn nothing_is_run_again_where_more_than_tests_failed_or_nothing_can_run_th
         assert!(failed.contains("of `ci.yml` did not pass on the commit"), "{failed}");
         assert_eq!(runs(&hub), ci_runs(&head, 2), "only the full workflow ran, twice");
     }
+}
+
+/// The failure of the check on `head`, which must be that the installation has no runner of the label `14900K`.
+async fn held_for_the_runner(hub: &Hub, head: &str, round: Asking) {
+    let failed = hub.failing_at(head, round).await.expect_err("held");
+    assert_eq!(
+        failed.why,
+        "Nothing was run: the workflow runs on 14900K, and this installation has only github."
+    );
+    assert_eq!(
+        failed.hindrance.map(|hindrance| hindrance.obstacle),
+        Some(decide::Obstacle::NoRunner)
+    );
+}
+
+/// The settings give the installation the runner `14900K` too.
+fn give_the_runner(hub: &Hub) {
+    hub.host.take(crate::host::github::Tuned {
+        runners: vec!["github".to_string(), "14900K".to_string()],
+        ..(*hub.host.tuned()).clone()
+    });
+}
+
+// A machine this installation has no runner of holds the whole check, so that nothing is judged without what it would
+// have run: here the fast workflow, which runs the failed tests again. Fails where the commit is failed or passed for
+// want of the runner.
+#[tokio::test]
+async fn a_check_whose_failed_tests_need_a_runner_the_installation_lacks_holds_and_judges_nothing() {
     let hub = Hub::new().with(|config| {
         if let Some(ci) = &mut config.ci {
             ci.fast.runners = vec!["14900K".to_string()];
         }
     });
     let (head, _) = hub.red_by_b().await;
-    let failed = hub
-        .verdict(&head)
-        .await
-        .unwrap()
-        .expect("judged")
-        .failed
-        .expect("failed");
-    assert!(
-        failed.ends_with(
-            "What failed was not run again: Nothing was run: the workflow runs on 14900K, and this installation has \
-             only github."
-        ),
-        "{failed}"
+    let round = hub.round();
+    held_for_the_runner(&hub, &head, round).await;
+    assert_eq!(runs(&hub).len(), 1, "only the full workflow ran");
+    hub.fast_on(&head, true, Outcome::Passed);
+    give_the_runner(&hub);
+    hub.failing_at(&head, round).await.unwrap().expect("judged");
+    let ran: Vec<String> = runs(&hub).into_iter().map(|(workflow, ..)| workflow).collect();
+    assert_eq!(ran, ["ci.yml", "fast.yml"], "the full workflow is not run again");
+}
+
+// The same where the full workflow itself needs the runner.
+#[tokio::test]
+async fn a_check_whose_full_workflow_needs_a_runner_the_installation_lacks_holds_and_judges_nothing() {
+    let hub = Hub::new().with(|config| {
+        if let Some(ci) = &mut config.ci {
+            ci.full.runners = vec!["14900K".to_string()];
+        }
+    });
+    let head = hub.committed().await;
+    let round = hub.round();
+    held_for_the_runner(&hub, &head, round).await;
+    assert!(runs(&hub).is_empty(), "nothing ran");
+    hub.github().of_workflow(
+        "ci.yml",
+        &head,
+        vec![passed("lint"), passed("test")],
+        Some(("test-results", fast::junit_green())),
     );
-    assert_eq!(runs(&hub).len(), 1);
+    give_the_runner(&hub);
+    let verdict = hub.failing_at(&head, round).await.unwrap().expect("judged");
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
 }
 
 // A job of tests that did not pass and reported no failed test of its own, in the file named by it, failed for a step

@@ -3806,6 +3806,9 @@ pub struct RunWords {
     pub no_runner: String,
     /// The same, where the engine could not tell whether a runner is online: also `{why}` what stopped it telling.
     pub runner_unknown: String,
+    /// No run was asked for, one of the call having been cancelled and no runner being online still: `{workflow}`,
+    /// `{commit}`, `{runner}`.
+    pub no_runner_yet: String,
     /// The runs the host lists first are not all of the workflow's, and the time the call began is not known, so that
     /// whether the run was made cannot be told: `{workflow}`.
     pub runs_unknown_began: String,

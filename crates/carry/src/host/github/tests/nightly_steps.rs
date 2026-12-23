@@ -143,6 +143,14 @@ struct Watched {
     steps: UnboundedReceiver<MainReadings>,
 }
 
+/// A hub whose project declares these nightly workflows, their files on main and in the engine's clone before any commit
+/// a test makes on GitHub, which the clone is then to fetch.
+fn hub_of(workflows: &'static [&'static str]) -> Hub {
+    let hub = Hub::new().with(declaring(workflows));
+    on_main_without_schedule(&hub);
+    hub
+}
+
 /// The watch of the project `wf`, started by the time `NIGHT`, told each run whose steps are kept, with its workflow.
 fn watching(hub: &Hub, kept: &[(&str, u64)]) -> Watched {
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
@@ -186,7 +194,7 @@ fn step(name: &str, unit: &str, millis: u64) -> Step {
 // repository on disk, GitHub in memory.
 #[tokio::test]
 async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_its_work_and_its_machine() {
-    let hub = Hub::new().with(declaring(&[WORKFLOW]));
+    let hub = hub_of(&[WORKFLOW]);
     let made = merged(&hub, &["Add the first\n\nWork: W11", "Add the second"]);
     let (first, second) = (&made[0], &made[1]);
     assert!(
@@ -264,7 +272,7 @@ async fn the_steps_a_run_measured_are_read_once_for_each_commit_with_its_time_it
 // that is still going is read. Milliseconds.
 #[tokio::test]
 async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ended_waits() {
-    let hub = Hub::new().with(declaring(&[WORKFLOW]));
+    let hub = hub_of(&[WORKFLOW]);
     let made = merged(&hub, &["Add the first", "Add the second"]);
     for (id, days, commit) in [(4, 2, &made[0].0), (5, 1, &made[0].0), (6, 0, &made[1].0)] {
         hub.github().scheduled(
@@ -310,7 +318,7 @@ async fn the_runs_the_store_holds_are_not_read_again_and_a_run_that_has_not_ende
 // is taken for a fault of the reading. Milliseconds.
 #[tokio::test]
 async fn the_rows_a_run_that_failed_uploaded_are_kept_and_a_failed_run_with_none_is_passed_over() {
-    let hub = Hub::new().with(declaring(&[WORKFLOW]));
+    let hub = hub_of(&[WORKFLOW]);
     let made = merged(&hub, &["Add the first\n\nWork: W3", "Add the second\n\nWork: W4"]);
     let failing = Check {
         outcome: Outcome::Failed("failure".into()),
@@ -438,7 +446,7 @@ async fn what_a_run_that_passed_uploaded_and_cannot_be_read_is_said_as_a_fault_o
         ),
     ];
     for (what, files, job, why) in cases {
-        let hub = Hub::new().with(declaring(&[WORKFLOW]));
+        let hub = hub_of(&[WORKFLOW]);
         hub.github().scheduled(
             WORKFLOW,
             "main",
@@ -473,7 +481,7 @@ async fn what_a_run_that_passed_uploaded_and_cannot_be_read_is_said_as_a_fault_o
 // Milliseconds.
 #[tokio::test]
 async fn what_a_fault_of_github_kept_from_being_read_of_a_run_is_read_again_at_the_next_reading() {
-    let hub = Hub::new().with(declaring(&[WORKFLOW]));
+    let hub = hub_of(&[WORKFLOW]);
     let made = merged(&hub, &["Add the first"]);
     hub.github().refuse_artifact(Some("HTTP 502: Bad Gateway"));
     hub.github().scheduled(
@@ -518,9 +526,7 @@ async fn a_run_whose_commits_could_not_be_fetched_is_read_again_where_the_failur
         ("a repository that is not there", "/no/such/repository.git", false),
     ];
     for (what, url, passes) in cases {
-        let hub = Hub::new()
-            .with(declaring(&[WORKFLOW]))
-            .with(move |config| config.url = url.to_string());
+        let hub = hub_of(&[WORKFLOW]).with(move |config| config.url = url.to_string());
         let made = merged(&hub, &["Add the first"]);
         hub.github().scheduled(
             WORKFLOW,
@@ -560,7 +566,7 @@ async fn a_run_whose_commits_could_not_be_fetched_is_read_again_where_the_failur
 // Milliseconds.
 #[tokio::test]
 async fn only_the_workflows_that_report_steps_are_read_for_them() {
-    let hub = Hub::new().with(declaring(&["other.yml", WORKFLOW]));
+    let hub = hub_of(&["other.yml", WORKFLOW]);
     let made = merged(&hub, &["Add the first"]);
     // The steps of `other.yml` are reported (the declaration names the first); those of the second are not.
     for workflow in ["other.yml", WORKFLOW] {
@@ -590,7 +596,7 @@ async fn only_the_workflows_that_report_steps_are_read_for_them() {
     );
     watched.running.abort();
     // A watch that is given nowhere to say the steps does not fetch an artifact for them.
-    let hub = Hub::new().with(declaring(&[WORKFLOW]));
+    let hub = hub_of(&[WORKFLOW]);
     hub.github().scheduled(
         WORKFLOW,
         "main",
@@ -619,7 +625,7 @@ async fn only_the_workflows_that_report_steps_are_read_for_them() {
 async fn a_time_the_store_cannot_keep_is_a_fault_of_the_file_and_no_steps_are_said() {
     let unknown = "0123456789abcdef0123456789abcdef01234567";
     for (what, seconds) in [("1e16 seconds", "1e16"), ("1e300 seconds", "1e300")] {
-        let hub = Hub::new().with(declaring(&[WORKFLOW]));
+        let hub = hub_of(&[WORKFLOW]);
         let file = format!("commit,command,step,unit,seconds\n{unknown},whole-rebuild,total,,{seconds}\n");
         hub.github().scheduled(
             WORKFLOW,

@@ -465,6 +465,41 @@ async fn a_search_missing_the_failed_workspace_check_runs_the_full_workflow() {
     );
 }
 
+// A step of the search runs what failed by the fast workflow; without its machine the full workflow judges the commit
+// in its place, and a note says why. Fails where the step is held, or judged without saying why.
+#[tokio::test]
+async fn a_search_step_whose_runner_the_installation_lacks_is_judged_by_the_full_workflow() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").fast.runners = vec!["14900K".to_string()];
+    });
+    let head = hub.committed().await;
+    let jobs = vec![passed("lint"), passed("test")];
+    let junit = Some(("test-results", fast::junit_green()));
+    hub.github().of_workflow("ci.yml", &head, jobs, junit);
+    let main = hub.main_on_github();
+    let given = hub.host.given();
+    let request = Request {
+        work: WORK,
+        commit: &head,
+        asking: hub.round(),
+        again: 0,
+        runs: Runs::Search,
+        given: &given,
+        lot_input: None,
+    };
+    let part = Part::Named {
+        tests: vec!["tools::tests::b".to_string()],
+        checks: Vec::new(),
+        new_tests: Vec::new(),
+    };
+    let judged = hub.host.judge_part(request, &main, &part, &Stop::never()).await;
+    let verdict = judged.expect("checked").expect("nothing stopped it").verdict;
+    assert_eq!((&verdict.failed, &verdict.held), (&None, &None), "{verdict:?}");
+    assert_eq!(runs(&hub).len(), 1, "the full workflow alone");
+    let note = verdict.notes.first().expect("a note");
+    assert!(note.contains("the workflow runs on 14900K"), "{note}");
+}
+
 // A lot of four whose last commit fails by the full workflow `slow.yml` alone, a job of it red with nothing of its own
 // to explain it, red again when run again, and green on main's head: each commit the search judges runs `slow.yml`
 // alone, run again where it is red again, and never `ci.yml`, which passed. Fails where a step runs a workflow that did

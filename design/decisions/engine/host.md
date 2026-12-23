@@ -69,7 +69,7 @@ The engine finds the run it dispatched among the latest runs of the workflow, el
 - rejected: an agent proposed having GitHub return the new run's number at the dispatch, so a wait reads it by number from the start; the owner rejected it, because it is a second way beside the list read, which a 204 answer and a restarted engine still need, and the gap it closes is a few seconds.
 
 ### decision a-round-tried-again-reads-the-runs-the-round-before-asked-for
-A retry reads earlier runs by work, check run, workflow, commit, retry kind, fast selection and any manifest input and digest, asking for a missing run unless a first check failed.
+A retry reads earlier runs by work, check run, workflow, commit, retry kind, selection and manifest, asking for a missing one unless a first check failed or a cancelled one has no runner online.
 - replaced: Each round of the check asking for runs of its own was on main; the owner changed it, because a round tried again redispatched every workflow, whether the runs the round before asked for were still going or had passed, and so held the merge turn longer.
 
 ### decision a-fault-on-a-look-at-a-run-ends-the-round
@@ -148,6 +148,10 @@ The engine reads each `[ci.nightly]` workflow's latest runs on main hourly and a
 - rejected: an agent proposed a grace for a first run past its due time, worked out from the project's own history of scheduled runs; the owner rejected it, because a first run not yet started reads as not run, as a late run with history does, with no rule added.
 - rejected: an agent proposed treating a workflow GitHub turned off for inactivity as switched off and not reporting it as not run; the owner rejected it, because a workflow that stopped must be reported, not silently missed, and reporting costs a look each time it stops.
 - rejected: an agent proposed recording each reading that a workflow is off, and counting a reopened workflow's first run from its reopening; the owner rejected it, because that record and rule are not worth a false not-run that lasts until the first run, a day at most.
+
+### decision a-scheduled-nightly-workflow-is-late-by-the-times-its-cron-lines-name
+A nightly workflow GitHub schedules that passed has not run as usual once two times its cron lines name pass after its latest run began, or after main took the lines if later.
+- replaced: The longest gap between its recent runs alone telling it late was on main; the architect changed it for the owner, because runs GitHub starts late and runs started by hand made false reports.
 
 ### decision the-engine-starts-a-nightly-workflow-that-declares-a-period-when-its-latest-run-is-that-old
 The engine starts a `[ci.nightly]` workflow `start_every` names when its latest run on main is that old or failed with nothing to name, keeping each start in the records before it is sent.

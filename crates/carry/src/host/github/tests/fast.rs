@@ -119,12 +119,17 @@ impl Hub {
 
     /// As [`Hub::named_check`], the failure as the host told it, with its kind and what holds what asked.
     pub(super) async fn named_failed(&self, named: &Named) -> Result<Option<String>, Failed> {
+        self.named_failed_as(named, self.call()).await
+    }
+
+    /// As [`Hub::named_failed`], as the call of `run_tests` given, which finds the runs it asked for before.
+    async fn named_failed_as(&self, named: &Named, call: Asking) -> Result<Option<String>, Failed> {
         let place = self.place();
         self.host
             .run_tests(
                 &branch(&place),
                 named,
-                self.call(),
+                call,
                 &tokio::sync::Mutex::new(()),
                 &mut Stop::never(),
             )
@@ -1141,16 +1146,20 @@ async fn a_request_that_names_nothing_says_a_measurement_may_be_named_only_where
 }
 
 #[tokio::test]
-async fn a_workflow_that_runs_where_the_installation_has_no_runner_is_not_run() {
+async fn a_workflow_that_runs_where_the_installation_has_no_runner_is_held() {
     let hub = Hub::new().with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");
         ci.fast.runners = vec!["14900K".to_string()];
     });
     hub.committed().await;
-    let said = hub.named_check(&named(&["a"], &[])).await.unwrap().expect("said");
+    let failed = hub.named_failed(&named(&["a"], &[])).await.expect_err("held");
     assert_eq!(
-        said,
+        failed.why,
         "Nothing was run: the workflow runs on 14900K, and this installation has only github."
+    );
+    assert_eq!(
+        failed.hindrance.map(|hindrance| hindrance.obstacle),
+        Some(Obstacle::NoRunner)
     );
     assert!(hub.dispatched().is_empty());
     let hub = Hub::new().with(|config| config.runners = vec!["github".to_string(), "14900K".to_string()]);
@@ -1164,25 +1173,44 @@ async fn a_workflow_that_runs_where_the_installation_has_no_runner_is_not_run() 
     );
 }
 
-// The runners the installation has are what the settings last gave the host: a workflow refused for a runner the
+// A request that also names a workflow runs it by pushing the commit: held for a runner, it pushes nothing all the same.
+#[tokio::test]
+async fn a_request_naming_a_workflow_held_for_a_runner_pushes_no_test_branch() {
+    let hub = Hub::new().with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.runners = vec!["14900K".to_string()];
+    });
+    hub.committed().await;
+    let asked = Named {
+        workflows: vec!["nightly.yml".to_string()],
+        ..named(&["tools::tests::a"], &[])
+    };
+    let failed = hub.named_failed(&asked).await.expect_err("held");
+    assert_eq!(
+        failed.hindrance.map(|hindrance| hindrance.obstacle),
+        Some(Obstacle::NoRunner)
+    );
+    assert!(hub.trials().is_empty(), "no test branch is pushed");
+}
+
+// The runners the installation has are what the settings last gave the host: a workflow held for a runner the
 // installation lacked is run by the same host once the settings put in force give it the runner. Fails where the host
 // keeps the runners it was made with.
 #[tokio::test]
-async fn a_workflow_refused_for_a_runner_is_run_by_the_same_host_once_the_settings_give_the_runner() {
+async fn a_workflow_held_for_a_runner_is_run_by_the_same_host_once_the_settings_give_the_runner() {
     let hub = Hub::new().with(|config| {
         let ci = config.ci.as_mut().expect("a declaration");
         ci.fast.runners = vec!["14900K".to_string()];
     });
     let head = hub.committed().await;
     hub.github().fast(&head, vec![], Some(("test-results", junit())));
-    let said = hub
-        .named_check(&named(&["tools::tests::a"], &[]))
+    let failed = hub
+        .named_failed(&named(&["tools::tests::a"], &[]))
         .await
-        .unwrap()
-        .expect("said");
+        .expect_err("held");
     assert!(
-        said.starts_with("Nothing was run: the workflow runs on 14900K"),
-        "{said}"
+        failed.why.starts_with("Nothing was run: the workflow runs on 14900K"),
+        "{failed}"
     );
     hub.host.take(crate::host::github::Tuned {
         runners: vec!["github".to_string(), "14900K".to_string()],
@@ -1194,6 +1222,7 @@ async fn a_workflow_refused_for_a_runner_is_run_by_the_same_host_once_the_settin
         .unwrap()
         .expect("said");
     assert!(said.contains("- tools::tests::a: passed"), "{said}");
+    assert_eq!(hub.github().runners_asked(), 0, "a first run lists no runners");
 }
 
 // The work's branch may hold no file of the workflow, or one of its own making: the run is always asked for on main,
@@ -1320,6 +1349,50 @@ async fn a_run_no_runner_took_is_cancelled_and_holds_what_asked() {
     );
     assert_eq!(hub.github().runners_asked(), 1, "the runners were asked after once");
     assert_eq!(cancelled(&hub), [1000]);
+}
+
+/// A call of the fast workflow on the runner `14900k`, whose first run no runner took and the engine cancelled.
+async fn cancelled_for_want_of_a_runner(asked: &Named) -> (Hub, String, Asking) {
+    let hub = super::queued::on_14900k(Hub::new());
+    let head = hub.committed().await;
+    hub.github().queue_runs();
+    let call = hub.call();
+    let (first, ()) = tokio::join!(hub.named_failed_as(asked, call), stopped_once_asked(&hub, 1));
+    tokio::time::resume();
+    first.expect_err("not run");
+    (hub, head, call)
+}
+
+// A call whose run was cancelled because no runner was online asks for no other run while none is: it is held again,
+// saying so. Fails where the held call dispatches a run to cancel at each retry.
+#[tokio::test]
+async fn a_call_whose_run_was_cancelled_asks_for_no_new_run_while_no_runner_is_online() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let (hub, head, call) = cancelled_for_want_of_a_runner(&asked).await;
+    let again = hub.named_failed_as(&asked, call).await.expect_err("held");
+    assert_eq!(again.why, format!("RUN-NO-RUNNER-YET fast.yml {head} 14900k"));
+    assert_eq!(
+        again.hindrance.map(|hindrance| hindrance.obstacle),
+        Some(Obstacle::NoRunner)
+    );
+    assert_eq!(
+        hub.dispatched().len(),
+        1,
+        "no run is asked for while no runner is online"
+    );
+}
+
+// Once a runner is online, the same call asks for its run.
+#[tokio::test]
+async fn a_call_whose_run_was_cancelled_asks_for_a_new_run_once_a_runner_is_online() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let (hub, head, call) = cancelled_for_want_of_a_runner(&asked).await;
+    hub.github().lists_runners(super::queued::online(), None);
+    hub.github().start_runs();
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit())));
+    hub.named_failed_as(&asked, call).await.expect("run");
+    assert_eq!(hub.dispatched().len(), 2);
 }
 
 // A run GitHub never lists, in the time the CI may take to start, is a fault of GitHub's for now: what asked is held, the
@@ -2118,18 +2191,34 @@ async fn a_measurement_the_project_cannot_run_is_refused_before_anything_is_push
     let hub = Hub::new()
         .with(measuring)
         .with(|config| config.runners = vec!["github".to_string()]);
-    hub.committed().await;
-    let said = hub
-        .named_check(&with_tests(measured(&["compare"])))
+    let head = hub.committed().await;
+    let failed = hub
+        .named_failed(&with_tests(measured(&["compare"])))
         .await
-        .unwrap()
-        .expect("said");
+        .expect_err("held");
     assert_eq!(
-        said,
+        failed.why,
         "Nothing was run: the workflow runs on 14900k, and this installation has only github."
+    );
+    assert_eq!(
+        failed.hindrance.map(|hindrance| hindrance.obstacle),
+        Some(Obstacle::NoRunner)
     );
     assert!(hub.github().asked().is_empty(), "nothing was pushed or asked");
     assert!(hub.trials().is_empty());
+    // Once the settings give the runner, the same request is measured.
+    hub.github().of_workflow(
+        "measure.yml",
+        &head,
+        vec![passed("bench")],
+        Some(("measurement", timings())),
+    );
+    hub.host.take(crate::host::github::Tuned {
+        runners: vec!["github".to_string(), "14900k".to_string()],
+        ..(*hub.host.tuned()).clone()
+    });
+    hub.named_check(&measured(&["compare"])).await.unwrap().expect("said");
+    assert!(!hub.dispatched().is_empty(), "the measurement is asked for");
 }
 
 // A measurement that failed at a step of a job on a machine for several works, which an observation says that nobody has
@@ -4198,4 +4287,58 @@ async fn the_result_of_a_slow_request_names_no_more_tests_than_the_bound_and_say
         ),
         "{said}"
     );
+}
+
+// A machine this installation lacks holds a request only where nothing else refuses it. One that names a test whose time
+// in earlier fast runs is over the budget is refused at once, and not held and asked again until the machine is there.
+// Reference: the plan of the item, "Other refusals stay refusals; a request with both is refused".
+#[tokio::test]
+async fn a_request_over_its_budget_is_refused_and_not_held_for_a_missing_runner() {
+    let hub = Hub::new().with(takes_budget_and_work).with(|config| {
+        let ci = config.ci.as_mut().expect("a declaration");
+        ci.fast.budget = Some("60s".to_string());
+        ci.fast.runners = vec!["14900K".to_string()];
+    });
+    hub.committed().await;
+    let place = hub.place();
+    let call = hub.call();
+    let (mut stop, _said) = hosted(call, &[("long", 75_000.0)]);
+    let asked = named(&["long"], &[]);
+    let result = hub
+        .host
+        .run_tests(&branch(&place), &asked, call, &tokio::sync::Mutex::new(()), &mut stop)
+        .await;
+    result.expect("refused, not held").expect("nothing stopped it");
+    assert!(hub.trials().is_empty(), "nothing was pushed");
+    assert!(hub.dispatched().is_empty());
+}
+
+// The same for a commit that cannot be had: no runner the settings add makes the request one that can be run.
+#[tokio::test]
+async fn a_request_for_a_commit_that_is_not_there_is_refused_and_not_held_for_a_missing_runner() {
+    let hub = Hub::new().with(|config| {
+        config.ci.as_mut().expect("a declaration").fast.runners = vec!["14900K".to_string()];
+    });
+    hub.committed().await;
+    let asked = Named {
+        commit: Some("no-such-commit".to_string()),
+        ..named(&["tools::tests::a"], &[])
+    };
+    let result = hub.named_failed(&asked).await;
+    result.expect("refused, not held").expect("nothing stopped it");
+    assert!(hub.dispatched().is_empty());
+}
+
+// Where the runners cannot be listed, a call whose run was cancelled asks for its run again as before: only a machine
+// known to have no runner online keeps it from being asked for.
+#[tokio::test]
+async fn a_call_whose_run_was_cancelled_asks_again_where_the_runners_cannot_be_listed() {
+    let asked = named(&["tools::tests::a"], &[]);
+    let (hub, head, call) = cancelled_for_want_of_a_runner(&asked).await;
+    hub.github().lists_runners(super::queued::refused(), None);
+    hub.github().start_runs();
+    hub.github()
+        .fast(&head, vec![passed("test")], Some(("test-results", junit())));
+    hub.named_failed_as(&asked, call).await.expect("run");
+    assert_eq!(hub.dispatched().len(), 2);
 }

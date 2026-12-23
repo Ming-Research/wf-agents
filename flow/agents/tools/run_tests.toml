@@ -325,6 +325,7 @@ dispatch_refused = "GitHub refused to run {workflow} on {main} for {commit}: {wh
 not_listed = "the run of {workflow} asked for on {commit} never started: GitHub listed none after {waited}"
 no_runner = "the run of {workflow} asked for on {commit} never started: no runner took it after {waited} ({url}), none of {runner} is online, and the engine cancelled the run"
 runner_unknown = "the run of {workflow} asked for on {commit} never started: no runner took it after {waited} ({url}), the engine could not tell whether a runner of {runner} is online ({why}), and cancelled the run"
+no_runner_yet = "the run of {workflow} on {commit} was not asked for: the run asked for before was cancelled, and none of {runner} is online"
 runs_unknown_began = "the runs of {workflow} that GitHub lists first are not all of them, and the time the call began is not known, so whether the run asked for on it was made cannot be told"
 runs_window_passed = "GitHub lists at most the latest {most} runs of {workflow} made since a time, and the call began before the oldest of them ({since}), so whether the run asked for on it was made cannot be told"
 artifact_unreadable = "the artifact {name}: {why}"

@@ -11,12 +11,17 @@ use work::Time;
 use crate::works::{Called, Trial, add_home, new_item, trial_script_text};
 
 /// The trial's script, the build asking `run_tests` and then `version` where it asks the CI.
-fn script_asking_two_tools() -> Script {
+pub(crate) fn script_asking_two_tools() -> Script {
+    Script::read(&text_asking_two_tools()).expect("the script reads")
+}
+
+/// The text of [`script_asking_two_tools`], for a test that says more rounds.
+pub(crate) fn text_asking_two_tools() -> String {
     let ci = r#"asks = [{ tool = "ci", input = "the work's branch" }]"#;
     let text = trial_script_text();
     assert!(text.contains(ci), "the trial's build asks the CI");
     let asks = r#"asks = [{ tool = "run_tests", input = "the tests" }, { tool = "version", input = "the block" }]"#;
-    Script::read(&text.replace(ci, asks)).expect("the script reads")
+    text.replace(ci, asks)
 }
 
 /// The turn the work's call took, as the loop is told it as it is taken.
@@ -46,7 +51,7 @@ pub(crate) fn calls_of(trial: &Trial, work: WorkNumber, tool: &str) -> Vec<Calle
 impl Trial {
     /// Takes what comes, letting the works' runs go on at their limits, until each of the works has asked for the tests and
     /// for the version: the build's first round, which is as far as the calls are made.
-    async fn until_asked(&mut self, works: &[WorkNumber]) {
+    pub(crate) async fn until_asked(&mut self, works: &[WorkNumber]) {
         let waiting = |trial: &Trial, work: &WorkNumber| {
             ["run_tests", "version"]
                 .iter()

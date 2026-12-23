@@ -81,7 +81,8 @@ fn watching(hub: &Hub, kept: &[(&str, u64)]) -> Watched {
     for (workflow, run) in kept {
         held.entry(workflow.to_string()).or_default().insert(*run);
     }
-    let running = tokio::spawn(nightly.run_reading(
+    on_main_without_schedule(hub);
+    let running = tokio::spawn(holding_the_clock(nightly.run_reading(
         move |read| {
             let _ = said.send(read);
         },
@@ -90,7 +91,7 @@ fn watching(hub: &Hub, kept: &[(&str, u64)]) -> Watched {
             let _ = lists_said.send(list);
         }),
         Arc::new(MemoryStarts::default()),
-    ));
+    )));
     Watched { running, reads, lists }
 }
 
@@ -175,14 +176,22 @@ async fn a_run_that_failed_on_tests_alone_is_listed_with_its_failed_tests_not_pa
     watched.running.abort();
 }
 
-// A run that failed with a unit not built, or with a job red that no test of its own explains, is not a whole list: its
-// tests are not those of main. Nothing of it is kept, and it is not read again at the next reading. Fails where either run
-// gives a list.
+// A run that failed with a unit not built, with a job red that no test of its own explains, or with a job cancelled
+// before it left results, is not a whole list: its tests are not those of main. Nothing of it is kept, and it is not read
+// again at the next reading. Fails where any of these runs gives a list.
 #[tokio::test(start_paused = true)]
 async fn a_run_that_failed_with_a_unit_not_built_or_a_job_no_test_explains_is_not_listed() {
     let unbuilt = r#"<testsuites><testsuite name="soak"><error message="could not compile">error[E0432]: unresolved import</error></testsuite><testsuite name="io"><testcase name="t"/></testsuite></testsuites>"#;
     let unexplained = r#"<testsuites><testsuite name="io"><testcase name="t"/></testsuite></testsuites>"#;
+    let failing = r#"<testsuites><testsuite name="io"><testcase name="t"><failure message="no"/></testcase></testsuite></testsuites>"#;
     for (xml, jobs) in [
+        (
+            failing,
+            vec![
+                testing_job(31, Outcome::Failed("failure".into())),
+                job("soak", Outcome::Broken("cancelled".into()), 32),
+            ],
+        ),
         (unbuilt, vec![testing_job(31, Outcome::Failed("failure".into()))]),
         (
             unexplained,
@@ -320,4 +329,24 @@ async fn a_passed_run_whose_tests_cannot_be_read_makes_the_reading_say_so_and_gi
         assert!(watched.lists.try_recv().is_err());
         watched.running.abort();
     }
+}
+
+// A job of a failed run that was cancelled after it left its results says which tests it ran, so the list of the run is
+// whole all the same. Reference: the acceptance of the item, "a cancelled job that left no results".
+#[tokio::test(start_paused = true)]
+async fn a_failed_run_whose_cancelled_job_left_results_is_listed() {
+    let hub = Hub::new().with(declaring(&["nightly.yml"]));
+    let xml = r#"<testsuites><testsuite name="carry::all"><testcase name="a" time="0.5"><failure message="no"/></testcase></testsuite></testsuites>"#;
+    hub.github().scheduled(
+        "nightly.yml",
+        "main",
+        run_of(8, "failure", 0),
+        vec![testing_job(31, Outcome::Broken("cancelled".into()))],
+        Some(("test-results", results(xml))),
+    );
+    let mut watched = watching(&hub, &[]);
+    watched.reads.recv().await.unwrap();
+    let list = watched.lists.recv().await.expect("the list of the run was said");
+    assert_eq!(list.tests, [listed("a", ListedOutcome::Failed, Some(500))]);
+    watched.running.abort();
 }

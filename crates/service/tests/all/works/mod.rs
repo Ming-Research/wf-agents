@@ -21,6 +21,7 @@ mod failing;
 mod figures;
 mod forking;
 mod going;
+mod held_calls;
 mod launches;
 mod looking;
 mod main_line;
@@ -284,6 +285,35 @@ fn compile_tree_flow(files: bool) -> Compiled {
     flow::compile(&source, &has).expect("the flow with a tree compiles")
 }
 
+/// The trial flow whose build takes the owner's messages to its line, compiled once.
+fn messages_flow() -> Compiled {
+    static FLOW: LazyLock<Compiled> = LazyLock::new(|| {
+        let mut source = flow::read(&trial_dir().join("flow")).expect("the trial flow is read");
+        let build = source.cells.get_mut("build").expect("the trial flow has a build");
+        let watched = r#"watches = ["plan", "opinions"]"#;
+        assert!(build.contains(watched), "the build says what it watches");
+        *build = build
+            .replace(watched, r#"watches = ["plan", "opinions", "engineer_owner_messages"]"#)
+            .replace("[kinds]\n", "[kinds]\nengineer_owner_messages = { new_entries = 3 }\n");
+        source.files.insert(
+            "../data/of_a_line/owner_messages.toml".to_string(),
+            include_str!("../../../../../flow/data/of_a_line/owner_messages.toml").to_string(),
+        );
+        let has = flow::Has {
+            sources: BTreeSet::from([
+                driver::DEPENDENCIES.to_string(),
+                driver::RUNNING.to_string(),
+                flow::ANSWER.to_string(),
+                flow::CONVERSATION.to_string(),
+            ]),
+            acts: BTreeSet::from(["merge".to_string()]),
+            ..Default::default()
+        };
+        flow::compile(&source, &has).expect("the flow with owner messages compiles")
+    });
+    FLOW.clone()
+}
+
 /// The name of the flow of a project's root in the tests ([`keeper_flow`]).
 pub const KEEPER: &str = "keeper";
 
@@ -391,6 +421,8 @@ struct Forks {
     /// Set, the trial flow keeps the design tree ([`tree_flow`]), whose agents may or may not read files as it says,
     /// and each round of the build says it was filled with the tree's latest version.
     tree: Option<bool>,
+    /// Set, the trial flow's build takes the owner's messages to its line ([`messages_flow`]).
+    messages: bool,
 }
 
 type RecoveryStarts = Arc<Mutex<Vec<(usize, Vec<store::Recovery>)>>>;
@@ -563,6 +595,18 @@ impl Trial {
     /// the outside checked by `outside` where one is given.
     fn opened(script: Script, pings: Option<Pings>, outside: Option<Arc<dyn service::Outside>>) -> Trial {
         Trial::opened_with(script, (pings, outside), Scripted::halts())
+    }
+
+    /// The loop as [`Trial::with_script_and_halts`] opens it, the build taking the owner's messages to its line, which
+    /// it replies to with the tool `conversation` the loop answers itself.
+    pub fn with_owner_messages(script: Script, halts: flow::agents::Halts) -> Trial {
+        let forks = Forks {
+            messages: true,
+            acting: Some(acting::acting()),
+            not_kept: ["conversation".to_owned()].into(),
+            ..Forks::default()
+        };
+        Trial::opened_by(script, (None, None), halts, forks)
     }
 
     /// The loop as [`Trial::opened`] opens it, the result of a halt the engine ends itself being these words.
@@ -767,6 +811,10 @@ impl Trial {
             Event::Released => Some(Unit::Release(work)),
             _ => None,
         };
+        // A call held is handed out again once its wait is over, not answered.
+        if let Event::Held { halt: call, .. } = &event {
+            (self.handed.lock().expect("the record of what was handed out")).remove(&Unit::Call(work, *call));
+        }
         if let Some(unit) = unit {
             *self.answered.entry(unit).or_default() += 1;
         }
@@ -951,9 +999,11 @@ impl Trial {
         let driver = self.service.driver();
         // What is to be done for a work whose ping is in hand waits for the ping, the loop handing none of it out.
         let pinged = self.pinged();
+        // A call of `run_tests` of a work held back is kept by the loop until the work goes on.
         let pending: BTreeSet<Unit> = (driver.pending().iter())
-            .filter_map(|todo| carried(driver, todo))
-            .filter(|unit| !pinged.contains(&unit.work()) || open.contains(unit))
+            .filter_map(|todo| Some((carried(driver, todo)?, todo)))
+            .filter(|(unit, todo)| open.contains(unit) || !(pinged.contains(&unit.work()) || kept_call(driver, todo)))
+            .map(|(unit, _)| unit)
             .collect();
         assert_eq!(
             open, pending,
@@ -974,6 +1024,16 @@ impl Unit {
 /// Whether the loop answers a call of the tool of this name itself, handing it to no carrier.
 fn loops(name: &str) -> bool {
     name == driver::timed::FORK || name == service::LOOK || name == driver::batch::ACT
+}
+
+/// Whether the todo is a call of `run_tests` of a work held back: paused by the engine, or its item on hold or out of
+/// the running scope.
+fn kept_call(driver: &driver::Driver, todo: &Todo) -> bool {
+    let asks = matches!(&todo.effect, Effect::Halt { what: Halt::Asked(Ask::Tool { name, .. }), .. }
+        if name == driver::timed::RUN_TESTS);
+    asks && driver.work(todo.work).is_some_and(|kept| {
+        decide::walk::paused(&kept.work.records) || decide::stop_value(&kept.flow.flow, &kept.work.records).is_some()
+    })
 }
 
 /// The unit a todo is, where a carrier carries it out.
@@ -1074,7 +1134,10 @@ fn open(
     };
     let clock: Arc<dyn service::Clock> = clock.clone();
     // A project's root that keeps the items, where the loop has the tool it keeps them by.
-    let trial = forks.tree.map_or_else(trial_flow, tree_flow);
+    let trial = match forks.messages {
+        true => messages_flow(),
+        false => forks.tree.map_or_else(trial_flow, tree_flow),
+    };
     let mut flows = vec![trial, repo_flows::home(), repo_flows::deliver()];
     if forks.acting.is_some() {
         flows.push(keeper_flow());

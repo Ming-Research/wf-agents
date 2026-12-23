@@ -36,7 +36,7 @@ Each item keeps the order of the items it depends on, a new one last; free slots
 - replaced: Free slots given, after the works that had begun, by the item's number was on main; the owner changed it, because the number says only when an item was added, so nothing said what goes first.
 
 ### decision a-held-back-work-holds-an-answer-and-answers-messages
-A work the engine paused, on hold or out of the scope runs a cell that has run for the owner's message to it; the round only replies, a change waits till the work goes on, and all else waits.
+A work the engine paused, on hold or out of the scope runs a cell that has run for the owner's message, only to reply; changes, its `run_tests` calls and all else wait till it goes on.
 - replaced: An answer to a question running its cell while the work was paused, as the owner's words do, was on main; the owner changed it, because each answer ran a paid round of a work that could do nothing, and the cell asked again.
 - replaced: Writing a block a flow marked a note running its cell while the work was paused was on main; the architect changed it for the owner, because no saved flow version declared such a block, so only tests used the rule.
 - rejected: the owner proposed telling whoever answers that the work is paused and that the answer runs a round at once, and letting them decide; the owner rejected it, because the answerer still could not answer without a round, and the page and the command line would each need a notice.

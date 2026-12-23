@@ -153,6 +153,10 @@ pub struct Service {
     /// lacked is given again once the owner, or a batch of the tool `act`, lets it on. Lost in a stop, when the driver
     /// gives what is to be done again.
     held_back: BTreeMap<WorkNumber, Vec<Todo>>,
+    /// The calls of `run_tests` not handed to their carrier because their work is held back ([`held_back`]): each is
+    /// handed on once the work goes on, and dropped where the call is withdrawn. Lost in a stop, when the driver gives
+    /// what is to be done again and they are kept here again.
+    waiting_calls: BTreeMap<(WorkNumber, HaltId), Todo>,
     /// What a carrier gave of a work, or the loop answered itself, that the store did not take as the work was held, in
     /// the order it came: nothing of it was kept, the work is paused, and it is given again once the owner, or a batch
     /// of the tool `act`, lets the work on, so that a round that ended is not left under way for ever. Lost in a stop,
@@ -1225,6 +1229,7 @@ impl Service {
             usage_wake: None,
             pinging: BTreeMap::new(),
             held_back: BTreeMap::new(),
+            waiting_calls: BTreeMap::new(),
             held_events: BTreeMap::new(),
             observed,
             acted: false,
@@ -2872,6 +2877,36 @@ impl Service {
         })
     }
 
+    /// Keeps a call of `run_tests` of a work that is held back, said to wait until it goes on, so that nothing is
+    /// pushed or run for a work that does nothing with the result; gives whether it was kept. A withdrawal drops the
+    /// call it kept, and still goes to the carrier, which answers it as withdrawn.
+    fn keep_waiting(&mut self, todo: &Todo) -> bool {
+        if let Effect::Withdraw { halt } = &todo.effect {
+            self.waiting_calls.remove(&(todo.work, *halt));
+            return false;
+        }
+        let Effect::Halt { halt, .. } = &todo.effect else {
+            return false;
+        };
+        if !asks_for_tests(&todo.effect) || !self.driver.work(todo.work).is_some_and(|kept| held_back(&kept)) {
+            return false;
+        }
+        self.driver
+            .along(todo.work, Under::Call(*halt), Some(Along::WaitingForResume));
+        self.waiting_calls.insert((todo.work, *halt), todo.clone());
+        true
+    }
+
+    /// A call of `run_tests` that waited for its work to go on, which does so now; taken from those kept.
+    fn call_to_go_on(&mut self) -> Option<Todo> {
+        let key = (self.waiting_calls.keys())
+            .find(|(work, _)| self.driver.work(*work).is_some_and(|kept| !held_back(&kept)))
+            .copied()?;
+        let todo = self.waiting_calls.remove(&key)?;
+        self.driver.along(key.0, Under::Call(key.1), None);
+        Some(todo)
+    }
+
     /// Hands out what is to be done, and gives the driver what the loop answers itself, until nothing is left. A batch
     /// of the tool `act` is made before every other call handed out with it, so that the reads a return asks beside
     /// its batch, `look`, `query` and `version`, see what the batch made.
@@ -2880,10 +2915,13 @@ impl Service {
         let (batches, others): (Vec<Todo>, Vec<Todo>) = todos.into_iter().partition(is_batch);
         let mut queue = VecDeque::from(batches);
         queue.extend(others);
-        while let Some(todo) = queue.pop_front() {
+        while let Some(todo) = queue.pop_front().or_else(|| self.call_to_go_on()) {
             let Some(todo) = self.behind_batch(todo) else {
                 continue;
             };
+            if self.keep_waiting(&todo) {
+                continue;
+            }
             if let Some(todos) = self.conversation_call(now, &todo)? {
                 queue.extend(todos);
                 continue;
@@ -5689,8 +5727,9 @@ async fn looked(look: impl FnOnce() -> bool + Send + 'static) -> bool {
     }
 }
 
-/// Whether the work's rounds are held back now, so that its next measurement slice waits and a visit of the machine
-/// queue it has under way ends: the engine paused it, or its item is on hold or out of the running scope.
+/// Whether the work's rounds are held back now, so that its `run_tests` calls and its next measurement slice wait and a
+/// visit of the machine queue it has under way ends: the engine paused it, or its item is on hold or out of the running
+/// scope.
 fn held_back(kept: &driver::Kept<'_>) -> bool {
     decide::walk::paused(&kept.work.records) || decide::stop_value(&kept.flow.flow, &kept.work.records).is_some()
 }

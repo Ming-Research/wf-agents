@@ -35,7 +35,8 @@ pub enum Along {
         since: u64,
         behind: Option<WorkNumber>,
     },
-    /// A measurement has no slice running. The next one waits until its work resumes.
+    /// A call of `run_tests` waits until its work goes on: one kept before it was handed out, or a measurement between
+    /// slices, with no slice running.
     WaitingForResume,
     /// An agent's round: what its calls to the model have come to so far.
     Going(Going),

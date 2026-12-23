@@ -133,9 +133,10 @@ async fn two_declared_workflows_are_each_read_once_in_a_reading_and_each_as_its_
     let clock: Arc<dyn Clock> = Arc::new(TokioClock::new(Time(NIGHT)));
     let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY);
     let (said, mut readings) = unbounded_channel::<NightlyRead>();
-    let running = tokio::spawn(nightly.run(move |read| {
+    on_main_without_schedule(&hub);
+    let running = tokio::spawn(holding_the_clock(nightly.run(move |read| {
         let _ = said.send(read);
-    }));
+    })));
     let first = [readings.recv().await.unwrap(), readings.recv().await.unwrap()];
     assert_eq!(first[0].workflow, "nightly.yml");
     assert_eq!(first[0].state, NightlyState::Passed);

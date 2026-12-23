@@ -1434,7 +1434,7 @@ pub(crate) mod tests {
             places.dedup();
             places
         };
-        let said: [(&str, &str, &[&str]); 9] = [
+        let said: [(&str, &str, &[&str]); 10] = [
             (
                 "dispatch_refused",
                 run.dispatch_refused.as_str(),
@@ -1450,6 +1450,11 @@ pub(crate) mod tests {
                 "runner_unknown",
                 run.runner_unknown.as_str(),
                 &["commit", "runner", "url", "waited", "why", "workflow"],
+            ),
+            (
+                "no_runner_yet",
+                run.no_runner_yet.as_str(),
+                &["commit", "runner", "workflow"],
             ),
             ("runs_unknown_began", run.runs_unknown_began.as_str(), &["workflow"]),
             (

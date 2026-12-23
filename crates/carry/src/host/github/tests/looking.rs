@@ -145,6 +145,8 @@ fn gh_script(dir: &std::path::Path, answer: &str) -> Gh {
 #[tokio::test]
 async fn each_read_the_engine_makes_of_a_project_is_made_and_said_and_none_of_them_writes() {
     let hub = hub();
+    // The check reads a passed workflow's file on main for its schedule.
+    on_main_without_schedule(&hub);
     let github = hub.github();
     github.scheduled("nightly.yml", "main", passed(), Vec::new(), None);
     github.lists_runners(Ok(vec![online("14900k"), online("other")]), None);
@@ -303,6 +305,8 @@ async fn the_runs_made_since_a_time_are_read_where_the_latest_runs_are_not_every
 #[tokio::test]
 async fn what_cannot_be_read_is_said_with_githubs_words_and_the_other_reads_are_made() {
     let hub = hub();
+    // The check reads a passed workflow's file on main for its schedule.
+    on_main_without_schedule(&hub);
     let github = hub.github();
     github.refuse_runs("HTTP 403: API rate limit exceeded");
     github.refuse_listing("HTTP 502: Bad Gateway");

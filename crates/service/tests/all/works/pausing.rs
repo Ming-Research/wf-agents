@@ -55,7 +55,7 @@ async fn a_work_out_of_the_running_scope_begins_no_run() {
 }
 
 /// The engine pauses the work, as a carrier says it does where a round took the work over what it may spend.
-fn engine_pauses(trial: &mut Trial, work: WorkNumber) {
+pub(crate) fn engine_pauses(trial: &mut Trial, work: WorkNumber) {
     let event = Event::Paused {
         by: Pauser::Engine,
         why: Some("The round spent more than it may.".to_string()),

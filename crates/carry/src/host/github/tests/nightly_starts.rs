@@ -314,14 +314,15 @@ fn watching(hub: &Hub, starts: Arc<MemoryStarts>) -> Watched {
     let nightly = GitHub::nightly(&hub.host, "wf", clock, NIGHTLY_EVERY);
     let (said, reads) = unbounded_channel();
     let kept = starts.clone();
-    let running = tokio::spawn(nightly.run_reading(
+    on_main_without_schedule(hub);
+    let running = tokio::spawn(holding_the_clock(nightly.run_reading(
         move |read| {
             let _ = said.send(read);
         },
         Keeping::new(BTreeMap::new(), |_| {}),
         Keeping::new(BTreeMap::new(), |_| {}),
         kept,
-    ));
+    )));
     Watched { running, reads, starts }
 }
 

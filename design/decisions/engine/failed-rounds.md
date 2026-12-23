@@ -31,3 +31,10 @@ The engine tells a connection failure by the shape of what git, gh and curl say 
 A provider safety refusal pauses the work as any failed round that trying again cannot mend, and its line begins a new session as the round is recorded; only the owner or the overseer lets it on.
 - replaced: A provider safety refusal holding the work through reopen, with no pin, new session or let-on and cancellation only by the owner or overseer for a recorded reason, was on main; the owner changed it, because one wrong refusal should not stop a work for good.
 - rejected: an agent proposed trying the round again once at once in a new session and pausing only at the second refusal; the owner rejected it, because every refusal should be seen and the same content should not be sent again automatically.
+
+### decision a-missing-runner-holds-what-asks-for-it
+A `run_tests` call or a check before a merge that needs a runner this installation lacks is held as one no runner takes, and is asked again after a wait.
+- replaced: `run_tests` giving the cell the words that nothing was run was on main; the owner changed it, because the cell can neither install a runner nor mend it in code, so its round was spent for nothing.
+- replaced: The check before a merge handing a missing runner to the owner was on main; the owner changed it, because one cause should be handled one way, and the held work shows why it waits.
+- rejected: an agent proposed stopping the work to wait for the owner's answer; the owner rejected it, because `run_tests` would need a new way to stop a work and wait for the owner.
+- rejected: an agent proposed that the hold keep a text naming the runner that is missing, and the page show it; the owner rejected it, because the record stays as it is, and the owner can look up which runner is missing.

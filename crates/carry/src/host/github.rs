@@ -1399,18 +1399,28 @@ impl<A: Api> GitHub<A> {
         // keeps the others from being run either: the fast workflow for the tests and checks named, the measure
         // workflow for the measurements.
         let ci = given.ci.as_ref();
+        // A machine this installation lacks holds the request, but only where nothing else refuses it.
+        let mut missing = Vec::new();
         let fast = match named.tests.is_empty() && named.checks.is_empty() {
             true => None,
             false => match self.fast_role(ci, named)? {
                 Ok(fast) => Some(fast),
-                Err(refused) => return Ok(Some(self.says_which_reading(refused, &given)?)),
+                Err(fast::Unrunnable::Why(refused)) => return Ok(Some(self.says_which_reading(refused, &given)?)),
+                Err(fast::Unrunnable::NoRunner(why)) => {
+                    missing.push(why);
+                    None
+                }
             },
         };
         let measure = match named.measure.is_empty() {
             true => Vec::new(),
             false => match self.measurements(ci, &named.measure, stop.refused_machines())? {
                 Ok(measure) => measure,
-                Err(refused) => return Ok(Some(self.says_which_reading(refused, &given)?)),
+                Err(fast::Unrunnable::Why(refused)) => return Ok(Some(self.says_which_reading(refused, &given)?)),
+                Err(fast::Unrunnable::NoRunner(why)) => {
+                    missing.push(why);
+                    Vec::new()
+                }
             },
         };
         // The workflows a request names are followed for as long as the fast workflow may take, which the project's
@@ -1426,7 +1436,7 @@ impl<A: Api> GitHub<A> {
         }
         // Tests known by the project's earlier fast runs to take longer than the budget refuse the whole request
         // before anything is pushed or run, measurements included.
-        if fast.is_some()
+        if !(named.tests.is_empty() && named.checks.is_empty())
             && let Some(refused) = self.refused_for_time(&given, named, asking, stop)?
         {
             return Ok(Some(refused));
@@ -1446,13 +1456,13 @@ impl<A: Api> GitHub<A> {
         {
             return Err(format!("the test branch holds {kept}, but the lock step selected {selected}").into());
         }
-        let ToRun { commit, untracked } = match kept {
+        let kept_is_none = kept.is_none();
+        let to_run = match kept {
             Some(commit) => ToRun {
                 commit,
                 untracked: String::new(),
             },
             None => match commit_to_run(&self.project, place, named.revision()).await? {
-                Ok(to_run) if pushed_by.is_some() => self.create_trial(&reference, to_run).await?,
                 Ok(to_run) => to_run,
                 Err(refused) => {
                     return Ok(Some(format!(
@@ -1462,6 +1472,16 @@ impl<A: Api> GitHub<A> {
                     )));
                 }
             },
+        };
+        // Every refusal has been made by now: what only a runner stands in the way of is held, with nothing pushed.
+        if !missing.is_empty() {
+            missing.dedup();
+            let why = self.says_which_reading(missing.join("\n"), &given)?;
+            return Err(Failed::held(why, decide::Obstacle::NoRunner, None));
+        }
+        let ToRun { commit, untracked } = match kept_is_none && pushed_by.is_some() {
+            true => self.create_trial(&reference, to_run).await?,
+            false => to_run,
         };
         let mut said: Vec<String> = Vec::new();
         if fast.is_some() || !measure.is_empty() || pushed_by.is_some() {
