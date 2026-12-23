@@ -11,8 +11,9 @@
 //!
 //! Only main settles a request. Each round first fetches main and looks there for the commit, so that a push whose
 //! answer was cut off is found landed by the next round, whatever the pull request reads: it landed where main's line of
-//! first parents holds it ([`git::standing`]). The pull request is read to find it and to tidy it: where it still reads
-//! open once the merge landed, it is closed, saying the commit that landed.
+//! first parents holds it ([`git::standing`]). Nothing is tidied as the merge lands, so that nothing after the landing
+//! can fail the merge but the read of main: a pull request that still reads open, and the work's branch, are seen to as
+//! the ended work lets go ([`Host::end`], `tidied`), where what fails is said and tried again.
 
 use super::api::{Api, Pull, State};
 use super::{Branch, Failed, GitHub, Host, NotMerged, Stop, fill};
@@ -53,7 +54,7 @@ impl<A: Api> GitHub<A> {
         // A push whose answer was lost, or that GitHub failed of its own, says nothing of whether it landed: the next
         // round reads main.
         match self.land_lot(std::slice::from_ref(&ready)).await {
-            Ok(pushed) => self.settle_pull(branch, &ready, 0, &pushed, stop).await,
+            Ok(pushed) => self.settle_pull(&ready, 0, &pushed, stop).await,
             Err(failed) => Err(NotMerged::Failed(failed.said(|why| {
                 // default: a merge GitHub made ready always has its pull request; with none, none is named.
                 let url = ready.pull.as_ref().map_or("", |(_, url)| url.as_str());
@@ -87,16 +88,12 @@ impl<A: Api> GitHub<A> {
                 stop.merge_settled(pull.number, checked, true);
                 stop.merges_not_landed(pull.number);
             }
-            self.tidied(branch, checked).await?;
             return Ok(Readied::Landed(checked.to_string()));
         }
         // Only a pull request into main can be the work's merge: one merged into another branch put nothing on main.
         // One merged into main whose merge is not found on main was merged by someone else, by GitHub's own merge.
         if let Some(merged) = pulls.iter().find(|p| p.state == State::Merged && p.base == *main) {
-            return self
-                .found_merged(merged, branch, &head, stop)
-                .await
-                .map(Readied::Landed);
+            return self.found_merged(merged, &head, stop).map(Readied::Landed);
         }
         let Some(open) = pulls.iter().find(|p| p.state == State::Open) else {
             // A pull request that is closed and not merged, with nothing of it on main, is merged by no request sent
@@ -142,12 +139,10 @@ impl<A: Api> GitHub<A> {
         }))
     }
 
-    /// Settles the merge of the work's pull request once the push of its lot answered: the request is answered, and
-    /// the pull request tidied where it landed; where it was refused, main is read, and a main that moved fails the merge
-    /// as moved, which runs the check again.
+    /// Settles the merge of the work's pull request once the push of its lot answered: the request is answered; where
+    /// it was refused, main is read, and a main that moved fails the merge as moved, which runs the check again.
     pub(super) async fn settle_pull(
         &self,
-        branch: &Branch<'_>,
         ready: &Ready,
         beneath: usize,
         pushed: &Pushed,
@@ -163,7 +158,6 @@ impl<A: Api> GitHub<A> {
                 stop.merge_settled(number, checked, true);
                 stop.merges_not_landed(number);
             }
-            self.tidied(branch, checked).await?;
             return Ok(checked.to_string());
         };
         if let Some(number) = number {
@@ -245,46 +239,44 @@ impl<A: Api> GitHub<A> {
         }
     }
 
-    /// Tidies the work's pull request once its merge landed as `landed`: one that still reads open is closed, saying
-    /// the commit, as GitHub shows a pull request merged only where it saw its head reach main; then the work's branch
-    /// is deleted where the project says so. GitHub may see the head reach main between the read of the pull request
-    /// and its close, and then refuses the close, the pull request being closed already: one that reads open no longer
-    /// is tidied, and only a refusal of a pull request that still reads open fails.
-    async fn tidied(&self, branch: &Branch<'_>, landed: &str) -> Result<(), NotMerged> {
-        let pulls = self.api.pulls(&branch.place.branch).await?;
-        let main = &self.project.main;
-        if let Some(open) = pulls.iter().find(|p| p.state == State::Open && p.base == *main) {
-            let comment = fill(&self.config.words.landed, &[("commit", landed)]);
-            if let Err(failed) = self.api.close(open.number, &comment).await {
-                let now = self.api.pulls(&branch.place.branch).await;
-                let still_open = match &now {
-                    Ok(pulls) => pulls.iter().any(|p| p.number == open.number && p.state == State::Open),
-                    // default: a read that fails says nothing of the pull request, so it counts as still open and the close's
-                    // own failure is the one given, which fails the round rather than tidying one that may be open.
-                    Err(_) => true,
-                };
-                if still_open {
-                    return Err(failed
-                        .said(|why| format!("GitHub did not close the pull request {}: {why}", open.url))
-                        .into());
+    /// Tidies what the host holds of a work that merged: a pull request that still reads open is closed, saying the
+    /// commit `landed`, as GitHub shows a pull request merged only where it saw its head reach main; then the work's
+    /// branch is deleted where the project says so. GitHub may see the head reach main between the read of the pull
+    /// request and its close, and then refuses the close, the pull request being closed already: one that reads open no
+    /// longer is tidied, and only a refusal of a pull request that still reads open fails. With no commit kept, there is
+    /// none to say, and the branch alone is deleted.
+    pub(super) async fn tidied(&self, branch: &Branch<'_>, landed: Option<&str>) -> Result<(), Failed> {
+        if let Some(landed) = landed {
+            let pulls = self.api.pulls(&branch.place.branch).await?;
+            let main = &self.project.main;
+            if let Some(open) = pulls.iter().find(|p| p.state == State::Open && p.base == *main) {
+                let comment = fill(&self.config.words.landed, &[("commit", landed)]);
+                if let Err(failed) = self.api.close(open.number, &comment).await {
+                    let now = self.api.pulls(&branch.place.branch).await;
+                    let still_open = match &now {
+                        Ok(pulls) => pulls.iter().any(|p| p.number == open.number && p.state == State::Open),
+                        // default: a read that fails says nothing of the pull request, so it counts as still open and
+                        // the close's own failure is the one given, rather than tidying one that may be open.
+                        Err(_) => true,
+                    };
+                    if still_open {
+                        return Err(
+                            failed.said(|why| format!("GitHub did not close the pull request {}: {why}", open.url))
+                        );
+                    }
                 }
             }
         }
-        self.delete(branch).await?;
-        Ok(())
+        (self.delete(branch).await).map_err(|failed| {
+            failed.said(|why| format!("GitHub did not delete the branch {}: {why}", branch.place.branch))
+        })
     }
 
     /// A pull request into main read merged, at a head, whose merge is not found on main as the engine lands one: a
     /// person merged it with GitHub's own merge, and no request of the engine's, which each ask to land a commit the
-    /// check made, landed. Gives the commit it merged, once its branch is deleted, or why it is not the work's merge: it
-    /// merged another head than the work's head `head`, which the check judged.
-    async fn found_merged(
-        &self,
-        merged: &Pull,
-        branch: &Branch<'_>,
-        head: &str,
-        stop: &mut Stop,
-    ) -> Result<String, NotMerged> {
+    /// check made, landed. Gives the commit it merged, or why it is not the work's merge: it merged another head than
+    /// the work's head `head`, which the check judged.
+    fn found_merged(&self, merged: &Pull, head: &str, stop: &mut Stop) -> Result<String, NotMerged> {
         // Said before the head is judged, so that the requests are answered where the round refuses. A pull request
         // merges once, and this merge put on main no commit a request asked to land.
         stop.merges_not_landed(merged.number);
@@ -300,7 +292,6 @@ impl<A: Api> GitHub<A> {
                 merged.url
             )
         })?;
-        self.delete(branch).await?;
         Ok(commit)
     }
 }

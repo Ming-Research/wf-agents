@@ -713,10 +713,13 @@ async fn a_work_that_ended_without_merging_has_its_pull_request_closed_saying_so
     hub.green(&head);
     hub.verdict(&head).await.unwrap().unwrap();
     let place = hub.place();
-    hub.host.end(&branch(&place), false).await.expect("it closes");
+    hub.host.end(&branch(&place), Ended::Unmerged).await.expect("it closes");
     assert_eq!(hub.github().pull_requests()[0].state, State::Closed);
     // Given again, as after the engine started again, there is nothing open to close.
-    hub.host.end(&branch(&place), false).await.expect("nothing to close");
+    hub.host
+        .end(&branch(&place), Ended::Unmerged)
+        .await
+        .expect("nothing to close");
     let closed: Vec<Asked> = (hub.github().asked().into_iter())
         .filter(|a| matches!(a, Asked::Close { .. }))
         .collect();
@@ -769,7 +772,8 @@ async fn a_work_that_ended_has_the_branches_it_left_on_github_deleted_merged_or_
                 &["push", "-q", &bare, &format!("{head}:refs/heads/{name}")],
             );
         }
-        hub.host.end(&branch(&place), merged).await.expect("it ends");
+        let ended = if merged { Ended::Merged(None) } else { Ended::Unmerged };
+        hub.host.end(&branch(&place), ended).await.expect("it ends");
         let mut deleted = hub.deleted();
         deleted.sort();
         assert_eq!(deleted, [checking, left], "merged: {merged}");
@@ -791,7 +795,7 @@ async fn a_work_whose_left_branches_cannot_be_listed_has_its_pull_request_closed
     hub.config_mut().url = url;
     let why = hub
         .host
-        .end(&branch(&place), false)
+        .end(&branch(&place), Ended::Unmerged)
         .await
         .expect_err("the listing fails");
     assert!(why.contains("could not be listed on GitHub"), "{why}");
@@ -807,7 +811,7 @@ async fn a_reopened_work_has_the_pull_request_its_cancel_closed_opened_again_onc
     let place = hub.place();
     // Nothing was closed: nothing is opened.
     hub.host.reopen(&branch(&place)).await.expect("nothing to open");
-    hub.host.end(&branch(&place), false).await.expect("it closes");
+    hub.host.end(&branch(&place), Ended::Unmerged).await.expect("it closes");
     hub.host.reopen(&branch(&place)).await.expect("it opens again");
     assert_eq!(hub.github().pull_requests()[0].state, State::Open);
     // Asked again, as at a start given again, the open one is left as it is.
@@ -829,11 +833,37 @@ async fn only_the_works_pull_request_into_main_is_closed() {
     hub.github().set_base(1, "elsewhere");
     let place = hub.place();
     hub.host
-        .end(&branch(&place), false)
+        .end(&branch(&place), Ended::Unmerged)
         .await
         .expect("nothing of the work's to close");
     assert!(!hub.github().asked().iter().any(|a| matches!(a, Asked::Close { .. })));
     assert_eq!(hub.github().pull_requests()[0].state, State::Open, "{checked}");
+}
+
+// A work merged with no merge kept, as one merged by hand whose merge has another tree, where the project deletes the
+// branch of a merge: there is no commit to say on a pull request, so none is read as open or closed, and the branch is
+// deleted. Fails where the branch is left, or a pull request is closed.
+#[tokio::test]
+async fn a_merged_work_with_no_commit_kept_has_its_branch_deleted_and_no_pull_request_closed() {
+    let hub = Hub::new().with(|config| config.delete_branch = true);
+    hub.pushed_and_checked_after(hub.committed().await).await;
+    let place = hub.place();
+    hub.host
+        .end(&branch(&place), Ended::Merged(None))
+        .await
+        .expect("it lets go");
+    assert!(hub.deleted().contains(&place.branch), "{:?}", hub.deleted());
+    assert_eq!(hub.github().closed_with(), Vec::new());
+}
+
+// A work that ended with no pull request, as one that delivers or concludes, where the project deletes the branch of a
+// merge: GitHub is asked to delete no branch of it. Fails where it is let go as a merged pull request's work.
+#[tokio::test]
+async fn a_work_with_no_pull_request_has_no_branch_of_its_own_deleted() {
+    let hub = Hub::new().with(|config| config.delete_branch = true);
+    let place = hub.place();
+    hub.host.end(&branch(&place), Ended::NoPull).await.expect("it lets go");
+    assert_eq!(hub.deleted(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -841,10 +871,16 @@ async fn a_pull_request_merged_or_none_at_all_is_not_closed() {
     let hub = Hub::new();
     let place = hub.place();
     hub.committed().await;
-    hub.host.end(&branch(&place), false).await.expect("nothing to close");
+    hub.host
+        .end(&branch(&place), Ended::Unmerged)
+        .await
+        .expect("nothing to close");
     let checked = hub.pushed_and_checked().await;
     hub.github().merged_by_a_person(1, &checked);
-    hub.host.end(&branch(&place), false).await.expect("nothing to close");
+    hub.host
+        .end(&branch(&place), Ended::Unmerged)
+        .await
+        .expect("nothing to close");
     assert!(!hub.github().asked().iter().any(|a| matches!(a, Asked::Close { .. })));
     assert_eq!(hub.github().pull_requests()[0].state, State::Merged);
 }
@@ -906,7 +942,10 @@ async fn what_the_engine_writes_on_the_pull_request_is_the_words_of_its_file_and
     let head = hub.committed().await;
     hub.green(&head);
     hub.verdict(&head).await.unwrap().unwrap();
-    hub.host.end(&branch(&hub.place()), false).await.expect("it closes");
+    hub.host
+        .end(&branch(&hub.place()), Ended::Unmerged)
+        .await
+        .expect("it closes");
     let closed: Vec<Asked> = (hub.github().asked().into_iter())
         .filter(|a| matches!(a, Asked::Close { .. }))
         .collect();

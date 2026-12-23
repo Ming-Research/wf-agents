@@ -13,8 +13,8 @@ use store::Continues;
 use tokio::sync::Mutex;
 
 use super::{
-    Asking, Branch, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
-    commit_to_run, continuing, output,
+    Asking, Branch, Ended, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun,
+    Verdict, commit_to_run, continuing, output,
 };
 use crate::git;
 use crate::held::Stop;
@@ -409,7 +409,7 @@ impl Host for Local {
     }
 
     /// The local repository holds nothing for a work beside its branch and its worktrees, which the acts let go.
-    async fn end(&self, _: &Branch<'_>, _: bool) -> Result<(), String> {
+    async fn end(&self, _: &Branch<'_>, _: Ended) -> Result<(), String> {
         Ok(())
     }
 

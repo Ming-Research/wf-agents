@@ -96,6 +96,18 @@ fn a_work_whose_merge_landed_has_ended_as_merged_whatever_failed_after_it_and_ma
     assert_eq!(pending(&w.flow, &w.work), vec![MERGED]);
 }
 
+// The order of the records of works 807 and 1162: the request answered as landed, then the merge's round failed and
+// its run abandoned. The merge is kept all the same, with the commit the request asked to merge as the one that landed.
+// Fails where the merge is kept only by the round that made it.
+#[test]
+fn a_merge_that_landed_is_kept_though_its_round_failed_after_it() {
+    let (w, ..) = landed_and_failed();
+    let kept: Vec<(&str, &str)> = (w.work.merges.iter())
+        .map(|m| (m.checked.as_str(), m.commit.as_str()))
+        .collect();
+    assert_eq!(kept, [("c0ffee", "c0ffee")]);
+}
+
 // The same, with nobody to let the work on: the pause the failure gave stands, and what the work holds is let go all the
 // same, as a work that has ended has nothing to wait for. Fails where the pause is read as a failure to let go.
 #[test]

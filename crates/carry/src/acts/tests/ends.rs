@@ -9,8 +9,8 @@ use work::Time;
 
 use super::*;
 use crate::git::tests::{Repo, TAG, commit, run, write_ignored};
-use crate::host::Verdict;
 use crate::host::fake::{Asked, Fake, Told};
+use crate::host::{Ended, Verdict};
 
 const WORK: WorkNumber = WorkNumber(1);
 
@@ -73,6 +73,19 @@ fn acts_flow() -> Compiled {
     flow::compile(&source, &has).unwrap()
 }
 
+/// What a work that merged through its pull request releases: its records keep the pull request it was checked through.
+fn release_checked() -> Release {
+    let mut release = release(End::Merged);
+    let mut kept = Work::default();
+    kept.pulls.push(work::Pulled {
+        at: decide::Seq(1),
+        number: 7,
+        url: "https://github.example/pull/7".to_string(),
+    });
+    release.kept = Arc::new(kept);
+    release
+}
+
 /// Starts the work in the repository and commits on its branch.
 async fn started(repo: &Repo) {
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
@@ -105,7 +118,7 @@ async fn a_merged_work_has_its_worktrees_taken_away_its_branch_kept_and_the_host
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let head = run(&repo.project.repo, &["rev-parse", &place.reference()]);
     let acts = acts(&repo, Fake::new(&main));
-    acts.inner.release(&release(End::Merged)).await.expect("it lets go");
+    acts.inner.release(&release_checked()).await.expect("it lets go");
     assert!(!place.dir.exists(), "the worktree is taken away");
     let listed = run(&repo.project.repo, &["worktree", "list", "--porcelain"]);
     assert!(!listed.contains(&place.dir.display().to_string()), "{listed}");
@@ -116,11 +129,47 @@ async fn a_merged_work_has_its_worktrees_taken_away_its_branch_kept_and_the_host
     );
     assert_eq!(
         acts.inner.host.asked(),
-        [Asked::End(place.branch.clone(), true)],
-        "the host lets go knowing the work merged, and closes no pull request"
+        [Asked::End(place.branch.clone(), Ended::Merged(None))],
+        "the host lets go knowing the work merged"
     );
     // Given again, as after the engine started again, it finds it done.
+    acts.inner.release(&release_checked()).await.expect("it lets go");
+}
+
+// The host is told the commit the work's merge landed on main, which a pull request still open is closed saying. Fails
+// where the commit of the work's merge row is not passed on.
+#[tokio::test]
+async fn the_host_is_told_the_commit_a_merged_works_merge_landed() {
+    let repo = Repo::new("true");
+    started(&repo).await;
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
+    let mut merged = release_checked();
+    let mut kept = (*merged.kept).clone();
+    kept.merges.push(work::Merged {
+        at: decide::Seq(1),
+        checked: "c0ffee".to_string(),
+        commit: "beef".to_string(),
+    });
+    merged.kept = Arc::new(kept);
+    acts.inner.release(&merged).await.expect("it lets go");
+    let ended = Ended::Merged(Some("beef".to_string()));
+    assert_eq!(acts.inner.host.asked(), [Asked::End(repo.place(WORK).branch, ended)]);
+}
+
+// A work that ends as merged with no pull request, as one that delivers or concludes, has none to close and no branch
+// on the host to delete: the host is not told it merged one. Fails where such a work is let go as one that merged its
+// pull request.
+#[tokio::test]
+async fn a_work_that_ended_as_merged_with_no_pull_request_is_not_let_go_as_one_whose_pull_request_merged() {
+    let repo = Repo::new("true");
+    let main = run(&repo.project.repo, &["rev-parse", "main"]);
+    let acts = acts(&repo, Fake::new(&main));
     acts.inner.release(&release(End::Merged)).await.expect("it lets go");
+    assert_eq!(
+        acts.inner.host.asked(),
+        [Asked::End(repo.place(WORK).branch, Ended::NoPull)]
+    );
 }
 
 #[tokio::test]
@@ -132,7 +181,10 @@ async fn a_cancelled_work_has_what_the_host_holds_closed_and_its_worktree_taken_
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let acts = acts(&repo, Fake::new(&main));
     acts.inner.release(&release(End::Cancelled)).await.expect("it lets go");
-    assert_eq!(acts.inner.host.asked(), [Asked::End(place.branch.clone(), false)]);
+    assert_eq!(
+        acts.inner.host.asked(),
+        [Asked::End(place.branch.clone(), Ended::Unmerged)]
+    );
     assert!(!place.dir.exists());
     run(&repo.project.repo, &["rev-parse", "--verify", &place.reference()]);
 }
@@ -263,7 +315,10 @@ async fn a_work_whose_item_was_merged_outside_the_engine_has_what_the_host_holds
         .await
         .expect("it lets go");
     // Its own pull request, if it opened one, was not what merged: the host closes it, as for a cancel.
-    assert_eq!(acts.inner.host.asked(), [Asked::End(place.branch.clone(), false)]);
+    assert_eq!(
+        acts.inner.host.asked(),
+        [Asked::End(place.branch.clone(), Ended::Unmerged)]
+    );
     assert!(!place.dir.exists(), "the worktree is taken away");
 }
 
@@ -273,7 +328,10 @@ async fn a_work_that_never_started_has_nothing_to_take_away() {
     let main = run(&repo.project.repo, &["rev-parse", "main"]);
     let acts = acts(&repo, Fake::new(&main));
     acts.inner.release(&release(End::Cancelled)).await.expect("it lets go");
-    assert_eq!(acts.inner.host.asked(), [Asked::End(repo.place(WORK).branch, false)]);
+    assert_eq!(
+        acts.inner.host.asked(),
+        [Asked::End(repo.place(WORK).branch, Ended::Unmerged)]
+    );
 }
 
 #[tokio::test]

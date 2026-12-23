@@ -360,6 +360,41 @@ fn a_merge_the_engine_made_is_kept_once_for_each_pair_of_commits_and_starts_noth
     assert_eq!(w.work.records.started.len(), started, "no cell runs for it");
 }
 
+// The answer that a request landed keeps the merge with it, the commit asked for being the one that landed; the round
+// saying the same merge afterwards adds none. An answer of not landed, and an answer of no request, keep none. Fails
+// where the answer keeps no merge, keeps one for a request that did not land, or keeps it twice.
+#[test]
+fn a_request_answered_as_landed_keeps_its_merge_once_and_one_that_did_not_land_keeps_none() {
+    let (mut w, ..) = W::requested();
+    let sent = Event::MergeSent {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+    };
+    let settled = |landed: bool| Event::MergeSettled {
+        pull: 7,
+        checked: "c0ffee".to_string(),
+        landed,
+    };
+    w.on(settled(true));
+    w.on(sent.clone());
+    w.on(settled(false));
+    assert!(w.work.merges.is_empty(), "{:?}", w.work.merges);
+    w.on(sent);
+    w.on(settled(true));
+    let kept = |w: &W| -> Vec<(String, String)> {
+        (w.work.merges.iter())
+            .map(|m| (m.checked.clone(), m.commit.clone()))
+            .collect()
+    };
+    let once = [("c0ffee".to_string(), "c0ffee".to_string())];
+    assert_eq!(kept(&w), once, "kept with the answer");
+    w.on(Event::Merged {
+        checked: "c0ffee".to_string(),
+        commit: "c0ffee".to_string(),
+    });
+    assert_eq!(kept(&w), once, "said again, it is kept once");
+}
+
 // A merge request the engine is about to send is kept at a place and a moment of its own for each request, and runs no
 // cell; its answer is kept for the latest request of the pull request that has none and asked to merge the commit
 // named, and for none where there is no such request: said again, it is not kept twice.

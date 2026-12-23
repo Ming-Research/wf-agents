@@ -64,7 +64,7 @@ use crate::changed;
 use crate::file_changes;
 use crate::git::{self, Started};
 use crate::held::{Failing, Held, Stop};
-use crate::host::{Asking, Branch, Failed, Host, LotEntry, NotMerged, Readied, lot_verdict};
+use crate::host::{Asking, Branch, Ended, Failed, Host, LotEntry, NotMerged, Readied, lot_verdict};
 use crate::programs::Git;
 use crate::protected;
 use crate::reasons;
@@ -1049,7 +1049,13 @@ impl<H: Host> Inner<H> {
             git::configuration(&self.project, &place).await?;
             self.check_completion_release(release, &place).await?;
         }
-        self.host.end(&branch, release.end == End::Merged).await?;
+        let ended = match release.end {
+            // A work ends as merged too where it only delivers or concludes: it was checked through no pull request.
+            End::Merged if release.kept.pulls.is_empty() => Ended::NoPull,
+            End::Merged => Ended::Merged(release.kept.merges.last().map(|merged| merged.commit.clone())),
+            _ => Ended::Unmerged,
+        };
+        self.host.end(&branch, ended).await?;
         git::remove(&self.project, &place).await
     }
 }
@@ -3319,8 +3325,8 @@ pub(crate) mod tests {
             self.fake.run_tests(branch, named, asking, repository, stop).await
         }
 
-        async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
-            self.fake.end(branch, merged).await
+        async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {
+            self.fake.end(branch, ended).await
         }
 
         async fn reopen(&self, branch: &Branch<'_>) -> Result<(), String> {

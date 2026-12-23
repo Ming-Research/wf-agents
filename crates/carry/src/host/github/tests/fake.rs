@@ -880,6 +880,15 @@ impl Fake {
         self.kept().refuses_reads_after_close = Some(why.to_string());
     }
 
+    /// Refuses no close, deletion or read any more, as GitHub once it has mended.
+    pub(crate) fn mends(&self) {
+        let mut kept = self.kept();
+        kept.refuses_close = None;
+        kept.refuses_delete = None;
+        kept.refuses_reads_after_close = None;
+        kept.refuses_reads = None;
+    }
+
     /// Refuses every deletion of a branch, with these words.
     pub(crate) fn refuse_deletes(&self, why: &str) {
         self.kept().refuses_delete = Some(why.to_string());

@@ -93,7 +93,7 @@ pub use machines::Machines;
 pub use nightly::{Keeping, NIGHTLY_EVERY, Nightly, Starts};
 
 use super::{
-    Asking, Branch, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
+    Asking, Branch, Ended, Failed, Host, Landing, Named, NotMerged, Part, Pushed, Readied, Ready, ToRun, Verdict,
     commit_to_run, continuing,
 };
 use crate::git::{self, With};
@@ -1017,13 +1017,13 @@ impl<A: Api> Host for GitHub<A> {
 
     async fn settle(
         &self,
-        branch: &Branch<'_>,
+        _: &Branch<'_>,
         ready: &Ready,
         beneath: usize,
         pushed: &Pushed,
         stop: &mut Stop,
     ) -> Result<String, NotMerged> {
-        self.settle_pull(branch, ready, beneath, pushed, stop).await
+        self.settle_pull(ready, beneath, pushed, stop).await
     }
 
     fn kept_main(&self) -> String {
@@ -1054,11 +1054,12 @@ impl<A: Api> Host for GitHub<A> {
         (self.tests(branch, named, asking, stop).await).map_err(crate::acts::failing::told)
     }
 
-    async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
+    async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {
         // The pull request is closed first, and the branches the calls left are swept whether or not that went well: they are harmless leftovers, and what fails is said, not hidden by what comes before it.
-        let closed = match merged {
-            true => Ok(()),
-            false => self.close_pulls(branch).await,
+        let closed = match ended {
+            Ended::Merged(landed) => (self.tidied(branch, landed.as_deref()).await).map_err(|why| why.to_string()),
+            Ended::Unmerged => self.close_pulls(branch).await,
+            Ended::NoPull => Ok(()),
         };
         let swept = self.sweep_trials(branch).await;
         match (closed, swept) {

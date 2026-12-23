@@ -285,7 +285,8 @@ pub enum Event {
     /// address, opening it where the work had none: kept with the work where it is another than the latest kept.
     Pulled { number: u64, url: String },
     /// The engine merged the work's branch, landing `commit` on main, where the commit the check judged, `checked`, has
-    /// the same tree: kept with the work, once for each merge.
+    /// the same tree: kept with the work, once for each merge. A merge of a request is kept already with the request's
+    /// answer ([`Event::MergeSettled`]), and saying it here adds nothing.
     Merged { checked: String, commit: String },
     /// A round of the check took its share of a verdict on the lot the work was checked in, as `check` says it: kept
     /// with the work, once for each verdict of the run.
@@ -300,8 +301,9 @@ pub enum Event {
         state: work::WorkflowCancelState,
     },
     /// The engine learned for certain whether a merge request it sent for this pull request landed: the latest that has
-    /// no answer kept, and that asked to merge the commit `checked`. Kept with the work as that request's answer; said
-    /// where there is no such request, it is kept for none.
+    /// no answer kept, and that asked to merge the commit `checked`. Kept with the work as that request's answer, and
+    /// where it landed, with the merge of `checked`, which is the commit on main; said where there is no such request,
+    /// it is kept for none.
     MergeSettled { pull: u64, checked: String, landed: bool },
     /// The engine learned for certain that no merge request it sent for this pull request landed or can: every request
     /// for it that has no answer kept is answered as not landed, each in an entry of its own. Said where none waits, it
@@ -477,8 +479,9 @@ pub enum Effect {
     /// back from it is dropped.
     Stop { run: RunId },
     /// The work has ended so, and nothing of it is under way: what it holds outside the engine is let go (its
-    /// worktree, and its pull request where it did not merge; its branch stays). It is to be done until the work is
-    /// said to have released it.
+    /// worktree; its pull request where it did not merge, its branch then staying; of one that merged through its pull
+    /// request, a pull request still open and its branch on the host). It is to be done until the work is said to have
+    /// released it.
     Release { end: End },
     /// The session of this number of the line, which has no round under way, is sent a keep-warm ping, so that the
     /// prompt cache does not let it go. Whatever drives the engine gives it, not the work's loop: it is to be done

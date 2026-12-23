@@ -1836,16 +1836,20 @@ async fn a_merge_github_refuses_fails_the_round_in_githubs_words() {
 }
 
 #[tokio::test]
-async fn the_branch_is_deleted_after_its_merge_where_the_settings_say_so() {
+async fn the_branch_is_deleted_as_its_merged_work_lets_go_where_the_settings_say_so() {
     let hub = Hub::new().with(|config| config.delete_branch = true);
     hub.committed().await;
     let checked = hub.landing().await;
     hub.green(&checked);
     hub.verdict(&checked).await.unwrap().unwrap();
     hub.merge(&checked).await.unwrap();
-    // The check's own branch went once it had a verdict, and the work's after its merge.
-    let branch = hub.place().branch;
-    assert_eq!(hub.deleted(), [format!("wf-check/{branch}/run/1"), branch]);
+    // The check's own branch went once it had a verdict; the merge leaves the work's to the letting go.
+    let branch_name = hub.place().branch;
+    let check = format!("wf-check/{branch_name}/run/1");
+    assert_eq!(hub.deleted(), std::slice::from_ref(&check));
+    let ended = Ended::Merged(Some(checked));
+    hub.host.end(&branch(&hub.place()), ended).await.expect("it lets go");
+    assert_eq!(hub.deleted(), [check, branch_name]);
 }
 
 #[tokio::test]

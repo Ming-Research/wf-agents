@@ -266,6 +266,18 @@ pub enum Readied {
     Landed(String),
 }
 
+/// How a work that has ended came out, as [`Host::end`] lets go of what the host holds for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// Nothing of it merged through the host's pull request.
+    Unmerged,
+    /// It merged through the host's pull request: the commit its merge landed on main, where the work keeps one.
+    Merged(Option<String>),
+    /// It ended as merged and was never checked through a pull request, as a work that only delivers or concludes: the
+    /// host holds no pull request and no branch of it.
+    NoPull,
+}
+
 /// What a host found of a commit.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
@@ -674,13 +686,14 @@ pub trait Host: Send + Sync + 'static {
         Ok(None)
     }
 
-    /// Lets go of what the host holds for the work, which has ended with nothing of it under way: its pull request
-    /// where it did not merge, closed with a word that its work ended, as the words beside the flows say it
-    /// (`agents/pull_request.toml`), and, merged or not, the branches that calls of [`Host::run_tests`] and runs of the
-    /// check ([`Host::verdict`]) left (`wf-try/<the work's branch>/…`, `wf-check/<the work's branch>/…`), deleted after
-    /// the pull request is closed, whether or not that went well. What is gone, closed or merged already is left as it
-    /// is, and the work's own branch stays.
-    fn end(&self, branch: &Branch<'_>, merged: bool) -> impl Future<Output = Result<(), String>> + Send;
+    /// Lets go of what the host holds for the work, which has ended with nothing of it under way. Of a work that did
+    /// not merge, its pull request is closed with a word that its work ended, and its branch stays. Of a work that
+    /// merged, a pull request that still reads open is closed saying the commit that landed, and then the work's branch
+    /// is deleted where the project says so. The words are those beside the flows (`agents/pull_request.toml`). However
+    /// it ended, the branches that calls of [`Host::run_tests`] and runs of the check ([`Host::verdict`]) left
+    /// (`wf-try/<the work's branch>/…`, `wf-check/<the work's branch>/…`) are deleted after, whether or not the rest
+    /// went well. What is gone, closed or merged already is left as it is.
+    fn end(&self, branch: &Branch<'_>, ended: Ended) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Takes up again what the host held for a work that was cancelled and reopened, as the work makes its place
     /// again on the branch it kept: its pull request into main, which its cancel closed, is opened again, where it has
@@ -997,8 +1010,8 @@ impl<H: Host> Host for Arc<H> {
         (**self).refuse_tests(named)
     }
 
-    async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
-        (**self).end(branch, merged).await
+    async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {
+        (**self).end(branch, ended).await
     }
 
     async fn reopen(&self, branch: &Branch<'_>) -> Result<(), String> {

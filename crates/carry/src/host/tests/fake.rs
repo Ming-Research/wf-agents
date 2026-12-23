@@ -15,7 +15,8 @@ use store::Continues;
 use tokio::sync::Notify;
 
 use super::{
-    Asking, Branch, Failed, Host, Landing, LotEntry, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict,
+    Asking, Branch, Ended, Failed, Host, Landing, LotEntry, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready,
+    Verdict,
 };
 use crate::held::Stop;
 
@@ -124,7 +125,7 @@ pub(crate) enum Asked {
     /// To settle the merge in a lot of this commit, as the push answered.
     Settle(String, Pushed),
     /// To let go of what it holds for the branch, the work having merged or not.
-    End(String, bool),
+    End(String, Ended),
     /// To take up again what it held for the branch, the work having been reopened.
     Reopen(String),
     /// The head of what an item continues.
@@ -467,10 +468,10 @@ impl Host for Fake {
         said.map(Some).ok_or_else(|| Failed::from(NO_TOOLS))
     }
 
-    async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
+    async fn end(&self, branch: &Branch<'_>, ended: Ended) -> Result<(), String> {
         self.given(branch);
         let refused = lock(&self.ending).clone();
-        lock(&self.asked).push(Asked::End(branch.place.branch.clone(), merged));
+        lock(&self.asked).push(Asked::End(branch.place.branch.clone(), ended));
         refused.map_or(Ok(()), Err)
     }
 

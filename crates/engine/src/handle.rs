@@ -853,6 +853,15 @@ fn take(flow: &Compiled, work: &mut Work, now: Time, event: Event, effects: &mut
     Ok(())
 }
 
+/// Keeps the merge that landed `commit` on main, the check having judged `checked`: once, however often it is said.
+fn keep_merge(work: &mut Work, checked: String, commit: String) {
+    if work.merges.iter().any(|m| m.checked == checked && m.commit == commit) {
+        return;
+    }
+    let at = work.tick();
+    work.merges.push(Merged { at, checked, commit });
+}
+
 /// Keeps an item question asked by the architect, as the talk's next message. One that says nothing, or offers fewer
 /// than two options or recommends none of them, is refused. Whether a question of whether an item on hold is to start
 /// may be asked is the driver's to judge, as the hold is its item's.
@@ -1408,14 +1417,7 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             let at = work.tick();
             work.pulls.push(Pulled { at, number, url });
         }
-        Event::Merged { checked, commit } => {
-            // Said again where the merge is found made already, the same merge is kept once.
-            if work.merges.iter().any(|m| m.checked == checked && m.commit == commit) {
-                return Ok(());
-            }
-            let at = work.tick();
-            work.merges.push(Merged { at, checked, commit });
-        }
+        Event::Merged { checked, commit } => keep_merge(work, checked, commit),
         Event::LotChecked { check } => {
             // Said again by a round tried again on the same verdict, it is kept once.
             if work.lot_checks.iter().any(|kept| kept.check == check) {
@@ -1465,6 +1467,11 @@ fn take_kept(end: &dyn Fn(&Work) -> Option<End>, let_go: &str, work: &mut Work, 
             if let Some(sent) = unanswered {
                 let at = work.tick();
                 work.records.push_merge_settled(MergeSettled { at, sent, landed });
+                // A request lands the very commit it asked to merge, so the merge is kept with its answer: in one
+                // save, whatever then becomes of the merge's round.
+                if landed {
+                    keep_merge(work, checked.clone(), checked);
+                }
             }
         }
         Event::MergesNotLanded { pull } => {

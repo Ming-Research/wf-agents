@@ -275,7 +275,7 @@ async fn the_run_a_push_started_of_a_workflow_named_is_said_with_its_jobs_its_st
         branch: trial.clone()
     }));
     assert!(!hub.github().asked().contains(&Asked::Delete(trial.clone())));
-    hub.host.end(&branch(&hub.place()), true).await.unwrap();
+    hub.host.end(&branch(&hub.place()), Ended::Merged(None)).await.unwrap();
     assert!(!hub.trials().contains(&trial));
     assert!(hub.github().asked().contains(&Asked::Delete(trial)));
 }

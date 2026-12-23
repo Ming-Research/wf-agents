@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::held::Stop;
 use crate::host::{
-    Asking, Branch, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict,
+    Asking, Branch, Ended, Failed, Host, Landing, Manifest, Named, NotMerged, Part, Pushed, Readied, Ready, Verdict,
 };
 
 /// The host as the act of one round reaches it. The first of the act's requests that the host answers without an error
@@ -157,8 +157,8 @@ impl<H: Host> Host for Answering<H> {
         ran
     }
 
-    async fn end(&self, branch: &Branch<'_>, merged: bool) -> Result<(), String> {
-        let ended = self.host.end(branch, merged).await;
+    async fn end(&self, branch: &Branch<'_>, how: Ended) -> Result<(), String> {
+        let ended = self.host.end(branch, how).await;
         self.tell(ended.is_ok());
         ended
     }
