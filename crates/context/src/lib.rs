@@ -25,6 +25,7 @@ extern crate test_support;
 pub mod diff;
 pub mod manager;
 pub mod message;
+pub mod resend;
 pub mod sim;
 pub mod situations;
 pub mod text;
@@ -32,7 +33,8 @@ pub mod witness;
 
 pub use manager::{
     Added, Author, Carried, Changes, Entered, For, GivenResult, Needs, author, author_from, enter, given_result_calls,
-    given_results, given_version, latest_named_items, named_item_entries, named_items, needs, situation_of, with_items,
+    given_results, given_version, latest_named_items, named_item_entries, named_items, needs, situation_of, version_of,
+    with_items,
 };
 pub use message::{Defined, Form, Main, Sent, Situation, Stands, Values, defined, message};
 pub use text::Piece;

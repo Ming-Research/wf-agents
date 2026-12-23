@@ -72,3 +72,19 @@ pub(crate) fn file(db: &Connection, version: &str, path: &str) -> Result<Option<
         )
         .optional()?)
 }
+
+/// The file of the version that declares the block: `<block>.toml` under `blocks/`, at any depth, or in `../data/`.
+pub(crate) fn block(db: &Connection, version: &str, block: &str) -> Result<Option<String>, Fault> {
+    Ok(db
+        .query_row(
+            "SELECT flow_files.text FROM flows JOIN json_each(flows.files) AS file
+               JOIN flow_files ON flow_files.digest = file.value
+              WHERE flows.version = ?1
+                AND (file.key = '../data/' || ?2 || '.toml'
+                     OR (substr(file.key, 1, 7) = 'blocks/'
+                         AND substr(file.key, -length(?2) - 6) = '/' || ?2 || '.toml'))",
+            params![version, block],
+            |row| row.get(0),
+        )
+        .optional()?)
+}

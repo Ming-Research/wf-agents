@@ -8,6 +8,10 @@ An agent asks for a tool in its return; the engine runs it and gives the result 
 - rejected: an agent proposed calling tools during the round, through an engine channel that the agents' program reaches; the owner rejected it, because once the return is back the round has ended with the intent to call a tool, and the engine only runs it and resumes the session.
 - rejected: an agent proposed making the quick reads tools of the program, called during the round; the owner rejected it, because to the model both ways are one tool call, and of the costs claimed for a return only one barely held up.
 
+### decision a-fork-is-sent-a-rounds-message-by-the-engine
+`fork` can have the engine send a round's kept message, alone, to a fork begun at the last earlier round that reached its session, and gives the whole return; the asker is not given the message.
+- rejected: an agent proposed the engine giving the message as the question of a fork asked as before; the architect rejected it for the owner, because the words around it change what is tried, and a late starting round passes falsely.
+
 ### decision a-measurement-is-a-request-of-run-tests
 A request of `run_tests` may name measurements its project declares, with the inputs and resolutions it lets an agent set: the engine runs each in slices and gives each comparison's interval.
 - rejected: an agent proposed no new capability, with performance measured by the project's own tests, which `run_tests` runs once on main's commit and once on the work's; the owner rejected it, because before and after would be two separate runs, not compared fairly on one machine in one run.
@@ -181,6 +185,8 @@ A session is given the schema's opening and each table's and view's columns; a q
 Of a tool call an agent reads its tool, the earliest same request in its cell's row of calls or return, a query's failure and reads; request and result are hidden there, not in a datum of calls.
 - rejected: an agent proposed also opening the requests' text; the architect rejected it for the owner, because every project's agents would read that text, which cannot be taken back and may hold this machine's paths.
 - rejected: an agent proposed opening the requests and their results; the architect rejected it for the owner, because results often hold this machine's paths, as test output and the places of result files.
+- rejected: an agent proposed agents reading a round's told message in their project; the architect rejected it for the owner, because it holds calls' requests, results and machine paths.
+- rejected: an agent proposed agents reading that message with machine paths replaced; the architect rejected it for the owner, because it would not be the message, and rules the engine must keep would miss forms.
 
 ### decision a-tools-result-is-kept-whole-and-given-cut
 A result is kept whole only where its tool brings in what the store lacks; a round's results are given whole within a total from the latest, older ones as a sentence naming a file or to ask again.

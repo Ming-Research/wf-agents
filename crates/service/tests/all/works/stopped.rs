@@ -440,6 +440,10 @@ impl Storage for Failing {
         self.store.flow_file(version, path)
     }
 
+    fn flow_block(&self, version: &str, block: &str) -> Result<Option<String>, store::Fault> {
+        self.store.flow_block(version, block)
+    }
+
     fn keep_pull_closing(&mut self, closing: &store::PullClosing) -> Result<(), store::Fault> {
         self.store.keep_pull_closing(closing)
     }

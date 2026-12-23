@@ -914,6 +914,48 @@ async fn a_fork_asked_by_a_tool_is_cut_where_the_work_that_asked_is_cancelled() 
     assert_eq!(trial.work(first).forked[1].took, crate::works::what_a_cut_fork_took());
 }
 
+// Reads: a cell whose call asks for a round's message to be sent again is given the fork's whole return, a request for
+// tools among it: the loop reads the request, prepares the fork at the round before in the session and asks the carrier
+// to send the message. The carrier is scripted, so the return's form is not checked here. Fails where the request is
+// refused, where it is carried out as a question, whose block the return does not hold, or where another round is sent
+// or begun at.
+#[tokio::test(start_paused = true)]
+async fn a_cell_that_asks_for_a_message_to_be_sent_again_is_given_the_whole_return() {
+    let mut trial = Trial::asking_forks(r#"{"work": 3, "resend": {"run": 1, "round": 2}}"#);
+    let answer = r#"{"tools":{"query":[{"sql":"SELECT 1"}]}}"#;
+    let forked = Forked {
+        answer: Some(answer.to_string()),
+        ..answered(took())
+    };
+    // One work is enough: it asks for a message of a round of its own.
+    trial.will_answer(Ok(forked));
+    let (_, first) = trial.add("Greet the user", &[]);
+    assert_eq!(first, WorkNumber(3), "the request names the first work");
+    trial.let_on(first);
+    // The work goes no further than the call's result: what comes after it reads nothing of the fork.
+    let answered = |work: &Work| {
+        (work.halts.iter()).any(|(call, what)| {
+            matches!(what, Halt::Asked(Ask::Tool { name, .. }) if name == driver::timed::FORK)
+                && work.results.contains_key(call)
+        })
+    };
+    while !answered(&trial.work(first)) {
+        if trial.owners_call(first).is_some() {
+            trial.let_go_on(first);
+        }
+        trial.step().await.expect("the fork is answered");
+    }
+    let result = fork_call(&trial.work(first)).1.expect("the call has its result");
+    let asked = trial.forks.asked.lock().expect("the forks asked").clone();
+    assert!(result.starts_with(&format!("{answer}\n\nThe fork cost $")), "{result}");
+    let [fork] = asked.as_slice() else {
+        panic!("one fork is asked: {asked:?}");
+    };
+    assert_eq!((fork.work, fork.run.0, fork.round), (WorkNumber(3), 1, 1));
+    let resend = fork.resend.as_ref().expect("a message to send");
+    assert_eq!((resend.run.0, resend.round), (1, 2));
+}
+
 /// Runs the first work to its end, its own call asking a fork too, and then a second that asks the fork this trial's
 /// request names, the carrier answering each fork the second work asks as `answers` say; gives the result of the second
 /// work's call and what the carrier was asked of it.

@@ -90,12 +90,12 @@ pub use act_tool::{Acting, observation_number};
 pub use carriers::{
     Account, AccountProgram, Back, BranchesSaid, CallReply, Carriers, Changes, Diff, Diffstat, Doing, Doings,
     FileChanged, Fork, ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation,
-    ForkPreview, ForkProblem, ForkProgress, ForkRecovery, ForkResultFile, ForkTeller, ForkTreeTrial, Forked, Heard,
-    HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasurementStatus, MeasurementWatch, Network, OfWork,
-    OpenPull, Outside, Ping, PingReply, PreviewCache, Pricing, Pull, PullClosed, PullClosedSaid, PullMerged,
-    PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal, Release,
-    ReleaseReply, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token, Tokens, Told, ToolCall,
-    Tools, Try, Views, YEAR_MS,
+    ForkPreview, ForkProblem, ForkProgress, ForkRecovery, ForkResend, ForkResultFile, ForkTeller, ForkTreeTrial,
+    Forked, Heard, HostBranch, HostRead, Hosting, KeptTokens, LOOK, Login, Mark, MeasurementStatus, MeasurementWatch,
+    Network, OfWork, OpenPull, Outside, Ping, PingReply, PreviewCache, Pricing, Pull, PullClosed, PullClosedSaid,
+    PullMerged, PullMergedSaid, PullUnasked, PullsSaid, RecoveryCall, RecoveryRead, RecoveryReply, RehearsalRefusal,
+    Release, ReleaseReply, ResendProblem, Returned, Round, RoundReply, Rounds, Saying, Seen, Teller, Telling, Token,
+    Tokens, Told, ToolCall, Tools, Try, Views, YEAR_MS,
 };
 pub use clock::{Clock, RuntimeStopwatch, Stopwatch, SystemClock, TokioClock};
 pub use driver::record_fault_words;
@@ -3745,33 +3745,54 @@ impl Service {
         if let Some(error) = request.unknown() {
             return done(fork_tool::said(&words, "unreadable", &[("error", &error)]));
         }
-        if request.preview {
-            if request.read_tree {
+        let target = WorkNumber(request.work);
+        let asked = match request.asked() {
+            Ok(asked) => asked,
+            Err(error) => return done(fork_tool::said(&words, "unreadable", &[("error", &error)])),
+        };
+        match &asked {
+            fork_tool::Asked::Preview { read_tree: true, .. } => {
                 return done(fork_tool::said(&words, "preview_read_tree", &[]));
             }
-            self.ask_preview(work, call, &request, words);
-            return None;
+            &fork_tool::Asked::Preview { run, round, .. } => {
+                self.ask_preview(work, call, (target, RunId(run), round), words);
+                return None;
+            }
+            fork_tool::Asked::Question(question) if question.read_tree => {
+                self.ask_tree_trial(work, call, target, question.clone(), words);
+                return None;
+            }
+            fork_tool::Asked::Question(_) | fork_tool::Asked::Resend(_) => {}
         }
-        if request.read_tree {
-            self.ask_tree_trial(work, call, request, words);
-            return None;
-        }
-        let target = WorkNumber(request.work);
         let (cut_by, cut) = watch::channel(false);
         let cut_seen = cut.clone();
         let teller = ForkTeller::new(target, self.to.clone()).asked_by(work);
-        // default: a request that names no block or asks nothing is refused as the fork is prepared.
-        let into = request.into.unwrap_or_default();
-        // default: the same, for one that asks nothing.
-        let asked = (request.question.unwrap_or_default(), into.clone());
-        let fork = match fork_of(
-            &self.driver,
-            (target, RunId(request.run), request.round),
-            asked,
-            (teller, cut),
-        ) {
+        // The block the answer is read from; a resent message asks for none.
+        let (into, prepared) = match asked {
+            fork_tool::Asked::Question(question) => {
+                let into = question.into;
+                let asked = (question.question, into.clone());
+                let prepared = fork_of(
+                    &self.driver,
+                    (target, RunId(question.run), question.round),
+                    asked,
+                    (teller, cut),
+                );
+                (Some(into), prepared)
+            }
+            fork_tool::Asked::Resend(resend) => {
+                let prepared = prepare_resend(&self.driver, work, target, &resend, (teller, cut));
+                (None, prepared)
+            }
+            // default: a preview was answered above and asks no fork.
+            fork_tool::Asked::Preview { .. } => return None,
+        };
+        let fork = match prepared {
             None => return done(fork_tool::said(&words, "no_work", &[("work", &target.to_string())])),
-            Some(Err(failed)) => return done(fork_tool::failure(&words, &into, &failed)),
+            Some(Err(failed)) => {
+                // default: a resend names no block, and no refusal of one names it.
+                return done(fork_tool::failure(&words, into.as_deref().unwrap_or_default(), &failed));
+            }
             Some(Ok(fork)) => fork,
         };
         let key = (work, call);
@@ -3792,7 +3813,10 @@ impl Service {
             let asked = run_fork(agents, to, fork).await;
             let result = match *cut_seen.borrow() {
                 true => withdrawn,
-                false => fork_tool_result(&words, &into, &asked),
+                false => match &into {
+                    Some(into) => fork_tool_result(&words, into, &asked),
+                    None => fork_tool::resent(&words, &asked),
+                },
             };
             // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
             (forks.lock().unwrap_or_else(PoisonError::into_inner)).insert(key, Forking::Replied);
@@ -3803,7 +3827,13 @@ impl Service {
 
     /// Answers a call that asks what a fork of a round would find ([`Handle::fork_preview`]), in a task of its own, as
     /// a fork is answered: it starts no program and keeps nothing with the work forked.
-    fn ask_preview(&self, work: WorkNumber, call: HaltId, request: &fork_tool::Request, words: flow::agents::Tool) {
+    fn ask_preview(
+        &self,
+        work: WorkNumber,
+        call: HaltId,
+        (target, run, round): (WorkNumber, RunId, Option<usize>),
+        words: flow::agents::Tool,
+    ) {
         let key = (work, call);
         let (sender, cut) = watch::channel(false);
         // default: a poisoned lock is taken over, as each entry of the table is whole once it is inserted.
@@ -3814,8 +3844,6 @@ impl Service {
                 isolated: false,
             },
         );
-        let target = WorkNumber(request.work);
-        let (run, round) = (RunId(request.run), request.round);
         let handle = self.handle();
         let forks = self.forking.clone();
         let (reply, withdrawn) = (
@@ -3838,7 +3866,14 @@ impl Service {
         });
     }
 
-    fn ask_tree_trial(&self, work: WorkNumber, call: HaltId, request: fork_tool::Request, words: flow::agents::Tool) {
+    fn ask_tree_trial(
+        &self,
+        work: WorkNumber,
+        call: HaltId,
+        target: WorkNumber,
+        request: fork_tool::Question,
+        words: flow::agents::Tool,
+    ) {
         let key = (work, call);
         let (sender, cut) = watch::channel(false);
         {
@@ -3859,9 +3894,7 @@ impl Service {
         let agents = self.carriers.agents.clone();
         let withdrawn = self.carriers.halts.withdrawn.clone();
         tokio::spawn(async move {
-            let target = WorkNumber(request.work);
-            // default: a request that names no block or asks nothing is refused as the fork is prepared.
-            let into = request.into.clone().unwrap_or_default();
+            let into = request.into.clone();
             let began = ForkTeller::new(target, handle.to.clone()).asked_by(work);
             let cut_seen = cut.clone();
             let next = handle
@@ -3896,7 +3929,7 @@ impl Service {
                             || reading.run != RunId(request.run)
                             || reading.run != previous.run
                             || reading.round != previous.round
-                            || Some(&reading.into) != request.into.as_ref()
+                            || reading.into != request.into
                             || round.is_some_and(|asked| asked != reading.round)
                         {
                             return TrialNext::Refused(ForkFailed::before_start(
@@ -3938,10 +3971,10 @@ impl Service {
                     let prepared = prepare_fork_with_trial(
                         driver,
                         (target, RunId(request.run), round),
-                        // default: a request that names no block or asks nothing is refused as the fork is prepared.
-                        Some((request.question.unwrap_or_default(), request.into.unwrap_or_default())),
+                        Some((request.question, request.into)),
                         (began, cut),
                         Some((work, call)),
+                        None,
                     );
                     match prepared {
                         Some(Ok((mut fork, _))) => {
@@ -5042,7 +5075,7 @@ impl Handle {
         let teller = ForkTeller::new(work, self.to.clone());
         let asked = self
             .read(move |driver| {
-                let prepared = prepare_fork_with_trial(driver, (work, run, round), None, (teller, cut), None)?;
+                let prepared = prepare_fork_with_trial(driver, (work, run, round), None, (teller, cut), None, None)?;
                 Some(prepared.map(|(fork, _)| {
                     let program = fork.origin.as_ref().and_then(|origin| origin.last.as_ref());
                     let reports = program
@@ -5493,13 +5526,168 @@ pub fn fork_of(
         .map(|prepared| prepared.map(|(fork, _)| fork))
 }
 
+/// The words of the flow version the round began on that say how a version stands in a message; none where the store
+/// holds them not, or they lack what is needed, and the caller refuses the replacement; why not, where the store cannot
+/// be read, which is no sign that they were not kept.
+fn kept_words(
+    driver: &Driver,
+    work: WorkNumber,
+    run: RunId,
+    round: usize,
+) -> Result<Option<context::resend::Words>, store::Fault> {
+    let Some((given, results)) = driver.round_words(work, run, round)? else {
+        return Ok(None);
+    };
+    // default: words that lack what is needed are told as not kept.
+    Ok(context::resend::Words::read(&given, &results).ok())
+}
+
+/// The version of the block that a resent message is to show, by its number among the block's versions; why none can be
+/// given: the work has none of that number, or it cannot be read, which is no sign that there is none.
+fn resend_version(
+    flow: &Compiled,
+    work: &work::Work,
+    block: &decide::BlockId,
+    number: u64,
+) -> Result<context::message::Version, ResendProblem> {
+    let none = || ResendProblem::Version {
+        block: block.as_str().to_string(),
+        version: number,
+    };
+    let at = work.records.place(block, number).ok_or_else(none)?;
+    context::version_of(flow, work, block, at).map_err(|why| match work.content(block, at) {
+        Ok(None) => none(),
+        // default: whatever this second read gives, the first failed, and its own words are logged.
+        _ => {
+            engine_log::say!("a version to be resent cannot be read: {why}");
+            ResendProblem::VersionUnread {
+                block: block.as_str().to_string(),
+                version: number,
+            }
+        }
+    })
+}
+
+/// A fork that is sent the message of a round of `target` again, or why none can be: none where there is no such work.
+/// It begins at the end of the last earlier round that reached the session, and runs with the model and effort of the
+/// resent round.
+fn prepare_resend(
+    driver: &Driver,
+    caller: WorkNumber,
+    target: WorkNumber,
+    resend: &fork_tool::Resend,
+    start: (ForkTeller, watch::Receiver<bool>),
+) -> Option<Result<Fork, ForkFailed>> {
+    let refuse = |why: String, problem| Some(Err(ForkFailed::before_start(why, problem)));
+    let unsent = |why: &str, problem| refuse(why.to_string(), ForkPreparation::Resend(problem));
+    // The store's own words may hold a path of this machine: they go to the engine's log, not to the asker.
+    let unread_flow = |fault: store::Fault| {
+        engine_log::say!("the flow version of a round to be resent cannot be read: {fault}");
+        unsent(
+            "The words of the round's flow version cannot be read.",
+            ResendProblem::FlowUnread,
+        )
+    };
+    let kept = driver.work(target)?;
+    if trial_project(driver, caller, target).is_err() {
+        return unsent(
+            "The works must belong to the same recorded project.",
+            ResendProblem::Project,
+        );
+    }
+    let tally = driver.tally(target)?;
+    let (run, round) = (RunId(resend.run), resend.round);
+    let Some(last) = tally.last_try(kept.work, run, round) else {
+        return refuse(
+            format!("{target} has no round {round} of run {} that ran.", run.0),
+            ForkPreparation::RoundUnavailable,
+        );
+    };
+    if let Some(work::Back::Failed { failure, why, .. }) = kept.work.back.get(&(run, round)).map(|back| &**back)
+        && decide::run::refused_for_safety(*failure, why)
+    {
+        return unsent(
+            "The service's safety check flagged the round's message.",
+            ResendProblem::Flagged,
+        );
+    }
+    let Some((begin_run, begin_round)) = tally.round_before(kept.work, run, round) else {
+        return unsent(
+            "The round is the first its session held.",
+            ResendProblem::NoEarlierRound,
+        );
+    };
+    // Words of the flow are needed only to put another version in: a message that goes as it was kept needs none.
+    let words = match resend.replace.is_empty() {
+        true => None,
+        false => match kept_words(driver, target, run, round) {
+            Ok(Some(words)) => Some(words),
+            Ok(None) => {
+                return unsent(
+                    "The words of the round's flow version were not kept.",
+                    ResendProblem::WordsNotKept,
+                );
+            }
+            Err(fault) => return unread_flow(fault),
+        },
+    };
+    let mut replacements = Vec::new();
+    for (replace, words) in (resend.replace.iter()).filter_map(|replace| Some((replace, words.as_ref()?))) {
+        let block = decide::BlockId::from(replace.block.as_str());
+        let version = match resend_version(kept.flow, kept.work, &block, replace.with) {
+            Ok(version) => version,
+            Err(problem @ ResendProblem::VersionUnread { .. }) => {
+                return unsent("The version of the block cannot be read.", problem);
+            }
+            Err(problem) => return unsent("The block has no such version to give.", problem),
+        };
+        let declared = kept.flow.blocks.get(&block);
+        // No file by the block's name is a block the round's version declares for each cell or line, or does not hold.
+        let then = match driver.round_block(target, run, round, &replace.block) {
+            Ok(then) => then,
+            Err(fault) => return unread_flow(fault),
+        };
+        if !words.given_as_kept(declared, then.as_deref(), &version) {
+            return unsent(
+                "A message does not give the block as it is kept.",
+                ResendProblem::NotAsKept {
+                    block: replace.block.clone(),
+                },
+            );
+        }
+        let is_choice = context::resend::is_choice(declared, then.as_deref());
+        replacements.push(context::resend::Replacement {
+            block: replace.block.clone(),
+            shown: replace.version,
+            text: words.section(&replace.block, is_choice, &version),
+        });
+    }
+    let resent = carriers::ForkResend {
+        run,
+        round,
+        words,
+        replacements,
+        model: last.on.model.clone(),
+        effort: last.on.effort.clone(),
+    };
+    prepare_fork_with_trial(
+        driver,
+        (target, begin_run, Some(begin_round)),
+        None,
+        start,
+        None,
+        Some(resent),
+    )
+    .map(|prepared| prepared.map(|(fork, _)| fork))
+}
+
 fn prepare_fork(
     driver: &Driver,
     target: (WorkNumber, RunId, Option<usize>),
     asked: (String, String),
     start: (ForkTeller, watch::Receiver<bool>),
 ) -> Option<Result<(Fork, LaterRounds), ForkFailed>> {
-    prepare_fork_with_trial(driver, target, Some(asked), start, None)
+    prepare_fork_with_trial(driver, target, Some(asked), start, None, None)
 }
 
 fn prepare_fork_with_trial(
@@ -5508,9 +5696,10 @@ fn prepare_fork_with_trial(
     asked: Option<(String, String)>,
     (teller, cut): (ForkTeller, watch::Receiver<bool>),
     reading: Option<(WorkNumber, HaltId)>,
+    resend: Option<carriers::ForkResend>,
 ) -> Option<Result<(Fork, LaterRounds), ForkFailed>> {
     let refuse = |why, problem| Some(Err(ForkFailed::before_start(why, problem)));
-    // A preview asks nothing and writes nowhere.
+    // A preview and a resent message ask nothing and write nowhere.
     if let Some((question, into)) = &asked {
         if question.trim().is_empty() {
             return refuse("The question says nothing.".to_string(), ForkPreparation::EmptyQuestion);
@@ -5522,7 +5711,7 @@ fn prepare_fork_with_trial(
             );
         }
     }
-    // default: a preview asks nothing and writes nowhere.
+    // default: a preview and a resent message ask nothing and write nowhere.
     let (question, into) = asked.unwrap_or_default();
     let kept = driver.work(work)?;
     let authorized = match reading {
@@ -5663,12 +5852,18 @@ fn prepare_fork_with_trial(
         reads_only,
         item: kept.item.clone(),
         origin: Some(origin),
+        // The files the sent message names hold the results cut from it.
         results: if tree_trial.is_none() {
+            let (run, round) = resend
+                .as_ref()
+                // default: a fork asked a question is given the results of the round it begins at.
+                .map_or((run, round), |resend| (resend.run, resend.round));
             carriers::ForkResultFile::of_round(tally, kept.work, run, round)
         } else {
             Vec::new()
         },
         tree_trial,
+        resend,
         run,
         round,
         question,
@@ -5989,6 +6184,7 @@ mod tests {
             Some(("Read the tree".into(), "found".into())),
             (ForkTeller::to_none(number, Default::default()), cut),
             Some((number, HaltId(5))),
+            None,
         )
         .unwrap()
         .unwrap_err();
@@ -6143,14 +6339,27 @@ mod tests {
     }
 
     fn store_fork_history(stored: &Stored, later: Option<&flow::Outline>) -> (store::Store, WorkNumber) {
-        let mut store = store::Store::in_memory().expect("the store");
-        for (version, outline) in [("earlier", Some(&stored.outline)), ("later", later)] {
+        keep_fork_history(store::Store::in_memory().expect("the store"), stored, later)
+    }
+
+    fn keep_fork_history(
+        mut store: store::Store,
+        stored: &Stored,
+        later: Option<&flow::Outline>,
+    ) -> (store::Store, WorkNumber) {
+        for (version, outline) in [
+            ("earlier", Some(&stored.outline)),
+            ("later", later),
+            ("bare", later),
+            ("formed", later),
+            ("choice", later),
+        ] {
             if let Some(outline) = outline {
                 store
                     .keep_flow(&store::KeptFlow {
                         version: version.to_string(),
                         name: stored.head.flow.clone(),
-                        files: BTreeMap::new(),
+                        files: message_words(version),
                         outline: outline.to_json(),
                     })
                     .expect("the outline is kept");
@@ -6159,7 +6368,7 @@ mod tests {
         let first = First {
             title: stored.item.title.clone(),
             level: None,
-            project: None,
+            project: stored.item.project.clone(),
             depends_on: Vec::new(),
             tags: Vec::new(),
             continues: None,
@@ -6168,6 +6377,34 @@ mod tests {
             .add(&first, &stored.head.flow, Time(0), &stored.work, Default::default())
             .expect("the work is kept");
         (store, number)
+    }
+
+    /// The words of a message each flow version keeps: `earlier` heads a version given whole as an edition, `later`
+    /// keeps the repository's words, and `bare` keeps none.
+    fn message_words(version: &str) -> BTreeMap<String, (String, String)> {
+        let given = include_str!("../../../flow/agents/message/given.toml");
+        let results = include_str!("../../../flow/agents/message/results.toml");
+        let given = match version {
+            "earlier" | "formed" | "choice" => {
+                given.replace("## `{block}`, version {number}", "## `{block}`, edition {number}")
+            }
+            "later" => given.to_string(),
+            _ => return BTreeMap::new(),
+        };
+        // The flow installed here does not hold `plan_agent`, so the round's version alone says how it is given.
+        let declared = match version {
+            "formed" => "names_item = true\n",
+            "choice" => "values = [\"yes\", \"no\"]\n",
+            _ => "what = \"The plan.\"\n",
+        };
+        [
+            ("../agents/message/given.toml", given),
+            ("../agents/message/results.toml", results.to_string()),
+        ]
+        .into_iter()
+        .chain([("blocks/plan/plan_agent.toml", declared.to_string())])
+        .map(|(path, text)| (path.to_string(), (work::digest(&text), text)))
+        .collect()
     }
 
     fn open_fork_history(stored: Stored, later: Option<flow::Outline>) -> (Driver, WorkNumber) {
@@ -6378,6 +6615,368 @@ mod tests {
 
     fn fork_history(length: u64, another_session: bool, last_run_rounds: usize) -> (Driver, WorkNumber) {
         open_fork_history(fork_history_records(length, another_session, last_run_rounds), None)
+    }
+
+    /// What a message sent again is prepared as, of work of the project `p` whose two runs of one session each ran one
+    /// round, the second on another model and effort and given the result of another call, the work moved to the flow
+    /// version `later` since, and the first block `plan_agent` written once. It is asked by the work itself, or by
+    /// another work of the project named `asker`.
+    fn resent(
+        change: impl FnOnce(&mut Stored),
+        asker: Option<&str>,
+        round: (u64, usize),
+        with: u64,
+    ) -> Result<Fork, ForkPreparation> {
+        resent_of(2, change, asker, round, with)
+    }
+
+    /// [`resent`] of a work of this many runs.
+    fn resent_of(
+        runs: u64,
+        change: impl FnOnce(&mut Stored),
+        asker: Option<&str>,
+        round: (u64, usize),
+        with: u64,
+    ) -> Result<Fork, ForkPreparation> {
+        resent_on(None, runs, change, asker, round, with)
+    }
+
+    /// [`resent_of`], with the store in this file where one is given, whose kept flow files are taken from it once the
+    /// driver has opened, so that reading them fails.
+    fn resent_on(
+        file: Option<&Path>,
+        runs: u64,
+        change: impl FnOnce(&mut Stored),
+        asker: Option<&str>,
+        round: (u64, usize),
+        with: u64,
+    ) -> Result<Fork, ForkPreparation> {
+        let mut stored = fork_history_records(runs, false, 1);
+        stored.item.project = Some("p".to_string());
+        let on = &mut stored.work.ran[1].on;
+        (on.model, on.effort) = ("other".to_string(), Some("max".to_string()));
+        for (run, call, at) in [(1, HaltId(901), 32), (2, HaltId(902), 34)] {
+            stored.work.records.push_halted(decide::Halted {
+                halt: call,
+                run: RunId(run),
+                on: None,
+                at: Seq(at),
+            });
+            stored.work.records.push_done(decide::Done {
+                halt: call,
+                at: Seq(at + 1),
+            });
+            let asked = work::Halt::Asked(work::Ask::Tool {
+                name: "query".to_string(),
+                input: String::new(),
+            });
+            stored.work.halts.insert(call, asked);
+            stored.work.results.insert(call, format!("of run {run}").into());
+            // The round already has what it was given, which is kept once.
+            stored.work.given.remove(&(RunId(run), 1));
+            (stored.work.given).insert((RunId(run), 1), work::Given::Results(vec![call]));
+        }
+        stored.work.records.push_written(decide::Written {
+            at: Seq(30),
+            block: "plan_agent".into(),
+            by: decide::Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            exchange: None,
+        });
+        stored
+            .work
+            .contents
+            .insert(("plan_agent".into(), Seq(30)), "New.".into());
+        stored.work.flows.push(work::OnFlow {
+            at: Seq(31),
+            version: Some("later".to_string()),
+        });
+        change(&mut stored);
+        let later = stored.outline.clone();
+        let store = match file {
+            Some(file) => store::Store::open(file),
+            None => store::Store::in_memory(),
+        };
+        let (mut store, number) = keep_fork_history(store.expect("the store"), &stored, Some(&later));
+        let caller = match asker {
+            None => number,
+            Some(project) => {
+                let first = First {
+                    title: "Ask".to_string(),
+                    level: None,
+                    project: Some(project.to_string()),
+                    depends_on: Vec::new(),
+                    tags: Vec::new(),
+                    continues: None,
+                };
+                let mut work = Work::default();
+                work.added_on("earlier".to_string());
+                let added = store.add(&first, &stored.head.flow, Time(0), &work, Default::default());
+                added.expect("the asking work is kept").1
+            }
+        };
+        let (driver, _) = Driver::open(
+            Box::new(store),
+            vec![stored.installed],
+            BTreeMap::new(),
+            None,
+            Time(10),
+            Launch::new("test", &["claude"]),
+        )
+        .expect("the driver opens");
+        if let Some(file) = file {
+            let other = rusqlite::Connection::open(file).expect("the database opens");
+            other
+                .execute("ALTER TABLE flow_files RENAME TO lost", [])
+                .expect("the kept files are taken");
+        }
+        let asked = fork_tool::Resend {
+            run: round.0,
+            round: round.1,
+            replace: vec![fork_tool::Replace {
+                block: "plan_agent".to_string(),
+                version: 4,
+                with,
+                other: Default::default(),
+            }],
+            other: Default::default(),
+        };
+        let told = (ForkTeller::to_none(number, Default::default()), watch::channel(false).1);
+        prepare_resend(&driver, caller, number, &asked, told)
+            .expect("the work exists")
+            .map_err(|failed| match failed.diagnostic.attempt {
+                ForkAttempt::NotStarted(why) => why,
+                ForkAttempt::Started(_) => panic!("a program was started: {}", failed.why),
+            })
+    }
+
+    // A message sent again begins at the end of the round before it in its session, runs on the model and effort the
+    // resent round ran on, has the files of that round's cut results, and writes the version asked in the words of the
+    // flow version that round began on, not the one the work is on since. Fails where it begins at the resent round or
+    // the session's end, runs or restores results as the round before did, or writes in the later words.
+    #[test]
+    fn a_resend_begins_at_the_round_before_and_runs_as_the_resent_round_did() {
+        let fork = resent(|_| {}, Some("p"), (2, 1), 1).expect("prepared");
+        assert_eq!((fork.run, fork.round), (RunId(1), 1));
+        assert!(fork.question.is_empty() && fork.into.is_empty());
+        let results: Vec<&str> = fork.results.iter().map(|file| &*file.text).collect();
+        assert!(results.contains(&"of run 2"), "{results:?}");
+        let resend = fork.resend.expect("a message to send");
+        assert_eq!((resend.run, resend.round), (RunId(2), 1));
+        assert_eq!(
+            (resend.model.as_str(), resend.effort.as_deref()),
+            ("other", Some("max"))
+        );
+        let [replaced] = resend.replacements.as_slice() else {
+            panic!("one replacement: {:?}", resend.replacements);
+        };
+        assert_eq!((replaced.block.as_str(), replaced.shown), ("plan_agent", 4));
+        assert!(
+            replaced.text.starts_with("## `plan_agent`, edition 1"),
+            "{}",
+            replaced.text
+        );
+        assert!(replaced.text.contains("New."), "{}", replaced.text);
+    }
+
+    // A round that put nothing into its session left nothing to begin at, and its next round was told as if it had not
+    // run (`work::sessions::wrote_into`): the second of three runs is such a round. Fails where the fork is begun at it.
+    #[test]
+    fn a_resend_begins_at_the_last_round_that_reached_the_session() {
+        let unreached = |stored: &mut Stored| {
+            stored.work.spent.remove(&(RunId(2), 1));
+            assert!(!work::sessions::wrote_into(&stored.work, RunId(2), 1));
+        };
+        let fork = resent_of(3, unreached, None, (3, 1), 1).expect("prepared");
+        assert_eq!((fork.run, fork.round), (RunId(1), 1));
+    }
+
+    // The same where the session's only earlier round put nothing into it: the resent round began the session. Fails
+    // where a fork is prepared at a try that left nothing to begin at.
+    #[test]
+    fn a_resend_of_the_first_round_to_reach_its_session_is_refused_as_the_first() {
+        let unreached = |stored: &mut Stored| {
+            stored.work.spent.remove(&(RunId(1), 1));
+            assert!(!work::sessions::wrote_into(&stored.work, RunId(1), 1));
+        };
+        assert_eq!(
+            resent(unreached, None, (2, 1), 1).err(),
+            Some(ForkPreparation::Resend(ResendProblem::NoEarlierRound))
+        );
+    }
+
+    // The heading of a choice says its value, and whether the block is a choice is as the round's version declares it:
+    // the flow installed here holds no `plan_agent`. Fails where the value is left out of the heading.
+    #[test]
+    fn a_resend_writes_a_choice_with_its_value() {
+        let choice = |stored: &mut Stored| {
+            stored.work.flows[0].version = Some("choice".to_string());
+            stored.work.records.push_written(decide::Written {
+                at: Seq(36),
+                block: "plan_agent".into(),
+                by: decide::Outsider::Person,
+                matters: true,
+                value: Some("yes".to_string()),
+                empty: false,
+                said_to: None,
+                exchange: None,
+            });
+            (stored.work.contents).insert(("plan_agent".into(), Seq(36)), "Agreed.".into());
+        };
+        let fork = resent(choice, None, (2, 1), 2).expect("prepared");
+        let resend = fork.resend.expect("a message to send");
+        let text = &resend.replacements[0].text;
+        assert!(
+            text.starts_with("## `plan_agent`, edition 2, with the value `yes`"),
+            "{text}"
+        );
+    }
+
+    // A version whose content cannot be read is not told as a version there is none of. Fails where the failed read is
+    // refused as `no_version`.
+    #[test]
+    fn a_resend_of_a_version_that_cannot_be_read_says_so() {
+        struct Lost;
+        impl work::TextSource for Lost {
+            fn read(&self, _: &work::TextKey) -> Result<Arc<str>, String> {
+                Err("gone".to_string())
+            }
+        }
+        let mut stored = fork_history_records(1, false, 1);
+        stored.work.records.push_written(decide::Written {
+            at: Seq(30),
+            block: "plan_agent".into(),
+            by: decide::Outsider::Person,
+            matters: true,
+            value: None,
+            empty: false,
+            said_to: None,
+            exchange: None,
+        });
+        let block = decide::BlockId::from("plan_agent");
+        let key = work::TextKey::Version {
+            work: 1,
+            block: block.clone(),
+            at: Seq(30),
+        };
+        let lost = work::Text::stored(key, 4, Arc::new(Lost));
+        stored.work.contents.insert((block.clone(), Seq(30)), lost);
+        let refused = |number| resend_version(&stored.installed, &stored.work, &block, number).err();
+        assert_eq!(
+            refused(1),
+            Some(ResendProblem::VersionUnread {
+                block: "plan_agent".to_string(),
+                version: 1
+            })
+        );
+        assert_eq!(
+            refused(2),
+            Some(ResendProblem::Version {
+                block: "plan_agent".to_string(),
+                version: 2
+            })
+        );
+    }
+
+    // A store that cannot be read is not told as words that were not kept. Fails where the failed read of the round's
+    // flow version is refused as `words_not_kept`.
+    #[test]
+    fn a_resend_whose_flow_version_cannot_be_read_says_so() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("store.db");
+        let refused = resent_on(Some(&file), 2, |_| {}, None, (2, 1), 1).err();
+        assert_eq!(refused, Some(ForkPreparation::Resend(ResendProblem::FlowUnread)));
+    }
+
+    // What cannot be sent is refused before any program starts, saying which. Fails where a fork is prepared for the
+    // first round of a session, a work of another project than the asker's, a flagged message, words that were not
+    // kept or a version there is none of.
+    #[test]
+    fn a_resend_that_cannot_be_made_says_why() {
+        let why = |problem| Some(ForkPreparation::Resend(problem));
+        assert_eq!(
+            resent(|_| {}, None, (1, 1), 1).err(),
+            why(ResendProblem::NoEarlierRound)
+        );
+        assert_eq!(
+            resent(|_| {}, None, (9, 1), 1).err(),
+            Some(ForkPreparation::RoundUnavailable)
+        );
+        assert_eq!(
+            resent(|_| {}, None, (2, 1), 2).err(),
+            why(ResendProblem::Version {
+                block: "plan_agent".to_string(),
+                version: 2
+            })
+        );
+        // A version too long for a message to give whole would reach the fork whole, which the round was never given.
+        assert_eq!(
+            resent(
+                |stored| {
+                    let long = "x".repeat(64_001);
+                    (stored.work.contents).insert(("plan_agent".into(), Seq(30)), long.into());
+                },
+                None,
+                (2, 1),
+                1
+            )
+            .err(),
+            why(ResendProblem::NotAsKept {
+                block: "plan_agent".to_string()
+            })
+        );
+        // The round's version declared the block as one a message forms.
+        assert_eq!(
+            resent(
+                |stored| stored.work.flows[0].version = Some("formed".to_string()),
+                None,
+                (2, 1),
+                1
+            )
+            .err(),
+            why(ResendProblem::NotAsKept {
+                block: "plan_agent".to_string()
+            })
+        );
+        assert_eq!(
+            resent(|stored| stored.item.project = None, None, (2, 1), 1).err(),
+            why(ResendProblem::Project)
+        );
+        assert_eq!(resent(|_| {}, Some("q"), (2, 1), 1).err(), why(ResendProblem::Project));
+        assert_eq!(
+            resent(
+                |stored| {
+                    stored.work.back.insert(
+                        (RunId(2), 1),
+                        Arc::new(work::Back::Failed {
+                            why: "Flagged by the service's safety check.".to_string(),
+                            failure: decide::run::Failure::Flagged,
+                            resets: None,
+                            hindrance: None,
+                            outside: Vec::new(),
+                        }),
+                    );
+                },
+                None,
+                (2, 1),
+                1
+            )
+            .err(),
+            why(ResendProblem::Flagged)
+        );
+        assert_eq!(
+            resent(
+                |stored| stored.work.flows[0].version = Some("bare".to_string()),
+                None,
+                (2, 1),
+                1
+            )
+            .err(),
+            why(ResendProblem::WordsNotKept)
+        );
     }
 
     #[test]

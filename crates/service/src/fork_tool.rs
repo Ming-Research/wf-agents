@@ -12,43 +12,146 @@ use store::WorkNumber;
 
 use crate::{
     ForkAttempt, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkPreparation, ForkPreview, ForkProblem,
-    Forked, PreviewCache, RehearsalRefusal,
+    Forked, PreviewCache, RehearsalRefusal, ResendProblem,
 };
 use driver::history::LastRefusal;
 
-/// What a call of the tool asks: the work, the run and the round of it whose session is forked (the run's last that
-/// ended where no round is named), the block of the session's return the answer is written in, and the question.
+/// The fields a call of the tool holds. It asks a fork a question, asks what a fork would find, or has the engine send
+/// a round's message to a fork again ([`Request::asked`]).
 #[derive(Clone, Debug, Deserialize)]
 pub struct Request {
     pub work: u64,
-    pub run: u64,
     #[serde(default)]
-    pub round: Option<usize>,
-    /// The block of the answer, which a fork needs and a preview does not.
+    run: Option<u64>,
     #[serde(default)]
-    pub into: Option<String>,
+    round: Option<usize>,
+    /// The block of the answer, which a fork asked a question needs and no other request does.
     #[serde(default)]
-    pub question: Option<String>,
+    into: Option<String>,
     #[serde(default)]
-    pub read_tree: bool,
+    question: Option<String>,
+    #[serde(default)]
+    read_tree: Option<bool>,
     /// Asks what a fork of the round would find, without asking it.
     #[serde(default)]
-    pub preview: bool,
+    preview: bool,
+    #[serde(default)]
+    resend: Option<Resend>,
     /// The keys the request holds that the tool's shape has none of.
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
+}
+
+/// The round whose message is sent to a fork again, and the blocks of it that are given at another version.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Resend {
+    pub run: u64,
+    pub round: usize,
+    #[serde(default)]
+    pub replace: Vec<Replace>,
+    #[serde(flatten)]
+    pub(crate) other: BTreeMap<String, serde_json::Value>,
+}
+
+/// The section of `block` that its heading shows at `version`, given whole at version `with`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Replace {
+    pub block: String,
+    pub version: u64,
+    pub with: u64,
+    #[serde(flatten)]
+    pub(crate) other: BTreeMap<String, serde_json::Value>,
+}
+
+/// A question asked of a fork of a round's session.
+#[derive(Clone, Debug)]
+pub struct Question {
+    pub run: u64,
+    pub round: Option<usize>,
+    pub into: String,
+    pub question: String,
+    pub read_tree: bool,
+}
+
+/// What a request asks.
+#[derive(Clone, Debug)]
+pub enum Asked {
+    /// A fork of the session of the run's round is asked the question and writes its answer in `into`; the round is the
+    /// run's last that ended where none is named.
+    Question(Question),
+    /// What a fork of the run's round would find, which asks no fork.
+    Preview {
+        run: u64,
+        round: Option<usize>,
+        read_tree: bool,
+    },
+    Resend(Resend),
 }
 
 impl Request {
     /// What the request holds that the tool's shape does not allow, each key named, where it holds any: a misspelt key
     /// would otherwise be left out unseen, as `round` left out asks the run's last round.
     pub fn unknown(&self) -> Option<String> {
-        if self.other.is_empty() {
+        let resend = self.resend.iter();
+        let inside = resend
+            .clone()
+            .flat_map(|resend| resend.other.keys().map(|key| format!("resend.{key}")));
+        let replaced = resend
+            .flat_map(|resend| &resend.replace)
+            .flat_map(|replace| replace.other.keys().map(|key| format!("resend.replace.{key}")));
+        let names: Vec<String> = (self.other.keys().cloned())
+            .chain(inside)
+            .chain(replaced)
+            .map(|key| format!("`{key}`"))
+            .collect();
+        if names.is_empty() {
             return None;
         }
-        let names: Vec<String> = self.other.keys().map(|key| format!("`{key}`")).collect();
         let noun = if names.len() == 1 { "field" } else { "fields" };
         Some(format!("unknown {noun} {}", names.join(", ")))
+    }
+
+    /// Which of the three the request asks, or why it is none: `resend` stands with `work` alone, and the others name
+    /// their run. A question without its block or its words is refused as the fork is prepared.
+    pub fn asked(self) -> Result<Asked, String> {
+        if let Some(resend) = self.resend {
+            let beside = [
+                ("run", self.run.is_some()),
+                ("round", self.round.is_some()),
+                ("into", self.into.is_some()),
+                ("question", self.question.is_some()),
+                ("read_tree", self.read_tree.is_some()),
+                ("preview", self.preview),
+            ];
+            let beside: Vec<String> = beside
+                .iter()
+                .filter(|(_, held)| *held)
+                .map(|(name, _)| format!("`{name}`"))
+                .collect();
+            if !beside.is_empty() {
+                return Err(format!("`resend` takes `work` alone: leave out {}", beside.join(", ")));
+            }
+            return Ok(Asked::Resend(resend));
+        }
+        let run = self.run.ok_or_else(|| "missing field `run`".to_string())?;
+        // default: a request that does not ask to read the tree does not.
+        let read_tree = self.read_tree.unwrap_or(false);
+        if self.preview {
+            return Ok(Asked::Preview {
+                run,
+                round: self.round,
+                read_tree,
+            });
+        }
+        Ok(Asked::Question(Question {
+            run,
+            round: self.round,
+            // default: a request that names no block is refused as the fork is prepared.
+            into: self.into.unwrap_or_default(),
+            // default: the same, for one that asks nothing.
+            question: self.question.unwrap_or_default(),
+            read_tree,
+        }))
     }
 }
 
@@ -70,22 +173,7 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         // that the task failed and the cause is unknown; the engine's log holds the text.
         Err(_) => return said(tool, "task_failed", &[]),
     };
-    let more = if forked.took.unpriced {
-        said(tool, "unpriced", &[])
-    } else {
-        String::new()
-    };
-    let cost = format!("{:.4}{more}", forked.took.usd_micros as f64 / 1e6);
-    let (start, cache) = cache_words(
-        tool,
-        work::fork_tree::Cache {
-            read: forked.read,
-            first_context: forked.first_context,
-            compacted: forked.compacted_first,
-            held: forked.held,
-            expired: forked.expired,
-        },
-    );
+    let (cost, start, cache) = took_words(tool, forked);
     let result = match block(forked.answer.as_deref(), into) {
         Block::Text(text) => said(
             tool,
@@ -121,6 +209,33 @@ pub fn result(tool: &Tool, into: &str, asked: &Result<Result<Forked, ForkFailed>
         }
     };
     with_reading(tool, forked.diagnostic.reading.as_ref(), result)
+}
+
+/// The result of a call that had a round's message sent to a fork again: what the fork returned, whole, with no block of
+/// it looked for and none of the message sent, or why it gave nothing.
+pub fn resent(tool: &Tool, asked: &Result<Result<Forked, ForkFailed>, String>) -> String {
+    let forked = match asked {
+        Ok(Ok(forked)) => forked,
+        Ok(Err(failed)) => return failure(tool, "", failed),
+        // default: as in `result`, the task's error text is the engine's own.
+        Err(_) => return said(tool, "task_failed", &[]),
+    };
+    let (cost, start, cache) = took_words(tool, forked);
+    let (name, held) = match &forked.answer {
+        Some(answer) => ("resent", answer.clone()),
+        None => ("unanswered", describe(tool, "", &forked.diagnostic, None)),
+    };
+    said(
+        tool,
+        name,
+        &[
+            ("return", &held),
+            ("reason", &held),
+            ("cost", &cost),
+            ("start", &start),
+            ("cache", &cache),
+        ],
+    )
 }
 
 /// The result of a call that asked what a fork of a round would find.
@@ -161,6 +276,27 @@ pub fn previewed(tool: &Tool, preview: &ForkPreview) -> String {
             ("blocks", &blocks.join(", ")),
         ],
     )
+}
+
+/// What a fork that ran to its end cost, and what was measured of how it began, each in the tool's words.
+fn took_words(tool: &Tool, forked: &Forked) -> (String, String, String) {
+    let more = if forked.took.unpriced {
+        said(tool, "unpriced", &[])
+    } else {
+        String::new()
+    };
+    let cost = format!("{:.4}{more}", forked.took.usd_micros as f64 / 1e6);
+    let (start, cache) = cache_words(
+        tool,
+        work::fork_tree::Cache {
+            read: forked.read,
+            first_context: forked.first_context,
+            compacted: forked.compacted_first,
+            held: forked.held,
+            expired: forked.expired,
+        },
+    );
+    (cost, start, cache)
 }
 
 fn cache_words(tool: &Tool, facts: work::fork_tree::Cache) -> (String, String) {
@@ -444,6 +580,7 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
         ForkPreparation::TreeProjectMismatch => "tree_project_mismatch",
         ForkPreparation::TreeVersionUnavailable => "tree_version_unavailable",
         ForkPreparation::TreeReadUnavailable => "tree_read_unavailable",
+        ForkPreparation::Resend(problem) => return unsent(tool, problem),
         ForkPreparation::RehearsalRefused(refusal) => match refusal {
             RehearsalRefusal::Session => "rehearsal_session",
             RehearsalRefusal::Setup => "rehearsal_setup",
@@ -496,6 +633,25 @@ fn preparation(tool: &Tool, into: &str, problem: &ForkPreparation) -> String {
         _ => Default::default(),
     };
     said(tool, name, &[("into", into), ("file", &file), ("kind", &kind)])
+}
+
+/// Why a round's message could not be sent to a fork again, in the tool's words.
+fn unsent(tool: &Tool, problem: &ResendProblem) -> String {
+    let (name, block, shown) = match problem {
+        ResendProblem::VersionUnread { block, version } => ("version_unread", block.as_str(), *version),
+        ResendProblem::FlowUnread => ("flow_unread", "", 0),
+        ResendProblem::NoEarlierRound => ("no_earlier_round", "", 0),
+        ResendProblem::Project => ("resend_project", "", 0),
+        ResendProblem::Flagged => ("resend_flagged", "", 0),
+        ResendProblem::NoMessage => ("message_missing", "", 0),
+        ResendProblem::WordsNotKept => ("words_not_kept", "", 0),
+        ResendProblem::Version { block, version } => ("no_version", block.as_str(), *version),
+        ResendProblem::NotAsKept { block } => ("not_as_kept", block.as_str(), 0),
+        ResendProblem::SectionMissing { block, shown } => ("section_missing", block.as_str(), *shown),
+        ResendProblem::SectionSeveral { block, shown } => ("section_several", block.as_str(), *shown),
+        ResendProblem::SectionTwice { block, shown } => ("section_twice", block.as_str(), *shown),
+    };
+    said(tool, name, &[("block", block), ("version", &shown.to_string())])
 }
 
 /// The file of a fork the engine could not write or read, and the kind of failure the system gave, in the tool's words.
@@ -592,6 +748,65 @@ mod tests {
 
     const MIXED_RETURN: &str = r#"{"outcome":{"outputs":{"found":"Rejected text."}},"tools":{"query":[]}}"#;
 
+    // `resend` stands with `work` alone, and a question keeps its fields. Fails where a request that asks both is taken
+    // as one of them, or a question lacks a field and is asked all the same.
+    #[test]
+    fn a_request_is_a_question_or_a_resend_and_not_both() {
+        let asked = |request: &str| serde_json::from_str::<Request>(request).expect("read").asked();
+        let resend =
+            asked(r#"{"work":1,"resend":{"run":5,"round":1,"replace":[{"block":"plan","version":2,"with":1}]}}"#);
+        let Ok(Asked::Resend(resend)) = resend else {
+            panic!("a resend: {resend:?}");
+        };
+        assert_eq!((resend.run, resend.round, resend.replace.len()), (5, 1, 1));
+        let misspelt = serde_json::from_str::<Request>(
+            r#"{"work":1,"resend":{"run":5,"round":1,"replaces":[],"replace":[{"block":"plan","version":2,"with":1,"wth":3}]}}"#,
+        );
+        assert_eq!(
+            misspelt.expect("read").unknown().as_deref(),
+            Some("unknown fields `resend.replaces`, `resend.replace.wth`")
+        );
+        let both = asked(r#"{"work":1,"run":5,"into":"found","resend":{"run":5,"round":1}}"#);
+        assert_eq!(
+            both.err().as_deref(),
+            Some("`resend` takes `work` alone: leave out `run`, `into`")
+        );
+        let previewed = asked(r#"{"work":1,"resend":{"run":5,"round":1},"preview":true}"#);
+        assert_eq!(
+            previewed.err().as_deref(),
+            Some("`resend` takes `work` alone: leave out `preview`")
+        );
+        assert_eq!(
+            asked(r#"{"work":1,"into":"found"}"#).err().as_deref(),
+            Some("missing field `run`")
+        );
+        let preview = asked(r#"{"work":1,"run":5,"preview":true}"#);
+        assert!(
+            matches!(
+                preview,
+                Ok(Asked::Preview {
+                    run: 5,
+                    round: None,
+                    read_tree: false
+                })
+            ),
+            "{preview:?}"
+        );
+    }
+
+    // A resent message's return is given whole, a request for tools among it, with what the fork cost; no block is
+    // looked for. Fails where a return without an outcome is told as giving nothing.
+    #[test]
+    fn a_resent_message_gives_the_whole_return() {
+        let answer = r#"{"tools":{"query":[{"sql":"SELECT 1"}]}}"#;
+        let forked = Forked {
+            answer: Some(answer.to_string()),
+            ..text_without_return(ForkEnd::Returned, None, true)
+        };
+        let reply = resent(&tool(), &Ok(Ok(forked)));
+        assert!(reply.starts_with(&format!("{answer}\n\nThe fork cost $")), "{reply}");
+    }
+
     #[test]
     fn a_fork_refused_before_start_says_which_part_of_the_request_is_unavailable() {
         let tool = tool();
@@ -622,6 +837,72 @@ mod tests {
                 "The work's checkout is unavailable.",
             ),
             (ForkPreparation::Unknown, "The specific cause is unknown."),
+            (
+                ForkPreparation::Resend(ResendProblem::NoEarlierRound),
+                "The round is the first its session held, so no fork can begin before it.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::Project),
+                "A message is sent again only where both works belong to the same recorded project.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::Flagged),
+                "The service's safety check flagged the round's message.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::NoMessage),
+                "The round's message is missing or was not kept whole.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::WordsNotKept),
+                "The words of the round's flow version were not kept.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::Version {
+                    block: "plan".to_string(),
+                    version: 9,
+                }),
+                "`plan` has no version 9 to give.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::VersionUnread {
+                    block: "plan".to_string(),
+                    version: 3,
+                }),
+                "Version 3 of `plan` cannot be read, so nothing was sent.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::FlowUnread),
+                "The round's flow version cannot be read, so nothing was sent.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::NotAsKept {
+                    block: "plan".to_string(),
+                }),
+                "A message gives `plan` in a form made for the round or cut, so `replace` cannot give another version \
+                 of it.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::SectionMissing {
+                    block: "plan".to_string(),
+                    shown: 2,
+                }),
+                "No heading of the message shows `plan` at version 2.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::SectionSeveral {
+                    block: "plan".to_string(),
+                    shown: 2,
+                }),
+                "More than one heading of the message shows `plan` at version 2.",
+            ),
+            (
+                ForkPreparation::Resend(ResendProblem::SectionTwice {
+                    block: "plan".to_string(),
+                    shown: 2,
+                }),
+                "`replace` names `plan` at version 2 more than once.",
+            ),
             (ForkPreparation::EngineStopping, "The engine is stopping."),
             (ForkPreparation::EngineEnded, "The engine has ended."),
             (

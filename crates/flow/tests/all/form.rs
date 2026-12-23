@@ -49,13 +49,34 @@ fn in_order(form: &str, from: &str, object: &Value) -> Vec<String> {
         panic!("{object} is no object");
     };
     let start = form.find(from).expect("it is written");
+    let written = &form[start..];
     let mut names: Vec<&String> = members.keys().collect();
+    // A member of the object stands less deep than one of the same name in a schema nested in it.
     names.sort_by_key(|name| {
-        form[start..]
-            .find(&format!("\"{name}\":"))
-            .expect("the member is written")
+        let key = format!("\"{name}\":");
+        let (_, at) = (written.match_indices(&key))
+            .map(|(at, _)| (depth(&written[..at]), at))
+            .min()
+            .expect("the member is written");
+        at
     });
     names.into_iter().cloned().collect()
+}
+
+/// How many objects and arrays are open at the end of `json`, counted from its start, those in its texts left out.
+fn depth(json: &str) -> i64 {
+    let (mut depth, mut text, mut escaped) = (0, false, false);
+    for c in json.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if text => escaped = true,
+            '"' => text = !text,
+            '{' | '[' if !text => depth += 1,
+            '}' | ']' if !text => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
 }
 
 /// The blocks the form lists in `outputs`, in the order it writes them.

@@ -59,6 +59,10 @@ impl Storage for Unreadable {
         self.store.flow_file(version, path)
     }
 
+    fn flow_block(&self, version: &str, block: &str) -> Result<Option<String>, Fault> {
+        self.store.flow_block(version, block)
+    }
+
     fn change(
         &mut self,
         at: Time,

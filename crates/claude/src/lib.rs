@@ -119,16 +119,18 @@ impl program::Program for Claude {
         }
     }
 
-    fn fork(&self, round: &RoundStart, begins: Option<&str>, first: &str, question: &str) -> Start {
+    fn fork(&self, round: &RoundStart, begins: Option<&str>, first: Option<&str>, question: &str) -> Start {
         let resumed = RoundStart {
             begin: Begin::Resume,
             ..round.clone()
         };
         Start {
             args: start::forked(start::arguments(&resumed), begins),
-            stdin: start::fork_stdin(first, question),
+            // default: a fork with no first message is given the question alone.
+            stdin: first.map_or_else(|| start::stdin(question), |first| start::fork_stdin(first, question)),
             files: Vec::new(),
-            messages: self.fork_messages(),
+            // Its first message, where it has one, and its question, each a message of the stream it is given.
+            messages: if first.is_some() { 2 } else { 1 },
         }
     }
 

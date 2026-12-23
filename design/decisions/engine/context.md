@@ -25,6 +25,7 @@ The engine counts compactions, keeps the record of what reached the session and 
 ### decision a-held-version-is-told-where-to-be-found
 The system prompt says that an earlier version came in a message or in the session's return without a number, and that the tool `version` gives it again.
 - rejected: the owner proposed naming in the heading the cell and the round that handed a version in; the owner rejected it, because it names another cell against principle an-agent-knows-only-its-task, and an agent counts rounds unreliably.
+- rejected: an agent proposed giving a held version's text again; the owner rejected it, because keeping the pointer costs nothing and changes no design, while giving it again sends it twice and changes a decision (data: `research/held-version-pointer-trial.md`).
 
 ### decision the-entries-a-block-names-are-given-whole
 A block marked `names_tree_entries` is given as each entry it names, whole within the bound, from the tree's latest version on the branch, by the tree's format; a line naming none is sent back.

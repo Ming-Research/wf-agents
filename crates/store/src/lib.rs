@@ -768,6 +768,10 @@ pub trait Storage {
     /// One file of a kept flow version, if both the version and the path were recorded.
     fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, Fault>;
 
+    /// The file of a kept flow version that declares the block: the one by its name among the flow's blocks or the
+    /// data beside the flows.
+    fn flow_block(&self, version: &str, block: &str) -> Result<Option<String>, Fault>;
+
     /// Keeps changes of items made together, at one time and for one reason, each after its item's earlier changes and
     /// in the order given, with what each of these works has that the store does not hold yet, in one transaction: all
     /// of it or none, with the main dependencies as they leave them ([`Storage::mains`]), each main one chosen among
@@ -1631,6 +1635,10 @@ impl Storage for Store {
 
     fn flow_file(&self, version: &str, path: &str) -> Result<Option<String>, Fault> {
         flows::file(&self.db, version, path)
+    }
+
+    fn flow_block(&self, version: &str, block: &str) -> Result<Option<String>, Fault> {
+        flows::block(&self.db, version, block)
     }
 
     fn change(

@@ -127,8 +127,8 @@ use flow::agents::Declaration;
 use serde::{Deserialize, Serialize};
 use service::{
     Clock, Doings, Fork, ForkDiagnostic, ForkEnd, ForkFailed, ForkFile, ForkIo, ForkLeft, ForkPreparation, ForkPreview,
-    ForkProblem, ForkProgress, Forked, Mark, Ping, PingReply, PreviewCache, Round, RoundReply, Rounds, SystemClock,
-    Teller, Telling, Tokens, Told,
+    ForkProblem, ForkProgress, Forked, Mark, Ping, PingReply, PreviewCache, ResendProblem, Round, RoundReply, Rounds,
+    SystemClock, Teller, Telling, Tokens, Told,
 };
 use store::WorkNumber;
 use tokio::process::Command;
@@ -3015,7 +3015,7 @@ impl Inner {
         // default: an ordinary fork keeps the session's recorded last attempt.
         let last = trial.as_ref().map_or(last, |trial| &trial.ran);
         let Ready {
-            made,
+            mut made,
             using,
             now,
             mut account,
@@ -3029,7 +3029,8 @@ impl Inner {
                 &of,
                 (origin, last),
                 trial.as_ref().map(|trial| trial.message.as_str()),
-                Some(&fork.into),
+                // A resent message's fork writes no answer into a block.
+                fork.resend.is_none().then_some(fork.into.as_str()),
             )
             .await?;
         // The round's message named the files that hold its results whole. Restore the cut results the work held
@@ -3038,6 +3039,15 @@ impl Inner {
             let files = tools::files_dir(&self.temp, &git::tag(&self.installation), fork.work);
             tools::keep_fork_results(&fork.results, &of.beside.tools, &files).await?;
         }
+        // A resent message is read here, before anything is spent on it.
+        let sent = match &fork.resend {
+            Some(resend) => {
+                made.on.model = resend.model.clone();
+                made.on.effort = resend.effort.clone();
+                Some(self.resent_message(fork.work, resend).await?)
+            }
+            None => None,
+        };
         let no_account = &of.beside.cost.check.no_account;
         let credential = account::credential_of(&self.tokens, account, no_account)
             .await
@@ -3110,7 +3120,7 @@ impl Inner {
             .forked(
                 fork,
                 &made,
-                begins.as_deref(),
+                (begins.as_deref(), sent.as_deref()),
                 (&place.dir, &credential, account::named(account)),
                 trial.as_ref(),
                 &mut prices,
@@ -3134,7 +3144,7 @@ impl Inner {
                     self.forked(
                         fork,
                         &made,
-                        begins.as_deref(),
+                        (begins.as_deref(), sent.as_deref()),
                         (&place.dir, &credential, account::named(account)),
                         trial.as_ref(),
                         &mut prices,
@@ -3182,6 +3192,49 @@ impl Inner {
         })
     }
 
+    /// The message the last try of the round to be resent was told, as it was kept, with its named sections replaced.
+    async fn resent_message(&self, work: WorkNumber, resend: &service::ForkResend) -> Result<String, ForkFailed> {
+        let refused = |why: String, problem| ForkFailed::before_start(why, ForkPreparation::Resend(problem));
+        let missing = |why: String| refused(why, ResendProblem::NoMessage);
+        let (run, round) = (resend.run.0, resend.round);
+        let base = kept::base(&self.data, work, resend.run, round);
+        let (next, ..) = attempt(&base).await.map_err(missing)?;
+        if next == 1 {
+            return Err(missing(format!("No message of round {round} of run {run} was kept.")));
+        }
+        let at = kept::at(&base, next - 1).0;
+        let size = tokio::fs::metadata(&at)
+            .await
+            .map_err(|e| {
+                missing(format!(
+                    "The message of round {round} of run {run} cannot be read: {e}."
+                ))
+            })?
+            .len();
+        if size > kept::BOUNDS.message {
+            return Err(missing(format!(
+                "The message of round {round} of run {run} is longer than is read whole."
+            )));
+        }
+        let message = tokio::fs::read_to_string(&at).await.map_err(|e| {
+            missing(format!(
+                "The message of round {round} of run {run} cannot be read: {e}."
+            ))
+        })?;
+        let Some(words) = &resend.words else {
+            return Ok(message);
+        };
+        context::resend::replace(&message, words, &resend.replacements).map_err(|no| {
+            let why = no.to_string();
+            let problem = match no {
+                context::resend::Unreplaced::Missing { block, shown } => ResendProblem::SectionMissing { block, shown },
+                context::resend::Unreplaced::Several { block, shown } => ResendProblem::SectionSeveral { block, shown },
+                context::resend::Unreplaced::Twice { block, shown } => ResendProblem::SectionTwice { block, shown },
+            };
+            refused(why, problem)
+        })
+    }
+
     /// Runs the fork's program in this directory on the session's command line, forked, begun at the message `begins`
     /// names where it names one, given the credential of the account it runs under, which it names, keeping what it was
     /// told, its stream and its answer beside the round's; asks the loop to read the account's usage as each call is made
@@ -3192,7 +3245,7 @@ impl Inner {
         &self,
         fork: &Fork,
         made: &SessionLine,
-        begins: Option<&str>,
+        (begins, sent): (Option<&str>, Option<&str>),
         (dir, credential, under): (&Path, &Credential, Option<&str>),
         trial: Option<&tree_trial::Source>,
         prices: &mut Option<driver::prices::ForkPrices>,
@@ -3231,12 +3284,19 @@ impl Inner {
         };
         let calls_at = at("calls");
         let of = self.of(&fork.item)?;
-        // The question, and after it where the answer is written.
-        let question = format!(
-            "{}\n\n{}",
-            fork.question,
-            flow::agents::fill(&of.beside.cost.fork.into, &[("block", fork.into.as_str())])
-        );
+        // A resent message is sent alone, as it was. A question is sent after the fork's first message, and with where
+        // the answer is written after it.
+        let (first, question) = match sent {
+            Some(sent) => (None, sent.to_string()),
+            None => (
+                Some(of.beside.cost.fork.first.as_str()),
+                format!(
+                    "{}\n\n{}",
+                    fork.question,
+                    flow::agents::fill(&of.beside.cost.fork.into, &[("block", fork.into.as_str())])
+                ),
+            ),
+        };
         write_kept(&at("message.md"), question.as_bytes())
             .await
             .map_err(KeptFailed::before_start(ForkFile::Question))?;
@@ -3259,9 +3319,7 @@ impl Inner {
             begin: Begin::Resume,
             message: "",
         };
-        let start = using
-            .program
-            .fork(&round, begins, &of.beside.cost.fork.first, &question);
+        let start = using.program.fork(&round, begins, first, &question);
         write_files_kept(&start.files)
             .await
             .map_err(KeptFailed::before_start(ForkFile::StartFiles))?;
@@ -6308,6 +6366,7 @@ mod tests {
             item: store::Item::new(store::ItemNumber(1), work::Time(0), first, Vec::new()),
             origin: None,
             results: Vec::new(),
+            resend: None,
             tree_trial: None,
             run: RunId(7),
             round: 1,
@@ -7729,6 +7788,221 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
         );
     }
 
+    // Fails where a version a message would give in another form than the records keep, or cut, is taken for one it
+    // gives as kept, as the design tree's entries given for their names.
+    #[test]
+    fn a_block_a_message_forms_for_the_round_is_not_given_as_kept() {
+        let (flow, _) = engineer();
+        let words = context::resend::Words::read(
+            include_str!("../../../flow/agents/message/given.toml"),
+            include_str!("../../../flow/agents/message/results.toml"),
+        )
+        .expect("the flow's words read");
+        let as_kept = |block: &str, content: String| {
+            let declared = flow.blocks.get(&BlockId::from(block));
+            assert!(declared.is_some(), "{block}");
+            let version = context::message::Version {
+                content,
+                ..Default::default()
+            };
+            words.given_as_kept(declared, None, &version)
+        };
+        // Whether a block is a choice is as the round's version declares it, and else as the flow does now.
+        let choice = flow.blocks.get(&BlockId::from("work_result"));
+        assert!(context::resend::is_choice(choice, None));
+        assert!(!context::resend::is_choice(choice, Some("what = \"Text.\"")));
+        assert!(context::resend::is_choice(None, Some("values = [\"yes\", \"no\"]")));
+        // A block's own bound on what a message gives of a version, as `fork_runs` has, cuts below the message's: as
+        // the flow declares it now, or as the round's version did.
+        assert!(!as_kept("fork_runs", "x".repeat(12_001)));
+        let bounded = context::message::Version {
+            content: "123456".to_string(),
+            ..Default::default()
+        };
+        assert!(!words.given_as_kept(None, Some("given_bytes = 5\n"), &bounded));
+        assert!(words.given_as_kept(None, Some("given_bytes = 6\n"), &bounded));
+        // A block that nothing declares may be given in any form.
+        assert!(!words.given_as_kept(None, None, &context::message::Version::default()));
+        for block in ["tree_entries", "check", "tree", "head"] {
+            assert!(!as_kept(block, "x".to_string()), "{block}");
+        }
+        assert!(as_kept("plan_agent", "x".to_string()));
+        assert!(!as_kept("plan_agent", "x".repeat(64_001)));
+    }
+
+    /// The message round 2 of run 7 was told: its section of `plan_agent` at version 1.
+    const TOLD: &str = "# Why you are run\n\n## `plan_agent`, version 1, new, written by line\n\n```\nOld.\n```\n";
+
+    /// The fork of [`forking`] asked to be sent the message of round 2 of run 7 again: that round follows round 1 in its
+    /// session, ran on another effort, and was told [`TOLD`]; round 1's stream names the message `old-message`.
+    fn resending(data: &Path, replacements: Vec<context::resend::Replacement>) -> (Agents, git::tests::Repo, Fork) {
+        let (agents, repo, fork) = forking(data);
+        let mut work = fork_records();
+        work.records.push_rounds(Began {
+            run: RunId(7),
+            at: Seq(6),
+        });
+        work.records.push_returned(Returned {
+            run: RunId(7),
+            at: Seq(8),
+            ended: decide::Ending::CameBack,
+            calls_line: None,
+            failed: None,
+        });
+        let mut later = work.ran[0].clone();
+        later.at = Seq(7);
+        later.round = 2;
+        work.ran.push(later);
+        let first = kept::base(data, fork.work, fork.run, 1);
+        std::fs::create_dir_all(first.parent().expect("a directory")).expect("made");
+        std::fs::write(kept::at(&first, 1).0, "# Round 1\n").expect("kept");
+        std::fs::write(
+            kept::stream_at(&first, 1),
+            r#"{"type":"assistant","uuid":"old-message"}"#,
+        )
+        .expect("kept");
+        let told = kept::at(&kept::base(data, fork.work, fork.run, 2), 1).0;
+        std::fs::write(told, TOLD).expect("kept");
+        let words = context::resend::Words::read(
+            include_str!("../../../flow/agents/message/given.toml"),
+            include_str!("../../../flow/agents/message/results.toml"),
+        )
+        .expect("the flow's words read");
+        let resend = service::ForkResend {
+            run: RunId(7),
+            round: 2,
+            words: Some(words),
+            replacements,
+            model: "claude-opus-5-5".to_string(),
+            effort: Some("xhigh".to_string()),
+        };
+        let fork = Fork {
+            resend: Some(resend),
+            question: String::new(),
+            into: String::new(),
+            ..fork_with_records(&agents, &fork, &work)
+        };
+        (agents, repo, fork)
+    }
+
+    /// The texts of the user messages the stand-in was sent.
+    fn sent(data: &Path) -> Vec<String> {
+        let input = std::fs::read_to_string(data.join("input")).expect("what it was sent");
+        (input.lines())
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("a message"))
+            .map(|line| {
+                line["message"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    // A resent message goes alone, as it was kept, to a fork begun at the end of the round before it, on the resent
+    // round's effort. Fails where the fork's first message or where to answer goes with it, the fork begins at the
+    // session's end or runs as the round before did, or the round's own files change.
+    #[tokio::test]
+    async fn a_resent_message_is_sent_alone_to_a_fork_begun_at_the_round_before() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = resending(&data, Vec::new());
+        // Every file of the two rounds that stood before the fork.
+        let kept_files = || -> BTreeMap<PathBuf, Vec<u8>> {
+            (1..=2)
+                .flat_map(|round| {
+                    let base = kept::base(&data, fork.work, fork.run, round);
+                    [kept::at(&base, 1).0, kept::stream_at(&base, 1)]
+                })
+                .filter_map(|at| std::fs::read(&at).ok().map(|bytes| (at, bytes)))
+                .collect()
+        };
+        let before = kept_files();
+        assert_eq!(before.len(), 3, "{before:?}");
+        let forked = agents.inner.fork(&fork).await.expect("the fork is asked");
+        assert_eq!(sent(&data), [TOLD]);
+        assert!(forked.answer.expect("a return").contains("observations"));
+        let args = std::fs::read_to_string(data.join("args")).expect("its arguments");
+        let args: Vec<&str> = args.lines().collect();
+        let after = |flag: &str| args.iter().position(|a| *a == flag).map(|i| args[i + 1]);
+        assert_eq!(after("--resume-session-at"), Some("old-message"));
+        assert_eq!(after("--effort"), Some("xhigh"));
+        assert_eq!(after("--model"), Some("claude-opus-5-5"));
+        assert_eq!(kept_files(), before);
+    }
+
+    // A replaced section reaches the program and nothing else differs; a section the message does not hold starts no
+    // program. Fails where the message goes unchanged, or a fork is started for a section there is none of.
+    #[tokio::test]
+    async fn a_resent_message_has_its_replaced_section_or_starts_no_program() {
+        let replaced = |shown| context::resend::Replacement {
+            block: "plan_agent".to_string(),
+            shown,
+            text: "## `plan_agent`, version 2\n\n```\nNew.\n```".to_string(),
+        };
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = resending(&data, vec![replaced(1)]);
+        agents.inner.fork(&fork).await.expect("the fork is asked");
+        assert_eq!(
+            sent(&data),
+            ["# Why you are run\n\n## `plan_agent`, version 2\n\n```\nNew.\n```\n"]
+        );
+
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = resending(&data, vec![replaced(3)]);
+        let refused = agents.inner.fork(&fork).await.expect_err("no such section");
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::Resend(service::ResendProblem::SectionMissing {
+                block: "plan_agent".to_string(),
+                shown: 3
+            }))
+        );
+        assert!(!data.join("input").exists(), "no program was started");
+    }
+
+    // A message that was not kept starts no program, and a return that asks for tools is given whole. Fails where a fork
+    // is paid for with nothing to send, or a return without an outcome is told as none.
+    #[tokio::test]
+    async fn a_resend_needs_the_kept_message_and_gives_a_return_that_asks_for_tools() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let data = std::path::absolute(dir.path()).expect("absolute");
+        let (agents, _repo, fork) = resending(&data, Vec::new());
+        let told = kept::at(&kept::base(&data, fork.work, fork.run, 2), 1).0;
+        std::fs::remove_file(&told).expect("removed");
+        let refused = agents.inner.fork(&fork).await.expect_err("nothing to send");
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::Resend(service::ResendProblem::NoMessage))
+        );
+        assert!(!data.join("input").exists(), "no program was started");
+
+        // A message longer than is kept whole is not sent in part.
+        std::fs::write(
+            &told,
+            "x".repeat(usize::try_from(kept::BOUNDS.message).expect("fits") + 1),
+        )
+        .expect("kept");
+        let refused = agents.inner.fork(&fork).await.expect_err("not whole");
+        assert_eq!(
+            refused.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::Resend(service::ResendProblem::NoMessage))
+        );
+        assert!(!data.join("input").exists(), "no program was started");
+
+        std::fs::write(&told, TOLD).expect("kept");
+        let mut stream = FORK_STREAM.to_vec();
+        stream.truncate(3);
+        stream.push(
+            r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.2,"model_usage_since_last_result":{"m":{"costUSD":0.2}},"usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":9000,"output_tokens":10},"structured_output":{"tools":{"query":[{"sql":"SELECT 1"}]}}}"#,
+        );
+        write_program(&data, &stream);
+        let forked = agents.inner.fork(&fork).await.expect("the fork is asked");
+        assert!(forked.answer.expect("a return").contains("SELECT 1"));
+    }
+
     #[tokio::test]
     async fn a_fork_runs_on_its_sessions_round_command_line_in_the_worktree_and_keeps_its_answer() {
         let dir = tempfile::tempdir().expect("a directory");
@@ -9027,6 +9301,29 @@ result '{"outcome":{"outputs":{"found":"I read the original."}}}'
                 failed.why
             );
         }
+        // A message of a later round is refused the same way: it begins at the round before, which Codex cannot.
+        let words = context::resend::Words::read(
+            include_str!("../../../flow/agents/message/given.toml"),
+            include_str!("../../../flow/agents/message/results.toml"),
+        )
+        .expect("the flow's words read");
+        let resend = service::ForkResend {
+            run: RunId(7),
+            round: 2,
+            words: Some(words),
+            replacements: Vec::new(),
+            model: "gpt-6.1-terra".to_string(),
+            effort: None,
+        };
+        let again = Fork {
+            resend: Some(resend),
+            ..fork.clone()
+        };
+        let (failed, _) = check(&agents, &again, &work).await;
+        assert!(matches!(
+            failed.diagnostic.attempt,
+            ForkAttempt::NotStarted(ForkPreparation::EarlierRoundUnsupported { .. })
+        ));
 
         work.sessions.push(work::Session {
             at: Seq(13),

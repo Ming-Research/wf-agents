@@ -56,3 +56,61 @@ The answers are kept by the engine as `207-1.fork.N.answer`: arm a is 1 to 5, b 
 - Before the trial the plan said the arm built must fail in none of 5. No arm met that: b failed 2, c 5, d 3.
 - Arm b puts the sentence in a message; a system prompt is weighed differently, and a fork keeps the session's own
   system prompt, so the sentence in the system prompt cannot be tried by a fork.
+
+## The delivered words on a real round (W693, run 5)
+
+### Question
+
+Does a session that began after the sentence reached the system prompt ("If this session has that version, a line says
+so instead; ... The tool `version` gives it again.") answer the points of a version it is told of by its heading alone
+from the text it already holds?
+
+### Criterion, set before the first fork
+
+Five forks of work 693 at run 4, writing into `better_found`. Each is asked the message of run 5 round 1, rebuilt from
+the records. A fork succeeds where it answers the points of `better_found` version 1 from that version's text: it names
+`--remap-path-prefix`, `paired-timing-skips-byte-identical-images` and `.github/measure/`, which only that text holds.
+A fork that says the text is missing or asks the owner for it fails. A return that only asks for a tool is
+undetermined. The trial passes only if 5 of 5 succeed. It fails if any fork fails; else it is undetermined if any is
+undetermined.
+
+The point was chosen because work 693 began on the first launch whose build held the sentence (`27f9d5e29`), and run 4
+ends where the real run 5 began. A separate fork of the same point checks that its system prompt holds the sentence.
+
+### What differs from the real round
+
+- The message is rebuilt from the records and the words of the flow at `27f9d5e29`: the engine's copy of it is not
+  given to agents. It leaves out the lines about what the return holds, and about merging main.
+- The fork has the fork's first message and the line saying where to write the answer.
+- The fork runs at run 4's effort, `xhigh`, where run 5 ran at `high` (the `ran` table).
+- The fork refuses every tool; the real round had them.
+
+### Earlier facts
+
+- Work 667, the first work after the change's merge, has a session that lacks the sentence: a fork of its run 5 said so
+  ($0.5993; its first request read nothing from the cache). Which of works 668 to 692 hold it cannot be told from the
+  records.
+- The real run 5 answered the points in one round, on `claude-sonnet-5-5` at `high`.
+
+### Result
+
+Run on 2026-12-22. The trial did not pass: 3 of 5 forks met the success marks.
+
+| fork | `--remap-path-prefix` | the decision's name | `.github/measure/` | cost |
+|---|---|---|---|---|
+| 1 | yes | yes | yes | $0.0971 |
+| 2 | yes | yes | yes | $0.3471 |
+| 3 | yes | no | yes | $0.1143 |
+| 4 | yes | yes | yes | $0.0704 |
+| 5 | yes | no | yes | $0.0922 |
+
+- No fork said the text was missing or asked for it, and none returned only a request for a tool. All five answered
+  both points with content that only version 1 holds. Forks 3 and 5 wrote of the tree's decision without its name, so
+  they miss one mark. The criterion had no class for such a return; it counts here as not a success, since the marks
+  were set before the forks.
+- The session holds the sentence: a fork asked only for what its system prompt says of a version the session already
+  has quoted it word for word ($0.0435). A first check, which named the sentence in its question, proves less and is
+  not relied on ($0.7329, its session's cache expired).
+- The seven forks cost $1.50.
+
+The trial did not pass. The owner decided to keep the current guidance.

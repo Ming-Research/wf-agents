@@ -596,20 +596,57 @@ pub fn kept(flow: &Compiled, words: &Agents, cell: &CellSpec, values: Values<'_>
 /// A version of a datum whole, as the tool `version` gives it: in the words of a datum given `latest`, its content set
 /// apart in its fence as a message sets it, and not cut, the tool's result being cut where it is given.
 pub fn whole_version(flow: &Compiled, words: &Agents, block: &BlockId, version: &Version) -> String {
-    let given = &words.given;
-    let choice = match flow.blocks.get(block) {
-        Some(declared) if declared.values.is_some() => given.choice.as_str(),
-        _ => "",
-    };
-    let pieces = fill(
-        &given.latest.text.replace("{choice}", choice),
-        &[("block", block.as_str())],
-    );
+    let is_choice = (flow.blocks.get(block)).is_some_and(|declared| declared.values.is_some());
+    whole_in(&WholeWords::of(&words.given), block.as_str(), is_choice, version)
+}
+
+/// The words of one version of the flow that say how a version of a datum stands whole: the text of a datum given
+/// `latest` and what its places say.
+pub(crate) struct WholeWords<'a> {
+    pub latest: &'a str,
+    pub choice: &'a str,
+    pub by_line: &'a str,
+    pub by_owner: &'a str,
+    pub by_architect: &'a str,
+    pub by_session: &'a str,
+    pub by_unknown: &'a str,
+}
+
+impl<'a> WholeWords<'a> {
+    fn of(given: &'a flow::agents::Given) -> Self {
+        Self {
+            latest: &given.latest.text,
+            choice: &given.choice,
+            by_line: &given.by_line,
+            by_owner: &given.by_owner,
+            by_architect: &given.by_architect,
+            by_session: &given.by_session,
+            by_unknown: &given.by_unknown,
+        }
+    }
+
+    /// Who wrote a version, in the words a heading of it says it in: nothing where nobody is told.
+    fn by(&self, by: &By) -> String {
+        match by {
+            By::Line(line) => self.by_line.replace("{line}", line),
+            By::Owner => self.by_owner.to_string(),
+            By::Architect(project) => self.by_architect.replace("{project}", project),
+            By::Session(name) => self.by_session.replace("{name}", name),
+            By::Unknown => self.by_unknown.to_string(),
+            By::Nobody => String::new(),
+        }
+    }
+}
+
+/// A version of a datum whole in these words, its value said where the block is a choice.
+pub(crate) fn whole_in(words: &WholeWords<'_>, block: &str, is_choice: bool, version: &Version) -> String {
+    let choice = if is_choice { words.choice } else { "" };
+    let pieces = fill(&words.latest.replace("{choice}", choice), &[("block", block)]);
     let content = match version.content.trim_end_matches('\n') {
         "" => String::new(),
         content => text::fenced(content),
     };
-    let (number, by) = (version.number.to_string(), by_words(given, &version.by));
+    let (number, by) = (version.number.to_string(), words.by(&version.by));
     let places = [
         ("by", by.as_str()),
         ("number", number.as_str()),
@@ -618,18 +655,6 @@ pub fn whole_version(flow: &Compiled, words: &Agents, block: &BlockId, version: 
         ("content", content.as_str()),
     ];
     text::as_written(&filled(pieces, &places))
-}
-
-/// Who wrote a version, in the words a heading of it says it in: nothing where nobody is told.
-fn by_words(given: &flow::agents::Given, by: &By) -> String {
-    match by {
-        By::Line(line) => given.by_line.replace("{line}", line),
-        By::Owner => given.by_owner.clone(),
-        By::Architect(project) => given.by_architect.replace("{project}", project),
-        By::Session(name) => given.by_session.replace("{name}", name),
-        By::Unknown => given.by_unknown.clone(),
-        By::Nobody => String::new(),
-    }
 }
 
 /// The message as one text: its parts in order, each without the line breaks it ends with, a blank line between two of
@@ -1453,7 +1478,7 @@ impl Build<'_> {
             true => given.since.replace("{last_number}", &last),
             false => String::new(),
         };
-        let by = by_words(given, &version.by);
+        let by = WholeWords::of(given).by(&version.by);
         let replied = if version.replied { given.replied.as_str() } else { "" };
         // default: a datum with no command for the whole change fills the place empty, which is what it is for such a
         // version.

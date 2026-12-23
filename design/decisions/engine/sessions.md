@@ -32,7 +32,7 @@ As the engine starts, it empties the account's address in Claude's record in the
 - rejected: an agent proposed a relay of the engine's between the program and the service that strips the address; the architect rejected it for the owner, because every model call would pass a new part that holds the account's token and whose faults stop every work.
 
 ### decision a-fork-says-the-block-it-answers-in
-A fork is asked to write its answer in a text block of its session's return, saying there why it has nothing to point out; where it wrote none, the tool says why and the command line says so.
+A fork asked a question writes its answer in a text block of its session's return, saying there why it has nothing to point out; where it wrote none, the tool says why and the command line says so.
 - replaced: A fork asked with no block to write its answer in was on main; the owner changed it, because "say why where there is nothing to point out" had no place to be said, and two forks of one work returned only an empty list of what they dealt with.
 
 ### decision a-fork-goes-on-from-the-records
@@ -41,7 +41,7 @@ A fork is recorded as begun before its program starts and its stream is kept as 
 - rejected: an agent proposed the engine keeping the forks under way in memory, `stop` waiting for them and `stop --now` cutting them; the owner rejected it, because a fork's spend is still lost where the engine is killed or crashes, and `stop --now` waits a few seconds more.
 
 ### decision a-fork-holds-its-sessions-line-only-where-it-begins-at-the-sessions-end
-A fork begins at the asked round's last message where its program can and the session went on or the work goes on, and holds its session's line only where it begins at the session's end.
+A fork begins at the asked round's last message, or a resent round's earlier one, where it can and the session or work goes on; it holds its session's line only where it begins at the end.
 - replaced: A fork holding its session's line for its whole run, and refused where a round or a ping of the line was under way, was on main; the owner changed it, because the architect's session is under way almost always, so a fork of its rounds could never be asked.
 
 ### decision a-fork-compacts-at-its-programs-most

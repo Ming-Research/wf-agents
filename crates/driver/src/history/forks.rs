@@ -503,6 +503,27 @@ impl Tally {
         Some(((line.to_string(), session), began))
     }
 
+    /// The latest round tried before this one in its session that put its message into it
+    /// ([`work::sessions::wrote_into`]), by its run and number: none where no round before it did, or for a round no
+    /// try of which is recorded. A round that did not left nothing a fork could begin at.
+    pub fn round_before(&self, work: &Work, run: RunId, round: usize) -> Option<(RunId, usize)> {
+        let (key, began) = self.fork_session((run, round))?;
+        let attempted = self.forks.tries.get(&key)?.attempted.all();
+        let index = attempted.partition_point(|r| {
+            count_read(1);
+            r.began < began
+        });
+        attempted.get(index).filter(|r| r.round == (run, round))?;
+        (0..index)
+            .rev()
+            .filter_map(|earlier| attempted.get(earlier))
+            .map(|earlier| {
+                count_read(1);
+                earlier.round
+            })
+            .find(|&(run, round)| work::sessions::wrote_into(work, run, round))
+    }
+
     pub fn fork_origin(&self, work: &Work, run: RunId, round: usize) -> Option<(ForkOrigin, LaterRounds)> {
         let (key, began) = self.fork_session((run, round))?;
         let (line, session) = &key;

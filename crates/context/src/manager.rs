@@ -580,6 +580,17 @@ fn entered(
 /// number among the block's versions, its value, who wrote it as a round is told it, and its content as the records
 /// hold it; why not, where the work has no such version or keeps no content of it.
 pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &BlockId, at: Seq) -> Result<String, String> {
+    Ok(message::whole_version(
+        flow,
+        words,
+        block,
+        &version_of(flow, work, block, at)?,
+    ))
+}
+
+/// The version of the block written at this place, as a round is told of it; why not, where the work has no such version
+/// or keeps no content of it.
+pub fn version_of(flow: &Compiled, work: &Work, block: &BlockId, at: Seq) -> Result<Version, String> {
     let records = &work.records;
     let of = decide::version_view(records, block, at).ok_or_else(|| {
         format!(
@@ -588,7 +599,7 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
             at.0
         )
     })?;
-    let version = Version {
+    Ok(Version {
         number: numbered(records, block, at)?,
         place: at.0,
         value: of.value.clone(),
@@ -596,8 +607,7 @@ pub fn given_version(flow: &Compiled, words: &Agents, work: &Work, block: &Block
         standing: Standing::Own,
         by: by(flow, work, block, &of),
         replied: replied(flow, work, block, at),
-    };
-    Ok(message::whole_version(flow, words, block, &version))
+    })
 }
 
 /// The calls whose results the rounds of the run up to the one of this number are given, in the order they are given,

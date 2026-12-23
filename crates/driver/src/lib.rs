@@ -5032,6 +5032,49 @@ impl Driver {
             .for_session(program, original, pin, |name| self.limit_reset(name))
     }
 
+    /// The `given.toml` and `results.toml` the version of the flow the round began on holds; none where the work, the
+    /// round's version or either file is not kept.
+    pub fn round_words(
+        &self,
+        work: WorkNumber,
+        run: decide::RunId,
+        round: usize,
+    ) -> Result<Option<(String, String)>, store::Fault> {
+        use flow::agents::AGENTS_DIR;
+        let Some(version) = self.round_version(work, run, round) else {
+            return Ok(None);
+        };
+        let file = |name: &str| {
+            self.store
+                .flow_file(version, &format!("../{AGENTS_DIR}/message/{name}"))
+        };
+        Ok(file("given.toml")?.zip(file("results.toml")?))
+    }
+
+    /// The file that declares the block in the version of the flow the round began on; none where the work or the
+    /// round's version is not kept, or the version has no file by the block's name.
+    pub fn round_block(
+        &self,
+        work: WorkNumber,
+        run: decide::RunId,
+        round: usize,
+        block: &str,
+    ) -> Result<Option<String>, store::Fault> {
+        match self.round_version(work, run, round) {
+            Some(version) => self.store.flow_block(version, block),
+            None => Ok(None),
+        }
+    }
+
+    /// The version of the flow the round began on.
+    fn round_version(&self, work: WorkNumber, run: decide::RunId, round: usize) -> Option<&str> {
+        let (kept, tally) = (self.work(work)).zip(self.tally(work))?;
+        let began = tally.began_at(run, round)?;
+        let flows = &kept.work.flows;
+        let index = flows.partition_point(|on| on.at < began);
+        flows.get(index.checked_sub(1)?)?.version.as_deref()
+    }
+
     /// The recorded attempts and entry directories for a historical design-tree trial.
     pub fn fork_tree(
         &self,

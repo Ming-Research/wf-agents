@@ -248,6 +248,9 @@ pub struct Fork {
     pub origin: Option<driver::history::ForkOrigin>,
     pub results: Vec<ForkResultFile>,
     pub tree_trial: Option<ForkTreeTrial>,
+    /// The round whose message the fork is sent in place of a question, where it is sent one.
+    pub resend: Option<ForkResend>,
+    /// The round whose end in its session the fork begins at.
     pub run: RunId,
     pub round: usize,
     pub question: String,
@@ -261,6 +264,21 @@ pub struct Fork {
     /// Told, by being set, once whoever asked has given the fork up, or never where the way to tell it was dropped: the
     /// fork's program is stopped, and the fork ends having taken what its stream says.
     pub cut: watch::Receiver<bool>,
+}
+
+/// The message of a later round of the session, sent to a fork as it was kept, its named sections given whole at other
+/// versions. The fork begins at the end of the last earlier round that reached the session, and runs with the model and
+/// effort the resent round ran with.
+#[derive(Clone, Debug)]
+pub struct ForkResend {
+    pub run: RunId,
+    pub round: usize,
+    /// The words the replaced sections are found and written in; none where nothing is replaced, and the message goes
+    /// as it was kept.
+    pub words: Option<context::resend::Words>,
+    pub replacements: Vec<context::resend::Replacement>,
+    pub model: String,
+    pub effort: Option<String>,
 }
 
 /// What a fork of a round would find now ([`Rounds::preview`]).
@@ -589,6 +607,8 @@ pub enum ForkPreparation {
     TreeProjectMismatch,
     TreeVersionUnavailable,
     TreeReadUnavailable,
+    /// A round's message could not be sent to a fork again.
+    Resend(ResendProblem),
     /// The rehearsal of an isolated read refused it.
     RehearsalRefused(RehearsalRefusal),
     SessionIdUnavailable,
@@ -611,6 +631,36 @@ pub enum ForkPreparation {
     SpawnFailed,
     /// A file the engine keeps for the fork could not be written before its program started.
     OwnFilesUnwritable(ForkIo),
+}
+
+/// Why a round's message cannot be sent to a fork again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResendProblem {
+    /// The round is the first its session held.
+    NoEarlierRound,
+    /// The asking work and the asked one are not of the same recorded project.
+    Project,
+    /// The service's safety check refused the round's message.
+    Flagged,
+    /// The message kept of the round is missing or not whole.
+    NoMessage,
+    /// The flow version the round began on, or its words of a message, was not kept.
+    WordsNotKept,
+    /// The block has no version of this number to give.
+    Version { block: String, version: u64 },
+    /// The content of this version of the block cannot be read; why is in the engine's log.
+    VersionUnread { block: String, version: u64 },
+    /// What the round's flow version holds cannot be read; why is in the engine's log.
+    FlowUnread,
+    /// A message gives the block in a form made for the round or cut, so a version as kept would not be what the round
+    /// would be sent.
+    NotAsKept { block: String },
+    /// No heading of the message shows the block at this version.
+    SectionMissing { block: String, shown: u64 },
+    /// More than one heading of the message shows the block at this version.
+    SectionSeveral { block: String, shown: u64 },
+    /// `replace` names the block at this version more than once.
+    SectionTwice { block: String, shown: u64 },
 }
 
 /// What a rehearsal of an isolated read found that keeps the fork from starting.

@@ -632,7 +632,7 @@ pub trait Program: Send + Sync {
     /// at the session's end for none. A program that can send two messages sends the shared opening `first` before
     /// `question`. A program that takes one message sends `question` alone.
     /// The program's own return is the fork's answer, and every other tool is refused.
-    fn fork(&self, round: &RoundStart, begins: Option<&str>, first: &str, question: &str) -> Start;
+    fn fork(&self, round: &RoundStart, begins: Option<&str>, first: Option<&str>, question: &str) -> Start;
 
     /// Start a fork at a proved message and accept later messages over its input stream. Unsupported by default.
     fn isolated_fork(&self, _round: &RoundStart, _message: &str, _opening: &str) -> Option<Start> {

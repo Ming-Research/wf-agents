@@ -115,7 +115,7 @@ impl program::Program for StandIn {
         }
     }
 
-    fn fork(&self, round: &RoundStart, _: Option<&str>, _first: &str, question: &str) -> Start {
+    fn fork(&self, round: &RoundStart, _: Option<&str>, _first: Option<&str>, question: &str) -> Start {
         let resumed = RoundStart {
             begin: Begin::Resume,
             ..round.clone()

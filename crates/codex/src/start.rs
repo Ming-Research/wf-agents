@@ -392,7 +392,7 @@ pub fn ping(round: &RoundStart) -> Start {
 
 /// A fork of the session at its end, which the program makes a session of its own and leaves the session as it was.
 /// Every tool is refused. The program takes one message a start, so it gets the question alone.
-pub fn fork(round: &RoundStart, _first: &str, question: &str) -> Start {
+pub fn fork(round: &RoundStart, question: &str) -> Start {
     let mut args = vec!["exec".to_string(), "fork".to_string()];
     args.extend(every(round.permissions));
     args.extend(session(round, &refusing_all()));
@@ -498,7 +498,7 @@ mod tests {
             ("ping", ping(&resume)),
             (
                 "fork",
-                program::Program::fork(&crate::Codex, &resume, None, "<FIRST>", FORK_QUESTION),
+                program::Program::fork(&crate::Codex, &resume, None, Some("<FIRST>"), FORK_QUESTION),
             ),
             (
                 "check",

@@ -445,6 +445,11 @@ of each part.
     without calling a model whether the round can be forked, what its session held, whether the cache still holds it,
     what a fork may cost and the blocks its answer may go into. A fork names the text block for its answer with `--into` and writes there, including its reason if it has
     nothing to point out.
+    To see what a round's agent does on the message it was given, or on that message with a block at another version,
+    the tool's `resend` has the engine send the kept message again, alone, to a fork begun at the end of the last
+    round before it that reached its session, run with the model and effort the round ran with. The asker is not given the message; it
+    is given the fork's whole return, with no block to name. It cannot be asked of a session's first round, nor of a
+    program that forks only at the session's end.
     A cell of the engineer flow or of the study flow asks the same by the tool `fork`, of any work, one that goes on, as
     the architect's work does, as well as one that has ended: a fork of a work that has not ended begins at the round's
     last message, reads nothing a round or a ping writes after it, and so holds nothing of its session's line, while the

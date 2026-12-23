@@ -1548,7 +1548,7 @@ mod tests {
             &self,
             round: &program::RoundStart,
             begins: Option<&str>,
-            first: &str,
+            first: Option<&str>,
             question: &str,
         ) -> program::Start {
             claude::Claude.fork(round, begins, first, question)

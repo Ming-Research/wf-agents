@@ -99,8 +99,8 @@ impl program::Program for Codex {
         start::round(round)
     }
 
-    fn fork(&self, round: &RoundStart, _: Option<&str>, first: &str, question: &str) -> Start {
-        start::fork(round, first, question)
+    fn fork(&self, round: &RoundStart, _: Option<&str>, _first: Option<&str>, question: &str) -> Start {
+        start::fork(round, question)
     }
 
     fn ping(&self, round: &RoundStart) -> Start {

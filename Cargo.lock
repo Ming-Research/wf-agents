@@ -340,6 +340,7 @@ dependencies = [
  "flow",
  "repo_flows",
  "serde",
+ "serde_json",
  "test_support",
  "third-party",
  "work",
