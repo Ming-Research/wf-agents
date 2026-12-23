@@ -202,7 +202,8 @@ async fn every_round_is_given_the_variables_the_projects_declaration_names_with_
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(!calls.is_empty());
-    for n in 1..=calls.len() {
+    for call in &calls {
+        let n = call.n;
         let given =
             std::fs::read_to_string(real.calls_dir().join(format!("{n}.rustup"))).expect("the stand-in kept it");
         assert_eq!(given, DECLARED_VARIABLE, "call {n}");
@@ -221,7 +222,8 @@ async fn every_round_is_given_the_variables_the_flows_give_every_agents_program(
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
     assert!(calls.iter().any(|call| call.of("Plan")) && calls.iter().any(|call| call.of("Review")));
-    for n in 1..=calls.len() {
+    for call in &calls {
+        let n = call.n;
         let given =
             std::fs::read_to_string(real.calls_dir().join(format!("{n}.protocol"))).expect("the stand-in kept it");
         assert_eq!(given, "none", "call {n}");

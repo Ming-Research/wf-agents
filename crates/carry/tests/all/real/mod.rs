@@ -38,6 +38,7 @@ mod reading;
 mod repository;
 mod results;
 mod sessions;
+mod stand_in_record;
 mod stopping;
 mod studying;
 mod taking;
@@ -453,6 +454,8 @@ pub enum On {
 
 /// What the fake was given in one call.
 pub struct Call {
+    /// Its number among the calls the fake made, from 1: a number is missing from `calls` where its call is not listed.
+    pub n: usize,
     pub args: Vec<String>,
     pub stdin: String,
     /// The directory it ran in.
@@ -975,6 +978,8 @@ if [ '{compacts}' = yes ]; then
     hook=$(printf '%s\n' "$settings" | sed 's/.*"SessionStart".*"command":"\([^"]*\)".*/\1/')
     sh -c "$hook" > "$log/$n.again"
 fi
+# The record is whole once its last file is written: the reader lists the call from here.
+: > "$log/$n.whole"
 if [ '{refuses}' = yes ] && [ "$n" = 1 ]; then
     cat '{refused}'
     exit 1
@@ -2132,6 +2137,33 @@ impl Real {
         &self.calls
     }
 
+    /// The files the fake wrote for the call of this number, the earliest written first, each with the time it was last
+    /// written in nanoseconds since the epoch, or unknown where the time cannot be read: what a failure shows of the
+    /// record, taken when the failure is reported.
+    pub fn record_order(&self, n: usize) -> String {
+        let prefix = format!("{n}.");
+        // A file whose time cannot be read is listed as unknown; the other files keep their places. Unknown sorts first.
+        let mut files: Vec<(Option<u128>, String)> = std::fs::read_dir(&self.calls)
+            .expect("the calls directory is read")
+            .map(|entry| entry.expect("an entry of the calls directory"))
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+            .map(|entry| {
+                let written = (entry.metadata().and_then(|meta| meta.modified()).ok())
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|since| since.as_nanos());
+                (written, entry.file_name().to_string_lossy().into_owned())
+            })
+            .collect();
+        files.sort();
+        (files.iter())
+            .map(|(written, name)| match written {
+                Some(at) => format!("{name} at {at}"),
+                None => format!("{name} at unknown time"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// Everything kept of the work.
     pub fn work(&self, work: WorkNumber) -> Work {
         self.service.driver().work(work).expect("the work").work.clone()
@@ -2173,26 +2205,32 @@ impl Real {
         began == ended
     }
 
-    /// What the fake was given, call by call.
+    /// What the fake was given, call by call: each call whose record is whole, with its number. A call whose record is
+    /// not whole is not listed, and the calls after it are.
     pub fn calls(&self) -> Vec<Call> {
-        let read = |n: usize, what: &str| std::fs::read_to_string(self.calls.join(format!("{n}.{what}")));
+        let read = |n: usize, what: &str| -> String {
+            std::fs::read_to_string(self.calls.join(format!("{n}.{what}")))
+                .unwrap_or_else(|err| panic!("the record of call {n} has no {what}: {err}"))
+        };
+        // The numbers run on while a call's args file exists: the fake numbers each call one above the count of those.
         (1..)
-            .map_while(|n| {
-                let args = read(n, "args").ok()?;
-                // The message, from the one user message of the stream-json input the fake was given; nothing where
-                // the fake was stopped before it had read it.
-                let stdin = read(n, "stdin").unwrap_or_default();
+            .map_while(|n| self.calls.join(format!("{n}.args")).exists().then_some(n))
+            .filter(|&n| self.calls.join(format!("{n}.whole")).exists())
+            .map(|n| {
+                // The message, from the one user message of the stream-json input the fake was given.
+                let stdin = read(n, "stdin");
                 let given = serde_json::from_str::<serde_json::Value>(&stdin).ok();
                 let text = given
                     .as_ref()
                     .and_then(|given| given["message"]["content"][0]["text"].as_str());
-                Some(Call {
-                    args: args.lines().map(str::to_string).collect(),
+                Call {
+                    n,
+                    args: read(n, "args").lines().map(str::to_string).collect(),
                     stdin: text.unwrap_or_default().to_string(),
-                    dir: PathBuf::from(read(n, "pwd").unwrap_or_default().trim_end()),
-                    temp: read(n, "tmpdir").unwrap_or_default(),
+                    dir: PathBuf::from(read(n, "pwd").trim_end()),
+                    temp: std::fs::read_to_string(self.calls.join(format!("{n}.tmpdir"))).unwrap_or_default(),
                     overlapped: self.calls.join(format!("{n}.overlap")).exists(),
-                })
+                }
             })
             .collect()
     }

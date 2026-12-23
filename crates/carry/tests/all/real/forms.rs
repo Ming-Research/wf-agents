@@ -72,9 +72,9 @@ async fn a_line_whose_session_began_on_a_flow_since_changed_begins_a_new_one_wit
     real.answer(work);
     real.until(|real| ended(&real.decision(work))).await;
     let calls = real.calls();
-    let line: Numbered<'_> = (calls.iter().enumerate())
-        .filter(|(_, call)| call.of("Plan") || call.of("Build"))
-        .map(|(i, call)| (i + 1, call))
+    let line: Numbered<'_> = (calls.iter())
+        .filter(|call| call.of("Plan") || call.of("Build"))
+        .map(|call| (call.n, call))
         .collect();
     // The plan's call and the build's that asked the owner, before the engine started again, are in the session the
     // plan began; every later call of the line is in the new one.

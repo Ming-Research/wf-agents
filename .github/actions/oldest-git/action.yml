@@ -13,12 +13,28 @@ inputs:
 runs:
   using: composite
   steps:
-    # Ubuntu's own build of 2.43.0, over the newer git the image carries.
+    # Ubuntu's own build of 2.43.0, over the newer git the image carries. The commands that use the network run under a
+    # time limit and are tried again; each try prints what it runs and how it ended, so the log shows where a stall is.
     - shell: bash
       run: |
-        sudo apt-get update -qq
+        attempt() {
+          local limit=$1 tries=$2 try status
+          shift 2
+          for try in $(seq 1 "$tries"); do
+            echo "Try $try of $tries, limit ${limit}s: $*"
+            status=0
+            sudo timeout --kill-after=10 "$limit" "$@" || status=$?
+            echo "Exit status $status"
+            [ "$status" = 0 ] && return 0
+            [ "$try" = "$tries" ] || sleep 5
+          done
+          echo "Gave up after $tries tries: $*"
+          return 1
+        }
+        attempt 60 3 apt-get -o Acquire::Retries=2 update
         version=$(apt-cache madison git | awk '$3 ~ /^1:2\.43\.0-/ { print $3; exit }')
         [ -n "$version" ] || { echo "Ubuntu offers no git 2.43.0."; apt-cache madison git; exit 1; }
+        attempt 100 2 apt-get -o Acquire::Retries=2 install --download-only -y --allow-downgrades "git=$version" "git-man=$version"
         sudo apt-get install -y -qq --allow-downgrades "git=$version" "git-man=$version"
         git --version
         [ "$(git --version)" = "git version 2.43.0" ] || { echo "The git on the path is not 2.43.0."; exit 1; }

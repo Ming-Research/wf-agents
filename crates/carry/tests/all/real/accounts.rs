@@ -62,29 +62,55 @@ fn failed(real: &Real, work: store::WorkNumber) -> Option<(String, Failure)> {
 
 /// What the stand-in kept of the call of this number: what it was given in this variable, by the file's extension.
 fn given(real: &Real, n: usize, what: &str) -> String {
-    std::fs::read_to_string(real.calls_dir().join(format!("{n}.{what}"))).unwrap_or_default()
+    let path = real.calls_dir().join(format!("{n}.{what}"));
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
-/// Every file under the directory whose bytes hold the text.
+/// Every file under the directory whose bytes hold the text. A directory or file that cannot be read is a failure that
+/// names its path.
 fn holding(dir: &Path, text: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return found;
-    };
-    for entry in entries.flatten() {
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()));
+    for entry in entries {
+        let entry = entry.expect("an entry of the directory");
         let path = entry.path();
-        match entry.file_type() {
-            Ok(kind) if kind.is_dir() => found.extend(holding(&path, text)),
-            Ok(kind) if kind.is_file() => {
-                let bytes = std::fs::read(&path).unwrap_or_default();
-                if bytes.windows(text.len()).any(|w| w == text.as_bytes()) {
-                    found.push(path);
-                }
+        let kind = entry
+            .file_type()
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        if kind.is_dir() {
+            found.extend(holding(&path, text));
+        } else if kind.is_file() {
+            let bytes = std::fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            if bytes.windows(text.len()).any(|w| w == text.as_bytes()) {
+                found.push(path);
             }
-            _ => {}
         }
     }
     found
+}
+
+/// A directory that is not there is a failure that names it, not a directory that holds nothing.
+#[test]
+#[should_panic(expected = "no-such-directory-of-the-holding-test")]
+fn holding_panics_on_a_directory_that_is_not_there() {
+    holding(Path::new("no-such-directory-of-the-holding-test"), SECRET);
+}
+
+/// A file that cannot be read is a failure that names its path, not a file that holds nothing. Its mode refuses the
+/// owner, which needs a user the mode binds: under root the premise fails first, and says so.
+#[test]
+#[should_panic(expected = "unreadable.txt")]
+fn holding_panics_on_a_file_that_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("unreadable.txt");
+    std::fs::write(&path, SECRET).expect("the file is written");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).expect("the file is made unreadable");
+    assert!(
+        std::fs::read(&path).is_err(),
+        "the file is still readable: this test needs a user the mode refuses, not root"
+    );
+    holding(dir.path(), SECRET);
 }
 
 // Three rounds of the stand-in, with git: about a second.
@@ -103,7 +129,8 @@ async fn a_round_runs_under_the_account_in_use_given_its_token_and_recording_its
     assert_eq!(calls.len(), 3);
     let profile = real.data.join("profile").display().to_string();
     let home = real.data.join("home").display().to_string();
-    for (n, call) in (1..).zip(&calls) {
+    for call in &calls {
+        let n = call.n;
         assert_eq!(
             given(&real, n, "token"),
             SECRET,
@@ -195,7 +222,10 @@ async fn a_line_goes_on_in_its_session_under_the_account_taken_while_the_work_wa
     })
     .await;
     let calls = real.calls();
-    let builds: Vec<(usize, &crate::real::Call)> = (1..).zip(&calls).filter(|(_, call)| call.of("Build")).collect();
+    let builds: Vec<(usize, &crate::real::Call)> = (calls.iter())
+        .filter(|call| call.of("Build"))
+        .map(|call| (call.n, call))
+        .collect();
     let &[(first, before), (second, after)] = &builds[..2] else {
         panic!("the build ran twice: {} calls", calls.len());
     };

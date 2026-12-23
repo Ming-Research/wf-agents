@@ -5,11 +5,16 @@ use std::os::unix::fs::PermissionsExt;
 
 use crate::real::{Call, Fake, Real};
 
-/// The model the call was told to run on.
-fn model_of(call: &Call) -> &str {
-    let at = (call.args.iter())
-        .position(|arg| arg == "--model")
-        .expect("a model is named");
+/// The model the call was told to run on. Where the call names none, the failure shows its record in the order the fake
+/// wrote it, so that a record read before it was whole can be told from one that was not written.
+fn model_of<'a>(real: &Real, call: &'a Call) -> &'a str {
+    let Some(at) = call.args.iter().position(|arg| arg == "--model") else {
+        panic!(
+            "a model is named, and call {} names none; its record, in the order written: {}",
+            call.n,
+            real.record_order(call.n)
+        );
+    };
     &call.args[at + 1]
 }
 
@@ -34,7 +39,7 @@ async fn a_round_given_after_settings_are_put_in_force_runs_on_the_model_and_the
     })
     .await;
     assert_eq!(real.calls().len(), 1, "only the plan's round has begun");
-    assert_eq!(model_of(&real.calls()[0]), "claude-haiku-5-5");
+    assert_eq!(model_of(&real, &real.calls()[0]), "claude-haiku-5-5");
     let first = real.settings.agents.programs[claude::NAME].command.clone();
     let marker = real.calls_dir().join("second-command-ran");
     let second = real.calls_dir().with_file_name("second-command");
@@ -58,12 +63,12 @@ async fn a_round_given_after_settings_are_put_in_force_runs_on_the_model_and_the
         "the next round is started by the command the settings give"
     );
     assert_eq!(
-        model_of(&calls[0]),
+        model_of(&real, &calls[0]),
         "claude-haiku-5-5",
         "the round under way kept its model"
     );
     assert_eq!(
-        model_of(&calls[1]),
+        model_of(&real, &calls[1]),
         "claude-sonnet-5-5",
         "the next round runs on the model they give"
     );
