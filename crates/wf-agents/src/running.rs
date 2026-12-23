@@ -106,6 +106,10 @@ pub fn works_page(address: SocketAddr) -> String {
 pub fn run(data: &Path, flows: &Flows, with: With, port: u16, new: bool) -> ExitCode {
     // A panic is a line of the log like any other, with its time.
     engine_log::say_panics();
+    // Before anything is opened or started, so that everything the engine runs has the room.
+    if let Err(why) = crate::open_files::raise() {
+        engine_log::say!("{why}");
+    }
     if let Some(why) = directory_refusal(data, new) {
         engine_log::say!("{why}");
         return ExitCode::FAILURE;
