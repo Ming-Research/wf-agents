@@ -86,6 +86,25 @@ pub(super) const PAGE: usize = 100;
 /// first [`WINDOW`] runs, and the page after the last is empty whatever the list holds.
 const PAGES: usize = WINDOW / PAGE;
 
+/// How a list short of its total fails when the page after its last is empty.
+#[derive(Clone, Copy)]
+enum Short {
+    /// A fault that passes by itself: the list is read again after a wait, and the work is paused once the reads in a
+    /// row have failed.
+    Passing,
+    /// A failure with no kind of its own, which pauses the work at once.
+    Refused,
+}
+
+impl Short {
+    fn failed(self, why: String) -> Failed {
+        match self {
+            Short::Passing => Failed::passing(why),
+            Short::Refused => Failed::from(why),
+        }
+    }
+}
+
 impl Gh {
     /// `gh` as this command, in the repository `owner/name`, each call given the token this credential gives for it,
     /// keeping its configuration in this directory.
@@ -259,8 +278,18 @@ impl Gh {
 
     /// What a list GitHub answers holds under `key`, the pages after the first read as well: GitHub gives a page of at
     /// most `per_page` and says in `total_count` how many the list holds, so that a list longer than a page is not read
-    /// as its first page. The first page's answer is `first`, to `path`, which names `per_page` as its page's size.
-    async fn listed(&self, path: &str, key: &str, first: Value, per_page: usize) -> Result<Vec<Value>, Failed> {
+    /// as its first page. The first page's answer is `first`, to `path`, which names `per_page` as its page's size. A
+    /// page after the first that is empty while the total says more is a list short of its total, failed as `short`
+    /// says: the job list fails in passing and is read again; the artifact and check-run lists are refused at once.
+    /// A page longer than `per_page` is refused for every list.
+    async fn listed(
+        &self,
+        path: &str,
+        key: &str,
+        first: Value,
+        per_page: usize,
+        short: Short,
+    ) -> Result<Vec<Value>, Failed> {
         let missing = |what: &str| format!("GitHub's answer to GET {path} has no `{what}`");
         let mut all = first[key].as_array().ok_or_else(|| missing(key))?.clone();
         let total = first["total_count"].as_u64().ok_or_else(|| missing("total_count"))?;
@@ -273,12 +302,15 @@ impl Gh {
                 .as_array()
                 .ok_or_else(|| format!("GitHub's answer to GET {paged} has no `{key}`"))?;
             if more.is_empty() || more.len() > per_page {
-                return Err(format!(
+                let why = format!(
                     "GitHub's answer to GET {paged} holds {} {key}, where {} of {total} are read and a page holds {per_page}",
                     more.len(),
                     all.len()
-                )
-                .into());
+                );
+                return Err(match more.is_empty() {
+                    true => short.failed(why),
+                    false => Failed::from(why),
+                });
             }
             all.extend(more.iter().cloned());
         }
@@ -562,7 +594,7 @@ impl Api for Gh {
                 let listed = read_json(&answer.body, |e| {
                     format!("GitHub's answer to GET {path} is not JSON: {e}")
                 })?;
-                let jobs = self.listed(&path, "jobs", listed, 100).await?;
+                let jobs = self.listed(&path, "jobs", listed, 100, Short::Passing).await?;
                 Ok(Jobs::Listed {
                     jobs: read_all(&path, "jobs", &jobs, job)?,
                     tag: answer.tag,
@@ -621,7 +653,7 @@ impl Api for Gh {
     async fn artifact(&self, run: u64, name: &str) -> Result<Option<Vec<Artifact>>, Failed> {
         let path = format!("repos/{}/actions/runs/{run}/artifacts?per_page=100", self.repository);
         let first = self.json("GET", &path, None, &[200]).await?;
-        let listed = self.listed(&path, "artifacts", first, 100).await?;
+        let listed = self.listed(&path, "artifacts", first, 100, Short::Refused).await?;
         let mut artifacts = Vec::new();
         for (name, taken) in newest_of_each_name(&listed, name)? {
             let zip = format!("repos/{}/actions/artifacts/{}/zip", self.repository, taken.id);
@@ -707,7 +739,9 @@ impl Api for Gh {
             query_value(name)
         );
         let first = self.json("GET", &path, None, &[200]).await?;
-        let listed = self.listed(&path, "check_runs", first, CHECK_RUNS_PAGE).await?;
+        let listed = self
+            .listed(&path, "check_runs", first, CHECK_RUNS_PAGE, Short::Refused)
+            .await?;
         Ok(listed.iter().map(check_run).collect::<Result<_, String>>()?)
     }
 

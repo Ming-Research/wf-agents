@@ -1614,10 +1614,11 @@ async fn a_run_of_more_jobs_than_a_page_holds_has_every_page_of_them_read() {
     assert!(asked.lines().any(|look| look.contains("page=2")), "{asked}");
 }
 
-// A list that gives no total, or whose next page is empty or longer than a page, is refused, not read as the jobs it
-// holds: what GitHub did not say is not that there are no more.
+// A list that gives no total, or a page longer than a page, is refused, not read as the jobs it holds: what GitHub did
+// not say is not that there are no more. A list short of its total, whose next page is empty, fails in passing and
+// says how many of how many it read, so that the list is read again.
 #[tokio::test]
-async fn a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refused() {
+async fn a_list_of_jobs_with_no_total_is_refused_and_one_short_of_its_total_fails_in_passing() {
     let jobs = |n: u64, total: Option<u64>| {
         let list: Vec<Value> = (1..=n).map(passed_job).collect();
         let mut body = json!({ "jobs": list });
@@ -1632,13 +1633,20 @@ async fn a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refu
         .await
         .expect_err("no total");
     assert!(refused.why.contains("total_count"), "{}", refused.why);
+    assert_eq!(
+        refused.kind, None,
+        "a list with no total is refused, not failed in passing: {refused:?}"
+    );
     let dir = tempfile::tempdir().unwrap();
     let empty = answer("200 OK", r#"{"total_count":150,"jobs":[]}"#);
-    let refused = gh_with_pages(dir.path(), &[jobs(100, Some(150)), empty])
+    let short = gh_with_pages(dir.path(), &[jobs(100, Some(150)), empty])
         .jobs(9_u64.into(), None)
         .await
         .expect_err("an empty page");
-    assert!(refused.why.contains("page=2"), "{}", refused.why);
+    assert!(short.why.contains("page=2"), "{}", short.why);
+    assert!(short.why.contains("where 100 of 150 are read"), "{}", short.why);
+    assert_eq!(short.kind, Some(decide::run::Failure::Passing), "{short:?}");
+    assert_eq!(short.hindrance, None, "{short:?}");
 }
 
 // A job that gives no status has an unknown outcome, saying why; one that gives no name is
@@ -2266,6 +2274,10 @@ async fn a_page_longer_than_the_page_size_asked_for_refuses_the_list() {
         .await
         .expect_err("a page of 101 where a page holds 100");
     assert!(refused.why.contains("page=2"), "{}", refused.why);
+    assert_eq!(
+        refused.kind, None,
+        "a page longer than the page is refused for every list: {refused:?}"
+    );
 }
 
 // Every page of a list is checked as the first is: a job on a later page that gives no name refuses the whole list,
@@ -2933,6 +2945,43 @@ async fn the_check_runs_of_a_commit_are_asked_for_by_name_and_app_and_read_with_
     assert_eq!(asked.len(), 1, "{asked:?}");
     let path = "repos/o/r/commits/c0ffee/check-runs?check_name=wf-agents%20check&app_id=7&filter=all&per_page=100";
     assert!(asked[0].iter().any(|a| a == path), "{:?}", asked[0]);
+}
+
+// A check-run list short of its total is refused at once, and is not read again: GitHub lists the check runs of a
+// commit only for its 1000 most recent check suites, so a list short of its total is not one a wait mends. A script
+// stands in for `gh`; milliseconds.
+#[tokio::test]
+async fn a_check_run_list_short_of_its_total_is_refused_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = json!({
+        "total_count": 2,
+        "check_runs": [check_run_of("wf-agents check", 7, json!("{\"version\":1}"))],
+    });
+    let empty = answer("200 OK", r#"{"total_count":2,"check_runs":[]}"#);
+    let refused = gh_with_pages(dir.path(), &[answer("200 OK", &first.to_string()), empty])
+        .check_runs("c0ffee", "wf-agents check", 7)
+        .await
+        .expect_err("a short list");
+    assert!(refused.why.contains("where 1 of 2 are read"), "{}", refused.why);
+    assert_eq!(refused.kind, None, "{refused:?}");
+}
+
+// An artifact list short of its total, whose page after the last is empty, is refused at once: only the job list fails in
+// passing. Fails where the artifact list is given the passing kind.
+#[tokio::test]
+async fn an_artifact_list_short_of_its_total_is_refused_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = json!({
+        "total_count": 2,
+        "artifacts": [artifact_listed(1, "test-results", "2026-12-16T13:00:00Z", false)],
+    });
+    let empty = answer("200 OK", r#"{"total_count":2,"artifacts":[]}"#);
+    let refused = gh_with_pages(dir.path(), &[answer("200 OK", &first.to_string()), empty])
+        .artifact(9, "test-results")
+        .await
+        .expect_err("a short list");
+    assert!(refused.why.contains("where 1 of 2 are read"), "{}", refused.why);
+    assert_eq!(refused.kind, None, "{refused:?}");
 }
 
 // The check run the host records is a completed one that succeeded, on the commit, with its title, summary and text, sent

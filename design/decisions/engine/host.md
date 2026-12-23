@@ -76,6 +76,13 @@ A retry reads earlier runs by work, check run, workflow, commit, retry kind, sel
 A fault of GitHub's on any look at a run ends that workflow's wait and so the round, which the engine tries again after a wait.
 - rejected: an agent proposed retrying the look a few times inside the wait before the round ends; the owner rejected it, because the retries would happen where the chart cannot show them, and it is one more mechanism to keep.
 
+### decision a-job-list-short-of-its-total-fails-in-passing
+A run's job list short of its total, its page after the last empty, fails in passing and is read again; artifact and check-run lists short of their totals are refused at once.
+- rejected: an agent proposed a set of rules of its own for a job list short of its total; the architect rejected it for the owner, because a short job list is one transient fault like the others, which the existing eight tries (about 20 minutes) already serve.
+- rejected: an agent proposed shortening every one-time wait to about five minutes; the architect rejected it for the owner, because it changes a rule in use for every other one-time fault, which may need longer tries.
+- rejected: an agent proposed reading the artifact and check-run lists again as well; the architect rejected it for the owner, because a check-run list stops at the 1000 most recent check suites, so a short one stays short.
+- rejected: an agent proposed reading the artifact list again as well, the check-run list still refused; the architect rejected it for the owner, because GitHub's documentation gives no cap for an artifact list, so there is no evidence for that wait.
+
 ### decision a-failed-measurement-recovery-is-checked-at-the-next-start
 When GitHub cannot establish whether an old measurement can still run on an engine-only machine, the engine reports the fault and keeps the machine closed until a startup check clears it.
 - rejected: an agent proposed an operation on the system page to check one machine after the fault was handled; the architect rejected it for the owner, because a restart already gives a way to check it again.

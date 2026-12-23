@@ -182,7 +182,7 @@ share a line. A line says the function, a class, and why.
 - crates/carry/src/host/github/gh.rs:Gh::pull — not a fallback: any status other than 200 and 404 is refused with GitHub's words, and only 404 means no such pull request.
 - crates/carry/src/host/github/gh.rs:Gh::pulls — not a fallback: the first part of a split of the repository name always exists, so the default is never taken.
 - crates/carry/src/host/github/gh.rs:Gh::runs — fixed here: an answer with no `workflow_runs` or a run with no status was read as no runs or left out of the list and is now refused; test: a_list_of_runs_that_holds_a_run_with_no_status_is_refused.
-- crates/carry/src/host/github/gh.rs:Gh::jobs — fixed here: an answer with no `jobs`, no total or a job that cannot be read was read as fewer jobs and is now refused, every page being read; test: a_list_of_jobs_that_says_no_total_or_pages_it_cannot_be_read_by_is_refused.
+- crates/carry/src/host/github/gh.rs:Gh::jobs — fixed here: an answer with no `jobs`, no total or a job that cannot be read was read as fewer jobs and is now refused, every page being read; test: a_list_of_jobs_with_no_total_is_refused_and_one_short_of_its_total_fails_in_passing.
 - crates/carry/src/host/github/gh.rs:Gh::runners — not a fallback: the first part of a split of the repository name always exists, and a layer that cannot be read is carried as its error.
 - crates/carry/src/host/github/gh.rs:Gh::artifact — default is right: the removal of the temporary download directory is a best-effort clean-up with nothing to say about the run, and the download's own failure is returned.
 - crates/carry/src/host/github/gh.rs:Gh::ready — not a fallback: errors GitHub names in a 200 answer are refused with their words, and an answer with none is a success.
